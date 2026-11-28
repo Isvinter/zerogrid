@@ -7,8 +7,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_app::{App, MediaDetail};
 use serde::Serialize;
@@ -28,6 +29,10 @@ const MODEL_URL: &str =
 const MODELS_DIR: &str = "models";
 /// Lines of an error output a failure message carries.
 const TAIL_LINES: usize = 6;
+/// A download with no data for this long is given up.
+const STALL_LIMIT: Duration = Duration::from_secs(60);
+/// How often a waiting download looks at the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_secs(1);
 const PROGRESS_EVENT: &str = "whisper-progress";
 
 /// What a transcription needs, resolved once by the command layer.
@@ -194,15 +199,17 @@ fn download_error(message: impl Into<String>) -> CommandError {
 
 /// Downloads `url` to `model` through `model.part`: a download that fails or is
 /// cancelled leaves no half model. `progress` gets the fraction 0 to 1 (only if
-/// the server tells the size).
+/// the server tells the size). The download fails after `stall` without a
+/// single byte; the whole download has no time limit, as the model is large.
 fn download_model(
     url: &str,
     model: &Path,
+    stall: Duration,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Download, CommandError> {
     let part = part_path(model);
-    let result = download_to(url, &part, cancel, progress);
+    let result = download_to(url, &part, stall, cancel, progress);
     match result {
         Ok(Download::Done) => std::fs::rename(&part, model).map_err(|e| {
             let _ = std::fs::remove_file(&part);
@@ -218,6 +225,7 @@ fn download_model(
 fn download_to(
     url: &str,
     part: &Path,
+    stall: Duration,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Download, CommandError> {
@@ -240,24 +248,58 @@ fn download_to(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0);
+    // ureq has no timeout per read, so a thread does the (blocking) reads and
+    // this one waits for them in short steps: it can give up on a stalled
+    // connection and answer a cancel at any time. A thread stuck in a stalled
+    // read ends with its socket.
+    let (sender, receiver) = mpsc::channel::<std::io::Result<Vec<u8>>>();
     let mut body = response.into_body().into_reader();
+    std::thread::spawn(move || {
+        loop {
+            let mut buffer = vec![0u8; 64 * 1024];
+            match body.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buffer.truncate(n);
+                    if sender.send(Ok(buffer)).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = sender.send(Err(e));
+                    break;
+                }
+            }
+        }
+    });
     let mut file = std::fs::File::create(part).map_err(io)?;
-    let mut buffer = vec![0u8; 64 * 1024];
     let mut done = 0u64;
+    let mut last_byte = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Ok(Download::Cancelled);
         }
-        let n = body
-            .read(&mut buffer)
-            .map_err(|e| download_error(format!("{url}: {e}")))?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buffer[..n]).map_err(io)?;
-        done += n as u64;
-        if let Some(total) = total {
-            progress((done as f64 / total as f64).min(1.0));
+        let wait = stall.saturating_sub(last_byte.elapsed());
+        match receiver.recv_timeout(wait.min(CANCEL_POLL)) {
+            Ok(Ok(chunk)) => {
+                last_byte = Instant::now();
+                file.write_all(&chunk).map_err(io)?;
+                done += chunk.len() as u64;
+                if let Some(total) = total {
+                    progress((done as f64 / total as f64).min(1.0));
+                }
+            }
+            Ok(Err(e)) => return Err(download_error(format!("{url}: {e}"))),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if last_byte.elapsed() >= stall {
+                    return Err(download_error(format!(
+                        "{url}: no data for {} s",
+                        stall.as_secs().max(1)
+                    )));
+                }
+            }
+            // The reader ended: the body is complete.
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
     file.flush().map_err(io)?;
@@ -355,15 +397,21 @@ pub async fn whisper_download_model(handle: AppHandle) -> CommandResult<bool> {
         let _guard = RunningGuard(&whisper);
         let url = std::env::var(MODEL_URL_ENV).unwrap_or_else(|_| MODEL_URL.to_owned());
         let mut last_sent = -1.0;
-        let outcome = download_model(&url, &config.model, &running.cancel, &mut |p| {
-            running.progress.store(p.to_bits(), Ordering::Relaxed);
-            if p - last_sent >= 0.01 || p >= 1.0 {
-                last_sent = p;
-                if let Err(e) = handle.emit(PROGRESS_EVENT, p) {
-                    eprintln!("error: cannot emit {PROGRESS_EVENT}: {e}");
+        let outcome = download_model(
+            &url,
+            &config.model,
+            STALL_LIMIT,
+            &running.cancel,
+            &mut |p| {
+                running.progress.store(p.to_bits(), Ordering::Relaxed);
+                if p - last_sent >= 0.01 || p >= 1.0 {
+                    last_sent = p;
+                    if let Err(e) = handle.emit(PROGRESS_EVENT, p) {
+                        eprintln!("error: cannot emit {PROGRESS_EVENT}: {e}");
+                    }
                 }
-            }
-        })?;
+            },
+        )?;
         Ok(outcome == Download::Done)
     })
     .await
@@ -638,7 +686,7 @@ mod tests {
         let url = serve(1_000_000);
         let cancel = AtomicBool::new(false);
         let mut seen = Vec::new();
-        let outcome = download_model(&url, &model, &cancel, &mut |p| seen.push(p)).unwrap();
+        let outcome = download_model(&url, &model, STALL, &cancel, &mut |p| seen.push(p)).unwrap();
         assert_eq!(outcome, Download::Done);
         assert_eq!(std::fs::metadata(&model).unwrap().len(), 1_000_000);
         assert!(!part_path(&model).exists());
@@ -652,11 +700,75 @@ mod tests {
         let model = dir.join("models").join(MODEL_FILE);
         let url = serve(1_000_000);
         let cancel = AtomicBool::new(false);
-        let outcome = download_model(&url, &model, &cancel, &mut |_| {
+        let outcome = download_model(&url, &model, STALL, &cancel, &mut |_| {
             cancel.store(true, Ordering::Relaxed);
         })
         .unwrap();
         assert_eq!(outcome, Download::Cancelled);
+        assert!(!model.exists());
+        assert!(!part_path(&model).exists());
+    }
+
+    const STALL: Duration = Duration::from_secs(1);
+
+    /// Sends the headers and a few bytes, then nothing; the socket stays open
+    /// until the test ends.
+    fn serve_then_stall() -> (String, mpsc::Sender<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/m", listener.local_addr().unwrap());
+        let (end, ended) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut b = [0u8; 1024];
+                let _ = s.read(&mut b);
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5000000\r\nConnection: close\r\n\r\nabc",
+                );
+                let _ = ended.recv();
+            }
+        });
+        (url, end)
+    }
+
+    #[test]
+    fn stalled_download_fails_and_leaves_no_model() {
+        let dir = dir("stalled");
+        let model = dir.join("models").join(MODEL_FILE);
+        let (url, _end) = serve_then_stall();
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let error = download_model(&url, &model, STALL, &cancel, &mut |_| {}).unwrap_err();
+        assert_eq!(error.code, "whisper_download");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(!model.exists());
+        assert!(!part_path(&model).exists());
+    }
+
+    #[test]
+    fn cancel_during_a_stall_is_prompt() {
+        let dir = dir("stalled-cancel");
+        let model = dir.join("models").join(MODEL_FILE);
+        let (url, _end) = serve_then_stall();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        // A stall limit far longer than the test: only the cancel can end it.
+        let outcome =
+            download_model(&url, &model, Duration::from_secs(60), &cancel, &mut |_| {}).unwrap();
+        assert_eq!(outcome, Download::Cancelled);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
         assert!(!model.exists());
         assert!(!part_path(&model).exists());
     }
@@ -678,7 +790,7 @@ mod tests {
             }
         });
         let cancel = AtomicBool::new(false);
-        let error = download_model(&url, &model, &cancel, &mut |_| {}).unwrap_err();
+        let error = download_model(&url, &model, STALL, &cancel, &mut |_| {}).unwrap_err();
         assert_eq!(error.code, "whisper_download");
         assert!(!model.exists());
         assert!(!part_path(&model).exists());
