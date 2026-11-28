@@ -6,6 +6,13 @@ export const de = {
   "activity.ski_tour": "Skitour",
   "activity.other": "Keine Angabe",
 
+  "nav.plan": "Planen",
+  "nav.tours": "Touren",
+  "nav.maps": "Karten",
+  "nav.settings": "Einstellungen",
+  "settings.tools": "Werkzeuge",
+  "maps.menu": "Kartenansicht",
+  "maps.regions": "Regionen",
   "recording.title": "Aufzeichnung",
   "recording.activity": "Aktivität",
   "recording.start": "Start",
@@ -45,7 +52,6 @@ export const de = {
   "tracks.dem_hint": "„Gelände“: Höhen aus dem Geländemodell der Region statt vom GPS-Empfänger.",
   "tracks.exported": "Exportiert nach {path}",
 
-  "maps.title": "Karten",
   "maps.style": "Kartenstil",
   "maps.style.topo": "Topo Sommer (offline)",
   "maps.style.winter": "Topo Winter (offline)",
@@ -188,7 +194,7 @@ export const de = {
 
   "about.title": "Über / Datenquellen",
   "about.data": "Kartendaten der installierten Regionen:",
-  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0); Schrift Noto Sans (SIL OFL 1.1).",
+  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0); Symbole nach Lucide (ISC); Schrift Noto Sans (SIL OFL 1.1).",
   "about.slope": "Hangneigung und Höhenprofile sind aus einem Geländemodell berechnet. Sie sind Planungshilfen und ersetzen weder Lawinenlagebericht noch die Beurteilung im Gelände.",
 
   "legend.title": "Legende",

@@ -20,11 +20,18 @@ import { SearchPanel } from "./search";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
+import { Shell } from "./shell";
 import "./style.css";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const view = new MapView("map");
+const shell = new Shell((section) => {
+  route.setActive(section === "plan");
+  search.setActive(section === "plan");
+  regions.setActive(section === "maps");
+  view.setTrackVisible(section === "tours");
+});
 let tracks: TrackRecord[] = [];
 let selectedTrack: string | null = null;
 
@@ -110,10 +117,22 @@ function renderRecording(status: RecordingStatus): void {
   if (status.activity) $<HTMLSelectElement>("activity").value = status.activity;
   $("rec-phase").textContent = t(`recording.phase.${phase}`);
   renderStats($("live-stats"), status.stats);
+  recordingRuns = phase !== "idle";
+  markTools();
+}
+
+let recordingRuns = false;
+let recordingInterrupted = false;
+
+/** The tools live in "Einstellungen"; a dot there shows a recording out of sight. */
+function markTools(): void {
+  shell.setBadge("settings", recordingRuns || recordingInterrupted);
 }
 
 function renderRecovery(interrupted: TrackRecord | null): void {
   $("recovery").hidden = interrupted === null;
+  recordingInterrupted = interrupted !== null;
+  markTools();
   if (interrupted) {
     $("recovery-text").textContent = t("recovery.text", { date: dateTime(interrupted.created_at_ms) });
   }
@@ -294,6 +313,8 @@ function fillSelect(select: HTMLSelectElement, options: [string, string][]): voi
 
 async function start(): Promise<void> {
   translateDocument();
+  // Show a section at once, so that a failure further down still leaves a usable panel.
+  shell.show(Shell.saved());
   fillSelect(
     $<HTMLSelectElement>("activity"),
     ACTIVITIES.map((a) => [a, t(`activity.${a}`)]),
@@ -354,6 +375,7 @@ async function start(): Promise<void> {
       if (record) {
         showMessage(t("recording.saved"));
         await selectTrack(record.id);
+        shell.show("tours");
       } else {
         showMessage(t("recording.discarded"));
       }
@@ -375,7 +397,10 @@ async function start(): Promise<void> {
       const record = await api.recordingFinishInterrupted();
       renderRecovery(null);
       await refreshTracks();
-      if (record) await selectTrack(record.id);
+      if (record) {
+        await selectTrack(record.id);
+        shell.show("tours");
+      }
     }),
   );
 

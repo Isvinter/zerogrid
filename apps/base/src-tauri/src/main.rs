@@ -90,6 +90,7 @@ fn main() -> ExitCode {
             commands::location_start_replay,
             commands::location_start_gpsd,
             commands::location_stop,
+            commands::selftest_shell,
             share::share_status,
             share::share_start,
             share::share_stop,

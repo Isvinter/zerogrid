@@ -27,6 +27,7 @@ import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
+import { initialView, VIEWS, type ViewName } from "./shell";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -41,7 +42,9 @@ async function until(what: string, condition: () => boolean, timeoutMs = 15_000)
 /** Things in the sidebar that stick out of their section or lie on top of the next one. */
 function layoutProblems(): string[] {
   const problems: string[] = [];
-  const blocks = [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((el) => el.offsetParent !== null);
+  const blocks = [
+    ...document.querySelectorAll<HTMLElement>("#sidebar > *:not(.view), #sidebar > .view:not([hidden]) > *"),
+  ].filter((el) => el.offsetParent !== null);
   blocks.forEach((block, i) => {
     const box = block.getBoundingClientRect();
     for (const el of block.querySelectorAll<HTMLElement>("*")) {
@@ -99,6 +102,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
   try {
+    await openView("settings");
     const tracksBefore = document.querySelectorAll("#track-list li[data-id]").length;
     (el("activity") as HTMLSelectElement).value = "bike";
     // If the previous run ended mid-recording, take it up again instead of starting anew.
@@ -111,6 +115,9 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await api.locationStartReplay(gpxPath, (await invoke<number | null>("selftest_speed")) ?? 100);
     if (!report.recovery_offered) click("rec-start");
     await until("recording phase", () => !el("rec-pause").hidden);
+    await openView("plan");
+    report.badge_while_recording = el("rail-settings").classList.contains("badge");
+    await openView("settings");
     const atStart = view.liveLinePointCount();
     await until("live points", () => view.liveLinePointCount() > atStart + 100, 600_000);
     report.marker_on_map = document.querySelector(".position-marker") !== null;
@@ -131,6 +138,8 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await until("track in list", () => document.querySelectorAll("#track-list li[data-id]").length > tracksBefore);
     await until("track detail", () => !el("track-detail").hidden && text("track-stats") !== "");
     report.phase_after_stop = text("rec-phase");
+    report.badge_after_stop = el("rail-settings").classList.contains("badge");
+    report.tours_shown_after_stop = !el("view-tours").hidden;
     report.tracks_listed = document.querySelectorAll("#track-list li[data-id]").length;
     report.first_track = text("track-list").slice(0, 80);
     report.track_stats = text("track-stats");
@@ -138,7 +147,8 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     report.legend_entries = document.querySelectorAll("#legend-list li").length;
     report.attribution_lines = document.querySelectorAll("#about-attribution li").length;
     report.message = text("message");
-    report.ok = true;
+    report.ok =
+      report.badge_while_recording === true && report.badge_after_stop === false && report.tours_shown_after_stop === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -157,6 +167,7 @@ async function regionsSelfTest(view: MapView, catalog: string): Promise<void> {
   const sources = () => Object.keys(view.map.getStyle()?.sources ?? {});
   const report: Record<string, unknown> = {};
   try {
+    await openView("maps");
     (el("catalog-source") as HTMLInputElement).value = catalog;
     el("catalog-apply").click();
     await until("catalog listed", () => firstRegion() !== null);
@@ -258,6 +269,7 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
   // The id is made from the name; the list shows the name of the built package.
   const row = () => (id ? document.querySelector<HTMLElement>(`#region-list li[data-id="${id}"]`) : null) ?? undefined;
   try {
+    await openView("maps");
     const [box, name] = spec.split(";");
     const bbox = (box ?? "").split(",").map(Number) as Bbox;
     if (bbox.length !== 4 || bbox.some(Number.isNaN) || !name) throw new Error("expected <w>,<s>,<e>,<n>;<name>");
@@ -301,6 +313,7 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
   try {
+    await openView("plan");
     const points = spec.split(";").map((pair) => pair.split(",").map(Number));
     const saved = document.querySelectorAll("#route-list li[data-id]").length;
     report.profiles = [...el("route-profile").querySelectorAll("option")].map((o) => o.textContent);
@@ -363,6 +376,12 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
     report.note = text("route-note");
     report.name = (el("route-name") as HTMLInputElement).value;
     report.layout_problems = layoutProblems();
+    // Waypoints can be moved only in "Planen".
+    await openView("tours");
+    const locked = view.waypointsDraggable();
+    report.waypoints_locked_outside_plan = locked.length > 0 && locked.every((d) => !d);
+    await openView("plan");
+    report.waypoints_editable_in_plan = view.waypointsDraggable().every((d) => d);
     // Save what the panel shows, before the timing below plans another route.
     if (!el("route-result").hidden) {
       el("route-save").click();
@@ -384,7 +403,10 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
     report.plan_ms = times;
     report.message = text("message");
     el("route-edit").click();
-    report.ok = !el("route-result").hidden;
+    report.ok =
+      !el("route-result").hidden &&
+      report.waypoints_locked_outside_plan === true &&
+      report.waypoints_editable_in_plan === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -467,6 +489,7 @@ async function shareSelfTest(shot: boolean): Promise<void> {
   const report: Record<string, unknown> = {};
   let png: number[] = [];
   try {
+    await openView("maps");
     await until("share controls", () => !toggle().disabled);
     report.running_before = toggle().checked;
     clickElement(toggle());
@@ -552,6 +575,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
   const report: Record<string, unknown> = {};
   const realNow = Date.now;
   try {
+    await openView("plan");
     const [query = "", place = ""] = spec.split(";");
     const [lat = 0, lon = 0] = place.split(",").map(Number);
     const centre = { lat, lon };
@@ -749,6 +773,17 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     await pressBack();
     report.back_cancels_route_here = !hereShown() && waypoints().length === 0;
 
+    // Leaving "Planen" while the app asks where the route starts ends the question.
+    clickElement(hits()[0] as HTMLElement);
+    await until("card before leaving", () => !el("search-card").hidden);
+    await sleep(100);
+    clickElement(el("search-route"));
+    await until("asked for start", hereShown);
+    await openView("tours");
+    await openView("plan");
+    report.route_here_cancelled_on_leave = !hereShown() && waypoints().length === 0;
+    await pressBack();
+
     // No route open, no position: straight to choosing the start.
     const first = await routeToHit(0);
     await until("asked for start", hereShown);
@@ -914,7 +949,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
       "dots_match_list", "dots_fit_in_view", "typing_keeps_anchor", "dot_click_opens_hit",
       "dots_survive_style_change", "picking_ignores_dot", "dots_gone_after_route",
       "back_restores_list", "back_restores_camera", "back_keeps_query", "back_after_two_hits",
-      "back_during_fit", "back_cancels_route_here", "drag_moved_map", "slow_answer_keeps_drag",
+      "back_during_fit", "back_cancels_route_here", "route_here_cancelled_on_leave", "drag_moved_map", "slow_answer_keeps_drag",
       "app_move_starts_new_area", "categories_back_after_route",
     ].every((key) => report[key] === true);
   } catch (e) {
@@ -928,8 +963,95 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
   await api.probeReport(report);
 }
 
+/** WCAG contrast ratio of two computed colours (`rgb(...)` / `rgba(...)`). */
+function contrast(a: string, b: string): number {
+  const luminance = (colour: string) => {
+    const [r, g, bl] = (colour.match(/[\d.]+/g) ?? ["0", "0", "0"]).slice(0, 3).map((c) => {
+      const v = Number(c) / 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Opens a section of the sidebar through its button in the rail, as a person would. */
+async function openView(view: ViewName): Promise<void> {
+  clickElement(document.getElementById(`rail-${view}`) as HTMLElement);
+  await until(`section ${view}`, () => !(document.getElementById(`view-${view}`) as HTMLElement).hidden);
+}
+
+/** Goes through every section of the rail and checks what it shows. */
+async function shellSelfTest(view: MapView): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const report: Record<string, unknown> = {};
+  try {
+    report.initial_view_fallback =
+      initialView("foo") === "plan" && initialView(null) === "plan" && initialView("maps") === "maps";
+    const views: Record<string, { shown: boolean; title: string; pressed: string | null; layout_problems: string[] }> = {};
+    for (const view of VIEWS) {
+      await openView(view);
+      views[view] = {
+        shown: !el(`view-${view}`).hidden && VIEWS.filter((v) => v !== view).every((v) => el(`view-${v}`).hidden),
+        title: el("view-title").textContent ?? "",
+        pressed: el(`rail-${view}`).getAttribute("aria-pressed"),
+        layout_problems: layoutProblems(),
+      };
+    }
+    report.views = views;
+    report.remembered = localStorage.getItem("zerogrid.base.view");
+
+    // The shared map belongs to the active section.
+    await openView("plan");
+    clickElement(el("route-edit"));
+    await openView("tours");
+    report.picking_stopped = el("route-edit").textContent === t("route.edit.start");
+    report.search_hidden_outside_plan = !view.isLayerVisible("search");
+    report.track_visible_in_tours = view.isLayerVisible("track");
+    await openView("maps");
+    report.track_hidden_outside_tours = !view.isLayerVisible("track");
+    clickElement(el("build-pick"));
+    const styleDuringPick = (el("map-style") as HTMLSelectElement).value;
+    await openView("plan");
+    report.area_selection_stopped =
+      !view.isDrawingArea() && styleDuringPick === "online" && (el("map-style") as HTMLSelectElement).value !== "online";
+    report.search_visible_in_plan = view.isLayerVisible("search");
+
+    // The map menu opens over the map, clear of MapLibre's controls.
+    clickElement(el("map-menu").querySelector("summary") as HTMLElement);
+    const menu = el("map-menu").getBoundingClientRect();
+    const nav = (document.querySelector(".maplibregl-ctrl-top-right") as HTMLElement).getBoundingClientRect();
+    report.map_menu_clear = menu.right < nav.left || menu.bottom < nav.top;
+    report.map_menu_has_style = el("map-menu").contains(el("map-style"));
+    report.contrast_ok =
+      contrast(getComputedStyle(el("view-title")).color, getComputedStyle(el("sidebar")).backgroundColor) >= 7;
+    const ownership = [
+      "picking_stopped",
+      "search_hidden_outside_plan",
+      "track_visible_in_tours",
+      "track_hidden_outside_tours",
+      "area_selection_stopped",
+      "search_visible_in_plan",
+      "map_menu_clear",
+      "map_menu_has_style",
+      "contrast_ok",
+    ];
+    report.ok =
+      report.initial_view_fallback === true &&
+      report.remembered === "settings" &&
+      ownership.every((key) => report[key] === true) &&
+      Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e);
+  }
+  await api.probeReport(report);
+}
+
 export async function runDiagnostics(view: MapView, routePanel: RoutePanel): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
+  if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const search = await invoke<string | null>("selftest_search");
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();

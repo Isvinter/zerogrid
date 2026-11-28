@@ -266,8 +266,14 @@ export class MapView {
   private readonly cursor: Marker;
   private readonly searchPin = new Marker({ color: "#b3261e" });
   private searchHits: LatLon[] = [];
+  /** Where the search pin stands while the search's layers are hidden. */
+  private searchPinAt: LatLon | null = null;
+  /** Which section-owned layers are shown; kept across style changes. */
+  private readonly visible = { search: true, track: true };
   /** Clicks set waypoints. */
   private picking = false;
+  /** Waypoints can be dragged and have a menu only in the "plan" section. */
+  private waypointsEditable = true;
   /** Counts style changes so that a slow style load cannot overwrite a newer choice. */
   private styleRequest = 0;
   /** The elevation data the contour cache was filled from. */
@@ -300,6 +306,7 @@ export class MapView {
     // Every base style replaces all layers; put the tracks back on top.
     this.map.on("style.load", () => {
       this.addOverlays();
+      this.applyVisibility();
       this.setSlopeOpacity(this.slopeOpacity);
     });
   }
@@ -473,7 +480,9 @@ export class MapView {
       const element = document.createElement("div");
       element.className = stageEnds.includes(index) ? "waypoint-marker stage-end" : "waypoint-marker";
       element.textContent = String(index + 1);
-      const marker = new Marker({ element, draggable: true }).setLngLat([point.lon, point.lat]).addTo(this.map);
+      const marker = new Marker({ element, draggable: this.waypointsEditable })
+        .setLngLat([point.lon, point.lat])
+        .addTo(this.map);
       marker.on("dragend", () => {
         const { lng, lat } = marker.getLngLat();
         handlers.moved(index, { lat, lon: lng });
@@ -481,6 +490,7 @@ export class MapView {
       element.addEventListener("click", (e) => {
         // Not a click on the map: do not add a waypoint here.
         e.stopPropagation();
+        if (!this.waypointsEditable) return;
         const inner = index > 0 && index < points.length - 1;
         this.openWaypointMenu(marker, inner, stageEnds.includes(index), {
           stage: () => handlers.stageToggled(index),
@@ -615,8 +625,50 @@ export class MapView {
 
   /** Marks the chosen search result; `null` takes the mark away. */
   showSearchPin(at: LatLon | null): void {
-    if (at) this.searchPin.setLngLat([at.lon, at.lat]).addTo(this.map);
+    this.searchPinAt = at;
+    if (at) this.searchPin.setLngLat([at.lon, at.lat]);
+    if (at && this.visible.search) this.searchPin.addTo(this.map);
     else this.searchPin.remove();
+  }
+
+  /** Shows or hides the search hits and pin, which belong to the "plan" section. */
+  setSearchVisible(visible: boolean): void {
+    this.visible.search = visible;
+    this.applyVisibility();
+    this.showSearchPin(this.searchPinAt);
+  }
+
+  /** Shows or hides the stored track, which belongs to the "tours" section. */
+  setTrackVisible(visible: boolean): void {
+    this.visible.track = visible;
+    this.applyVisibility();
+  }
+
+  /** Whether a section-owned layer is shown; for the self-tests. */
+  isLayerVisible(id: "search" | "track"): boolean {
+    const layer = id === "search" ? SEARCH_HITS : SELECTED;
+    return this.visible[id] && this.map.getLayoutProperty(layer, "visibility") !== "none";
+  }
+
+  private applyVisibility(): void {
+    for (const [layer, on] of [
+      [SEARCH_HITS, this.visible.search],
+      [SELECTED, this.visible.track],
+    ] as const) {
+      if (this.map.getLayer(layer)) this.map.setLayoutProperty(layer, "visibility", on ? "visible" : "none");
+    }
+  }
+
+  /** Lets the waypoints be dragged and opened, or locks them where they are. */
+  setWaypointsEditable(editable: boolean): void {
+    this.waypointsEditable = editable;
+    for (const marker of this.waypointMarkers) marker.setDraggable(editable);
+    if (!editable) this.closeWaypointMenu();
+  }
+
+  /** Whether each waypoint marker can be dragged; for the self-tests. */
+  waypointsDraggable(): boolean[] {
+    return this.waypointMarkers.map((marker) => marker.isDraggable());
   }
 
   /** Where the waypoint markers are, in order; for the self-tests. */
