@@ -9,6 +9,7 @@ mod media;
 mod share;
 mod tiles;
 mod tours;
+mod whisper;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -66,6 +67,7 @@ fn main() -> ExitCode {
             app.manage(core);
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
+            app.manage(whisper::Whisper::default());
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
             let config = app
@@ -102,6 +104,10 @@ fn main() -> ExitCode {
             tours::media_set_text,
             tours::media_delete,
             tours::media_delete_audio,
+            whisper::whisper_status,
+            whisper::whisper_download_model,
+            whisper::whisper_cancel,
+            whisper::media_transcribe,
             commands::location_start_replay,
             commands::location_start_gpsd,
             commands::location_stop,

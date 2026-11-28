@@ -83,6 +83,9 @@ fn is_media_path(file: &str) -> bool {
     )
 }
 
+/// Settings key holding the transcription language.
+const WHISPER_LANGUAGE_KEY: &str = "whisper.language";
+
 fn check_file(data_dir: &Path, file: &str) -> Result<(), AppError> {
     if !is_media_path(file) {
         return Err(AppError::MediaFile(format!(
@@ -237,6 +240,26 @@ impl App {
             .storage
             .set_media_text(id, text, text.is_some(), now_ms())?;
         detail_of(&inner.storage, id)
+    }
+
+    /// The language voice notes are transcribed in: `de` (default) or `auto`.
+    pub fn whisper_language(&self) -> Result<String, AppError> {
+        let stored = self.shared.inner().storage.setting(WHISPER_LANGUAGE_KEY)?;
+        Ok(stored
+            .filter(|l| l == "auto")
+            .unwrap_or_else(|| "de".to_owned()))
+    }
+
+    /// `language` is `de` or `auto`; anything else: [`AppError::InvalidMedia`].
+    pub fn set_whisper_language(&self, language: &str) -> Result<(), AppError> {
+        if !matches!(language, "de" | "auto") {
+            return Err(AppError::InvalidMedia);
+        }
+        Ok(self
+            .shared
+            .inner()
+            .storage
+            .set_setting(WHISPER_LANGUAGE_KEY, language, now_ms())?)
     }
 
     /// Deletes the audio of a voice note and keeps its text; only for one

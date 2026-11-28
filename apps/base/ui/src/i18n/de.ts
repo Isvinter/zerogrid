@@ -267,6 +267,12 @@ export const de = {
   "error.build_unknown_region": "Für diese Region gibt es keine Beschreibung",
   "error.build_io": "Baudateien können nicht gelesen oder geschrieben werden",
   "error.share": "Die Freigabe kann nicht starten – ist der Port schon belegt?",
+  "error.tour_package": "Die Datei ist kein gültiges Tourpaket aus Trail",
+  "error.whisper_missing": "whisper-cli fehlt. Installiere whisper.cpp, damit Sprachnotizen auf diesem Rechner transkribiert werden können.",
+  "error.whisper_model_missing": "Das Sprachmodell fehlt. Lade es in den Einstellungen herunter.",
+  "error.media_no_audio": "Die Notiz hat keine Audiodatei mehr",
+  "error.transcribe_failed": "Die Notiz konnte nicht transkribiert werden",
+  "error.whisper_download": "Das Sprachmodell konnte nicht geladen werden",
   "error.io": "Datei kann nicht gelesen oder geschrieben werden",
   "error.unknown": "Unerwarteter Fehler",
 } as const;

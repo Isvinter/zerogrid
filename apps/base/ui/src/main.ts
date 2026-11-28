@@ -91,6 +91,12 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.route_plan": true,
   "error.no_route_planned": true,
   "error.share": true,
+  "error.tour_package": true,
+  "error.whisper_missing": true,
+  "error.whisper_model_missing": true,
+  "error.media_no_audio": true,
+  "error.transcribe_failed": true,
+  "error.whisper_download": true,
 };
 
 /** Runs a user action and reports failures in the message line. */

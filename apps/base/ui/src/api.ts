@@ -97,6 +97,14 @@ export interface MediaRecord {
   original_name: string | null;
 }
 
+export interface WhisperStatus {
+  program: string | null;
+  model: boolean;
+  model_size_bytes: number;
+  /** Fraction 0 to 1 of a running model download. */
+  downloading: number | null;
+}
+
 export interface MediaDetail {
   record: MediaRecord;
   /** Index of its section; `null` for the whole track. */
@@ -404,6 +412,11 @@ export const api = {
   mediaSetText: (id: string, text: string) => invoke<MediaDetail>("media_set_text", { id, text }),
   mediaDelete: (id: string) => invoke<void>("media_delete", { id }),
   mediaDeleteAudio: (id: string) => invoke<MediaDetail>("media_delete_audio", { id }),
+  whisperStatus: () => invoke<WhisperStatus>("whisper_status"),
+  /** Resolves with whether the model is there afterwards (`false`: cancelled). */
+  whisperDownloadModel: () => invoke<boolean>("whisper_download_model"),
+  whisperCancel: () => invoke<void>("whisper_cancel"),
+  mediaTranscribe: (id: string) => invoke<MediaDetail>("media_transcribe", { id }),
   trackExportGpx: (id: string, path: string) => invoke<void>("track_export_gpx", { id, path }),
 
   locationStartReplay: (path: string, speed: number) => invoke<void>("location_start_replay", { path, speed }),
@@ -465,6 +478,9 @@ export const events = {
     listen<RegionProgress>("regions:progress", (e) => handler(e.payload)),
   onBuildProgress: (handler: (progress: StepProgress) => void): Promise<UnlistenFn> =>
     listen<StepProgress>("regions:build", (e) => handler(e.payload)),
+  /** Fraction 0 to 1 of the model download. */
+  onWhisperProgress: (handler: (fraction: number) => void): Promise<UnlistenFn> =>
+    listen<number>("whisper-progress", (e) => handler(e.payload)),
   onError: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("app:error", (e) => handler(e.payload)),
 };

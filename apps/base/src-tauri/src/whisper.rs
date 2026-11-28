@@ -1,0 +1,686 @@
+//! Local transcription of voice notes with whisper.cpp's `whisper-cli`, and the
+//! download of its language model. Nothing leaves the computer except that one
+//! download, which the user starts.
+
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use core_app::{App, MediaDetail};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use uuid::Uuid;
+
+use crate::error::{CommandError, CommandResult};
+
+/// Names the `whisper-cli` program to use instead of the one in `PATH`.
+const PROGRAM_ENV: &str = "OUTDOOR_WHISPER";
+/// Replaces the place the model is downloaded from.
+const MODEL_URL_ENV: &str = "OUTDOOR_WHISPER_MODEL_URL";
+const DEFAULT_PROGRAM: &str = "whisper-cli";
+const MODEL_FILE: &str = "ggml-large-v3-turbo.bin";
+const MODEL_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin";
+const MODELS_DIR: &str = "models";
+/// Lines of an error output a failure message carries.
+const TAIL_LINES: usize = 6;
+const PROGRESS_EVENT: &str = "whisper-progress";
+
+/// What a transcription needs, resolved once by the command layer.
+#[derive(Debug, Clone)]
+pub struct WhisperConfig {
+    /// `None`: no `whisper-cli` found.
+    pub program: Option<PathBuf>,
+    pub model: PathBuf,
+    /// `de` or `auto`.
+    pub language: String,
+}
+
+fn failed(message: impl Into<String>) -> CommandError {
+    CommandError {
+        code: "transcribe_failed",
+        message: message.into(),
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The program to run: `named` (a path, or a name looked up in `path`) if given,
+/// else `default` looked up in `path`. `None` if it does not exist.
+fn find_program(named: Option<OsString>, path: Option<OsString>, default: &str) -> Option<PathBuf> {
+    let name = PathBuf::from(named.unwrap_or_else(|| default.into()));
+    if name.components().count() > 1 || name.is_absolute() {
+        return is_executable(&name).then_some(name);
+    }
+    std::env::split_paths(&path?)
+        .map(|dir| dir.join(&name))
+        .find(|candidate| is_executable(candidate))
+}
+
+fn part_path(model: &Path) -> PathBuf {
+    let mut name = model.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+fn data_dir(app: &App) -> PathBuf {
+    app.media_dir()
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+/// Resolved from the environment and the settings on every call, so a program
+/// installed or a model downloaded meanwhile is noticed.
+fn config(app: &App) -> Result<WhisperConfig, CommandError> {
+    Ok(WhisperConfig {
+        program: find_program(
+            std::env::var_os(PROGRAM_ENV),
+            std::env::var_os("PATH"),
+            DEFAULT_PROGRAM,
+        ),
+        model: data_dir(app).join(MODELS_DIR).join(MODEL_FILE),
+        language: app.whisper_language()?,
+    })
+}
+
+/// A temporary file that is removed when dropped, whatever happened.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn wav() -> Self {
+        Temp(std::env::temp_dir().join(format!("zerogrid-whisper-{}.wav", Uuid::now_v7())))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn tail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
+}
+
+fn run(command: &mut Command, what: &str) -> Result<std::process::Output, CommandError> {
+    let output = command
+        .output()
+        .map_err(|e| failed(format!("{what} cannot be started: {e}")))?;
+    if output.status.success() {
+        Ok(output)
+    } else {
+        Err(failed(format!(
+            "{what} failed ({}): {}",
+            output.status,
+            tail(&output.stderr)
+        )))
+    }
+}
+
+/// Transcribes the audio of voice note `id` and stores the text with it.
+fn transcribe(app: &App, id: Uuid, config: &WhisperConfig) -> Result<MediaDetail, CommandError> {
+    let program = config
+        .program
+        .as_ref()
+        .filter(|p| is_executable(p))
+        .ok_or_else(|| CommandError {
+            code: "whisper_missing",
+            message: format!("{DEFAULT_PROGRAM} not found"),
+        })?;
+    if !config.model.is_file() {
+        return Err(CommandError {
+            code: "whisper_model_missing",
+            message: config.model.display().to_string(),
+        });
+    }
+    let audio = app.media_path(id).ok_or_else(|| CommandError {
+        code: "media_no_audio",
+        message: "the note has no audio file".to_owned(),
+    })?;
+    let wav = Temp::wav();
+    run(
+        Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-i"])
+            .arg(&audio)
+            .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+            .arg(&wav.0),
+        "ffmpeg",
+    )?;
+    let output = run(
+        Command::new(program)
+            .arg("-m")
+            .arg(&config.model)
+            .arg("-f")
+            .arg(&wav.0)
+            .args(["-l", &config.language, "-nt", "-np"]),
+        DEFAULT_PROGRAM,
+    )?;
+    let text = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.is_empty() {
+        return Err(failed("no speech was recognised"));
+    }
+    Ok(app.set_media_transcript(id, &text)?)
+}
+
+// --- model download ------------------------------------------------------
+
+#[derive(Debug, PartialEq)]
+enum Download {
+    Done,
+    Cancelled,
+}
+
+fn download_error(message: impl Into<String>) -> CommandError {
+    CommandError {
+        code: "whisper_download",
+        message: message.into(),
+    }
+}
+
+/// Downloads `url` to `model` through `model.part`: a download that fails or is
+/// cancelled leaves no half model. `progress` gets the fraction 0 to 1 (only if
+/// the server tells the size).
+fn download_model(
+    url: &str,
+    model: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f64),
+) -> Result<Download, CommandError> {
+    let part = part_path(model);
+    let result = download_to(url, &part, cancel, progress);
+    match result {
+        Ok(Download::Done) => std::fs::rename(&part, model).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            download_error(format!("{}: {e}", model.display()))
+        })?,
+        _ => {
+            let _ = std::fs::remove_file(&part);
+        }
+    }
+    result
+}
+
+fn download_to(
+    url: &str,
+    part: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f64),
+) -> Result<Download, CommandError> {
+    let io = |e: std::io::Error| download_error(format!("{}: {e}", part.display()));
+    if let Some(dir) = part.parent() {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|e| download_error(format!("{url}: {e}")))?;
+    let total = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0);
+    let mut body = response.into_body().into_reader();
+    let mut file = std::fs::File::create(part).map_err(io)?;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut done = 0u64;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(Download::Cancelled);
+        }
+        let n = body
+            .read(&mut buffer)
+            .map_err(|e| download_error(format!("{url}: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buffer[..n]).map_err(io)?;
+        done += n as u64;
+        if let Some(total) = total {
+            progress((done as f64 / total as f64).min(1.0));
+        }
+    }
+    file.flush().map_err(io)?;
+    if total.is_some_and(|t| t != done) {
+        return Err(download_error(format!(
+            "{url}: the download ended after {done} bytes"
+        )));
+    }
+    Ok(Download::Done)
+}
+
+// --- commands --------------------------------------------------------------
+
+/// The download in progress.
+struct Running {
+    cancel: AtomicBool,
+    /// Bits of the fraction 0 to 1.
+    progress: AtomicU64,
+}
+
+#[derive(Default)]
+pub struct Whisper {
+    running: Mutex<Option<Arc<Running>>>,
+}
+
+impl Whisper {
+    fn running(&self) -> MutexGuard<'_, Option<Arc<Running>>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Ends a download's bookkeeping, also when it panics.
+struct RunningGuard<'a>(&'a Whisper);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.running() = None;
+    }
+}
+
+#[derive(Serialize)]
+pub struct WhisperStatus {
+    /// Path of the program found; `None` if there is none.
+    program: Option<String>,
+    model: bool,
+    model_size_bytes: u64,
+    /// Fraction 0 to 1 of the running model download.
+    downloading: Option<f64>,
+}
+
+#[tauri::command]
+pub async fn whisper_status(
+    app: State<'_, App>,
+    whisper: State<'_, Whisper>,
+) -> CommandResult<WhisperStatus> {
+    let config = config(&app)?;
+    let size = std::fs::metadata(&config.model)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len());
+    Ok(WhisperStatus {
+        program: config.program.map(|p| p.display().to_string()),
+        model: size.is_some(),
+        model_size_bytes: size.unwrap_or(0),
+        downloading: whisper
+            .running()
+            .as_ref()
+            .map(|r| f64::from_bits(r.progress.load(Ordering::Relaxed))),
+    })
+}
+
+/// Downloads the model; the progress comes as `whisper-progress` events (a
+/// fraction 0 to 1). Returns whether the model is there afterwards: `false` if
+/// the download was cancelled. A second call while one runs is an error.
+#[tauri::command]
+pub async fn whisper_download_model(handle: AppHandle) -> CommandResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let whisper = handle.state::<Whisper>();
+        let config = config(&app)?;
+        if config.model.is_file() {
+            return Ok(true);
+        }
+        let running = Arc::new(Running {
+            cancel: AtomicBool::new(false),
+            progress: AtomicU64::new(0f64.to_bits()),
+        });
+        {
+            let mut slot = whisper.running();
+            if slot.is_some() {
+                return Err(download_error("a download is already running"));
+            }
+            *slot = Some(running.clone());
+        }
+        let _guard = RunningGuard(&whisper);
+        let url = std::env::var(MODEL_URL_ENV).unwrap_or_else(|_| MODEL_URL.to_owned());
+        let mut last_sent = -1.0;
+        let outcome = download_model(&url, &config.model, &running.cancel, &mut |p| {
+            running.progress.store(p.to_bits(), Ordering::Relaxed);
+            if p - last_sent >= 0.01 || p >= 1.0 {
+                last_sent = p;
+                if let Err(e) = handle.emit(PROGRESS_EVENT, p) {
+                    eprintln!("error: cannot emit {PROGRESS_EVENT}: {e}");
+                }
+            }
+        })?;
+        Ok(outcome == Download::Done)
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+}
+
+#[tauri::command]
+pub async fn whisper_cancel(whisper: State<'_, Whisper>) -> CommandResult<()> {
+    if let Some(running) = whisper.running().as_ref() {
+        running.cancel.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn media_transcribe(handle: AppHandle, id: Uuid) -> CommandResult<MediaDetail> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        transcribe(&app, id, &config(&app)?)
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_app::{AppListener, MediaInput, RecordingStatus};
+    use core_location::{Fix, SourceStatus};
+    use core_storage::{MediaKind, MediaSource};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    struct Quiet;
+
+    impl AppListener for Quiet {
+        fn on_position(&self, _: &Fix) {}
+        fn on_recording(&self, _: &RecordingStatus) {}
+        fn on_source_status(&self, _: &SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk><trkseg>
+        <trkpt lat="47.0" lon="11.0"><time>2027-01-15T08:00:00Z</time></trkpt>
+        <trkpt lat="47.001" lon="11.0"><time>2027-01-15T08:01:00Z</time></trkpt>
+        </trkseg></trk></gpx>"#;
+
+    fn dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("base-whisper-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// An app with a track, and a config pointing at `program` and an empty model.
+    fn open(name: &str, program: Option<PathBuf>) -> (App, Uuid, WhisperConfig) {
+        let dir = dir(name);
+        let app = App::open(&dir.join("outdoor.sqlite"), Arc::new(Quiet)).unwrap();
+        let track = app
+            .import_gpx(GPX, Some(core_track::Activity::Hike))
+            .unwrap()[0]
+            .id;
+        let model = dir.join("models").join(MODEL_FILE);
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::write(&model, b"").unwrap();
+        let config = WhisperConfig {
+            program,
+            model,
+            language: "de".to_owned(),
+        };
+        (app, track, config)
+    }
+
+    fn fake() -> Option<PathBuf> {
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-whisper.sh"))
+    }
+
+    /// Adds the fixture voice note, or one without audio.
+    fn voice(app: &App, track: Uuid, with_audio: bool) -> Uuid {
+        let file = with_audio.then(|| {
+            let source =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tours/src/voice.m4a");
+            let name = format!("media/{}.m4a", Uuid::now_v7());
+            let target = app.media_dir().parent().unwrap().join(&name);
+            std::fs::copy(source, target).unwrap();
+            name
+        });
+        app.add_track_media(
+            track,
+            None,
+            MediaInput {
+                kind: MediaKind::Voice,
+                source: MediaSource::Spoken,
+                file,
+                text: (!with_audio).then(|| "Nur Text".to_owned()),
+                time_ms: None,
+                lat: None,
+                lon: None,
+            },
+        )
+        .unwrap()
+        .record
+        .id
+    }
+
+    fn script(dir: &Path, body: &str) -> PathBuf {
+        let path = dir.join("script.sh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn missing_program_is_reported() {
+        let (app, track, mut config) = open("no-program", Some(PathBuf::from("/nonexistent")));
+        let id = voice(&app, track, true);
+        assert_eq!(
+            transcribe(&app, id, &config).unwrap_err().code,
+            "whisper_missing"
+        );
+        config.program = None;
+        assert_eq!(
+            transcribe(&app, id, &config).unwrap_err().code,
+            "whisper_missing"
+        );
+    }
+
+    #[test]
+    fn program_is_found_by_env_or_path() {
+        let dir = dir("resolve");
+        let tool = script(&dir, "");
+        let dirs = std::env::join_paths([Path::new("/nonexistent"), dir.as_path()]).unwrap();
+        // `script.sh` is the name here; the default name is looked up the same way.
+        assert_eq!(
+            find_program(Some(tool.clone().into()), None, "x"),
+            Some(tool.clone())
+        );
+        assert_eq!(find_program(Some("/nonexistent".into()), None, "x"), None);
+        assert_eq!(
+            find_program(None, Some(dirs.clone()), "script.sh"),
+            Some(tool.clone())
+        );
+        assert_eq!(
+            find_program(Some("script.sh".into()), Some(dirs), "x"),
+            Some(tool)
+        );
+        assert_eq!(find_program(None, None, "script.sh"), None);
+    }
+
+    #[test]
+    fn missing_model_is_reported() {
+        let (app, track, config) = open("no-model", fake());
+        std::fs::remove_file(&config.model).unwrap();
+        let id = voice(&app, track, true);
+        assert_eq!(
+            transcribe(&app, id, &config).unwrap_err().code,
+            "whisper_model_missing"
+        );
+    }
+
+    #[test]
+    fn transcribes_with_fake_whisper() {
+        let (app, track, config) = open("fake", fake());
+        let id = voice(&app, track, true);
+        let detail = transcribe(&app, id, &config).unwrap();
+        assert_eq!(
+            detail.record.text.as_deref(),
+            Some("Abzweig zur Hütte ist zu.")
+        );
+        assert!(detail.record.transcribed);
+    }
+
+    #[test]
+    fn note_without_audio_is_refused() {
+        let (app, track, config) = open("no-audio", fake());
+        let id = voice(&app, track, false);
+        assert_eq!(
+            transcribe(&app, id, &config).unwrap_err().code,
+            "media_no_audio"
+        );
+    }
+
+    #[test]
+    fn language_and_files_reach_whisper() {
+        let (app, track, mut config) = open("args", None);
+        let out = dir("args-out").join("args");
+        config.program = Some(script(
+            out.parent().unwrap(),
+            &format!("echo \"$@\" > {}; echo hi", out.display()),
+        ));
+        let id = voice(&app, track, true);
+        transcribe(&app, id, &config).unwrap();
+        let args = std::fs::read_to_string(&out).unwrap();
+        assert!(args.contains("-l de -nt -np"), "{args}");
+        assert!(
+            args.contains(&format!("-m {}", config.model.display())),
+            "{args}"
+        );
+        config.language = "auto".to_owned();
+        transcribe(&app, id, &config).unwrap();
+        assert!(std::fs::read_to_string(&out).unwrap().contains("-l auto"));
+        // The temporary audio is gone again.
+        let wav = args
+            .split("-f ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert!(!Path::new(wav).exists(), "{wav}");
+    }
+
+    #[test]
+    fn failing_whisper_reports_the_end_of_its_errors() {
+        let (app, track, mut config) = open("fails", None);
+        config.program = Some(script(
+            &dir("fails-script"),
+            "for i in 1 2 3 4 5 6 7 8; do echo \"line $i\" >&2; done; exit 3",
+        ));
+        let id = voice(&app, track, true);
+        let error = transcribe(&app, id, &config).unwrap_err();
+        assert_eq!(error.code, "transcribe_failed");
+        assert!(error.message.contains("line 8"), "{}", error.message);
+        assert!(!error.message.contains("line 1\n"), "{}", error.message);
+        assert_eq!(app.track_detail(track).unwrap().media[0].record.text, None);
+    }
+
+    #[test]
+    fn empty_transcript_is_a_failure() {
+        let (app, track, mut config) = open("empty", None);
+        config.program = Some(script(&dir("empty-script"), "echo '   '"));
+        let id = voice(&app, track, true);
+        let error = transcribe(&app, id, &config).unwrap_err();
+        assert_eq!(error.code, "transcribe_failed");
+        assert!(!error.message.is_empty());
+    }
+
+    /// Serves `body_len` bytes once, then stops.
+    fn serve(body_len: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let chunk = vec![7u8; 16 * 1024];
+            let mut left = body_len;
+            while left > 0 {
+                let n = left.min(chunk.len());
+                if stream.write_all(&chunk[..n]).is_err() {
+                    return;
+                }
+                left -= n;
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn download_writes_part_then_model() {
+        let dir = dir("download");
+        let model = dir.join("models").join(MODEL_FILE);
+        let url = serve(1_000_000);
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let outcome = download_model(&url, &model, &cancel, &mut |p| seen.push(p)).unwrap();
+        assert_eq!(outcome, Download::Done);
+        assert_eq!(std::fs::metadata(&model).unwrap().len(), 1_000_000);
+        assert!(!part_path(&model).exists());
+        assert!(seen.len() > 1 && seen.windows(2).all(|w| w[0] <= w[1]));
+        assert!((seen[seen.len() - 1] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cancelled_download_leaves_no_model() {
+        let dir = dir("cancel");
+        let model = dir.join("models").join(MODEL_FILE);
+        let url = serve(1_000_000);
+        let cancel = AtomicBool::new(false);
+        let outcome = download_model(&url, &model, &cancel, &mut |_| {
+            cancel.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+        assert_eq!(outcome, Download::Cancelled);
+        assert!(!model.exists());
+        assert!(!part_path(&model).exists());
+    }
+
+    #[test]
+    fn truncated_download_leaves_no_model() {
+        let dir = dir("truncated");
+        let model = dir.join("models").join(MODEL_FILE);
+        // Announces more than it sends.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/m", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut b = [0u8; 1024];
+                let _ = s.read(&mut b);
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\nabc",
+                );
+            }
+        });
+        let cancel = AtomicBool::new(false);
+        let error = download_model(&url, &model, &cancel, &mut |_| {}).unwrap_err();
+        assert_eq!(error.code, "whisper_download");
+        assert!(!model.exists());
+        assert!(!part_path(&model).exists());
+    }
+}
