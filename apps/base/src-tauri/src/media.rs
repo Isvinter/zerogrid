@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), made);
     }
 
-    fn header_of<'a>(r: &'a Response<Vec<u8>>, name: header::HeaderName) -> &'a str {
+    fn header_of(r: &Response<Vec<u8>>, name: header::HeaderName) -> &str {
         r.headers()
             .get(name)
             .and_then(|v| v.to_str().ok())
