@@ -6,29 +6,14 @@
     <title>ZeroGrid Base</title>
   </head>
   <body>
+    <nav id="rail">
+      <button id="rail-plan" class="rail-button" data-view="plan" type="button"></button>
+      <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
+      <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
+      <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
+    </nav>
     <aside id="sidebar">
-      <header><h1>ZeroGrid Base</h1></header>
-
-      <section id="search">
-        <input id="search-input" type="text" role="searchbox" spellcheck="false" autocomplete="off" aria-label="Suche" />
-        <div id="search-categories" class="search-chips"></div>
-        <ul id="search-results" hidden></ul>
-        <p id="search-notes" class="hint" hidden></p>
-        <div id="search-card" hidden>
-          <button id="search-back" type="button" data-i18n="search.back"></button>
-          <strong id="search-card-title"></strong>
-          <p id="search-card-details" class="hint"></p>
-          <button id="search-route" class="primary" data-i18n="search.route"></button>
-        </div>
-        <div id="route-here" hidden>
-          <p id="route-here-text"></p>
-          <div id="route-here-actions"></div>
-        </div>
-        <div id="route-straight" hidden>
-          <p id="route-straight-text"></p>
-          <button id="route-straight-button" data-i18n="route.straight.button"></button>
-        </div>
-      </section>
+      <header><h1 id="view-title"></h1></header>
 
       <section id="recovery" hidden>
         <h2 data-i18n="recovery.title"></h2>
@@ -39,165 +24,205 @@
         </div>
       </section>
 
-      <section>
-        <h2 data-i18n="recording.title"></h2>
-        <label class="field">
-          <span data-i18n="recording.activity"></span>
-          <select id="activity"></select>
-        </label>
-        <div class="row">
-          <button id="rec-start" class="primary" data-i18n="recording.start"></button>
-          <button id="rec-pause" data-i18n="recording.pause"></button>
-          <button id="rec-resume" class="primary" data-i18n="recording.resume"></button>
-          <button id="rec-stop" class="danger" data-i18n="recording.stop"></button>
-        </div>
-        <p id="rec-phase" class="hint"></p>
-        <dl id="live-stats" class="stats"></dl>
-      </section>
-
-      <section>
-        <h2 data-i18n="location.title"></h2>
-        <div class="row">
-          <button id="loc-replay" data-i18n="location.replay"></button>
-          <select id="loc-speed" aria-label="Geschwindigkeit"></select>
-        </div>
-        <div class="row">
-          <button id="loc-gpsd" data-i18n="location.gpsd"></button>
-          <button id="loc-stop" data-i18n="location.stop"></button>
-        </div>
-        <label class="check"><input type="checkbox" id="follow" checked /> <span data-i18n="location.follow"></span></label>
-        <p id="loc-status" class="hint"></p>
-      </section>
-
-      <section>
-        <h2 data-i18n="maps.title"></h2>
-        <label class="field">
-          <span data-i18n="maps.style"></span>
-          <select id="map-style"></select>
-        </label>
-        <div id="slope-controls" hidden>
+      <div class="view" id="view-plan" hidden>
+        <section id="map-view">
           <label class="field">
-            <span data-i18n="maps.slope"></span>
-            <input id="slope-opacity" type="range" min="0" max="100" step="5" value="60" />
+            <span data-i18n="maps.style"></span>
+            <select id="map-style"></select>
           </label>
-          <ul id="slope-legend" class="legend">
-            <li><i style="background: #f7e13c"></i>30–35°</li>
-            <li><i style="background: #f59500"></i>35–40°</li>
-            <li><i style="background: #e0241c"></i>40–45°</li>
-            <li><i style="background: #8e3fa8"></i>&gt; 45°</li>
-          </ul>
-        </div>
-        <details id="legend">
-          <summary data-i18n="legend.title"></summary>
-          <ul id="legend-list" class="lines"></ul>
-        </details>
-        <div id="build">
-          <h3 data-i18n="maps.build.title"></h3>
+          <div id="slope-controls" hidden>
+            <label class="field">
+              <span data-i18n="maps.slope"></span>
+              <input id="slope-opacity" type="range" min="0" max="100" step="5" value="60" />
+            </label>
+            <ul id="slope-legend" class="legend">
+              <li><i style="background: #f7e13c"></i>30–35°</li>
+              <li><i style="background: #f59500"></i>35–40°</li>
+              <li><i style="background: #e0241c"></i>40–45°</li>
+              <li><i style="background: #8e3fa8"></i>&gt; 45°</li>
+            </ul>
+          </div>
+          <details id="legend">
+            <summary data-i18n="legend.title"></summary>
+            <ul id="legend-list" class="lines"></ul>
+          </details>
+        </section>
+
+        <section id="search">
+          <input id="search-input" type="text" role="searchbox" spellcheck="false" autocomplete="off" aria-label="Suche" />
+          <div id="search-categories" class="search-chips"></div>
+          <ul id="search-results" hidden></ul>
+          <p id="search-notes" class="hint" hidden></p>
+          <div id="search-card" hidden>
+            <button id="search-back" type="button" data-i18n="search.back"></button>
+            <strong id="search-card-title"></strong>
+            <p id="search-card-details" class="hint"></p>
+            <button id="search-route" class="primary" data-i18n="search.route"></button>
+          </div>
+          <div id="route-here" hidden>
+            <p id="route-here-text"></p>
+            <div id="route-here-actions"></div>
+          </div>
+          <div id="route-straight" hidden>
+            <p id="route-straight-text"></p>
+            <button id="route-straight-button" data-i18n="route.straight.button"></button>
+          </div>
+        </section>
+
+        <section>
+          <h2 data-i18n="route.title"></h2>
+          <label class="field">
+            <span data-i18n="route.profile"></span>
+            <select id="route-profile"></select>
+          </label>
+          <div id="route-options"></div>
           <div class="row">
-            <button id="build-pick" data-i18n="maps.build.pick"></button>
+            <button id="route-edit" class="primary"></button>
+            <button id="route-undo" data-i18n="route.undo"></button>
+            <button id="route-clear" class="danger" data-i18n="route.clear"></button>
+          </div>
+          <p id="route-hint" class="hint"></p>
+          <div id="route-result" hidden>
+            <dl id="route-stats" class="stats"></dl>
+            <ol id="route-stages" class="stages" hidden></ol>
+            <div id="route-chart"></div>
+            <p id="route-legend"></p>
+            <p id="route-note" class="hint"></p>
+            <input id="route-name" type="text" />
+            <div class="row">
+              <button id="route-save" data-i18n="route.save"></button>
+              <button id="route-save-new" data-i18n="route.save_new"></button>
+              <button id="route-export" data-i18n="route.export"></button>
+            </div>
+          </div>
+          <ul id="route-list"></ul>
+        </section>
+
+      </div>
+
+      <div class="view" id="view-tours" hidden>
+        <section class="grow">
+          <h2 data-i18n="tracks.title"></h2>
+          <div class="row">
+            <button id="track-import" data-i18n="tracks.import"></button>
+          </div>
+          <ul id="track-list"></ul>
+          <div id="track-detail" hidden>
+            <input id="track-name" type="text" />
+            <dl id="track-stats" class="stats"></dl>
+            <p id="track-dem-hint" class="hint"></p>
+            <div class="row">
+              <button id="track-export" data-i18n="tracks.export"></button>
+              <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <div class="view" id="view-maps" hidden>
+        <section>
+          <h2 data-i18n="maps.title"></h2>
+          <div id="build">
+            <h3 data-i18n="maps.build.title"></h3>
+            <div class="row">
+              <button id="build-pick" data-i18n="maps.build.pick"></button>
+            </div>
+            <label class="stacked">
+              <span data-i18n="maps.build.name"></span>
+              <input id="build-name" type="text" />
+            </label>
+            <p id="build-estimate" class="hint"></p>
+            <div class="row">
+              <button id="build-start" class="primary" data-i18n="maps.build.start"></button>
+            </div>
+            <p id="build-hint" class="hint"></p>
           </div>
           <label class="stacked">
-            <span data-i18n="maps.build.name"></span>
-            <input id="build-name" type="text" />
+            <span data-i18n="maps.catalog"></span>
+            <input id="catalog-source" type="text" spellcheck="false" />
           </label>
-          <p id="build-estimate" class="hint"></p>
           <div class="row">
-            <button id="build-start" class="primary" data-i18n="maps.build.start"></button>
+            <button id="catalog-choose" data-i18n="maps.catalog.choose"></button>
+            <button id="catalog-apply" data-i18n="maps.catalog.apply"></button>
           </div>
-          <p id="build-hint" class="hint"></p>
-        </div>
-        <label class="stacked">
-          <span data-i18n="maps.catalog"></span>
-          <input id="catalog-source" type="text" spellcheck="false" />
-        </label>
-        <div class="row">
-          <button id="catalog-choose" data-i18n="maps.catalog.choose"></button>
-          <button id="catalog-apply" data-i18n="maps.catalog.apply"></button>
-        </div>
-        <p id="catalog-hint" class="hint"></p>
-        <ul id="region-list"></ul>
-        <div id="share">
-          <label class="check share-switch">
-            <input type="checkbox" id="share-on" class="switch" disabled />
-            <span id="share-on-label" data-i18n="share.toggle"></span>
-          </label>
-          <label class="field">
-            <span data-i18n="share.port"></span>
-            <input id="share-port" type="number" min="1" max="65535" step="1" />
-          </label>
-          <p id="share-none" class="hint" hidden></p>
-          <div id="share-details" hidden>
-            <label class="field" id="share-address-field" hidden>
-              <span data-i18n="share.address"></span>
-              <select id="share-address"></select>
+          <p id="catalog-hint" class="hint"></p>
+          <ul id="region-list"></ul>
+          <div id="share">
+            <label class="check share-switch">
+              <input type="checkbox" id="share-on" class="switch" disabled />
+              <span id="share-on-label" data-i18n="share.toggle"></span>
             </label>
-            <div class="copyable">
-              <code id="share-url"></code>
-              <button id="share-url-copy" data-i18n="share.copy"></button>
+            <label class="field">
+              <span data-i18n="share.port"></span>
+              <input id="share-port" type="number" min="1" max="65535" step="1" />
+            </label>
+            <p id="share-none" class="hint" hidden></p>
+            <div id="share-details" hidden>
+              <label class="field" id="share-address-field" hidden>
+                <span data-i18n="share.address"></span>
+                <select id="share-address"></select>
+              </label>
+              <div class="copyable">
+                <code id="share-url"></code>
+                <button id="share-url-copy" data-i18n="share.copy"></button>
+              </div>
+              <div id="share-qr"></div>
+              <p class="hint" data-i18n="share.firewall"></p>
+              <div class="copyable">
+                <code id="share-firewall"></code>
+                <button id="share-firewall-copy" data-i18n="share.copy"></button>
+              </div>
             </div>
-            <div id="share-qr"></div>
-            <p class="hint" data-i18n="share.firewall"></p>
-            <div class="copyable">
-              <code id="share-firewall"></code>
-              <button id="share-firewall-copy" data-i18n="share.copy"></button>
+          </div>
+        </section>
+
+      </div>
+
+      <div class="view" id="view-settings" hidden>
+        <section id="tools">
+          <h2 data-i18n="settings.tools"></h2>
+          <div class="group">
+            <h2 data-i18n="recording.title"></h2>
+            <label class="field">
+              <span data-i18n="recording.activity"></span>
+              <select id="activity"></select>
+            </label>
+            <div class="row">
+              <button id="rec-start" class="primary" data-i18n="recording.start"></button>
+              <button id="rec-pause" data-i18n="recording.pause"></button>
+              <button id="rec-resume" class="primary" data-i18n="recording.resume"></button>
+              <button id="rec-stop" class="danger" data-i18n="recording.stop"></button>
             </div>
+            <p id="rec-phase" class="hint"></p>
+            <dl id="live-stats" class="stats"></dl>
           </div>
-        </div>
-      </section>
 
-      <section>
-        <h2 data-i18n="route.title"></h2>
-        <label class="field">
-          <span data-i18n="route.profile"></span>
-          <select id="route-profile"></select>
-        </label>
-        <div id="route-options"></div>
-        <div class="row">
-          <button id="route-edit" class="primary"></button>
-          <button id="route-undo" data-i18n="route.undo"></button>
-          <button id="route-clear" class="danger" data-i18n="route.clear"></button>
-        </div>
-        <p id="route-hint" class="hint"></p>
-        <div id="route-result" hidden>
-          <dl id="route-stats" class="stats"></dl>
-          <ol id="route-stages" class="stages" hidden></ol>
-          <div id="route-chart"></div>
-          <p id="route-legend"></p>
-          <p id="route-note" class="hint"></p>
-          <input id="route-name" type="text" />
-          <div class="row">
-            <button id="route-save" data-i18n="route.save"></button>
-            <button id="route-save-new" data-i18n="route.save_new"></button>
-            <button id="route-export" data-i18n="route.export"></button>
+          <div class="group">
+            <h2 data-i18n="location.title"></h2>
+            <div class="row">
+              <button id="loc-replay" data-i18n="location.replay"></button>
+              <select id="loc-speed" aria-label="Geschwindigkeit"></select>
+            </div>
+            <div class="row">
+              <button id="loc-gpsd" data-i18n="location.gpsd"></button>
+              <button id="loc-stop" data-i18n="location.stop"></button>
+            </div>
+            <label class="check"><input type="checkbox" id="follow" checked /> <span data-i18n="location.follow"></span></label>
+            <p id="loc-status" class="hint"></p>
           </div>
-        </div>
-        <ul id="route-list"></ul>
-      </section>
 
-      <section class="grow">
-        <h2 data-i18n="tracks.title"></h2>
-        <div class="row">
-          <button id="track-import" data-i18n="tracks.import"></button>
-        </div>
-        <ul id="track-list"></ul>
-        <div id="track-detail" hidden>
-          <input id="track-name" type="text" />
-          <dl id="track-stats" class="stats"></dl>
-          <p id="track-dem-hint" class="hint"></p>
-          <div class="row">
-            <button id="track-export" data-i18n="tracks.export"></button>
-            <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <details id="about">
-        <summary data-i18n="about.title"></summary>
-        <p class="hint" data-i18n="about.data"></p>
-        <ul id="about-attribution"></ul>
-        <p class="hint" data-i18n="about.software"></p>
-        <p class="hint" data-i18n="about.slope"></p>
-      </details>
+        <details id="about">
+          <summary data-i18n="about.title"></summary>
+          <p class="hint" data-i18n="about.data"></p>
+          <ul id="about-attribution"></ul>
+          <p class="hint" data-i18n="about.software"></p>
+          <p class="hint" data-i18n="about.slope"></p>
+        </details>
+
+      </div>
 
       <p id="message" role="status"></p>
     </aside>

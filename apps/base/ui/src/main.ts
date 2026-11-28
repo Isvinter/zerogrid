@@ -20,11 +20,13 @@ import { SearchPanel } from "./search";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
+import { Shell } from "./shell";
 import "./style.css";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const view = new MapView("map");
+const shell = new Shell(() => {});
 let tracks: TrackRecord[] = [];
 let selectedTrack: string | null = null;
 
@@ -455,6 +457,7 @@ async function start(): Promise<void> {
   await share.refresh();
   await loadRecordingState();
   await refreshTracks();
+  shell.show(Shell.saved());
   await runDiagnostics(view, route);
 }
 

@@ -27,6 +27,7 @@ import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
+import { initialView, VIEWS, type ViewName } from "./shell";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -41,7 +42,9 @@ async function until(what: string, condition: () => boolean, timeoutMs = 15_000)
 /** Things in the sidebar that stick out of their section or lie on top of the next one. */
 function layoutProblems(): string[] {
   const problems: string[] = [];
-  const blocks = [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((el) => el.offsetParent !== null);
+  const blocks = [
+    ...document.querySelectorAll<HTMLElement>("#sidebar > *:not(.view), #sidebar > .view:not([hidden]) > *"),
+  ].filter((el) => el.offsetParent !== null);
   blocks.forEach((block, i) => {
     const box = block.getBoundingClientRect();
     for (const el of block.querySelectorAll<HTMLElement>("*")) {
@@ -928,8 +931,45 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
   await api.probeReport(report);
 }
 
+/** Opens a section of the sidebar through its button in the rail, as a person would. */
+async function openView(view: ViewName): Promise<void> {
+  clickElement(document.getElementById(`rail-${view}`) as HTMLElement);
+  await until(`section ${view}`, () => !(document.getElementById(`view-${view}`) as HTMLElement).hidden);
+}
+
+/** Goes through every section of the rail and checks what it shows. */
+async function shellSelfTest(): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const report: Record<string, unknown> = {};
+  try {
+    report.initial_view_fallback =
+      initialView("foo") === "plan" && initialView(null) === "plan" && initialView("maps") === "maps";
+    const views: Record<string, { shown: boolean; title: string; pressed: string | null; layout_problems: string[] }> = {};
+    for (const view of VIEWS) {
+      await openView(view);
+      views[view] = {
+        shown: !el(`view-${view}`).hidden && VIEWS.filter((v) => v !== view).every((v) => el(`view-${v}`).hidden),
+        title: el("view-title").textContent ?? "",
+        pressed: el(`rail-${view}`).getAttribute("aria-pressed"),
+        layout_problems: layoutProblems(),
+      };
+    }
+    report.views = views;
+    report.remembered = localStorage.getItem("zerogrid.base.view");
+    report.ok =
+      report.initial_view_fallback === true &&
+      report.remembered === "settings" &&
+      Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e);
+  }
+  await api.probeReport(report);
+}
+
 export async function runDiagnostics(view: MapView, routePanel: RoutePanel): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
+  if (await invoke<boolean>("selftest_shell")) return shellSelfTest();
   const search = await invoke<string | null>("selftest_search");
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();

@@ -322,6 +322,14 @@ pub fn probe_enabled() -> bool {
     std::env::var_os(PROBE_ENV).is_some()
 }
 
+/// Set to run the self-test of the sections in the rail on start and exit (see README).
+const SELFTEST_SHELL_ENV: &str = "OUTDOOR_SELFTEST_SHELL";
+
+#[tauri::command]
+pub fn selftest_shell() -> bool {
+    std::env::var_os(SELFTEST_SHELL_ENV).is_some()
+}
+
 /// Set to a catalog location to run the region self-test on start and exit (see README).
 const SELFTEST_REGIONS_ENV: &str = "OUTDOOR_SELFTEST_REGIONS";
 
