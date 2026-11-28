@@ -178,58 +178,54 @@ fn package_entry(media: &MediaInfo) -> Option<(&str, String)> {
     (fits && safe_ext && stem == media.id.to_string()).then(|| (file, ext.to_ascii_lowercase()))
 }
 
-/// Files written into the media folder during one import.
-#[derive(Default)]
-struct Written {
-    /// Per medium its path relative to the data folder.
-    files: Vec<(Uuid, String)>,
+/// A medium's file copied out of the package under a name of this import
+/// alone; it gets its final name only once its record is stored.
+struct Staged {
+    id: Uuid,
+    /// `media/<id>.<ext>.<unique>.part`, relative to the data folder.
+    temp: String,
+    /// `media/<id>.<ext>`.
+    target: String,
 }
 
-impl Written {
-    fn file_of(&self, id: Uuid) -> Option<&str> {
-        self.files
-            .iter()
-            .find(|(m, _)| *m == id)
-            .map(|(_, f)| f.as_str())
-    }
-
-    /// Removes the files of all media but `kept`.
-    fn remove_except(&self, data_dir: &Path, kept: &HashSet<Uuid>) {
-        for (id, file) in &self.files {
-            if !kept.contains(id) {
-                let _ = std::fs::remove_file(data_dir.join(file));
-            }
-        }
-    }
-}
-
-/// Copies one entry to `media/<id>.<ext>`, through a `.part` file.
+/// Copies one entry to a temporary file of its own in the media folder.
 fn extract(
     archive: &mut ZipArchive<File>,
     entry: &str,
     data_dir: &Path,
     id: Uuid,
     ext: &str,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<Staged>, AppError> {
     let mut source = match archive.by_name(entry) {
         Ok(source) => source,
         Err(ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(invalid(format!("`{entry}`: {e}"))),
     };
-    let file = format!("{MEDIA_DIR}/{id}.{ext}");
-    let dest = data_dir.join(&file);
-    let part = data_dir.join(format!("{file}.part"));
-    let copied = File::create(&part)
-        .and_then(|mut out| {
-            io::copy(&mut source, &mut out)?;
-            out.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&part, &dest));
+    let target = format!("{MEDIA_DIR}/{id}.{ext}");
+    // Unique, so that imports running at the same time never share a file.
+    let temp = format!("{target}.{}.part", Uuid::now_v7().simple());
+    let path = data_dir.join(&temp);
+    let copied = File::create_new(&path).and_then(|mut out| {
+        io::copy(&mut source, &mut out)?;
+        out.sync_all()
+    });
     if let Err(e) = copied {
-        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(&path);
         return Err(AppError::MediaFile(format!("`{entry}`: {e}")));
     }
-    Ok(Some(file))
+    Ok(Some(Staged { id, temp, target }))
+}
+
+/// Gives a staged file its final name; never over a file that is there
+/// already, which may belong to another record. Called with the lock held.
+fn place(data_dir: &Path, staged: &Staged) -> Option<String> {
+    let target = data_dir.join(&staged.target);
+    if target.symlink_metadata().is_ok() {
+        return None;
+    }
+    std::fs::rename(data_dir.join(&staged.temp), &target)
+        .ok()
+        .map(|()| staged.target.clone())
 }
 
 impl App {
@@ -241,7 +237,7 @@ impl App {
         let id = package.manifest.tour.id;
         let data_dir = self.shared.data_dir.clone();
 
-        // Which files are needed; decided again below with the lock held.
+        // Which files are likely needed; decided for good below with the lock held.
         let wanted: Vec<Uuid> = {
             let inner = self.shared.inner();
             if inner.recording_track() == Some(id) {
@@ -253,8 +249,9 @@ impl App {
             }
             let mut wanted = Vec::new();
             for media in &package.manifest.media {
-                let gone = presence != Presence::Live;
-                if gone || !inner.storage.media_known(media.id)? {
+                // Recreating purges the tour's own media, which are known as tombstones.
+                let recreate = presence == Presence::Deleted;
+                if recreate || !inner.storage.media_known(media.id)? {
                     wanted.push(media.id);
                 }
             }
@@ -262,145 +259,182 @@ impl App {
         };
 
         // Copying the files may take long; without holding the app's lock.
-        let mut written = Written::default();
+        let mut staged: Vec<Staged> = Vec::new();
         let copied = (|| {
             std::fs::create_dir_all(data_dir.join(MEDIA_DIR))
                 .map_err(|e| AppError::MediaFile(e.to_string()))?;
             for media in &package.manifest.media {
-                if !wanted.contains(&media.id) || written.file_of(media.id).is_some() {
+                if !wanted.contains(&media.id) || staged.iter().any(|s| s.id == media.id) {
                     continue;
                 }
                 let Some((entry, ext)) = package_entry(media) else {
                     continue;
                 };
-                if let Some(file) = extract(&mut package.archive, entry, &data_dir, media.id, &ext)?
-                {
-                    written.files.push((media.id, file));
+                if let Some(s) = extract(&mut package.archive, entry, &data_dir, media.id, &ext)? {
+                    staged.push(s);
                 }
             }
             Ok(())
         })();
-        if let Err(e) = copied {
-            written.remove_except(&data_dir, &HashSet::new());
-            return Err(e);
+        let result = copied.and_then(|()| self.store_tour(&package, mode, &staged));
+        // Whatever was not placed under its final name.
+        for s in &staged {
+            let _ = std::fs::remove_file(data_dir.join(&s.temp));
         }
-
-        let mut kept = HashSet::new();
-        let mut created = false;
-        let result = self.store_tour(&package, mode, &written, &mut kept, &mut created);
-        if result.is_err() && created {
-            // Nothing of the tour stays, so neither do its files.
-            let _ = self.shared.inner().storage.purge_track(id);
-            kept.clear();
-        }
-        written.remove_except(&data_dir, &kept);
         result
     }
 
-    /// Stores what the package adds. `kept` collects the media whose files
-    /// were taken over; `created` tells whether the track was created.
+    /// Stores what the package adds, with the lock held throughout. Staged
+    /// files get their final names only for media that are stored; on an
+    /// error those of this call are removed again, with a track it created.
     fn store_tour(
         &self,
         package: &Package,
         mode: ImportMode,
-        written: &Written,
-        kept: &mut HashSet<Uuid>,
-        created: &mut bool,
+        staged: &[Staged],
     ) -> Result<TourImport, AppError> {
-        let manifest = &package.manifest;
-        let track = &package.track;
-        let id = manifest.tour.id;
-        let section_ids: Vec<Uuid> = manifest.sections.iter().map(|s| s.id).collect();
-        let (stats, _) = compute_section_stats(track, StatsParams::for_activity);
-        let now = now_ms();
-
+        let data_dir = &self.shared.data_dir;
         let mut inner = self.shared.inner();
-        let storage = &mut inner.storage;
-        let presence = storage.track_presence(id)?;
-        let track_changed = match presence {
-            Presence::Deleted if mode != ImportMode::Recreate => return Ok(deleted(manifest)),
-            Presence::Deleted | Presence::Absent => {
-                if presence == Presence::Deleted {
-                    storage.purge_track(id)?;
-                }
-                storage.import_track_with_ids(
-                    id,
-                    &section_ids,
-                    track,
-                    manifest.tour.activity,
-                    &stats,
-                    now,
-                )?;
-                *created = true;
-                None
-            }
-            Presence::Live => {
-                let changed = differs(storage, id, &section_ids, track)?;
-                if changed && mode == ImportMode::ReplaceTrack {
-                    storage.replace_segments(id, &section_ids, track, &stats, now)?;
-                }
-                Some(changed)
-            }
-        };
-        let current = storage.segment_ids(id)?;
-
-        let mut added = 0;
-        let mut seen = HashSet::new();
-        for media in &manifest.media {
-            if !seen.insert(media.id) || storage.media_known(media.id)? {
-                continue;
-            }
-            let file = written.file_of(media.id);
-            let text = media.text.as_deref();
-            if check(&self.shared.data_dir, media.kind, media.source, file, text).is_err() {
-                continue;
-            }
-            storage.add_media_with_id(
-                media.id,
-                &NewMedia {
-                    track_id: id,
-                    segment_id: media.section_id.filter(|s| current.contains(s)),
-                    kind: media.kind,
-                    source: media.source,
-                    time_ms: media.time_ms,
-                    lat: media.lat,
-                    lon: media.lon,
-                    file,
-                    text,
-                },
-                media.transcribed,
-                media.created_at_ms,
-                media.updated_at_ms,
-            )?;
-            kept.insert(media.id);
-            added += 1;
+        let mut placed: Vec<(Uuid, String)> = Vec::new();
+        let mut kept = HashSet::new();
+        let mut created = false;
+        let result = store_locked(
+            &mut inner.storage,
+            data_dir,
+            package,
+            mode,
+            staged,
+            (&mut placed, &mut kept, &mut created),
+        );
+        if result.is_err() && created {
+            // Nothing of the tour stays, so neither do its files.
+            let _ = inner.storage.purge_track(package.manifest.tour.id);
+            kept.clear();
         }
-
-        let replaced = track_changed == Some(true) && mode == ImportMode::ReplaceTrack;
-        if replaced {
-            // The sections are new: each medium goes to the one of its time.
-            let ranges = section_ranges(track, &current);
-            for media in storage.list_media(id)? {
-                let Some(time) = media.time_ms else {
-                    continue;
-                };
-                let section = section_for_time(&ranges, time);
-                if section != media.segment_id {
-                    storage.set_media_segment(media.id, section, now)?;
-                }
+        for (id, file) in &placed {
+            if !kept.contains(id) {
+                let _ = std::fs::remove_file(data_dir.join(file));
             }
         }
-
-        let track = storage.track(id)?;
-        Ok(match track_changed {
-            None => TourImport::Imported { track, added },
-            Some(track_changed) => TourImport::Merged {
-                track,
-                added,
-                track_changed,
-            },
-        })
+        result
     }
+}
+
+/// What [`store_locked`] did: files it placed, media it stored, whether it
+/// created the track.
+type Done<'a> = (
+    &'a mut Vec<(Uuid, String)>,
+    &'a mut HashSet<Uuid>,
+    &'a mut bool,
+);
+
+fn store_locked(
+    storage: &mut Storage,
+    data_dir: &Path,
+    package: &Package,
+    mode: ImportMode,
+    staged: &[Staged],
+    (placed, kept, created): Done<'_>,
+) -> Result<TourImport, AppError> {
+    let manifest = &package.manifest;
+    let track = &package.track;
+    let id = manifest.tour.id;
+    let section_ids: Vec<Uuid> = manifest.sections.iter().map(|s| s.id).collect();
+    let (stats, _) = compute_section_stats(track, StatsParams::for_activity);
+    let now = now_ms();
+
+    let presence = storage.track_presence(id)?;
+    let track_changed = match presence {
+        Presence::Deleted if mode != ImportMode::Recreate => return Ok(deleted(manifest)),
+        Presence::Deleted | Presence::Absent => {
+            if presence == Presence::Deleted {
+                storage.purge_track(id)?;
+            }
+            storage.import_track_with_ids(
+                id,
+                &section_ids,
+                track,
+                manifest.tour.activity,
+                &stats,
+                now,
+            )?;
+            *created = true;
+            None
+        }
+        Presence::Live => {
+            let changed = differs(storage, id, &section_ids, track)?;
+            if changed && mode == ImportMode::ReplaceTrack {
+                storage.replace_segments(id, &section_ids, track, &stats, now)?;
+            }
+            Some(changed)
+        }
+    };
+    let current = storage.segment_ids(id)?;
+
+    let mut added = 0;
+    let mut seen = HashSet::new();
+    for media in &manifest.media {
+        // Known media stay as Base has them, files included.
+        if !seen.insert(media.id) || storage.media_known(media.id)? {
+            continue;
+        }
+        let file = staged
+            .iter()
+            .find(|s| s.id == media.id)
+            .and_then(|s| place(data_dir, s));
+        if let Some(file) = &file {
+            placed.push((media.id, file.clone()));
+        }
+        let file = file.as_deref();
+        let text = media.text.as_deref();
+        if check(data_dir, media.kind, media.source, file, text).is_err() {
+            continue;
+        }
+        storage.add_media_with_id(
+            media.id,
+            &NewMedia {
+                track_id: id,
+                segment_id: media.section_id.filter(|s| current.contains(s)),
+                kind: media.kind,
+                source: media.source,
+                time_ms: media.time_ms,
+                lat: media.lat,
+                lon: media.lon,
+                file,
+                text,
+            },
+            media.transcribed,
+            media.created_at_ms,
+            media.updated_at_ms,
+        )?;
+        kept.insert(media.id);
+        added += 1;
+    }
+
+    let replaced = track_changed == Some(true) && mode == ImportMode::ReplaceTrack;
+    if replaced {
+        // The sections are new: each medium goes to the one of its time.
+        let ranges = section_ranges(track, &current);
+        for media in storage.list_media(id)? {
+            let Some(time) = media.time_ms else {
+                continue;
+            };
+            let section = section_for_time(&ranges, time);
+            if section != media.segment_id {
+                storage.set_media_segment(media.id, section, now)?;
+            }
+        }
+    }
+
+    let track = storage.track(id)?;
+    Ok(match track_changed {
+        None => TourImport::Imported { track, added },
+        Some(track_changed) => TourImport::Merged {
+            track,
+            added,
+            track_changed,
+        },
+    })
 }
 
 fn deleted(manifest: &TourManifest) -> TourImport {

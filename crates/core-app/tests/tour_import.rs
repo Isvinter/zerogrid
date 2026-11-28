@@ -560,6 +560,82 @@ fn hostile_paths_are_ignored() {
     assert_eq!(files_below(&p.b.media_dir()).len(), 4);
 }
 
+/// Every live medium of `track` in `app` that names a file has it.
+fn assert_files_present(app: &App, data: &Path, track: Uuid) {
+    for m in media_of(app, track).values() {
+        if let Some(file) = &m.record.file {
+            assert!(data.join(file).is_file(), "{file} of {}", m.record.id);
+        }
+    }
+    let parts: Vec<_> = files_below(&app.media_dir())
+        .into_iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "part"))
+        .collect();
+    assert!(parts.is_empty(), "{parts:?}");
+}
+
+#[test]
+fn media_known_from_another_tour_keep_their_files() {
+    let p = pair("known-elsewhere");
+    let tour = build_tour(&p.a);
+    let zip = export(&p, &tour, "tour.zip");
+    imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    let photo = p.b.media_dir().join(format!("{}.jpg", tour.photos[0]));
+    let before = std::fs::read(&photo).unwrap();
+
+    // Another tour whose media carry the same ids, with other content.
+    let other = p.dir.join("out/other.zip");
+    std::fs::copy(&zip, &other).unwrap();
+    let other_id = Uuid::now_v7();
+    rewrite(&other, |manifest, _, entries| {
+        manifest.tour.id = other_id;
+        for section in &mut manifest.sections {
+            section.id = Uuid::now_v7();
+        }
+        for (name, data) in entries.iter_mut() {
+            if name.starts_with("fotos/") {
+                *data = b"other".to_vec();
+            }
+        }
+    });
+    let (track, added) = imported(p.b.import_tour(&other, ImportMode::Default).unwrap());
+    assert_eq!(track.id, other_id);
+    assert_eq!(added, 0);
+    assert_eq!(std::fs::read(&photo).unwrap(), before);
+    assert_eq!(media_of(&p.b, tour.id).len(), 6);
+    assert_files_present(&p.b, &p.dir.join("b"), tour.id);
+
+    // Recreating the other tour after deleting it leaves them alone as well.
+    p.b.delete_track(other_id).unwrap();
+    let (_, added) = imported(p.b.import_tour(&other, ImportMode::Recreate).unwrap());
+    assert_eq!(added, 0);
+    assert_eq!(std::fs::read(&photo).unwrap(), before);
+    assert_files_present(&p.b, &p.dir.join("b"), tour.id);
+}
+
+#[test]
+fn imports_at_the_same_time_leave_every_record_its_file() {
+    for round in 0..4 {
+        let p = pair(&format!("parallel-{round}"));
+        let tour = build_tour(&p.a);
+        let zip = export(&p, &tour, "tour.zip");
+        let results: Vec<TourImport> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..3)
+                .map(|_| s.spawn(|| p.b.import_tour(&zip, ImportMode::Default).unwrap()))
+                .collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        let firsts = results
+            .iter()
+            .filter(|r| matches!(r, TourImport::Imported { added: 6, .. }))
+            .count();
+        assert_eq!(firsts, 1, "{results:?}");
+        assert_eq!(media_of(&p.b, tour.id).len(), 6);
+        assert_files_present(&p.b, &p.dir.join("b"), tour.id);
+        assert_eq!(files_below(&p.b.media_dir()).len(), 5);
+    }
+}
+
 #[test]
 fn voice_note_without_file_keeps_text() {
     let p = pair("voice-text");
