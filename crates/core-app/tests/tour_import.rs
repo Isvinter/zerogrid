@@ -467,6 +467,319 @@ fn changed_track_is_reported_then_replaced() {
     assert_eq!((added, changed), (0, false));
 }
 
+/// Splits the last section of the package (points 31..=50) after point 42;
+/// returns the new section's id, to which the voice note (point 45) then belongs.
+fn split_last_section(zip: &Path) -> Uuid {
+    let split = Uuid::now_v7();
+    rewrite(zip, |manifest, gpx, _| {
+        let track = &mut gpx.tracks[0];
+        let mut tail = track.segments[2].clone();
+        tail.points = track.segments[2].points.split_off(12);
+        tail.reason = SegmentReason::ActivityChange;
+        track.segments.push(tail);
+        let mut info: SectionInfo = manifest.sections[2].clone();
+        info.id = split;
+        info.index = 3;
+        info.reason = SegmentReason::ActivityChange;
+        manifest.sections.push(info);
+        for m in &mut manifest.media {
+            if m.kind == MediaKind::Voice {
+                m.section_id = Some(split);
+            }
+        }
+    });
+    split
+}
+
+/// Adds a text note for the whole tour to a package, taken at point `point`.
+fn add_whole_tour_note(zip: &Path, text: Uuid, point: i64) -> Uuid {
+    let id = Uuid::now_v7();
+    rewrite(zip, |manifest, _, _| {
+        let mut note = manifest
+            .media
+            .iter()
+            .find(|m| m.id == text)
+            .unwrap()
+            .clone();
+        note.id = id;
+        note.section_id = None;
+        note.time_ms = Some(time(point));
+        manifest.media.push(note);
+    });
+    id
+}
+
+#[test]
+fn declined_track_change_assigns_new_media_by_time() {
+    let p = pair("declined");
+    let tour = build_tour(&p.a);
+    let first = export(&p, &tour, "one.zip");
+    rewrite(&first, |manifest, _, _| {
+        manifest.media.retain(|m| m.kind != MediaKind::Voice);
+    });
+    imported(p.b.import_tour(&first, ImportMode::Default).unwrap());
+
+    let second = export(&p, &tour, "two.zip");
+    split_last_section(&second);
+    let whole = add_whole_tour_note(&second, tour.text, 10);
+    let result = merged(p.b.import_tour(&second, ImportMode::Default).unwrap());
+    assert_eq!(result, (2, true));
+    assert_eq!(p.b.section_ids(tour.id).unwrap(), tour.sections);
+    let media = media_of(&p.b, tour.id);
+    // Base does not have its section: by its time it is in the last one.
+    let voice = &media[&tour.voice].record;
+    assert_eq!(voice.segment_id, Some(tour.sections[2]));
+    // For the whole tour, although its time lies within a section.
+    assert_eq!(media[&whole].record.segment_id, None);
+}
+
+#[test]
+fn whole_tour_media_stay_there_when_the_track_is_replaced() {
+    let p = pair("whole-tour");
+    let tour = build_tour(&p.a);
+    let first = export(&p, &tour, "one.zip");
+    let whole = add_whole_tour_note(&first, tour.text, 10);
+    // A note of the last section without a time.
+    rewrite(&first, |manifest, _, _| {
+        for m in manifest.media.iter_mut().filter(|m| m.id == tour.text) {
+            m.section_id = Some(tour.sections[2]);
+            m.time_ms = None;
+        }
+    });
+    imported(p.b.import_tour(&first, ImportMode::Default).unwrap());
+    let own =
+        p.b.add_track_media(
+            tour.id,
+            None,
+            MediaInput {
+                kind: MediaKind::Text,
+                source: MediaSource::Typed,
+                file: None,
+                text: Some("In Base geschrieben".to_owned()),
+                time_ms: Some(time(25)),
+                lat: None,
+                lon: None,
+            },
+        )
+        .unwrap()
+        .record
+        .id;
+
+    // The last section is gone; two new ones are in its place.
+    let second = export(&p, &tour, "two.zip");
+    let instead = Uuid::now_v7();
+    rewrite(&second, |manifest, _, _| {
+        manifest.sections[2].id = instead;
+        for m in &mut manifest.media {
+            m.section_id = m
+                .section_id
+                .map(|s| if s == tour.sections[2] { instead } else { s });
+        }
+    });
+    let split = split_last_section(&second);
+    let new_whole = add_whole_tour_note(&second, tour.text, 35);
+    let result = merged(p.b.import_tour(&second, ImportMode::ReplaceTrack).unwrap());
+    assert_eq!(result, (1, true));
+
+    let media = media_of(&p.b, tour.id);
+    let section = |id: Uuid| media[&id].record.segment_id;
+    for id in [whole, own, new_whole] {
+        assert_eq!(section(id), None, "{:?}", media[&id].record.time_ms);
+    }
+    assert_eq!(section(tour.photos[0]), Some(tour.sections[0]));
+    assert_eq!(section(tour.photos[2]), Some(tour.sections[1]));
+    assert_eq!(section(tour.photos[3]), Some(instead));
+    assert_eq!(section(tour.voice), Some(split));
+    // Its section is gone and it has no time.
+    assert_eq!(section(tour.text), None);
+}
+
+/// Imports a package, then again with `edit`: that counts as a changed track,
+/// which Base keeps unless told to replace it, and then no longer differs.
+fn assert_change_is_asked_and_taken_over(
+    name: &str,
+    edit: impl Fn(&mut TourManifest, &mut GpxDocument),
+) {
+    let p = pair(name);
+    let tour = build_tour(&p.a);
+    let zip = export(&p, &tour, "tour.zip");
+    imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    let unchanged = merged(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(unchanged, (0, false), "{name}");
+    rewrite(&zip, |manifest, gpx, _| edit(manifest, gpx));
+    let before = p.b.track_detail(tour.id).unwrap();
+    let asked = merged(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(asked, (0, true), "{name}");
+    assert_eq!(p.b.track_detail(tour.id).unwrap(), before, "{name}");
+
+    let replaced = merged(p.b.import_tour(&zip, ImportMode::ReplaceTrack).unwrap());
+    assert_eq!(replaced, (0, true), "{name}");
+    assert_eq!(p.b.section_ids(tour.id).unwrap(), tour.sections);
+    let mut gpx = String::new();
+    let mut manifest = None;
+    rewrite(&zip, |m, doc, _| {
+        gpx = write_gpx(doc).unwrap();
+        manifest = Some(m.clone());
+    });
+    let mut expected = parse_gpx(&gpx).unwrap().tracks.remove(0);
+    let activity = manifest.unwrap().tour.activity;
+    expected.activity = Some(activity);
+    let detail = p.b.track_detail(tour.id).unwrap();
+    assert_eq!(detail.record.activity, activity, "{name}");
+    for (i, section) in detail.sections.iter().enumerate() {
+        assert_eq!(section.activity, expected.segment_activity(i), "{name} {i}");
+        assert_eq!(section.reason, expected.segments[i].reason, "{name} {i}");
+    }
+    let (stats, sections) =
+        core_track::compute_section_stats(&expected, core_track::StatsParams::for_activity);
+    assert_eq!(detail.record.stats, Some(stats), "{name}");
+    let shown: Vec<_> = detail.sections.iter().map(|s| s.stats.clone()).collect();
+    assert_eq!(shown, sections, "{name}");
+
+    let again = merged(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(again, (0, false), "{name}");
+}
+
+#[test]
+fn a_changed_activity_or_reason_counts_as_a_changed_track() {
+    use core_track::Activity;
+    assert_change_is_asked_and_taken_over("activity", |manifest, gpx| {
+        gpx.tracks[0].segments[2].activity = Some(Activity::SkiTour);
+        manifest.sections[2].activity = "ski_tour".to_owned();
+    });
+    assert_change_is_asked_and_taken_over("reason", |manifest, gpx| {
+        // No rest any more: its distance and time count differently.
+        gpx.tracks[0].segments[1].reason = SegmentReason::Resume;
+        manifest.sections[1].reason = SegmentReason::Resume;
+    });
+    // The tour's own activity, with sections that name one and that do not.
+    assert_change_is_asked_and_taken_over("tour-activity", |manifest, _| {
+        manifest.tour.activity = Activity::Bike;
+    });
+    assert_change_is_asked_and_taken_over("no-activity", |manifest, gpx| {
+        manifest.tour.activity = Activity::Bike;
+        gpx.tracks[0].segments[0].activity = None;
+    });
+}
+
+/// Every activity and reason, and none at all, come through a package
+/// unchanged: else each import would ask whether to replace the track.
+#[test]
+fn unchanged_tours_never_count_as_changed() {
+    use core_track::Activity;
+    let plain = |extensions: &str, kind: &str, shift: i64| {
+        let points: String = (shift..shift + 3).map(point_xml).collect();
+        format!("<trkseg>{points}{extensions}</trkseg>{kind}")
+    };
+    let mut parts = vec![
+        // Without extensions, without a value each, and with unknown values.
+        plain("", "", 0),
+        plain(
+            "<extensions><zg:section reason=\"gap\"/></extensions>",
+            "",
+            3,
+        ),
+        plain(
+            "<extensions><zg:section activity=\"mtb\"/></extensions>",
+            "",
+            6,
+        ),
+        plain(
+            "<extensions><zg:section activity=\"flying\" reason=\"magic\"/></extensions>",
+            "",
+            9,
+        ),
+    ];
+    for activity in Activity::ALL {
+        for reason in SegmentReason::ALL {
+            let section = format!(
+                "<extensions><zg:section activity=\"{}\" reason=\"{}\"/></extensions>",
+                activity.as_str(),
+                reason.as_str()
+            );
+            let at = 3 * i64::try_from(parts.len()).unwrap();
+            parts.push(plain(&section, "", at));
+        }
+    }
+    let gpx = format!(
+        "<?xml version=\"1.0\"?><gpx version=\"1.1\" creator=\"t\" \
+         xmlns=\"http://www.topografix.com/GPX/1/1\" xmlns:zg=\"urn:zerogrid:gpx:1\">\
+         <trk><name>T</name>{}</trk></gpx>",
+        parts.concat()
+    );
+    for activity in Activity::ALL {
+        let p = pair(&format!("unchanged-{}", activity.as_str()));
+        let id = p.a.import_gpx(&gpx, Some(activity)).unwrap()[0].id;
+        let zip = p.dir.join("out/tour.zip");
+        p.a.export_tour(id, &zip, 60).unwrap();
+        imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+        // Again, a fresh export, and back where it came from.
+        for _ in 0..2 {
+            let again = merged(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+            assert_eq!(again, (0, false), "{activity:?}");
+            p.a.export_tour(id, &zip, 60).unwrap();
+        }
+        p.b.export_tour(id, &zip, 60).unwrap();
+        for app in [&p.a, &p.b] {
+            let back = merged(app.import_tour(&zip, ImportMode::Default).unwrap());
+            assert_eq!(back, (0, false), "{activity:?}");
+        }
+    }
+}
+
+/// Files left behind, as after a crash between their names and their records.
+#[test]
+fn leftover_files_do_not_block_media() {
+    let p = pair("leftover");
+    let tour = build_tour(&p.a);
+    p.a.set_media_text(tour.voice, "In Trail transkribiert")
+        .unwrap();
+    let zip = export(&p, &tour, "tour.zip");
+    std::fs::create_dir_all(p.b.media_dir()).unwrap();
+    let left = [
+        p.b.media_dir().join(format!("{}.jpg", tour.photos[0])),
+        p.b.media_dir().join(format!("{}.m4a", tour.voice)),
+    ];
+    for file in &left {
+        std::fs::write(file, b"left behind").unwrap();
+    }
+
+    let (_, added) = imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(added, 6);
+    let again = merged(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(again, (0, false));
+    let media = media_of(&p.b, tour.id);
+    for (id, source, ext) in [
+        (tour.photos[0], "a.jpg", "jpg"),
+        (tour.voice, "voice.m4a", "m4a"),
+    ] {
+        let file = media[&id].record.file.clone().unwrap();
+        assert!(file.starts_with(&format!("media/{id}-")), "{file}");
+        assert!(file.ends_with(&format!(".{ext}")), "{file}");
+        let path = p.b.media_path(id).unwrap();
+        assert_eq!(path, p.dir.join("b").join(&file));
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            std::fs::read(fixture_src(source)).unwrap()
+        );
+    }
+    for file in &left {
+        assert_eq!(std::fs::read(file).unwrap(), b"left behind");
+    }
+
+    // Its name does not get in the way of handing the tour on or deleting it.
+    let out = p.dir.join("out/from-b.zip");
+    p.b.export_tour(tour.id, &out, 60).unwrap();
+    let names: Vec<String> = read_zip(&out).into_iter().map(|(n, _)| n).collect();
+    assert!(names.contains(&format!("fotos/{}.jpg", tour.photos[0])));
+    assert!(names.contains(&format!("notizen/{}.m4a", tour.voice)));
+    let photo = p.b.media_path(tour.photos[0]).unwrap();
+    p.b.delete_media(tour.photos[0]).unwrap();
+    assert!(!photo.exists());
+    p.b.delete_track(tour.id).unwrap();
+    assert_eq!(files_below(&p.b.media_dir()).len(), left.len());
+}
+
 #[test]
 fn deleted_tour_asks_then_recreates() {
     let p = pair("deleted");

@@ -212,8 +212,8 @@ impl Storage {
     }
 
     /// Replaces the segments and points of a track by those of `new`, under
-    /// the given ids, and updates its statistics. Media of segments that are
-    /// gone move to the whole track.
+    /// the given ids, and updates its statistics and, if `new` names one, its
+    /// activity. Media of segments that are gone move to the whole track.
     pub fn replace_segments(
         &mut self,
         track: Uuid,
@@ -225,9 +225,16 @@ impl Storage {
         check_segment_ids(segment_ids, new)?;
         let tx = self.conn.transaction()?;
         let changed = tx.execute(
-            "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4, rev = rev + 1
+            "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4,
+             activity = COALESCE(?5, activity), rev = rev + 1
              WHERE id = ?1 AND deleted_at IS NULL",
-            params![track, stats_to_json(stats)?, last_point_time(new), now_ms],
+            params![
+                track,
+                stats_to_json(stats)?,
+                last_point_time(new),
+                now_ms,
+                new.activity.map(Activity::as_str)
+            ],
         )?;
         if changed == 0 {
             return Err(StorageError::NotFound(track));
