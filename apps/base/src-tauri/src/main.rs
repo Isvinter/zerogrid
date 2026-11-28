@@ -107,6 +107,7 @@ fn main() -> ExitCode {
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,
+            whisper::whisper_set_language,
             whisper::media_transcribe,
             commands::location_start_replay,
             commands::location_start_gpsd,

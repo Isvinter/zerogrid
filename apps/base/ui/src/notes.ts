@@ -1,0 +1,359 @@
+/**
+ * The notes of the selected tour: their list, the editor with playing and
+ * transcribing voice notes, and the note pins on the map.
+ */
+import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
+import { t } from "./i18n";
+import { NOTE_ICONS } from "./icons";
+import type { MapView, NotePin } from "./map";
+import type { SpeechSettings } from "./speech";
+import { clock, type ToursPanel } from "./tours";
+
+/** What the notes need from the page around them. */
+export interface NotesHost {
+  showMessage(text: string): void;
+  showError(e: unknown): void;
+}
+
+/** How much of a note its line in the list shows. */
+const PREVIEW_LENGTH = 60;
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const isNote = (media: MediaDetail) => media.record.kind !== "photo";
+
+/** The pins of a tour's notes; a note without a place has none. */
+export function notePins(detail: TrackDetail): NotePin[] {
+  return detail.media
+    .filter(isNote)
+    .flatMap(({ record: { id, lat, lon } }) => (lat === null || lon === null ? [] : [{ id, lat, lon }]));
+}
+
+function preview(text: string): string {
+  const letters = [...text.trim().replace(/\s+/g, " ")];
+  return letters.length > PREVIEW_LENGTH ? `${letters.slice(0, PREVIEW_LENGTH).join("")}…` : letters.join("");
+}
+
+/** A text on its way to the core. It stays, marked as failed, if that fails. */
+interface Edit {
+  text: string;
+  failed: boolean;
+}
+
+export class NotesTab {
+  private detail: TrackDetail | null = null;
+  /** The note in the editor. */
+  private current: string | null = null;
+  /** The text last put into or taken from the editor; anything else in it is a new edit. */
+  private base = "";
+  /** The note the editor was last filled for. */
+  private filledFor: string | null = null;
+  /** Texts the core does not have yet. */
+  private readonly edits = new Map<string, Edit>();
+  /** Saves run one after the other, so that the last edit wins. */
+  private saves: Promise<void> = Promise.resolve();
+  /** The note the player is for. */
+  private audioFor: string | null = null;
+  private readonly transcribing = new Set<string>();
+  /** The tour each note on the map belongs to. */
+  private owner = new Map<string, string>();
+
+  constructor(
+    view: MapView,
+    private readonly tours: ToursPanel,
+    private readonly speech: SpeechSettings,
+    private readonly host: NotesHost,
+  ) {
+    const text = $<HTMLTextAreaElement>("note-text");
+    text.setAttribute("aria-label", t("notes.text"));
+    text.addEventListener("change", () => this.save());
+    text.addEventListener("blur", () => this.save());
+    text.addEventListener("input", () => this.renderButtons());
+    $("note-new").addEventListener("click", this.action(() => this.add()));
+    $("note-transcribe").addEventListener("click", this.action(() => this.transcribe()));
+    $("note-delete-audio").addEventListener("click", this.action(() => this.deleteAudio()));
+    $("note-delete").addEventListener("click", this.action(() => this.deleteCurrent()));
+    speech.onChange(() => this.renderButtons());
+    tours.onSelect((detail) => this.update(detail));
+    tours.onShown((details) => {
+      this.owner = new Map(details.flatMap((d) => d.media.filter(isNote).map((m) => [m.record.id, d.record.id])));
+      view.setNotePins(details.flatMap(notePins));
+    });
+    view.onNotePin((id) => this.action(() => this.openFromPin(id))());
+  }
+
+  /** Leaving the "Touren" section saves the text and stops the voice. */
+  setActive(active: boolean): void {
+    if (active) return;
+    this.save();
+    $("note-audio").querySelector("audio")?.pause();
+  }
+
+  /** The selected tour or its notes changed. */
+  private update(detail: TrackDetail | null): void {
+    // Belongs to the tour shown until now, so it comes before the switch.
+    if (detail?.record.id !== this.detail?.record.id) {
+      this.save();
+      this.current = null;
+    }
+    this.detail = detail;
+    if (this.current !== null && !this.find(this.current)) this.current = null;
+    this.render();
+  }
+
+  private find(id: string | null): MediaDetail | undefined {
+    return this.detail?.media.find((media) => media.record.id === id && isNote(media));
+  }
+
+  private textOf(note: MediaDetail): string {
+    return this.edits.get(note.record.id)?.text ?? note.record.text ?? "";
+  }
+
+  private open(id: string): void {
+    if (!this.find(id)) return;
+    if (id !== this.current) this.save();
+    this.current = id;
+    this.render();
+    document.querySelector(`#note-list li[data-id="${id}"]`)?.scrollIntoView({ block: "nearest" });
+    // The program or the model may have been installed meanwhile.
+    this.speech.refresh().catch((e) => this.host.showError(e));
+  }
+
+  private async openFromPin(id: string): Promise<void> {
+    const tour = this.owner.get(id);
+    if (tour !== undefined && tour !== this.detail?.record.id) await this.tours.select(tour);
+    this.tours.showTab("notes");
+    this.open(id);
+  }
+
+  /** Saves the text in the editor if it was edited. */
+  private save(): void {
+    const note = this.find(this.current);
+    if (!note || this.filledFor !== note.record.id) return;
+    const { id, kind } = note.record;
+    const text = $<HTMLTextAreaElement>("note-text").value;
+    const before = this.edits.get(id);
+    if (text === this.base && !before?.failed) return;
+    if (!before && text === (note.record.text ?? "")) {
+      this.base = text;
+      return;
+    }
+    if (kind === "text" && text.trim() === "") {
+      this.host.showMessage(t("notes.text_required"));
+      return;
+    }
+    const edit: Edit = { text, failed: false };
+    this.edits.set(id, edit);
+    this.base = text;
+    this.render();
+    this.saves = this.saves.then(async () => {
+      try {
+        this.tours.replaceMedia(await api.mediaSetText(id, text));
+        if (this.edits.get(id) === edit) this.edits.delete(id);
+      } catch (e) {
+        edit.failed = true;
+        this.host.showError(e);
+      }
+      this.render();
+    });
+  }
+
+  /** Saves and waits for it; `false` if the text of `id` could not be saved. */
+  private async saved(id: string): Promise<boolean> {
+    this.save();
+    await this.saves;
+    return !this.edits.has(id);
+  }
+
+  private async add(): Promise<void> {
+    const track = this.detail?.record.id;
+    if (track === undefined) return;
+    const button = $<HTMLButtonElement>("note-new");
+    button.disabled = true;
+    try {
+      this.save();
+      const note = await api.noteAdd(track, this.tours.selectedSection(), t("notes.new_text"));
+      await this.tours.reload();
+      if (!this.find(note.record.id)) return;
+      this.open(note.record.id);
+      $<HTMLTextAreaElement>("note-text").focus();
+      $<HTMLTextAreaElement>("note-text").select();
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  private async transcribe(): Promise<void> {
+    const id = this.current;
+    if (id === null || this.transcribing.has(id) || !(await this.saved(id))) return;
+    const note = this.find(id);
+    if (!note) return;
+    if (this.textOf(note).trim() !== "" && !(await this.tours.confirm(t("notes.transcribe.confirm")))) return;
+    this.transcribing.add(id);
+    this.render();
+    try {
+      this.tours.replaceMedia(await api.mediaTranscribe(id));
+    } finally {
+      this.transcribing.delete(id);
+      this.render();
+    }
+  }
+
+  private async deleteAudio(): Promise<void> {
+    const id = this.current;
+    if (id === null || !(await this.tours.confirm(t("notes.delete_audio.confirm")))) return;
+    if (!(await this.saved(id))) return;
+    this.tours.replaceMedia(await api.mediaDeleteAudio(id));
+    this.render();
+  }
+
+  private async deleteCurrent(): Promise<void> {
+    const id = this.current;
+    if (id === null || !(await this.tours.confirm(t("notes.delete_confirm")))) return;
+    // A save still running would fail on the deleted note.
+    await this.saves;
+    await api.mediaDelete(id);
+    this.edits.delete(id);
+    if (this.current === id) this.current = null;
+    await this.tours.reload();
+  }
+
+  private render(): void {
+    this.renderList();
+    this.renderEditor();
+  }
+
+  /**
+   * Updates the lines in place. Leaving the text field saves and renders between
+   * the press and the release of the mouse; a replaced line would lose the click.
+   */
+  private renderList(): void {
+    const list = $("note-list");
+    const notes = this.detail?.media.filter(isNote) ?? [];
+    $("note-none").hidden = notes.length > 0;
+    const known = new Map(
+      [...list.querySelectorAll<HTMLElement>("li[data-id]")].map((item) => [item.dataset.id, item]),
+    );
+    const items = notes.map((note) => {
+      const item = known.get(note.record.id) ?? this.listItem(note);
+      item.classList.toggle("selected", note.record.id === this.current);
+      const text = preview(this.textOf(note));
+      item.querySelector(".text")!.textContent =
+        text === "" && note.record.kind === "voice" ? t("notes.untranscribed") : text;
+      return item;
+    });
+    if (items.length !== list.children.length || items.some((item, i) => item !== list.children[i])) {
+      list.replaceChildren(...items);
+    }
+  }
+
+  private listItem(note: MediaDetail): HTMLElement {
+    const { id, kind, time_ms } = note.record;
+    const item = document.createElement("li");
+    item.dataset.id = id;
+    item.dataset.kind = kind;
+    const icon = document.createElement("span");
+    icon.className = "icon";
+    icon.innerHTML = kind === "voice" ? NOTE_ICONS.voice : NOTE_ICONS.text;
+    const time = document.createElement("span");
+    time.className = "meta";
+    time.textContent = time_ms === null ? "" : clock(time_ms);
+    const text = document.createElement("span");
+    text.className = "text";
+    item.append(icon, time, text);
+    item.addEventListener("click", () => this.open(id));
+    return item;
+  }
+
+  private renderEditor(): void {
+    const note = this.find(this.current);
+    const text = $<HTMLTextAreaElement>("note-text");
+    $("note-editor").hidden = !note;
+    this.renderAudio(note);
+    if (!note) {
+      this.filledFor = null;
+      return;
+    }
+    const { id } = note.record;
+    // What is being typed stays as it is.
+    if (this.filledFor !== id || text.value === this.base) {
+      this.base = this.textOf(note);
+      if (this.filledFor !== id || text.value !== this.base) text.value = this.base;
+      this.filledFor = id;
+    }
+    // Its result would replace what is typed meanwhile.
+    text.readOnly = this.transcribing.has(id);
+    this.renderButtons();
+  }
+
+  /** The player stays while the note keeps its audio, so that it goes on playing. */
+  private renderAudio(note: MediaDetail | undefined): void {
+    const id = note?.record.kind === "voice" && note.record.file !== null ? note.record.id : null;
+    if (id === this.audioFor) return;
+    this.audioFor = id;
+    const holder = $("note-audio");
+    const old = holder.querySelector("audio");
+    if (old) {
+      // A player goes on playing after it left the page.
+      old.pause();
+      if (old.src !== "") URL.revokeObjectURL(old.src);
+    }
+    holder.replaceChildren();
+    if (id === null) return;
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "metadata";
+    holder.append(audio);
+    this.loadAudio(audio, id).catch((e) => this.host.showError(e));
+  }
+
+  /**
+   * WebKitGTK's player refuses the `media` scheme itself (pictures and `fetch`
+   * may use it), so the short recording is fetched and played from memory.
+   */
+  private async loadAudio(audio: HTMLAudioElement, id: string): Promise<void> {
+    const response = await fetch(mediaUrl(id));
+    if (!response.ok) throw new Error(`voice note: ${response.status}`);
+    const data = await response.blob();
+    // Another note may be open by now.
+    if (audio.isConnected) audio.src = URL.createObjectURL(data);
+  }
+
+  private renderButtons(): void {
+    const note = this.find(this.current);
+    if (!note) return;
+    const { id, kind, file } = note.record;
+    const voice = kind === "voice";
+    const busy = this.transcribing.has(id);
+    const transcribe = $<HTMLButtonElement>("note-transcribe");
+    const reason = this.whyNotTranscribe(file !== null);
+    // WebKit may show no tooltip for a disabled button, so its wrapper has it too.
+    const wrapper = $("note-transcribe-wrap");
+    wrapper.hidden = !voice;
+    wrapper.title = reason;
+    transcribe.title = reason;
+    transcribe.disabled = busy || reason !== "";
+    transcribe.textContent = t(busy ? "notes.transcribing" : "notes.transcribe");
+    $("note-delete-audio").hidden = !voice || file === null || $<HTMLTextAreaElement>("note-text").value.trim() === "";
+    $<HTMLButtonElement>("note-delete-audio").disabled = busy;
+    $<HTMLButtonElement>("note-delete").disabled = busy;
+  }
+
+  /** Why a voice note cannot be transcribed; empty if it can. */
+  private whyNotTranscribe(hasAudio: boolean): string {
+    const status = this.speech.status();
+    if (!hasAudio) return t("error.media_no_audio");
+    if (!status) return t("notes.transcribe.checking");
+    if (status.program === null) return t("error.whisper_missing");
+    if (!status.model) return t("error.whisper_model_missing");
+    return "";
+  }
+
+  /** Runs a user action and reports failures in the message line. */
+  private action(run: () => Promise<void>): () => void {
+    return () => {
+      this.host.showMessage("");
+      run().catch((e) => this.host.showError(e));
+    };
+  }
+}

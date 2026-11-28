@@ -64,7 +64,8 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   Karte (die Fotos einer Pause an einem Pin, nahe Pins je nach Zoom zusammengefasst; die Maus
   über einem Pin mit mehreren Fotos zeigt Vorschaubilder) und im Filmstreifen unter der Karte.
   Ein Klick öffnet das Foto groß rechts neben der Karte; ◀/▶ oder die Pfeiltasten blättern,
-  Escape schließt, 🗑 löscht nach Rückfrage. Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
+  Escape schließt, 🗑 löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
+  und bearbeiten (siehe [Touren](#touren)). Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
   Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
 - **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
   herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen und
@@ -76,12 +77,15 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
     unterbrochen ist, trägt das Symbol der Einstellungen einen Punkt.
   - **Position → „GPX-Simulation …“** spielt eine GPX-Datei als GPS-Empfänger ab (1× bis
     100×). Beispiele liegen in `fixtures/gpx/real/`.
+- **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
+  lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
 - **Einstellungen → Über / Datenquellen** – Attribution der installierten Regionen und der
   Software.
 
 Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `outdoor.sqlite`,
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
-`region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`.
+`region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
+Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 
 | Umgebungsvariable | Wirkung |
 |---|---|
@@ -90,7 +94,9 @@ Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 | `OUTDOOR_STARTUP_PROBE=1` | gibt aus, wann die Seite bereit und die Karte gezeichnet war, beendet die App |
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst (Simulation, Start, Pause, Fortsetzen, Stopp), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
 | `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, gibt das Ergebnis als JSON aus, beendet die App |
-| `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`) |
+| `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz); dann muss `OUTDOOR_WHISPER_MODEL_URL` auf einen lokalen, langsamen Testserver zeigen |
+| `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
+| `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
 | `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>` | wählt das Gebiet über die Oberfläche, baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_REPO=<ordner>` | Projektordner mit `scripts/build-region.sh` für „Region bauen“ (Standard: der Ordner, aus dem die App gebaut wurde) |
@@ -99,6 +105,35 @@ Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
+
+## Touren
+
+- **Import:** „Importieren …“ oder Dateien auf das Fenster ziehen. Ein Tourpaket aus Trail (ZIP)
+  legt die Tour mit Abschnitten, Fotos und Notizen an. Nach dem ersten Import gilt, was in Base
+  steht: Ein zweiter Import bringt nur neue Fotos und Notizen dazu. Base fragt, bevor es einen
+  geänderten Track ersetzt oder eine gelöschte Tour neu anlegt. GPX-Dateien werden eigene Touren.
+- **Fotos:** im Filmstreifen und als Pins auf der Karte. ＋ im Filmstreifen fügt der gewählten
+  Tour Fotos hinzu; ihr Ort kommt aus dem Foto oder aus der Aufnahmezeit und dem Track.
+- **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
+  eine Notiz im Textfeld; gespeichert wird beim Verlassen des Felds und beim Wechsel zu einer
+  anderen Notiz oder Tour. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“
+  gewählt ist, sonst zur ganzen Tour. Notizen mit Ort sind kleine graue Pins; ein Klick darauf
+  öffnet die Notiz.
+- **Transkription:** „Transkribieren“ wandelt eine Sprachnotiz auf diesem Rechner in Text um.
+  „Audio löschen“ entfernt danach nach Rückfrage die Aufnahme, der Text bleibt. Nötig sind
+  `ffmpeg`, whisper.cpp und das Sprachmodell.
+
+whisper.cpp mit CUDA bauen (braucht Git, CMake, einen C++-Compiler und das CUDA-Toolkit):
+
+```sh
+git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+cmake -B build -DGGML_CUDA=1 && cmake --build build -j --config Release
+```
+
+Danach `build/bin/whisper-cli` in den PATH legen (am besten als Link, damit das Programm seine
+Bibliotheken im Ordner `build` findet) oder `OUTDOOR_WHISPER` auf das Programm setzen. Das
+Sprachmodell (1,6 GB) lädt Base einmalig unter **Einstellungen → Spracherkennung**; danach geht
+alles offline. Dort steht auch die Sprache: Deutsch oder automatisch erkennen.
 
 ## Offline-Karten
 

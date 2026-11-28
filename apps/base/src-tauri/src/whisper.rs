@@ -348,6 +348,8 @@ pub struct WhisperStatus {
     model_size_bytes: u64,
     /// Fraction 0 to 1 of the running model download.
     downloading: Option<f64>,
+    /// `de` or `auto`.
+    language: String,
 }
 
 #[tauri::command]
@@ -368,7 +370,14 @@ pub async fn whisper_status(
             .running()
             .as_ref()
             .map(|r| f64::from_bits(r.progress.load(Ordering::Relaxed))),
+        language: config.language,
     })
+}
+
+/// Sets the language voice notes are transcribed in: `de` or `auto`.
+#[tauri::command]
+pub async fn whisper_set_language(app: State<'_, App>, language: String) -> CommandResult<()> {
+    Ok(app.set_whisper_language(&language)?)
 }
 
 /// Downloads the model; the progress comes as `whisper-progress` events (a

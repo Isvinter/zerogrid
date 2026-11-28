@@ -97,7 +97,20 @@
             <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
             <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
           </div>
-          <div id="tab-notes" class="tab" role="tabpanel"></div>
+          <div id="tab-notes" class="tab" role="tabpanel">
+            <ul id="note-list"></ul>
+            <p id="note-none" class="hint" data-i18n="notes.none"></p>
+            <div id="note-editor" hidden>
+              <textarea id="note-text" rows="4"></textarea>
+              <div id="note-audio"></div>
+              <div class="row">
+                <span id="note-transcribe-wrap"><button id="note-transcribe" type="button" data-i18n="notes.transcribe"></button></span>
+                <button id="note-delete-audio" type="button" data-i18n="notes.delete_audio"></button>
+                <button id="note-delete" type="button" class="danger" data-i18n="notes.delete"></button>
+              </div>
+            </div>
+            <button id="note-new" type="button" data-i18n="notes.new"></button>
+          </div>
           <ul id="tab-sections" class="tab" role="tabpanel" hidden></ul>
         </section>
 
@@ -195,6 +208,21 @@
             <p id="loc-status" class="hint"></p>
           </div>
 
+        </section>
+
+        <section id="speech">
+          <h2 data-i18n="speech.title"></h2>
+          <p id="speech-status" class="hint"></p>
+          <p id="speech-help" class="hint" data-i18n="speech.help" hidden></p>
+          <div class="row">
+            <button id="whisper-download" type="button" data-i18n="speech.download" hidden></button>
+            <button id="whisper-cancel" type="button" data-i18n="speech.cancel" hidden></button>
+            <span id="whisper-progress" role="status" hidden></span>
+          </div>
+          <label class="field">
+            <span data-i18n="speech.language"></span>
+            <select id="whisper-language"></select>
+          </label>
         </section>
 
         <details id="about">

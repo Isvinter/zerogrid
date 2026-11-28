@@ -22,7 +22,9 @@ import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
+import { NotesTab } from "./notes";
 import { PhotoStrip } from "./photos";
+import { SpeechSettings } from "./speech";
 import { ToursPanel } from "./tours";
 import "./style.css";
 
@@ -35,6 +37,9 @@ const shell = new Shell((section) => {
   regions.setActive(section === "maps");
   view.setTrackVisible(section === "tours");
   photos.setActive(section === "tours");
+  notes.setActive(section === "tours");
+  // whisper-cli may have been installed while Base runs.
+  if (section === "tours" || section === "settings") speech.refresh().catch(showError);
 });
 
 // --- messages ---------------------------------------------------------------
@@ -250,6 +255,8 @@ const tours = new ToursPanel(view, {
   gpxActivity: selectedActivity,
 });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
+const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
+const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showError });
 
 // --- wiring -----------------------------------------------------------------
 
@@ -388,6 +395,7 @@ async function start(): Promise<void> {
   await route.start();
   search.start();
   await share.refresh();
+  await speech.start();
   await loadRecordingState();
   await tours.refresh();
   await runDiagnostics(view, route, tours);

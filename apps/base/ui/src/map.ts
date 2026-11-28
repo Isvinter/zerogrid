@@ -40,8 +40,10 @@ const TOURS = "tours";
 const HIGHLIGHT = "tour-highlight";
 /** The photos of the selected tour; pins close together on screen are drawn as one. */
 const PHOTO_PINS = "photo-pins";
-/** How far from a photo pin, in pixels, the pointer still counts as on it. */
-const PHOTO_PIN_TOLERANCE_PX = 3;
+/** The notes of the tours on the map. */
+const NOTE_PINS = "note-pins";
+/** How far from a pin, in pixels, the pointer still counts as on it. */
+const PIN_TOLERANCE_PX = 3;
 const ROUTE = "planned-route";
 /** The area chosen for a new region. */
 const AREA = "build-area";
@@ -145,8 +147,33 @@ function photoPinData(pins: PhotoPin[]) {
   };
 }
 
+/** A note with a place. */
+export interface NotePin {
+  id: string;
+  lat: number;
+  lon: number;
+}
+
+function notePinData(pins: NotePin[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: pins.map((pin) => ({
+      type: "Feature" as const,
+      properties: { id: pin.id },
+      geometry: { type: "Point" as const, coordinates: [pin.lon, pin.lat] },
+    })),
+  };
+}
+
 /** Layers of the tours, all shown or hidden with the "Touren" section. */
-const TOUR_LAYERS = [TOURS, `${HIGHLIGHT}-line`, `${HIGHLIGHT}-point`, PHOTO_PINS, `${PHOTO_PINS}-count`];
+const TOUR_LAYERS = [
+  TOURS,
+  `${HIGHLIGHT}-line`,
+  `${HIGHLIGHT}-point`,
+  PHOTO_PINS,
+  `${PHOTO_PINS}-count`,
+  NOTE_PINS,
+];
 
 /** Lines drawn above the tours, in this order. */
 const OVERLAYS = [
@@ -331,6 +358,7 @@ export class MapView {
   private tours: TourLine[] = [];
   private highlight: [number, number][] | null = null;
   private photoPins: PhotoPin[] = [];
+  private notePins: NotePin[] = [];
   private waypointMarkers: Marker[] = [];
   private waypointMenu: Popup | null = null;
   private routeLegs: RouteLeg[] = [];
@@ -504,6 +532,19 @@ export class MapView {
         paint: { "text-color": "#ffffff" },
       });
     }
+    // Small and above the photos: a photo pin at the same place stays visible around it.
+    this.map.addSource(NOTE_PINS, { type: "geojson", data: notePinData(this.notePins) });
+    this.map.addLayer({
+      id: NOTE_PINS,
+      type: "circle",
+      source: NOTE_PINS,
+      paint: {
+        "circle-radius": 4,
+        "circle-color": "#7a8580",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1.5,
+      },
+    });
   }
 
   /** The planned route: one line per leg in its colour, failed legs dashed. */
@@ -626,7 +667,7 @@ export class MapView {
     // Answers that arrive after the pointer moved on are dropped.
     let request = 0;
     this.map.on("click", (e) => {
-      if (!this.visible.track || this.areaListener !== null) return;
+      if (!this.visible.track || this.areaListener !== null || this.notePinAt(e.point) !== null) return;
       const feature = this.photoPinAt(e.point);
       if (!feature) return;
       const at = this.map.project(feature.at);
@@ -656,11 +697,51 @@ export class MapView {
     });
   }
 
+  /** Shows the notes as small grey pins; an empty list clears them. */
+  setNotePins(points: NotePin[]): void {
+    this.notePins = points;
+    this.map.getSource<GeoJSONSource>(NOTE_PINS)?.setData(notePinData(points));
+  }
+
+  /** Number of note pins drawn; for the self-tests. */
+  notePinCount(): number {
+    if (!this.map.getLayer(NOTE_PINS)) return 0;
+    return new Set(this.map.queryRenderedFeatures({ layers: [NOTE_PINS] }).map((f) => f.properties.id)).size;
+  }
+
+  /** Calls `open` for clicks on note pins, which count only while the pins are shown. */
+  onNotePin(open: (id: string) => void): void {
+    let over = false;
+    this.map.on("click", (e) => {
+      if (!this.visible.track || this.areaListener !== null) return;
+      const id = this.notePinAt(e.point);
+      if (id !== null) open(id);
+    });
+    this.map.on("mousemove", (e) => {
+      const now = this.visible.track && this.notePinAt(e.point) !== null;
+      if (now) this.map.getCanvas().style.cursor = "pointer";
+      else if (over && !this.picking && !this.photoPinAt(e.point)) this.map.getCanvas().style.cursor = "";
+      over = now;
+    });
+  }
+
+  /** The note under the pointer. Next to a photo pin only a direct hit counts, so that both can be clicked. */
+  private notePinAt(point: { x: number; y: number }): string | null {
+    if (!this.map.getLayer(NOTE_PINS)) return null;
+    const near = this.photoPinAt(point) ? 0 : PIN_TOLERANCE_PX;
+    const box: [PointLike, PointLike] = [
+      [point.x - near, point.y - near],
+      [point.x + near, point.y + near],
+    ];
+    const id: unknown = this.map.queryRenderedFeatures(box, { layers: [NOTE_PINS] })[0]?.properties.id;
+    return typeof id === "string" ? id : null;
+  }
+
   private photoPinAt(point: { x: number; y: number }): { properties: Record<string, unknown>; at: [number, number] } | null {
     if (!this.map.getLayer(PHOTO_PINS)) return null;
     const box: [PointLike, PointLike] = [
-      [point.x - PHOTO_PIN_TOLERANCE_PX, point.y - PHOTO_PIN_TOLERANCE_PX],
-      [point.x + PHOTO_PIN_TOLERANCE_PX, point.y + PHOTO_PIN_TOLERANCE_PX],
+      [point.x - PIN_TOLERANCE_PX, point.y - PIN_TOLERANCE_PX],
+      [point.x + PIN_TOLERANCE_PX, point.y + PIN_TOLERANCE_PX],
     ];
     const feature = this.map.queryRenderedFeatures(box, { layers: [PHOTO_PINS] })[0];
     if (!feature || feature.geometry.type !== "Point") return null;

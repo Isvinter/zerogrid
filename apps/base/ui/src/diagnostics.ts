@@ -22,7 +22,8 @@
  *    with a simulated receiver, report what the page shows, exit.
  *  - OUTDOOR_SELFTEST_TOURS=<zip>: import a tour package from Trail twice in
  *    "Touren", check list, sections, map, photo pins, filmstrip and photo
- *    view, report, exit.
+ *    view, the notes with transcription (OUTDOOR_WHISPER: a stand-in
+ *    program, or a missing one) and the speech settings, report, exit.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
@@ -30,6 +31,7 @@ import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
+import { notePins } from "./notes";
 import { photoPins } from "./photos";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
@@ -1239,6 +1241,253 @@ async function photosSelfTest(
   );
 }
 
+/** Waits until an answer of the core fulfils `condition`. */
+async function untilCore(what: string, condition: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const start = performance.now();
+  while (!(await condition())) {
+    if (performance.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+/** Clicks the map with real mouse events at this place. */
+function clickMapAt(view: MapView, at: { lat: number; lon: number }): void {
+  const canvas = view.map.getCanvas();
+  const box = canvas.getBoundingClientRect();
+  const { x, y } = view.map.project([at.lon, at.lat]);
+  const mouse = { clientX: box.left + x, clientY: box.top + y, bubbles: true, button: 0 };
+  canvas.dispatchEvent(new MouseEvent("mousedown", { ...mouse, buttons: 1 }));
+  canvas.dispatchEvent(new MouseEvent("mouseup", mouse));
+  canvas.dispatchEvent(new MouseEvent("click", mouse));
+}
+
+/**
+ * Loads the speech model through the settings from `OUTDOOR_WHISPER_MODEL_URL`
+ * (a slow local server in the test): cancels a first download, then lets a
+ * second one finish.
+ */
+async function modelDownloadCase(): Promise<Record<string, unknown>> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const result: Record<string, unknown> = {};
+  await openView("settings");
+  result.download_shown = !el("whisper-download").hidden;
+  result.cancel_hidden_before = el("whisper-cancel").hidden;
+  clickElement(el("whisper-download"));
+  await until("download running", () => !el("whisper-cancel").hidden && /[1-9]\d* %/.test(text("whisper-progress")));
+  result.progress_text = text("whisper-progress");
+  clickElement(el("whisper-cancel"));
+  await until("download cancelled", () => el("whisper-cancel").hidden && !el("whisper-download").hidden);
+  result.model_after_cancel = (await api.whisperStatus()).model;
+  clickElement(el("whisper-download"));
+  await until("model loaded", () => !!el("whisper-download").hidden && !!el("whisper-cancel").hidden, 30_000);
+  const status = await api.whisperStatus();
+  result.model_after_download = status.model;
+  result.speech_status = text("speech-status");
+  result.ok =
+    result.download_shown === true &&
+    result.cancel_hidden_before === true &&
+    result.model_after_cancel === false &&
+    status.model === true &&
+    status.model_size_bytes > 0 &&
+    !(result.speech_status as string).includes(t("speech.model_missing"));
+  await openView("tours");
+  return result;
+}
+
+/**
+ * Goes through the notes of the selected tour: list, note pins, playing and
+ * transcribing a voice note, deleting its audio, a new text note, saving and
+ * deleting, then the speech settings. With no `whisper-cli` (the second run)
+ * it only checks that transcribing is greyed out and the settings say why.
+ */
+async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<string, unknown>): Promise<boolean> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const items = () => [...document.querySelectorAll<HTMLElement>("#note-list li[data-id]")];
+  const voiceNote = () => document.querySelector<HTMLElement>('#note-list li[data-kind="voice"]')!;
+  const textNote = () => document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!;
+  const transcribe = () => el("note-transcribe") as HTMLButtonElement;
+  const area = () => el("note-text") as HTMLTextAreaElement;
+  const asked: string[] = [];
+  panel.autoConfirm = (question) => {
+    asked.push(question);
+    return true;
+  };
+  const detail = panel.selected();
+  if (!detail) throw new Error("no tour selected");
+  const status = await api.whisperStatus();
+  const missing = status.program === null;
+  const download = !missing && !status.model ? await modelDownloadCase() : null;
+  if (download) report.model_download_case = download;
+
+  clickElement(el("tab-button-notes"));
+  report.notes_tab_shown = !el("tab-notes").hidden;
+  report.notes_listed = items().length;
+  report.note_icons_svg = items().every((li) => li.querySelector(".icon svg") !== null);
+  report.untranscribed_shown = (voiceNote()?.textContent ?? "").includes(t("notes.untranscribed"));
+  // Notes with a place are small pins; a click on one opens it in the list.
+  view.fitLine(detail.line);
+  await idle(view);
+  report.note_pins = view.notePinCount();
+  clickElement(el("tab-button-sections"));
+  const located = notePins(detail).find((pin) => pin.id === textNote().dataset.id);
+  if (!located) throw new Error("text note has no pin");
+  clickMapAt(view, located);
+  await until("note opened from its pin", () => !el("note-editor").hidden, 3000).catch(() => undefined);
+  report.pin_opened_note =
+    !el("tab-notes").hidden && document.querySelector("#note-list li.selected")?.getAttribute("data-id") === located.id;
+  report.pin_note_text = area().value;
+  // Typing in the editor does not page the photos.
+  clickElement(document.querySelector<HTMLElement>("#filmstrip button[data-id]")!);
+  const photoBefore = text("photo-title");
+  area().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  report.arrow_in_note_kept = text("photo-title") === photoBefore && !el("photo-viewer").hidden;
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  // An edit is kept when another note is chosen without leaving the field first.
+  area().value = "Blick auf den Eibsee und die Zugspitze";
+  clickElement(voiceNote());
+  const textId = located.id;
+  await untilCore(
+    "edit saved on switch",
+    async () => (await api.trackDetail(detail.record.id)).media.find((m) => m.record.id === textId)?.record.text ===
+      "Blick auf den Eibsee und die Zugspitze",
+  );
+  report.switch_saved = true;
+  // The voice note plays from the media scheme.
+  const audio = () => el("note-editor").querySelector("audio");
+  await until("audio metadata", () => (audio()?.readyState ?? 0) >= 1 && (audio()?.duration ?? 0) > 0, 5000).catch(
+    () => undefined,
+  );
+  report.audio_ready_state = audio()?.readyState ?? null;
+  report.audio_duration = audio() ? Math.round(audio()!.duration * 10) / 10 : null;
+  report.transcribe_enabled = !transcribe().disabled;
+  report.transcribe_tooltip = transcribe().title;
+  if (missing) {
+    await openView("settings");
+    report.whisper_missing_case = {
+      transcribe_disabled: transcribe().disabled,
+      speech_status: text("speech-status"),
+      help_shown: !el("speech-help").hidden && text("speech-help").includes("README"),
+      download_shown: !el("whisper-download").hidden,
+    };
+    report.settings_layout_problems = layoutProblems();
+    await openView("tours");
+  } else {
+    clickElement(transcribe());
+    await until("transcribed", () => area().value === "Abzweig zur Hütte ist zu.");
+    report.transcribed_listed = (voiceNote()?.textContent ?? "").includes("Abzweig zur Hütte ist zu.");
+    report.delete_audio_shown = !el("note-delete-audio").hidden;
+    clickElement(el("note-delete-audio"));
+    await until("audio gone", () => audio() === null);
+    report.transcribe_disabled_without_audio = transcribe().disabled;
+    report.transcribe_tooltip_without_audio = transcribe().title;
+    report.delete_audio_hidden_after = el("note-delete-audio").hidden;
+  }
+  // A new note belongs to the section chosen in "Abschnitte" and opens in the editor.
+  clickElement(el("tab-button-sections"));
+  clickElement(document.querySelector<HTMLElement>('#tab-sections li[data-index="2"]')!);
+  clickElement(el("tab-button-notes"));
+  clickElement(el("note-new"));
+  await until("new note", () => items().length === 3);
+  report.new_note_text = area().value;
+  const created = (await api.trackDetail(detail.record.id)).media.find((m) => m.record.text === t("notes.new_text"));
+  report.new_note_section = created?.section ?? null;
+  report.layout_problems_notes = layoutProblems();
+  area().value = "Wasser an der Hütte";
+  area().dispatchEvent(new Event("change"));
+  await untilCore(
+    "new note saved",
+    async () => (await api.trackDetail(detail.record.id)).media.some((m) => m.record.text === "Wasser an der Hütte"),
+  );
+  await panel.select(panel.selected()!.record.id); // reload from the core
+  report.note_saved = text("note-list").includes("Wasser an der Hütte");
+  await idle(view);
+  report.note_pins_after_new = view.notePinCount();
+  // An edit is kept when the tour changes, and an unchanged text is not saved again.
+  const recordOf = async () => (await api.trackDetail(detail.record.id)).media.find((m) => m.record.id === textId)!.record;
+  clickElement(textNote());
+  area().value = "Eibsee";
+  await panel.select(null);
+  await untilCore("edit saved on tour change", async () => (await recordOf()).text === "Eibsee");
+  const revBefore = (await recordOf()).rev;
+  await panel.select(detail.record.id);
+  clickElement(textNote());
+  report.tour_switch_saved = area().value === "Eibsee";
+  area().dispatchEvent(new Event("change"));
+  area().dispatchEvent(new Event("blur"));
+  await sleep(500);
+  report.unchanged_not_saved = (await recordOf()).rev === revBefore;
+  // Deleting asks first.
+  const newItem = items().find((li) => (li.textContent ?? "").includes("Wasser an der Hütte"));
+  if (newItem) clickElement(newItem);
+  clickElement(el("note-delete"));
+  await until("note deleted", () => items().length === 2);
+  report.notes_asked = asked;
+  report.editor_closed_after_delete = el("note-editor").hidden;
+  // The speech recognition settings.
+  await openView("settings");
+  report.speech_status = text("speech-status");
+  report.speech_title = document.querySelector("#speech h2")?.textContent ?? "";
+  const language = el("whisper-language") as HTMLSelectElement;
+  language.value = "auto";
+  language.dispatchEvent(new Event("change"));
+  await untilCore("language saved", async () => (await api.whisperStatus()).language === "auto");
+  language.value = "de";
+  language.dispatchEvent(new Event("change"));
+  await untilCore("language back", async () => (await api.whisperStatus()).language === "de");
+  report.language_saved = true;
+  report.settings_layout_problems ??= layoutProblems();
+  await openView("tours");
+
+  const common =
+    report.notes_tab_shown === true &&
+    report.notes_listed === 2 &&
+    report.note_icons_svg === true &&
+    report.untranscribed_shown === true &&
+    report.note_pins === 2 &&
+    report.pin_opened_note === true &&
+    report.pin_note_text === "Blick auf den Eibsee" &&
+    report.arrow_in_note_kept === true &&
+    report.switch_saved === true &&
+    (report.audio_ready_state as number) >= 1 &&
+    (report.audio_duration as number) > 0 &&
+    report.new_note_text === t("notes.new_text") &&
+    report.new_note_section === 2 &&
+    (report.layout_problems_notes as string[]).length === 0 &&
+    report.note_saved === true &&
+    report.note_pins_after_new === 2 &&
+    report.tour_switch_saved === true &&
+    report.unchanged_not_saved === true &&
+    asked.length === (missing ? 1 : 2) &&
+    asked[asked.length - 1] === t("notes.delete_confirm") &&
+    report.editor_closed_after_delete === true &&
+    report.speech_title === t("speech.title") &&
+    report.language_saved === true &&
+    (report.settings_layout_problems as string[]).length === 0 &&
+    (download === null || download.ok === true);
+  if (missing) {
+    const c = report.whisper_missing_case as Record<string, unknown>;
+    return (
+      common &&
+      report.transcribe_enabled === false &&
+      report.transcribe_tooltip !== "" &&
+      c.transcribe_disabled === true &&
+      (c.speech_status as string).includes("nicht gefunden") &&
+      c.help_shown === true
+    );
+  }
+  return (
+    common &&
+    report.transcribe_enabled === true &&
+    report.transcribed_listed === true &&
+    report.delete_audio_shown === true &&
+    asked[0] === t("notes.delete_audio.confirm") &&
+    report.transcribe_disabled_without_audio === true &&
+    report.transcribe_tooltip_without_audio !== "" &&
+    report.delete_audio_hidden_after === true &&
+    (report.speech_status as string).includes(status.program!)
+  );
+}
+
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
 async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Promise<void> {
   const report: Record<string, unknown> = {};
@@ -1274,6 +1523,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
     await openView("tours");
     report.layout_problems = layoutProblems();
     const photosOk = await photosSelfTest(view, panel, zip, report);
+    const notesOk = await notesSelfTest(view, panel, report);
     // A tour deleted in Base comes back only after the question.
     const questionsBefore = asked.length;
     panel.autoConfirm = (question) => {
@@ -1293,6 +1543,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
       report.no_duplicate === true &&
       (report.questions as string[]).length === 0 &&
       photosOk &&
+      notesOk &&
       report.sections === 3 &&
       report.sections_tab_shown === true &&
       report.rest_shown === true &&

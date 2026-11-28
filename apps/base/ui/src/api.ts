@@ -97,12 +97,16 @@ export interface MediaRecord {
   original_name: string | null;
 }
 
+/** Language of voice notes; `auto`: whisper recognises it. */
+export type SpeechLanguage = "de" | "auto";
+
 export interface WhisperStatus {
   program: string | null;
   model: boolean;
   model_size_bytes: number;
   /** Fraction 0 to 1 of a running model download. */
   downloading: number | null;
+  language: SpeechLanguage;
 }
 
 export interface MediaDetail {
@@ -416,6 +420,7 @@ export const api = {
   /** Resolves with whether the model is there afterwards (`false`: cancelled). */
   whisperDownloadModel: () => invoke<boolean>("whisper_download_model"),
   whisperCancel: () => invoke<void>("whisper_cancel"),
+  whisperSetLanguage: (language: SpeechLanguage) => invoke<void>("whisper_set_language", { language }),
   mediaTranscribe: (id: string) => invoke<MediaDetail>("media_transcribe", { id }),
   trackExportGpx: (id: string, path: string) => invoke<void>("track_export_gpx", { id, path }),
 

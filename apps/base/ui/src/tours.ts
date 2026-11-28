@@ -8,6 +8,7 @@ import {
   isCommandError,
   type Activity,
   type ImportMode,
+  type MediaDetail,
   type SectionDetail,
   type TourImport,
   type TrackDetail,
@@ -71,6 +72,8 @@ export class ToursPanel {
   private tab: TourTab = "notes";
   /** Counts selections so that a slow, older one does not overwrite a newer one. */
   private request = 0;
+  /** Counts `replaceMedia` calls, see `load`. */
+  private replaced = 0;
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
 
@@ -183,7 +186,7 @@ export class ToursPanel {
       this.notify();
       return;
     }
-    const detail = await api.trackDetail(id);
+    const detail = await this.load(id);
     if (request !== this.request) return;
     this.detail = detail;
     this.details.set(id, detail);
@@ -197,13 +200,33 @@ export class ToursPanel {
   async reload(): Promise<void> {
     if (!this.selectedId) return;
     const id = this.selectedId;
-    const detail = await api.trackDetail(id);
+    const detail = await this.load(id);
     if (id !== this.selectedId) return;
     this.detail = detail;
     this.details.set(id, detail);
     this.renderDetail();
     await this.showOnMap();
     this.notify();
+  }
+
+  /**
+   * Takes over a photo or note as the core returned it after a change, without
+   * loading the whole tour again. Nothing is notified: the caller shows it.
+   */
+  replaceMedia(media: MediaDetail): void {
+    this.replaced += 1;
+    const known = this.details.get(media.record.track_id)?.media;
+    const index = known?.findIndex((other) => other.record.id === media.record.id) ?? -1;
+    if (known && index >= 0) known[index] = media;
+  }
+
+  /** The details from the core, loaded again if a medium changed meanwhile: they may still hold the old one. */
+  private async load(id: string): Promise<TrackDetail> {
+    for (;;) {
+      const replaced = this.replaced;
+      const detail = await api.trackDetail(id);
+      if (replaced === this.replaced) return detail;
+    }
   }
 
   /**
@@ -295,7 +318,7 @@ export class ToursPanel {
   private async showOnMap(): Promise<void> {
     const shown = this.tracks.filter((track) => track.id === this.selectedId || this.ticked.has(track.id));
     for (const track of shown) {
-      if (!this.details.has(track.id)) this.details.set(track.id, await api.trackDetail(track.id));
+      if (!this.details.has(track.id)) this.details.set(track.id, await this.load(track.id));
     }
     this.view.setTours(
       shown
@@ -404,7 +427,8 @@ export class ToursPanel {
     }
   }
 
-  private showTab(tab: TourTab): void {
+  /** Shows the notes or the sections of the selected tour. */
+  showTab(tab: TourTab): void {
     this.tab = tab;
     for (const button of document.querySelectorAll<HTMLButtonElement>("#track-detail .tabs [data-tab]")) {
       button.setAttribute("aria-selected", String(button.dataset.tab === tab));
