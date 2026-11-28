@@ -100,7 +100,7 @@ fn is_blank(text: Option<&str>) -> bool {
 }
 
 /// Checks that kind, source, file and text fit together, and the file.
-fn check(
+pub(crate) fn check(
     data_dir: &Path,
     kind: MediaKind,
     source: MediaSource,
@@ -111,7 +111,8 @@ fn check(
         MediaKind::Photo => {
             matches!(source, MediaSource::Camera | MediaSource::Library) && file.is_some()
         }
-        MediaKind::Voice => source == MediaSource::Spoken && file.is_some(),
+        // A voice note keeps its text when its audio is gone.
+        MediaKind::Voice => source == MediaSource::Spoken && (file.is_some() || !is_blank(text)),
         MediaKind::Text => source == MediaSource::Typed && file.is_none() && !is_blank(text),
     };
     if !fits {
@@ -227,6 +228,19 @@ impl App {
         inner
             .storage
             .set_media_text(id, text, text.is_some(), now_ms())?;
+        detail_of(&inner.storage, id)
+    }
+
+    /// Deletes the audio of a voice note and keeps its text; only for one
+    /// that has a text, else [`AppError::InvalidMedia`].
+    pub fn delete_media_audio(&self, id: Uuid) -> Result<MediaDetail, AppError> {
+        let mut inner = self.shared.inner();
+        let record = inner.storage.media(id)?;
+        if record.kind != MediaKind::Voice || is_blank(record.text.as_deref()) {
+            return Err(AppError::InvalidMedia);
+        }
+        inner.storage.clear_media_file(id, now_ms())?;
+        remove_media_files(&self.shared.data_dir, std::slice::from_ref(&record));
         detail_of(&inner.storage, id)
     }
 
