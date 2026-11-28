@@ -332,7 +332,7 @@ pub fn selftest_shell() -> bool {
 
 /// Set to a tour package (ZIP from Trail) to import it twice through the
 /// "Touren" section on start, report and exit (see README).
-const SELFTEST_TOURS_ENV: &str = "OUTDOOR_SELFTEST_TOURS";
+pub(crate) const SELFTEST_TOURS_ENV: &str = "OUTDOOR_SELFTEST_TOURS";
 
 #[tauri::command]
 pub fn selftest_tours() -> Option<String> {
@@ -341,7 +341,7 @@ pub fn selftest_tours() -> Option<String> {
 
 /// Set to `<zip>;<mode>` to type into a note of the tour package on start and
 /// close the window at once (see README).
-const SELFTEST_CLOSE_ENV: &str = "OUTDOOR_SELFTEST_CLOSE";
+pub(crate) const SELFTEST_CLOSE_ENV: &str = "OUTDOOR_SELFTEST_CLOSE";
 
 #[tauri::command]
 pub fn selftest_close() -> Option<String> {

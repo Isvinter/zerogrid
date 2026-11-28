@@ -1,0 +1,341 @@
+//! Keeps the self-tests that import, change and delete tours, or start a
+//! build, away from real data. Checked before anything is opened.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Component, Path, PathBuf};
+
+use crate::DATA_DIR_ENV;
+use crate::commands::{SELFTEST_CLOSE_ENV, SELFTEST_TOURS_ENV};
+use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
+
+/// Where the build script keeps its files, see `region-builder`.
+const BUILD_DATA_ENV: &str = "OUTDOOR_DATA";
+const BUILD_SCRIPT_ENV: &str = "OUTDOOR_BUILD_SCRIPT";
+const REPO_ENV: &str = "OUTDOOR_REPO";
+/// The repository this program was compiled in.
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+const FAKE_BUILD: &str = "crates/region-builder/tests/fixtures/fake-build.sh";
+/// More links than this in one path are taken for a loop.
+const MAX_LINKS: usize = 40;
+
+/// What decides whether these self-tests may run.
+struct Setup {
+    /// `OUTDOOR_DATA_DIR` and `OUTDOOR_DATA`.
+    data: [(&'static str, Option<OsString>); 2],
+    /// Where relative paths start.
+    current_dir: PathBuf,
+    /// The locations used when they are not set.
+    real: Vec<PathBuf>,
+}
+
+/// An error with the reason if one of these self-tests is asked for and must
+/// not run.
+pub fn check() -> Result<(), String> {
+    let close = std::env::var_os(SELFTEST_CLOSE_ENV);
+    if close.is_none() && std::env::var_os(SELFTEST_TOURS_ENV).is_none() {
+        return Ok(());
+    }
+    let current_dir = std::env::current_dir().map_err(|e| format!("current folder: {e}"))?;
+    let variable = |name| (name, std::env::var_os(name));
+    let setup = Setup {
+        data: [variable(DATA_DIR_ENV), variable(BUILD_DATA_ENV)],
+        real: real_locations(
+            dirs::data_dir(),
+            dirs::home_dir(),
+            std::env::var_os(REPO_ENV).map(PathBuf::from),
+        ),
+        current_dir,
+    };
+    check_data(&setup)?;
+    if close.is_some_and(|spec| starts_build(&spec)) {
+        let fake = Path::new(REPO).join(FAKE_BUILD);
+        check_script(std::env::var_os(BUILD_SCRIPT_ENV).as_deref(), &fake)?;
+    }
+    Ok(())
+}
+
+/// The per-user data folder of the app, under its old name too, and the one
+/// of the build script. Also where they are without `XDG_DATA_HOME` and
+/// `OUTDOOR_REPO`, as those may be changed for the test only.
+fn real_locations(
+    data_root: Option<PathBuf>,
+    home: Option<PathBuf>,
+    repo: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let roots = [data_root, home.map(|home| home.join(".local/share"))];
+    let app = roots
+        .iter()
+        .flatten()
+        .flat_map(|root| [root.join(CURRENT_DIR_NAME), root.join(LEGACY_DIR_NAME)]);
+    let repos = [Some(PathBuf::from(REPO)), repo];
+    let build = repos.iter().flatten().map(|repo| repo.join("data"));
+    app.chain(build).collect()
+}
+
+/// Whether the closing self-test starts a build; see `closeSelfTest` in
+/// `diagnostics.ts` for its `<zip>;<mode>`.
+fn starts_build(spec: &OsStr) -> bool {
+    let spec = spec.to_string_lossy();
+    spec.split(';').any(|part| part == "blocked")
+}
+
+/// Both folders must be named, and none of them, nor anything directly in
+/// them, may be one of the real ones, lie in one or hold one.
+fn check_data(setup: &Setup) -> Result<(), String> {
+    let resolved = |path: &Path| {
+        resolve(path, &setup.current_dir).ok_or_else(|| format!("{} is a loop", path.display()))
+    };
+    let real = setup
+        .real
+        .iter()
+        .map(|path| resolved(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (name, value) in &setup.data {
+        let Some(value) = value.as_ref().filter(|value| !value.is_empty()) else {
+            return Err(format!(
+                "{name} is not set: this self-test needs a folder of its own"
+            ));
+        };
+        let folder = resolved(Path::new(value))?;
+        let refuse = |path: &Path, real: &Path| {
+            format!(
+                "{name}: {} belongs to the real data in {}",
+                path.display(),
+                real.display()
+            )
+        };
+        for real in &real {
+            if folder.starts_with(real) || real.starts_with(&folder) {
+                return Err(refuse(&folder, real));
+            }
+        }
+        // A folder that does not exist yet has nothing in it.
+        for entry in std::fs::read_dir(&folder).into_iter().flatten() {
+            let entry = entry.map_err(|e| format!("{}: {e}", folder.display()))?;
+            let target = resolved(&entry.path())?;
+            let of = |real: &&PathBuf| target.starts_with(real) || real.starts_with(&target);
+            if let Some(real) = real.iter().find(of) {
+                return Err(refuse(&entry.path(), real));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The build script must be the stand-in, not just any script.
+fn check_script(script: Option<&OsStr>, fake: &Path) -> Result<(), String> {
+    let script = script.and_then(|script| Path::new(script).canonicalize().ok());
+    match (script, fake.canonicalize()) {
+        (Some(script), Ok(fake)) if script == fake => Ok(()),
+        _ => Err(format!(
+            "{BUILD_SCRIPT_ENV} is not {FAKE_BUILD}: this self-test would start a real build"
+        )),
+    }
+}
+
+/// `path` without links, `.` and `..`, also where it does not exist (yet).
+/// `None` if its links form a loop.
+fn resolve(path: &Path, current_dir: &Path) -> Option<PathBuf> {
+    let parts = |path: &Path| -> Vec<OsString> {
+        let parts = path.components().rev();
+        parts.map(|part| part.as_os_str().to_owned()).collect()
+    };
+    // What is still to be followed, the next part last.
+    let mut pending = parts(&current_dir.join(path));
+    let mut done = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        match Path::new(&part).components().next() {
+            Some(Component::ParentDir) => {
+                done.pop();
+            }
+            Some(Component::CurDir) | None => {}
+            Some(Component::RootDir | Component::Prefix(_)) => done.push(&part),
+            Some(Component::Normal(_)) => {
+                let next = done.join(&part);
+                let Ok(target) = std::fs::read_link(&next) else {
+                    done = next;
+                    continue;
+                };
+                links += 1;
+                if links > MAX_LINKS {
+                    return None;
+                }
+                pending.extend(parts(&target));
+            }
+        }
+    }
+    Some(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    /// A folder with stand-ins for the real locations, removed at the end.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("base-selftest-{}", uuid::Uuid::now_v7()));
+            fs::create_dir_all(dir.join("home/share/app/media")).unwrap();
+            fs::create_dir_all(dir.join("repo")).unwrap();
+            fs::create_dir_all(dir.join("ssd/data")).unwrap();
+            fs::create_dir_all(dir.join("test/data")).unwrap();
+            // As in the real repository.
+            symlink(dir.join("ssd/data"), dir.join("repo/data")).unwrap();
+            Self(dir.canonicalize().unwrap())
+        }
+
+        /// Checks these values of the two variables, `None`: not set.
+        fn check(&self, dir: Option<&str>, data: Option<&str>) -> Result<(), String> {
+            let value = |v: Option<&str>| v.map(|v| v.replace("$S", &self.0.to_string_lossy()));
+            check_data(&Setup {
+                data: [
+                    (DATA_DIR_ENV, value(dir).map(OsString::from)),
+                    (BUILD_DATA_ENV, value(data).map(OsString::from)),
+                ],
+                current_dir: self.0.join("repo"),
+                real: vec![
+                    self.0.join("home/share/app"),
+                    self.0.join("home/share/not-there"),
+                    self.0.join("repo/data"),
+                ],
+            })
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn separate_folders_are_allowed() {
+        let s = Scratch::new();
+        for (dir, data) in [
+            ("$S/test", "$S/test/data"),
+            ("$S/new", "$S/new/data"),
+            ("../test", "../test/./data/../other"),
+            // Only the beginning of the name is the same.
+            ("$S/home/share/app2", "$S/ssd/data-test"),
+        ] {
+            assert_eq!(s.check(Some(dir), Some(data)), Ok(()), "{dir} {data}");
+        }
+    }
+
+    #[test]
+    fn both_folders_must_be_named() {
+        let s = Scratch::new();
+        let (dir, data) = (Some("$S/test"), Some("$S/test/data"));
+        for (dir, data, missing) in [
+            (None, None, DATA_DIR_ENV),
+            (None, data, DATA_DIR_ENV),
+            (Some(""), data, DATA_DIR_ENV),
+            (dir, None, BUILD_DATA_ENV),
+            (dir, Some(""), BUILD_DATA_ENV),
+        ] {
+            let reason = s.check(dir, data).unwrap_err();
+            assert!(reason.contains(missing), "{reason}");
+        }
+    }
+
+    #[test]
+    fn real_locations_are_refused_however_they_are_written() {
+        let s = Scratch::new();
+        let at = |path: &str| s.0.join(path);
+        symlink(at("home/share/app"), at("link")).unwrap();
+        symlink("link", at("link-to-link")).unwrap();
+        symlink(at("home"), at("link-above")).unwrap();
+        symlink(at("home/share/not-there"), at("dangling")).unwrap();
+        symlink("loop", at("loop")).unwrap();
+        // The folder itself is fine, but the data in it is the real one.
+        fs::create_dir(at("inside")).unwrap();
+        symlink(at("home/share/app/media"), at("inside/media")).unwrap();
+        for bad in [
+            "$S/home/share/app",
+            "$S/home/share/app/",
+            "$S/home/share/app/media/deeper",
+            "$S/home/share/not-there",
+            "$S/home/share/not-there/new",
+            "$S/home/share",
+            "$S/home/new/../share/./app",
+            "../home/share/app",
+            "$S/link",
+            "$S/link/new",
+            "$S/link-to-link",
+            "$S/link-above/share/app",
+            "$S/link-above/share/not-there",
+            "$S/dangling",
+            "$S/dangling/new",
+            "$S/loop",
+            "$S/inside",
+            "$S/repo/data",
+            "$S/repo",
+            "data",
+            "data/sources",
+            ".",
+            "$S/ssd/data",
+            "$S/ssd/data/regions",
+            "/",
+        ] {
+            for (dir, data) in [(bad, "$S/test/data"), ("$S/test", bad)] {
+                let result = s.check(Some(dir), Some(data));
+                assert!(result.is_err(), "{dir} {data}");
+            }
+        }
+    }
+
+    #[test]
+    fn real_locations_include_those_without_the_variables() {
+        let path = |p: &str| Some(PathBuf::from(p));
+        let real = real_locations(path("/xdg"), path("/home/me"), path("/other"));
+        for expected in [
+            "/xdg/de.zeibig.zerogrid.base",
+            "/xdg/de.outdoor-app.desktop",
+            "/home/me/.local/share/de.zeibig.zerogrid.base",
+            "/home/me/.local/share/de.outdoor-app.desktop",
+            "/other/data",
+        ] {
+            assert!(real.contains(&PathBuf::from(expected)), "{real:?}");
+        }
+        assert!(real.contains(&Path::new(REPO).join("data")));
+        // What Base opens by default, and where `REPO` points.
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], CURRENT_DIR_NAME);
+        assert!(Path::new(REPO).join("scripts/build-region.sh").is_file());
+    }
+
+    #[test]
+    fn only_the_stand_in_may_build() {
+        let s = Scratch::new();
+        let fake = Path::new(REPO).join(FAKE_BUILD);
+        assert_eq!(check_script(Some(fake.as_os_str()), &fake), Ok(()));
+        let copy = s.0.join("fake-build.sh");
+        fs::copy(&fake, &copy).unwrap();
+        let real = Path::new(REPO).join("scripts/build-region.sh");
+        let missing = s.0.join("none.sh");
+        for other in [copy.as_path(), &real, &missing, Path::new("")] {
+            assert!(
+                check_script(Some(other.as_os_str()), &fake).is_err(),
+                "{other:?}"
+            );
+        }
+        assert!(check_script(None, &fake).is_err());
+        assert!(check_script(Some(missing.as_os_str()), &missing).is_err());
+
+        for (spec, builds) in [
+            ("tour.zip;blocked", true),
+            ("tour.zip;blocked;more", true),
+            ("tour.zip;saved", false),
+            ("tour.zip", false),
+            ("blocked.zip;fail", false),
+        ] {
+            assert_eq!(starts_build(OsStr::new(spec)), builds, "{spec}");
+        }
+    }
+}

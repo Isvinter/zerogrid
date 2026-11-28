@@ -8,6 +8,7 @@ mod error;
 mod events;
 mod heif;
 mod media;
+mod selftest;
 mod share;
 mod tiles;
 mod tours;
@@ -33,6 +34,11 @@ fn data_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
+    // Before anything else, as the data is opened and may be moved below.
+    if let Err(reason) = selftest::check() {
+        println!("{}", serde_json::json!({ "ok": false, "error": reason }));
+        return ExitCode::FAILURE;
+    }
     let data_override = std::env::var_os(DATA_DIR_ENV);
     let data_root = dirs::data_dir();
     if let Err(error) =
