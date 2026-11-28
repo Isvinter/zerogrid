@@ -18,6 +18,7 @@ core-routing.workspace = true
 core-search.workspace = true
 core-storage.workspace = true
 core-track.workspace = true
+kamadak-exif.workspace = true
 serde.workspace = true
 # float_roundtrip: saved routes are read back exactly as they were planned.
 serde_json = { workspace = true, features = ["float_roundtrip"] }

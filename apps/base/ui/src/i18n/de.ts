@@ -194,7 +194,7 @@ export const de = {
 
   "about.title": "Über / Datenquellen",
   "about.data": "Kartendaten der installierten Regionen:",
-  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0); Symbole nach Lucide (ISC); Schrift Noto Sans (SIL OFL 1.1).",
+  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0), kamadak-exif (BSD-2-Clause); Symbole nach Lucide (ISC); Schrift Noto Sans (SIL OFL 1.1).",
   "about.slope": "Hangneigung und Höhenprofile sind aus einem Geländemodell berechnet. Sie sind Planungshilfen und ersetzen weder Lawinenlagebericht noch die Beurteilung im Gelände.",
 
   "legend.title": "Legende",

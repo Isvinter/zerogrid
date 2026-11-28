@@ -72,7 +72,7 @@ pub(crate) fn section_for_time(sections: &[(Uuid, i64, i64)], time_ms: i64) -> O
 }
 
 /// Time ranges of a track's segments that have times, for [`section_for_time`].
-fn section_ranges(track: &Track, ids: &[Uuid]) -> Vec<(Uuid, i64, i64)> {
+pub(crate) fn section_ranges(track: &Track, ids: &[Uuid]) -> Vec<(Uuid, i64, i64)> {
     track
         .segments
         .iter()

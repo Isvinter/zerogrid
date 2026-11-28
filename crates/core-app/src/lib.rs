@@ -7,6 +7,7 @@ mod error;
 mod guide;
 mod media;
 mod package;
+mod photos;
 mod plan;
 mod regions;
 mod routes;
