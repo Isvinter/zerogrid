@@ -10,6 +10,7 @@
 //! Conversions (thumbnails, HEIC) come from `ffmpeg` and are kept in
 //! `<data>/media-cache/` to be made only once.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -81,15 +82,26 @@ pub fn respond(handle: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u
         .media_dir()
         .parent()
         .map_or_else(|| PathBuf::from(CACHE_DIR), |dir| dir.join(CACHE_DIR));
-    answer(&app, &cache, &request.uri().to_string())
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok());
+    answer(&app, &cache, &request.uri().to_string(), range)
 }
 
-/// The answer to `uri`; `cache` is the folder of converted pictures.
-fn answer(app: &App, cache: &Path, uri: &str) -> Response<Vec<u8>> {
-    answer_with(app, cache, uri, "ffmpeg")
+/// The answer to `uri`; `cache` is the folder of converted pictures, `range` the
+/// value of the request's `Range` header (players ask for audio in pieces).
+fn answer(app: &App, cache: &Path, uri: &str, range: Option<&str>) -> Response<Vec<u8>> {
+    answer_with(app, cache, uri, range, "ffmpeg")
 }
 
-fn answer_with(app: &App, cache: &Path, uri: &str, ffmpeg: &str) -> Response<Vec<u8>> {
+fn answer_with(
+    app: &App,
+    cache: &Path,
+    uri: &str,
+    range: Option<&str>,
+    ffmpeg: &str,
+) -> Response<Vec<u8>> {
     let Ok(parsed) = uri.parse::<tauri::http::Uri>() else {
         return failure(StatusCode::NOT_FOUND, "not found");
     };
@@ -110,22 +122,23 @@ fn answer_with(app: &App, cache: &Path, uri: &str, ffmpeg: &str) -> Response<Vec
         if mime.is_some_and(|m| !m.starts_with("image/")) {
             return failure(StatusCode::NOT_FOUND, "not a picture");
         }
-        return convert_with(app, cache, id, Kind::Thumb, ffmpeg);
+        return convert_with(app, cache, id, Kind::Thumb, range, ffmpeg);
     }
     match mime {
-        None => convert_with(app, cache, id, Kind::View, ffmpeg),
-        Some(mime) => match std::fs::read(&source) {
-            Ok(bytes) => response(StatusCode::OK, mime, bytes),
-            Err(e) => {
-                eprintln!("error: {}: {e}", source.display());
-                failure(StatusCode::NOT_FOUND, "file is gone")
-            }
-        },
+        None => convert_with(app, cache, id, Kind::View, range, ffmpeg),
+        Some(mime) => serve(&source, mime, range),
     }
 }
 
 /// The converted picture of medium `id`, from the cache or made now with `ffmpeg`.
-fn convert_with(app: &App, cache: &Path, id: Uuid, kind: Kind, ffmpeg: &str) -> Response<Vec<u8>> {
+fn convert_with(
+    app: &App,
+    cache: &Path,
+    id: Uuid,
+    kind: Kind,
+    range: Option<&str>,
+    ffmpeg: &str,
+) -> Response<Vec<u8>> {
     let Some(source) = app.media_path(id) else {
         return failure(StatusCode::NOT_FOUND, "not found");
     };
@@ -136,10 +149,104 @@ fn convert_with(app: &App, cache: &Path, id: Uuid, kind: Kind, ffmpeg: &str) -> 
         eprintln!("error: {}: {text}", source.display());
         return failure(StatusCode::INTERNAL_SERVER_ERROR, &text);
     }
-    match std::fs::read(&target) {
-        Ok(bytes) => response(StatusCode::OK, "image/jpeg", bytes),
-        Err(e) => failure(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    serve(&target, "image/jpeg", range)
+}
+
+/// What a `Range` header asks for, of a file of `len` bytes.
+#[derive(Debug, PartialEq)]
+enum Wanted {
+    /// The whole file: no header, or one not understood.
+    All,
+    /// Bytes `start..=end`.
+    Part(u64, u64),
+    Unsatisfiable,
+}
+
+/// Understands `bytes=a-b`, `bytes=a-` and `bytes=-n`; anything else (several
+/// ranges, other units, garbage) is answered with the whole file.
+fn parse_range(header: Option<&str>, len: u64) -> Wanted {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return Wanted::All;
+    };
+    let Some((first, last)) = spec.split_once('-') else {
+        return Wanted::All;
+    };
+    let number = |text: &str| text.trim().parse::<u64>().ok();
+    let (start, end) = match (first.trim(), last.trim()) {
+        ("", "") => return Wanted::All,
+        ("", n) => {
+            let Some(n) = number(n) else {
+                return Wanted::All;
+            };
+            if n == 0 || len == 0 {
+                return Wanted::Unsatisfiable;
+            }
+            (len.saturating_sub(n), len - 1)
+        }
+        (a, "") => {
+            let Some(a) = number(a) else {
+                return Wanted::All;
+            };
+            (a, len.saturating_sub(1))
+        }
+        (a, b) => {
+            let (Some(a), Some(b)) = (number(a), number(b)) else {
+                return Wanted::All;
+            };
+            if b < a {
+                return Wanted::All;
+            }
+            (a, b.min(len.saturating_sub(1)))
+        }
+    };
+    if start >= len {
+        Wanted::Unsatisfiable
+    } else {
+        Wanted::Part(start, end)
     }
+}
+
+/// Sends `path`, or the part of it `range` asks for: 206, or 416 past the end.
+/// Only the requested bytes are read.
+fn serve(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>> {
+    let read = || -> std::io::Result<Response<Vec<u8>>> {
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        let (status, start, end) = match parse_range(range, len) {
+            Wanted::All => (StatusCode::OK, 0, len.saturating_sub(1)),
+            Wanted::Part(a, b) => (StatusCode::PARTIAL_CONTENT, a, b),
+            Wanted::Unsatisfiable => {
+                let mut r = failure(StatusCode::RANGE_NOT_SATISFIABLE, "range not satisfiable");
+                r.headers_mut().insert(
+                    header::CONTENT_RANGE,
+                    header::HeaderValue::from_str(&format!("bytes */{len}"))
+                        .map_err(std::io::Error::other)?,
+                );
+                return Ok(r);
+            }
+        };
+        let size = if len == 0 { 0 } else { end - start + 1 };
+        let mut body = vec![0; usize::try_from(size).map_err(std::io::Error::other)?];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut body)?;
+        let mut r = response(status, mime, body);
+        let headers = r.headers_mut();
+        headers.insert(
+            header::ACCEPT_RANGES,
+            header::HeaderValue::from_static("bytes"),
+        );
+        headers.insert(header::CONTENT_LENGTH, header::HeaderValue::from(size));
+        if status == StatusCode::PARTIAL_CONTENT {
+            let value = header::HeaderValue::from_str(&format!("bytes {start}-{end}/{len}"))
+                .map_err(std::io::Error::other)?;
+            headers.insert(header::CONTENT_RANGE, value);
+        }
+        Ok(r)
+    };
+    read().unwrap_or_else(|e| {
+        eprintln!("error: {}: {e}", path.display());
+        failure(StatusCode::NOT_FOUND, "file is gone")
+    })
 }
 
 /// Converts `source` into `target`. Written under another name first, so that a
@@ -234,7 +341,7 @@ mod tests {
     #[test]
     fn serves_original_with_mime() {
         let (app, cache, id) = app_with_photo("original");
-        let response = answer(&app, &cache, &uri(id, ""));
+        let response = answer(&app, &cache, &uri(id, ""), None);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(content_type(&response), "image/jpeg");
         assert_eq!(response.body(), &std::fs::read(fixture("a.jpg")).unwrap());
@@ -262,7 +369,7 @@ mod tests {
         }
         let (app, cache, small) = app_with_photo("thumb");
         // The brief's filter fits the picture into 240 x 240, so a smaller one grows too.
-        let response = answer(&app, &cache, &uri(small, "?thumb"));
+        let response = answer(&app, &cache, &uri(small, "?thumb"), None);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(content_type(&response), "image/jpeg");
         assert_eq!(jpeg_size(response.body()), (240, 180));
@@ -286,7 +393,7 @@ mod tests {
         assert!(made.success());
         let track = app.list_tracks().unwrap()[0].id;
         let big = app.add_photo_file(track, &big, 0).unwrap().record.id;
-        let response = answer(&app, &cache, &uri(big, "?thumb"));
+        let response = answer(&app, &cache, &uri(big, "?thumb"), None);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(jpeg_size(response.body()), (240, 180));
     }
@@ -298,25 +405,97 @@ mod tests {
             return;
         }
         let (app, cache, id) = app_with_photo("cached");
-        let first = answer(&app, &cache, &uri(id, "?thumb"));
+        let first = answer(&app, &cache, &uri(id, "?thumb"), None);
         assert_eq!(first.status(), StatusCode::OK);
         let file = cache.join(format!("{id}-thumb.jpg"));
         let made = std::fs::metadata(&file).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
-        let second = answer(&app, &cache, &uri(id, "?thumb"));
+        let second = answer(&app, &cache, &uri(id, "?thumb"), None);
         assert_eq!(second.body(), first.body());
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), made);
+    }
+
+    fn header_of<'a>(r: &'a Response<Vec<u8>>, name: header::HeaderName) -> &'a str {
+        r.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn full_answer_announces_ranges_and_length() {
+        let (app, cache, id) = app_with_photo("full");
+        let whole = std::fs::read(fixture("a.jpg")).unwrap();
+        let r = answer(&app, &cache, &uri(id, ""), None);
+        assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
+        assert_eq!(
+            header_of(&r, header::CONTENT_LENGTH),
+            whole.len().to_string()
+        );
+        // A header that is not understood gets the whole file.
+        for bad in [
+            "bytes=0-1,5-6",
+            "items=0-1",
+            "bytes=x-y",
+            "bytes=5-2",
+            "bytes=-",
+        ] {
+            let r = answer(&app, &cache, &uri(id, ""), Some(bad));
+            assert_eq!(r.status(), StatusCode::OK, "{bad}");
+            assert_eq!(r.body(), &whole, "{bad}");
+        }
+    }
+
+    #[test]
+    fn ranged_request_answers_206_with_the_slice() {
+        let (app, cache, id) = app_with_photo("ranged");
+        let whole = std::fs::read(fixture("a.jpg")).unwrap();
+        let len = whole.len();
+        let r = answer(&app, &cache, &uri(id, ""), Some("bytes=0-1"));
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.body(), &whole[..2]);
+        assert_eq!(
+            header_of(&r, header::CONTENT_RANGE),
+            format!("bytes 0-1/{len}")
+        );
+        assert_eq!(header_of(&r, header::CONTENT_LENGTH), "2");
+        assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
+        let r = answer(&app, &cache, &uri(id, ""), Some("bytes=-4"));
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.body(), &whole[len - 4..]);
+        let r = answer(&app, &cache, &uri(id, ""), Some("bytes=10-"));
+        assert_eq!(r.body(), &whole[10..]);
+        // An end past the file is cut at its end.
+        let r = answer(&app, &cache, &uri(id, ""), Some("bytes=10-99999"));
+        assert_eq!(r.body(), &whole[10..]);
+    }
+
+    #[test]
+    fn range_past_the_end_is_416() {
+        let (app, cache, id) = app_with_photo("past");
+        let len = std::fs::metadata(fixture("a.jpg")).unwrap().len();
+        for past in [
+            format!("bytes={len}-"),
+            format!("bytes={}-{}", len + 5, len + 9),
+        ] {
+            let r = answer(&app, &cache, &uri(id, ""), Some(&past));
+            assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE, "{past}");
+            assert_eq!(
+                header_of(&r, header::CONTENT_RANGE),
+                format!("bytes */{len}")
+            );
+        }
     }
 
     #[test]
     fn unknown_id_is_404() {
         let (app, cache, _) = app_with_photo("unknown");
         assert_eq!(
-            answer(&app, &cache, &uri(Uuid::now_v7(), "")).status(),
+            answer(&app, &cache, &uri(Uuid::now_v7(), ""), None).status(),
             StatusCode::NOT_FOUND
         );
         assert_eq!(
-            answer(&app, &cache, &uri(Uuid::now_v7(), "?thumb")).status(),
+            answer(&app, &cache, &uri(Uuid::now_v7(), "?thumb"), None).status(),
             StatusCode::NOT_FOUND
         );
     }
@@ -331,7 +510,7 @@ mod tests {
             "media://localhost/",
         ] {
             assert_eq!(
-                answer(&app, &cache, uri).status(),
+                answer(&app, &cache, uri, None).status(),
                 StatusCode::NOT_FOUND,
                 "{uri}"
             );
@@ -341,7 +520,13 @@ mod tests {
     #[test]
     fn missing_ffmpeg_is_a_500_with_text() {
         let (app, cache, id) = app_with_photo("noffmpeg");
-        let response = answer_with(&app, &cache, &uri(id, "?thumb"), "no-such-ffmpeg-binary");
+        let response = answer_with(
+            &app,
+            &cache,
+            &uri(id, "?thumb"),
+            None,
+            "no-such-ffmpeg-binary",
+        );
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert!(!response.body().is_empty());
     }
