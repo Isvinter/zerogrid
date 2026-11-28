@@ -58,6 +58,15 @@ export const de = {
   "tours.tab.sections": "Abschnitte",
   "tours.no_selection": "Erst eine Tour wählen",
   "tours.show": "Auf der Karte zeigen",
+  "photos.label": "Foto {n} · {time}",
+  "photos.label_untimed": "Foto {n}",
+  "photos.strip": "Fotos der Tour",
+  "photos.add": "Fotos hinzufügen",
+  "photos.close": "Schließen",
+  "photos.prev": "Vorheriges Foto",
+  "photos.next": "Nächstes Foto",
+  "photos.delete": "Foto löschen",
+  "photos.delete_confirm": "Dieses Foto löschen?",
 
   "maps.style": "Kartenstil",
   "maps.style.topo": "Topo Sommer (offline)",
@@ -240,6 +249,7 @@ export const de = {
 
   "dialog.gpx": "GPX-Dateien",
   "dialog.tour_files": "Tourpakete, GPX und Fotos",
+  "dialog.images": "Fotos",
 
   "error.storage": "Datenbankfehler",
   "error.gpx": "Die GPX-Datei kann nicht gelesen werden",

@@ -1,0 +1,335 @@
+/**
+ * The photos of the selected tour: pins on the map, the filmstrip under the
+ * map, the large view floating on the right and the hover window of a pin
+ * with several photos.
+ */
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
+import { dateTime } from "./format";
+import { t } from "./i18n";
+import type { MapView, PhotoPin } from "./map";
+import { clock, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
+
+export type { PhotoPin } from "./map";
+
+/** What the photos need from the page around them. */
+export interface PhotosHost {
+  showMessage(text: string): void;
+  showError(e: unknown): void;
+}
+
+/** How long the hover window stays after the pointer left the pin. */
+const HOVER_CLOSE_MS = 300;
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+/** The photos of a tour by time; photos without a time come last, in import order. */
+function orderedPhotos(detail: TrackDetail): MediaDetail[] {
+  return detail.media
+    .map((media, order) => ({ media, order }))
+    .filter(({ media }) => media.record.kind === "photo")
+    .sort((a, b) => {
+      const ta = a.media.record.time_ms;
+      const tb = b.media.record.time_ms;
+      if (ta === null || tb === null) return ta === tb ? a.order - b.order : ta === null ? 1 : -1;
+      return ta - tb || a.order - b.order;
+    })
+    .map(({ media }) => media);
+}
+
+/** "Foto N · HH:MM" for every photo of the tour, N counting the photos by time. */
+export function photoLabels(detail: TrackDetail): Map<string, string> {
+  return new Map(
+    orderedPhotos(detail).map((media, i) => {
+      const time = media.record.time_ms;
+      const label =
+        time === null ? t("photos.label_untimed", { n: i + 1 }) : t("photos.label", { n: i + 1, time: clock(time) });
+      return [media.record.id, label];
+    }),
+  );
+}
+
+/**
+ * The pins of a tour's photos: the photos of a rest share one pin in the middle
+ * of the rest's points, every other photo with a place has a pin of its own.
+ * A photo without a place has no pin.
+ */
+export function photoPins(detail: TrackDetail): PhotoPin[] {
+  const pins: PhotoPin[] = [];
+  const rests = new Map<number, PhotoPin>();
+  for (const media of orderedPhotos(detail)) {
+    const { id, lat, lon } = media.record;
+    if (lat === null || lon === null) continue;
+    const section = detail.sections.find((s) => s.index === media.section);
+    const points = section ? (detail.line[section.index] ?? []) : [];
+    if (section?.reason !== "rest" || points.length === 0) {
+      pins.push({ ids: [id], lat, lon });
+      continue;
+    }
+    const rest = rests.get(section.index);
+    if (rest) {
+      rest.ids.push(id);
+      continue;
+    }
+    const pin: PhotoPin = {
+      ids: [id],
+      lon: points.reduce((sum, [x]) => sum + x, 0) / points.length,
+      lat: points.reduce((sum, [, y]) => sum + y, 0) / points.length,
+    };
+    rests.set(section.index, pin);
+    pins.push(pin);
+  }
+  return pins;
+}
+
+/** Whether a key press belongs to a text field rather than to the photo view. */
+function typing(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]") !== null;
+}
+
+export class PhotoStrip {
+  private detail: TrackDetail | null = null;
+  private photos: MediaDetail[] = [];
+  private labels = new Map<string, string>();
+  /** The photo shown large, if the view is open. */
+  private current: string | null = null;
+  private active = false;
+  private hoverTimer: number | undefined;
+  private overHover = false;
+
+  constructor(
+    private readonly view: MapView,
+    private readonly tours: ToursPanel,
+    private readonly host: PhotosHost,
+  ) {
+    $("filmstrip").setAttribute("aria-label", t("photos.strip"));
+    const buttons: [string, "photos.close" | "photos.prev" | "photos.next" | "photos.delete"][] = [
+      ["photo-close", "photos.close"],
+      ["photo-prev", "photos.prev"],
+      ["photo-next", "photos.next"],
+      ["photo-delete", "photos.delete"],
+    ];
+    for (const [id, key] of buttons) {
+      $(id).title = t(key);
+      $(id).setAttribute("aria-label", t(key));
+    }
+    $("photo-close").addEventListener("click", () => this.close());
+    $("photo-prev").addEventListener("click", () => this.step(-1));
+    $("photo-next").addEventListener("click", () => this.step(1));
+    $("photo-delete").addEventListener("click", this.action(() => this.deleteCurrent()));
+    document.addEventListener("keydown", (e) => {
+      if (this.current === null || $("photo-viewer").hidden || typing(e.target)) return;
+      if (e.key === "ArrowLeft") this.step(-1);
+      else if (e.key === "ArrowRight") this.step(1);
+      else if (e.key === "Escape") this.close();
+      else return;
+      e.preventDefault();
+    });
+
+    const hover = $("photo-hover");
+    hover.addEventListener("mouseenter", () => {
+      this.overHover = true;
+      window.clearTimeout(this.hoverTimer);
+    });
+    hover.addEventListener("mouseleave", () => {
+      this.overHover = false;
+      this.hideHoverSoon();
+    });
+
+    tours.onSelect((detail) => this.update(detail));
+    view.onPhotoPins({
+      open: (id) => this.open(id),
+      hover: (ids, at) => this.showHover(ids, at),
+      leave: () => this.hideHoverSoon(),
+    });
+  }
+
+  /** Shows the photos only in the "Touren" section. */
+  setActive(active: boolean): void {
+    this.active = active;
+    if (!active) {
+      this.close();
+      this.hideHover();
+    }
+    this.renderStrip();
+  }
+
+  /** The selected tour or its photos changed. */
+  private update(detail: TrackDetail | null): void {
+    const sameTour = detail !== null && detail.record.id === this.detail?.record.id;
+    this.detail = detail;
+    this.photos = detail ? orderedPhotos(detail) : [];
+    this.labels = detail ? photoLabels(detail) : new Map();
+    this.view.setPhotoPins(detail ? photoPins(detail) : []);
+    this.hideHover();
+    if (!sameTour || (this.current !== null && !this.labels.has(this.current))) this.close();
+    this.renderStrip();
+    if (this.current !== null) this.renderViewer();
+  }
+
+  private renderStrip(): void {
+    const strip = $("filmstrip");
+    strip.hidden = !this.active || this.detail === null;
+    if (strip.hidden) return;
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "add";
+    add.textContent = "＋";
+    add.title = t("photos.add");
+    add.setAttribute("aria-label", t("photos.add"));
+    add.addEventListener("click", this.action(() => this.addPhotos()));
+    strip.replaceChildren(
+      ...this.photos.map((media) => {
+        const id = media.record.id;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.id = id;
+        button.title = this.labels.get(id) ?? "";
+        button.classList.toggle("selected", id === this.current);
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.alt = this.labels.get(id) ?? "";
+        img.src = mediaUrl(id, true);
+        button.append(img);
+        button.addEventListener("click", () => this.open(id));
+        return button;
+      }),
+      add,
+    );
+  }
+
+  /** Opens a photo large and moves the map to its place, keeping the zoom. */
+  private open(id: string): void {
+    if (!this.labels.has(id)) return;
+    this.current = id;
+    this.hideHover();
+    $("photo-viewer").hidden = false;
+    this.renderViewer();
+    for (const button of document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")) {
+      const selected = button.dataset.id === id;
+      button.classList.toggle("selected", selected);
+      if (selected) button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    const { lat, lon } = this.photos.find((media) => media.record.id === id)!.record;
+    if (lat !== null && lon !== null) this.view.showPlace({ lat, lon }, this.visibleMiddleOffset());
+  }
+
+  /** How far the middle of the map left of the view and above the strip is from the map's middle. */
+  private visibleMiddleOffset(): [number, number] {
+    const map = $("map").getBoundingClientRect();
+    const viewer = $("photo-viewer").getBoundingClientRect();
+    const strip = $("filmstrip").getBoundingClientRect();
+    const right = viewer.width > 0 ? viewer.left : map.right;
+    const bottom = strip.height > 0 ? strip.top : map.bottom;
+    return [(map.left + right) / 2 - (map.left + map.right) / 2, (map.top + bottom) / 2 - (map.top + map.bottom) / 2];
+  }
+
+  private renderViewer(): void {
+    const index = this.photos.findIndex((media) => media.record.id === this.current);
+    const media = this.photos[index];
+    if (!media || !this.detail) return;
+    const record = media.record;
+    const label = this.labels.get(record.id) ?? "";
+    $("photo-title").textContent = label;
+    $("photo-date").textContent = record.time_ms === null ? "" : dateTime(record.time_ms);
+    const img = $<HTMLImageElement>("photo-image");
+    const src = mediaUrl(record.id);
+    if (img.getAttribute("src") !== src) img.src = src;
+    img.alt = label;
+    const section = this.detail.sections.find((s) => s.index === media.section);
+    const place = section ? (section.reason === "rest" ? t("tours.rest") : t(`activity.${section.activity}`)) : null;
+    $("photo-details").textContent = [record.original_name, place].filter((part) => part).join(" · ");
+    $<HTMLButtonElement>("photo-prev").disabled = index <= 0;
+    $<HTMLButtonElement>("photo-next").disabled = index >= this.photos.length - 1;
+  }
+
+  /** Pages to the previous (-1) or next (1) photo. */
+  private step(by: number): void {
+    const index = this.photos.findIndex((media) => media.record.id === this.current);
+    const next = this.photos[index + by];
+    if (index >= 0 && next) this.open(next.record.id);
+  }
+
+  private close(): void {
+    this.current = null;
+    $("photo-viewer").hidden = true;
+    for (const button of document.querySelectorAll<HTMLElement>("#filmstrip button.selected")) {
+      button.classList.remove("selected");
+    }
+  }
+
+  /** Deletes the photo shown after asking; shows the next one, or the one before the last. */
+  private async deleteCurrent(): Promise<void> {
+    const id = this.current;
+    if (id === null || !(await this.tours.confirm(t("photos.delete_confirm")))) return;
+    const index = this.photos.findIndex((media) => media.record.id === id);
+    const then = this.photos[index + 1] ?? this.photos[index - 1] ?? null;
+    await api.mediaDelete(id);
+    await this.tours.reload();
+    if (then && this.labels.has(then.record.id)) this.open(then.record.id);
+    else this.close();
+  }
+
+  private async addPhotos(): Promise<void> {
+    const picked = await open({ multiple: true, filters: [{ name: t("dialog.images"), extensions: PHOTO_EXTENSIONS }] });
+    if (picked) await this.tours.importPaths(picked);
+  }
+
+  /** Shows the photos of a pin as small pictures next to it. */
+  private showHover(ids: string[], at: { x: number; y: number }): void {
+    window.clearTimeout(this.hoverTimer);
+    const known = ids.filter((id) => this.labels.has(id));
+    const order = new Map(this.photos.map((media, i) => [media.record.id, i]));
+    known.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+    const hover = $("photo-hover");
+    if (!this.active || known.length === 0) {
+      this.hideHover();
+      return;
+    }
+    hover.replaceChildren(
+      ...known.map((id) => {
+        const figure = document.createElement("figure");
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.alt = this.labels.get(id) ?? "";
+        img.src = mediaUrl(id, true);
+        const caption = document.createElement("figcaption");
+        caption.textContent = this.labels.get(id) ?? "";
+        figure.append(img, caption);
+        figure.addEventListener("click", () => this.open(id));
+        return figure;
+      }),
+    );
+    hover.hidden = false;
+    // Next to the pin, inside the map.
+    const map = $("map");
+    const gap = 16;
+    const width = hover.offsetWidth;
+    const height = hover.offsetHeight;
+    const left = at.x + gap + width <= map.clientWidth ? at.x + gap : Math.max(at.x - gap - width, 0);
+    const top = Math.min(Math.max(at.y - height / 2, 0), Math.max(map.clientHeight - height, 0));
+    hover.style.left = `${left}px`;
+    hover.style.top = `${top}px`;
+  }
+
+  private hideHoverSoon(): void {
+    window.clearTimeout(this.hoverTimer);
+    this.hoverTimer = window.setTimeout(() => {
+      if (!this.overHover) this.hideHover();
+    }, HOVER_CLOSE_MS);
+  }
+
+  private hideHover(): void {
+    window.clearTimeout(this.hoverTimer);
+    this.overHover = false;
+    $("photo-hover").hidden = true;
+  }
+
+  /** Runs a user action and reports failures in the message line. */
+  private action(run: () => Promise<void>): () => void {
+    return () => {
+      this.host.showMessage("");
+      run().catch((e) => this.host.showError(e));
+    };
+  }
+}

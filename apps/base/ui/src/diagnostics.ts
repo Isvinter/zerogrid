@@ -21,7 +21,8 @@
  *  - OUTDOOR_SELFTEST=<gpx file>: drive the real controls through a recording
  *    with a simulated receiver, report what the page shows, exit.
  *  - OUTDOOR_SELFTEST_TOURS=<zip>: import a tour package from Trail twice in
- *    "Touren", check list, sections and map, report, exit.
+ *    "Touren", check list, sections, map, photo pins, filmstrip and photo
+ *    view, report, exit.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
@@ -29,6 +30,7 @@ import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
+import { photoPins } from "./photos";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
@@ -1052,6 +1054,118 @@ async function shellSelfTest(view: MapView): Promise<void> {
   await api.probeReport(report);
 }
 
+/** Waits until the map has drawn what it was last asked to show. */
+async function idle(view: MapView): Promise<void> {
+  await until("map at rest", () => !view.map.isMoving());
+  await new Promise<void>((resolve) => {
+    view.map.once("idle", () => resolve());
+    view.map.triggerRepaint();
+  });
+}
+
+/** Moves the real mouse over the map to this place. */
+async function hoverMapAt(view: MapView, at: { lat: number; lon: number }): Promise<void> {
+  const canvas = view.map.getCanvas();
+  const box = canvas.getBoundingClientRect();
+  const { x, y } = view.map.project([at.lon, at.lat]);
+  canvas.dispatchEvent(new MouseEvent("mousemove", { clientX: box.left + x, clientY: box.top + y, bubbles: true }));
+  await sleep(100);
+}
+
+/**
+ * Goes through the photos of the selected tour: filmstrip, large view beside
+ * the map, paging, the hover window of the rest pin, clustering when zoomed
+ * out, deleting and the keys.
+ */
+async function photosSelfTest(view: MapView, panel: ToursPanel, report: Record<string, unknown>): Promise<boolean> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const strip = () => [...document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")];
+  const detail = panel.selected();
+  if (!detail) throw new Error("no tour selected");
+  await idle(view);
+  report.strip_shown = !el("filmstrip").hidden;
+  report.strip_photos = strip().length;
+  const pins = photoPins(detail);
+  report.pins_grouped_rest = pins.length;
+  report.pins_drawn = view.photoPinCount();
+  clickElement(strip()[1]!);
+  report.viewer_open = !el("photo-viewer").hidden;
+  report.viewer_label = text("photo-title");
+  report.strip_selected = strip()[1]?.classList.contains("selected") === true;
+  report.viewer_details = text("photo-details");
+  report.map_visible_beside_viewer =
+    el("photo-viewer").getBoundingClientRect().left > el("map").getBoundingClientRect().left + 100;
+  report.viewer_above_strip = el("photo-viewer").getBoundingClientRect().bottom <= el("filmstrip").getBoundingClientRect().top;
+  clickElement(el("photo-next"));
+  report.next_label = text("photo-title");
+  // Hovering the rest pin with the real mouse shows both of its photos.
+  const restPin = pins.find((pin) => pin.ids.length === 2);
+  if (!restPin) throw new Error("no rest pin with two photos");
+  await idle(view);
+  await hoverMapAt(view, restPin);
+  await until("hover window", () => !el("photo-hover").hidden, 3000).catch(() => undefined);
+  report.hover_thumbs = document.querySelectorAll("#photo-hover:not([hidden]) img").length;
+  report.hover_labels = [...document.querySelectorAll("#photo-hover figcaption")].map((c) => c.textContent);
+  const zoom = view.map.getZoom();
+  view.map.zoomTo(9, { duration: 0 });
+  await idle(view);
+  report.pins_cluster_when_out = view.photoPinCount();
+  view.map.zoomTo(zoom, { duration: 0 });
+  // Deleting asks, then shows the next photo; strip and pins follow.
+  const asked: string[] = [];
+  panel.autoConfirm = (question) => {
+    asked.push(question);
+    return true;
+  };
+  clickElement(el("photo-delete"));
+  await until("deleted", () => strip().length === 3);
+  report.delete_asked = asked;
+  report.after_delete_label = text("photo-title");
+  report.after_delete_open = !el("photo-viewer").hidden;
+  await idle(view);
+  report.pins_after_delete = view.photoPinCount();
+  // The pins and their numbers come back after the base map changes.
+  await view.setBaseStyle("topo", null);
+  await until("style loaded", () => view.map.isStyleLoaded() === true);
+  await idle(view);
+  report.pins_after_style_reload = view.photoPinCount();
+  report.pin_numbers_after_style_reload = view.map.getLayer("photo-pins-count") !== undefined;
+  // Keys page only while the view is open; Escape closes it.
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  report.arrow_left_label = text("photo-title");
+  el("track-name").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  report.arrow_in_text_field_kept = text("photo-title") === report.arrow_left_label;
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  report.escape_closed = el("photo-viewer").hidden;
+  const label = /^Foto \d · \d\d:\d\d$/;
+  return (
+    report.strip_shown === true &&
+    report.strip_photos === 4 &&
+    report.pins_grouped_rest === 3 &&
+    report.pins_drawn === 3 &&
+    report.viewer_open === true &&
+    /^Foto 2 · \d\d:\d\d$/.test(report.viewer_label as string) &&
+    report.strip_selected === true &&
+    (report.viewer_details as string).includes(t("tours.rest")) &&
+    report.map_visible_beside_viewer === true &&
+    report.viewer_above_strip === true &&
+    /^Foto 3 · /.test(report.next_label as string) &&
+    label.test(report.next_label as string) &&
+    report.hover_thumbs === 2 &&
+    report.pins_cluster_when_out === 1 &&
+    asked.length === 1 &&
+    asked[0] === t("photos.delete_confirm") &&
+    /^Foto 3 · /.test(report.after_delete_label as string) &&
+    report.after_delete_open === true &&
+    report.pins_after_delete === 3 &&
+    report.pins_after_style_reload === 3 &&
+    report.pin_numbers_after_style_reload === true &&
+    /^Foto 2 · /.test(report.arrow_left_label as string) &&
+    report.arrow_in_text_field_kept === true &&
+    report.escape_closed === true
+  );
+}
+
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
 async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Promise<void> {
   const report: Record<string, unknown> = {};
@@ -1086,6 +1200,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
     report.tours_hidden_in_plan = !view.isLayerVisible("track");
     await openView("tours");
     report.layout_problems = layoutProblems();
+    const photosOk = await photosSelfTest(view, panel, report);
     // A tour deleted in Base comes back only after the question.
     const questionsBefore = asked.length;
     panel.autoConfirm = (question) => {
@@ -1103,7 +1218,8 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
       asked[questionsBefore] === t("tours.import.deleted", { name: report.selected as string }) &&
       report.listed === true &&
       report.no_duplicate === true &&
-      questionsBefore === 0 &&
+      (report.questions as string[]).length === 0 &&
+      photosOk &&
       report.sections === 3 &&
       report.sections_tab_shown === true &&
       report.rest_shown === true &&

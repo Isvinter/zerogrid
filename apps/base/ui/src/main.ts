@@ -22,6 +22,7 @@ import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
+import { PhotoStrip } from "./photos";
 import { ToursPanel } from "./tours";
 import "./style.css";
 
@@ -33,6 +34,7 @@ const shell = new Shell((section) => {
   search.setActive(section === "plan");
   regions.setActive(section === "maps");
   view.setTrackVisible(section === "tours");
+  photos.setActive(section === "tours");
 });
 
 // --- messages ---------------------------------------------------------------
@@ -247,6 +249,7 @@ const tours = new ToursPanel(view, {
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
 });
+const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 
 // --- wiring -----------------------------------------------------------------
 

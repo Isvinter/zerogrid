@@ -33,7 +33,8 @@ export interface ToursHost {
 
 export type TourTab = "notes" | "sections";
 
-const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
+/** Image files that `importPaths` adds as photos to the selected tour. */
+export const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -51,7 +52,8 @@ function day(ms: number): string {
   return new Date(ms).toLocaleDateString(currentLocale(), { dateStyle: "medium" });
 }
 
-function clock(ms: number): string {
+/** A time of day such as "10:12". */
+export function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
 }
 
@@ -257,7 +259,8 @@ export class ToursPanel {
     return imported[0]?.id ?? null;
   }
 
-  private confirm(question: string): Promise<boolean> {
+  /** Asks a yes/no question; the self-test answers through `autoConfirm`. */
+  confirm(question: string): Promise<boolean> {
     if (this.autoConfirm) return Promise.resolve(this.autoConfirm(question));
     return this.host.confirm(question);
   }

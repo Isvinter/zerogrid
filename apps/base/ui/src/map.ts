@@ -38,6 +38,10 @@ const LIVE = "live-track";
 const TOURS = "tours";
 /** A section of a tour picked in the list. */
 const HIGHLIGHT = "tour-highlight";
+/** The photos of the selected tour; pins close together on screen are drawn as one. */
+const PHOTO_PINS = "photo-pins";
+/** How far from a photo pin, in pixels, the pointer still counts as on it. */
+const PHOTO_PIN_TOLERANCE_PX = 3;
 const ROUTE = "planned-route";
 /** The area chosen for a new region. */
 const AREA = "build-area";
@@ -117,8 +121,32 @@ function highlightData(line: [number, number][] | null) {
   return { type: "FeatureCollection" as const, features };
 }
 
+/** Photos at one place on the map: all photos of a rest, or a single photo. */
+export type PhotoPin = { ids: string[]; lat: number; lon: number };
+
+/** What the photos panel wants to know about the photo pins. */
+export interface PhotoPinHandlers {
+  /** A pin with one photo was clicked. */
+  open(id: string): void;
+  /** The pointer is on, or clicked, a pin with several photos; `at` is its screen point in the map. */
+  hover(ids: string[], at: { x: number; y: number }): void;
+  /** The pointer left the pin. */
+  leave(): void;
+}
+
+function photoPinData(pins: PhotoPin[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: pins.map((pin) => ({
+      type: "Feature" as const,
+      properties: { count: pin.ids.length, ids: pin.ids.join(",") },
+      geometry: { type: "Point" as const, coordinates: [pin.lon, pin.lat] },
+    })),
+  };
+}
+
 /** Layers of the tours, all shown or hidden with the "Touren" section. */
-const TOUR_LAYERS = [TOURS, `${HIGHLIGHT}-line`, `${HIGHLIGHT}-point`];
+const TOUR_LAYERS = [TOURS, `${HIGHLIGHT}-line`, `${HIGHLIGHT}-point`, PHOTO_PINS, `${PHOTO_PINS}-count`];
 
 /** Lines drawn above the tours, in this order. */
 const OVERLAYS = [
@@ -226,13 +254,14 @@ async function offlineStyle(file: string, overview: RegionsOverview | null): Pro
   const response = await fetch(new URL(`map/styles/${file}`, document.baseURI));
   const style = (await response.json()) as StyleSpecification;
   const bounds = overview?.installed_bounds ?? null;
+  // The fonts come with the app; the photo pins need them even without a region.
+  style.glyphs = style.glyphs?.replace("__FONTS__", `${TILES}fonts/`);
   if (!bounds) {
     // Nothing installed: nothing to request, show the bare background.
     return { ...style, sources: {}, layers: style.layers.filter((layer) => layer.type === "background") };
   }
   if (!overview?.dem_regions.length) removeElevation(style);
   const fill = (url: string) => url.replace("__TILES__", TILES).replace("__CONTOURS__", CONTOUR_TILES);
-  style.glyphs = style.glyphs?.replace("__FONTS__", `${TILES}fonts/`);
   for (const [id, source] of Object.entries(style.sources)) {
     if (source.type !== "vector" && source.type !== "raster-dem" && source.type !== "raster") continue;
     source.tiles = source.tiles?.map(fill);
@@ -301,6 +330,7 @@ export class MapView {
   private readonly lines: Record<string, Line> = { [LIVE]: [] };
   private tours: TourLine[] = [];
   private highlight: [number, number][] | null = null;
+  private photoPins: PhotoPin[] = [];
   private waypointMarkers: Marker[] = [];
   private waypointMenu: Popup | null = null;
   private routeLegs: RouteLeg[] = [];
@@ -438,6 +468,42 @@ export class MapView {
       filter: ["==", ["geometry-type"], "Point"],
       paint: { "circle-radius": 7, "circle-color": "#ffd43b", "circle-stroke-color": "#1c2420", "circle-stroke-width": 2 },
     });
+    this.map.addSource(PHOTO_PINS, {
+      type: "geojson",
+      data: photoPinData(this.photoPins),
+      cluster: true,
+      clusterRadius: 36,
+      clusterMaxZoom: 18,
+      clusterProperties: { count: ["+", ["get", "count"]] },
+    });
+    this.map.addLayer({
+      id: PHOTO_PINS,
+      type: "circle",
+      source: PHOTO_PINS,
+      paint: {
+        "circle-radius": ["case", [">", ["get", "count"], 1], 12, 8],
+        "circle-color": "#1c2420",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2,
+      },
+    });
+    // A style without fonts (the empty one at start) cannot draw text.
+    if (this.map.getStyle()?.glyphs) {
+      this.map.addLayer({
+        id: `${PHOTO_PINS}-count`,
+        type: "symbol",
+        source: PHOTO_PINS,
+        filter: [">", ["get", "count"], 1],
+        layout: {
+          "text-field": ["to-string", ["get", "count"]],
+          "text-font": ["Noto Sans Bold"],
+          "text-size": 12,
+          "text-allow-overlap": true,
+          "text-ignore-placement": true,
+        },
+        paint: { "text-color": "#ffffff" },
+      });
+    }
   }
 
   /** The planned route: one line per leg in its colour, failed legs dashed. */
@@ -534,6 +600,88 @@ export class MapView {
   /** Whether a section is marked; for the self-tests. */
   isSectionHighlighted(): boolean {
     return this.highlight !== null && this.highlight.length > 0;
+  }
+
+  /** Shows the photos of the selected tour as pins; an empty list clears them. */
+  setPhotoPins(pins: PhotoPin[]): void {
+    this.photoPins = pins;
+    this.map.getSource<GeoJSONSource>(PHOTO_PINS)?.setData(photoPinData(pins));
+  }
+
+  /** Number of photo pins drawn, a group of pins counting once; for the self-tests. */
+  photoPinCount(): number {
+    if (!this.map.getLayer(PHOTO_PINS)) return 0;
+    const keys = this.map
+      .queryRenderedFeatures({ layers: [PHOTO_PINS] })
+      .map((feature) => String(feature.properties.cluster_id ?? feature.properties.ids));
+    return new Set(keys).size;
+  }
+
+  /**
+   * Calls the handlers for clicks on photo pins and for the pointer on a pin
+   * with several photos. Clicks count only while the pins are shown.
+   */
+  onPhotoPins(handlers: PhotoPinHandlers): void {
+    let over: string | null = null;
+    // Answers that arrive after the pointer moved on are dropped.
+    let request = 0;
+    this.map.on("click", (e) => {
+      if (!this.visible.track || this.areaListener !== null) return;
+      const feature = this.photoPinAt(e.point);
+      if (!feature) return;
+      const at = this.map.project(feature.at);
+      void this.photoIds(feature.properties).then((ids) => {
+        if (ids.length === 1) handlers.open(ids[0]!);
+        else if (ids.length > 1) handlers.hover(ids, { x: at.x, y: at.y });
+      });
+    });
+    this.map.on("mousemove", (e) => {
+      const feature = this.visible.track ? this.photoPinAt(e.point) : null;
+      const key = feature ? String(feature.properties.cluster_id ?? feature.properties.ids) : null;
+      if (key !== null) this.map.getCanvas().style.cursor = "pointer";
+      else if (over !== null && !this.picking) this.map.getCanvas().style.cursor = "";
+      if (key === over) return;
+      over = key;
+      const current = ++request;
+      if (!feature) {
+        handlers.leave();
+        return;
+      }
+      const at = this.map.project(feature.at);
+      void this.photoIds(feature.properties).then((ids) => {
+        if (current !== request) return;
+        if (ids.length > 1) handlers.hover(ids, { x: at.x, y: at.y });
+        else handlers.leave();
+      });
+    });
+  }
+
+  private photoPinAt(point: { x: number; y: number }): { properties: Record<string, unknown>; at: [number, number] } | null {
+    if (!this.map.getLayer(PHOTO_PINS)) return null;
+    const box: [PointLike, PointLike] = [
+      [point.x - PHOTO_PIN_TOLERANCE_PX, point.y - PHOTO_PIN_TOLERANCE_PX],
+      [point.x + PHOTO_PIN_TOLERANCE_PX, point.y + PHOTO_PIN_TOLERANCE_PX],
+    ];
+    const feature = this.map.queryRenderedFeatures(box, { layers: [PHOTO_PINS] })[0];
+    if (!feature || feature.geometry.type !== "Point") return null;
+    const [lon, lat] = feature.geometry.coordinates as [number, number];
+    return { properties: feature.properties, at: [lon, lat] };
+  }
+
+  /** The photo ids of a pin, or of all pins in a group. */
+  private async photoIds(properties: Record<string, unknown>): Promise<string[]> {
+    const split = (ids: unknown) => (typeof ids === "string" && ids !== "" ? ids.split(",") : []);
+    const cluster = properties.cluster_id;
+    if (typeof cluster !== "number") return split(properties.ids);
+    const source = this.map.getSource<GeoJSONSource>(PHOTO_PINS);
+    if (!source) return [];
+    const leaves = await source.getClusterLeaves(cluster, Infinity, 0);
+    return leaves.flatMap((leaf) => split(leaf.properties?.ids));
+  }
+
+  /** Moves the map to a place without changing the zoom, `offset` pixels from the middle. */
+  showPlace(at: LatLon, offset: [number, number] = [0, 0]): void {
+    this.map.easeTo({ center: [at.lon, at.lat], offset, duration: 400 });
   }
 
   /** Zooms to a track. */
@@ -665,7 +813,10 @@ export class MapView {
       if (index !== null) handler(index);
     });
     this.map.on("mousemove", (e) => {
-      if (clicksAreFree()) this.map.getCanvas().style.cursor = this.searchHitAt(e.point) === null ? "" : "pointer";
+      // The hits are shown only in "plan"; elsewhere the cursor belongs to that section.
+      if (clicksAreFree() && this.visible.search) {
+        this.map.getCanvas().style.cursor = this.searchHitAt(e.point) === null ? "" : "pointer";
+      }
     });
   }
 

@@ -211,6 +211,24 @@
     </aside>
     <div id="map-wrap">
       <main id="map"></main>
+      <div id="photo-viewer" class="floating" role="dialog" hidden>
+        <header>
+          <div>
+            <strong id="photo-title"></strong>
+            <span id="photo-date" class="meta"></span>
+          </div>
+          <button id="photo-close" type="button" class="icon">✕</button>
+        </header>
+        <img id="photo-image" alt="" />
+        <footer>
+          <button id="photo-prev" type="button" class="icon">◀</button>
+          <button id="photo-delete" type="button" class="icon danger">🗑</button>
+          <button id="photo-next" type="button" class="icon">▶</button>
+        </footer>
+        <p id="photo-details" class="meta"></p>
+      </div>
+      <div id="photo-hover" class="floating" hidden></div>
+      <div id="filmstrip" class="floating" hidden></div>
       <details id="map-menu">
         <summary data-i18n="maps.menu"></summary>
         <label class="field">
