@@ -8,7 +8,6 @@ import {
   isCommandError,
   type Activity,
   type ImportMode,
-  type Line,
   type SectionDetail,
   type TourImport,
   type TrackDetail,
@@ -66,13 +65,14 @@ export class ToursPanel {
   private detail: TrackDetail | null = null;
   /** Tours ticked to be shown besides the selected one. */
   private readonly ticked = new Set<string>();
-  /** Lines of the ticked tours, loaded once. */
-  private readonly lines = new Map<string, Line>();
+  /** Details (line, sections, media) of the shown tours, loaded once. */
+  private readonly details = new Map<string, TrackDetail>();
   private section: number | null = null;
   private tab: TourTab = "notes";
   /** Counts selections so that a slow, older one does not overwrite a newer one. */
   private request = 0;
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
+  private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
 
   constructor(
     private readonly view: MapView,
@@ -138,6 +138,15 @@ export class ToursPanel {
     this.listeners.push(handler);
   }
 
+  /**
+   * Calls `handler` with the details of every tour on the map (the selected
+   * and the ticked ones) whenever that set or one of them changes, e.g. for
+   * their photo pins.
+   */
+  onShown(handler: (details: TrackDetail[]) => void): void {
+    this.shownListeners.push(handler);
+  }
+
   /** Index of the highlighted section of the selected tour. */
   selectedSection(): number | null {
     return this.section;
@@ -152,7 +161,7 @@ export class ToursPanel {
     for (const id of [...this.ticked]) {
       if (!known.has(id)) {
         this.ticked.delete(id);
-        this.lines.delete(id);
+        this.details.delete(id);
       }
     }
     if (this.selectedId && !known.has(this.selectedId)) await this.select(null);
@@ -177,7 +186,7 @@ export class ToursPanel {
     const detail = await api.trackDetail(id);
     if (request !== this.request) return;
     this.detail = detail;
-    this.lines.set(id, detail.line);
+    this.details.set(id, detail);
     this.renderDetail();
     await this.showOnMap();
     this.view.fitLine(detail.line);
@@ -191,7 +200,7 @@ export class ToursPanel {
     const detail = await api.trackDetail(id);
     if (id !== this.selectedId) return;
     this.detail = detail;
-    this.lines.set(id, detail.line);
+    this.details.set(id, detail);
     this.renderDetail();
     await this.showOnMap();
     this.notify();
@@ -282,17 +291,19 @@ export class ToursPanel {
     return TOUR_COLORS[Math.max(index, 0) % TOUR_COLORS.length]!;
   }
 
-  /** Draws the selected and the ticked tours; loads lines it does not have yet. */
+  /** Draws the selected and the ticked tours; loads details it does not have yet. */
   private async showOnMap(): Promise<void> {
     const shown = this.tracks.filter((track) => track.id === this.selectedId || this.ticked.has(track.id));
     for (const track of shown) {
-      if (!this.lines.has(track.id)) this.lines.set(track.id, (await api.trackDetail(track.id)).line);
+      if (!this.details.has(track.id)) this.details.set(track.id, await api.trackDetail(track.id));
     }
     this.view.setTours(
       shown
-        .filter((track) => this.lines.has(track.id))
-        .map((track) => ({ id: track.id, color: this.colorOf(track.id), line: this.lines.get(track.id)! })),
+        .filter((track) => this.details.has(track.id))
+        .map((track) => ({ id: track.id, color: this.colorOf(track.id), line: this.details.get(track.id)!.line })),
     );
+    const details = shown.flatMap((track) => this.details.get(track.id) ?? []);
+    for (const listener of this.shownListeners) listener(details);
   }
 
   private renderList(): void {

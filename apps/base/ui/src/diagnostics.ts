@@ -1077,7 +1077,12 @@ async function hoverMapAt(view: MapView, at: { lat: number; lon: number }): Prom
  * the map, paging, the hover window of the rest pin, clustering when zoomed
  * out, deleting and the keys.
  */
-async function photosSelfTest(view: MapView, panel: ToursPanel, report: Record<string, unknown>): Promise<boolean> {
+async function photosSelfTest(
+  view: MapView,
+  panel: ToursPanel,
+  zip: string,
+  report: Record<string, unknown>,
+): Promise<boolean> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const strip = () => [...document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")];
   const detail = panel.selected();
@@ -1110,6 +1115,22 @@ async function photosSelfTest(view: MapView, panel: ToursPanel, report: Record<s
   view.map.zoomTo(9, { duration: 0 });
   await idle(view);
   report.pins_cluster_when_out = view.photoPinCount();
+  // The hover window of a group stays inside the map, capped in size and scrolling.
+  const cluster = view.map.queryRenderedFeatures({ layers: ["photo-pins"] })[0]?.geometry;
+  if (cluster?.type !== "Point") throw new Error("no photo group drawn");
+  const [clusterLon, clusterLat] = cluster.coordinates as [number, number];
+  await hoverMapAt(view, { lat: clusterLat, lon: clusterLon });
+  await until("group hover", () => document.querySelectorAll("#photo-hover:not([hidden]) img").length === 4, 3000).catch(
+    () => undefined,
+  );
+  const hoverBox = el("photo-hover").getBoundingClientRect();
+  const wrapBox = el("map-wrap").getBoundingClientRect();
+  const hoverStyle = getComputedStyle(el("photo-hover"));
+  report.group_hover_thumbs = document.querySelectorAll("#photo-hover:not([hidden]) img").length;
+  report.group_hover_inside_map =
+    hoverBox.left >= wrapBox.left && hoverBox.right <= wrapBox.right && hoverBox.top >= wrapBox.top && hoverBox.bottom <= wrapBox.bottom;
+  report.group_hover_height = Math.round(hoverBox.height);
+  report.group_hover_capped = hoverStyle.maxHeight !== "none" && hoverStyle.overflowY === "auto";
   view.map.zoomTo(zoom, { duration: 0 });
   // Deleting asks, then shows the next photo; strip and pins follow.
   const asked: string[] = [];
@@ -1137,6 +1158,46 @@ async function photosSelfTest(view: MapView, panel: ToursPanel, report: Record<s
   report.arrow_in_text_field_kept = text("photo-title") === report.arrow_left_label;
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   report.escape_closed = el("photo-viewer").hidden;
+  // Ticked tours show their photo pins too; a click on one selects that tour and opens the photo.
+  const zugspitze = panel.selected()!;
+  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
+  await panel.importPaths([gpx]);
+  const other = panel.selected();
+  report.other_tour_selected = other !== null && other.record.id !== zugspitze.record.id;
+  report.strip_of_other_tour = strip().length;
+  const tick = () =>
+    document.querySelector<HTMLInputElement>(`#track-list li[data-id="${zugspitze.record.id}"] input[type="checkbox"]`)!;
+  clickElement(tick());
+  await until("ticked tour shown", () => tick().checked && view.tourCount() === 2);
+  view.fitLine(zugspitze.line);
+  await idle(view);
+  report.pins_of_ticked_tour = view.photoPinCount();
+  clickElement(tick());
+  await until("tour unticked", () => !tick().checked && view.tourCount() === 1);
+  await idle(view);
+  report.pins_after_untick = view.photoPinCount();
+  clickElement(tick());
+  await until("tour ticked again", () => tick().checked && view.tourCount() === 2);
+  await idle(view);
+  report.pins_after_tick_again = view.photoPinCount();
+  const firstPin = photoPins(zugspitze)[0]!;
+  const canvas = view.map.getCanvas();
+  const canvasBox = canvas.getBoundingClientRect();
+  const pinPoint = view.map.project([firstPin.lon, firstPin.lat]);
+  const mouse = { clientX: canvasBox.left + pinPoint.x, clientY: canvasBox.top + pinPoint.y, bubbles: true, button: 0 };
+  canvas.dispatchEvent(new MouseEvent("mousedown", { ...mouse, buttons: 1 }));
+  canvas.dispatchEvent(new MouseEvent("mouseup", mouse));
+  canvas.dispatchEvent(new MouseEvent("click", mouse));
+  await until(
+    "pin of ticked tour opened",
+    () => panel.selected()?.record.id === zugspitze.record.id && !el("photo-viewer").hidden,
+  );
+  report.pin_selected_its_tour = panel.selected()?.record.id === zugspitze.record.id;
+  report.pin_opened_label = text("photo-title");
+  report.strip_after_pin = strip().length;
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  if (other) await api.trackDelete(other.record.id);
+  await panel.refresh();
   const label = /^Foto \d · \d\d:\d\d$/;
   return (
     report.strip_shown === true &&
@@ -1162,6 +1223,18 @@ async function photosSelfTest(view: MapView, panel: ToursPanel, report: Record<s
     report.pin_numbers_after_style_reload === true &&
     /^Foto 2 · /.test(report.arrow_left_label as string) &&
     report.arrow_in_text_field_kept === true &&
+    report.group_hover_thumbs === 4 &&
+    report.group_hover_inside_map === true &&
+    (report.group_hover_height as number) <= 320 &&
+    report.group_hover_capped === true &&
+    report.other_tour_selected === true &&
+    report.strip_of_other_tour === 0 &&
+    report.pins_of_ticked_tour === 3 &&
+    report.pins_after_untick === 0 &&
+    report.pins_after_tick_again === 3 &&
+    report.pin_selected_its_tour === true &&
+    /^Foto 1 · \d\d:\d\d$/.test(report.pin_opened_label as string) &&
+    report.strip_after_pin === 3 &&
     report.escape_closed === true
   );
 }
@@ -1200,7 +1273,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
     report.tours_hidden_in_plan = !view.isLayerVisible("track");
     await openView("tours");
     report.layout_problems = layoutProblems();
-    const photosOk = await photosSelfTest(view, panel, report);
+    const photosOk = await photosSelfTest(view, panel, zip, report);
     // A tour deleted in Base comes back only after the question.
     const questionsBefore = asked.length;
     panel.autoConfirm = (question) => {

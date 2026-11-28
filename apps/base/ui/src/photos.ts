@@ -91,6 +91,12 @@ export class PhotoStrip {
   private detail: TrackDetail | null = null;
   private photos: MediaDetail[] = [];
   private labels = new Map<string, string>();
+  /** Labels of the photos of every tour on the map, each numbered within its tour. */
+  private pinLabels = new Map<string, string>();
+  /** The tour each photo on the map belongs to. */
+  private owner = new Map<string, string>();
+  /** Order of the photos on the map: by tour, then by time. */
+  private rank = new Map<string, number>();
   /** The photo shown large, if the view is open. */
   private current: string | null = null;
   private active = false;
@@ -137,8 +143,9 @@ export class PhotoStrip {
     });
 
     tours.onSelect((detail) => this.update(detail));
+    tours.onShown((details) => this.showPins(details));
     view.onPhotoPins({
-      open: (id) => this.open(id),
+      open: (id) => this.openAny(id),
       hover: (ids, at) => this.showHover(ids, at),
       leave: () => this.hideHoverSoon(),
     });
@@ -160,11 +167,38 @@ export class PhotoStrip {
     this.detail = detail;
     this.photos = detail ? orderedPhotos(detail) : [];
     this.labels = detail ? photoLabels(detail) : new Map();
-    this.view.setPhotoPins(detail ? photoPins(detail) : []);
     this.hideHover();
     if (!sameTour || (this.current !== null && !this.labels.has(this.current))) this.close();
     this.renderStrip();
     if (this.current !== null) this.renderViewer();
+  }
+
+  /** Pins for the photos of every tour on the map: the selected one and the ticked ones. */
+  private showPins(details: TrackDetail[]): void {
+    this.pinLabels = new Map();
+    this.owner = new Map();
+    this.rank = new Map();
+    for (const detail of details) {
+      for (const [id, label] of photoLabels(detail)) {
+        this.pinLabels.set(id, label);
+        this.owner.set(id, detail.record.id);
+        this.rank.set(id, this.rank.size);
+      }
+    }
+    this.view.setPhotoPins(details.flatMap(photoPins));
+  }
+
+  /** Opens a photo of any tour on the map; one of another tour selects that tour first. */
+  private openAny(id: string): void {
+    const tour = this.owner.get(id);
+    if (tour === undefined || tour === this.detail?.record.id) {
+      this.open(id);
+      return;
+    }
+    this.action(async () => {
+      await this.tours.select(tour);
+      this.open(id);
+    })();
   }
 
   private renderStrip(): void {
@@ -278,9 +312,8 @@ export class PhotoStrip {
   /** Shows the photos of a pin as small pictures next to it. */
   private showHover(ids: string[], at: { x: number; y: number }): void {
     window.clearTimeout(this.hoverTimer);
-    const known = ids.filter((id) => this.labels.has(id));
-    const order = new Map(this.photos.map((media, i) => [media.record.id, i]));
-    known.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+    const known = ids.filter((id) => this.pinLabels.has(id));
+    known.sort((a, b) => (this.rank.get(a) ?? 0) - (this.rank.get(b) ?? 0));
     const hover = $("photo-hover");
     if (!this.active || known.length === 0) {
       this.hideHover();
@@ -291,23 +324,26 @@ export class PhotoStrip {
         const figure = document.createElement("figure");
         const img = document.createElement("img");
         img.loading = "lazy";
-        img.alt = this.labels.get(id) ?? "";
+        img.alt = this.pinLabels.get(id) ?? "";
         img.src = mediaUrl(id, true);
         const caption = document.createElement("figcaption");
-        caption.textContent = this.labels.get(id) ?? "";
+        caption.textContent = this.pinLabels.get(id) ?? "";
         figure.append(img, caption);
-        figure.addEventListener("click", () => this.open(id));
+        figure.addEventListener("click", () => this.openAny(id));
         return figure;
       }),
     );
     hover.hidden = false;
-    // Next to the pin, inside the map.
+    // Next to the pin, inside the map; the window's size is capped in style.css and it scrolls.
     const map = $("map");
     const gap = 16;
+    const margin = 12;
+    hover.scrollTop = 0;
     const width = hover.offsetWidth;
     const height = hover.offsetHeight;
-    const left = at.x + gap + width <= map.clientWidth ? at.x + gap : Math.max(at.x - gap - width, 0);
-    const top = Math.min(Math.max(at.y - height / 2, 0), Math.max(map.clientHeight - height, 0));
+    const left =
+      at.x + gap + width <= map.clientWidth - margin ? at.x + gap : Math.max(at.x - gap - width, margin);
+    const top = Math.min(Math.max(at.y - height / 2, margin), Math.max(map.clientHeight - height - margin, margin));
     hover.style.left = `${left}px`;
     hover.style.top = `${top}px`;
   }

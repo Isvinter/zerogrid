@@ -255,7 +255,11 @@ button.icon { padding: 4px 10px; min-width: 34px; }
 #photo-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--rail); border-radius: 6px; }
 #photo-viewer .meta, #photo-hover figcaption { color: var(--muted); font-size: 12px; }
 #photo-details { margin: 0; }
-#photo-hover { display: flex; gap: 8px; padding: 8px; max-width: 360px; flex-wrap: wrap; }
+/* Capped to the map, so that a group of many photos scrolls instead of covering it. */
+#photo-hover {
+  display: flex; gap: 8px; padding: 8px; flex-wrap: wrap; align-content: flex-start;
+  max-width: min(360px, calc(100% - 24px)); max-height: min(320px, calc(100% - 24px)); overflow-y: auto;
+}
 #photo-hover figure { margin: 0; cursor: pointer; }
 #photo-hover img { width: 96px; height: 72px; object-fit: cover; display: block; border-radius: 6px; }
 #photo-hover figure:hover img { outline: 2px solid var(--accent); }
