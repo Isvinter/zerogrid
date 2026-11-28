@@ -272,6 +272,8 @@ export class MapView {
   private readonly visible = { search: true, track: true };
   /** Clicks set waypoints. */
   private picking = false;
+  /** Waypoints can be dragged and have a menu only in the "plan" section. */
+  private waypointsEditable = true;
   /** Counts style changes so that a slow style load cannot overwrite a newer choice. */
   private styleRequest = 0;
   /** The elevation data the contour cache was filled from. */
@@ -478,7 +480,9 @@ export class MapView {
       const element = document.createElement("div");
       element.className = stageEnds.includes(index) ? "waypoint-marker stage-end" : "waypoint-marker";
       element.textContent = String(index + 1);
-      const marker = new Marker({ element, draggable: true }).setLngLat([point.lon, point.lat]).addTo(this.map);
+      const marker = new Marker({ element, draggable: this.waypointsEditable })
+        .setLngLat([point.lon, point.lat])
+        .addTo(this.map);
       marker.on("dragend", () => {
         const { lng, lat } = marker.getLngLat();
         handlers.moved(index, { lat, lon: lng });
@@ -486,6 +490,7 @@ export class MapView {
       element.addEventListener("click", (e) => {
         // Not a click on the map: do not add a waypoint here.
         e.stopPropagation();
+        if (!this.waypointsEditable) return;
         const inner = index > 0 && index < points.length - 1;
         this.openWaypointMenu(marker, inner, stageEnds.includes(index), {
           stage: () => handlers.stageToggled(index),
@@ -652,6 +657,18 @@ export class MapView {
     ] as const) {
       if (this.map.getLayer(layer)) this.map.setLayoutProperty(layer, "visibility", on ? "visible" : "none");
     }
+  }
+
+  /** Lets the waypoints be dragged and opened, or locks them where they are. */
+  setWaypointsEditable(editable: boolean): void {
+    this.waypointsEditable = editable;
+    for (const marker of this.waypointMarkers) marker.setDraggable(editable);
+    if (!editable) this.closeWaypointMenu();
+  }
+
+  /** Whether each waypoint marker can be dragged; for the self-tests. */
+  waypointsDraggable(): boolean[] {
+    return this.waypointMarkers.map((marker) => marker.isDraggable());
   }
 
   /** Where the waypoint markers are, in order; for the self-tests. */

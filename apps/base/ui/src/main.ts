@@ -313,6 +313,8 @@ function fillSelect(select: HTMLSelectElement, options: [string, string][]): voi
 
 async function start(): Promise<void> {
   translateDocument();
+  // Show a section at once, so that a failure further down still leaves a usable panel.
+  shell.show(Shell.saved());
   fillSelect(
     $<HTMLSelectElement>("activity"),
     ACTIVITIES.map((a) => [a, t(`activity.${a}`)]),
@@ -373,6 +375,7 @@ async function start(): Promise<void> {
       if (record) {
         showMessage(t("recording.saved"));
         await selectTrack(record.id);
+        shell.show("tours");
       } else {
         showMessage(t("recording.discarded"));
       }
@@ -394,7 +397,10 @@ async function start(): Promise<void> {
       const record = await api.recordingFinishInterrupted();
       renderRecovery(null);
       await refreshTracks();
-      if (record) await selectTrack(record.id);
+      if (record) {
+        await selectTrack(record.id);
+        shell.show("tours");
+      }
     }),
   );
 
@@ -474,7 +480,6 @@ async function start(): Promise<void> {
   await share.refresh();
   await loadRecordingState();
   await refreshTracks();
-  shell.show(Shell.saved());
   await runDiagnostics(view, route);
 }
 

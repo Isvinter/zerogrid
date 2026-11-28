@@ -139,6 +139,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await until("track detail", () => !el("track-detail").hidden && text("track-stats") !== "");
     report.phase_after_stop = text("rec-phase");
     report.badge_after_stop = el("rail-settings").classList.contains("badge");
+    report.tours_shown_after_stop = !el("view-tours").hidden;
     report.tracks_listed = document.querySelectorAll("#track-list li[data-id]").length;
     report.first_track = text("track-list").slice(0, 80);
     report.track_stats = text("track-stats");
@@ -146,7 +147,8 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     report.legend_entries = document.querySelectorAll("#legend-list li").length;
     report.attribution_lines = document.querySelectorAll("#about-attribution li").length;
     report.message = text("message");
-    report.ok = report.badge_while_recording === true && report.badge_after_stop === false;
+    report.ok =
+      report.badge_while_recording === true && report.badge_after_stop === false && report.tours_shown_after_stop === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -374,6 +376,12 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
     report.note = text("route-note");
     report.name = (el("route-name") as HTMLInputElement).value;
     report.layout_problems = layoutProblems();
+    // Waypoints can be moved only in "Planen".
+    await openView("tours");
+    const locked = view.waypointsDraggable();
+    report.waypoints_locked_outside_plan = locked.length > 0 && locked.every((d) => !d);
+    await openView("plan");
+    report.waypoints_editable_in_plan = view.waypointsDraggable().every((d) => d);
     // Save what the panel shows, before the timing below plans another route.
     if (!el("route-result").hidden) {
       el("route-save").click();
@@ -395,7 +403,10 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
     report.plan_ms = times;
     report.message = text("message");
     el("route-edit").click();
-    report.ok = !el("route-result").hidden;
+    report.ok =
+      !el("route-result").hidden &&
+      report.waypoints_locked_outside_plan === true &&
+      report.waypoints_editable_in_plan === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);

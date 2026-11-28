@@ -178,6 +178,7 @@ export class RoutePanel {
   /** Ends "Route hierher" where it stands; later answers and positions do nothing. */
   /** Leaving the "plan" section ends waypoint picking and a pending "Route hierher". */
   setActive(active: boolean): void {
+    this.view.setWaypointsEditable(active);
     if (active) return;
     this.setPicking(false);
     this.cancelRouteHere();
