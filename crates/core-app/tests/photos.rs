@@ -72,6 +72,11 @@ fn finished_track(app: &App) -> Uuid {
 /// The fixture JPEG with an APP1 segment holding `DateTimeOriginal` (taken at
 /// UTC+01:00) and the GPS position, as given.
 fn jpeg_with_exif(time: Option<&str>, gps: Option<(f64, f64)>) -> Vec<u8> {
+    jpeg_with_offset(time, Some("+01:00"), gps)
+}
+
+/// Like [`jpeg_with_exif`], with `OffsetTimeOriginal` as given (none: not written).
+fn jpeg_with_offset(time: Option<&str>, offset: Option<&str>, gps: Option<(f64, f64)>) -> Vec<u8> {
     let plain =
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/tours/src/a.jpg"))
             .unwrap();
@@ -102,11 +107,13 @@ fn jpeg_with_exif(time: Option<&str>, gps: Option<(f64, f64)>) -> Vec<u8> {
             ifd_num: In::PRIMARY,
             value: ascii(time),
         });
-        fields.push(Field {
-            tag: Tag::OffsetTimeOriginal,
-            ifd_num: In::PRIMARY,
-            value: ascii("+01:00"),
-        });
+        if let Some(offset) = offset {
+            fields.push(Field {
+                tag: Tag::OffsetTimeOriginal,
+                ifd_num: In::PRIMARY,
+                value: ascii(offset),
+            });
+        }
     }
     if let Some((lat, lon)) = gps {
         let side =
@@ -174,7 +181,7 @@ fn photo_with_gps_and_time_is_placed_there() {
     let bytes = jpeg_with_exif(Some("2027:01:15 09:00:05"), Some((47.5, 11.25)));
     let path = write_photo(&dir, "IMG_0001.JPG", &bytes);
 
-    let added = app.add_photo_file(track, &path).unwrap();
+    let added = app.add_photo_file(track, &path, 0).unwrap();
 
     let r = &added.record;
     assert_eq!(r.kind, MediaKind::Photo);
@@ -200,7 +207,7 @@ fn photo_with_time_only_is_placed_on_the_track() {
     let bytes = jpeg_with_exif(Some("2027:01:15 09:00:05"), None);
     let path = write_photo(&dir, "IMG_0002.jpg", &bytes);
 
-    let added = app.add_photo_file(track, &path).unwrap();
+    let added = app.add_photo_file(track, &path, 0).unwrap();
 
     let r = &added.record;
     assert_eq!(r.time_ms, Some(T0 + 5000));
@@ -215,7 +222,7 @@ fn photo_without_exif_has_no_place() {
     let track = finished_track(&app);
     let path = write_photo(&dir, "plain.jpeg", &jpeg_with_exif(None, None));
 
-    let added = app.add_photo_file(track, &path).unwrap();
+    let added = app.add_photo_file(track, &path, 0).unwrap();
 
     let r = &added.record;
     assert_eq!((r.lat, r.lon), (None, None));
@@ -263,7 +270,7 @@ fn photo_in_rest_time_belongs_to_the_rest() {
     );
     let path = write_photo(&dir, "rest.jpg", &jpeg_with_exif(Some(&stamp), None));
 
-    let added = app.add_photo_file(track, &path).unwrap();
+    let added = app.add_photo_file(track, &path, 0).unwrap();
 
     assert_eq!(added.record.time_ms, Some(time));
     assert_eq!(added.section, Some(rest.index));
@@ -277,9 +284,29 @@ fn not_an_image_is_refused() {
     let fake = write_photo(&dir, "fake.jpg", b"this is not a picture at all");
 
     for path in [&text, &fake] {
-        let err = app.add_photo_file(track, path).unwrap_err();
+        let err = app.add_photo_file(track, path, 0).unwrap_err();
         assert!(matches!(err, AppError::MediaFile(_)), "{err:?}");
     }
     assert!(app.track_detail(track).unwrap().media.is_empty());
     assert!(media_files(&app).is_empty(), "{:?}", media_files(&app));
+}
+
+#[test]
+fn photo_without_offset_uses_the_given_local_offset() {
+    let (app, dir) = open("no-offset");
+    let track = finished_track(&app);
+    // 10:00:05 local; at UTC+02:00 that is 08:00:05 UTC, 5 s after T0.
+    let bytes = jpeg_with_offset(Some("2027:01:15 10:00:05"), None, None);
+    let path = write_photo(&dir, "local.jpg", &bytes);
+
+    let added = app.add_photo_file(track, &path, 120).unwrap();
+    let r = &added.record;
+    assert_eq!(r.time_ms, Some(T0 + 5000));
+    assert!((r.lat.unwrap() - fix(5).lat).abs() < 1e-9, "{:?}", r.lat);
+    assert_eq!(added.section, Some(0));
+
+    // The same photo in UTC is two hours later: off the track.
+    let utc = app.add_photo_file(track, &path, 0).unwrap();
+    assert_eq!(utc.record.time_ms, Some(T0 + 2 * 3_600_000 + 5000));
+    assert_eq!(utc.record.lat, None);
 }

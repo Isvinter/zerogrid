@@ -28,11 +28,16 @@ struct PhotoExif {
 impl App {
     /// Adds a photo from the disk to a track. The file is copied into the media
     /// folder; the track keeps the name it had. The photo is placed by EXIF:
-    /// its time (taken as UTC if EXIF has no offset)
+    /// its time (taken to be `local_offset_min` minutes east of UTC if EXIF has no valid offset)
     /// gives the section, its GPS position the place. Without GPS the place is
     /// where the track was at that time, if it was. Without a time the photo
     /// belongs to the whole track, at its beginning, without a place.
-    pub fn add_photo_file(&self, track: Uuid, source: &Path) -> Result<MediaDetail, AppError> {
+    pub fn add_photo_file(
+        &self,
+        track: Uuid,
+        source: &Path,
+        local_offset_min: i32,
+    ) -> Result<MediaDetail, AppError> {
         let ext = source
             .extension()
             .and_then(|e| e.to_str())
@@ -47,7 +52,7 @@ impl App {
                 source.display()
             )));
         }
-        let found = read_exif(source);
+        let found = read_exif(source, local_offset_min);
         let (section, lat_lon) = {
             let inner = self.shared.inner();
             let loaded = inner.storage.load_track(track)?;
@@ -127,7 +132,7 @@ fn looks_like_image(path: &Path, ext: &str) -> Result<bool, AppError> {
 }
 
 /// Time and GPS position of a photo; nothing if it has no (readable) EXIF.
-fn read_exif(path: &Path) -> PhotoExif {
+fn read_exif(path: &Path, local_offset_min: i32) -> PhotoExif {
     let Ok(file) = File::open(path) else {
         return PhotoExif::default();
     };
@@ -143,7 +148,7 @@ fn read_exif(path: &Path) -> PhotoExif {
         if let Some(offset) = ascii(Tag::OffsetTimeOriginal) {
             let _ = taken.parse_offset(&offset);
         }
-        taken_ms(&taken)
+        taken_ms(&taken, local_offset_min)
     });
     let degrees = |tag, reference| {
         let Value::Rational(parts) = &exif.get_field(tag, In::PRIMARY)?.value else {
@@ -164,8 +169,8 @@ fn read_exif(path: &Path) -> PhotoExif {
     PhotoExif { time_ms, place }
 }
 
-/// Unix time of an EXIF date; without an offset UTC.
-fn taken_ms(taken: &exif::DateTime) -> Option<i64> {
+/// Unix time of an EXIF date; without an offset the given local one.
+fn taken_ms(taken: &exif::DateTime, local_offset_min: i32) -> Option<i64> {
     let date = Date::from_calendar_date(
         i32::from(taken.year),
         Month::try_from(taken.month).ok()?,
@@ -176,10 +181,7 @@ fn taken_ms(taken: &exif::DateTime) -> Option<i64> {
     let naive = PrimitiveDateTime::new(date, time);
     let offset = match taken.offset {
         Some(minutes) => UtcOffset::from_whole_seconds(i32::from(minutes) * 60).ok()?,
-        // The computer's own offset cannot be had safely in a program with
-        // threads (`time`'s `local-offset` fails there on Linux), so a photo
-        // without an offset is taken to be in UTC.
-        None => UtcOffset::UTC,
+        None => UtcOffset::from_whole_seconds(local_offset_min.checked_mul(60)?).ok()?,
     };
     let stamp = naive.assume_offset(offset).unix_timestamp();
     Some(stamp * 1000)
