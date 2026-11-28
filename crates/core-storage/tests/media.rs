@@ -65,7 +65,10 @@ fn migration_5_opens_schema_4() {
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 5);
+    assert_eq!(
+        db.schema_version().unwrap(),
+        Storage::CURRENT_SCHEMA_VERSION
+    );
     assert!(db.list_media(track).unwrap().is_empty());
 }
 
@@ -208,4 +211,80 @@ fn media_survives_section_activity_change() {
     assert_eq!(media.len(), 1);
     assert_eq!(media[0].id, id);
     assert_eq!(media[0].segment_id, Some(segment));
+}
+
+#[test]
+fn media_known_sees_deleted_media() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let (track, _) = track_with_segment(&mut db);
+    let id = Uuid::now_v7();
+    assert!(!db.media_known(id).unwrap());
+    db.add_media_with_id(id, &text_note(track, None), true, 10, 20)
+        .unwrap();
+    assert!(db.media_known(id).unwrap());
+    let m = db.media(id).unwrap();
+    assert!(m.transcribed);
+    assert_eq!((m.created_at_ms, m.updated_at_ms), (10, 20));
+    db.delete_media(id, 30).unwrap();
+    assert!(db.media_known(id).unwrap());
+}
+
+#[test]
+fn clear_media_file_keeps_record_and_text() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let (track, _) = track_with_segment(&mut db);
+    let mut new = photo(track, None, None);
+    new.text = Some("Blick");
+    let id = db.add_media(&new, 5).unwrap();
+    db.clear_media_file(id, 8).unwrap();
+    let m = db.media(id).unwrap();
+    assert_eq!(m.file, None);
+    assert_eq!(m.text.as_deref(), Some("Blick"));
+    assert_eq!((m.updated_at_ms, m.rev), (8, 2));
+}
+
+#[test]
+fn set_media_segment_moves_and_checks_the_track() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let (track, segment) = track_with_segment(&mut db);
+    let (_, foreign) = track_with_segment(&mut db);
+    let id = db.add_media(&photo(track, None, None), 5).unwrap();
+    db.set_media_segment(id, Some(segment), 6).unwrap();
+    assert_eq!(db.media(id).unwrap().segment_id, Some(segment));
+    assert!(db.set_media_segment(id, Some(foreign), 7).is_err());
+    db.set_media_segment(id, None, 8).unwrap();
+    let m = db.media(id).unwrap();
+    assert_eq!((m.segment_id, m.rev), (None, 3));
+}
+
+#[test]
+fn original_name_survives_reopen() {
+    let path = temp_db("original-name");
+    let id = {
+        let mut db = Storage::open(&path).unwrap();
+        let (track, _) = track_with_segment(&mut db);
+        let id = db.add_media(&photo(track, None, None), 5).unwrap();
+        assert_eq!(db.media(id).unwrap().original_name, None);
+        id
+    };
+    // Turn the database back into schema 5.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE track_media DROP COLUMN original_name;")
+        .unwrap();
+    conn.pragma_update(None, "user_version", 5).unwrap();
+    drop(conn);
+
+    let mut db = Storage::open(&path).unwrap();
+    assert_eq!(
+        db.schema_version().unwrap(),
+        Storage::CURRENT_SCHEMA_VERSION
+    );
+    assert_eq!(db.media(id).unwrap().original_name, None);
+    db.set_media_original_name(id, "IMG_1.jpg").unwrap();
+    drop(db);
+    let db = Storage::open(&path).unwrap();
+    assert_eq!(
+        db.media(id).unwrap().original_name.as_deref(),
+        Some("IMG_1.jpg")
+    );
 }

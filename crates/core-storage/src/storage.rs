@@ -58,6 +58,15 @@ pub struct TrackRecord {
     pub rev: i64,
 }
 
+/// Whether a track is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Absent,
+    Live,
+    /// Only its tombstone is left.
+    Deleted,
+}
+
 /// Handle to the application database.
 pub struct Storage {
     pub(crate) conn: Connection,
@@ -131,12 +140,23 @@ impl Storage {
         now_ms: i64,
     ) -> Result<Uuid, StorageError> {
         let id = Uuid::now_v7();
-        let ended_at = track
-            .segments
-            .iter()
-            .flat_map(|s| &s.points)
-            .filter_map(|p| p.time_ms)
-            .max();
+        let segment_ids: Vec<Uuid> = track.segments.iter().map(|_| Uuid::now_v7()).collect();
+        self.import_track_with_ids(id, &segment_ids, track, activity, stats, now_ms)?;
+        Ok(id)
+    }
+
+    /// Stores a complete track as finished under the given ids, e.g. from an
+    /// imported package. `segment_ids` holds one id per segment of `track`.
+    pub fn import_track_with_ids(
+        &mut self,
+        id: Uuid,
+        segment_ids: &[Uuid],
+        track: &Track,
+        activity: Activity,
+        stats: &TrackStats,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        check_segment_ids(segment_ids, track)?;
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, created_at, updated_at)
@@ -146,29 +166,111 @@ impl Storage {
                 track.name,
                 activity.as_str(),
                 TrackState::Finished.as_str(),
-                ended_at,
+                last_point_time(track),
                 stats_to_json(stats)?,
                 now_ms
             ],
         )?;
-        for (seq, segment) in track.segments.iter().enumerate() {
-            let segment_id = Uuid::now_v7();
-            tx.execute(
-                "INSERT INTO track_segments (id, track_id, seq, created_at, activity, reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    segment_id,
-                    id,
-                    seq as i64,
-                    now_ms,
-                    segment.activity.map(Activity::as_str),
-                    segment.reason.as_str()
-                ],
-            )?;
-            insert_points(&tx, segment_id, 0, &segment.points)?;
+        for (seq, (segment, segment_id)) in track.segments.iter().zip(segment_ids).enumerate() {
+            insert_segment(&tx, *segment_id, id, seq, segment, now_ms)?;
         }
         tx.commit()?;
-        Ok(id)
+        Ok(())
+    }
+
+    /// Whether a track with this id is stored, deleted (tombstone) or not.
+    pub fn track_presence(&self, id: Uuid) -> Result<Presence, StorageError> {
+        let deleted: Option<bool> = self
+            .conn
+            .query_row(
+                "SELECT deleted_at IS NOT NULL FROM tracks WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match deleted {
+            None => Presence::Absent,
+            Some(false) => Presence::Live,
+            Some(true) => Presence::Deleted,
+        })
+    }
+
+    /// Removes a track with its segments, points and media for good, leaving
+    /// no tombstone. Only meant to create it anew under the same id.
+    pub fn purge_track(&mut self, id: Uuid) -> Result<(), StorageError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM track_media WHERE track_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM track_points WHERE segment_id IN
+                 (SELECT id FROM track_segments WHERE track_id = ?1)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM track_segments WHERE track_id = ?1", [id])?;
+        tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replaces the segments and points of a track by those of `new`, under
+    /// the given ids, and updates its statistics. Media of segments that are
+    /// gone move to the whole track.
+    pub fn replace_segments(
+        &mut self,
+        track: Uuid,
+        segment_ids: &[Uuid],
+        new: &Track,
+        stats: &TrackStats,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        check_segment_ids(segment_ids, new)?;
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![track, stats_to_json(stats)?, last_point_time(new), now_ms],
+        )?;
+        if changed == 0 {
+            return Err(StorageError::NotFound(track));
+        }
+        let old: Vec<Uuid> = {
+            let mut stmt = tx.prepare("SELECT id FROM track_segments WHERE track_id = ?1")?;
+            let rows = stmt.query_map([track], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for segment in &old {
+            tx.execute("DELETE FROM track_points WHERE segment_id = ?1", [segment])?;
+            if !segment_ids.contains(segment) {
+                tx.execute(
+                    "UPDATE track_media SET segment_id = NULL, updated_at = ?2, rev = rev + 1
+                     WHERE segment_id = ?1",
+                    params![segment, now_ms],
+                )?;
+                tx.execute("DELETE FROM track_segments WHERE id = ?1", [segment])?;
+            }
+        }
+        // Free the positions so kept segments can move without clashing.
+        tx.execute(
+            "UPDATE track_segments SET seq = -seq - 1 WHERE track_id = ?1",
+            [track],
+        )?;
+        for (seq, (segment, segment_id)) in new.segments.iter().zip(segment_ids).enumerate() {
+            if old.contains(segment_id) {
+                tx.execute(
+                    "UPDATE track_segments SET seq = ?2, activity = ?3, reason = ?4 WHERE id = ?1",
+                    params![
+                        segment_id,
+                        seq as i64,
+                        segment.activity.map(Activity::as_str),
+                        segment.reason.as_str()
+                    ],
+                )?;
+                insert_points(&tx, *segment_id, 0, &segment.points)?;
+            } else {
+                insert_segment(&tx, *segment_id, track, seq, segment, now_ms)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Starts a new segment of a track; points are appended to segments.
@@ -603,6 +705,50 @@ impl Storage {
         )?;
         Ok(())
     }
+}
+
+fn check_segment_ids(segment_ids: &[Uuid], track: &Track) -> Result<(), StorageError> {
+    if segment_ids.len() == track.segments.len() {
+        Ok(())
+    } else {
+        Err(StorageError::Invalid(format!(
+            "{} segment ids for {} segments",
+            segment_ids.len(),
+            track.segments.len()
+        )))
+    }
+}
+
+fn last_point_time(track: &Track) -> Option<i64> {
+    track
+        .segments
+        .iter()
+        .flat_map(|s| &s.points)
+        .filter_map(|p| p.time_ms)
+        .max()
+}
+
+fn insert_segment(
+    tx: &rusqlite::Transaction<'_>,
+    id: Uuid,
+    track: Uuid,
+    seq: usize,
+    segment: &Segment,
+    now_ms: i64,
+) -> Result<(), StorageError> {
+    tx.execute(
+        "INSERT INTO track_segments (id, track_id, seq, created_at, activity, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            id,
+            track,
+            seq as i64,
+            now_ms,
+            segment.activity.map(Activity::as_str),
+            segment.reason.as_str()
+        ],
+    )?;
+    insert_points(tx, id, 0, &segment.points)
 }
 
 fn insert_points(

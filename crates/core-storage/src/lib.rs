@@ -11,4 +11,6 @@ mod storage;
 
 pub use error::StorageError;
 pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue};
-pub use storage::{RouteRecord, RouteSync, Storage, SyncedRoute, TrackRecord, TrackState};
+pub use storage::{
+    Presence, RouteRecord, RouteSync, Storage, SyncedRoute, TrackRecord, TrackState,
+};
