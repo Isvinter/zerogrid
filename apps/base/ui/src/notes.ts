@@ -40,6 +40,8 @@ function preview(text: string): string {
 
 /** A text on its way to the core. It stays, marked as failed, if that fails. */
 interface Edit {
+  /** The tour of the note. */
+  track: string;
   text: string;
   failed: boolean;
 }
@@ -56,6 +58,7 @@ export class NotesTab {
   private readonly edits = new Map<string, Edit>();
   /** Saves run one after the other, so that the last edit wins. */
   private saves: Promise<void> = Promise.resolve();
+  private edited = 0;
   private typingTimer: number | undefined;
   /** The note the player is for. */
   private audioFor: string | null = null;
@@ -84,6 +87,7 @@ export class NotesTab {
     $("note-delete").addEventListener("click", this.action(() => this.deleteCurrent()));
     speech.onChange(() => this.renderButtons());
     tours.onSelect((detail) => this.update(detail));
+    tours.onDelete({ before: (id) => this.saveTour(id), after: (id) => this.dropTour(id) });
     tours.onShown((details) => {
       this.owner = new Map(details.flatMap((d) => d.media.filter(isNote).map((m) => [m.record.id, d.record.id])));
       view.setNotePins(details.flatMap(notePins));
@@ -142,7 +146,7 @@ export class NotesTab {
   async flush(timeoutMs: number): Promise<FlushResult> {
     this.save(true);
     for (const [id, edit] of [...this.edits]) {
-      if (edit.failed) this.write(id, edit.text);
+      if (edit.failed) this.write(id, edit.track, edit.text);
     }
     const done = this.saves.then((): FlushResult => (this.edits.size === 0 ? "saved" : "failed"));
     let timer: number | undefined;
@@ -152,12 +156,34 @@ export class NotesTab {
     return Promise.race([done, timeout]).finally(() => window.clearTimeout(timer));
   }
 
+  /** Counts the edits, but not further tries to save one. */
+  newEdits(): number {
+    return this.edited;
+  }
+
+  /** Finishes the saves of a tour about to be deleted. */
+  private async saveTour(id: string): Promise<void> {
+    if (this.detail?.record.id === id) this.save(true);
+    await this.saves;
+  }
+
+  /** Drops what is left of a deleted tour, also what was typed while it was deleted. */
+  private dropTour(id: string): void {
+    for (const [note, { track }] of [...this.edits]) {
+      if (track === id) this.edits.delete(note);
+    }
+    if (this.detail?.record.id !== id) return;
+    window.clearTimeout(this.typingTimer);
+    this.current = null;
+    this.render();
+  }
+
   /** Saves the text in the editor if it was edited; `quiet`: says nothing about an empty one. */
   private save(quiet = false): void {
     window.clearTimeout(this.typingTimer);
     const note = this.find(this.current);
     if (!note || this.filledFor !== note.record.id) return;
-    const { id, kind } = note.record;
+    const { id, kind, file, track_id } = note.record;
     const text = $<HTMLTextAreaElement>("note-text").value;
     const before = this.edits.get(id);
     if (text === this.base && !before?.failed) return;
@@ -165,29 +191,49 @@ export class NotesTab {
       this.base = text;
       return;
     }
-    if (kind === "text" && text.trim() === "") {
+    // Without its recording, a voice note has nothing but its text either.
+    if ((kind === "text" || file === null) && text.trim() === "") {
       if (!quiet) this.host.showMessage(t("notes.text_required"));
       return;
     }
+    if (text !== this.base) this.edited += 1;
     this.base = text;
-    this.write(id, text);
-    this.render();
+    this.write(id, track_id, text);
+    this.updatePage(() => this.render());
   }
 
   /** Puts a text in the line of saves. */
-  private write(id: string, text: string): void {
-    const edit: Edit = { text, failed: false };
+  private write(id: string, track: string, text: string): void {
+    const edit: Edit = { track, text, failed: false };
     this.edits.set(id, edit);
-    this.saves = this.saves.then(async () => {
-      try {
-        this.tours.replaceMedia(await api.mediaSetText(id, text));
-        if (this.edits.get(id) === edit) this.edits.delete(id);
-      } catch (e) {
+    // Whatever goes wrong with one save, the next ones go on.
+    this.saves = this.saves.then(() => this.store(id, edit)).catch((e) => api.log("error", String(e)));
+  }
+
+  private async store(id: string, edit: Edit): Promise<void> {
+    // Replaced by a newer text, or its note is gone.
+    const wanted = () => this.edits.get(id) === edit;
+    if (!wanted()) return;
+    try {
+      const saved = await api.mediaSetText(id, edit.text);
+      if (wanted()) this.edits.delete(id);
+      this.updatePage(() => this.tours.replaceMedia(saved));
+    } catch (e) {
+      if (wanted()) {
         edit.failed = true;
-        this.host.showError(e);
+        this.updatePage(() => this.host.showError(e));
       }
-      this.render();
-    });
+    }
+    this.updatePage(() => this.render());
+  }
+
+  /** Updates the page for a save; a fault in that must not get in the way of saving. */
+  private updatePage(update: () => void): void {
+    try {
+      update();
+    } catch (e) {
+      api.log("error", `notes: ${String(e)}`);
+    }
   }
 
   /** Saves and waits for it; `false` if the text of `id` could not be saved. */
@@ -217,13 +263,15 @@ export class NotesTab {
 
   private async transcribe(): Promise<void> {
     const id = this.current;
-    if (id === null || this.transcribing.has(id) || !(await this.saved(id))) return;
-    const note = this.find(id);
-    if (!note) return;
-    if (this.textOf(note).trim() !== "" && !(await this.tours.confirm(t("notes.transcribe.confirm")))) return;
+    if (id === null || this.transcribing.has(id)) return;
+    // From here on nothing more can be typed, as the transcript would replace it.
     this.transcribing.add(id);
-    this.render();
     try {
+      this.render();
+      if (!(await this.saved(id))) return;
+      const note = this.find(id);
+      if (!note) return;
+      if (this.textOf(note).trim() !== "" && !(await this.tours.confirm(t("notes.transcribe.confirm")))) return;
       this.tours.replaceMedia(await api.mediaTranscribe(id));
     } finally {
       this.transcribing.delete(id);

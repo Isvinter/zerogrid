@@ -51,15 +51,19 @@ function showMessage(text: string, kind: "info" | "error" = "info"): void {
 }
 
 function showError(e: unknown): void {
+  showMessage(describeError(e), "error");
+}
+
+/** Logs an error and returns its text for the user. */
+function describeError(e: unknown): string {
   if (isCommandError(e)) {
     const key = `error.${e.code}` as MessageKey;
     const known = key in errorKeys;
-    showMessage(`${known ? t(key) : t("error.unknown")} (${e.message})`, "error");
     api.log("error", `${e.code}: ${e.message}`);
-  } else {
-    showMessage(`${t("error.unknown")} (${String(e)})`, "error");
-    api.log("error", String(e));
+    return `${known ? t(key) : t("error.unknown")} (${e.message})`;
   }
+  api.log("error", String(e));
+  return `${t("error.unknown")} (${String(e)})`;
 }
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -251,6 +255,7 @@ const share = new SharePanel({ showMessage: (text) => showMessage(text), showErr
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
+  describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
 });
@@ -262,11 +267,13 @@ const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMes
 
 /** How long closing waits for notes being saved; shorter than the limit for the answer in close.rs. */
 const CLOSE_WAIT_MS = 3000;
-let closeWarned = false;
+/** `notes.newEdits()` when the window stayed open because of a failed save. */
+let warnedAt: number | null = null;
 
 /**
  * Saves the notes before the window closes. If that fails, the window stays
- * open once; the next try closes it whatever happens. Should this page hang,
+ * open once; the next try closes it, unless there was a new edit, which may
+ * fail as well, or everything was saved in between. Should this page hang,
  * close.rs closes the window without an answer.
  */
 async function watchClose(): Promise<void> {
@@ -277,7 +284,9 @@ async function watchClose(): Promise<void> {
 async function answerClose(request: number): Promise<void> {
   let keep = false;
   try {
-    keep = (await notes.flush(CLOSE_WAIT_MS)) === "failed" && !closeWarned;
+    const result = await notes.flush(CLOSE_WAIT_MS);
+    if (result === "saved") warnedAt = null;
+    keep = result === "failed" && warnedAt !== notes.newEdits();
   } catch (e) {
     // An error here must not keep the window open.
     api.log("error", `closing: ${String(e)}`);
@@ -285,7 +294,7 @@ async function answerClose(request: number): Promise<void> {
   // The answer comes first: however long the message is read, the page does not count as hung.
   const answered = api.closeAnswer(request, keep);
   if (keep) {
-    closeWarned = true;
+    warnedAt = notes.newEdits();
     showMessage(t("notes.close_failed"), "error");
     $("message").scrollIntoView({ block: "nearest" });
   }

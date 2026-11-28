@@ -1243,6 +1243,15 @@ async function photosSelfTest(
   );
 }
 
+/** Something to wait for until it is opened, to hold back an answer. */
+function gate(): { opened: Promise<void>; open: () => void } {
+  let open = () => undefined as void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
 /** Waits until an answer of the core fulfils `condition`. */
 async function untilCore(what: string, condition: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
   const start = performance.now();
@@ -1395,6 +1404,57 @@ async function notesSelfTest(
     report.settings_layout_problems = layoutProblems();
     await openView("tours");
   } else {
+    // Busy and read-only at once, while the text typed before is still being saved.
+    const answer = panel.autoConfirm;
+    const realApi = { ...api };
+    const saving = gate();
+    const transcript = gate();
+    const questions: string[] = [];
+    let runs = 0;
+    const busy = () => area().readOnly && transcribe().disabled;
+    api.mediaSetText = async (id, value) => {
+      await saving.opened;
+      return realApi.mediaSetText(id, value);
+    };
+    api.mediaTranscribe = async (id) => {
+      runs += 1;
+      await transcript.opened;
+      return (await realApi.trackDetail(detail.record.id)).media.find((m) => m.record.id === id)!;
+    };
+    let allow = false;
+    panel.autoConfirm = (question) => {
+      questions.push(question);
+      return allow;
+    };
+    area().value = "Vorher getippt";
+    area().dispatchEvent(new Event("input"));
+    clickElement(transcribe());
+    report.transcribe_busy_at_once = busy();
+    transcribe().click();
+    saving.open();
+    await until("question before replacing the text", () => questions.length > 0, 3000).catch(() => undefined);
+    await sleep(200);
+    // "No" leaves the note as it was, to be edited again.
+    report.transcribe_released_after_no = !area().readOnly && !transcribe().disabled && runs === 0;
+    allow = true;
+    clickElement(transcribe());
+    (transcribe() as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await until("transcription started", () => runs > 0, 3000).catch(() => undefined);
+    await sleep(200);
+    report.transcribe_once = runs === 1 && questions.length === 2 && busy();
+    transcript.open();
+    await until("released", () => !area().readOnly, 3000).catch(() => undefined);
+    report.transcribe_kept_text = area().value === "Vorher getippt";
+    Object.assign(api, realApi);
+    panel.autoConfirm = answer;
+    area().value = "";
+    area().dispatchEvent(new Event("change"));
+    const voiceId = voiceNote().dataset.id;
+    await untilCore(
+      "text taken away again",
+      async () => (await api.trackDetail(detail.record.id)).media.find((m) => m.record.id === voiceId)?.record.text === null,
+    );
+
     clickElement(transcribe());
     await until("transcribed", () => area().value === "Abzweig zur Hütte ist zu.");
     report.transcribed_listed = (voiceNote()?.textContent ?? "").includes("Abzweig zur Hütte ist zu.");
@@ -1404,6 +1464,23 @@ async function notesSelfTest(
     report.transcribe_disabled_without_audio = transcribe().disabled;
     report.transcribe_tooltip_without_audio = transcribe().title;
     report.delete_audio_hidden_after = el("note-delete-audio").hidden;
+    // Its text is all there is left of the note: it cannot be emptied.
+    let sent = 0;
+    api.mediaSetText = (id, value) => {
+      sent += 1;
+      return realApi.mediaSetText(id, value);
+    };
+    area().value = " ";
+    area().dispatchEvent(new Event("change"));
+    await sleep(300);
+    report.last_text_kept =
+      sent === 0 &&
+      text("message").includes("braucht einen Text") &&
+      (await api.trackDetail(detail.record.id)).media.find((m) => m.record.id === voiceId)?.record.text ===
+        "Abzweig zur Hütte ist zu.";
+    area().value = "Abzweig zur Hütte ist zu.";
+    area().dispatchEvent(new Event("change"));
+    Object.assign(api, realApi);
   }
   // A new note belongs to the section chosen in "Abschnitte" and opens in the editor.
   clickElement(el("tab-button-sections"));
@@ -1540,6 +1617,11 @@ async function notesSelfTest(
   return (
     common &&
     report.transcribe_enabled === true &&
+    report.transcribe_busy_at_once === true &&
+    report.transcribe_released_after_no === true &&
+    report.transcribe_once === true &&
+    report.transcribe_kept_text === true &&
+    report.last_text_kept === true &&
     report.transcribed_listed === true &&
     report.delete_audio_shown === true &&
     asked[0] === t("notes.delete_audio.confirm") &&
@@ -1559,9 +1641,13 @@ async function notesSelfTest(
  *  - hang: the save never returns; the window closes after a bounded wait.
  *  - fail: the save fails; the first try keeps the window open and says so, the
  *    second one, after more than the limit for an answer, closes it.
+ *  - again: every save fails. A new edit after the first failure, and one
+ *    after a successful save, hold the window open once more each; trying
+ *    again without one closes it.
  *  - blocked: the page blocks for good before the first of several close
- *    requests; the window closes by itself. With OUTDOOR_BUILD_SCRIPT set to
- *    fake-build.sh a build that never ends runs meanwhile, to see it cleaned up.
+ *    requests; the window closes by itself. A build that never ends runs
+ *    meanwhile, to see it cleaned up; it needs OUTDOOR_BUILD_SCRIPT set to
+ *    fake-build.sh.
  *  - wait: goes on typing until the window is closed from outside.
  */
 async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
@@ -1600,6 +1686,29 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
       await sleep(300);
       for (;;);
     }
+    if (mode === "again") {
+      const save = api.mediaSetText;
+      const heldOpen = async (value: string) => {
+        api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
+        document.getElementById("message")!.textContent = "";
+        type(value);
+        await close();
+        await until("the failure is shown", () => text("message") === t("notes.close_failed"), 5000);
+        await sleep(1000);
+        log("still open", value);
+      };
+      await heldOpen("Erster Text");
+      await heldOpen("Zweiter Text");
+      api.mediaSetText = save;
+      area.dispatchEvent(new Event("change"));
+      const saved = async () =>
+        (await api.trackDetail(panel.selected()!.record.id)).media.some((m) => m.record.text === "Zweiter Text");
+      await untilCore("second text saved", saved);
+      await heldOpen("Dritter Text");
+      log("closing without a new edit");
+      await close();
+      return;
+    }
     type("Beim Schließen getippt");
     log("first attempt");
     await close();
@@ -1611,6 +1720,344 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
   } catch (e) {
     await api.probeReport({ ok: false, error: String(e), message: text("message") });
   }
+}
+
+/**
+ * Importing with failures, deleting tours and what happens when answers come
+ * late or in another order. Answers are held back on purpose, and calls that
+ * must not happen are caught. Leaves the tour of the package selected and
+ * returns the id of a second one, which has photos. Every check is in
+ * `report.checks`: `true`, or what went wrong.
+ */
+async function tourChecks(
+  view: MapView,
+  panel: ToursPanel,
+  notes: NotesTab,
+  zip: string,
+  report: Record<string, unknown>,
+): Promise<string> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const area = () => el("note-text") as HTMLTextAreaElement;
+  const row = (id: string) => document.querySelector<HTMLElement>(`#track-list li[data-id="${id}"]`);
+  const tick = (id: string) => row(id)!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const strip = () => [...document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")];
+  const fixture = (path: string) => zip.replace(/tours[\\/][^\\/]+$/, path);
+  const media = async (id: string) => (await real.trackDetail(id)).media;
+  const type = (value: string) => {
+    area().value = value;
+    area().dispatchEvent(new Event("input"));
+  };
+  const real = { ...api };
+  const checks: Record<string, unknown> = {};
+  report.checks = checks;
+  let asked: string[] = [];
+  const answer = (yes: boolean) => {
+    asked = [];
+    panel.autoConfirm = (question) => {
+      asked.push(question);
+      return yes;
+    };
+  };
+  const check = async (name: string, run: () => Promise<unknown>) => {
+    answer(true);
+    try {
+      checks[name] = await run();
+    } catch (e) {
+      checks[name] = String(e);
+    }
+    Object.assign(api, real);
+  };
+  /** Catches deleting and renaming; returns the calls. */
+  const catchChanges = () => {
+    const calls: string[] = [];
+    api.trackDelete = async (id) => void calls.push(`delete ${id}`);
+    api.trackRename = async (id) => void calls.push(`rename ${id}`);
+    return calls;
+  };
+  const gpx = fixture("gpx/synthetic_two_segments.gpx");
+  const newTour = async () => (await real.trackImportGpx(gpx, "hike"))[0]!.id;
+  const home = panel.selected()!.record.id;
+
+  await check("bad_file_keeps_the_good_one", async () => {
+    await panel.importPaths([gpx, fixture("tours/broken.zip")]).catch(() => undefined);
+    const shown = panel.selected()?.record.id;
+    return (
+      (shown !== undefined && shown !== home && row(shown) !== null && text("message").includes("broken.zip")) ||
+      text("message")
+    );
+  });
+  const second = (await real.tracksList()).find((track) => track.id !== home)!.id;
+  await panel.refresh();
+  await panel.select(second);
+
+  await check("failed_and_skipped_photos_named", async () => {
+    await panel.importPaths([
+      fixture("tours/src/missing.jpg"),
+      fixture("tours/src/a.jpg"),
+      fixture("README.md"),
+    ]);
+    const message = text("message");
+    const named = ["missing.jpg", "README.md"].every((name) => message.includes(name));
+    return (named && !message.includes("a.jpg") && (await media(second)).length === 1) || message;
+  });
+
+  await check("many_names_are_shortened", async () => {
+    await panel.importPaths(Array.from({ length: 30 }, (_, i) => fixture(`tours/src/missing-${i}.jpg`))).catch(() => undefined);
+    const message = text("message");
+    return (message.includes("30") && message.includes("missing-0.jpg") && !message.includes("missing-29.jpg")) || message;
+  });
+
+  await check("heic_shown_whole", async () => {
+    const image = el("photo-image") as HTMLImageElement;
+    await panel.importPaths([fixture("heic/tiled-rotated.heic"), fixture("heic/broken-too-large.heic")]);
+    await until("HEIC in the strip", () => strip().length === 3);
+    const thumb = strip()[1]!.querySelector("img")!;
+    await until("thumbnail", () => thumb.naturalHeight > 0);
+    clickElement(strip()[1]!);
+    await until("HEIC picture", () => image.naturalHeight === 144);
+    const whole = [image.naturalWidth, image.naturalHeight, thumb.naturalHeight];
+    const failed = new Promise((resolve) => image.addEventListener("error", resolve, { once: true }));
+    clickElement(strip()[2]!);
+    await Promise.race([failed, sleep(10_000)]);
+    const broken = image.naturalWidth;
+    clickElement(el("photo-close"));
+    return (whole.join() === "100,144,240" && broken === 0) || { whole, broken };
+  });
+
+  await check("imports_do_not_mix", async () => {
+    const held = gate();
+    const order: string[] = [];
+    api.trackImportGpx = async (path, activity) => {
+      order.push("tour");
+      await held.opened;
+      const result = await real.trackImportGpx(path, activity);
+      order.push("tour done");
+      return result;
+    };
+    api.tourAddPhotos = (track, paths, offset) => {
+      order.push(`photo for ${track === second ? "the tour shown then" : "another tour"}`);
+      return real.tourAddPhotos(track, paths, offset);
+    };
+    const first = panel.importPaths([gpx]);
+    const next = panel.importPaths([fixture("tours/src/b.jpg")]);
+    await sleep(300);
+    held.open();
+    await Promise.all([first, next]);
+    const other = panel.selected()!.record.id;
+    const message = text("message");
+    const added = other !== second && (await media(other)).length === 0 && (await media(second)).length === 4;
+    if (other !== second) await real.trackDelete(other);
+    await panel.refresh();
+    await panel.select(second);
+    const right = order.join() === "tour,tour done,photo for the tour shown then";
+    return (right && added && message.includes("Track(s)") && message.includes("1 neue")) || { order, added, message };
+  });
+
+  const [third, fourth] = [await newTour(), await newTour()];
+  for (const id of [third, fourth]) await real.noteAdd(id, null, "Alter Text");
+  await real.tourAddPhotos(fourth, [fixture("tours/src/c.jpg")], 0);
+  await panel.refresh();
+  /** Holds back the next details of this tour after they were read. */
+  const holdDetail = (tour: string) => {
+    const held = gate();
+    const state = { waiting: false, release: held.open };
+    api.trackDetail = async (id) => {
+      const detail = await real.trackDetail(id);
+      if (id === tour && !state.waiting) {
+        state.waiting = true;
+        await held.opened;
+      }
+      return detail;
+    };
+    return state;
+  };
+
+  await check("late_line_of_unticked_tour_ignored", async () => {
+    const shown = view.tourCount();
+    const held = holdDetail(third);
+    clickElement(tick(third));
+    await until("details asked for", () => held.waiting);
+    clickElement(tick(third));
+    await sleep(100);
+    const before = view.tourCount();
+    held.release();
+    await sleep(200);
+    return (before === shown && view.tourCount() === shown) || [shown, before, view.tourCount()];
+  });
+
+  await check("late_details_keep_new_text", async () => {
+    const held = holdDetail(fourth);
+    clickElement(tick(fourth));
+    await until("details asked for", () => held.waiting);
+    clickElement(row(fourth)!);
+    await until("tour shown", () => panel.selected()?.record.id === fourth);
+    await sleep(200);
+    held.release();
+    await sleep(200);
+    clickElement(el("tab-button-notes"));
+    clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
+    area().value = "Neuer Text";
+    area().dispatchEvent(new Event("change"));
+    await untilCore("saved", async () => (await media(fourth)).some((m) => m.record.text === "Neuer Text"));
+    await sleep(200);
+    const shown = panel.selected()!.media.find((m) => m.record.kind === "text")?.record.text;
+    const result = [text("note-list").includes("Neuer Text"), area().value === "Neuer Text", shown === "Neuer Text"];
+    return result.every((ok) => ok) || result;
+  });
+
+  await panel.select(second);
+  await check("old_tour_unusable_while_another_loads", async () => {
+    const calls = catchChanges();
+    const held = holdDetail(third);
+    clickElement(row(third)!);
+    await until("details asked for", () => held.waiting);
+    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
+    (el("track-delete") as HTMLButtonElement).click();
+    (el("track-name") as HTMLInputElement).value = "Falscher Name";
+    el("track-name").dispatchEvent(new Event("change"));
+    await sleep(200);
+    const during = [...calls, ...asked];
+    held.release();
+    await sleep(300);
+    return (hidden.every((ok) => ok) && during.length === 0) || { hidden, during };
+  });
+  Object.assign(api, real);
+  await panel.refresh();
+  await panel.select(second);
+
+  await check("old_tour_unusable_if_loading_fails", async () => {
+    const calls = catchChanges();
+    api.trackDetail = (id) =>
+      id === third ? Promise.reject({ code: "storage", message: "self-test" }) : real.trackDetail(id);
+    clickElement(row(third)!);
+    await until("failure shown", () => text("message").includes("self-test"));
+    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
+    (el("track-delete") as HTMLButtonElement).click();
+    await sleep(200);
+    return (hidden.every((ok) => ok) && calls.length + asked.length === 0) || { hidden, calls, asked };
+  });
+  Object.assign(api, real);
+  await panel.refresh();
+  await panel.select(second);
+
+  await check("delete_means_the_tour_asked_about", async () => {
+    const calls = catchChanges();
+    panel.autoConfirm = (question) => {
+      asked.push(question);
+      void panel.select(third);
+      return true;
+    };
+    clickElement(el("track-delete"));
+    await until("deleted", () => calls.length > 0);
+    await until("other tour shown", () => panel.selected()?.record.id === third, 3000).catch(() => undefined);
+    const right = asked.length === 1 && calls.join() === `delete ${second}` && !el("track-detail").hidden;
+    return right || { asked, calls };
+  });
+
+  await check("delete_question", async () => {
+    const calls = catchChanges();
+    const questions: string[] = [];
+    for (const id of [home, second, third, fourth]) {
+      await panel.select(id);
+      answer(false);
+      clickElement(el("track-delete"));
+      await sleep(100);
+      questions.push(...asked.map((question) => question.replace(/^„.*“/, (name) => (id === home ? name : "T"))));
+    }
+    const kept = (await media(home)).length === 5 && [home, second, third, fourth].every((id) => row(id) !== null);
+    const right =
+      questions.join("|") ===
+      [
+        "„Zugspitze mini“ mit allem Inhalt löschen? Die Tour enthält 3 Fotos und 2 Notizen.",
+        "T mit allem Inhalt löschen? Die Tour enthält 4 Fotos und keine Notizen.",
+        "T mit allem Inhalt löschen? Die Tour enthält keine Fotos und 1 Notiz.",
+        "T mit allem Inhalt löschen? Die Tour enthält 1 Foto und 1 Notiz.",
+      ].join("|");
+    return (right && kept && calls.length === 0) || { questions, kept, calls };
+  });
+
+  await check("delete_question_after_rename", async () => {
+    await panel.select(third);
+    (el("track-name") as HTMLInputElement).value = "Neuer Name";
+    el("track-name").dispatchEvent(new Event("change"));
+    await until("renamed", () => row(third)!.textContent!.includes("Neuer Name"));
+    answer(false);
+    clickElement(el("track-delete"));
+    await sleep(100);
+    return (asked.length === 1 && asked[0]!.startsWith("„Neuer Name“")) || asked;
+  });
+
+  await panel.refresh();
+  await check("delete_waits_for_note_saves", async () => {
+    const order: string[] = [];
+    await panel.select(fourth);
+    clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
+    api.mediaSetText = async (id, value) => {
+      order.push("saving");
+      await sleep(400);
+      const saved = await real.mediaSetText(id, value);
+      order.push("saved");
+      return saved;
+    };
+    api.trackDelete = (id) => {
+      order.push("delete");
+      // Typed while it is being deleted: must not be saved or kept any more.
+      type("Zu spät getippt");
+      return real.trackDelete(id);
+    };
+    type("Letzter Text");
+    clickElement(el("track-delete"));
+    await until("tour deleted", () => row(fourth) === null, 5000);
+    await sleep(1500);
+    const flushed = await notes.flush(1000);
+    const right = order.join() === "saving,saved,delete" && flushed === "saved" && !text("message").includes("Speicher");
+    return (right && panel.selected() === null) || { order, flushed, message: text("message") };
+  });
+
+  await check("failed_edit_goes_with_its_tour", async () => {
+    await panel.select(third);
+    clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
+    api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
+    type("Nicht zu speichern");
+    const before = await notes.flush(1000);
+    clickElement(el("track-delete"));
+    await until("tour deleted", () => row(third) === null, 5000);
+    const after = await notes.flush(1000);
+    return (before === "failed" && after === "saved") || { before, after };
+  });
+
+  await panel.select(home);
+  await check("viewer_icons", async () => {
+    clickElement(strip()[0]!);
+    const buttons = ["photo-close", "photo-prev", "photo-delete", "photo-next"].map(el);
+    const wrong = buttons.filter(
+      (button) => !button.querySelector("svg") || button.textContent?.trim() !== "" || !button.getAttribute("aria-label"),
+    );
+    clickElement(el("photo-close"));
+    return wrong.length === 0 || wrong.map((button) => button.id);
+  });
+
+  // Last, as a queue that does not recover loses every later edit.
+  await check("save_queue_recovers", async () => {
+    clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
+    const hidden = notes as unknown as { render: () => void };
+    hidden.render = () => {
+      throw new Error("self-test: the page cannot be updated");
+    };
+    type("Mit kaputter Anzeige");
+    let flushed = "";
+    try {
+      flushed = await notes.flush(1000).catch(String);
+    } finally {
+      Reflect.deleteProperty(hidden, "render");
+    }
+    const saved = async (value: string) => (await media(home)).some((m) => m.record.text === value);
+    const first = await saved("Mit kaputter Anzeige");
+    type("Danach getippt");
+    await untilCore("later edit saved", () => saved("Danach getippt"), 3000);
+    return (flushed === "saved" && first) || { flushed, first };
+  });
+  return second;
 }
 
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
@@ -1649,21 +2096,43 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     report.layout_problems = layoutProblems();
     const photosOk = await photosSelfTest(view, panel, zip, report);
     const notesOk = await notesSelfTest(view, panel, notes, report);
-    // A tour deleted in Base comes back only after the question.
-    const questionsBefore = asked.length;
+    const second = await tourChecks(view, panel, notes, zip, report);
+    // Deleting asks; a tour deleted in Base comes back only after the question.
+    let questions: string[] = [];
+    let yes = true;
     panel.autoConfirm = (question) => {
-      asked.push(question);
-      return true;
+      questions.push(question);
+      return yes;
     };
+    const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
     clickElement(document.getElementById("track-delete") as HTMLElement);
-    await until("tour deleted", () => document.querySelectorAll("#track-list li[data-id]").length === 0);
+    await until("tour deleted", () => listed() === 1);
+    report.tour_delete_asked = questions;
+    // Declined, nothing of the drop goes into the tour shown before.
+    await panel.select(second);
+    const before = (await api.trackDetail(second)).media.length;
+    questions = [];
+    yes = false;
+    await panel.importPaths([zip.replace(/[^\\/]+$/, "src/d.jpg"), zip]);
+    report.declined_asked = questions;
+    report.declined_message = text("message");
+    report.declined_adds_nothing = listed() === 1 && (await api.trackDetail(second)).media.length === before;
+    await api.trackDelete(second);
+    await panel.refresh();
+    questions = [];
+    yes = true;
     await panel.importPaths([zip]);
-    report.recreate_asked = asked.slice(questionsBefore);
-    report.recreated = document.querySelectorAll("#track-list li[data-id]").length === 1;
+    report.recreate_asked = questions;
+    report.recreated = listed() === 1;
+    const recreate = t("tours.import.deleted", { name: report.selected as string });
     report.ok =
       report.recreated === true &&
-      asked.length === questionsBefore + 1 &&
-      asked[questionsBefore] === t("tours.import.deleted", { name: report.selected as string }) &&
+      questions.join("|") === recreate &&
+      (report.tour_delete_asked as string[]).length === 1 &&
+      (report.declined_asked as string[]).join("|") === recreate &&
+      report.declined_adds_nothing === true &&
+      (report.declined_message as string).includes("nicht hinzugefügt") &&
+      Object.values(report.checks as object).every((result) => result === true) &&
       report.listed === true &&
       report.no_duplicate === true &&
       (report.questions as string[]).length === 0 &&

@@ -115,6 +115,12 @@ export interface MediaDetail {
   section: number | null;
 }
 
+/** What became of pictures to be added; `failed` holds the paths of those that were not. */
+export interface AddedPhotos {
+  added: MediaDetail[];
+  failed: string[];
+}
+
 export type ImportMode = "default" | "replace_track" | "recreate";
 
 export type TourImport =
@@ -410,7 +416,7 @@ export const api = {
   tourImport: (path: string, mode: ImportMode) => invoke<TourImport>("tour_import", { path, mode }),
   /** `localOffsetMin`: minutes east of UTC of this computer at the track's start, for EXIF times without offset. */
   tourAddPhotos: (track: string, paths: string[], localOffsetMin: number) =>
-    invoke<MediaDetail[]>("tour_add_photos", { track, paths, localOffsetMin }),
+    invoke<AddedPhotos>("tour_add_photos", { track, paths, localOffsetMin }),
   noteAdd: (track: string, section: number | null, text: string) =>
     invoke<MediaDetail>("note_add", { track, section, text }),
   mediaSetText: (id: string, text: string) => invoke<MediaDetail>("media_set_text", { id, text }),

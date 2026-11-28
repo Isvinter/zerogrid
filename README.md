@@ -50,7 +50,8 @@ Nach Änderungen am Frontend `pnpm build` wiederholen.
 
 In der App wählt die Leiste links einen von vier Bereichen; Base merkt sich den zuletzt
 gewählten. Die Karte gehört allen Bereichen: geplante Route und laufende Aufzeichnung sind
-überall zu sehen, Suchtreffer nur in „Planen“, der gewählte Track nur in „Touren“.
+überall zu sehen, Suchtreffer nur in „Planen“, die Tracks der gewählten und der angehakten
+Touren nur in „Touren“.
 Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links auf der Karte.
 
 - **Planen** – Suche mit „Route hierher“ und **Route planen**: Profil wählen, „Wegpunkte
@@ -60,11 +61,12 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   Karte ein), Statistik, Abschnitte (ein Klick hebt sie auf der Karte hervor), Umbenennen,
   GPX-Export, Löschen. „Importieren …“ oder Dateien auf das Fenster ziehen: Tourpakete aus
   Trail (ZIP), GPX-Dateien und Fotos in die gewählte Tour. Ein zweiter Import desselben Pakets
-  übernimmt nur neue Fotos und Notizen. Die Fotos der gewählten Tour stehen als Pins auf der
-  Karte (die Fotos einer Pause an einem Pin, nahe Pins je nach Zoom zusammengefasst; die Maus
-  über einem Pin mit mehreren Fotos zeigt Vorschaubilder) und im Filmstreifen unter der Karte.
-  Ein Klick öffnet das Foto groß rechts neben der Karte; ◀/▶ oder die Pfeiltasten blättern,
-  Escape schließt, 🗑 löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
+  übernimmt nur neue Fotos und Notizen. Die Fotos aller angezeigten Touren (der gewählten und der
+  angehakten) stehen als Pins auf der Karte (die Fotos einer Pause an einem Pin, nahe Pins je
+  nach Zoom zusammengefasst; die Maus über einem Pin mit mehreren Fotos zeigt Vorschaubilder),
+  die der gewählten Tour auch im Filmstreifen unter der Karte. Ein Klick öffnet das Foto groß
+  rechts neben der Karte; die Pfeile oder die Pfeiltasten blättern, Escape schließt, der
+  Papierkorb löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
   und bearbeiten (siehe [Touren](#touren)). Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
   Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
 - **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
@@ -95,7 +97,7 @@ Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst (Simulation, Start, Pause, Fortsetzen, Stopp), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
 | `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz), aber nur, wenn `OUTDOOR_WHISPER_MODEL_URL` auf einen (langsamen) Testserver auf diesem Rechner zeigt (`127.0.0.1`, `[::1]` oder `localhost`). Sonst lädt er nichts, meldet `skipped` und prüft, dass „Transkribieren“ ausgegraut ist. **Dieser Test ändert und löscht Touren.** Er läuft deshalb nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört (auch nicht über Links). Sonst meldet die App `ok: false` mit dem Grund und beendet sich mit Code 1, bevor sie Daten öffnet, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" …` |
-| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
+| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
 | `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
 | `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
 | `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
@@ -113,8 +115,14 @@ Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
   legt die Tour mit Abschnitten, Fotos und Notizen an. Nach dem ersten Import gilt, was in Base
   steht: Ein zweiter Import bringt nur neue Fotos und Notizen dazu. Base fragt, bevor es einen
   geänderten Track ersetzt oder eine gelöschte Tour neu anlegt. GPX-Dateien werden eigene Touren.
-- **Fotos:** im Filmstreifen und als Pins auf der Karte. ＋ im Filmstreifen fügt der gewählten
+  Fotos kommen in die Tour, die mit ihnen importiert wird, sonst in die gerade gezeigte. Eine
+  Datei mit Fehler hält die anderen nicht auf; am Ende steht da, welche fehlen.
+- **Löschen:** fragt vorher und nennt, wie viele Fotos und Notizen die Tour enthält.
+- **Fotos:** Die Fotos der gewählten Tour stehen im Filmstreifen, die aller angezeigten Touren
+  als Pins auf der Karte. ＋ im Filmstreifen fügt der gewählten
   Tour Fotos hinzu; ihr Ort kommt aus dem Foto oder aus der Aufnahmezeit und dem Track.
+  Vorschaubilder und HEIC-Fotos brauchen `ffmpeg` mit `ffprobe` (für HEIC aus Kacheln, wie vom
+  iPhone, getestet mit Version 8).
 - **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
   eine Notiz im Textfeld; gespeichert wird nach einer kurzen Tipppause, beim Verlassen des
   Felds, beim Wechsel zu einer anderen Notiz oder Tour und beim Schließen des Fensters. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“

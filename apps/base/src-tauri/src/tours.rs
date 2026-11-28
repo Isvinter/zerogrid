@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
-use core_app::{App, AppError, ImportMode, MediaDetail, MediaInput, TourImport};
+use core_app::{App, ImportMode, MediaDetail, MediaInput, TourImport};
 use core_storage::{MediaKind, MediaSource};
+use serde::Serialize;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
@@ -12,30 +13,31 @@ use crate::commands::blocking;
 use crate::error::CommandResult;
 use crate::media;
 
+/// What became of the pictures to be added.
+#[derive(Serialize)]
+pub struct AddedPhotos {
+    added: Vec<MediaDetail>,
+    /// The paths of those that could not be added.
+    failed: Vec<String>,
+}
+
 /// Adds the pictures one after the other. One that fails does not undo the ones
-/// already added, nor stop the rest; the failures are dropped, except when every
-/// picture failed: then the first error is returned.
-fn add_photos(
-    app: &App,
-    track: Uuid,
-    paths: &[String],
-    local_offset_min: i32,
-) -> Result<Vec<MediaDetail>, AppError> {
-    let mut added = Vec::new();
-    let mut first_error = None;
+/// already added, nor stop the rest.
+fn add_photos(app: &App, track: Uuid, paths: &[String], local_offset_min: i32) -> AddedPhotos {
+    let mut result = AddedPhotos {
+        added: Vec::new(),
+        failed: Vec::new(),
+    };
     for path in paths {
         match app.add_photo_file(track, Path::new(path), local_offset_min) {
-            Ok(photo) => added.push(photo),
+            Ok(photo) => result.added.push(photo),
             Err(e) => {
                 eprintln!("error: {path}: {e}");
-                first_error.get_or_insert(e);
+                result.failed.push(path.clone());
             }
         }
     }
-    match first_error {
-        Some(e) if added.is_empty() => Err(e),
-        _ => Ok(added),
-    }
+    result
 }
 
 /// Imports the tour package (ZIP) at `path`.
@@ -56,9 +58,9 @@ pub async fn tour_add_photos(
     track: Uuid,
     paths: Vec<String>,
     local_offset_min: i32,
-) -> CommandResult<Vec<MediaDetail>> {
+) -> CommandResult<AddedPhotos> {
     blocking(handle, move |app| {
-        add_photos(app, track, &paths, local_offset_min)
+        Ok(add_photos(app, track, &paths, local_offset_min))
     })
     .await
 }
@@ -148,18 +150,22 @@ mod tests {
     fn a_failing_photo_keeps_the_others() {
         let (app, track) = open("partial");
         let paths = [fixture("a.jpg"), fixture("missing.jpg"), fixture("b.jpg")];
-        let added = add_photos(&app, track, &paths, 0).unwrap();
-        assert_eq!(added.len(), 2);
+        let result = add_photos(&app, track, &paths, 0);
+        assert_eq!(result.added.len(), 2);
+        assert_eq!(result.failed, [paths[1].clone()]);
         assert_eq!(app.track_detail(track).unwrap().media.len(), 2);
     }
 
     #[test]
-    fn all_photos_failing_returns_the_first_error() {
+    fn every_failing_photo_is_named() {
         let (app, track) = open("all-fail");
         let paths = [fixture("missing.jpg"), fixture("voice.m4a")];
-        let error = add_photos(&app, track, &paths, 0).unwrap_err();
-        assert_eq!(error.code(), "media_file");
-        assert!(error.to_string().contains("missing.jpg"), "{error}");
-        assert!(add_photos(&app, track, &[], 0).unwrap().is_empty());
+        let result = add_photos(&app, track, &paths, 0);
+        assert!(result.added.is_empty());
+        assert_eq!(result.failed, paths);
+        let none = add_photos(&app, track, &[], 0);
+        assert!(none.added.is_empty() && none.failed.is_empty());
+        let unknown = add_photos(&app, Uuid::now_v7(), &[fixture("a.jpg")], 0);
+        assert_eq!(unknown.failed, [fixture("a.jpg")]);
     }
 }

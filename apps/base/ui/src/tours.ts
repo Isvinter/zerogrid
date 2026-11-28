@@ -25,6 +25,8 @@ export const TOUR_COLORS = ["#d6336c", "#1c7ed6", "#f08c00", "#7048e8", "#2f9e44
 export interface ToursHost {
   showMessage(text: string): void;
   showError(e: unknown): void;
+  /** Logs an error and returns its text for the user. */
+  describeError(e: unknown): string;
   /** Asks a yes/no question. */
   confirm(text: string): Promise<boolean>;
   /** The activity for a GPX file that names none (chosen in the recording tools). */
@@ -33,6 +35,31 @@ export interface ToursHost {
 
 export type TourTab = "notes" | "sections";
 
+/** What to do with the parts of a tour that are not in the core yet. */
+export interface DeleteHandler {
+  /** The tour is about to be deleted; it waits for this. */
+  before(id: string): Promise<void>;
+  /** The tour is deleted. */
+  after(id: string): void;
+}
+
+/** What came of the files of one import, for its summary. */
+interface ImportResult {
+  /** The last tour imported. */
+  tour: TrackRecord | null;
+  /** The tours that were changed. */
+  changed: Set<string>;
+  /** Tracks from GPX files. */
+  tracks: number;
+  /** The activity of GPX files that name none. */
+  activity: Activity | null;
+  /** Photos and notes added; `null` if none were to be. */
+  media: number | null;
+  failed: string[];
+  /** Why tour files failed. */
+  reasons: string[];
+}
+
 /** Image files that `importPaths` adds as photos to the selected tour. */
 export const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
 
@@ -40,6 +67,27 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const extension = (path: string) => path.split(/[\\/]/).pop()!.split(".").pop()!.toLowerCase();
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/** How many file names a message has at most. */
+const NAMES_SHOWN = 3;
+
+/** "keine Fotos", "1 Foto", "2 Fotos" */
+function amount(what: "files" | "photos" | "notes", count: number): string {
+  return t(`count.${what}.${count === 0 ? "none" : count === 1 ? "one" : "many"}`, { count });
+}
+
+/** A message about files: how many, and their names, shortened if there are many. */
+function aboutFiles(
+  key: "tours.import.failed" | "tours.import.unsupported" | "tours.import.skipped",
+  paths: string[],
+): string {
+  const names = paths.slice(0, NAMES_SHOWN).map(fileName).join(", ");
+  const more = paths.length - NAMES_SHOWN;
+  return t(key, {
+    files: amount("files", paths.length),
+    names: more > 0 ? t("tours.import.more", { names, count: more }) : names,
+  });
+}
 
 /** Start time of a track for sorting and display. */
 const startOf = (track: TrackRecord) => track.started_at_ms ?? track.created_at_ms;
@@ -72,9 +120,17 @@ export class ToursPanel {
   private tab: TourTab = "notes";
   /** Counts selections so that a slow, older one does not overwrite a newer one. */
   private request = 0;
+  /** Counts `showOnMap` calls, for the same reason. */
+  private drawing = 0;
+  /** Imports run one after the other, see `importPaths`. */
+  private imports: Promise<void> = Promise.resolve();
+  private importsLeft = 0;
+  /** The summaries of the imports since none was left. */
+  private summary: string[] = [];
   /** Counts `replaceMedia` calls, see `load`. */
   private replaced = 0;
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
+  private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
 
   constructor(
@@ -96,29 +152,25 @@ export class ToursPanel {
     $("track-export").addEventListener(
       "click",
       this.action(async () => {
-        if (!this.selectedId) return;
+        // The tour shown now, whichever is shown after the dialog. The same below.
+        const id = this.detail?.record.id;
+        if (id === undefined) return;
         const name = $<HTMLInputElement>("track-name").value.replace(/[^\p{L}\p{N} ._-]/gu, "_");
         const path = await save({ defaultPath: `${name}.gpx`, filters: [{ name: t("dialog.gpx"), extensions: ["gpx"] }] });
         if (!path) return;
-        await api.trackExportGpx(this.selectedId, path);
+        await api.trackExportGpx(id, path);
         this.host.showMessage(t("tracks.exported", { path }));
       }),
     );
-    $("track-delete").addEventListener(
-      "click",
-      this.action(async () => {
-        if (!this.selectedId) return;
-        await api.trackDelete(this.selectedId);
-        await this.select(null);
-        await this.refresh();
-      }),
-    );
+    $("track-delete").addEventListener("click", this.action(() => this.deleteShown()));
     $<HTMLInputElement>("track-name").addEventListener(
       "change",
       this.action(async () => {
         const name = $<HTMLInputElement>("track-name").value.trim();
-        if (!this.selectedId || name === "") return;
-        await api.trackRename(this.selectedId, name);
+        const record = this.detail?.record;
+        if (!record || name === "") return;
+        await api.trackRename(record.id, name);
+        record.name = name;
         await this.refresh();
       }),
     );
@@ -150,6 +202,11 @@ export class ToursPanel {
     this.shownListeners.push(handler);
   }
 
+  /** Calls `handler` when the user deletes a tour. */
+  onDelete(handler: DeleteHandler): void {
+    this.deleteHandlers.push(handler);
+  }
+
   /** Index of the highlighted section of the selected tour. */
   selectedSection(): number | null {
     return this.section;
@@ -172,27 +229,40 @@ export class ToursPanel {
     await this.showOnMap();
   }
 
-  /** Selects a tour (`null`: none), shows its details and fits the map to it. */
+  /**
+   * Selects a tour (`null`: none), shows its details and fits the map to it.
+   * Until they are loaded no tour is shown: what the user does must not go to
+   * the tour shown before.
+   */
   async select(id: string | null): Promise<void> {
     const request = ++this.request;
     this.selectedId = id;
     this.section = null;
     this.view.highlightSection(null);
     this.renderList();
+    if (this.detail?.record.id !== id) this.setDetail(null);
     if (id === null) {
-      this.detail = null;
-      $("track-detail").hidden = true;
       await this.showOnMap();
-      this.notify();
       return;
     }
-    const detail = await this.load(id);
+    let detail: TrackDetail;
+    try {
+      detail = await this.load(id);
+    } catch (e) {
+      if (request === this.request) await this.select(null);
+      throw e;
+    }
     if (request !== this.request) return;
-    this.detail = detail;
     this.details.set(id, detail);
-    this.renderDetail();
+    this.setDetail(detail);
     await this.showOnMap();
-    this.view.fitLine(detail.line);
+    if (request === this.request) this.view.fitLine(detail.line);
+  }
+
+  /** Shows a tour as the selected one and tells the photos and notes at once. */
+  private setDetail(detail: TrackDetail | null): void {
+    this.detail = detail;
+    this.renderDetail();
     this.notify();
   }
 
@@ -202,11 +272,28 @@ export class ToursPanel {
     const id = this.selectedId;
     const detail = await this.load(id);
     if (id !== this.selectedId) return;
-    this.detail = detail;
     this.details.set(id, detail);
-    this.renderDetail();
+    this.setDetail(detail);
     await this.showOnMap();
-    this.notify();
+  }
+
+  /** Deletes the tour shown now, after asking. */
+  private async deleteShown(): Promise<void> {
+    const detail = this.detail;
+    if (!detail) return;
+    const { id } = detail.record;
+    const photos = detail.media.filter((media) => media.record.kind === "photo").length;
+    const question = t("tours.delete.confirm", {
+      name: trackTitle(detail.record),
+      photos: amount("photos", photos),
+      notes: amount("notes", detail.media.length - photos),
+    });
+    if (!(await this.confirm(question))) return;
+    for (const handler of this.deleteHandlers) await handler.before(id);
+    await api.trackDelete(id);
+    for (const handler of this.deleteHandlers) handler.after(id);
+    // Takes the selection away, unless another tour was selected meanwhile.
+    await this.refresh();
   }
 
   /**
@@ -215,9 +302,11 @@ export class ToursPanel {
    */
   replaceMedia(media: MediaDetail): void {
     this.replaced += 1;
-    const known = this.details.get(media.record.track_id)?.media;
-    const index = known?.findIndex((other) => other.record.id === media.record.id) ?? -1;
-    if (known && index >= 0) known[index] = media;
+    // Usually the same, but not if the tour was loaded for the map meanwhile.
+    for (const detail of [this.details.get(media.record.track_id), this.detail]) {
+      const index = detail?.media.findIndex((other) => other.record.id === media.record.id) ?? -1;
+      if (detail && index >= 0) detail.media[index] = media;
+    }
   }
 
   /** The details from the core, loaded again if a medium changed meanwhile: they may still hold the old one. */
@@ -231,64 +320,121 @@ export class ToursPanel {
 
   /**
    * Imports files by their extension: tour packages from Trail, GPX files as
-   * new tours, photos into the selected tour. The button, drag and drop and the
-   * self-test all come here.
+   * new tours, photos into the tour imported with them, else into the one shown
+   * now. A file that fails does not stop the others. The button, drag and drop
+   * and the self-test all come here. An import started while another one runs
+   * waits for it; their summaries are shown together.
    */
-  async importPaths(paths: string[]): Promise<void> {
-    const photos = paths.filter((path) => PHOTO_EXTENSIONS.includes(extension(path)));
-    let last: string | null = null;
-    for (const path of paths) {
-      const ext = extension(path);
-      if (ext === "zip") last = (await this.importPackage(path)) ?? last;
-      else if (ext === "gpx") last = (await this.importGpx(path)) ?? last;
-    }
-    if (last) {
-      await this.refresh();
-      await this.select(last);
-    }
-    if (photos.length === 0) return;
-    const track = this.detail?.record;
-    if (!track) {
-      this.host.showMessage(t("tours.no_selection"));
-      return;
-    }
-    const offset = -new Date(startOf(track)).getTimezoneOffset();
-    const added = await api.tourAddPhotos(track.id, photos, offset);
-    this.host.showMessage(t("tours.import.added", { count: added.length }));
-    await this.reload();
+  importPaths(paths: string[]): Promise<void> {
+    const shown = this.detail?.record ?? null;
+    if (this.importsLeft === 0) this.summary = [];
+    this.importsLeft += 1;
+    const run = this.imports
+      .then(() => this.importNow(paths, shown))
+      .finally(() => {
+        this.importsLeft -= 1;
+      });
+    this.imports = run.catch(() => undefined);
+    return run;
   }
 
-  /** Imports a tour package; returns the tour to select, if any. */
-  private async importPackage(path: string): Promise<string | null> {
+  private async importNow(paths: string[], shown: TrackRecord | null): Promise<void> {
+    const result: ImportResult = {
+      tour: null,
+      changed: new Set(),
+      tracks: 0,
+      activity: null,
+      media: null,
+      failed: [],
+      reasons: [],
+    };
+    const tourFiles = paths.filter((path) => ["zip", "gpx"].includes(extension(path)));
+    const photos = paths.filter((path) => PHOTO_EXTENSIONS.includes(extension(path)));
+    const unsupported = paths.filter((path) => !tourFiles.includes(path) && !photos.includes(path));
+    for (const path of tourFiles) {
+      try {
+        if (extension(path) === "zip") await this.importPackage(path, result);
+        else await this.importGpx(path, result);
+      } catch (e) {
+        result.failed.push(path);
+        result.reasons.push(this.host.describeError(e));
+      }
+    }
+    // Photos meant for a tour of this import must not end up in another one.
+    const target = tourFiles.length > 0 ? result.tour : shown;
+    if (target && photos.length > 0) await this.addPhotos(photos, target, result);
+
+    const lines: string[] = [];
+    if (result.tracks > 0) lines.push(t("tracks.imported", { count: result.tracks }));
+    if (result.activity) lines.push(t("tracks.imported_as", { activity: t(`activity.${result.activity}`) }));
+    if (result.media !== null) lines.push(t("tours.import.added", { count: result.media }));
+    if (result.failed.length > 0) lines.push(aboutFiles("tours.import.failed", result.failed));
+    // With more than one, the names have to do; the log has every reason.
+    if (result.reasons.length === 1) lines.push(result.reasons[0]!);
+    if (!target && photos.length > 0) {
+      lines.push(t(tourFiles.length > 0 ? "tours.import.no_tour" : "tours.no_selection"));
+      lines.push(aboutFiles("tours.import.skipped", photos));
+    }
+    if (unsupported.length > 0) lines.push(aboutFiles("tours.import.unsupported", unsupported));
+    try {
+      for (const id of result.changed) this.details.delete(id);
+      await this.refresh();
+      if (result.tour) await this.select(result.tour.id);
+      else if (target && target.id === this.selectedId) await this.reload();
+    } catch (e) {
+      lines.push(this.host.describeError(e));
+    }
+    this.summary.push(...lines);
+    this.host.showMessage(this.summary.join(" · "));
+  }
+
+  private async addPhotos(photos: string[], target: TrackRecord, result: ImportResult): Promise<void> {
+    const offset = -new Date(startOf(target)).getTimezoneOffset();
+    result.media ??= 0;
+    try {
+      const { added, failed } = await api.tourAddPhotos(target.id, photos, offset);
+      result.media += added.length;
+      result.failed.push(...failed);
+      result.changed.add(target.id);
+    } catch (e) {
+      result.failed.push(...photos);
+      result.reasons.push(this.host.describeError(e));
+    }
+  }
+
+  /** Imports a tour package. What its first step did counts even if the second one fails. */
+  private async importPackage(path: string, result: ImportResult): Promise<void> {
+    const take = (step: TourImport) => {
+      if (step.kind === "deleted") return;
+      result.tour = step.track;
+      result.changed.add(step.track.id);
+      result.media = (result.media ?? 0) + step.added;
+    };
     const first = await api.tourImport(path, "default");
+    take(first);
     let mode: ImportMode | null = null;
     if (first.kind === "deleted") {
-      if (!(await this.confirm(t("tours.import.deleted", { name: first.name ?? fileName(path) })))) return null;
+      if (!(await this.confirm(t("tours.import.deleted", { name: first.name ?? fileName(path) })))) return;
       mode = "recreate";
     } else if (first.kind === "merged" && first.track_changed && (await this.confirm(t("tours.import.changed")))) {
       mode = "replace_track";
     }
-    const result: TourImport = mode ? await api.tourImport(path, mode) : first;
-    if (result.kind === "deleted") return null;
-    // Media taken over by the first call are not new to the second.
-    const added = (first.kind === "deleted" || result === first ? 0 : first.added) + result.added;
-    this.host.showMessage(t("tours.import.added", { count: added }));
-    return result.track.id;
+    if (mode) take(await api.tourImport(path, mode));
   }
 
   /** Imports a GPX file as before: a file without activity takes the one chosen for recording. */
-  private async importGpx(path: string): Promise<string | null> {
+  private async importGpx(path: string, result: ImportResult): Promise<void> {
     let imported: TrackRecord[];
     try {
       imported = await api.trackImportGpx(path, null);
-      this.host.showMessage(t("tracks.imported", { count: imported.length }));
     } catch (e) {
       if (!isCommandError(e) || e.code !== "activity_required") throw e;
       const activity = this.host.gpxActivity();
       imported = await api.trackImportGpx(path, activity);
-      this.host.showMessage(t("tracks.imported_as", { activity: t(`activity.${activity}`) }));
+      result.activity = activity;
     }
-    return imported[0]?.id ?? null;
+    result.tracks += imported.length;
+    result.tour = imported[0] ?? result.tour;
   }
 
   /** Asks a yes/no question; the self-test answers through `autoConfirm`. */
@@ -314,11 +460,18 @@ export class ToursPanel {
     return TOUR_COLORS[Math.max(index, 0) % TOUR_COLORS.length]!;
   }
 
-  /** Draws the selected and the ticked tours; loads details it does not have yet. */
+  /**
+   * Draws the selected and the ticked tours; loads details it does not have
+   * yet. If it is called again meanwhile, that call draws instead.
+   */
   private async showOnMap(): Promise<void> {
+    const request = ++this.drawing;
     const shown = this.tracks.filter((track) => track.id === this.selectedId || this.ticked.has(track.id));
     for (const track of shown) {
-      if (!this.details.has(track.id)) this.details.set(track.id, await this.load(track.id));
+      if (this.details.has(track.id)) continue;
+      const detail = await this.load(track.id);
+      if (request !== this.drawing) return;
+      this.details.set(track.id, detail);
     }
     this.view.setTours(
       shown
