@@ -263,7 +263,7 @@ pub async fn track_rename(app: State<'_, App>, id: Uuid, name: String) -> Comman
 
 #[tauri::command]
 pub async fn track_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
-    Ok(app.delete_track(id)?)
+    Ok(crate::media::delete_tour(&app, id)?)
 }
 
 #[tauri::command]

@@ -16,7 +16,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use core_app::App;
+use core_app::{App, AppError};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -92,13 +92,17 @@ fn mime_of(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// The folder of the converted pictures.
+fn cache_dir(app: &App) -> PathBuf {
+    app.media_dir()
+        .parent()
+        .map_or_else(|| PathBuf::from(CACHE_DIR), |dir| dir.join(CACHE_DIR))
+}
+
 /// Answers one request to the scheme. Blocking: reads from disk and may run ffmpeg.
 pub fn respond(handle: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let app = handle.state::<App>();
-    let cache = app
-        .media_dir()
-        .parent()
-        .map_or_else(|| PathBuf::from(CACHE_DIR), |dir| dir.join(CACHE_DIR));
+    let cache = cache_dir(&app);
     let range = request
         .headers()
         .get(header::RANGE)
@@ -165,6 +169,11 @@ fn convert_with(
     {
         eprintln!("error: {}: {text}", source.display());
         return failure(StatusCode::INTERNAL_SERVER_ERROR, &text);
+    }
+    if app.media_path(id).is_none() {
+        // Deleted while it was converted; nothing would remove this any more.
+        let _ = std::fs::remove_file(&target);
+        return failure(StatusCode::NOT_FOUND, "not found");
     }
     serve(&target, "image/jpeg", range)
 }
@@ -306,6 +315,37 @@ fn run_ffmpeg(tools: Tools<'_>, source: &Path, target: &Path, kind: Kind) -> Res
         return Err(format!("ffmpeg failed: {}", tail.trim()));
     }
     std::fs::rename(&partial, target).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Deletes a photo or note with the pictures converted from it.
+pub fn delete_photo(app: &App, id: Uuid) -> Result<(), AppError> {
+    app.delete_media(id)?;
+    remove_conversions(app, |of| of == id);
+    Ok(())
+}
+
+/// Deletes a track with its media and the pictures converted from them.
+pub fn delete_tour(app: &App, id: Uuid) -> Result<(), AppError> {
+    app.delete_track(id)?;
+    remove_conversions(app, |of| app.media_path(of).is_none());
+    Ok(())
+}
+
+/// Removes the pictures converted from the media `gone` holds for, old
+/// versions too. They can be made again, so a failure is no error.
+fn remove_conversions(app: &App, gone: impl Fn(Uuid) -> bool) {
+    for entry in std::fs::read_dir(cache_dir(app)).into_iter().flatten() {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name();
+        // `<id>-<kind>.jpg`; one still being written is `<unique>.tmp.jpg`.
+        let id = name.to_str().and_then(|name| {
+            let (id, rest) = name.split_at_checked(36)?;
+            id.parse::<Uuid>().ok().filter(|_| rest.starts_with('-'))
+        });
+        if id.is_some_and(&gone) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -695,6 +735,73 @@ mod tests {
             let r = answer(&app, &cache, &uri(id, query), None);
             assert_ne!(r.body(), b"a fragment", "{query}");
         }
+    }
+
+    #[test]
+    fn conversions_go_with_their_photo_and_tour() {
+        let (app, cache, id) = app_with_photo("forget");
+        let track = app.list_tracks().unwrap()[0].id;
+        let other = app.import_gpx(GPX, Some(core_track::Activity::Hike));
+        let other = other.unwrap()[0].id;
+        let add = |track| app.add_photo_file(track, &fixture("b.jpg"), 0).unwrap();
+        let (second, kept) = (add(track).record.id, add(other).record.id);
+        std::fs::create_dir_all(&cache).unwrap();
+        let names = |id: Uuid| {
+            ["thumb", "view", "thumb-v2", "view-v2"].map(|kind| format!("{id}-{kind}.jpg"))
+        };
+        // One still being written has another name.
+        let running = format!("{}.tmp.jpg", Uuid::now_v7());
+        let mut expected = vec![running.clone()];
+        for name in names(id).iter().chain(&names(second)).chain(&names(kept)) {
+            std::fs::write(cache.join(name), b"picture").unwrap();
+        }
+        std::fs::write(cache.join(&running), b"half a pict").unwrap();
+        let left = || {
+            let files = std::fs::read_dir(&cache).unwrap();
+            let mut names: Vec<String> = files
+                .map(|f| f.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+
+        delete_photo(&app, id).unwrap();
+        expected.extend(names(kept));
+        let mut both = expected.clone();
+        both.extend(names(second));
+        both.sort();
+        assert_eq!(left(), both);
+        delete_tour(&app, track).unwrap();
+        expected.sort();
+        assert_eq!(left(), expected);
+        // Nothing is removed for what could not be deleted.
+        assert!(delete_photo(&app, Uuid::now_v7()).is_err());
+        assert!(delete_tour(&app, track).is_err());
+        assert_eq!(left(), expected);
+    }
+
+    #[test]
+    fn conversion_of_a_photo_deleted_meanwhile_is_not_kept() {
+        let (app, cache, id) = app_with_photo("deleted-meanwhile");
+        let tools = Tools {
+            ffmpeg: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/held-ffmpeg.sh"),
+            ..TOOLS
+        };
+        std::thread::scope(|scope| {
+            let answer = scope.spawn(|| answer_with(&app, &cache, &uri(id, "?thumb"), None, tools));
+            while !cache.join("started").exists() && !answer.is_finished() {
+                std::thread::yield_now();
+            }
+            delete_photo(&app, id).unwrap();
+            std::fs::write(cache.join("go"), b"").unwrap();
+            assert_eq!(answer.join().unwrap().status(), StatusCode::NOT_FOUND);
+        });
+        let left: Vec<_> = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".jpg"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]

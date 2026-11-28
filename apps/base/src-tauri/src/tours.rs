@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::commands::blocking;
 use crate::error::CommandResult;
+use crate::media;
 
 /// Adds the pictures one after the other. One that fails does not undo the ones
 /// already added, nor stop the rest; the failures are dropped, except when every
@@ -95,7 +96,7 @@ pub async fn media_set_text(
 
 #[tauri::command]
 pub async fn media_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
-    Ok(app.delete_media(id)?)
+    Ok(media::delete_photo(&app, id)?)
 }
 
 #[tauri::command]
