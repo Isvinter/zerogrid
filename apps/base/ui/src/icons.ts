@@ -1,6 +1,7 @@
 /**
  * Icons drawn after Lucide (https://lucide.dev, ISC licence). Rail: map,
- * footprints, layers, settings; notes: mic, pencil.
+ * footprints, layers, settings; notes: mic, pencil; photo view: x,
+ * chevron-left, chevron-right, trash-2.
  */
 import type { ViewName } from "./shell";
 
@@ -29,6 +30,16 @@ export const NOTE_ICONS = {
   ),
   text: svg(
     '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+    16,
+  ),
+};
+
+export const PHOTO_ICONS = {
+  close: svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 16),
+  prev: svg('<path d="m15 18-6-6 6-6"/>', 16),
+  next: svg('<path d="m9 18 6-6-6-6"/>', 16),
+  delete: svg(
+    '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
     16,
   ),
 };

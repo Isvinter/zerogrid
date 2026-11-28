@@ -254,6 +254,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 .floating { position: absolute; z-index: 3; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); }
 .floating[hidden] { display: none; }
 button.icon { padding: 4px 10px; min-width: 34px; }
+button.icon svg { display: block; margin: auto; }
 #filmstrip {
   left: 12px; right: 12px; bottom: 34px; height: 78px; padding: 8px;
   display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden;

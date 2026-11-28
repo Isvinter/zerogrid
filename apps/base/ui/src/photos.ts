@@ -7,6 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
 import { dateTime } from "./format";
 import { t } from "./i18n";
+import { PHOTO_ICONS } from "./icons";
 import type { MapView, PhotoPin } from "./map";
 import { clock, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
 
@@ -109,15 +110,11 @@ export class PhotoStrip {
     private readonly host: PhotosHost,
   ) {
     $("filmstrip").setAttribute("aria-label", t("photos.strip"));
-    const buttons: [string, "photos.close" | "photos.prev" | "photos.next" | "photos.delete"][] = [
-      ["photo-close", "photos.close"],
-      ["photo-prev", "photos.prev"],
-      ["photo-next", "photos.next"],
-      ["photo-delete", "photos.delete"],
-    ];
-    for (const [id, key] of buttons) {
-      $(id).title = t(key);
-      $(id).setAttribute("aria-label", t(key));
+    for (const name of ["close", "prev", "next", "delete"] as const) {
+      const button = $(`photo-${name}`);
+      button.innerHTML = PHOTO_ICONS[name];
+      button.title = t(`photos.${name}`);
+      button.setAttribute("aria-label", t(`photos.${name}`));
     }
     $("photo-close").addEventListener("click", () => this.close());
     $("photo-prev").addEventListener("click", () => this.step(-1));
