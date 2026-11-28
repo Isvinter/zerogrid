@@ -5,8 +5,10 @@ mod commands;
 mod data_adoption;
 mod error;
 mod events;
+mod media;
 mod share;
 mod tiles;
+mod tours;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -50,6 +52,13 @@ fn main() -> ExitCode {
                 responder.respond(tiles::respond(&handle, &request));
             });
         })
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, |context, request, responder| {
+            // Reads files and may run ffmpeg; keep that off the UI thread.
+            let handle = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(media::respond(&handle, &request));
+            });
+        })
         .setup(|app| {
             let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
             let dir = data_dir(app)?;
@@ -87,6 +96,12 @@ fn main() -> ExitCode {
             commands::track_delete,
             commands::track_import_gpx,
             commands::track_export_gpx,
+            tours::tour_import,
+            tours::tour_add_photos,
+            tours::note_add,
+            tours::media_set_text,
+            tours::media_delete,
+            tours::media_delete_audio,
             commands::location_start_replay,
             commands::location_start_gpsd,
             commands::location_stop,

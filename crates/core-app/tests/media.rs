@@ -564,3 +564,25 @@ fn transcript_only_for_voice() {
         Some("neu")
     );
 }
+
+#[test]
+fn media_path_resolves_files_in_the_media_folder_only() {
+    let app = open("media-path");
+    let track = finished_track(&app);
+    let file = media_file(&app, "p.jpg");
+    let added = app
+        .add_track_media(track, None, library_input(file, None, None))
+        .unwrap()
+        .record
+        .id;
+    assert_eq!(app.media_path(added), Some(app.media_dir().join("p.jpg")));
+    let text = app
+        .add_track_media(track, None, text_input("note"))
+        .unwrap()
+        .record
+        .id;
+    assert_eq!(app.media_path(text), None, "a text note has no file");
+    assert_eq!(app.media_path(Uuid::now_v7()), None);
+    app.delete_media(added).unwrap();
+    assert_eq!(app.media_path(added), None, "deleted");
+}

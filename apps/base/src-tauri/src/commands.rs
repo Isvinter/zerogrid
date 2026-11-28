@@ -34,7 +34,7 @@ fn read_file(path: &str) -> CommandResult<String> {
 }
 
 /// Runs a long core operation (network, large files) on the blocking thread pool.
-async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
+pub(crate) async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,

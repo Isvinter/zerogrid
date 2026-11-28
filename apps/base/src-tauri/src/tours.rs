@@ -1,0 +1,164 @@
+//! Tauri commands of the tours section: importing tour packages from Trail,
+//! adding photos from disk, notes and the text and audio of media.
+
+use std::path::Path;
+
+use core_app::{App, AppError, ImportMode, MediaDetail, MediaInput, TourImport};
+use core_storage::{MediaKind, MediaSource};
+use tauri::{AppHandle, State};
+use uuid::Uuid;
+
+use crate::commands::blocking;
+use crate::error::CommandResult;
+
+/// Adds the pictures one after the other. One that fails does not undo the ones
+/// already added, nor stop the rest; the failures are dropped, except when every
+/// picture failed: then the first error is returned.
+fn add_photos(
+    app: &App,
+    track: Uuid,
+    paths: &[String],
+    local_offset_min: i32,
+) -> Result<Vec<MediaDetail>, AppError> {
+    let mut added = Vec::new();
+    let mut first_error = None;
+    for path in paths {
+        match app.add_photo_file(track, Path::new(path), local_offset_min) {
+            Ok(photo) => added.push(photo),
+            Err(e) => {
+                eprintln!("error: {path}: {e}");
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    match first_error {
+        Some(e) if added.is_empty() => Err(e),
+        _ => Ok(added),
+    }
+}
+
+/// Imports the tour package (ZIP) at `path`.
+#[tauri::command]
+pub async fn tour_import(
+    handle: AppHandle,
+    path: String,
+    mode: ImportMode,
+) -> CommandResult<TourImport> {
+    blocking(handle, move |app| app.import_tour(Path::new(&path), mode)).await
+}
+
+/// `local_offset_min`: minutes east of UTC of the computer's zone at the track's
+/// start, for EXIF times that carry no offset.
+#[tauri::command]
+pub async fn tour_add_photos(
+    handle: AppHandle,
+    track: Uuid,
+    paths: Vec<String>,
+    local_offset_min: i32,
+) -> CommandResult<Vec<MediaDetail>> {
+    blocking(handle, move |app| {
+        add_photos(app, track, &paths, local_offset_min)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn note_add(
+    app: State<'_, App>,
+    track: Uuid,
+    section: Option<usize>,
+    text: String,
+) -> CommandResult<MediaDetail> {
+    Ok(app.add_track_media(
+        track,
+        section,
+        MediaInput {
+            kind: MediaKind::Text,
+            source: MediaSource::Typed,
+            file: None,
+            text: Some(text),
+            time_ms: None,
+            lat: None,
+            lon: None,
+        },
+    )?)
+}
+
+#[tauri::command]
+pub async fn media_set_text(
+    app: State<'_, App>,
+    id: Uuid,
+    text: String,
+) -> CommandResult<MediaDetail> {
+    Ok(app.set_media_text(id, &text)?)
+}
+
+#[tauri::command]
+pub async fn media_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+    Ok(app.delete_media(id)?)
+}
+
+#[tauri::command]
+pub async fn media_delete_audio(app: State<'_, App>, id: Uuid) -> CommandResult<MediaDetail> {
+    Ok(app.delete_media_audio(id)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_app::{AppListener, RecordingStatus};
+    use core_location::{Fix, SourceStatus};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    struct Quiet;
+
+    impl AppListener for Quiet {
+        fn on_position(&self, _: &Fix) {}
+        fn on_recording(&self, _: &RecordingStatus) {}
+        fn on_source_status(&self, _: &SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk><trkseg>
+        <trkpt lat="47.0" lon="11.0"><time>2027-01-15T08:00:00Z</time></trkpt>
+        <trkpt lat="47.001" lon="11.0"><time>2027-01-15T08:01:00Z</time></trkpt>
+        </trkseg></trk></gpx>"#;
+
+    fn fixture(name: &str) -> String {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tours/src");
+        dir.join(name).to_string_lossy().into_owned()
+    }
+
+    fn open(name: &str) -> (App, Uuid) {
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("base-tours-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::open(&dir.join("outdoor.sqlite"), Arc::new(Quiet)).unwrap();
+        let track = app
+            .import_gpx(GPX, Some(core_track::Activity::Hike))
+            .unwrap()[0]
+            .id;
+        (app, track)
+    }
+
+    #[test]
+    fn a_failing_photo_keeps_the_others() {
+        let (app, track) = open("partial");
+        let paths = [fixture("a.jpg"), fixture("missing.jpg"), fixture("b.jpg")];
+        let added = add_photos(&app, track, &paths, 0).unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(app.track_detail(track).unwrap().media.len(), 2);
+    }
+
+    #[test]
+    fn all_photos_failing_returns_the_first_error() {
+        let (app, track) = open("all-fail");
+        let paths = [fixture("missing.jpg"), fixture("voice.m4a")];
+        let error = add_photos(&app, track, &paths, 0).unwrap_err();
+        assert_eq!(error.code(), "media_file");
+        assert!(error.to_string().contains("missing.jpg"), "{error}");
+        assert!(add_photos(&app, track, &[], 0).unwrap().is_empty());
+    }
+}

@@ -127,6 +127,14 @@ impl App {
         self.shared.data_dir.join(MEDIA_DIR)
     }
 
+    /// The file of a medium, for the app to serve; `None` if the medium is
+    /// unknown, deleted or has no file (a voice note whose audio is gone). Only
+    /// ever a file directly in `media/`, whatever the record says.
+    pub fn media_path(&self, id: Uuid) -> Option<std::path::PathBuf> {
+        let file = self.shared.inner().storage.media(id).ok()?.file?;
+        is_media_path(&file).then(|| self.shared.data_dir.join(file))
+    }
+
     /// Adds a photo or note to the running recording, taken now at the last
     /// position. It belongs to the last section that has a point: the running
     /// one, the rest, during a pause the one before; before the first point
