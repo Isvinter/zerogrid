@@ -24,6 +24,8 @@
  *    "Touren", check list, sections, map, photo pins, filmstrip and photo
  *    view, the notes with transcription (OUTDOOR_WHISPER: a stand-in
  *    program, or a missing one) and the speech settings, report, exit.
+ *  - OUTDOOR_SELFTEST_CLOSE=<zip>;<mode>: type into a note and close the
+ *    window at once, see `closeSelfTest`.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
@@ -31,7 +33,7 @@ import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
-import { notePins } from "./notes";
+import { notePins, type NotesTab } from "./notes";
 import { photoPins } from "./photos";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
@@ -1297,10 +1299,16 @@ async function modelDownloadCase(): Promise<Record<string, unknown>> {
 /**
  * Goes through the notes of the selected tour: list, note pins, playing and
  * transcribing a voice note, deleting its audio, a new text note, saving and
- * deleting, then the speech settings. With no `whisper-cli` (the second run)
- * it only checks that transcribing is greyed out and the settings say why.
+ * deleting, then the speech settings. With no `whisper-cli` or no model it
+ * checks instead that transcribing is greyed out and the settings say why. It
+ * downloads a model only from this computer, never from the real address.
  */
-async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<string, unknown>): Promise<boolean> {
+async function notesSelfTest(
+  view: MapView,
+  panel: ToursPanel,
+  notes: NotesTab,
+  report: Record<string, unknown>,
+): Promise<boolean> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const items = () => [...document.querySelectorAll<HTMLElement>("#note-list li[data-id]")];
   const voiceNote = () => document.querySelector<HTMLElement>('#note-list li[data-kind="voice"]')!;
@@ -1316,8 +1324,12 @@ async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<st
   if (!detail) throw new Error("no tour selected");
   const status = await api.whisperStatus();
   const missing = status.program === null;
-  const download = !missing && !status.model ? await modelDownloadCase() : null;
-  if (download) report.model_download_case = download;
+  let download: Record<string, unknown> | null = null;
+  if (!missing && !status.model) {
+    if (await invoke<boolean>("selftest_model_download")) download = await modelDownloadCase();
+    report.model_download_case = download ?? "skipped: OUTDOOR_WHISPER_MODEL_URL is not a loopback address";
+  }
+  const canTranscribe = !missing && (await api.whisperStatus()).model;
 
   clickElement(el("tab-button-notes"));
   report.notes_tab_shown = !el("tab-notes").hidden;
@@ -1371,6 +1383,17 @@ async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<st
     };
     report.settings_layout_problems = layoutProblems();
     await openView("tours");
+  } else if (!canTranscribe) {
+    await openView("settings");
+    const now = await api.whisperStatus();
+    report.model_missing_case = {
+      transcribe_disabled: transcribe().disabled,
+      speech_status: text("speech-status"),
+      download_shown: !el("whisper-download").hidden,
+      nothing_downloaded: !now.model && now.downloading === null,
+    };
+    report.settings_layout_problems = layoutProblems();
+    await openView("tours");
   } else {
     clickElement(transcribe());
     await until("transcribed", () => area().value === "Abzweig zur Hütte ist zu.");
@@ -1416,6 +1439,28 @@ async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<st
   area().dispatchEvent(new Event("blur"));
   await sleep(500);
   report.unchanged_not_saved = (await recordOf()).rev === revBefore;
+  // Typing without leaving the field is saved after a pause, not at every letter.
+  const type = (value: string) => {
+    area().value = value;
+    area().dispatchEvent(new Event("input"));
+  };
+  type("Eibsee von");
+  await sleep(600);
+  type("Eibsee von oben");
+  await sleep(600);
+  report.not_saved_while_typing = (await recordOf()).rev === revBefore;
+  await untilCore("typing saved after a pause", async () => (await recordOf()).text === "Eibsee von oben", 3000);
+  report.typing_saved = (await recordOf()).rev === revBefore + 1;
+  // An empty text note is neither saved nor complained about while typing.
+  const messageBefore = text("message");
+  type("");
+  await sleep(1600);
+  report.empty_not_saved = (await recordOf()).rev === revBefore + 1 && text("message") === messageBefore;
+  // Closing the window does not wait for the pause.
+  type("Eibsee mit Booten");
+  const flushStart = performance.now();
+  report.flush_result = await notes.flush(3000);
+  report.flush_saved = (await recordOf()).text === "Eibsee mit Booten" && performance.now() - flushStart < 900;
   // Deleting asks first.
   const newItem = items().find((li) => (li.textContent ?? "").includes("Wasser an der Hütte"));
   if (newItem) clickElement(newItem);
@@ -1457,7 +1502,12 @@ async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<st
     report.note_pins_after_new === 2 &&
     report.tour_switch_saved === true &&
     report.unchanged_not_saved === true &&
-    asked.length === (missing ? 1 : 2) &&
+    report.not_saved_while_typing === true &&
+    report.typing_saved === true &&
+    report.empty_not_saved === true &&
+    report.flush_result === "saved" &&
+    report.flush_saved === true &&
+    asked.length === (canTranscribe ? 2 : 1) &&
     asked[asked.length - 1] === t("notes.delete_confirm") &&
     report.editor_closed_after_delete === true &&
     report.speech_title === t("speech.title") &&
@@ -1475,6 +1525,18 @@ async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<st
       c.help_shown === true
     );
   }
+  if (!canTranscribe) {
+    const c = report.model_missing_case as Record<string, unknown>;
+    return (
+      common &&
+      report.transcribe_enabled === false &&
+      report.transcribe_tooltip === t("error.whisper_model_missing") &&
+      c.transcribe_disabled === true &&
+      (c.speech_status as string).includes(t("speech.model_missing")) &&
+      c.download_shown === true &&
+      c.nothing_downloaded === true
+    );
+  }
   return (
     common &&
     report.transcribe_enabled === true &&
@@ -1488,8 +1550,59 @@ async function notesSelfTest(view: MapView, panel: ToursPanel, report: Record<st
   );
 }
 
+/**
+ * Types into a note and closes the window before the typing pause is over.
+ * There is no report at the end: the process must exit by itself, and the
+ * caller reads the text from the database. `spec` is `<zip>;<mode>`:
+ *  - saved: the window closes once the text is saved.
+ *  - recording: the same while a recording runs.
+ *  - hang: the save never returns; the window closes after a bounded wait.
+ *  - fail: the save fails; the first try keeps the window open and says so, the
+ *    second one closes it.
+ *  - wait: goes on typing until the window is closed from outside.
+ */
+async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
+  const log = (what: string, value: unknown = "") => api.log("info", `close: ${what} ${JSON.stringify(value)}`);
+  const [zip = "", mode = "saved"] = spec.split(";");
+  const area = document.getElementById("note-text") as HTMLTextAreaElement;
+  const type = (value: string) => {
+    area.value = value;
+    area.dispatchEvent(new Event("input"));
+  };
+  const close = () => invoke<void>("selftest_close_window");
+  try {
+    if (mode === "recording") {
+      await api.locationStartReplay(zip.replace(/tours[\\/][^\\/]+$/, "gpx/real/tour_sylvensteinsee.gpx"), 100);
+      await api.recordingStart("bike");
+      await untilCore("recorded points", async () => (await api.recordingState()).line.flat().length > 20);
+    }
+    await openView("tours");
+    await panel.importPaths([zip]);
+    clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
+    if (mode === "hang") api.mediaSetText = () => new Promise(() => undefined);
+    if (mode === "fail") api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
+    if (mode === "wait") {
+      for (let n = 1; ; n++) {
+        type(`Beim Schließen getippt ${n}`);
+        log("typed", n);
+        await sleep(300);
+      }
+    }
+    type("Beim Schließen getippt");
+    log("first attempt");
+    await close();
+    if (mode !== "fail") return;
+    await until("the failure is shown", () => text("message") === t("notes.close_failed"), 5000);
+    await sleep(1000);
+    log("still open after the first attempt", { message: text("message"), text: area.value });
+    await close();
+  } catch (e) {
+    await api.probeReport({ ok: false, error: String(e), message: text("message") });
+  }
+}
+
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
-async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Promise<void> {
+async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, zip: string): Promise<void> {
   const report: Record<string, unknown> = {};
   // A second import of the same package must not ask anything; count the questions instead of blocking on them.
   const asked: string[] = [];
@@ -1523,7 +1636,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
     await openView("tours");
     report.layout_problems = layoutProblems();
     const photosOk = await photosSelfTest(view, panel, zip, report);
-    const notesOk = await notesSelfTest(view, panel, report);
+    const notesOk = await notesSelfTest(view, panel, notes, report);
     // A tour deleted in Base comes back only after the question.
     const questionsBefore = asked.length;
     panel.autoConfirm = (question) => {
@@ -1559,11 +1672,18 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Pro
   await api.probeReport(report);
 }
 
-export async function runDiagnostics(view: MapView, routePanel: RoutePanel, toursPanel: ToursPanel): Promise<void> {
+export async function runDiagnostics(
+  view: MapView,
+  routePanel: RoutePanel,
+  toursPanel: ToursPanel,
+  notes: NotesTab,
+): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const tours = await invoke<string | null>("selftest_tours");
-  if (tours) return toursSelfTest(view, toursPanel, tours);
+  if (tours) return toursSelfTest(view, toursPanel, notes, tours);
+  const close = await invoke<string | null>("selftest_close");
+  if (close) return closeSelfTest(toursPanel, close);
   const search = await invoke<string | null>("selftest_search");
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();

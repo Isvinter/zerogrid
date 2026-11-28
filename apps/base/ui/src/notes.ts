@@ -17,6 +17,10 @@ export interface NotesHost {
 
 /** How much of a note its line in the list shows. */
 const PREVIEW_LENGTH = 60;
+/** A text is saved this long after the last letter, also without leaving the field. */
+const TYPING_PAUSE_MS = 1000;
+
+export type FlushResult = "saved" | "failed" | "timeout";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -52,6 +56,7 @@ export class NotesTab {
   private readonly edits = new Map<string, Edit>();
   /** Saves run one after the other, so that the last edit wins. */
   private saves: Promise<void> = Promise.resolve();
+  private typingTimer: number | undefined;
   /** The note the player is for. */
   private audioFor: string | null = null;
   private readonly transcribing = new Set<string>();
@@ -68,7 +73,11 @@ export class NotesTab {
     text.setAttribute("aria-label", t("notes.text"));
     text.addEventListener("change", () => this.save());
     text.addEventListener("blur", () => this.save());
-    text.addEventListener("input", () => this.renderButtons());
+    text.addEventListener("input", () => {
+      this.renderButtons();
+      window.clearTimeout(this.typingTimer);
+      this.typingTimer = window.setTimeout(() => this.save(true), TYPING_PAUSE_MS);
+    });
     $("note-new").addEventListener("click", this.action(() => this.add()));
     $("note-transcribe").addEventListener("click", this.action(() => this.transcribe()));
     $("note-delete-audio").addEventListener("click", this.action(() => this.deleteAudio()));
@@ -126,8 +135,26 @@ export class NotesTab {
     this.open(id);
   }
 
-  /** Saves the text in the editor if it was edited. */
-  private save(): void {
+  /**
+   * Saves everything that is not in the core yet, before the window closes.
+   * Waits at most `timeoutMs`, as a save may never return.
+   */
+  async flush(timeoutMs: number): Promise<FlushResult> {
+    this.save(true);
+    for (const [id, edit] of [...this.edits]) {
+      if (edit.failed) this.write(id, edit.text);
+    }
+    const done = this.saves.then((): FlushResult => (this.edits.size === 0 ? "saved" : "failed"));
+    let timer: number | undefined;
+    const timeout = new Promise<FlushResult>((resolve) => {
+      timer = window.setTimeout(() => resolve("timeout"), timeoutMs);
+    });
+    return Promise.race([done, timeout]).finally(() => window.clearTimeout(timer));
+  }
+
+  /** Saves the text in the editor if it was edited; `quiet`: says nothing about an empty one. */
+  private save(quiet = false): void {
+    window.clearTimeout(this.typingTimer);
     const note = this.find(this.current);
     if (!note || this.filledFor !== note.record.id) return;
     const { id, kind } = note.record;
@@ -139,13 +166,18 @@ export class NotesTab {
       return;
     }
     if (kind === "text" && text.trim() === "") {
-      this.host.showMessage(t("notes.text_required"));
+      if (!quiet) this.host.showMessage(t("notes.text_required"));
       return;
     }
+    this.base = text;
+    this.write(id, text);
+    this.render();
+  }
+
+  /** Puts a text in the line of saves. */
+  private write(id: string, text: string): void {
     const edit: Edit = { text, failed: false };
     this.edits.set(id, edit);
-    this.base = text;
-    this.render();
     this.saves = this.saves.then(async () => {
       try {
         this.tours.replaceMedia(await api.mediaSetText(id, text));
@@ -210,7 +242,8 @@ export class NotesTab {
   private async deleteCurrent(): Promise<void> {
     const id = this.current;
     if (id === null || !(await this.tours.confirm(t("notes.delete_confirm")))) return;
-    // A save still running would fail on the deleted note.
+    // A save still running or waiting for a pause would fail on the deleted note.
+    window.clearTimeout(this.typingTimer);
     await this.saves;
     await api.mediaDelete(id);
     this.edits.delete(id);
@@ -275,9 +308,11 @@ export class NotesTab {
       return;
     }
     const { id } = note.record;
-    // What is being typed stays as it is.
-    if (this.filledFor !== id || text.value === this.base) {
-      this.base = this.textOf(note);
+    const saved = this.textOf(note);
+    // What is being typed stays as it is, also blanks, which the core keeps as no text.
+    const blank = text.value.trim() === "" && saved === "";
+    if (this.filledFor !== id || (text.value === this.base && !blank)) {
+      this.base = saved;
       if (this.filledFor !== id || text.value !== this.base) text.value = this.base;
       this.filledFor = id;
     }

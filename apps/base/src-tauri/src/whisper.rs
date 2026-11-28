@@ -435,6 +435,22 @@ pub async fn whisper_cancel(whisper: State<'_, Whisper>) -> CommandResult<()> {
     Ok(())
 }
 
+/// Whether `url` is an HTTP address of this computer. Parsed, not compared by
+/// prefix: `http://127.0.0.1.example.com` is somewhere else.
+fn is_loopback_url(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+    })
+}
+
+/// Whether the self-test may download the model: only from this computer, as
+/// the real download is for the user to start.
+#[tauri::command]
+pub fn selftest_model_download() -> bool {
+    std::env::var(MODEL_URL_ENV).is_ok_and(|url| is_loopback_url(&url))
+}
+
 #[tauri::command]
 pub async fn media_transcribe(handle: AppHandle, id: Uuid) -> CommandResult<MediaDetail> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -456,6 +472,37 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+
+    #[test]
+    fn only_loopback_urls_allow_the_download_test() {
+        for url in [
+            "http://127.0.0.1:18799/model.bin",
+            "http://localhost/model.bin",
+            "HTTP://LOCALHOST:80/m",
+            "http://[::1]:8080/m",
+            "https://127.0.0.1/m",
+        ] {
+            assert!(is_loopback_url(url), "{url}");
+        }
+        for url in [
+            MODEL_URL,
+            "http://127.0.0.1.example.com/m",
+            "http://localhost.example.com/m",
+            "http://127.0.0.1@example.com/m",
+            "http://localhost:80@example.com/m",
+            "http://example.com/127.0.0.1",
+            "http://example.com/?http://localhost/",
+            "http://192.168.2.1/m",
+            "http://0.0.0.0/m",
+            "file:///tmp/m",
+            "file://localhost/tmp/m",
+            "127.0.0.1:18799/m",
+            "localhost",
+            "",
+        ] {
+            assert!(!is_loopback_url(url), "{url}");
+        }
+    }
 
     struct Quiet;
 

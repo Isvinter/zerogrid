@@ -73,6 +73,7 @@ export const de = {
   "notes.new_text": "Neue Notiz",
   "notes.text": "Text der Notiz",
   "notes.text_required": "Eine Textnotiz braucht einen Text, die Änderung ist nicht gespeichert",
+  "notes.close_failed": "Eine Notiz konnte nicht gespeichert werden. Noch einmal schließen verwirft die Änderung.",
   "notes.transcribe": "Transkribieren",
   "notes.transcribe.checking": "Die Spracherkennung wird noch geprüft",
   "notes.transcribe.confirm": "Die Transkription ersetzt den vorhandenen Text. Fortfahren?",

@@ -1,5 +1,6 @@
 /** Wires the page to the core. Rendering and input handling only. */
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import {
   ACTIVITIES,
@@ -258,6 +259,42 @@ const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showError });
 
+// --- closing ----------------------------------------------------------------
+
+/** How long closing waits for notes being saved. */
+const CLOSE_WAIT_MS = 3000;
+let closing = false;
+let closeWarned = false;
+
+/**
+ * Saves the notes before the window closes. If that fails, the window stays
+ * open once; the next try closes it whatever happens. Tauri closes the window
+ * after the handler returns, unless it called `preventDefault`.
+ */
+async function watchClose(): Promise<void> {
+  await getCurrentWindow().onCloseRequested(async (event) => {
+    if (closing) {
+      // The first request is still waiting and closes the window itself.
+      event.preventDefault();
+      return;
+    }
+    closing = true;
+    try {
+      if ((await notes.flush(CLOSE_WAIT_MS)) === "failed" && !closeWarned) {
+        closeWarned = true;
+        event.preventDefault();
+        showMessage(t("notes.close_failed"), "error");
+        $("message").scrollIntoView({ block: "nearest" });
+      }
+    } catch (e) {
+      // An error here must not keep the window open.
+      api.log("error", `closing: ${String(e)}`);
+    } finally {
+      closing = false;
+    }
+  });
+}
+
 // --- wiring -----------------------------------------------------------------
 
 function fillSelect(select: HTMLSelectElement, options: [string, string][]): void {
@@ -275,6 +312,7 @@ async function start(): Promise<void> {
   translateDocument();
   // Show a section at once, so that a failure further down still leaves a usable panel.
   shell.show(Shell.saved());
+  await watchClose();
   fillSelect(
     $<HTMLSelectElement>("activity"),
     ACTIVITIES.map((a) => [a, t(`activity.${a}`)]),
@@ -398,7 +436,7 @@ async function start(): Promise<void> {
   await speech.start();
   await loadRecordingState();
   await tours.refresh();
-  await runDiagnostics(view, route, tours);
+  await runDiagnostics(view, route, tours, notes);
 }
 
 start().catch(showError);
