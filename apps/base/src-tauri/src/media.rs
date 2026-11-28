@@ -8,7 +8,9 @@
 //!
 //! The file is found by the core from the ID alone, never from the URL.
 //! Conversions (thumbnails, HEIC) come from `ffmpeg` and are kept in
-//! `<data>/media-cache/` to be made only once.
+//! `<data>/media-cache/` to be made only once. HEIC pictures made of tiles are
+//! put together first (see [`heif`]); one that cannot be is an error, never a
+//! tile.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -18,6 +20,8 @@ use core_app::App;
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
+
+use crate::heif;
 
 pub const SCHEME: &str = "media";
 const CACHE_DIR: &str = "media-cache";
@@ -31,13 +35,26 @@ enum Kind {
 }
 
 impl Kind {
+    /// Version 1, without a number, could be one tile of a picture.
     fn suffix(self) -> &'static str {
         match self {
-            Kind::Thumb => "thumb",
-            Kind::View => "view",
+            Kind::Thumb => "thumb-v2",
+            Kind::View => "view-v2",
         }
     }
 }
+
+/// The programs that convert pictures.
+#[derive(Clone, Copy)]
+struct Tools<'a> {
+    ffmpeg: &'a str,
+    ffprobe: &'a str,
+}
+
+const TOOLS: Tools<'static> = Tools {
+    ffmpeg: "ffmpeg",
+    ffprobe: "ffprobe",
+};
 
 fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
     let mut response = Response::new(body);
@@ -92,7 +109,7 @@ pub fn respond(handle: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u
 /// The answer to `uri`; `cache` is the folder of converted pictures, `range` the
 /// value of the request's `Range` header (players ask for audio in pieces).
 fn answer(app: &App, cache: &Path, uri: &str, range: Option<&str>) -> Response<Vec<u8>> {
-    answer_with(app, cache, uri, range, "ffmpeg")
+    answer_with(app, cache, uri, range, TOOLS)
 }
 
 fn answer_with(
@@ -100,7 +117,7 @@ fn answer_with(
     cache: &Path,
     uri: &str,
     range: Option<&str>,
-    ffmpeg: &str,
+    tools: Tools<'_>,
 ) -> Response<Vec<u8>> {
     let Ok(parsed) = uri.parse::<tauri::http::Uri>() else {
         return failure(StatusCode::NOT_FOUND, "not found");
@@ -122,29 +139,29 @@ fn answer_with(
         if mime.is_some_and(|m| !m.starts_with("image/")) {
             return failure(StatusCode::NOT_FOUND, "not a picture");
         }
-        return convert_with(app, cache, id, Kind::Thumb, range, ffmpeg);
+        return convert_with(app, cache, id, Kind::Thumb, range, tools);
     }
     match mime {
-        None => convert_with(app, cache, id, Kind::View, range, ffmpeg),
+        None => convert_with(app, cache, id, Kind::View, range, tools),
         Some(mime) => serve(&source, mime, range),
     }
 }
 
-/// The converted picture of medium `id`, from the cache or made now with `ffmpeg`.
+/// The converted picture of medium `id`, from the cache or made now with `tools`.
 fn convert_with(
     app: &App,
     cache: &Path,
     id: Uuid,
     kind: Kind,
     range: Option<&str>,
-    ffmpeg: &str,
+    tools: Tools<'_>,
 ) -> Response<Vec<u8>> {
     let Some(source) = app.media_path(id) else {
         return failure(StatusCode::NOT_FOUND, "not found");
     };
     let target = cache.join(format!("{id}-{}.jpg", kind.suffix()));
     if !target.is_file()
-        && let Err(text) = run_ffmpeg(ffmpeg, &source, &target, kind)
+        && let Err(text) = run_ffmpeg(tools, &source, &target, kind)
     {
         eprintln!("error: {}: {text}", source.display());
         return failure(StatusCode::INTERNAL_SERVER_ERROR, &text);
@@ -251,16 +268,33 @@ fn serve(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>> {
 
 /// Converts `source` into `target`. Written under another name first, so that a
 /// half-written file is never taken for a finished one.
-fn run_ffmpeg(ffmpeg: &str, source: &Path, target: &Path, kind: Kind) -> Result<(), String> {
+fn run_ffmpeg(tools: Tools<'_>, source: &Path, target: &Path, kind: Kind) -> Result<(), String> {
+    let tiles = heif::tile_filters(source, tools.ffprobe)?;
     let cache = target.parent().ok_or("no cache folder")?;
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let partial = cache.join(format!("{}.tmp.jpg", Uuid::now_v7()));
-    let mut command = Command::new(ffmpeg);
-    command.args(["-v", "error", "-y", "-i"]).arg(source);
-    match kind {
-        Kind::Thumb => command.args(["-vf", THUMB_SIZE, "-frames:v", "1", "-q:v", "5"]),
-        Kind::View => command.args(["-frames:v", "1", "-q:v", "2"]),
+    let mut command = Command::new(tools.ffmpeg);
+    command.args(["-v", "error", "-y"]);
+    let size = match kind {
+        Kind::Thumb => Some(THUMB_SIZE),
+        Kind::View => None,
     };
+    if let Some(tiles) = tiles {
+        // A decoder per tile; each with a thread per processor would take
+        // gigabytes. The filters turn the whole picture themselves.
+        command.args(["-noautorotate", "-threads", "1", "-i"]);
+        command.arg(source);
+        let scale = size.map(|size| format!(",{size}")).unwrap_or_default();
+        command.args(["-filter_complex", &format!("{tiles}{scale}[out]")]);
+        command.args(["-map", "[out]"]);
+    } else {
+        command.arg("-i").arg(source);
+        if let Some(size) = size {
+            command.args(["-vf", size]);
+        }
+    }
+    let quality = if kind == Kind::Thumb { "5" } else { "2" };
+    command.args(["-frames:v", "1", "-q:v", quality]);
     let output = command
         .arg(&partial)
         .stdin(Stdio::null())
@@ -407,7 +441,7 @@ mod tests {
         let (app, cache, id) = app_with_photo("cached");
         let first = answer(&app, &cache, &uri(id, "?thumb"), None);
         assert_eq!(first.status(), StatusCode::OK);
-        let file = cache.join(format!("{id}-thumb.jpg"));
+        let file = cache.join(format!("{id}-thumb-v2.jpg"));
         let made = std::fs::metadata(&file).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
         let second = answer(&app, &cache, &uri(id, "?thumb"), None);
@@ -517,6 +551,152 @@ mod tests {
         }
     }
 
+    /// An app with the HEIC file `name` from `fixtures/heic/` as its photo, see
+    /// `fixtures/heic/make.py` for what the pictures show.
+    fn app_with_heic(name: &str) -> (App, PathBuf, Uuid) {
+        let (app, cache, _) = app_with_photo(&format!("{name}-{}", Uuid::now_v7()));
+        let track = app.list_tracks().unwrap()[0].id;
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/heic")
+            .join(name)
+            .with_extension("heic");
+        let photo = app.add_photo_file(track, &file, 0).unwrap();
+        (app, cache, photo.record.id)
+    }
+
+    /// Names the colours near the corners of a JPEG: top left, top right,
+    /// bottom left, bottom right.
+    fn corners(jpeg: &[u8], cache: &Path) -> [&'static str; 4] {
+        let (width, height) = jpeg_size(jpeg);
+        let (width, height) = (usize::from(width), usize::from(height));
+        let file = cache.join(format!("{}.check.jpg", Uuid::now_v7()));
+        std::fs::write(&file, jpeg).unwrap();
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&file)
+            .args(["-vf", "format=rgb24", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout.len(), width * height * 3);
+        let name = |x: usize, y: usize| {
+            let at = (y * width + x) * 3;
+            let is =
+                |colour: [u8; 3]| (0..3).all(|i| output.stdout[at + i].abs_diff(colour[i]) < 40);
+            match () {
+                () if is([255, 0, 0]) => "red",
+                () if is([0, 0, 255]) => "blue",
+                () if is([0, 128, 0]) => "green",
+                () if is([255, 255, 0]) => "yellow",
+                () => "another colour",
+            }
+        };
+        let (right, bottom) = (width - 7, height - 7);
+        [
+            name(6, 6),
+            name(right, 6),
+            name(6, bottom),
+            name(right, bottom),
+        ]
+    }
+
+    /// What libheif 1.21.2 makes of the files: size and corners.
+    const HEIC: [(&str, (u16, u16), [&str; 4]); 6] = [
+        ("tiled", (144, 100), ["red", "blue", "green", "yellow"]),
+        (
+            "tiled-rotated",
+            (100, 144),
+            ["green", "red", "yellow", "blue"],
+        ),
+        (
+            "tiled-rotated-mirrored",
+            (100, 144),
+            ["yellow", "blue", "green", "red"],
+        ),
+        (
+            "tiled-mirrored-rotated",
+            (100, 144),
+            ["red", "green", "blue", "yellow"],
+        ),
+        (
+            "tiled-odd-size",
+            (143, 99),
+            ["green", "yellow", "red", "blue"],
+        ),
+        (
+            "single-rotated",
+            (100, 144),
+            ["green", "red", "yellow", "blue"],
+        ),
+    ];
+
+    #[test]
+    fn heic_is_shown_whole_and_upright() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        let mut wrong = Vec::new();
+        for (name, size, colours) in HEIC {
+            let (app, cache, id) = app_with_heic(name);
+            let view = answer(&app, &cache, &uri(id, ""), None);
+            assert_eq!(view.status(), StatusCode::OK, "{name}");
+            assert_eq!(content_type(&view), "image/jpeg");
+            let got = (jpeg_size(view.body()), corners(view.body(), &cache));
+            if got != (size, colours) {
+                wrong.push(format!("{name} view: {got:?}"));
+            }
+            let thumb = answer(&app, &cache, &uri(id, "?thumb"), None);
+            assert_eq!(thumb.status(), StatusCode::OK, "{name}");
+            let (width, height) = jpeg_size(thumb.body());
+            let portrait = size.0 < size.1;
+            let fits = (height == 240, width == 240) == (portrait, !portrait);
+            let got = corners(thumb.body(), &cache);
+            if !fits || got != colours {
+                wrong.push(format!("{name} thumb: {width} x {height} {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn heic_grid_that_cannot_be_put_together_is_an_error() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        for name in ["broken-tile-missing", "broken-too-large"] {
+            let (app, cache, id) = app_with_heic(name);
+            for query in ["", "?thumb"] {
+                let r = answer(&app, &cache, &uri(id, query), None);
+                assert_eq!(
+                    r.status(),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "{name}{query}"
+                );
+            }
+            let left = std::fs::read_dir(&cache).map_or(0, Iterator::count);
+            assert_eq!(left, 0, "{name}");
+        }
+    }
+
+    /// Fragments from before tiled pictures were put together stay unused.
+    #[test]
+    fn old_conversions_are_not_reused() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        let (app, cache, id) = app_with_heic("tiled");
+        std::fs::create_dir_all(&cache).unwrap();
+        for old in ["thumb", "view"] {
+            std::fs::write(cache.join(format!("{id}-{old}.jpg")), b"a fragment").unwrap();
+        }
+        for query in ["", "?thumb"] {
+            let r = answer(&app, &cache, &uri(id, query), None);
+            assert_ne!(r.body(), b"a fragment", "{query}");
+        }
+    }
+
     #[test]
     fn missing_ffmpeg_is_a_500_with_text() {
         let (app, cache, id) = app_with_photo("noffmpeg");
@@ -525,7 +705,10 @@ mod tests {
             &cache,
             &uri(id, "?thumb"),
             None,
-            "no-such-ffmpeg-binary",
+            Tools {
+                ffmpeg: "no-such-ffmpeg-binary",
+                ..TOOLS
+            },
         );
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert!(!response.body().is_empty());

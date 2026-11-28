@@ -6,6 +6,7 @@ mod commands;
 mod data_adoption;
 mod error;
 mod events;
+mod heif;
 mod media;
 mod share;
 mod tiles;
