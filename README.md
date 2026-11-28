@@ -48,23 +48,29 @@ cargo run --release -p zerogrid-base --no-default-features   # ohne Valhalla
 
 Nach Änderungen am Frontend `pnpm build` wiederholen.
 
-In der App:
+In der App wählt die Leiste links einen von vier Bereichen; Base merkt sich den zuletzt
+gewählten. Die Karte gehört allen Bereichen: geplante Route und laufende Aufzeichnung sind
+überall zu sehen, Suchtreffer nur in „Planen“, der gewählte Track nur in „Touren“.
+Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links auf der Karte.
 
-- **Position → „GPX-Simulation …“** spielt eine GPX-Datei als GPS-Empfänger ab (1× bis 100×).
-  Beispiele liegen in `fixtures/gpx/real/`.
-- **Aufzeichnung → Start / Pause / Fortsetzen / Stopp.** Jeder Punkt wird sofort gespeichert.
-  Wird die App während einer Aufzeichnung beendet, bietet sie beim nächsten Start
-  „Fortsetzen“ oder „Abschließen“ an.
-- **Route planen** – Profil wählen, „Wegpunkte setzen“, in die Karte klicken (siehe
-  [Routenplanung](#routenplanung)).
-- **Tracks** – Liste, Statistik, Umbenennen, GPX-Import und -Export, Löschen. Liegt der Track
+- **Planen** – Suche mit „Route hierher“ und **Route planen**: Profil wählen, „Wegpunkte
+  setzen“, in die Karte klicken (siehe [Routenplanung](#routenplanung)). Wer den Bereich
+  verlässt, beendet das Setzen von Wegpunkten.
+- **Touren** – Liste, Statistik, Umbenennen, GPX-Import und -Export, Löschen. Liegt der Track
   in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
   Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
-- **Karten** – Kartenstil wählen, Legende, neue Region auf der Karte wählen und bauen,
-  Katalog einstellen, Regionen herunterladen, anzeigen und löschen
-  (siehe [Offline-Karten](#offline-karten)), Regionen und Routen im Heimnetz freigeben
-  (siehe [Im Heimnetz freigeben](#im-heimnetz-freigeben)).
-- **Über / Datenquellen** – Attribution der installierten Regionen und der Software.
+- **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
+  herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen und
+  Routen im Heimnetz freigeben (siehe [Im Heimnetz freigeben](#im-heimnetz-freigeben)).
+- **Einstellungen → Werkzeuge**
+  - **Aufzeichnung → Start / Pause / Fortsetzen / Stopp.** Jeder Punkt wird sofort
+    gespeichert. Wird die App während einer Aufzeichnung beendet, bietet sie beim nächsten
+    Start „Fortsetzen“ oder „Abschließen“ an. Solange eine Aufzeichnung läuft oder
+    unterbrochen ist, trägt das Symbol der Einstellungen einen Punkt.
+  - **Position → „GPX-Simulation …“** spielt eine GPX-Datei als GPS-Empfänger ab (1× bis
+    100×). Beispiele liegen in `fixtures/gpx/real/`.
+- **Einstellungen → Über / Datenquellen** – Attribution der installierten Regionen und der
+  Software.
 
 Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `outdoor.sqlite`,
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
@@ -76,6 +82,7 @@ Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 | `OUTDOOR_FPS_PROBE=1` | bewegt die Karte 10 s, gibt Bildraten als JSON aus, beendet die App |
 | `OUTDOOR_STARTUP_PROBE=1` | gibt aus, wann die Seite bereit und die Karte gezeichnet war, beendet die App |
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst (Simulation, Start, Pause, Fortsetzen, Stopp), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
+| `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>` | wählt das Gebiet über die Oberfläche, baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_REPO=<ordner>` | Projektordner mit `scripts/build-region.sh` für „Region bauen“ (Standard: der Ordner, aus dem die App gebaut wurde) |

@@ -102,6 +102,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
   try {
+    await openView("settings");
     const tracksBefore = document.querySelectorAll("#track-list li[data-id]").length;
     (el("activity") as HTMLSelectElement).value = "bike";
     // If the previous run ended mid-recording, take it up again instead of starting anew.
@@ -114,6 +115,9 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await api.locationStartReplay(gpxPath, (await invoke<number | null>("selftest_speed")) ?? 100);
     if (!report.recovery_offered) click("rec-start");
     await until("recording phase", () => !el("rec-pause").hidden);
+    await openView("plan");
+    report.badge_while_recording = el("rail-settings").classList.contains("badge");
+    await openView("settings");
     const atStart = view.liveLinePointCount();
     await until("live points", () => view.liveLinePointCount() > atStart + 100, 600_000);
     report.marker_on_map = document.querySelector(".position-marker") !== null;
@@ -134,6 +138,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await until("track in list", () => document.querySelectorAll("#track-list li[data-id]").length > tracksBefore);
     await until("track detail", () => !el("track-detail").hidden && text("track-stats") !== "");
     report.phase_after_stop = text("rec-phase");
+    report.badge_after_stop = el("rail-settings").classList.contains("badge");
     report.tracks_listed = document.querySelectorAll("#track-list li[data-id]").length;
     report.first_track = text("track-list").slice(0, 80);
     report.track_stats = text("track-stats");
@@ -141,7 +146,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     report.legend_entries = document.querySelectorAll("#legend-list li").length;
     report.attribution_lines = document.querySelectorAll("#about-attribution li").length;
     report.message = text("message");
-    report.ok = true;
+    report.ok = report.badge_while_recording === true && report.badge_after_stop === false;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -160,6 +165,7 @@ async function regionsSelfTest(view: MapView, catalog: string): Promise<void> {
   const sources = () => Object.keys(view.map.getStyle()?.sources ?? {});
   const report: Record<string, unknown> = {};
   try {
+    await openView("maps");
     (el("catalog-source") as HTMLInputElement).value = catalog;
     el("catalog-apply").click();
     await until("catalog listed", () => firstRegion() !== null);
@@ -261,6 +267,7 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
   // The id is made from the name; the list shows the name of the built package.
   const row = () => (id ? document.querySelector<HTMLElement>(`#region-list li[data-id="${id}"]`) : null) ?? undefined;
   try {
+    await openView("maps");
     const [box, name] = spec.split(";");
     const bbox = (box ?? "").split(",").map(Number) as Bbox;
     if (bbox.length !== 4 || bbox.some(Number.isNaN) || !name) throw new Error("expected <w>,<s>,<e>,<n>;<name>");
@@ -304,6 +311,7 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
   try {
+    await openView("plan");
     const points = spec.split(";").map((pair) => pair.split(",").map(Number));
     const saved = document.querySelectorAll("#route-list li[data-id]").length;
     report.profiles = [...el("route-profile").querySelectorAll("option")].map((o) => o.textContent);
@@ -470,6 +478,7 @@ async function shareSelfTest(shot: boolean): Promise<void> {
   const report: Record<string, unknown> = {};
   let png: number[] = [];
   try {
+    await openView("maps");
     await until("share controls", () => !toggle().disabled);
     report.running_before = toggle().checked;
     clickElement(toggle());
@@ -555,6 +564,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
   const report: Record<string, unknown> = {};
   const realNow = Date.now;
   try {
+    await openView("plan");
     const [query = "", place = ""] = spec.split(";");
     const [lat = 0, lon = 0] = place.split(",").map(Number);
     const centre = { lat, lon };
@@ -752,6 +762,17 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     await pressBack();
     report.back_cancels_route_here = !hereShown() && waypoints().length === 0;
 
+    // Leaving "Planen" while the app asks where the route starts ends the question.
+    clickElement(hits()[0] as HTMLElement);
+    await until("card before leaving", () => !el("search-card").hidden);
+    await sleep(100);
+    clickElement(el("search-route"));
+    await until("asked for start", hereShown);
+    await openView("tours");
+    await openView("plan");
+    report.route_here_cancelled_on_leave = !hereShown() && waypoints().length === 0;
+    await pressBack();
+
     // No route open, no position: straight to choosing the start.
     const first = await routeToHit(0);
     await until("asked for start", hereShown);
@@ -917,7 +938,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
       "dots_match_list", "dots_fit_in_view", "typing_keeps_anchor", "dot_click_opens_hit",
       "dots_survive_style_change", "picking_ignores_dot", "dots_gone_after_route",
       "back_restores_list", "back_restores_camera", "back_keeps_query", "back_after_two_hits",
-      "back_during_fit", "back_cancels_route_here", "drag_moved_map", "slow_answer_keeps_drag",
+      "back_during_fit", "back_cancels_route_here", "route_here_cancelled_on_leave", "drag_moved_map", "slow_answer_keeps_drag",
       "app_move_starts_new_area", "categories_back_after_route",
     ].every((key) => report[key] === true);
   } catch (e) {

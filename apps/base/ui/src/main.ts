@@ -117,10 +117,22 @@ function renderRecording(status: RecordingStatus): void {
   if (status.activity) $<HTMLSelectElement>("activity").value = status.activity;
   $("rec-phase").textContent = t(`recording.phase.${phase}`);
   renderStats($("live-stats"), status.stats);
+  recordingRuns = phase !== "idle";
+  markTools();
+}
+
+let recordingRuns = false;
+let recordingInterrupted = false;
+
+/** The tools live in "Einstellungen"; a dot there shows a recording out of sight. */
+function markTools(): void {
+  shell.setBadge("settings", recordingRuns || recordingInterrupted);
 }
 
 function renderRecovery(interrupted: TrackRecord | null): void {
   $("recovery").hidden = interrupted === null;
+  recordingInterrupted = interrupted !== null;
+  markTools();
   if (interrupted) {
     $("recovery-text").textContent = t("recovery.text", { date: dateTime(interrupted.created_at_ms) });
   }
