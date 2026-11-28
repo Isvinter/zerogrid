@@ -165,7 +165,9 @@ fn read_exif(path: &Path, local_offset_min: i32) -> PhotoExif {
     };
     let place = degrees(Tag::GPSLatitude, Tag::GPSLatitudeRef)
         .zip(degrees(Tag::GPSLongitude, Tag::GPSLongitudeRef))
-        .filter(|(lat, lon)| lat.abs() <= 90.0 && lon.abs() <= 180.0);
+        .filter(|(lat, lon)| lat.abs() <= 90.0 && lon.abs() <= 180.0)
+        // Written by cameras that do not know where they are.
+        .filter(|place| *place != (0.0, 0.0));
     PhotoExif { time_ms, place }
 }
 

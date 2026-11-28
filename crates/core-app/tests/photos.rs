@@ -310,3 +310,51 @@ fn photo_without_offset_uses_the_given_local_offset() {
     assert_eq!(utc.record.time_ms, Some(T0 + 2 * 3_600_000 + 5000));
     assert_eq!(utc.record.lat, None);
 }
+
+/// Some cameras write 0/0 when they do not know where they are.
+#[test]
+fn gps_of_exactly_zero_is_no_place() {
+    let (app, dir) = open("gps-zero");
+    let track = finished_track(&app);
+    let time = Some("2027:01:15 09:00:05");
+    let bytes = jpeg_with_exif(time, Some((0.0, 0.0)));
+    let path = write_photo(&dir, "zero.jpg", &bytes);
+    let r = app.add_photo_file(track, &path, 0).unwrap().record;
+    // Where the track was at that time.
+    assert!((r.lat.unwrap() - fix(5).lat).abs() < 1e-9, "{:?}", r.lat);
+    assert!((r.lon.unwrap() - 11.0).abs() < 1e-9, "{:?}", r.lon);
+
+    let bytes = jpeg_with_exif(None, Some((0.0, 0.0)));
+    let path = write_photo(&dir, "zero-untimed.jpg", &bytes);
+    let r = app.add_photo_file(track, &path, 0).unwrap().record;
+    assert_eq!((r.lat, r.lon), (None, None));
+
+    // Only one of them being zero is a real place.
+    for place in [(0.0, 11.0), (47.0, 0.0)] {
+        let path = write_photo(&dir, "real.jpg", &jpeg_with_exif(time, Some(place)));
+        let r = app.add_photo_file(track, &path, 0).unwrap().record;
+        assert_eq!(r.lat.zip(r.lon), Some(place));
+    }
+}
+
+/// Such a tour has no beginning that the photo could take its time from.
+#[test]
+fn photo_without_exif_in_a_tour_without_times() {
+    let (app, dir) = open("no-times");
+    let gpx = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk><trkseg>
+        <trkpt lat="47.0" lon="11.0"/><trkpt lat="47.001" lon="11.0"/>
+        </trkseg></trk></gpx>"#;
+    let track = app.import_gpx(gpx, Some(Activity::Hike)).unwrap()[0].id;
+    let path = write_photo(&dir, "plain.jpg", &jpeg_with_exif(None, None));
+
+    let added = app.add_photo_file(track, &path, 0).unwrap();
+
+    let detail = app.track_detail(track).unwrap();
+    assert_eq!(detail.record.started_at_ms, None);
+    assert_eq!(detail.media, std::slice::from_ref(&added));
+    let r = &added.record;
+    assert_eq!((r.time_ms, r.lat, r.lon), (None, None, None));
+    assert_eq!(added.section, None);
+    assert_eq!(r.original_name.as_deref(), Some("plain.jpg"));
+    assert!(dir.join(r.file.as_deref().unwrap()).is_file());
+}
