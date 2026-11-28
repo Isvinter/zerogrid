@@ -78,21 +78,27 @@
       </div>
 
       <div class="view" id="view-tours" hidden>
-        <section class="grow">
-          <h2 data-i18n="tracks.title"></h2>
+        <section id="tours">
           <div class="row">
-            <button id="track-import" data-i18n="tracks.import"></button>
+            <button id="track-import" class="primary" data-i18n="tours.import"></button>
           </div>
           <ul id="track-list"></ul>
-          <div id="track-detail" hidden>
-            <input id="track-name" type="text" />
-            <dl id="track-stats" class="stats"></dl>
-            <p id="track-dem-hint" class="hint"></p>
-            <div class="row">
-              <button id="track-export" data-i18n="tracks.export"></button>
-              <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
-            </div>
+        </section>
+
+        <section id="track-detail" hidden>
+          <input id="track-name" type="text" />
+          <dl id="track-stats" class="stats"></dl>
+          <p id="track-dem-hint" class="hint"></p>
+          <div class="row">
+            <button id="track-export" data-i18n="tracks.export"></button>
+            <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
           </div>
+          <div class="tabs" role="tablist">
+            <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
+            <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
+          </div>
+          <div id="tab-notes" class="tab" role="tabpanel"></div>
+          <ul id="tab-sections" class="tab" role="tabpanel" hidden></ul>
         </section>
 
       </div>

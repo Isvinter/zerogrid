@@ -330,6 +330,15 @@ pub fn selftest_shell() -> bool {
     std::env::var_os(SELFTEST_SHELL_ENV).is_some()
 }
 
+/// Set to a tour package (ZIP from Trail) to import it twice through the
+/// "Touren" section on start, report and exit (see README).
+const SELFTEST_TOURS_ENV: &str = "OUTDOOR_SELFTEST_TOURS";
+
+#[tauri::command]
+pub fn selftest_tours() -> Option<String> {
+    std::env::var(SELFTEST_TOURS_ENV).ok()
+}
+
 /// Set to a catalog location to run the region self-test on start and exit (see README).
 const SELFTEST_REGIONS_ENV: &str = "OUTDOOR_SELFTEST_REGIONS";
 

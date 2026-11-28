@@ -41,8 +41,6 @@ export const de = {
   "location.status.lost": "Keine Verbindung: {reason}",
   "location.status.finished": "Simulation beendet",
 
-  "tracks.title": "Tracks",
-  "tracks.import": "GPX importieren …",
   "tracks.export": "Als GPX exportieren …",
   "tracks.delete": "Löschen",
   "tracks.empty": "Noch keine Tracks",
@@ -51,6 +49,15 @@ export const de = {
   "tracks.imported_as": "Datei nennt keine Aktivität – importiert als {activity}",
   "tracks.dem_hint": "„Gelände“: Höhen aus dem Geländemodell der Region statt vom GPS-Empfänger.",
   "tracks.exported": "Exportiert nach {path}",
+  "tours.import": "Importieren …",
+  "tours.import.deleted": "„{name}“ wurde in Base gelöscht. Neu anlegen?",
+  "tours.import.changed": "Der Track hat sich in Trail geändert. Track aus Trail übernehmen? Fotos und Notizen bleiben.",
+  "tours.import.added": "{count} neue Fotos und Notizen übernommen",
+  "tours.rest": "Pause",
+  "tours.tab.notes": "Notizen",
+  "tours.tab.sections": "Abschnitte",
+  "tours.no_selection": "Erst eine Tour wählen",
+  "tours.show": "Auf der Karte zeigen",
 
   "maps.style": "Kartenstil",
   "maps.style.topo": "Topo Sommer (offline)",
@@ -232,6 +239,7 @@ export const de = {
   "stats.elevation_dem": "Höhe min / max (Gelände)",
 
   "dialog.gpx": "GPX-Dateien",
+  "dialog.tour_files": "Tourpakete, GPX und Fotos",
 
   "error.storage": "Datenbankfehler",
   "error.gpx": "Die GPX-Datei kann nicht gelesen werden",

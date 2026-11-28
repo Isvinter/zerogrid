@@ -1,4 +1,4 @@
-/** The map view: base map, own position, live track and the selected track. */
+/** The map view: base map, own position, live track and the tours shown. */
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   addProtocol,
@@ -34,7 +34,10 @@ const EMPTY_STYLE: StyleSpecification = { version: 8, sources: {}, layers: [] };
 /** Following the position moves the map at once unless it has to move further than this. */
 const FOLLOW_GLIDE_PX = 60;
 const LIVE = "live-track";
-const SELECTED = "selected-track";
+/** The tours shown in "Touren", one line per tour in its colour. */
+const TOURS = "tours";
+/** A section of a tour picked in the list. */
+const HIGHLIGHT = "tour-highlight";
 const ROUTE = "planned-route";
 /** The area chosen for a new region. */
 const AREA = "build-area";
@@ -81,8 +84,44 @@ function searchHitData(points: LatLon[]) {
   };
 }
 
+/** One tour as drawn on the map. */
+export interface TourLine {
+  id: string;
+  color: string;
+  line: Line;
+}
+
+function tourData(tours: TourLine[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: tours.map((tour) => ({
+      ...multiLine(tour.line),
+      properties: { id: tour.id, color: tour.color },
+    })),
+  };
+}
+
+/** The highlighted section as a line and its start point, which stays visible for a rest. */
+function highlightData(line: [number, number][] | null) {
+  const features = [];
+  if (line && line.length > 0) {
+    features.push({
+      type: "Feature" as const,
+      properties: {},
+      geometry: { type: "Point" as const, coordinates: line[0]! },
+    });
+    if (line.length > 1) {
+      features.push({ type: "Feature" as const, properties: {}, geometry: { type: "LineString" as const, coordinates: line } });
+    }
+  }
+  return { type: "FeatureCollection" as const, features };
+}
+
+/** Layers of the tours, all shown or hidden with the "Touren" section. */
+const TOUR_LAYERS = [TOURS, `${HIGHLIGHT}-line`, `${HIGHLIGHT}-point`];
+
+/** Lines drawn above the tours, in this order. */
 const OVERLAYS = [
-  [SELECTED, "#7b3fb5"],
   [ROUTE, "#0b63ce"],
   [LIVE, "#d93025"],
 ] as const;
@@ -259,7 +298,9 @@ export class MapView {
   readonly map: MapLibreMap;
   private readonly marker: Marker;
   private markerShown = false;
-  private readonly lines: Record<string, Line> = { [LIVE]: [], [SELECTED]: [] };
+  private readonly lines: Record<string, Line> = { [LIVE]: [] };
+  private tours: TourLine[] = [];
+  private highlight: [number, number][] | null = null;
   private waypointMarkers: Marker[] = [];
   private waypointMenu: Popup | null = null;
   private routeLegs: RouteLeg[] = [];
@@ -338,12 +379,14 @@ export class MapView {
         paint: { "line-color": "#0b63ce", "line-width": 2, "line-dasharray": [3, 2] },
       });
     }
+    if (!this.map.getSource(TOURS)) this.addTourLayers();
     for (const [id, color] of OVERLAYS) {
       if (this.map.getSource(id)) continue;
       if (id === ROUTE) {
         this.addRouteLayers();
         continue;
       }
+
       this.map.addSource(id, { type: "geojson", data: multiLine(this.lines[id] ?? []) });
       this.map.addLayer({
         id,
@@ -367,6 +410,34 @@ export class MapView {
         },
       });
     }
+  }
+
+  /** The tours in their colours and, above them, the highlighted section. */
+  private addTourLayers(): void {
+    this.map.addSource(TOURS, { type: "geojson", data: tourData(this.tours) });
+    this.map.addLayer({
+      id: TOURS,
+      type: "line",
+      source: TOURS,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": ["get", "color"], "line-width": 4, "line-opacity": 0.9 },
+    });
+    this.map.addSource(HIGHLIGHT, { type: "geojson", data: highlightData(this.highlight) });
+    this.map.addLayer({
+      id: `${HIGHLIGHT}-line`,
+      type: "line",
+      source: HIGHLIGHT,
+      filter: ["==", ["geometry-type"], "LineString"],
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#ffd43b", "line-width": 9, "line-opacity": 0.75 },
+    });
+    this.map.addLayer({
+      id: `${HIGHLIGHT}-point`,
+      type: "circle",
+      source: HIGHLIGHT,
+      filter: ["==", ["geometry-type"], "Point"],
+      paint: { "circle-radius": 7, "circle-color": "#ffd43b", "circle-stroke-color": "#1c2420", "circle-stroke-width": 2 },
+    });
   }
 
   /** The planned route: one line per leg in its colour, failed legs dashed. */
@@ -443,9 +514,30 @@ export class MapView {
     return (this.lines[LIVE] ?? []).reduce((n, segment) => n + segment.length, 0);
   }
 
-  /** Shows a stored track and zooms to it. An empty line clears it. */
-  showTrack(line: Line): void {
-    this.setLine(SELECTED, line);
+  /** Draws these tours, each in its colour; an empty list clears them. */
+  setTours(tours: TourLine[]): void {
+    this.tours = tours;
+    this.map.getSource<GeoJSONSource>(TOURS)?.setData(tourData(tours));
+  }
+
+  /** Number of tours drawn; for the self-tests. */
+  tourCount(): number {
+    return this.tours.filter((tour) => tour.line.some((segment) => segment.length > 1)).length;
+  }
+
+  /** Marks a section of a tour on the map; `null` clears the mark. */
+  highlightSection(line: [number, number][] | null): void {
+    this.highlight = line;
+    this.map.getSource<GeoJSONSource>(HIGHLIGHT)?.setData(highlightData(line));
+  }
+
+  /** Whether a section is marked; for the self-tests. */
+  isSectionHighlighted(): boolean {
+    return this.highlight !== null && this.highlight.length > 0;
+  }
+
+  /** Zooms to a track. */
+  fitLine(line: Line): void {
     const points = line.flat();
     if (points.length === 0) return;
     const bounds = points.reduce((b, p) => b.extend(p), new LngLatBounds(points[0], points[0]));
@@ -638,7 +730,7 @@ export class MapView {
     this.showSearchPin(this.searchPinAt);
   }
 
-  /** Shows or hides the stored track, which belongs to the "tours" section. */
+  /** Shows or hides the tours and what belongs to them, which live in the "tours" section. */
   setTrackVisible(visible: boolean): void {
     this.visible.track = visible;
     this.applyVisibility();
@@ -646,14 +738,14 @@ export class MapView {
 
   /** Whether a section-owned layer is shown; for the self-tests. */
   isLayerVisible(id: "search" | "track"): boolean {
-    const layer = id === "search" ? SEARCH_HITS : SELECTED;
+    const layer = id === "search" ? SEARCH_HITS : TOURS;
     return this.visible[id] && this.map.getLayoutProperty(layer, "visibility") !== "none";
   }
 
   private applyVisibility(): void {
     for (const [layer, on] of [
       [SEARCH_HITS, this.visible.search],
-      [SELECTED, this.visible.track],
+      ...TOUR_LAYERS.map((id) => [id, this.visible.track] as const),
     ] as const) {
       if (this.map.getLayer(layer)) this.map.setLayoutProperty(layer, "visibility", on ? "visible" : "none");
     }

@@ -20,6 +20,8 @@
  *    with OUTDOOR_SNAPSHOT the picture shows the share controls.
  *  - OUTDOOR_SELFTEST=<gpx file>: drive the real controls through a recording
  *    with a simulated receiver, report what the page shows, exit.
+ *  - OUTDOOR_SELFTEST_TOURS=<zip>: import a tour package from Trail twice in
+ *    "Touren", check list, sections and map, report, exit.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
@@ -27,6 +29,7 @@ import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
+import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1049,9 +1052,78 @@ async function shellSelfTest(view: MapView): Promise<void> {
   await api.probeReport(report);
 }
 
-export async function runDiagnostics(view: MapView, routePanel: RoutePanel): Promise<void> {
+/** Imports a tour package twice through the "Touren" section and checks what it shows. */
+async function toursSelfTest(view: MapView, panel: ToursPanel, zip: string): Promise<void> {
+  const report: Record<string, unknown> = {};
+  // A second import of the same package must not ask anything; count the questions instead of blocking on them.
+  const asked: string[] = [];
+  panel.autoConfirm = (question) => {
+    asked.push(question);
+    return false;
+  };
+  try {
+    await openView("tours");
+    await panel.importPaths([zip]);
+    report.listed = document.querySelectorAll("#track-list li[data-id]").length === 1;
+    report.message_first = text("message");
+    await panel.importPaths([zip]);
+    report.no_duplicate = document.querySelectorAll("#track-list li[data-id]").length === 1;
+    report.message_second = text("message");
+    report.questions = asked.slice();
+    report.selected = panel.selected()?.record.name ?? null;
+    report.sections = document.querySelectorAll("#tab-sections li").length;
+    report.rest_shown = text("tab-sections").includes(t("tours.rest"));
+    // A click on a section highlights it on the map.
+    clickElement(document.getElementById("tab-button-sections") as HTMLElement);
+    report.sections_tab_shown = !(document.getElementById("tab-sections") as HTMLElement).hidden;
+    const rest = [...document.querySelectorAll<HTMLElement>("#tab-sections li")].find((li) =>
+      (li.textContent ?? "").includes(t("tours.rest")),
+    );
+    if (rest) clickElement(rest);
+    report.section_highlighted = rest?.classList.contains("selected") === true && view.isSectionHighlighted();
+    report.tour_line_on_map = view.tourCount() === 1;
+    await openView("plan");
+    report.tours_hidden_in_plan = !view.isLayerVisible("track");
+    await openView("tours");
+    report.layout_problems = layoutProblems();
+    // A tour deleted in Base comes back only after the question.
+    const questionsBefore = asked.length;
+    panel.autoConfirm = (question) => {
+      asked.push(question);
+      return true;
+    };
+    clickElement(document.getElementById("track-delete") as HTMLElement);
+    await until("tour deleted", () => document.querySelectorAll("#track-list li[data-id]").length === 0);
+    await panel.importPaths([zip]);
+    report.recreate_asked = asked.slice(questionsBefore);
+    report.recreated = document.querySelectorAll("#track-list li[data-id]").length === 1;
+    report.ok =
+      report.recreated === true &&
+      asked.length === questionsBefore + 1 &&
+      asked[questionsBefore] === t("tours.import.deleted", { name: report.selected as string }) &&
+      report.listed === true &&
+      report.no_duplicate === true &&
+      questionsBefore === 0 &&
+      report.sections === 3 &&
+      report.sections_tab_shown === true &&
+      report.rest_shown === true &&
+      report.section_highlighted === true &&
+      report.tour_line_on_map === true &&
+      report.tours_hidden_in_plan === true &&
+      (report.layout_problems as string[]).length === 0;
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e);
+    report.message = text("message");
+  }
+  await api.probeReport(report);
+}
+
+export async function runDiagnostics(view: MapView, routePanel: RoutePanel, toursPanel: ToursPanel): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
+  const tours = await invoke<string | null>("selftest_tours");
+  if (tours) return toursSelfTest(view, toursPanel, tours);
   const search = await invoke<string | null>("selftest_search");
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();
