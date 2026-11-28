@@ -270,13 +270,15 @@ struct Grid {
 
 #[derive(Deserialize)]
 struct Tile {
-    stream_index: u32,
+    /// The place of its stream in `Group::streams`, not `Stream::index`.
+    stream_index: usize,
     tile_horizontal_offset: u64,
     tile_vertical_offset: u64,
 }
 
 #[derive(Deserialize)]
 struct Stream {
+    /// Its number in the file, as ffmpeg's `[0:…]` takes it.
     index: u32,
     #[serde(default)]
     id: String,
@@ -306,9 +308,15 @@ fn stitch(items: &Items, probe: &str) -> Result<String, String> {
 
     // Each tile as left, top, right and bottom edge.
     let mut tiles: Vec<[u64; 4]> = Vec::new();
+    // The number in the file of each tile's stream.
+    let mut streams: Vec<u32> = Vec::new();
     for tile in &grid.subcomponents {
-        let stream = group.streams.iter().find(|s| s.index == tile.stream_index);
+        let stream = group.streams.get(tile.stream_index);
         let stream = stream.ok_or("a tile of the picture is missing")?;
+        if streams.contains(&stream.index) {
+            return Err("a tile of the picture is used twice".to_owned());
+        }
+        streams.push(stream.index);
         let item = item_id(&stream.id).ok_or("a tile of the picture has no ID")?;
         if !items.transforms(item)?.is_empty() {
             return Err("a tile of the picture is turned".to_owned());
@@ -321,11 +329,7 @@ fn stitch(items: &Items, probe: &str) -> Result<String, String> {
     }
     check_cover(&grid, &tiles)?;
 
-    let inputs: String = grid
-        .subcomponents
-        .iter()
-        .map(|tile| format!("[0:{}]", tile.stream_index))
-        .collect();
+    let inputs: String = streams.iter().map(|i| format!("[0:{i}]")).collect();
     let mut filters = Vec::new();
     if tiles.len() > 1 {
         let layout: Vec<String> = tiles.iter().map(|[x, y, ..]| format!("{x}_{y}")).collect();
@@ -431,19 +435,21 @@ mod tests {
         Items::parse(&meta).unwrap()
     }
 
-    /// Like ffprobe's answer for a grid with the ID 7 whose tiles, at `tiles`
-    /// (left, top, width, height), are the items and streams 1, 2, ….
+    /// Like ffprobe's answer for a grid with the ID 7 whose tiles are at `tiles`
+    /// (left, top, width, height). They are the items 1, 2, … and, the other way
+    /// round, the streams …, 11, 10: their place in the group (`stream_index`)
+    /// is not their number in the file (`index`).
     fn probe(shown: [u64; 4], coded: [u64; 2], tiles: &[[u64; 4]]) -> String {
         let place = |(i, t): (usize, &[u64; 4])| {
             serde_json::json!({
-                "stream_index": i + 1,
+                "stream_index": i,
                 "tile_horizontal_offset": t[0],
                 "tile_vertical_offset": t[1],
             })
         };
         let stream = |(i, t): (usize, &[u64; 4])| {
             let id = format!("0x{:x}", i + 1);
-            serde_json::json!({"index": i + 1, "id": id, "width": t[2], "height": t[3]})
+            serde_json::json!({"index": 9 + tiles.len() - i, "id": id, "width": t[2], "height": t[3]})
         };
         serde_json::json!({"stream_groups": [
             {"id": "0x9", "type": "Tile Grid", "components": [], "streams": []},
@@ -507,13 +513,13 @@ mod tests {
         ];
         assert_eq!(
             stitch(&items, &probe([2, 4, 120, 50], [130, 68], &uneven)).unwrap(),
-            "[0:1][0:2][0:3][0:4]xstack=inputs=4:layout=0_0|100_0|0_60|100_60,\
+            "[0:13][0:12][0:11][0:10]xstack=inputs=4:layout=0_0|100_0|0_60|100_60,\
              crop=w=120:h=50:x=2:y=4:exact=1"
         );
         // A single tile has nothing to be stacked with.
         assert_eq!(
             stitch(&items, &probe([0, 0, 60, 50], [64, 64], &[[0, 0, 64, 64]])).unwrap(),
-            "[0:1]crop=w=60:h=50:x=0:y=0:exact=1"
+            "[0:10]crop=w=60:h=50:x=0:y=0:exact=1"
         );
         let two = [[0, 0, 64, 64], [64, 0, 64, 64]];
         for (shown, coded, tiles) in [
@@ -533,6 +539,38 @@ mod tests {
         }
         assert!(stitch(&items, "{}").is_err());
         assert!(stitch(&items, "").is_err());
+    }
+
+    /// What says where the tiles are must name each stream of the group once.
+    #[test]
+    fn each_tile_has_a_stream_of_its_own() {
+        let items = items("tiled.heic");
+        let all = [[0, 0, 64, 64], [64, 0, 64, 64]];
+        let good = probe([0, 0, 128, 64], [128, 64], &all);
+        // `key` of entry `at` in a list of the grid's group, set to `value`.
+        let with = |list: &str, at: usize, key: &str, value: serde_json::Value| {
+            let mut answer: serde_json::Value = serde_json::from_str(&good).unwrap();
+            let group = &mut answer["stream_groups"][1];
+            let list = group.pointer_mut(list).unwrap();
+            list[at][key] = value;
+            stitch(&items, &answer.to_string())
+        };
+        let (places, streams) = ("/components/0/subcomponents", "/streams");
+        assert!(with(places, 1, "stream_index", 1.into()).is_ok());
+        for (list, at, key, value, reason) in [
+            // Outside the group, also where a stream of the file has that number.
+            (places, 1, "stream_index", 2, "missing"),
+            (places, 1, "stream_index", 10, "missing"),
+            (places, 0, "stream_index", u32::MAX, "missing"),
+            // Twice, by its place and by its number in the file.
+            (places, 1, "stream_index", 0, "twice"),
+            (places, 0, "stream_index", 1, "twice"),
+            (streams, 1, "index", 11, "twice"),
+        ] {
+            let error = with(list, at, key, value.into()).unwrap_err();
+            assert!(error.contains(reason), "{list} {at} {key} {value}: {error}");
+        }
+        assert!(with(places, 0, "stream_index", (-1).into()).is_err());
     }
 
     /// Only the main picture counts, not a grid of another one.

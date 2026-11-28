@@ -75,16 +75,15 @@ def exif(orientation):
 
 
 def container(primary, items, derived, references, properties, own):
-    """The file. `items` are (id, kind, data); `derived` is the grid's (id, data)
-    or nothing; `own` names each item's properties by their place, from 1."""
+    """The file. `items` are (id, kind, data), `derived` the (id, data) of each
+    grid; `own` names each item's properties by their place, from 1."""
 
     def infe(item, kind, hidden=False):
         body = struct.pack(">HH4s", item, 0, kind) + b"\0"
         return full(b"infe", 2, 1 if hidden else 0, body)
 
-    entries = [infe(i, kind, derived and kind == b"hvc1") for i, kind, _ in items]
-    if derived:
-        entries.append(infe(derived[0], b"grid"))
+    entries = [infe(i, kind, bool(derived) and kind == b"hvc1") for i, kind, _ in items]
+    entries += [infe(item, b"grid") for item, _ in derived]
     iinf = full(b"iinf", 0, 0, struct.pack(">H", len(entries)) + b"".join(entries))
     iref = b"".join(
         box(kind, struct.pack(f">HH{len(to)}H", source, len(to), *to))
@@ -100,8 +99,10 @@ def container(primary, items, derived, references, properties, own):
         for item, _, data in items:
             locations += struct.pack(">HHHHII", item, 0, 0, 1, start, len(data))
             start += len(data)
-        if derived:
-            locations += struct.pack(">HHHHII", derived[0], 1, 0, 1, 0, len(derived[1]))
+        offset = 0
+        for item, data in derived:
+            locations += struct.pack(">HHHHII", item, 1, 0, 1, offset, len(data))
+            offset += len(data)
         return full(
             b"meta",
             0,
@@ -112,7 +113,7 @@ def container(primary, items, derived, references, properties, own):
             + iinf
             + full(b"iref", 0, 0, iref)
             + iprp
-            + (box(b"idat", derived[1]) if derived else b""),
+            + (box(b"idat", b"".join(data for _, data in derived)) if derived else b""),
         )
 
     head = box(b"ftyp", b"heic" + b"\0\0\0\0" + b"mif1heic")
@@ -127,16 +128,35 @@ def ispe(width, height):
 ESSENTIAL = 0x80
 
 
-def tiled(tiles, thumb, transforms=(), orientation=None, size=(WIDTH, HEIGHT), columns=COLUMNS, drop=0):
-    """Tiles 1..n, the grid made of them, a thumbnail and perhaps Exif. `transforms`
-    are the grid's, in their order; `drop` leaves out as many tiles of the grid."""
-    count = len(tiles)
-    grid_id, thumb_id, exif_id = count + 1, count + 2, count + 3
+def tiled(
+    tiles,
+    thumb,
+    transforms=(),
+    orientation=None,
+    size=(WIDTH, HEIGHT),
+    columns=COLUMNS,
+    drop=0,
+    before=(),
+    backwards=False,
+):
+    """Tiles, the grid made of them, a thumbnail and perhaps Exif. `transforms`
+    are the grid's, in their order; `drop` leaves out as many tiles of the grid.
+    The tiles `before` are stored first and make a row of a second picture, like
+    the brightness (gain) map of an iPhone photo. `backwards` stores the last
+    tile of the grid first."""
+    count, skip = len(tiles), len(before)
+    # The items of the tiles, in the order of the grid.
+    ids = list(range(skip + 1, skip + count + 1))
+    if backwards:
+        ids.reverse()
+    grid_id, thumb_id, exif_id, map_id = range(skip + count + 1, skip + count + 5)
     grid = struct.pack(">BBBBHH", 0, 0, count // columns - 1, columns - 1, *size)
-    items = [(i + 1, b"hvc1", data) for i, (_, data) in enumerate(tiles)]
+    grids = [(grid_id, grid)]
+    items = [(i + 1, b"hvc1", data) for i, (_, data) in enumerate(before)]
+    items += sorted((i, b"hvc1", data) for i, (_, data) in zip(ids, tiles))
     items.append((thumb_id, b"hvc1", thumb[1]))
     references = [
-        (b"dimg", grid_id, list(range(1, count + 1 - drop))),
+        (b"dimg", grid_id, ids[: count - drop]),
         (b"thmb", thumb_id, [grid_id]),
     ]
     if orientation:
@@ -145,17 +165,29 @@ def tiled(tiles, thumb, transforms=(), orientation=None, size=(WIDTH, HEIGHT), c
     properties = [box(b"hvcC", tiles[0][0]), ispe(TILE, TILE), ispe(*size)]
     properties += [box(b"hvcC", thumb[0]), ispe(64, 48), *transforms]
     turned = [ESSENTIAL | (6 + k) for k in range(len(transforms))]
-    own = {i: [ESSENTIAL | 1, 2] for i in range(1, count + 1)}
+    own = {i: [ESSENTIAL | 1, 2] for i in ids}
     own[grid_id] = [3, *turned]
     own[thumb_id] = [ESSENTIAL | 4, 5, *turned]
-    return container(grid_id, items, (grid_id, grid), references, properties, own)
+    if before:
+        map_size = (TILE * skip, TILE)
+        grids.append((map_id, struct.pack(">BBBBHH", 0, 0, 0, skip - 1, *map_size)))
+        references += [
+            (b"dimg", map_id, list(range(1, skip + 1))),
+            (b"auxl", map_id, [grid_id]),
+        ]
+        first = len(properties) + 1
+        kind = b"urn:com:apple:photo:2020:aux:hdrgainmap\0"
+        properties += [box(b"hvcC", before[0][0]), ispe(*map_size), full(b"auxC", 0, 0, kind)]
+        own.update({i: [ESSENTIAL | first, 2] for i in range(1, skip + 1)})
+        own[map_id] = [first + 1, ESSENTIAL | (first + 2), *turned]
+    return container(grid_id, items, grids, references, properties, own)
 
 
 def single(whole, transforms=()):
     """One picture that is not cut into tiles."""
     properties = [box(b"hvcC", whole[0]), ispe(WIDTH, HEIGHT), *transforms]
     own = {1: [ESSENTIAL | 1, 2] + [ESSENTIAL | (3 + k) for k in range(len(transforms))]}
-    return container(1, [(1, b"hvc1", whole[1])], None, [], properties, own)
+    return container(1, [(1, b"hvc1", whole[1])], [], [], properties, own)
 
 
 def irot(quarters):
@@ -177,6 +209,7 @@ def main(folder):
             for x in range(COLUMNS)
         ]
         thumb = encode("color=gray:size=64x48", work)
+        gray = encode(f"color=gray:size={TILE}x{TILE}", work)
         whole = encode(f"{picture()},crop={WIDTH}:{HEIGHT}:0:0", work)
     if len({config for config, _ in tiles}) != 1:
         raise ValueError("the tiles have different decoder configurations")
@@ -188,6 +221,9 @@ def main(folder):
         "tiled-rotated-mirrored": tiled(tiles, thumb, [irot(1), imir(1)]),
         "tiled-mirrored-rotated": tiled(tiles, thumb, [imir(1), irot(1)]),
         "tiled-odd-size": tiled(tiles, thumb, [imir(0)], size=(143, 99)),
+        # The numbers of the streams are not the places of the tiles.
+        "tiled-other-first": tiled(tiles, thumb, [irot(3)], before=[gray, gray]),
+        "tiled-backwards": tiled(tiles, thumb, [irot(3)], backwards=True),
         "single-rotated": single(whole, [irot(3)]),
         # Broken: must be refused, not shown in part.
         "broken-tile-missing": tiled(tiles, thumb, drop=1),

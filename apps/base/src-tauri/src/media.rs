@@ -640,7 +640,7 @@ mod tests {
     }
 
     /// What libheif 1.21.2 makes of the files: size and corners.
-    const HEIC: [(&str, (u16, u16), [&str; 4]); 6] = [
+    const HEIC: [(&str, (u16, u16), [&str; 4]); 8] = [
         ("tiled", (144, 100), ["red", "blue", "green", "yellow"]),
         (
             "tiled-rotated",
@@ -663,6 +663,16 @@ mod tests {
             ["green", "yellow", "red", "blue"],
         ),
         (
+            "tiled-other-first",
+            (100, 144),
+            ["green", "red", "yellow", "blue"],
+        ),
+        (
+            "tiled-backwards",
+            (100, 144),
+            ["green", "red", "yellow", "blue"],
+        ),
+        (
             "single-rotated",
             (100, 144),
             ["green", "red", "yellow", "blue"],
@@ -679,14 +689,17 @@ mod tests {
         for (name, size, colours) in HEIC {
             let (app, cache, id) = app_with_heic(name);
             let view = answer(&app, &cache, &uri(id, ""), None);
-            assert_eq!(view.status(), StatusCode::OK, "{name}");
+            let thumb = answer(&app, &cache, &uri(id, "?thumb"), None);
+            let status = (view.status(), thumb.status());
+            if status != (StatusCode::OK, StatusCode::OK) {
+                wrong.push(format!("{name}: {status:?}"));
+                continue;
+            }
             assert_eq!(content_type(&view), "image/jpeg");
             let got = (jpeg_size(view.body()), corners(view.body(), &cache));
             if got != (size, colours) {
                 wrong.push(format!("{name} view: {got:?}"));
             }
-            let thumb = answer(&app, &cache, &uri(id, "?thumb"), None);
-            assert_eq!(thumb.status(), StatusCode::OK, "{name}");
             let (width, height) = jpeg_size(thumb.body());
             let portrait = size.0 < size.1;
             let fits = (height == 240, width == 240) == (portrait, !portrait);
