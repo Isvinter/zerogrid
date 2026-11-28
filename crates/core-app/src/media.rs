@@ -102,6 +102,15 @@ fn is_blank(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
 }
 
+/// Whether the text is all there is of the medium.
+fn needs_text(record: &MediaRecord) -> bool {
+    match record.kind {
+        MediaKind::Photo => false,
+        MediaKind::Voice => record.file.is_none(),
+        MediaKind::Text => true,
+    }
+}
+
 /// Checks that kind, source, file and text fit together, and the file.
 pub(crate) fn check(
     data_dir: &Path,
@@ -213,12 +222,13 @@ impl App {
     }
 
     /// Sets the text of a photo or note; it keeps whether it was transcribed.
-    /// An empty text removes it, except from a text note: [`AppError::InvalidMedia`].
+    /// An empty text removes it, except where nothing else would be left, from a
+    /// text note or a voice note without audio: [`AppError::InvalidMedia`].
     pub fn set_media_text(&self, id: Uuid, text: &str) -> Result<MediaDetail, AppError> {
         let mut inner = self.shared.inner();
         let record = inner.storage.media(id)?;
         let text = (!text.trim().is_empty()).then_some(text);
-        if record.kind == MediaKind::Text && text.is_none() {
+        if text.is_none() && needs_text(&record) {
             return Err(AppError::InvalidMedia);
         }
         inner
@@ -229,13 +239,15 @@ impl App {
 
     /// Sets the text transcribed from a voice note; other media have no voice:
     /// [`AppError::InvalidMedia`]. Nothing recognised (an empty text) leaves the
-    /// note without text and not transcribed, to be tried again.
+    /// note without text and not transcribed, to be tried again; without its
+    /// audio it cannot be, so that is [`AppError::InvalidMedia`] too.
     pub fn set_media_transcript(&self, id: Uuid, text: &str) -> Result<MediaDetail, AppError> {
         let mut inner = self.shared.inner();
-        if inner.storage.media(id)?.kind != MediaKind::Voice {
+        let record = inner.storage.media(id)?;
+        let text = (!text.trim().is_empty()).then_some(text);
+        if record.kind != MediaKind::Voice || (text.is_none() && needs_text(&record)) {
             return Err(AppError::InvalidMedia);
         }
-        let text = (!text.trim().is_empty()).then_some(text);
         inner
             .storage
             .set_media_text(id, text, text.is_some(), now_ms())?;
