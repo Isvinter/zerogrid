@@ -20,6 +20,7 @@ const FlightMap = (() => {
   const SAVED_SOURCE = "saved-flight";
   const AIRSPACE_SOURCE = "airspace";
   const LANDING_SOURCE = "landing";
+  const THERMAL_SOURCE = "thermals";
   // How far inside the map edge a landing point must lie to count as visible, in px.
   const EDGE_INSET = 20;
 
@@ -119,6 +120,11 @@ const FlightMap = (() => {
   let onMessage = () => {};
   let onTap = () => {};
   let tapMarker = null;
+  let thermalUrl = null; // tile URL template of the thermal layer, null = off
+  // Opacity of the thermal layer for the light and the dark map (0..1).
+  let thermalOpacity = { light: 0.6, dark: 0.35 };
+  // Thermal tiles that arrived as images, and those that failed; for the smoke test.
+  const thermalTiles = { loaded: 0, failed: 0 };
   let landing = null; // { latitudeDeg, longitudeDeg, distanceM } or null
   let formatDistance = (metres) => Math.round(metres) + " m";
 
@@ -244,10 +250,59 @@ const FlightMap = (() => {
   function addOwnLayers() {
     // Airspaces first: the track goes on top of them.
     addAirspaceLayers();
+    // Under labels and airspaces, so it needs the airspace layers to exist already.
+    addThermalLayer();
     addTrackLayers();
     // Above the track; the own position is an HTML marker and stays on top of all.
     addLandingLayer();
     applyRelief();
+  }
+
+  /** Adds the thermal source and layer, or only changes the tiles if they exist. */
+  function addThermalLayer() {
+    if (!thermalUrl) return;
+    const existing = map.getSource(THERMAL_SOURCE);
+    if (existing) {
+      // Only a new URL reloads the tiles.
+      if (existing.tiles?.[0] !== thermalUrl) existing.setTiles([thermalUrl]);
+      return;
+    }
+    map.addSource(THERMAL_SOURCE, {
+      type: "raster",
+      tiles: [thermalUrl],
+      tileSize: 256,
+      maxzoom: 10,
+      attribution: "Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)",
+    });
+    // Below the first label (symbol layer) of the style or the first layer of the app
+    // itself (airspaces, track, landing), whichever comes first. Then labels, airspaces,
+    // track and landing cross stay readable, also in a style without symbol layers.
+    const ownIds = [SAVED_SOURCE, TRACK_SOURCE].flatMap((source) => [source + "-casing", source + "-line"]);
+    ownIds.push(LANDING_SOURCE);
+    const isOwn = (id) => id.startsWith("airspace-") || ownIds.includes(id);
+    const first = map.getStyle().layers.find((layer) => layer.type === "symbol" || isOwn(layer.id));
+    const beforeId = first ? first.id : undefined;
+    map.addLayer({
+      id: THERMAL_SOURCE,
+      type: "raster",
+      source: THERMAL_SOURCE,
+      paint: { "raster-opacity": currentThermalOpacity(), "raster-fade-duration": 0 },
+    }, beforeId);
+  }
+
+  function currentThermalOpacity() {
+    return look.dark ? thermalOpacity.dark : thermalOpacity.light;
+  }
+
+  function applyThermalOpacity() {
+    if (map && map.getLayer(THERMAL_SOURCE)) {
+      map.setPaintProperty(THERMAL_SOURCE, "raster-opacity", currentThermalOpacity());
+    }
+  }
+
+  function removeThermalLayer() {
+    if (map.getLayer(THERMAL_SOURCE)) map.removeLayer(THERMAL_SOURCE);
+    if (map.getSource(THERMAL_SOURCE)) map.removeSource(THERMAL_SOURCE);
   }
 
   function landingData() {
@@ -542,7 +597,13 @@ const FlightMap = (() => {
     map.on("move", updateLandingHint);
     // A tap (not a drag) asks for the airspaces at that place.
     map.on("click", (event) => onTap(event.lngLat.lat, event.lngLat.lng));
+    map.on("data", (event) => {
+      if (event.sourceId === THERMAL_SOURCE && event.dataType === "source" && event.tile) {
+        thermalTiles.loaded += 1;
+      }
+    });
     map.on("error", (event) => {
+      if (event.sourceId === THERMAL_SOURCE) thermalTiles.failed += 1;
       // If the style itself cannot be loaded there is no map at all: fall back once.
       if (!map.isStyleLoaded() && !usingFallback && !map.getSource(TRACK_SOURCE)) {
         usingFallback = true;
@@ -593,6 +654,7 @@ const FlightMap = (() => {
       look = { dark: next.dark, relief: next.relief };
       applyOwnColors();
       applyRelief();
+      applyThermalOpacity();
     },
 
     /** What the map shows of the look; for the smoke test. */
@@ -709,6 +771,41 @@ const FlightMap = (() => {
       const source = map && map.getSource(LANDING_SOURCE);
       if (source) source.setData(landingData());
       updateLandingHint();
+    },
+
+    /** Shows the thermal layer for this tile URL template; null removes layer and source. */
+    setThermal(url) {
+      thermalUrl = url;
+      if (!map) return;
+      try {
+        if (url) addThermalLayer();
+        else removeThermalLayer();
+      } catch (error) {
+        // The style is still loading; "style.load" calls addOwnLayers, which adds it.
+        console.warn("thermal", error);
+      }
+    },
+
+    thermalShown: () => Boolean(map && map.getSource(THERMAL_SOURCE)),
+
+    /** Opacity of the thermal layer for the light and the dark map, each 0..1. */
+    setThermalOpacity(light, dark) {
+      thermalOpacity = { light, dark };
+      applyThermalOpacity();
+    },
+
+    /** Thermal tiles loaded as images and failed so far; for the smoke test. */
+    thermalTileCounts: () => ({ ...thermalTiles }),
+
+    /** The opacity the thermal layer is drawn with, or null without the layer. */
+    thermalOpacity: () =>
+      map && map.getLayer(THERMAL_SOURCE) ? map.getPaintProperty(THERMAL_SOURCE, "raster-opacity") : null,
+
+    /** Centre of the map, or null before the map exists. */
+    center() {
+      if (!map) return null;
+      const centre = map.getCenter();
+      return { latitude: centre.lat, longitude: centre.lng };
     },
 
     landingCount: () => (landing ? 1 : 0),
