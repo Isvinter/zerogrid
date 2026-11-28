@@ -1558,7 +1558,10 @@ async function notesSelfTest(
  *  - recording: the same while a recording runs.
  *  - hang: the save never returns; the window closes after a bounded wait.
  *  - fail: the save fails; the first try keeps the window open and says so, the
- *    second one closes it.
+ *    second one, after more than the limit for an answer, closes it.
+ *  - blocked: the page blocks for good before the first of several close
+ *    requests; the window closes by itself. With OUTDOOR_BUILD_SCRIPT set to
+ *    fake-build.sh a build that never ends runs meanwhile, to see it cleaned up.
  *  - wait: goes on typing until the window is closed from outside.
  */
 async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
@@ -1569,7 +1572,7 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
     area.value = value;
     area.dispatchEvent(new Event("input"));
   };
-  const close = () => invoke<void>("selftest_close_window");
+  const close = (afterMs = [0]) => invoke<void>("selftest_close_window", { afterMs });
   try {
     if (mode === "recording") {
       await api.locationStartReplay(zip.replace(/tours[\\/][^\\/]+$/, "gpx/real/tour_sylvensteinsee.gpx"), 100);
@@ -1588,13 +1591,22 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
         await sleep(300);
       }
     }
+    if (mode === "blocked") {
+      void api.regionBuildStart({ name: "hang", bbox: [11.54, 47.57, 11.56, 47.58], id: null, refresh: false });
+      await untilCore("build running", async () => (await api.regionBuildCheck()).running !== null);
+      await sleep(1000);
+      await close([1000, 3000, 5000]);
+      log("blocking the page");
+      await sleep(300);
+      for (;;);
+    }
     type("Beim Schließen getippt");
     log("first attempt");
     await close();
     if (mode !== "fail") return;
     await until("the failure is shown", () => text("message") === t("notes.close_failed"), 5000);
-    await sleep(1000);
-    log("still open after the first attempt", { message: text("message"), text: area.value });
+    await sleep(7000);
+    log("still open 7 s after the failure was shown", { message: text("message"), text: area.value });
     await close();
   } catch (e) {
     await api.probeReport({ ok: false, error: String(e), message: text("message") });

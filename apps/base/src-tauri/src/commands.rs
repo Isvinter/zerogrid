@@ -348,13 +348,23 @@ pub fn selftest_close() -> Option<String> {
     std::env::var(SELFTEST_CLOSE_ENV).ok()
 }
 
-/// Asks the window to close as its close button does; only in that self-test.
+/// Asks the window to close as its close button does, once after each of these
+/// times from now, whatever the page does meanwhile; only in that self-test.
 #[tauri::command]
-pub fn selftest_close_window(window: tauri::WebviewWindow) -> CommandResult<()> {
+pub fn selftest_close_window(window: tauri::WebviewWindow, after_ms: Vec<u64>) {
     if std::env::var_os(SELFTEST_CLOSE_ENV).is_none() {
-        return Ok(());
+        return;
     }
-    window.close().map_err(|e| CommandError::task(&e))
+    for ms in after_ms {
+        let window = window.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            eprintln!("[selftest] close requested {ms} ms after the call");
+            if let Err(e) = window.close() {
+                eprintln!("error: {e}");
+            }
+        });
+    }
 }
 
 /// Set to a catalog location to run the region self-test on start and exit (see README).

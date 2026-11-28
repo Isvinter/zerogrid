@@ -1,6 +1,5 @@
 /** Wires the page to the core. Rendering and input handling only. */
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import {
   ACTIVITIES,
@@ -261,38 +260,36 @@ const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMes
 
 // --- closing ----------------------------------------------------------------
 
-/** How long closing waits for notes being saved. */
+/** How long closing waits for notes being saved; shorter than the limit for the answer in close.rs. */
 const CLOSE_WAIT_MS = 3000;
-let closing = false;
 let closeWarned = false;
 
 /**
  * Saves the notes before the window closes. If that fails, the window stays
- * open once; the next try closes it whatever happens. Tauri closes the window
- * after the handler returns, unless it called `preventDefault`.
+ * open once; the next try closes it whatever happens. Should this page hang,
+ * close.rs closes the window without an answer.
  */
 async function watchClose(): Promise<void> {
-  await getCurrentWindow().onCloseRequested(async (event) => {
-    if (closing) {
-      // The first request is still waiting and closes the window itself.
-      event.preventDefault();
-      return;
-    }
-    closing = true;
-    try {
-      if ((await notes.flush(CLOSE_WAIT_MS)) === "failed" && !closeWarned) {
-        closeWarned = true;
-        event.preventDefault();
-        showMessage(t("notes.close_failed"), "error");
-        $("message").scrollIntoView({ block: "nearest" });
-      }
-    } catch (e) {
-      // An error here must not keep the window open.
-      api.log("error", `closing: ${String(e)}`);
-    } finally {
-      closing = false;
-    }
-  });
+  await events.onCloseRequest((request) => void answerClose(request).catch(showError));
+  await api.closeWatched();
+}
+
+async function answerClose(request: number): Promise<void> {
+  let keep = false;
+  try {
+    keep = (await notes.flush(CLOSE_WAIT_MS)) === "failed" && !closeWarned;
+  } catch (e) {
+    // An error here must not keep the window open.
+    api.log("error", `closing: ${String(e)}`);
+  }
+  // The answer comes first: however long the message is read, the page does not count as hung.
+  const answered = api.closeAnswer(request, keep);
+  if (keep) {
+    closeWarned = true;
+    showMessage(t("notes.close_failed"), "error");
+    $("message").scrollIntoView({ block: "nearest" });
+  }
+  await answered;
 }
 
 // --- wiring -----------------------------------------------------------------

@@ -417,6 +417,10 @@ export const api = {
   mediaDelete: (id: string) => invoke<void>("media_delete", { id }),
   mediaDeleteAudio: (id: string) => invoke<MediaDetail>("media_delete_audio", { id }),
   whisperStatus: () => invoke<WhisperStatus>("whisper_status"),
+  /** From now on close requests come as `onCloseRequest` and need an answer. */
+  closeWatched: () => invoke<void>("close_watched"),
+  /** Answers a close request; without an answer the window closes after a while (close.rs). */
+  closeAnswer: (request: number, keep: boolean) => invoke<void>("close_answer", { request, keep }),
   /** Resolves with whether the model is there afterwards (`false`: cancelled). */
   whisperDownloadModel: () => invoke<boolean>("whisper_download_model"),
   whisperCancel: () => invoke<void>("whisper_cancel"),
@@ -486,6 +490,8 @@ export const events = {
   /** Fraction 0 to 1 of the model download. */
   onWhisperProgress: (handler: (fraction: number) => void): Promise<UnlistenFn> =>
     listen<number>("whisper-progress", (e) => handler(e.payload)),
+  onCloseRequest: (handler: (request: number) => void): Promise<UnlistenFn> =>
+    listen<number>("app:close-request", (e) => handler(e.payload)),
   onError: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("app:error", (e) => handler(e.payload)),
 };

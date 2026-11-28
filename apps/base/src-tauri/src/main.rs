@@ -1,6 +1,7 @@
 //! Desktop shell. Contains wiring only; all logic lives in the `core-*` crates.
 
 mod build;
+mod close;
 mod commands;
 mod data_adoption;
 mod error;
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
                 responder.respond(media::respond(&handle, &request));
             });
         })
+        .on_window_event(close::on_window_event)
         .setup(|app| {
             let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
             let dir = data_dir(app)?;
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
             app.manage(whisper::Whisper::default());
+            app.manage(close::Closing::default());
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
             let config = app
@@ -115,6 +118,8 @@ fn main() -> ExitCode {
             commands::location_stop,
             commands::selftest_shell,
             commands::selftest_tours,
+            close::close_watched,
+            close::close_answer,
             commands::selftest_close,
             commands::selftest_close_window,
             share::share_status,
