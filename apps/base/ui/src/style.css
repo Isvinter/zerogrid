@@ -1,52 +1,79 @@
+/* Dark interface around a light map. Colours only through these variables. */
 :root {
-  --bg: #f6f7f5;
-  --panel: #ffffff;
-  --text: #1c2420;
-  --muted: #647069;
-  --line: #dfe4e0;
-  --accent: #2e7d50;
-  --accent-text: #ffffff;
-  --danger: #b3261e;
+  --rail: #0b1113;
+  --panel: #141d20;
+  --surface: #1b2629;
+  --bg: #22302f;
+  --selected: #21423a;
+  --selected-text: #9fe6bf;
+  --text: #e8ecea;
+  --muted: #93a39d;
+  --line: #2c3a38;
+  --accent: #7fd1a6;
+  --accent-text: #0b1113;
+  --danger: #ff8a80;
+  --warn-bg: #2e2716;
+  --warn-line: #a87a2a;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { display: flex; background: var(--bg); }
-#map { flex: 1; min-width: 0; }
+body { display: flex; background: var(--panel); }
+#map-wrap { flex: 1; min-width: 0; position: relative; }
+#map { position: absolute; inset: 0; }
 #rail {
   width: 48px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 10px 0; border-right: 1px solid var(--line);
+  padding: 10px 0; background: var(--rail);
 }
-.rail-button { position: relative; width: 38px; height: 38px; padding: 0; display: grid; place-items: center; border: none; background: none; color: var(--muted); }
+.rail-button {
+  position: relative; width: 38px; height: 38px; padding: 0; display: grid; place-items: center;
+  border: none; border-radius: 10px; background: none; color: var(--muted);
+}
+.rail-button:hover:not([aria-pressed="true"]) { color: var(--text); background: var(--surface); }
 .rail-button.bottom { margin-top: auto; }
 .rail-button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
-.rail-button.badge::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.rail-button.badge::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--rail);
+}
+.rail-button.badge[aria-pressed="true"]::after { background: var(--accent-text); box-shadow: 0 0 0 2px var(--accent); }
 .view { display: flex; flex-direction: column; gap: 10px; }
 .view[hidden] { display: none; }
 #sidebar {
   width: 340px; flex: none; display: flex; flex-direction: column; gap: 10px;
-  padding: 12px; overflow-y: auto; border-right: 1px solid var(--line);
+  padding: 14px 12px; overflow-y: auto; background: var(--panel);
 }
-h1 { font-size: 18px; margin: 0; }
+h1 { font-size: 20px; font-weight: 650; margin: 2px 2px 4px; }
 h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+section { background: var(--surface); border-radius: 10px; padding: 12px; }
+.group h2 { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.group + .group { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 /* Sections keep the height of their content; the sidebar scrolls instead. */
-#sidebar > * { flex-shrink: 0; }
+#sidebar > *, .view > * { flex-shrink: 0; }
 section.grow { flex: 1 0 auto; min-height: 200px; display: flex; flex-direction: column; }
-#recovery { border-color: #d9a400; background: #fff8e1; }
+#recovery { border: 1px solid var(--warn-line); background: var(--warn-bg); }
 .row { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .check { display: flex; align-items: center; gap: 6px; }
 .hint { color: var(--muted); margin: 4px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
-button, select, input[type="text"] {
-  font: inherit; color: inherit; padding: 6px 10px; border-radius: 6px;
-  border: 1px solid var(--line); background: var(--panel);
+button, select, input[type="text"], input[type="number"] {
+  font: inherit; color: inherit; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg);
 }
+select {
+  appearance: none; padding-right: 28px; background-repeat: no-repeat; background-position: right 8px center; background-size: 14px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2393a39d' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+select option { background: var(--surface); color: var(--text); }
+input[type="checkbox"] { accent-color: var(--accent); }
+input[type="text"]:focus, input[type="number"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: 0.45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 button.danger { color: var(--danger); }
 button[hidden] { display: none; }
 input[type="text"] { width: 100%; margin-bottom: 8px; }
@@ -59,7 +86,8 @@ input[type="text"] { width: 100%; margin-bottom: 8px; }
   padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px;
 }
 #track-list li:hover { background: var(--bg); }
-#track-list li.selected { background: #e2f0e7; }
+#track-list li.selected { background: var(--selected); color: var(--selected-text); }
+#track-list li.selected .meta { color: var(--selected-text); opacity: 0.8; }
 #track-list .meta { color: var(--muted); white-space: nowrap; }
 #track-list .empty { color: var(--muted); cursor: default; }
 .legend { list-style: none; display: flex; gap: 10px; margin: 0 0 10px; padding: 0; color: var(--muted); font-size: 12px; }
@@ -77,7 +105,7 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .lines i.band { border-top-width: 6px; opacity: 0.55; }
 .stacked { display: flex; flex-direction: column; gap: 4px; }
 #region-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-#region-list li { border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+#region-list li { background: var(--bg); border-radius: 8px; padding: 8px; }
 #region-list .name { font-weight: 600; }
 #region-list .meta { color: var(--muted); margin: 2px 0 6px; }
 #region-list .row { margin: 0; }
@@ -134,7 +162,7 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 #share [hidden] { display: none; }
 #share { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
 #share .share-switch { margin-bottom: 8px; gap: 8px; }
-#share-port { width: 90px; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); }
+#share-port { width: 90px; }
 #share-port:disabled { color: var(--muted); background: var(--bg); }
 input.switch {
   appearance: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; flex: none;
@@ -174,3 +202,17 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #route-here[hidden], #route-straight[hidden] { display: none; }
 #route-here p, #route-straight p { margin: 0; }
 #route-here-actions { display: flex; flex-direction: column; gap: 4px; }
+
+/* Floating map menu, top left so that it stays clear of MapLibre's controls. */
+#map-menu {
+  position: absolute; top: 10px; left: 10px; z-index: 2; width: 280px; max-height: calc(100% - 20px); overflow-y: auto;
+  background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); padding: 8px 12px;
+}
+#map-menu summary { cursor: pointer; font-weight: 600; }
+#map-menu[open] summary { margin-bottom: 8px; }
+#map-menu #legend { margin-bottom: 0; }
+/* MapLibre's popups and controls sit on the light map and stay light. */
+.maplibregl-popup, .maplibregl-ctrl {
+  --panel: #ffffff; --bg: #f2f4f1; --text: #1c2420; --muted: #647069; --line: #dfe4e0; --danger: #b3261e;
+  color-scheme: light; color: var(--text);
+}

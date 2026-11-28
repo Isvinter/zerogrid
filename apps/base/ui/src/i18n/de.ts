@@ -11,6 +11,8 @@ export const de = {
   "nav.maps": "Karten",
   "nav.settings": "Einstellungen",
   "settings.tools": "Werkzeuge",
+  "maps.menu": "Kartenansicht",
+  "maps.regions": "Regionen",
   "recording.title": "Aufzeichnung",
   "recording.activity": "Aktivität",
   "recording.start": "Start",
@@ -50,7 +52,6 @@ export const de = {
   "tracks.dem_hint": "„Gelände“: Höhen aus dem Geländemodell der Region statt vom GPS-Empfänger.",
   "tracks.exported": "Exportiert nach {path}",
 
-  "maps.title": "Karten",
   "maps.style": "Kartenstil",
   "maps.style.topo": "Topo Sommer (offline)",
   "maps.style.winter": "Topo Winter (offline)",

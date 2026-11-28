@@ -931,6 +931,19 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
   await api.probeReport(report);
 }
 
+/** WCAG contrast ratio of two computed colours (`rgb(...)` / `rgba(...)`). */
+function contrast(a: string, b: string): number {
+  const luminance = (colour: string) => {
+    const [r, g, bl] = (colour.match(/[\d.]+/g) ?? ["0", "0", "0"]).slice(0, 3).map((c) => {
+      const v = Number(c) / 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /** Opens a section of the sidebar through its button in the rail, as a person would. */
 async function openView(view: ViewName): Promise<void> {
   clickElement(document.getElementById(`rail-${view}`) as HTMLElement);
@@ -972,6 +985,15 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.area_selection_stopped =
       !view.isDrawingArea() && styleDuringPick === "online" && (el("map-style") as HTMLSelectElement).value !== "online";
     report.search_visible_in_plan = view.isLayerVisible("search");
+
+    // The map menu opens over the map, clear of MapLibre's controls.
+    clickElement(el("map-menu").querySelector("summary") as HTMLElement);
+    const menu = el("map-menu").getBoundingClientRect();
+    const nav = (document.querySelector(".maplibregl-ctrl-top-right") as HTMLElement).getBoundingClientRect();
+    report.map_menu_clear = menu.right < nav.left || menu.bottom < nav.top;
+    report.map_menu_has_style = el("map-menu").contains(el("map-style"));
+    report.contrast_ok =
+      contrast(getComputedStyle(el("view-title")).color, getComputedStyle(el("sidebar")).backgroundColor) >= 7;
     const ownership = [
       "picking_stopped",
       "search_hidden_outside_plan",
@@ -979,6 +1001,9 @@ async function shellSelfTest(view: MapView): Promise<void> {
       "track_hidden_outside_tours",
       "area_selection_stopped",
       "search_visible_in_plan",
+      "map_menu_clear",
+      "map_menu_has_style",
+      "contrast_ok",
     ];
     report.ok =
       report.initial_view_fallback === true &&
