@@ -113,6 +113,11 @@ export class RegionsPanel {
 
   // --- choosing an area -------------------------------------------------------
 
+  /** Leaving the "maps" section ends choosing an area to build. */
+  setActive(active: boolean): void {
+    if (!active && this.selecting) this.stopSelection();
+  }
+
   private toggleSelection(): void {
     if (this.selecting) this.stopSelection();
     else {

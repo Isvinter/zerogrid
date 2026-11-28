@@ -938,7 +938,7 @@ async function openView(view: ViewName): Promise<void> {
 }
 
 /** Goes through every section of the rail and checks what it shows. */
-async function shellSelfTest(): Promise<void> {
+async function shellSelfTest(view: MapView): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const report: Record<string, unknown> = {};
   try {
@@ -956,9 +956,34 @@ async function shellSelfTest(): Promise<void> {
     }
     report.views = views;
     report.remembered = localStorage.getItem("zerogrid.base.view");
+
+    // The shared map belongs to the active section.
+    await openView("plan");
+    clickElement(el("route-edit"));
+    await openView("tours");
+    report.picking_stopped = el("route-edit").textContent === t("route.edit.start");
+    report.search_hidden_outside_plan = !view.isLayerVisible("search");
+    report.track_visible_in_tours = view.isLayerVisible("track");
+    await openView("maps");
+    report.track_hidden_outside_tours = !view.isLayerVisible("track");
+    clickElement(el("build-pick"));
+    const styleDuringPick = (el("map-style") as HTMLSelectElement).value;
+    await openView("plan");
+    report.area_selection_stopped =
+      !view.isDrawingArea() && styleDuringPick === "online" && (el("map-style") as HTMLSelectElement).value !== "online";
+    report.search_visible_in_plan = view.isLayerVisible("search");
+    const ownership = [
+      "picking_stopped",
+      "search_hidden_outside_plan",
+      "track_visible_in_tours",
+      "track_hidden_outside_tours",
+      "area_selection_stopped",
+      "search_visible_in_plan",
+    ];
     report.ok =
       report.initial_view_fallback === true &&
       report.remembered === "settings" &&
+      ownership.every((key) => report[key] === true) &&
       Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
   } catch (e) {
     report.ok = false;
@@ -969,7 +994,7 @@ async function shellSelfTest(): Promise<void> {
 
 export async function runDiagnostics(view: MapView, routePanel: RoutePanel): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
-  if (await invoke<boolean>("selftest_shell")) return shellSelfTest();
+  if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const search = await invoke<string | null>("selftest_search");
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();

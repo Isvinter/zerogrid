@@ -215,6 +215,11 @@ export class SearchPanel {
   }
 
   /** A route to the hit is on the map; its marker takes the place of the pin and the dots. */
+  /** The hits stay chosen while another section is open, but leave the map. */
+  setActive(active: boolean): void {
+    this.view.setSearchVisible(active);
+  }
+
   routeDone(): void {
     window.clearTimeout(this.fitTimer);
     this.request++;

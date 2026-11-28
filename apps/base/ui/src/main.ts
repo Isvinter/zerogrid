@@ -26,7 +26,12 @@ import "./style.css";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const view = new MapView("map");
-const shell = new Shell(() => {});
+const shell = new Shell((section) => {
+  route.setActive(section === "plan");
+  search.setActive(section === "plan");
+  regions.setActive(section === "maps");
+  view.setTrackVisible(section === "tours");
+});
 let tracks: TrackRecord[] = [];
 let selectedTrack: string | null = null;
 
