@@ -34,7 +34,7 @@ import { t } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
-import { fitPhotoSize, parseWanted, PHOTO_SIZE_KEY, type Size } from "./photo-size";
+import { fitPhotoSize, freeMiddleOffset, parseWanted, PHOTO_SIZE_KEY, type Box, type Size } from "./photo-size";
 import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
 import type { ToursPanel } from "./tours";
@@ -2372,7 +2372,11 @@ function doubleClick(el: HTMLElement): void {
 }
 
 /** The size of the large photo view: rules, default, handles, limits and what is remembered. */
-async function photoSizeSelfTest(view: MapView, report: Record<string, unknown>): Promise<boolean> {
+async function photoSizeSelfTest(
+  view: MapView,
+  panel: ToursPanel,
+  report: Record<string, unknown>,
+): Promise<boolean> {
   const results: Record<string, unknown> = {};
   report.photo_size = results;
   const check = checksInto(results);
@@ -2595,6 +2599,72 @@ async function photoSizeSelfTest(view: MapView, report: Record<string, unknown>)
     return allTrue(found);
   });
 
+  await check("free_middle_rules", async () => {
+    const boxes = (viewer: Box): [Box, Box, Box] => [
+      { left: 0, top: 0, right: 2000, bottom: 1200 },
+      viewer,
+      { left: 12, top: 1088, right: 1988, bottom: 1166 },
+    ];
+    const moved = (box: Box) => ({
+      left: box.left + 300,
+      top: box.top + 50,
+      right: box.right + 300,
+      bottom: box.bottom + 50,
+    });
+    const found: unknown[] = [];
+    for (const [viewer, x, y] of [
+      [{ left: 1028, top: 12, right: 1948, bottom: 1076 }, -486, -56],
+      [{ left: 200, top: 12, right: 1948, bottom: 312 }, 0, 100],
+    ] as const) {
+      const [map, view, strip] = boxes(viewer);
+      for (const got of [
+        freeMiddleOffset(map, view, strip),
+        freeMiddleOffset(moved(map), moved(view), moved(strip)),
+      ]) {
+        found.push((got[0] === x && got[1] === y) || got);
+      }
+    }
+    return allTrue(found);
+  });
+
+  await check("photo_place", async () => {
+    const found: unknown[] = [];
+    const detail = panel.selected()!;
+    /** Waits until the map stands still at the place of the photo `id`, and looks where that is. */
+    const look = async (id: string, below: boolean) => {
+      await sleep(600);
+      await until("map stands still", () => !view.map.isMoving());
+      await idle(view);
+      const { lat, lon } = detail.media.find((media) => media.record.id === id)!.record;
+      const map = el("map").getBoundingClientRect();
+      const viewer = el("photo-viewer").getBoundingClientRect();
+      const strip = el("filmstrip").getBoundingClientRect();
+      const at = view.map.project([lon!, lat!]);
+      const [x, y] = [map.left + at.x, map.top + at.y];
+      const [dx, dy] = freeMiddleOffset(map, viewer, strip);
+      const close =
+        Math.abs(x - (map.left + map.right) / 2 - dx) <= 2 && Math.abs(y - (map.top + map.bottom) / 2 - dy) <= 2;
+      const free = below
+        ? y > viewer.bottom && y < strip.top && x > map.left && x < map.right
+        : x < viewer.left && x > map.left && y > map.top && y < strip.top;
+      found.push((close && free) || { below, x, y, dx, dy, viewer: viewer.toJSON() as unknown });
+    };
+    for (const below of [false, true]) {
+      await openPhoto();
+      doubleClick(photoGrip("corner"));
+      if (below) drag(photoGrip("corner"), -5000, -5000);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      view.fitLine(detail.line);
+      await sleep(700);
+      const photos = [...document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")];
+      clickElement(photos[0]!);
+      await look(photos[0]!.dataset.id!, below);
+      clickElement(el("photo-next"));
+      await look(document.querySelector<HTMLElement>("#filmstrip button.selected")!.dataset.id!, below);
+    }
+    return allTrue(found);
+  });
+
   await check("size_reset", async () => {
     await openPhoto();
     resizeTo(400, 400);
@@ -2703,7 +2773,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     const photosOk = await photosSelfTest(view, panel, zip, report);
     const notesOk = await notesSelfTest(view, panel, notes, report);
     const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
-    const photoSizeOk = await photoSizeSelfTest(view, report);
+    const photoSizeOk = await photoSizeSelfTest(view, panel, report);
     const second = await tourChecks(view, panel, notes, zip, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];

@@ -8,7 +8,7 @@ import { dateTime } from "./format";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView, PhotoPin } from "./map";
-import { PhotoSize } from "./photo-size";
+import { freeMiddleOffset, PhotoSize } from "./photo-size";
 import { clock, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
 
 export type { PhotoPin } from "./map";
@@ -251,14 +251,9 @@ export class PhotoStrip {
     if (lat !== null && lon !== null) this.view.showPlace({ lat, lon }, this.visibleMiddleOffset());
   }
 
-  /** How far the middle of the map left of the view and above the strip is from the map's middle. */
   private visibleMiddleOffset(): [number, number] {
-    const map = $("map").getBoundingClientRect();
-    const viewer = $("photo-viewer").getBoundingClientRect();
-    const strip = $("filmstrip").getBoundingClientRect();
-    const right = viewer.width > 0 ? viewer.left : map.right;
-    const bottom = strip.height > 0 ? strip.top : map.bottom;
-    return [(map.left + right) / 2 - (map.left + map.right) / 2, (map.top + bottom) / 2 - (map.top + map.bottom) / 2];
+    const [map, viewer, strip] = ["map", "photo-viewer", "filmstrip"].map((id) => $(id).getBoundingClientRect());
+    return freeMiddleOffset(map!, viewer!, strip!);
   }
 
   private renderViewer(): void {

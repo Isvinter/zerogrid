@@ -53,6 +53,25 @@ export function fitPhotoSize(wanted: WantedSize, map: Size): Size {
   return { width: Math.round(Math.min(width, maxWidth)), height: Math.round(Math.min(height, maxHeight)) };
 }
 
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * How far the middle of the larger free part of the map is from the map's
+ * middle. Free is what lies left of the view or below it, above the filmstrip.
+ */
+export function freeMiddleOffset(map: Box, viewer: Box, strip: Box): [number, number] {
+  const left: Box = { left: map.left, top: map.top, right: viewer.left, bottom: strip.top };
+  const below: Box = { left: map.left, top: viewer.bottom, right: map.right, bottom: strip.top };
+  const area = (box: Box) => Math.max(box.right - box.left, 0) * Math.max(box.bottom - box.top, 0);
+  const free = area(below) > area(left) ? below : left;
+  return [(free.left + free.right - map.left - map.right) / 2, (free.top + free.bottom - map.top - map.bottom) / 2];
+}
+
 /** What is needed while a handle is dragged. */
 interface Drag {
   x: number;
