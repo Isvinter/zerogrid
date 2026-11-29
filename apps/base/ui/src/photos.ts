@@ -1,7 +1,6 @@
 /**
  * The photos of the selected tour: pins on the map, the filmstrip under the
- * map, the large view floating on the right and the hover window of a pin
- * with several photos.
+ * map, the large view floating on the right and the hover window of a pin.
  */
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";

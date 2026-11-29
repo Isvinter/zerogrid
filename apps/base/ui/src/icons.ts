@@ -23,16 +23,20 @@ export const ICONS: Record<ViewName, string> = {
   ),
 };
 
-export const NOTE_ICONS = {
-  voice: svg(
-    '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
-    16,
-  ),
-  text: svg(
-    '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
-    16,
-  ),
+export type NoteIcon = "voice" | "text";
+
+/** Outlines of the note icons in a box of 24 × 24, also drawn into the pins on the map. */
+export const NOTE_PATHS: Record<NoteIcon, string[]> = {
+  voice: ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"],
+  text: [
+    "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+    "m15 5 4 4",
+  ],
 };
+
+const noteSvg = (icon: NoteIcon) => svg(NOTE_PATHS[icon].map((d) => `<path d="${d}"/>`).join(""), 16);
+
+export const NOTE_ICONS: Record<NoteIcon, string> = { voice: noteSvg("voice"), text: noteSvg("text") };
 
 export const PHOTO_ICONS = {
   close: svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 16),

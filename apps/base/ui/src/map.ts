@@ -17,6 +17,7 @@ import {
 } from "maplibre-gl";
 import mlcontour from "maplibre-contour";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { NOTE_PATHS, type NoteIcon } from "./icons";
 import type { Bbox, Fix, LatLon, Line, RegionsOverview } from "./api";
 
 // The worker files are copied next to the bundle by vite.config.ts.
@@ -42,6 +43,13 @@ const HIGHLIGHT = "tour-highlight";
 const PHOTO_PINS = "photo-pins";
 /** The notes of the tours on the map. */
 const NOTE_PINS = "note-pins";
+/** What joins a note pin to its place. */
+const NOTE_STEMS = "note-stems";
+/** Radius of a note pin and how far its middle is above its place, in pixels: clear of a photo pin there. */
+const NOTE_PIN_RADIUS = 11;
+const NOTE_PIN_RISE = 27;
+/** Note pins are drawn with this many pixels per pixel of the page, to be sharp on every screen. */
+const NOTE_PIN_SCALE = 3;
 /** How far from a pin, in pixels, the pointer still counts as on it. */
 const PIN_TOLERANCE_PX = 3;
 const ROUTE = "planned-route";
@@ -130,7 +138,7 @@ export type PhotoPin = { ids: string[]; lat: number; lon: number };
 export interface PhotoPinHandlers {
   /** A pin with one photo was clicked. */
   open(id: string): void;
-  /** The pointer is on, or clicked, a pin with several photos; `at` is its screen point in the map. */
+  /** The pointer is on a pin, or clicked one with several photos; `at` is its screen point in the map. */
   hover(ids: string[], at: { x: number; y: number }): void;
   /** The pointer left the pin. */
   leave(): void;
@@ -147,9 +155,10 @@ function photoPinData(pins: PhotoPin[]) {
   };
 }
 
-/** A note with a place. */
+/** A note with a place; `both`: a voice note with its recording and a text. */
 export interface NotePin {
   id: string;
+  icon: NoteIcon | "both";
   lat: number;
   lon: number;
 }
@@ -159,10 +168,75 @@ function notePinData(pins: NotePin[]) {
     type: "FeatureCollection" as const,
     features: pins.map((pin) => ({
       type: "Feature" as const,
-      properties: { id: pin.id },
+      properties: { id: pin.id, icon: pin.icon },
       geometry: { type: "Point" as const, coordinates: [pin.lon, pin.lat] },
     })),
   };
+}
+
+/** A canvas of `width` × `height` page pixels for a picture on the map. */
+function pinCanvas(width: number, height: number): CanvasRenderingContext2D {
+  const canvas = document.createElement("canvas");
+  canvas.width = width * NOTE_PIN_SCALE;
+  canvas.height = height * NOTE_PIN_SCALE;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("no 2d canvas");
+  context.scale(NOTE_PIN_SCALE, NOTE_PIN_SCALE);
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  return context;
+}
+
+/** The upper part of a note pin with its icons: round, and wider for more than one. */
+function notePinImage(icons: NoteIcon[]): ImageData {
+  /** From the middle of one icon to the next. */
+  const step = 17;
+  const height = 2 * (NOTE_PIN_RADIUS + 1);
+  const middle = height / 2;
+  const last = middle + (icons.length - 1) * step;
+  const width = last + middle;
+  const context = pinCanvas(width, height);
+  context.beginPath();
+  context.arc(middle, middle, NOTE_PIN_RADIUS, Math.PI / 2, (3 * Math.PI) / 2);
+  context.arc(last, middle, NOTE_PIN_RADIUS, -Math.PI / 2, Math.PI / 2);
+  context.closePath();
+  context.fillStyle = "#ffffff";
+  context.fill();
+  context.strokeStyle = "#1c2420";
+  context.lineWidth = 1.5;
+  context.stroke();
+  // The icons are drawn in a box of 24 × 24.
+  const box = 14;
+  context.lineWidth = 2.5;
+  icons.forEach((icon, i) => {
+    context.save();
+    context.translate(middle + i * step - box / 2, middle - box / 2);
+    context.scale(box / 24, box / 24);
+    for (const path of NOTE_PATHS[icon]) context.stroke(new Path2D(path));
+    context.restore();
+  });
+  return context.getImageData(0, 0, width * NOTE_PIN_SCALE, height * NOTE_PIN_SCALE);
+}
+
+/** The line from a note pin down to its place, which is the middle of the picture. */
+function noteStemImage(): ImageData {
+  const width = 10;
+  const height = 2 * NOTE_PIN_RISE;
+  const context = pinCanvas(width, height);
+  const [x, y] = [width / 2, height / 2];
+  for (const [color, line, dot] of [["#ffffff", 5, 4.5], ["#1c2420", 2, 3]] as const) {
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = line;
+    context.beginPath();
+    context.moveTo(x, NOTE_PIN_RADIUS);
+    context.lineTo(x, y);
+    context.stroke();
+    context.beginPath();
+    context.arc(x, y, dot, 0, 2 * Math.PI);
+    context.fill();
+  }
+  return context.getImageData(0, 0, width * NOTE_PIN_SCALE, height * NOTE_PIN_SCALE);
 }
 
 /** Layers of the tours, all shown or hidden with the "Touren" section. */
@@ -170,6 +244,7 @@ const TOUR_LAYERS = [
   TOURS,
   `${HIGHLIGHT}-line`,
   `${HIGHLIGHT}-point`,
+  NOTE_STEMS,
   PHOTO_PINS,
   `${PHOTO_PINS}-count`,
   NOTE_PINS,
@@ -496,6 +571,24 @@ export class MapView {
       filter: ["==", ["geometry-type"], "Point"],
       paint: { "circle-radius": 7, "circle-color": "#ffd43b", "circle-stroke-color": "#1c2420", "circle-stroke-width": 2 },
     });
+    // A note pin stands above its place, its stem below the photo pins: a photo
+    // at the same place stays visible and can be clicked.
+    const images = {
+      [NOTE_STEMS]: noteStemImage,
+      [`${NOTE_PINS}-voice`]: () => notePinImage(["voice"]),
+      [`${NOTE_PINS}-text`]: () => notePinImage(["text"]),
+      [`${NOTE_PINS}-both`]: () => notePinImage(["voice", "text"]),
+    };
+    for (const [id, draw] of Object.entries(images)) {
+      if (!this.map.hasImage(id)) this.map.addImage(id, draw(), { pixelRatio: NOTE_PIN_SCALE });
+    }
+    this.map.addSource(NOTE_PINS, { type: "geojson", data: notePinData(this.notePins) });
+    this.map.addLayer({
+      id: NOTE_STEMS,
+      type: "symbol",
+      source: NOTE_PINS,
+      layout: { "icon-image": NOTE_STEMS, "icon-allow-overlap": true, "icon-ignore-placement": true },
+    });
     this.map.addSource(PHOTO_PINS, {
       type: "geojson",
       data: photoPinData(this.photoPins),
@@ -532,17 +625,15 @@ export class MapView {
         paint: { "text-color": "#ffffff" },
       });
     }
-    // Small and above the photos: a photo pin at the same place stays visible around it.
-    this.map.addSource(NOTE_PINS, { type: "geojson", data: notePinData(this.notePins) });
     this.map.addLayer({
       id: NOTE_PINS,
-      type: "circle",
+      type: "symbol",
       source: NOTE_PINS,
-      paint: {
-        "circle-radius": 4,
-        "circle-color": "#7a8580",
-        "circle-stroke-color": "#ffffff",
-        "circle-stroke-width": 1.5,
+      layout: {
+        "icon-image": ["concat", `${NOTE_PINS}-`, ["get", "icon"]],
+        "icon-offset": [0, -NOTE_PIN_RISE],
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true,
       },
     });
   }
@@ -659,8 +750,8 @@ export class MapView {
   }
 
   /**
-   * Calls the handlers for clicks on photo pins and for the pointer on a pin
-   * with several photos. Clicks count only while the pins are shown.
+   * Calls the handlers for clicks on photo pins and for the pointer on one.
+   * Clicks count only while the pins are shown.
    */
   onPhotoPins(handlers: PhotoPinHandlers): void {
     let over: string | null = null;
@@ -691,13 +782,13 @@ export class MapView {
       const at = this.map.project(feature.at);
       void this.photoIds(feature.properties).then((ids) => {
         if (current !== request) return;
-        if (ids.length > 1) handlers.hover(ids, { x: at.x, y: at.y });
+        if (ids.length > 0) handlers.hover(ids, { x: at.x, y: at.y });
         else handlers.leave();
       });
     });
   }
 
-  /** Shows the notes as small grey pins; an empty list clears them. */
+  /** Shows the notes as pins with an icon; an empty list clears them. */
   setNotePins(points: NotePin[]): void {
     this.notePins = points;
     this.map.getSource<GeoJSONSource>(NOTE_PINS)?.setData(notePinData(points));

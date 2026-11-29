@@ -108,7 +108,10 @@ input[type="text"] { width: 100%; margin-bottom: 8px; }
 #note-list li { flex: none; padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: var(--bg); }
 #note-list li:hover:not(.selected) { background: var(--line); }
 #note-list li.selected { background: var(--selected); color: var(--selected-text); }
-#note-list .icon { display: flex; flex: none; color: var(--muted); }
+/* As wide as two icons, so that the times stay below each other. */
+#note-list .icon { display: flex; flex: none; gap: 4px; min-width: 36px; color: var(--muted); }
+#note-list [data-icon] { display: flex; }
+#note-list [data-icon][hidden] { display: none; }
 #note-list .meta { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 #note-list .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #note-list li.selected :is(.icon, .meta) { color: var(--selected-text); opacity: 0.8; }

@@ -34,7 +34,7 @@ import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
-import { photoPins } from "./photos";
+import { photoLabels, photoPins } from "./photos";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
@@ -1115,6 +1115,19 @@ async function photosSelfTest(
   await until("hover window", () => !el("photo-hover").hidden, 3000).catch(() => undefined);
   report.hover_thumbs = document.querySelectorAll("#photo-hover:not([hidden]) img").length;
   report.hover_labels = [...document.querySelectorAll("#photo-hover figcaption")].map((c) => c.textContent);
+  // So does a pin with a single photo.
+  const singlePin = pins.find((pin) => pin.ids.length === 1);
+  if (!singlePin) throw new Error("no pin with a single photo");
+  await hoverMapAt(view, singlePin);
+  await until(
+    "hover window of one photo",
+    () => document.querySelectorAll("#photo-hover:not([hidden]) img").length === 1,
+    3000,
+  ).catch(() => undefined);
+  report.single_hover_labels = [...document.querySelectorAll("#photo-hover:not([hidden]) figcaption")].map(
+    (c) => c.textContent,
+  );
+  report.single_hover_expected = [photoLabels(detail).get(singlePin.ids[0]!)];
   const zoom = view.map.getZoom();
   view.map.zoomTo(9, { duration: 0 });
   await idle(view);
@@ -1217,6 +1230,7 @@ async function photosSelfTest(
     /^Foto 3 · /.test(report.next_label as string) &&
     label.test(report.next_label as string) &&
     report.hover_thumbs === 2 &&
+    JSON.stringify(report.single_hover_labels) === JSON.stringify(report.single_hover_expected) &&
     report.pins_cluster_when_out === 1 &&
     asked.length === 1 &&
     asked[0] === t("photos.delete_confirm") &&
@@ -1262,11 +1276,11 @@ async function untilCore(what: string, condition: () => Promise<boolean>, timeou
 }
 
 /** Clicks the map with real mouse events at this place. */
-function clickMapAt(view: MapView, at: { lat: number; lon: number }): void {
+function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0): void {
   const canvas = view.map.getCanvas();
   const box = canvas.getBoundingClientRect();
   const { x, y } = view.map.project([at.lon, at.lat]);
-  const mouse = { clientX: box.left + x, clientY: box.top + y, bubbles: true, button: 0 };
+  const mouse = { clientX: box.left + x, clientY: box.top + y - above, bubbles: true, button: 0 };
   canvas.dispatchEvent(new MouseEvent("mousedown", { ...mouse, buttons: 1 }));
   canvas.dispatchEvent(new MouseEvent("mouseup", mouse));
   canvas.dispatchEvent(new MouseEvent("click", mouse));
@@ -1322,6 +1336,19 @@ async function notesSelfTest(
   const items = () => [...document.querySelectorAll<HTMLElement>("#note-list li[data-id]")];
   const voiceNote = () => document.querySelector<HTMLElement>('#note-list li[data-kind="voice"]')!;
   const textNote = () => document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!;
+  /** The icons a line of the list shows. */
+  const iconsOf = (li: HTMLElement) =>
+    [...li.querySelectorAll<HTMLElement>("[data-icon]")]
+      .filter((icon) => getComputedStyle(icon).display !== "none")
+      .map((icon) => icon.dataset.icon)
+      .join("+");
+  /** The icons of the note pins drawn on the map. */
+  const pinIcons = () =>
+    view.map
+      .queryRenderedFeatures({ layers: ["note-pins"] })
+      .map((feature) => String(feature.properties.icon))
+      .sort()
+      .join(",");
   const transcribe = () => el("note-transcribe") as HTMLButtonElement;
   const area = () => el("note-text") as HTMLTextAreaElement;
   const asked: string[] = [];
@@ -1345,18 +1372,40 @@ async function notesSelfTest(
   report.notes_listed = items().length;
   report.note_icons_svg = items().every((li) => li.querySelector(".icon svg") !== null);
   report.untranscribed_shown = (voiceNote()?.textContent ?? "").includes(t("notes.untranscribed"));
-  // Notes with a place are small pins; a click on one opens it in the list.
+  report.icons_before = [iconsOf(voiceNote()), iconsOf(textNote())];
+  // Notes with a place are pins with an icon above it; a click on one opens it in the list.
   view.fitLine(detail.line);
   await idle(view);
   report.note_pins = view.notePinCount();
+  report.note_pin_icons = pinIcons();
   clickElement(el("tab-button-sections"));
   const located = notePins(detail).find((pin) => pin.id === textNote().dataset.id);
   if (!located) throw new Error("text note has no pin");
-  clickMapAt(view, located);
+  clickMapAt(view, located, 26);
   await until("note opened from its pin", () => !el("note-editor").hidden, 3000).catch(() => undefined);
   report.pin_opened_note =
     !el("tab-notes").hidden && document.querySelector("#note-list li.selected")?.getAttribute("data-id") === located.id;
   report.pin_note_text = area().value;
+  // A photo at the very place of a note can still be clicked, and so can the note.
+  const photo = photoPins(detail)[0]!;
+  view.setNotePins([{ ...located, lat: photo.lat, lon: photo.lon }]);
+  await idle(view);
+  clickElement(voiceNote());
+  clickMapAt(view, photo, 26);
+  await until(
+    "note above the photo opened",
+    () => document.querySelector("#note-list li.selected")?.getAttribute("data-id") === located.id,
+    3000,
+  ).catch(() => undefined);
+  report.note_above_photo_opened =
+    document.querySelector("#note-list li.selected")?.getAttribute("data-id") === located.id && el("photo-viewer").hidden;
+  clickMapAt(view, photo);
+  await until("photo below the note opened", () => !el("photo-viewer").hidden, 3000).catch(() => undefined);
+  report.photo_below_note_opened = !el("photo-viewer").hidden;
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  view.setNotePins(notePins(detail));
+  view.fitLine(detail.line);
+  await idle(view);
   // Typing in the editor does not page the photos.
   clickElement(document.querySelector<HTMLElement>("#filmstrip button[data-id]")!);
   const photoBefore = text("photo-title");
@@ -1445,6 +1494,8 @@ async function notesSelfTest(
     transcript.open();
     await until("released", () => !area().readOnly, 3000).catch(() => undefined);
     report.transcribe_kept_text = area().value === "Vorher getippt";
+    await idle(view);
+    report.note_pin_icons_typed = pinIcons();
     Object.assign(api, realApi);
     panel.autoConfirm = answer;
     area().value = "";
@@ -1454,13 +1505,21 @@ async function notesSelfTest(
       "text taken away again",
       async () => (await api.trackDetail(detail.record.id)).media.find((m) => m.record.id === voiceId)?.record.text === null,
     );
+    await until("pin without text", () => pinIcons() === "text,voice", 3000).catch(() => undefined);
+    report.note_pin_icons_emptied = pinIcons();
 
     clickElement(transcribe());
     await until("transcribed", () => area().value === "Abzweig zur Hütte ist zu.");
     report.transcribed_listed = (voiceNote()?.textContent ?? "").includes("Abzweig zur Hütte ist zu.");
+    report.icons_transcribed = iconsOf(voiceNote());
+    await until("pin with text", () => pinIcons() === "both,text", 3000).catch(() => undefined);
+    report.note_pin_icons_transcribed = pinIcons();
     report.delete_audio_shown = !el("note-delete-audio").hidden;
     clickElement(el("note-delete-audio"));
     await until("audio gone", () => audio() === null);
+    report.icons_without_audio = iconsOf(voiceNote());
+    await idle(view);
+    report.note_pin_icons_without_audio = pinIcons();
     report.transcribe_disabled_without_audio = transcribe().disabled;
     report.transcribe_tooltip_without_audio = transcribe().title;
     report.delete_audio_hidden_after = el("note-delete-audio").hidden;
@@ -1565,7 +1624,11 @@ async function notesSelfTest(
     report.notes_listed === 2 &&
     report.note_icons_svg === true &&
     report.untranscribed_shown === true &&
+    JSON.stringify(report.icons_before) === JSON.stringify(["voice", "text"]) &&
     report.note_pins === 2 &&
+    report.note_pin_icons === "text,voice" &&
+    report.note_above_photo_opened === true &&
+    report.photo_below_note_opened === true &&
     report.pin_opened_note === true &&
     report.pin_note_text === "Blick auf den Eibsee" &&
     report.arrow_in_note_kept === true &&
@@ -1623,6 +1686,12 @@ async function notesSelfTest(
     report.transcribe_kept_text === true &&
     report.last_text_kept === true &&
     report.transcribed_listed === true &&
+    report.icons_transcribed === "voice+text" &&
+    report.icons_without_audio === "text" &&
+    report.note_pin_icons_typed === "both,text" &&
+    report.note_pin_icons_emptied === "text,voice" &&
+    report.note_pin_icons_transcribed === "both,text" &&
+    report.note_pin_icons_without_audio === "text,text" &&
     report.delete_audio_shown === true &&
     asked[0] === t("notes.delete_audio.confirm") &&
     report.transcribe_disabled_without_audio === true &&

@@ -63,7 +63,7 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   Trail (ZIP), GPX-Dateien und Fotos in die gewählte Tour. Ein zweiter Import desselben Pakets
   übernimmt nur neue Fotos und Notizen. Die Fotos aller angezeigten Touren (der gewählten und der
   angehakten) stehen als Pins auf der Karte (die Fotos einer Pause an einem Pin, nahe Pins je
-  nach Zoom zusammengefasst; die Maus über einem Pin mit mehreren Fotos zeigt Vorschaubilder),
+  nach Zoom zusammengefasst; die Maus über einem Pin zeigt Vorschaubilder),
   die der gewählten Tour auch im Filmstreifen unter der Karte. Ein Klick öffnet das Foto groß
   rechts neben der Karte; die Pfeile oder die Pfeiltasten blättern, Escape schließt, der
   Papierkorb löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
@@ -126,8 +126,9 @@ Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 - **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
   eine Notiz im Textfeld; gespeichert wird nach einer kurzen Tipppause, beim Verlassen des
   Felds, beim Wechsel zu einer anderen Notiz oder Tour und beim Schließen des Fensters. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“
-  gewählt ist, sonst zur ganzen Tour. Notizen mit Ort sind kleine graue Pins; ein Klick darauf
-  öffnet die Notiz.
+  gewählt ist, sonst zur ganzen Tour. Mikrofon und Stift in der Liste zeigen, ob es eine Aufnahme und
+  einen Text gibt. Notizen mit Ort stehen als Pins über ihrer Stelle auf der Karte mit
+  denselben Symbolen; ein Klick darauf öffnet die Notiz.
 - **Transkription:** „Transkribieren“ wandelt eine Sprachnotiz auf diesem Rechner in Text um.
   „Audio löschen“ entfernt danach nach Rückfrage die Aufnahme, der Text bleibt. Nötig sind
   `ffmpeg`, whisper.cpp und das Sprachmodell.
@@ -137,6 +138,23 @@ whisper.cpp mit CUDA bauen (braucht Git, CMake, einen C++-Compiler und das CUDA-
 ```sh
 git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
 cmake -B build -DGGML_CUDA=1 && cmake --build build -j --config Release
+```
+
+CUDA 12.8 und eine neuere glibc (aufgefallen mit 2.43) vertragen sich nicht: CMake bricht mit „exception
+specification is incompatible“ bei `sinpi`, `cospi` und `rsqrt` ab. Dann im Ordner `whisper.cpp`
+mit einer angepassten Kopie der CUDA-Header bauen; das installierte CUDA bleibt unverändert.
+CUDA 12.8 braucht außerdem GCC 14 oder älter (hier `g++-14`). `120` steht für die RTX-50-Reihe:
+
+```sh
+CUDA=/usr/local/cuda/targets/x86_64-linux/include
+mkdir -p cuda-headers/crt
+ln -s "$CUDA"/*.h "$CUDA"/*.hpp cuda-headers/
+cp "$CUDA"/crt/* cuda-headers/crt/
+sed -i -E '/^extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ (double|float) +(sinpi|cospi|rsqrt)f?\((double|float) x\);/ s/\);/) noexcept(true);/' cuda-headers/crt/math_functions.h
+cmake --fresh -B build -DGGML_CUDA=1 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-14 -DCMAKE_CUDA_ARCHITECTURES=120 \
+  -DCMAKE_CUDA_FLAGS="-I$PWD/cuda-headers"
+cmake --build build -j
 ```
 
 Danach `build/bin/whisper-cli` in den PATH legen (am besten als Link, damit das Programm seine

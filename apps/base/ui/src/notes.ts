@@ -4,7 +4,7 @@
  */
 import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
 import { t } from "./i18n";
-import { NOTE_ICONS } from "./icons";
+import { NOTE_ICONS, type NoteIcon } from "./icons";
 import type { MapView, NotePin } from "./map";
 import type { SpeechSettings } from "./speech";
 import { clock, type ToursPanel } from "./tours";
@@ -26,11 +26,19 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const isNote = (media: MediaDetail) => media.record.kind !== "photo";
 
-/** The pins of a tour's notes; a note without a place has none. */
+const hasAudio = ({ record }: MediaDetail) => record.kind === "voice" && record.file !== null;
+
+function pinIcon(note: MediaDetail): NotePin["icon"] {
+  if (!hasAudio(note)) return "text";
+  return (note.record.text ?? "").trim() === "" ? "voice" : "both";
+}
+
+/** The pins of a tour's notes, with the same icons as in the list. A note without a place has none. */
 export function notePins(detail: TrackDetail): NotePin[] {
-  return detail.media
-    .filter(isNote)
-    .flatMap(({ record: { id, lat, lon } }) => (lat === null || lon === null ? [] : [{ id, lat, lon }]));
+  return detail.media.filter(isNote).flatMap((note) => {
+    const { id, lat, lon } = note.record;
+    return lat === null || lon === null ? [] : [{ id, lat, lon, icon: pinIcon(note) }];
+  });
 }
 
 function preview(text: string): string {
@@ -65,9 +73,11 @@ export class NotesTab {
   private readonly transcribing = new Set<string>();
   /** The tour each note on the map belongs to. */
   private owner = new Map<string, string>();
+  /** The tours on the map. */
+  private shown: TrackDetail[] = [];
 
   constructor(
-    view: MapView,
+    private readonly view: MapView,
     private readonly tours: ToursPanel,
     private readonly speech: SpeechSettings,
     private readonly host: NotesHost,
@@ -90,9 +100,20 @@ export class NotesTab {
     tours.onDelete({ before: (id) => this.saveTour(id), after: (id) => this.dropTour(id) });
     tours.onShown((details) => {
       this.owner = new Map(details.flatMap((d) => d.media.filter(isNote).map((m) => [m.record.id, d.record.id])));
-      view.setNotePins(details.flatMap(notePins));
+      this.shown = details;
+      this.showPins();
     });
     view.onNotePin((id) => this.action(() => this.openFromPin(id))());
+  }
+
+  private showPins(): void {
+    this.view.setNotePins(this.shown.flatMap(notePins));
+  }
+
+  /** Takes over a changed note, also on the map. */
+  private replace(note: MediaDetail): void {
+    this.tours.replaceMedia(note);
+    this.showPins();
   }
 
   /** Leaving the "Touren" section saves the text and stops the voice. */
@@ -217,7 +238,7 @@ export class NotesTab {
     try {
       const saved = await api.mediaSetText(id, edit.text);
       if (wanted()) this.edits.delete(id);
-      this.updatePage(() => this.tours.replaceMedia(saved));
+      this.updatePage(() => this.replace(saved));
     } catch (e) {
       if (wanted()) {
         edit.failed = true;
@@ -272,7 +293,7 @@ export class NotesTab {
       const note = this.find(id);
       if (!note) return;
       if (this.textOf(note).trim() !== "" && !(await this.tours.confirm(t("notes.transcribe.confirm")))) return;
-      this.tours.replaceMedia(await api.mediaTranscribe(id));
+      this.replace(await api.mediaTranscribe(id));
     } finally {
       this.transcribing.delete(id);
       this.render();
@@ -283,7 +304,7 @@ export class NotesTab {
     const id = this.current;
     if (id === null || !(await this.tours.confirm(t("notes.delete_audio.confirm")))) return;
     if (!(await this.saved(id))) return;
-    this.tours.replaceMedia(await api.mediaDeleteAudio(id));
+    this.replace(await api.mediaDeleteAudio(id));
     this.render();
   }
 
@@ -321,6 +342,11 @@ export class NotesTab {
       const text = preview(this.textOf(note));
       item.querySelector(".text")!.textContent =
         text === "" && note.record.kind === "voice" ? t("notes.untranscribed") : text;
+      // A voice note has its recording, its text or both.
+      const shown: Record<NoteIcon, boolean> = { voice: hasAudio(note), text: !hasAudio(note) || text !== "" };
+      for (const icon of item.querySelectorAll<HTMLElement>("[data-icon]")) {
+        icon.hidden = !shown[icon.dataset.icon as NoteIcon];
+      }
       return item;
     });
     if (items.length !== list.children.length || items.some((item, i) => item !== list.children[i])) {
@@ -333,15 +359,21 @@ export class NotesTab {
     const item = document.createElement("li");
     item.dataset.id = id;
     item.dataset.kind = kind;
-    const icon = document.createElement("span");
-    icon.className = "icon";
-    icon.innerHTML = kind === "voice" ? NOTE_ICONS.voice : NOTE_ICONS.text;
+    // Both are there from the start and only shown or hidden, see `renderList`.
+    const icons = document.createElement("span");
+    icons.className = "icon";
+    for (const name of ["voice", "text"] as const) {
+      const icon = document.createElement("span");
+      icon.dataset.icon = name;
+      icon.innerHTML = NOTE_ICONS[name];
+      icons.append(icon);
+    }
     const time = document.createElement("span");
     time.className = "meta";
     time.textContent = time_ms === null ? "" : clock(time_ms);
     const text = document.createElement("span");
     text.className = "text";
-    item.append(icon, time, text);
+    item.append(icons, time, text);
     item.addEventListener("click", () => this.open(id));
     return item;
   }
