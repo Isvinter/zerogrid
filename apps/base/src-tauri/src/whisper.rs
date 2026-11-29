@@ -464,6 +464,7 @@ pub async fn media_transcribe(handle: AppHandle, id: Uuid) -> CommandResult<Medi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::ffmpeg_available;
     use core_app::{AppListener, MediaInput, RecordingStatus};
     use core_location::{Fix, SourceStatus};
     use core_storage::{MediaKind, MediaSource};
@@ -633,6 +634,10 @@ mod tests {
 
     #[test]
     fn transcribes_with_fake_whisper() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
         let (app, track, config) = open("fake", fake());
         let id = voice(&app, track, true);
         let detail = transcribe(&app, id, &config).unwrap();
@@ -655,6 +660,10 @@ mod tests {
 
     #[test]
     fn language_and_files_reach_whisper() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
         let (app, track, mut config) = open("args", None);
         let out = dir("args-out").join("args");
         config.program = Some(script(
@@ -685,6 +694,10 @@ mod tests {
 
     #[test]
     fn failing_whisper_reports_the_end_of_its_errors() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
         let (app, track, mut config) = open("fails", None);
         config.program = Some(script(
             &dir("fails-script"),
@@ -700,6 +713,10 @@ mod tests {
 
     #[test]
     fn empty_transcript_is_a_failure() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
         let (app, track, mut config) = open("empty", None);
         config.program = Some(script(&dir("empty-script"), "echo '   '"));
         let id = voice(&app, track, true);

@@ -349,7 +349,7 @@ fn remove_conversions(app: &App, gone: impl Fn(Uuid) -> bool) {
 }
 
 #[cfg(test)]
-fn ffmpeg_available() -> bool {
+pub(crate) fn ffmpeg_available() -> bool {
     Command::new("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
