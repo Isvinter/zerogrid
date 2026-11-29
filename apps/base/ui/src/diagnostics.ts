@@ -31,10 +31,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
 import { api, events, type Bbox } from "./api";
 import { t } from "./i18n";
-import type { MapCamera, MapView } from "./map";
+import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
 import { photoLabels, photoPins } from "./photos";
+import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
@@ -2130,6 +2131,202 @@ async function tourChecks(
 }
 
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
+/** The colour of the map `dx` pixels right of a place. */
+async function mapPixel(view: MapView, at: { lat: number; lon: number }, dx: number): Promise<number[]> {
+  const canvas = view.map.getCanvas();
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  const context = copy.getContext("2d")!;
+  // The drawing buffer is only readable while a frame is being presented.
+  await new Promise<void>((resolve) => {
+    view.map.once("render", () => {
+      context.drawImage(canvas, 0, 0);
+      resolve();
+    });
+    view.map.triggerRepaint();
+  });
+  const scale = canvas.width / canvas.clientWidth;
+  const { x, y } = view.map.project([at.lon, at.lat]);
+  return [...context.getImageData(Math.floor((x + dx) * scale), Math.floor(y * scale), 1, 1).data].slice(0, 3);
+}
+
+/** Runs named checks, each `true` or what was found instead, and collects them in `results`. */
+function checksInto(results: Record<string, unknown>) {
+  return async (name: string, run: () => Promise<unknown>) => {
+    try {
+      results[name] = await run();
+    } catch (e) {
+      results[name] = String(e);
+    }
+  };
+}
+
+/**
+ * The colours of the tours: how they are given out, in the list, on the map
+ * with the white casing, and in the legend.
+ */
+async function tourColorsSelfTest(
+  view: MapView,
+  panel: ToursPanel,
+  zip: string,
+  report: Record<string, unknown>,
+): Promise<boolean> {
+  const results: Record<string, unknown> = {};
+  report.colors = results;
+  const check = checksInto(results);
+  const C = TICKED_TOUR_COLORS;
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const home = panel.selected()!;
+  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
+
+  await check("colors_rules", async () => {
+    const colors = new TickedColors();
+    const ids = C.map((_, i) => `t${i}`);
+    ids.forEach((id) => colors.add(id));
+    const found: unknown[] = [ids.every((id, i) => colors.get(id) === C[i])];
+    colors.add("t0");
+    colors.add("extra");
+    found.push(colors.get("t0") === C[0] && colors.get("extra") === C[0]);
+    colors.add("more");
+    found.push(colors.get("more") === C[1]);
+    colors.remove("t2");
+    found.push(colors.get("t2") === undefined);
+    colors.add("again");
+    found.push(colors.get("again") === C[2]);
+    found.push(C.length >= 5 && new Set(C).size === C.length && !C.includes(SELECTED_TOUR_COLOR));
+    return found.every((ok) => ok === true) || found;
+  });
+
+  await check("colors_in_list", async () => {
+    const item = (id: string) => document.querySelector<HTMLElement>(`#track-list li[data-id="${id}"]`)!;
+    const tick = (id: string) => item(id).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const has = (id: string, hex: string) =>
+      getComputedStyle(tick(id)).accentColor.replace(/\s/g, "") === `rgb(${rgb(hex).join(",")})`;
+    const choose = async (id: string) => {
+      clickElement(item(id).querySelector<HTMLElement>(".name")!);
+      await until("tour selected", () => panel.selected()?.record.id === id);
+    };
+    const set = async (id: string, on: boolean) => {
+      if (tick(id).checked === on) return;
+      const count = view.tourCount();
+      clickElement(tick(id));
+      await until("tour drawn or taken away", () => tick(id).checked === on && view.tourCount() === count + (on ? 1 : -1));
+    };
+    const a = home.record.id;
+    const found: unknown[] = [];
+    await panel.importPaths([gpx]);
+    let b = panel.selected()!.record.id;
+    try {
+      await set(a, false);
+      await choose(a);
+      await set(b, false);
+      // Only selecting takes no colour.
+      for (const id of [b, a, b]) {
+        await choose(id);
+        found.push(has(id, SELECTED_TOUR_COLOR));
+      }
+      await set(a, true);
+      found.push(has(a, C[0]!));
+      await choose(a);
+      found.push(has(a, SELECTED_TOUR_COLOR));
+      await choose(b);
+      found.push(has(a, C[0]!));
+      await set(a, false);
+      await choose(a);
+      await set(b, true);
+      found.push(has(b, C[0]!));
+      // A deleted tour gives its colour back.
+      await api.trackDelete(b);
+      await panel.refresh();
+      await panel.importPaths([gpx]);
+      b = panel.selected()!.record.id;
+      await choose(a);
+      await set(b, true);
+      found.push(has(b, C[0]!));
+    } finally {
+      await api.trackDelete(b);
+      await panel.refresh();
+      await panel.select(a);
+    }
+    return found.every((ok) => ok === true) || found;
+  });
+
+  await check("colors_on_map", async () => {
+    view.highlightSection(null);
+    view.setPhotoPins([]);
+    view.setNotePins([]);
+    const near = (pixel: number[], hex: string) => pixel.every((value, i) => Math.abs(value - rgb(hex)[i]!) <= 6);
+    const segment = home.line.find((points) => points.length > 1 && points[0]![1] !== points.at(-1)![1])!;
+    const [first, second] = [segment[0]!, segment[1]!];
+    const at = { lon: (first[0] + second[0]) / 2, lat: (first[1] + second[1]) / 2 };
+    const selected = { id: "a", color: SELECTED_TOUR_COLOR, selected: true, line: home.line };
+    const other = { id: "b", color: C[0]!, selected: false, line: home.line };
+    view.fitLine(home.line);
+    await idle(view);
+    view.setTours([selected, other]);
+    await idle(view);
+    const centre = await mapPixel(view, at, 0);
+    const edge = await mapPixel(view, at, (TOUR_WIDTHS.selected.line + TOUR_WIDTHS.selected.casing) / 4);
+    view.setTours([other]);
+    await idle(view);
+    const alone = await mapPixel(view, at, 0);
+    await panel.reload();
+    const rim = (widths: { line: number; casing: number }) => widths.casing - widths.line;
+    const ok =
+      near(centre, SELECTED_TOUR_COLOR) &&
+      edge.every((value) => value >= 245) &&
+      near(alone, C[0]!) &&
+      rim(TOUR_WIDTHS.other) > 0 &&
+      rim(TOUR_WIDTHS.selected) > rim(TOUR_WIDTHS.other);
+    return ok || { centre, edge, alone };
+  });
+
+  await check("casing_layers", async () => {
+    const found: unknown[] = [];
+    const look = () => {
+      const ids = view.map.getStyle().layers.map((layer) => layer.id);
+      const inOrder = (...names: string[]) =>
+        names.every((name, i) => ids.includes(name) && (i === 0 || ids.indexOf(names[i - 1]!) < ids.indexOf(name)));
+      found.push(
+        inOrder("tours-casing", "tours", "tour-highlight-line", "note-stems", "photo-pins", "note-pins") &&
+          inOrder("tours", "planned-route-casing") &&
+          inOrder("tours", "live-track"),
+      );
+    };
+    const shown = () =>
+      view.map.getLayer("tours-casing") !== undefined &&
+      view.map.getLayoutProperty("tours-casing", "visibility") !== "none";
+    const hidesWithTours = async () => {
+      await openView("plan");
+      found.push(view.map.getLayer("tours-casing") !== undefined && !shown());
+      await openView("tours");
+      found.push(shown());
+    };
+    look();
+    await hidesWithTours();
+    for (const style of ["winter", "topo"] as const) {
+      await view.setBaseStyle(style, null);
+      await until("style loaded", () => view.map.isStyleLoaded() === true);
+      await idle(view);
+      look();
+      found.push(shown());
+      await hidesWithTours();
+    }
+    return found.every((ok) => ok === true) || found;
+  });
+
+  await check("legend_color", async () => {
+    const row = [...document.querySelectorAll<HTMLElement>("#legend-list li")].find(
+      (li) => li.textContent === t("legend.track"),
+    );
+    const color = row?.querySelector("i")?.style.getPropertyValue("--c");
+    return color === SELECTED_TOUR_COLOR || String(color);
+  });
+
+  return Object.values(results).every((result) => result === true);
+}
+
 async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, zip: string): Promise<void> {
   const report: Record<string, unknown> = {};
   // A second import of the same package must not ask anything; count the questions instead of blocking on them.
@@ -2165,6 +2362,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     report.layout_problems = layoutProblems();
     const photosOk = await photosSelfTest(view, panel, zip, report);
     const notesOk = await notesSelfTest(view, panel, notes, report);
+    const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
     const second = await tourChecks(view, panel, notes, zip, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];
@@ -2207,6 +2405,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       (report.questions as string[]).length === 0 &&
       photosOk &&
       notesOk &&
+      colorsOk &&
       report.sections === 3 &&
       report.sections_tab_shown === true &&
       report.rest_shown === true &&
