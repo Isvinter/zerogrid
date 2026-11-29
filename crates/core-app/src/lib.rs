@@ -7,12 +7,14 @@ mod error;
 mod guide;
 mod media;
 mod package;
+mod photos;
 mod plan;
 mod regions;
 mod routes;
 mod search;
 mod search_routes;
 mod share;
+mod tour_import;
 
 pub use app::{
     App, AppListener, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail,
@@ -39,3 +41,4 @@ pub use search_routes::{ROUTE_LIMIT_M, RouteFrom};
 pub use share::{
     ImportOutcome, ImportedRoute, RemoteRoute, RemoteRouteState, SharedRoute, SharedRouteInfo,
 };
+pub use tour_import::{ImportMode, TourImport};

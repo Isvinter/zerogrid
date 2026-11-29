@@ -1,0 +1,592 @@
+/**
+ * The "Touren" section: the list of tours, import of tour packages, GPX files
+ * and photos, and the tours shown on the map.
+ */
+import { open, save } from "@tauri-apps/plugin-dialog";
+import {
+  api,
+  isCommandError,
+  type Activity,
+  type ImportMode,
+  type MediaDetail,
+  type SectionDetail,
+  type TourImport,
+  type TrackDetail,
+  type TrackRecord,
+} from "./api";
+import { dateTime, distance, elevation, hours, renderRows, statsRows } from "./format";
+import { currentLocale, t } from "./i18n";
+import type { MapView } from "./map";
+
+/** Colours of the tours on the map, by their place in the list. */
+export const TOUR_COLORS = ["#d6336c", "#1c7ed6", "#f08c00", "#7048e8", "#2f9e44", "#0c8599"];
+
+/** What the panel needs from the page around it. */
+export interface ToursHost {
+  showMessage(text: string): void;
+  showError(e: unknown): void;
+  /** Logs an error and returns its text for the user. */
+  describeError(e: unknown): string;
+  /** Asks a yes/no question. */
+  confirm(text: string): Promise<boolean>;
+  /** The activity for a GPX file that names none (chosen in the recording tools). */
+  gpxActivity(): Activity;
+}
+
+export type TourTab = "notes" | "sections";
+
+/** What to do with the parts of a tour that are not in the core yet. */
+export interface DeleteHandler {
+  /** The tour is about to be deleted; it waits for this. */
+  before(id: string): Promise<void>;
+  /** The tour is deleted. */
+  after(id: string): void;
+}
+
+/** What came of the files of one import, for its summary. */
+interface ImportResult {
+  /** The last tour imported. */
+  tour: TrackRecord | null;
+  /** The tours that were changed. */
+  changed: Set<string>;
+  /** Tracks from GPX files. */
+  tracks: number;
+  /** The activity of GPX files that name none. */
+  activity: Activity | null;
+  /** Photos and notes added; `null` if none were to be. */
+  media: number | null;
+  failed: string[];
+  /** Why tour files failed. */
+  reasons: string[];
+}
+
+/** Image files that `importPaths` adds as photos to the selected tour. */
+export const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const extension = (path: string) => path.split(/[\\/]/).pop()!.split(".").pop()!.toLowerCase();
+const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/** How many file names a message has at most. */
+const NAMES_SHOWN = 3;
+
+/** "keine Fotos", "1 Foto", "2 Fotos" */
+function amount(what: "files" | "photos" | "notes", count: number): string {
+  return t(`count.${what}.${count === 0 ? "none" : count === 1 ? "one" : "many"}`, { count });
+}
+
+/** A message about files: how many, and their names, shortened if there are many. */
+function aboutFiles(
+  key: "tours.import.failed" | "tours.import.unsupported" | "tours.import.skipped",
+  paths: string[],
+): string {
+  const names = paths.slice(0, NAMES_SHOWN).map(fileName).join(", ");
+  const more = paths.length - NAMES_SHOWN;
+  return t(key, {
+    files: amount("files", paths.length),
+    names: more > 0 ? t("tours.import.more", { names, count: more }) : names,
+  });
+}
+
+/** Start time of a track for sorting and display. */
+const startOf = (track: TrackRecord) => track.started_at_ms ?? track.created_at_ms;
+
+export function trackTitle(track: TrackRecord): string {
+  return track.name ?? t("tracks.unnamed", { date: dateTime(startOf(track)) });
+}
+
+function day(ms: number): string {
+  return new Date(ms).toLocaleDateString(currentLocale(), { dateStyle: "medium" });
+}
+
+/** A time of day such as "10:12". */
+export function clock(ms: number): string {
+  return new Date(ms).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
+}
+
+export class ToursPanel {
+  /** For the self-test only: answers questions instead of the dialog. */
+  autoConfirm: ((question: string) => boolean) | null = null;
+
+  private tracks: TrackRecord[] = [];
+  private selectedId: string | null = null;
+  private detail: TrackDetail | null = null;
+  /** Tours ticked to be shown besides the selected one. */
+  private readonly ticked = new Set<string>();
+  /** Details (line, sections, media) of the shown tours, loaded once. */
+  private readonly details = new Map<string, TrackDetail>();
+  private section: number | null = null;
+  private tab: TourTab = "notes";
+  /** Counts selections so that a slow, older one does not overwrite a newer one. */
+  private request = 0;
+  /** Counts `showOnMap` calls, for the same reason. */
+  private drawing = 0;
+  /** Imports run one after the other, see `importPaths`. */
+  private imports: Promise<void> = Promise.resolve();
+  private importsLeft = 0;
+  /** The summaries of the imports since none was left. */
+  private summary: string[] = [];
+  /** Counts `replaceMedia` calls, see `load`. */
+  private replaced = 0;
+  private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
+  private readonly deleteHandlers: DeleteHandler[] = [];
+  private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
+
+  constructor(
+    private readonly view: MapView,
+    private readonly host: ToursHost,
+  ) {
+    $("track-import").addEventListener(
+      "click",
+      this.action(async () => {
+        const picked = await open({
+          multiple: true,
+          filters: [
+            { name: t("dialog.tour_files"), extensions: ["zip", "gpx", ...PHOTO_EXTENSIONS] },
+          ],
+        });
+        if (picked) await this.importPaths(picked);
+      }),
+    );
+    $("track-export").addEventListener(
+      "click",
+      this.action(async () => {
+        // The tour shown now, whichever is shown after the dialog. The same below.
+        const id = this.detail?.record.id;
+        if (id === undefined) return;
+        const name = $<HTMLInputElement>("track-name").value.replace(/[^\p{L}\p{N} ._-]/gu, "_");
+        const path = await save({ defaultPath: `${name}.gpx`, filters: [{ name: t("dialog.gpx"), extensions: ["gpx"] }] });
+        if (!path) return;
+        await api.trackExportGpx(id, path);
+        this.host.showMessage(t("tracks.exported", { path }));
+      }),
+    );
+    $("track-delete").addEventListener("click", this.action(() => this.deleteShown()));
+    $<HTMLInputElement>("track-name").addEventListener(
+      "change",
+      this.action(async () => {
+        const name = $<HTMLInputElement>("track-name").value.trim();
+        const record = this.detail?.record;
+        if (!record || name === "") return;
+        await api.trackRename(record.id, name);
+        record.name = name;
+        await this.refresh();
+      }),
+    );
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#track-detail .tabs [data-tab]")) {
+      button.addEventListener("click", () => this.showTab(button.dataset.tab as TourTab));
+    }
+    this.showTab(this.tab);
+  }
+
+  /** The selected tour with its sections and media, if one is selected. */
+  selected(): TrackDetail | null {
+    return this.detail;
+  }
+
+  /**
+   * Calls `handler` whenever the selected tour or its details change (also with
+   * `null`), e.g. for the photos and notes of the selected tour.
+   */
+  onSelect(handler: (detail: TrackDetail | null) => void): void {
+    this.listeners.push(handler);
+  }
+
+  /**
+   * Calls `handler` with the details of every tour on the map (the selected
+   * and the ticked ones) whenever that set or one of them changes, e.g. for
+   * their photo pins.
+   */
+  onShown(handler: (details: TrackDetail[]) => void): void {
+    this.shownListeners.push(handler);
+  }
+
+  /** Calls `handler` when the user deletes a tour. */
+  onDelete(handler: DeleteHandler): void {
+    this.deleteHandlers.push(handler);
+  }
+
+  /** Index of the highlighted section of the selected tour. */
+  selectedSection(): number | null {
+    return this.section;
+  }
+
+  /** Reloads the list, e.g. after a recording or an import. */
+  async refresh(): Promise<void> {
+    this.tracks = (await api.tracksList())
+      .filter((track) => track.state === "finished")
+      .sort((a, b) => startOf(b) - startOf(a));
+    const known = new Set(this.tracks.map((track) => track.id));
+    for (const id of [...this.ticked]) {
+      if (!known.has(id)) {
+        this.ticked.delete(id);
+        this.details.delete(id);
+      }
+    }
+    if (this.selectedId && !known.has(this.selectedId)) await this.select(null);
+    this.renderList();
+    await this.showOnMap();
+  }
+
+  /**
+   * Selects a tour (`null`: none), shows its details and fits the map to it.
+   * Until they are loaded no tour is shown: what the user does must not go to
+   * the tour shown before.
+   */
+  async select(id: string | null): Promise<void> {
+    const request = ++this.request;
+    this.selectedId = id;
+    this.section = null;
+    this.view.highlightSection(null);
+    this.renderList();
+    if (this.detail?.record.id !== id) this.setDetail(null);
+    if (id === null) {
+      await this.showOnMap();
+      return;
+    }
+    let detail: TrackDetail;
+    try {
+      detail = await this.load(id);
+    } catch (e) {
+      if (request === this.request) await this.select(null);
+      throw e;
+    }
+    if (request !== this.request) return;
+    this.details.set(id, detail);
+    this.setDetail(detail);
+    await this.showOnMap();
+    if (request === this.request) this.view.fitLine(detail.line);
+  }
+
+  /** Shows a tour as the selected one and tells the photos and notes at once. */
+  private setDetail(detail: TrackDetail | null): void {
+    this.detail = detail;
+    this.renderDetail();
+    this.notify();
+  }
+
+  /** Loads the selected tour again, e.g. after its photos or notes changed. */
+  async reload(): Promise<void> {
+    if (!this.selectedId) return;
+    const id = this.selectedId;
+    const detail = await this.load(id);
+    if (id !== this.selectedId) return;
+    this.details.set(id, detail);
+    this.setDetail(detail);
+    await this.showOnMap();
+  }
+
+  /** Deletes the tour shown now, after asking. */
+  private async deleteShown(): Promise<void> {
+    const detail = this.detail;
+    if (!detail) return;
+    const { id } = detail.record;
+    const photos = detail.media.filter((media) => media.record.kind === "photo").length;
+    const question = t("tours.delete.confirm", {
+      name: trackTitle(detail.record),
+      photos: amount("photos", photos),
+      notes: amount("notes", detail.media.length - photos),
+    });
+    if (!(await this.confirm(question))) return;
+    for (const handler of this.deleteHandlers) await handler.before(id);
+    await api.trackDelete(id);
+    for (const handler of this.deleteHandlers) handler.after(id);
+    // Takes the selection away, unless another tour was selected meanwhile.
+    await this.refresh();
+  }
+
+  /**
+   * Takes over a photo or note as the core returned it after a change, without
+   * loading the whole tour again. Nothing is notified: the caller shows it.
+   */
+  replaceMedia(media: MediaDetail): void {
+    this.replaced += 1;
+    // Usually the same, but not if the tour was loaded for the map meanwhile.
+    for (const detail of [this.details.get(media.record.track_id), this.detail]) {
+      const index = detail?.media.findIndex((other) => other.record.id === media.record.id) ?? -1;
+      if (detail && index >= 0) detail.media[index] = media;
+    }
+  }
+
+  /** The details from the core, loaded again if a medium changed meanwhile: they may still hold the old one. */
+  private async load(id: string): Promise<TrackDetail> {
+    for (;;) {
+      const replaced = this.replaced;
+      const detail = await api.trackDetail(id);
+      if (replaced === this.replaced) return detail;
+    }
+  }
+
+  /**
+   * Imports files by their extension: tour packages from Trail, GPX files as
+   * new tours, photos into the tour imported with them, else into the one shown
+   * now. A file that fails does not stop the others. The button, drag and drop
+   * and the self-test all come here. An import started while another one runs
+   * waits for it; their summaries are shown together.
+   */
+  importPaths(paths: string[]): Promise<void> {
+    const shown = this.detail?.record ?? null;
+    if (this.importsLeft === 0) this.summary = [];
+    this.importsLeft += 1;
+    const run = this.imports
+      .then(() => this.importNow(paths, shown))
+      .finally(() => {
+        this.importsLeft -= 1;
+      });
+    this.imports = run.catch(() => undefined);
+    return run;
+  }
+
+  private async importNow(paths: string[], shown: TrackRecord | null): Promise<void> {
+    const result: ImportResult = {
+      tour: null,
+      changed: new Set(),
+      tracks: 0,
+      activity: null,
+      media: null,
+      failed: [],
+      reasons: [],
+    };
+    const tourFiles = paths.filter((path) => ["zip", "gpx"].includes(extension(path)));
+    const photos = paths.filter((path) => PHOTO_EXTENSIONS.includes(extension(path)));
+    const unsupported = paths.filter((path) => !tourFiles.includes(path) && !photos.includes(path));
+    for (const path of tourFiles) {
+      try {
+        if (extension(path) === "zip") await this.importPackage(path, result);
+        else await this.importGpx(path, result);
+      } catch (e) {
+        result.failed.push(path);
+        result.reasons.push(this.host.describeError(e));
+      }
+    }
+    // Photos meant for a tour of this import must not end up in another one.
+    const target = tourFiles.length > 0 ? result.tour : shown;
+    if (target && photos.length > 0) await this.addPhotos(photos, target, result);
+
+    const lines: string[] = [];
+    if (result.tracks > 0) lines.push(t("tracks.imported", { count: result.tracks }));
+    if (result.activity) lines.push(t("tracks.imported_as", { activity: t(`activity.${result.activity}`) }));
+    if (result.media !== null) lines.push(t("tours.import.added", { count: result.media }));
+    if (result.failed.length > 0) lines.push(aboutFiles("tours.import.failed", result.failed));
+    // With more than one, the names have to do; the log has every reason.
+    if (result.reasons.length === 1) lines.push(result.reasons[0]!);
+    if (!target && photos.length > 0) {
+      lines.push(t(tourFiles.length > 0 ? "tours.import.no_tour" : "tours.no_selection"));
+      lines.push(aboutFiles("tours.import.skipped", photos));
+    }
+    if (unsupported.length > 0) lines.push(aboutFiles("tours.import.unsupported", unsupported));
+    try {
+      for (const id of result.changed) this.details.delete(id);
+      await this.refresh();
+      if (result.tour) await this.select(result.tour.id);
+      else if (target && target.id === this.selectedId) await this.reload();
+    } catch (e) {
+      lines.push(this.host.describeError(e));
+    }
+    this.summary.push(...lines);
+    this.host.showMessage(this.summary.join(" · "));
+  }
+
+  private async addPhotos(photos: string[], target: TrackRecord, result: ImportResult): Promise<void> {
+    const offset = -new Date(startOf(target)).getTimezoneOffset();
+    result.media ??= 0;
+    try {
+      const { added, failed } = await api.tourAddPhotos(target.id, photos, offset);
+      result.media += added.length;
+      result.failed.push(...failed);
+      result.changed.add(target.id);
+    } catch (e) {
+      result.failed.push(...photos);
+      result.reasons.push(this.host.describeError(e));
+    }
+  }
+
+  /** Imports a tour package. What its first step did counts even if the second one fails. */
+  private async importPackage(path: string, result: ImportResult): Promise<void> {
+    const take = (step: TourImport) => {
+      if (step.kind === "deleted") return;
+      result.tour = step.track;
+      result.changed.add(step.track.id);
+      result.media = (result.media ?? 0) + step.added;
+    };
+    const first = await api.tourImport(path, "default");
+    take(first);
+    let mode: ImportMode | null = null;
+    if (first.kind === "deleted") {
+      if (!(await this.confirm(t("tours.import.deleted", { name: first.name ?? fileName(path) })))) return;
+      mode = "recreate";
+    } else if (first.kind === "merged" && first.track_changed && (await this.confirm(t("tours.import.changed")))) {
+      mode = "replace_track";
+    }
+    if (mode) take(await api.tourImport(path, mode));
+  }
+
+  /** Imports a GPX file as before: a file without activity takes the one chosen for recording. */
+  private async importGpx(path: string, result: ImportResult): Promise<void> {
+    let imported: TrackRecord[];
+    try {
+      imported = await api.trackImportGpx(path, null);
+    } catch (e) {
+      if (!isCommandError(e) || e.code !== "activity_required") throw e;
+      const activity = this.host.gpxActivity();
+      imported = await api.trackImportGpx(path, activity);
+      result.activity = activity;
+    }
+    result.tracks += imported.length;
+    result.tour = imported[0] ?? result.tour;
+  }
+
+  /** Asks a yes/no question; the self-test answers through `autoConfirm`. */
+  confirm(question: string): Promise<boolean> {
+    if (this.autoConfirm) return Promise.resolve(this.autoConfirm(question));
+    return this.host.confirm(question);
+  }
+
+  /** Runs a user action and reports failures in the message line. */
+  private action(run: () => Promise<void>): () => void {
+    return () => {
+      this.host.showMessage("");
+      run().catch((e) => this.host.showError(e));
+    };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener(this.detail);
+  }
+
+  private colorOf(id: string): string {
+    const index = this.tracks.findIndex((track) => track.id === id);
+    return TOUR_COLORS[Math.max(index, 0) % TOUR_COLORS.length]!;
+  }
+
+  /**
+   * Draws the selected and the ticked tours; loads details it does not have
+   * yet. If it is called again meanwhile, that call draws instead.
+   */
+  private async showOnMap(): Promise<void> {
+    const request = ++this.drawing;
+    const shown = this.tracks.filter((track) => track.id === this.selectedId || this.ticked.has(track.id));
+    for (const track of shown) {
+      if (this.details.has(track.id)) continue;
+      const detail = await this.load(track.id);
+      if (request !== this.drawing) return;
+      this.details.set(track.id, detail);
+    }
+    this.view.setTours(
+      shown
+        .filter((track) => this.details.has(track.id))
+        .map((track) => ({ id: track.id, color: this.colorOf(track.id), line: this.details.get(track.id)!.line })),
+    );
+    const details = shown.flatMap((track) => this.details.get(track.id) ?? []);
+    for (const listener of this.shownListeners) listener(details);
+  }
+
+  private renderList(): void {
+    const list = $("track-list");
+    if (this.tracks.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = t("tracks.empty");
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(
+      ...this.tracks.map((track) => {
+        const selected = track.id === this.selectedId;
+        const item = document.createElement("li");
+        item.dataset.id = track.id;
+        item.classList.toggle("selected", selected);
+        const tick = document.createElement("input");
+        tick.type = "checkbox";
+        tick.title = t("tours.show");
+        tick.setAttribute("aria-label", t("tours.show"));
+        // The selected tour is always on the map.
+        tick.checked = selected || this.ticked.has(track.id);
+        tick.disabled = selected;
+        tick.style.accentColor = this.colorOf(track.id);
+        tick.addEventListener("click", (e) => e.stopPropagation());
+        tick.addEventListener(
+          "change",
+          this.action(async () => {
+            if (tick.checked) this.ticked.add(track.id);
+            else this.ticked.delete(track.id);
+            await this.showOnMap();
+          }),
+        );
+        const title = document.createElement("span");
+        title.className = "name";
+        title.textContent = trackTitle(track);
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = day(startOf(track));
+        item.append(tick, title, meta);
+        item.addEventListener("click", this.action(() => this.select(track.id)));
+        return item;
+      }),
+    );
+  }
+
+  private renderDetail(): void {
+    const detail = this.detail;
+    $("track-detail").hidden = detail === null;
+    if (!detail) return;
+    $<HTMLInputElement>("track-name").value = trackTitle(detail.record);
+    const rows = detail.record.stats ? statsRows(detail.record.stats) : [];
+    const dem = detail.dem_stats;
+    if (dem) {
+      rows.push(
+        ["stats.ascent_dem", elevation(dem.ascent_m)],
+        ["stats.descent_dem", elevation(dem.descent_m)],
+        ["stats.elevation_dem", `${elevation(dem.min_ele_m)} / ${elevation(dem.max_ele_m)}`],
+      );
+    }
+    renderRows($("track-stats"), rows);
+    $("track-dem-hint").textContent = dem ? t("tracks.dem_hint") : "";
+    this.renderSections(detail.sections);
+  }
+
+  private renderSections(sections: SectionDetail[]): void {
+    $("tab-sections").replaceChildren(
+      ...sections.map((section) => {
+        const rest = section.reason === "rest";
+        const item = document.createElement("li");
+        item.dataset.index = String(section.index);
+        item.classList.toggle("selected", section.index === this.section);
+        const name = document.createElement("span");
+        name.className = "name";
+        name.textContent = rest ? t("tours.rest") : t(`activity.${section.activity}`);
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        const parts: string[] = [];
+        if (section.start_ms > 0) parts.push(`${clock(section.start_ms)}–${clock(section.end_ms)}`);
+        parts.push(hours(section.stats.total_time_s));
+        if (!rest) parts.push(distance(section.stats.distance_m));
+        meta.textContent = parts.join(" · ");
+        item.append(name, meta);
+        item.addEventListener("click", () => this.highlight(section.index));
+        return item;
+      }),
+    );
+  }
+
+  /** Marks a section on the map; a second click on it takes the mark away. */
+  private highlight(index: number): void {
+    this.section = this.section === index ? null : index;
+    const line = this.section === null ? null : (this.detail?.line[this.section] ?? null);
+    this.view.highlightSection(line);
+    for (const item of document.querySelectorAll<HTMLElement>("#tab-sections li")) {
+      item.classList.toggle("selected", Number(item.dataset.index) === this.section);
+    }
+  }
+
+  /** Shows the notes or the sections of the selected tour. */
+  showTab(tab: TourTab): void {
+    this.tab = tab;
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#track-detail .tabs [data-tab]")) {
+      button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+    }
+    $("tab-notes").hidden = tab !== "notes";
+    $("tab-sections").hidden = tab !== "sections";
+  }
+}

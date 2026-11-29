@@ -50,14 +50,24 @@ Nach Änderungen am Frontend `pnpm build` wiederholen.
 
 In der App wählt die Leiste links einen von vier Bereichen; Base merkt sich den zuletzt
 gewählten. Die Karte gehört allen Bereichen: geplante Route und laufende Aufzeichnung sind
-überall zu sehen, Suchtreffer nur in „Planen“, der gewählte Track nur in „Touren“.
+überall zu sehen, Suchtreffer nur in „Planen“, die Tracks der gewählten und der angehakten
+Touren nur in „Touren“.
 Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links auf der Karte.
 
 - **Planen** – Suche mit „Route hierher“ und **Route planen**: Profil wählen, „Wegpunkte
   setzen“, in die Karte klicken (siehe [Routenplanung](#routenplanung)). Wer den Bereich
   verlässt, beendet das Setzen von Wegpunkten.
-- **Touren** – Liste, Statistik, Umbenennen, GPX-Import und -Export, Löschen. Liegt der Track
-  in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
+- **Touren** – Liste (neueste zuerst; Häkchen blenden weitere Touren in eigener Farbe auf der
+  Karte ein), Statistik, Abschnitte (ein Klick hebt sie auf der Karte hervor), Umbenennen,
+  GPX-Export, Löschen. „Importieren …“ oder Dateien auf das Fenster ziehen: Tourpakete aus
+  Trail (ZIP), GPX-Dateien und Fotos in die gewählte Tour. Ein zweiter Import desselben Pakets
+  übernimmt nur neue Fotos und Notizen. Die Fotos aller angezeigten Touren (der gewählten und der
+  angehakten) stehen als Pins auf der Karte (die Fotos einer Pause an einem Pin, nahe Pins je
+  nach Zoom zusammengefasst; die Maus über einem Pin zeigt Vorschaubilder),
+  die der gewählten Tour auch im Filmstreifen unter der Karte. Ein Klick öffnet das Foto groß
+  rechts neben der Karte; die Pfeile oder die Pfeiltasten blättern, Escape schließt, der
+  Papierkorb löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
+  und bearbeiten (siehe [Touren](#touren)). Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
   Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
 - **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
   herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen und
@@ -69,12 +79,15 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
     unterbrochen ist, trägt das Symbol der Einstellungen einen Punkt.
   - **Position → „GPX-Simulation …“** spielt eine GPX-Datei als GPS-Empfänger ab (1× bis
     100×). Beispiele liegen in `fixtures/gpx/real/`.
+- **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
+  lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
 - **Einstellungen → Über / Datenquellen** – Attribution der installierten Regionen und der
   Software.
 
 Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `outdoor.sqlite`,
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
-`region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`.
+`region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
+Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 
 | Umgebungsvariable | Wirkung |
 |---|---|
@@ -83,6 +96,10 @@ Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 | `OUTDOOR_STARTUP_PROBE=1` | gibt aus, wann die Seite bereit und die Karte gezeichnet war, beendet die App |
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst (Simulation, Start, Pause, Fortsetzen, Stopp), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
 | `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz), aber nur, wenn `OUTDOOR_WHISPER_MODEL_URL` auf einen (langsamen) Testserver auf diesem Rechner zeigt (`127.0.0.1`, `[::1]` oder `localhost`). Sonst lädt er nichts, meldet `skipped` und prüft, dass „Transkribieren“ ausgegraut ist. **Dieser Test ändert und löscht Touren.** Er läuft deshalb nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört (auch nicht über Links). Sonst meldet die App `ok: false` mit dem Grund und beendet sich mit Code 1, bevor sie Daten öffnet, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" …` |
+| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
+| `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
+| `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
 | `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>` | wählt das Gebiet über die Oberfläche, baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_REPO=<ordner>` | Projektordner mit `scripts/build-region.sh` für „Region bauen“ (Standard: der Ordner, aus dem die App gebaut wurde) |
@@ -91,6 +108,59 @@ Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
+
+## Touren
+
+- **Import:** „Importieren …“ oder Dateien auf das Fenster ziehen. Ein Tourpaket aus Trail (ZIP)
+  legt die Tour mit Abschnitten, Fotos und Notizen an. Nach dem ersten Import gilt, was in Base
+  steht: Ein zweiter Import bringt nur neue Fotos und Notizen dazu. Base fragt, bevor es einen
+  geänderten Track ersetzt oder eine gelöschte Tour neu anlegt. GPX-Dateien werden eigene Touren.
+  Fotos kommen in die Tour, die mit ihnen importiert wird, sonst in die gerade gezeigte. Eine
+  Datei mit Fehler hält die anderen nicht auf; am Ende steht da, welche fehlen.
+- **Löschen:** fragt vorher und nennt, wie viele Fotos und Notizen die Tour enthält.
+- **Fotos:** Die Fotos der gewählten Tour stehen im Filmstreifen, die aller angezeigten Touren
+  als Pins auf der Karte. ＋ im Filmstreifen fügt der gewählten
+  Tour Fotos hinzu; ihr Ort kommt aus dem Foto oder aus der Aufnahmezeit und dem Track.
+  Vorschaubilder und HEIC-Fotos brauchen `ffmpeg` mit `ffprobe` (für HEIC aus Kacheln, wie vom
+  iPhone, getestet mit Version 8).
+- **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
+  eine Notiz im Textfeld; gespeichert wird nach einer kurzen Tipppause, beim Verlassen des
+  Felds, beim Wechsel zu einer anderen Notiz oder Tour und beim Schließen des Fensters. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“
+  gewählt ist, sonst zur ganzen Tour. Mikrofon und Stift in der Liste zeigen, ob es eine Aufnahme und
+  einen Text gibt. Notizen mit Ort stehen als Pins über ihrer Stelle auf der Karte mit
+  denselben Symbolen; ein Klick darauf öffnet die Notiz.
+- **Transkription:** „Transkribieren“ wandelt eine Sprachnotiz auf diesem Rechner in Text um.
+  „Audio löschen“ entfernt danach nach Rückfrage die Aufnahme, der Text bleibt. Nötig sind
+  `ffmpeg`, whisper.cpp und das Sprachmodell.
+
+whisper.cpp mit CUDA bauen (braucht Git, CMake, einen C++-Compiler und das CUDA-Toolkit):
+
+```sh
+git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+cmake -B build -DGGML_CUDA=1 && cmake --build build -j --config Release
+```
+
+CUDA 12.8 und eine neuere glibc (aufgefallen mit 2.43) vertragen sich nicht: CMake bricht mit „exception
+specification is incompatible“ bei `sinpi`, `cospi` und `rsqrt` ab. Dann im Ordner `whisper.cpp`
+mit einer angepassten Kopie der CUDA-Header bauen; das installierte CUDA bleibt unverändert.
+CUDA 12.8 braucht außerdem GCC 14 oder älter (hier `g++-14`). `120` steht für die RTX-50-Reihe:
+
+```sh
+CUDA=/usr/local/cuda/targets/x86_64-linux/include
+mkdir -p cuda-headers/crt
+ln -s "$CUDA"/*.h "$CUDA"/*.hpp cuda-headers/
+cp "$CUDA"/crt/* cuda-headers/crt/
+sed -i -E '/^extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ (double|float) +(sinpi|cospi|rsqrt)f?\((double|float) x\);/ s/\);/) noexcept(true);/' cuda-headers/crt/math_functions.h
+cmake --fresh -B build -DGGML_CUDA=1 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-14 -DCMAKE_CUDA_ARCHITECTURES=120 \
+  -DCMAKE_CUDA_FLAGS="-I$PWD/cuda-headers"
+cmake --build build -j
+```
+
+Danach `build/bin/whisper-cli` in den PATH legen (am besten als Link, damit das Programm seine
+Bibliotheken im Ordner `build` findet) oder `OUTDOOR_WHISPER` auf das Programm setzen. Das
+Sprachmodell (1,6 GB) lädt Base einmalig unter **Einstellungen → Spracherkennung**; danach geht
+alles offline. Dort steht auch die Sprache: Deutsch oder automatisch erkennen.
 
 ## Offline-Karten
 

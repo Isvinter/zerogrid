@@ -34,7 +34,7 @@ fn read_file(path: &str) -> CommandResult<String> {
 }
 
 /// Runs a long core operation (network, large files) on the blocking thread pool.
-async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
+pub(crate) async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
@@ -263,7 +263,7 @@ pub async fn track_rename(app: State<'_, App>, id: Uuid, name: String) -> Comman
 
 #[tauri::command]
 pub async fn track_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
-    Ok(app.delete_track(id)?)
+    Ok(crate::media::delete_tour(&app, id)?)
 }
 
 #[tauri::command]
@@ -328,6 +328,43 @@ const SELFTEST_SHELL_ENV: &str = "OUTDOOR_SELFTEST_SHELL";
 #[tauri::command]
 pub fn selftest_shell() -> bool {
     std::env::var_os(SELFTEST_SHELL_ENV).is_some()
+}
+
+/// Set to a tour package (ZIP from Trail) to import it twice through the
+/// "Touren" section on start, report and exit (see README).
+pub(crate) const SELFTEST_TOURS_ENV: &str = "OUTDOOR_SELFTEST_TOURS";
+
+#[tauri::command]
+pub fn selftest_tours() -> Option<String> {
+    std::env::var(SELFTEST_TOURS_ENV).ok()
+}
+
+/// Set to `<zip>;<mode>` to type into a note of the tour package on start and
+/// close the window at once (see README).
+pub(crate) const SELFTEST_CLOSE_ENV: &str = "OUTDOOR_SELFTEST_CLOSE";
+
+#[tauri::command]
+pub fn selftest_close() -> Option<String> {
+    std::env::var(SELFTEST_CLOSE_ENV).ok()
+}
+
+/// Asks the window to close as its close button does, once after each of these
+/// times from now, whatever the page does meanwhile; only in that self-test.
+#[tauri::command]
+pub fn selftest_close_window(window: tauri::WebviewWindow, after_ms: Vec<u64>) {
+    if std::env::var_os(SELFTEST_CLOSE_ENV).is_none() {
+        return;
+    }
+    for ms in after_ms {
+        let window = window.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            eprintln!("[selftest] close requested {ms} ms after the call");
+            if let Err(e) = window.close() {
+                eprintln!("error: {e}");
+            }
+        });
+    }
 }
 
 /// Set to a catalog location to run the region self-test on start and exit (see README).

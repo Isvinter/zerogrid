@@ -1,5 +1,5 @@
 /** Typed access to the Rust core. No logic here: commands in, events out. */
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Activity = "bike" | "mtb" | "hike" | "ski_tour" | "other";
@@ -58,11 +58,84 @@ export interface RecordingState {
   interrupted: TrackRecord | null;
 }
 
+export type SegmentReason = "start" | "activity_change" | "resume" | "gap" | "rest" | "rest_end" | "continue";
+
+/** A section (segment) of a stored track. */
+export interface SectionDetail {
+  /** Position among the segments, as in `TrackDetail.line`. */
+  index: number;
+  activity: Activity;
+  reason: SegmentReason;
+  /** Time of its first fix; 0 without fixes. */
+  start_ms: number;
+  end_ms: number;
+  stats: TrackStats;
+}
+
+export type MediaKind = "photo" | "voice" | "text";
+export type MediaSource = "camera" | "library" | "typed" | "spoken";
+
+export interface MediaRecord {
+  id: string;
+  track_id: string;
+  /** `null` for the whole track. */
+  segment_id: string | null;
+  kind: MediaKind;
+  source: MediaSource;
+  time_ms: number | null;
+  lat: number | null;
+  lon: number | null;
+  /** Path of its file relative to the data folder; `null` for a note without audio. */
+  file: string | null;
+  text: string | null;
+  /** Whether `text` was transcribed from the recorded voice. */
+  transcribed: boolean;
+  created_at_ms: number;
+  updated_at_ms: number;
+  rev: number;
+  /** File name before the import, if known. */
+  original_name: string | null;
+}
+
+/** Language of voice notes; `auto`: whisper recognises it. */
+export type SpeechLanguage = "de" | "auto";
+
+export interface WhisperStatus {
+  program: string | null;
+  model: boolean;
+  model_size_bytes: number;
+  /** Fraction 0 to 1 of a running model download. */
+  downloading: number | null;
+  language: SpeechLanguage;
+}
+
+export interface MediaDetail {
+  record: MediaRecord;
+  /** Index of its section; `null` for the whole track. */
+  section: number | null;
+}
+
+/** What became of pictures to be added; `failed` holds the paths of those that were not. */
+export interface AddedPhotos {
+  added: MediaDetail[];
+  failed: string[];
+}
+
+export type ImportMode = "default" | "replace_track" | "recreate";
+
+export type TourImport =
+  | { kind: "imported"; track: TrackRecord; added: number }
+  | { kind: "merged"; track: TrackRecord; added: number; track_changed: boolean }
+  | { kind: "deleted"; track_id: string; name: string | null };
+
 export interface TrackDetail {
   record: TrackRecord;
   line: Line;
   /** Statistics with elevation from the terrain model, if it covers the track. */
   dem_stats: TrackStats | null;
+  sections: SectionDetail[];
+  /** Photos and notes, by time. */
+  media: MediaDetail[];
 }
 
 export type SourceStatus =
@@ -340,6 +413,25 @@ export const api = {
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
   trackImportGpx: (path: string, activity: Activity | null) =>
     invoke<TrackRecord[]>("track_import_gpx", { path, activity }),
+  tourImport: (path: string, mode: ImportMode) => invoke<TourImport>("tour_import", { path, mode }),
+  /** `localOffsetMin`: minutes east of UTC of this computer at the track's start, for EXIF times without offset. */
+  tourAddPhotos: (track: string, paths: string[], localOffsetMin: number) =>
+    invoke<AddedPhotos>("tour_add_photos", { track, paths, localOffsetMin }),
+  noteAdd: (track: string, section: number | null, text: string) =>
+    invoke<MediaDetail>("note_add", { track, section, text }),
+  mediaSetText: (id: string, text: string) => invoke<MediaDetail>("media_set_text", { id, text }),
+  mediaDelete: (id: string) => invoke<void>("media_delete", { id }),
+  mediaDeleteAudio: (id: string) => invoke<MediaDetail>("media_delete_audio", { id }),
+  whisperStatus: () => invoke<WhisperStatus>("whisper_status"),
+  /** From now on close requests come as `onCloseRequest` and need an answer. */
+  closeWatched: () => invoke<void>("close_watched"),
+  /** Answers a close request; without an answer the window closes after a while (close.rs). */
+  closeAnswer: (request: number, keep: boolean) => invoke<void>("close_answer", { request, keep }),
+  /** Resolves with whether the model is there afterwards (`false`: cancelled). */
+  whisperDownloadModel: () => invoke<boolean>("whisper_download_model"),
+  whisperCancel: () => invoke<void>("whisper_cancel"),
+  whisperSetLanguage: (language: SpeechLanguage) => invoke<void>("whisper_set_language", { language }),
+  mediaTranscribe: (id: string) => invoke<MediaDetail>("media_transcribe", { id }),
   trackExportGpx: (id: string, path: string) => invoke<void>("track_export_gpx", { id, path }),
 
   locationStartReplay: (path: string, speed: number) => invoke<void>("location_start_replay", { path, speed }),
@@ -401,10 +493,21 @@ export const events = {
     listen<RegionProgress>("regions:progress", (e) => handler(e.payload)),
   onBuildProgress: (handler: (progress: StepProgress) => void): Promise<UnlistenFn> =>
     listen<StepProgress>("regions:build", (e) => handler(e.payload)),
+  /** Fraction 0 to 1 of the model download. */
+  onWhisperProgress: (handler: (fraction: number) => void): Promise<UnlistenFn> =>
+    listen<number>("whisper-progress", (e) => handler(e.payload)),
+  onCloseRequest: (handler: (request: number) => void): Promise<UnlistenFn> =>
+    listen<number>("app:close-request", (e) => handler(e.payload)),
   onError: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("app:error", (e) => handler(e.payload)),
 };
 
 export function isCommandError(e: unknown): e is CommandError {
   return typeof e === "object" && e !== null && "code" in e && "message" in e;
+}
+
+/** URL of a photo or voice note (`thumb`: a small JPEG of a photo), served by media.rs. */
+export function mediaUrl(id: string, thumb = false): string {
+  // Not `convertFileSrc(id + "?thumb")`: that would escape the "?".
+  return `${convertFileSrc("", "media")}${id}${thumb ? "?thumb" : ""}`;
 }

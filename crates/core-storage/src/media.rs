@@ -132,31 +132,39 @@ pub struct MediaRecord {
     pub updated_at_ms: i64,
     /// Incremented on every change; basis for synchronisation.
     pub rev: i64,
+    /// File name before the import, if known (packages from Trail carry none).
+    #[serde(default)]
+    pub original_name: Option<String>,
 }
 
 const MEDIA_COLUMNS: &str = "id, track_id, segment_id, kind, source, time_ms, lat, lon, file, text,
-    transcribed, created_at, updated_at, rev";
+    transcribed, created_at, updated_at, rev, original_name";
 
 impl Storage {
     /// Stores a medium. The track must exist, and the segment, if given, belong to it.
     pub fn add_media(&mut self, media: &NewMedia, now_ms: i64) -> Result<Uuid, StorageError> {
+        let id = Uuid::now_v7();
+        self.add_media_with_id(id, media, false, now_ms, now_ms)?;
+        Ok(id)
+    }
+
+    /// Stores a medium under a given id, e.g. from an imported package.
+    pub fn add_media_with_id(
+        &mut self,
+        id: Uuid,
+        media: &NewMedia,
+        transcribed: bool,
+        created_ms: i64,
+        updated_ms: i64,
+    ) -> Result<(), StorageError> {
         self.require_track(media.track_id)?;
         if let Some(segment) = media.segment_id {
-            let found: Option<i64> = self
-                .conn
-                .query_row(
-                    "SELECT 1 FROM track_segments WHERE id = ?1 AND track_id = ?2",
-                    params![segment, media.track_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            found.ok_or(StorageError::NotFound(segment))?;
+            self.require_segment_of(segment, media.track_id)?;
         }
-        let id = Uuid::now_v7();
         self.conn.execute(
             "INSERT INTO track_media (id, track_id, segment_id, kind, source, time_ms, lat, lon,
-                 file, text, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                 file, text, transcribed, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 media.track_id,
@@ -168,10 +176,74 @@ impl Storage {
                 media.lon,
                 media.file,
                 media.text,
-                now_ms
+                transcribed,
+                created_ms,
+                updated_ms
             ],
         )?;
-        Ok(id)
+        Ok(())
+    }
+
+    fn require_segment_of(&self, segment: Uuid, track: Uuid) -> Result<(), StorageError> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM track_segments WHERE id = ?1 AND track_id = ?2",
+                params![segment, track],
+                |row| row.get(0),
+            )
+            .optional()?;
+        found.map(|_| ()).ok_or(StorageError::NotFound(segment))
+    }
+
+    /// Whether a medium with this id exists, deleted ones (tombstones) included.
+    pub fn media_known(&self, id: Uuid) -> Result<bool, StorageError> {
+        let found: Option<i64> = self
+            .conn
+            .query_row("SELECT 1 FROM track_media WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Moves a medium to a segment of its track, or to the whole track (`None`).
+    pub fn set_media_segment(
+        &mut self,
+        id: Uuid,
+        segment: Option<Uuid>,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let track = self.media(id)?.track_id;
+        if let Some(segment) = segment {
+            self.require_segment_of(segment, track)?;
+        }
+        self.update_track(
+            id,
+            "UPDATE track_media SET segment_id = ?2, updated_at = ?3, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, segment, now_ms],
+        )
+    }
+
+    /// Forgets the file of a medium; the record and its text stay.
+    pub fn clear_media_file(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
+        self.update_track(
+            id,
+            "UPDATE track_media SET file = NULL, updated_at = ?2, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms],
+        )
+    }
+
+    /// Records the file name a medium had before the import.
+    pub fn set_media_original_name(&mut self, id: Uuid, name: &str) -> Result<(), StorageError> {
+        self.update_track(
+            id,
+            "UPDATE track_media SET original_name = ?2, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, name],
+        )
     }
 
     /// A medium that is not deleted.
@@ -246,6 +318,7 @@ struct RawMedia {
     created_at: i64,
     updated_at: i64,
     rev: i64,
+    original_name: Option<String>,
 }
 
 impl RawMedia {
@@ -265,6 +338,7 @@ impl RawMedia {
             created_at: row.get(11)?,
             updated_at: row.get(12)?,
             rev: row.get(13)?,
+            original_name: row.get(14)?,
         })
     }
 
@@ -285,6 +359,7 @@ impl RawMedia {
             created_at_ms: self.created_at,
             updated_at_ms: self.updated_at,
             rev: self.rev,
+            original_name: self.original_name,
         })
     }
 }

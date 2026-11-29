@@ -101,6 +101,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX track_media_track ON track_media (track_id);
     ",
+    // 6: the file name a medium had before it was imported (NULL if unknown)
+    "ALTER TABLE track_media ADD COLUMN original_name TEXT;",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {

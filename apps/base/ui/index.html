@@ -78,21 +78,40 @@
       </div>
 
       <div class="view" id="view-tours" hidden>
-        <section class="grow">
-          <h2 data-i18n="tracks.title"></h2>
+        <section id="tours">
           <div class="row">
-            <button id="track-import" data-i18n="tracks.import"></button>
+            <button id="track-import" class="primary" data-i18n="tours.import"></button>
           </div>
           <ul id="track-list"></ul>
-          <div id="track-detail" hidden>
-            <input id="track-name" type="text" />
-            <dl id="track-stats" class="stats"></dl>
-            <p id="track-dem-hint" class="hint"></p>
-            <div class="row">
-              <button id="track-export" data-i18n="tracks.export"></button>
-              <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
-            </div>
+        </section>
+
+        <section id="track-detail" hidden>
+          <input id="track-name" type="text" />
+          <dl id="track-stats" class="stats"></dl>
+          <p id="track-dem-hint" class="hint"></p>
+          <div class="row">
+            <button id="track-export" data-i18n="tracks.export"></button>
+            <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
           </div>
+          <div class="tabs" role="tablist">
+            <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
+            <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
+          </div>
+          <div id="tab-notes" class="tab" role="tabpanel">
+            <ul id="note-list"></ul>
+            <p id="note-none" class="hint" data-i18n="notes.none"></p>
+            <div id="note-editor" hidden>
+              <textarea id="note-text" rows="4"></textarea>
+              <div id="note-audio"></div>
+              <div class="row">
+                <span id="note-transcribe-wrap"><button id="note-transcribe" type="button" data-i18n="notes.transcribe"></button></span>
+                <button id="note-delete-audio" type="button" data-i18n="notes.delete_audio"></button>
+                <button id="note-delete" type="button" class="danger" data-i18n="notes.delete"></button>
+              </div>
+            </div>
+            <button id="note-new" type="button" data-i18n="notes.new"></button>
+          </div>
+          <ul id="tab-sections" class="tab" role="tabpanel" hidden></ul>
         </section>
 
       </div>
@@ -191,6 +210,21 @@
 
         </section>
 
+        <section id="speech">
+          <h2 data-i18n="speech.title"></h2>
+          <p id="speech-status" class="hint"></p>
+          <p id="speech-help" class="hint" data-i18n="speech.help" hidden></p>
+          <div class="row">
+            <button id="whisper-download" type="button" data-i18n="speech.download" hidden></button>
+            <button id="whisper-cancel" type="button" data-i18n="speech.cancel" hidden></button>
+            <span id="whisper-progress" role="status" hidden></span>
+          </div>
+          <label class="field">
+            <span data-i18n="speech.language"></span>
+            <select id="whisper-language"></select>
+          </label>
+        </section>
+
         <details id="about">
           <summary data-i18n="about.title"></summary>
           <p class="hint" data-i18n="about.data"></p>
@@ -205,6 +239,24 @@
     </aside>
     <div id="map-wrap">
       <main id="map"></main>
+      <div id="photo-viewer" class="floating" role="dialog" hidden>
+        <header>
+          <div>
+            <strong id="photo-title"></strong>
+            <span id="photo-date" class="meta"></span>
+          </div>
+          <button id="photo-close" type="button" class="icon"></button>
+        </header>
+        <img id="photo-image" alt="" />
+        <footer>
+          <button id="photo-prev" type="button" class="icon"></button>
+          <button id="photo-delete" type="button" class="icon danger"></button>
+          <button id="photo-next" type="button" class="icon"></button>
+        </footer>
+        <p id="photo-details" class="meta"></p>
+      </div>
+      <div id="photo-hover" class="floating" hidden></div>
+      <div id="filmstrip" class="floating" hidden></div>
       <details id="map-menu">
         <summary data-i18n="maps.menu"></summary>
         <label class="field">

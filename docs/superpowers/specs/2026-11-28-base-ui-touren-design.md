@@ -229,6 +229,10 @@ maßgeblich.** Base wird das Archiv, Trail ist der Sammler unterwegs.
   Base „Track aus Trail übernehmen?“. Bei Ja werden Track und Abschnitte ersetzt; Fotos und
   Notizen bleiben und werden über ihre Uhrzeit den neuen Abschnitten zugeordnet (ohne Zeit:
   ganze Tour). Bei Nein bleibt alles, neue Medien werden ebenso über die Uhrzeit zugeordnet.
+- Was zur ganzen Tour gehört, bleibt auch nach dem Ersetzen des Tracks bei der ganzen Tour
+  (Entscheidung des Nutzers).
+- Als geänderter Track zählt auch, wenn sich nur eine Sportart oder der Grund eines Abschnitts
+  geändert hat (Entscheidung des Nutzers).
 - Verworfene Möglichkeiten: „neuere Änderung gewinnt“ (kann Transkripte still überschreiben),
   „immer fragen“ (lästig bei vielen Fotos).
 

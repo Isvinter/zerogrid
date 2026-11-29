@@ -15,4 +15,6 @@ pub enum StorageError {
     SchemaTooNew { found: u32, supported: u32 },
     #[error("stored data is invalid: {0}")]
     Corrupt(String),
+    #[error("invalid request: {0}")]
+    Invalid(String),
 }

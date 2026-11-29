@@ -59,7 +59,7 @@ section.grow { flex: 1 0 auto; min-height: 200px; display: flex; flex-direction:
 .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .check { display: flex; align-items: center; gap: 6px; }
 .hint { color: var(--muted); margin: 4px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
-button, select, input[type="text"], input[type="number"] {
+button, select, textarea, input[type="text"], input[type="number"] {
   font: inherit; color: inherit; padding: 6px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg);
 }
@@ -69,7 +69,7 @@ select {
 }
 select option { background: var(--surface); color: var(--text); }
 input[type="checkbox"] { accent-color: var(--accent); }
-input[type="text"]:focus, input[type="number"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: 0.45; cursor: default; }
@@ -81,15 +81,51 @@ input[type="text"] { width: 100%; margin-bottom: 8px; }
 .stats div { display: flex; flex-direction: column; }
 .stats dt { color: var(--muted); font-size: 12px; }
 .stats dd { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
-#track-list { list-style: none; margin: 0 0 8px; padding: 0; overflow-y: auto; flex: 1 1 auto; min-height: 60px; max-height: 260px; }
+#track-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 260px; display: flex; flex-direction: column; gap: 4px; }
 #track-list li {
-  padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: var(--bg);
 }
-#track-list li:hover { background: var(--bg); }
+#track-list li:hover:not(.selected):not(.empty) { background: var(--line); }
 #track-list li.selected { background: var(--selected); color: var(--selected-text); }
 #track-list li.selected .meta { color: var(--selected-text); opacity: 0.8; }
+#track-list input[type="checkbox"] { margin: 0; flex: none; }
+#track-list input[type="checkbox"]:disabled { opacity: 1; cursor: default; }
+#track-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #track-list .meta { color: var(--muted); white-space: nowrap; }
-#track-list .empty { color: var(--muted); cursor: default; }
+#track-list .empty { color: var(--muted); cursor: default; background: none; }
+#tours .row { justify-content: flex-end; }
+.tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
+.tabs button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }
+.tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+#track-detail .tab[hidden] { display: none; }
+#tab-sections { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#tab-sections li {
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; background: var(--bg);
+}
+#tab-sections li:hover:not(.selected) { background: var(--line); }
+#tab-sections li.selected { background: var(--selected); color: var(--selected-text); }
+#note-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+#note-list li { flex: none; padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: var(--bg); }
+#note-list li:hover:not(.selected) { background: var(--line); }
+#note-list li.selected { background: var(--selected); color: var(--selected-text); }
+/* As wide as two icons, so that the times stay below each other. */
+#note-list .icon { display: flex; flex: none; gap: 4px; min-width: 36px; color: var(--muted); }
+#note-list [data-icon] { display: flex; }
+#note-list [data-icon][hidden] { display: none; }
+#note-list .meta { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+#note-list .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#note-list li.selected :is(.icon, .meta) { color: var(--selected-text); opacity: 0.8; }
+#note-none[hidden], #note-editor[hidden], #note-transcribe-wrap[hidden] { display: none; }
+#note-editor { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+#note-editor .row { margin: 0; }
+#note-text { display: block; width: 100%; min-height: 80px; resize: vertical; }
+#note-audio audio { display: block; width: 100%; }
+#note-new { margin-top: 8px; }
+#speech-status, #speech-help { white-space: pre-line; }
+#speech .row { margin-top: 8px; align-items: center; }
+#whisper-progress { color: var(--muted); font-variant-numeric: tabular-nums; }
+#tab-sections .meta { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#tab-sections li.selected .meta { color: var(--selected-text); opacity: 0.8; }
 .legend { list-style: none; display: flex; gap: 10px; margin: 0 0 10px; padding: 0; color: var(--muted); font-size: 12px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -2px; }
 input[type="range"] { flex: 1; accent-color: var(--accent); }
@@ -216,3 +252,35 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
   --panel: #ffffff; --bg: #f2f4f1; --text: #1c2420; --muted: #647069; --line: #dfe4e0; --danger: #b3261e;
   color-scheme: light; color: var(--text);
 }
+
+/* Photos of the selected tour, floating over the map. The map stays visible on the left. */
+.floating { position: absolute; z-index: 3; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); }
+.floating[hidden] { display: none; }
+button.icon { padding: 4px 10px; min-width: 34px; }
+button.icon svg { display: block; margin: auto; }
+#filmstrip {
+  left: 12px; right: 12px; bottom: 34px; height: 78px; padding: 8px;
+  display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden;
+}
+#filmstrip button { flex: none; width: 62px; height: 62px; padding: 0; overflow: hidden; border: 2px solid transparent; background: var(--bg); }
+#filmstrip button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#filmstrip button.selected { border-color: var(--accent); }
+#filmstrip button.add { font-size: 22px; color: var(--muted); }
+#photo-viewer {
+  /* Clear of the zoom buttons on the right and above the filmstrip. */
+  right: 52px; top: 12px; bottom: 124px; width: 46%;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+}
+#photo-viewer header, #photo-viewer footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#photo-viewer header div { display: flex; flex-direction: column; min-width: 0; }
+#photo-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--rail); border-radius: 6px; }
+#photo-viewer .meta, #photo-hover figcaption { color: var(--muted); font-size: 12px; }
+#photo-details { margin: 0; }
+/* Capped to the map, so that a group of many photos scrolls instead of covering it. */
+#photo-hover {
+  display: flex; gap: 8px; padding: 8px; flex-wrap: wrap; align-content: flex-start;
+  max-width: min(360px, calc(100% - 24px)); max-height: min(320px, calc(100% - 24px)); overflow-y: auto;
+}
+#photo-hover figure { margin: 0; cursor: pointer; }
+#photo-hover img { width: 96px; height: 72px; object-fit: cover; display: block; border-radius: 6px; }
+#photo-hover figure:hover img { outline: 2px solid var(--accent); }

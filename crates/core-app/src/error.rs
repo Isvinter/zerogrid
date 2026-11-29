@@ -41,6 +41,8 @@ pub enum AppError {
     ExportNoSpace,
     #[error("the package cannot be written: {0}")]
     Export(String),
+    #[error("not a tour package: {0}")]
+    TourPackage(String),
     #[error("unknown search category: {0}")]
     SearchCategory(String),
 }
@@ -74,6 +76,7 @@ impl AppError {
             AppError::MediaFile(_) => "media_file",
             AppError::ExportNoSpace => "export_no_space",
             AppError::Export(_) => "export_failed",
+            AppError::TourPackage(_) => "tour_package",
             AppError::SearchCategory(_) => "search_category",
         }
     }

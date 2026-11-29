@@ -515,6 +515,46 @@ fn edit_text_keeps_transcribed() {
     assert_eq!(cleared.record.file.as_deref(), Some("media/v.m4a"));
 }
 
+/// Without its audio, the text is all there is of a voice note.
+#[test]
+fn text_of_a_voice_note_without_audio_cannot_be_emptied() {
+    let app = open("only-text");
+    let track = finished_track(&app);
+    let file = media_file(&app, "o.m4a");
+    let id = app
+        .add_track_media(
+            track,
+            Some(0),
+            MediaInput {
+                kind: MediaKind::Voice,
+                source: MediaSource::Spoken,
+                ..library_input(file, None, None)
+            },
+        )
+        .unwrap()
+        .record
+        .id;
+    app.set_media_transcript(id, "Wir sind oben").unwrap();
+    app.delete_media_audio(id).unwrap();
+    for (empty, set) in [("", true), (" \n ", true), ("", false), ("  ", false)] {
+        let result = if set {
+            app.set_media_text(id, empty)
+        } else {
+            app.set_media_transcript(id, empty)
+        };
+        assert!(
+            matches!(result, Err(AppError::InvalidMedia)),
+            "{empty:?}: {result:?}"
+        );
+    }
+    let detail = app.track_detail(track).unwrap();
+    let kept = &detail.media[0].record;
+    assert_eq!(kept.text.as_deref(), Some("Wir sind oben"));
+    assert!(kept.transcribed);
+    let edited = app.set_media_text(id, "Ganz oben").unwrap();
+    assert_eq!(edited.record.text.as_deref(), Some("Ganz oben"));
+}
+
 #[test]
 fn empty_transcript_is_no_text() {
     let app = open("empty-transcript");
@@ -563,4 +603,26 @@ fn transcript_only_for_voice() {
             .as_deref(),
         Some("neu")
     );
+}
+
+#[test]
+fn media_path_resolves_files_in_the_media_folder_only() {
+    let app = open("media-path");
+    let track = finished_track(&app);
+    let file = media_file(&app, "p.jpg");
+    let added = app
+        .add_track_media(track, None, library_input(file, None, None))
+        .unwrap()
+        .record
+        .id;
+    assert_eq!(app.media_path(added), Some(app.media_dir().join("p.jpg")));
+    let text = app
+        .add_track_media(track, None, text_input("note"))
+        .unwrap()
+        .record
+        .id;
+    assert_eq!(app.media_path(text), None, "a text note has no file");
+    assert_eq!(app.media_path(Uuid::now_v7()), None);
+    app.delete_media(added).unwrap();
+    assert_eq!(app.media_path(added), None, "deleted");
 }

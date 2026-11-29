@@ -83,6 +83,9 @@ fn is_media_path(file: &str) -> bool {
     )
 }
 
+/// Settings key holding the transcription language.
+const WHISPER_LANGUAGE_KEY: &str = "whisper.language";
+
 fn check_file(data_dir: &Path, file: &str) -> Result<(), AppError> {
     if !is_media_path(file) {
         return Err(AppError::MediaFile(format!(
@@ -99,8 +102,17 @@ fn is_blank(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
 }
 
+/// Whether the text is all there is of the medium.
+fn needs_text(record: &MediaRecord) -> bool {
+    match record.kind {
+        MediaKind::Photo => false,
+        MediaKind::Voice => record.file.is_none(),
+        MediaKind::Text => true,
+    }
+}
+
 /// Checks that kind, source, file and text fit together, and the file.
-fn check(
+pub(crate) fn check(
     data_dir: &Path,
     kind: MediaKind,
     source: MediaSource,
@@ -111,7 +123,8 @@ fn check(
         MediaKind::Photo => {
             matches!(source, MediaSource::Camera | MediaSource::Library) && file.is_some()
         }
-        MediaKind::Voice => source == MediaSource::Spoken && file.is_some(),
+        // A voice note keeps its text when its audio is gone.
+        MediaKind::Voice => source == MediaSource::Spoken && (file.is_some() || !is_blank(text)),
         MediaKind::Text => source == MediaSource::Typed && file.is_none() && !is_blank(text),
     };
     if !fits {
@@ -124,6 +137,14 @@ impl App {
     /// The folder the app writes photos and voice notes into before adding them.
     pub fn media_dir(&self) -> std::path::PathBuf {
         self.shared.data_dir.join(MEDIA_DIR)
+    }
+
+    /// The file of a medium, for the app to serve; `None` if the medium is
+    /// unknown, deleted or has no file (a voice note whose audio is gone). Only
+    /// ever a file directly in `media/`, whatever the record says.
+    pub fn media_path(&self, id: Uuid) -> Option<std::path::PathBuf> {
+        let file = self.shared.inner().storage.media(id).ok()?.file?;
+        is_media_path(&file).then(|| self.shared.data_dir.join(file))
     }
 
     /// Adds a photo or note to the running recording, taken now at the last
@@ -201,12 +222,13 @@ impl App {
     }
 
     /// Sets the text of a photo or note; it keeps whether it was transcribed.
-    /// An empty text removes it, except from a text note: [`AppError::InvalidMedia`].
+    /// An empty text removes it, except where nothing else would be left, from a
+    /// text note or a voice note without audio: [`AppError::InvalidMedia`].
     pub fn set_media_text(&self, id: Uuid, text: &str) -> Result<MediaDetail, AppError> {
         let mut inner = self.shared.inner();
         let record = inner.storage.media(id)?;
         let text = (!text.trim().is_empty()).then_some(text);
-        if record.kind == MediaKind::Text && text.is_none() {
+        if text.is_none() && needs_text(&record) {
             return Err(AppError::InvalidMedia);
         }
         inner
@@ -217,16 +239,51 @@ impl App {
 
     /// Sets the text transcribed from a voice note; other media have no voice:
     /// [`AppError::InvalidMedia`]. Nothing recognised (an empty text) leaves the
-    /// note without text and not transcribed, to be tried again.
+    /// note without text and not transcribed, to be tried again; without its
+    /// audio it cannot be, so that is [`AppError::InvalidMedia`] too.
     pub fn set_media_transcript(&self, id: Uuid, text: &str) -> Result<MediaDetail, AppError> {
         let mut inner = self.shared.inner();
-        if inner.storage.media(id)?.kind != MediaKind::Voice {
+        let record = inner.storage.media(id)?;
+        let text = (!text.trim().is_empty()).then_some(text);
+        if record.kind != MediaKind::Voice || (text.is_none() && needs_text(&record)) {
             return Err(AppError::InvalidMedia);
         }
-        let text = (!text.trim().is_empty()).then_some(text);
         inner
             .storage
             .set_media_text(id, text, text.is_some(), now_ms())?;
+        detail_of(&inner.storage, id)
+    }
+
+    /// The language voice notes are transcribed in: `de` (default) or `auto`.
+    pub fn whisper_language(&self) -> Result<String, AppError> {
+        let stored = self.shared.inner().storage.setting(WHISPER_LANGUAGE_KEY)?;
+        Ok(stored
+            .filter(|l| l == "auto")
+            .unwrap_or_else(|| "de".to_owned()))
+    }
+
+    /// `language` is `de` or `auto`; anything else: [`AppError::InvalidMedia`].
+    pub fn set_whisper_language(&self, language: &str) -> Result<(), AppError> {
+        if !matches!(language, "de" | "auto") {
+            return Err(AppError::InvalidMedia);
+        }
+        Ok(self
+            .shared
+            .inner()
+            .storage
+            .set_setting(WHISPER_LANGUAGE_KEY, language, now_ms())?)
+    }
+
+    /// Deletes the audio of a voice note and keeps its text; only for one
+    /// that has a text, else [`AppError::InvalidMedia`].
+    pub fn delete_media_audio(&self, id: Uuid) -> Result<MediaDetail, AppError> {
+        let mut inner = self.shared.inner();
+        let record = inner.storage.media(id)?;
+        if record.kind != MediaKind::Voice || is_blank(record.text.as_deref()) {
+            return Err(AppError::InvalidMedia);
+        }
+        inner.storage.clear_media_file(id, now_ms())?;
+        remove_media_files(&self.shared.data_dir, std::slice::from_ref(&record));
         detail_of(&inner.storage, id)
     }
 

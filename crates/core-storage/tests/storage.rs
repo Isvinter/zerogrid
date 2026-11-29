@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use core_storage::{Storage, StorageError, TrackState};
+use core_storage::{MediaKind, MediaSource, NewMedia, Presence, Storage, StorageError, TrackState};
 use core_track::{Activity, Segment, SegmentReason, StatsParams, Track, TrackPoint, compute_stats};
 use uuid::Uuid;
 
@@ -460,6 +460,138 @@ fn set_segment_activity_changes_one_and_bumps_rev() {
     assert_eq!(record.updated_at_ms, 5000);
     assert!(matches!(
         db.set_segment_activity(id, 7, Activity::Hike, 6000),
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+fn two_segment_track() -> Track {
+    let seg = |i: i64, reason| Segment {
+        points: vec![point(i), point(i + 1)],
+        activity: Some(Activity::Hike),
+        reason,
+    };
+    Track {
+        name: Some("Tour".into()),
+        activity: Some(Activity::Hike),
+        segments: vec![seg(0, SegmentReason::Start), seg(10, SegmentReason::Rest)],
+    }
+}
+
+fn stats_of(track: &Track) -> core_track::TrackStats {
+    compute_stats(track, &StatsParams::for_activity(Activity::Hike))
+}
+
+#[test]
+fn import_track_with_ids_keeps_ids() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let id = Uuid::now_v7();
+    let segs = [Uuid::now_v7(), Uuid::now_v7()];
+    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &stats_of(&track), 5)
+        .unwrap();
+    assert_eq!(db.segment_ids(id).unwrap(), segs);
+    assert_eq!(db.load_track(id).unwrap().segments, track.segments);
+
+    let err = db
+        .import_track_with_ids(
+            Uuid::now_v7(),
+            &segs[..1],
+            &track,
+            Activity::Hike,
+            &stats_of(&track),
+            5,
+        )
+        .unwrap_err();
+    assert!(matches!(err, StorageError::Invalid(_)));
+}
+
+#[test]
+fn track_presence_sees_tombstones() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let id = db
+        .create_track(None, Activity::Bike, TrackState::Finished, 1)
+        .unwrap();
+    assert_eq!(db.track_presence(id).unwrap(), Presence::Live);
+    db.delete_track(id, 2).unwrap();
+    assert_eq!(db.track_presence(id).unwrap(), Presence::Deleted);
+    assert_eq!(db.track_presence(Uuid::now_v7()).unwrap(), Presence::Absent);
+}
+
+#[test]
+fn purge_track_removes_everything() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let segs = [Uuid::now_v7(), Uuid::now_v7()];
+    let id = Uuid::now_v7();
+    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &stats_of(&track), 5)
+        .unwrap();
+    let media = Uuid::now_v7();
+    db.add_media_with_id(
+        media,
+        &NewMedia {
+            track_id: id,
+            segment_id: Some(segs[0]),
+            kind: MediaKind::Text,
+            source: MediaSource::Typed,
+            time_ms: None,
+            lat: None,
+            lon: None,
+            file: None,
+            text: Some("x"),
+        },
+        false,
+        5,
+        5,
+    )
+    .unwrap();
+    db.delete_track(id, 6).unwrap();
+    db.purge_track(id).unwrap();
+    assert_eq!(db.track_presence(id).unwrap(), Presence::Absent);
+    assert!(!db.media_known(media).unwrap());
+    assert!(db.segment_ids(id).unwrap().is_empty());
+    // The id can be used again.
+    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &stats_of(&track), 7)
+        .unwrap();
+    assert_eq!(db.load_track(id).unwrap().segments, track.segments);
+}
+
+#[test]
+fn replace_segments_swaps_points_and_ids() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let id = Uuid::now_v7();
+    let old = [Uuid::now_v7(), Uuid::now_v7()];
+    db.import_track_with_ids(id, &old, &track, Activity::Hike, &stats_of(&track), 5)
+        .unwrap();
+    let rev = db.track(id).unwrap().rev;
+
+    let new = Track {
+        name: None,
+        activity: Some(Activity::Hike),
+        segments: vec![
+            Segment {
+                points: vec![point(20)],
+                activity: Some(Activity::Bike),
+                reason: SegmentReason::Gap,
+            },
+            track.segments[0].clone(),
+        ],
+    };
+    let ids = [Uuid::now_v7(), old[0]];
+    db.replace_segments(id, &ids, &new, &stats_of(&new), 9)
+        .unwrap();
+    assert_eq!(db.segment_ids(id).unwrap(), ids);
+    assert_eq!(db.load_track(id).unwrap().segments, new.segments);
+    let rec = db.track(id).unwrap();
+    assert_eq!(rec.rev, rev + 1);
+    assert_eq!(rec.updated_at_ms, 9);
+
+    let err = db
+        .replace_segments(id, &ids[..1], &new, &stats_of(&new), 10)
+        .unwrap_err();
+    assert!(matches!(err, StorageError::Invalid(_)));
+    assert!(matches!(
+        db.replace_segments(Uuid::now_v7(), &ids, &new, &stats_of(&new), 10),
         Err(StorageError::NotFound(_))
     ));
 }

@@ -1,5 +1,6 @@
 /** Wires the page to the core. Rendering and input handling only. */
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import {
   ACTIVITIES,
   api,
@@ -11,7 +12,7 @@ import {
   type SourceStatus,
   type TrackRecord,
 } from "./api";
-import { dateTime, distance, elevation, renderRows, renderStats, statsRows } from "./format";
+import { dateTime, renderStats } from "./format";
 import { t, translateDocument, type MessageKey } from "./i18n";
 import { MapView, type BaseStyle } from "./map";
 import { RegionsPanel } from "./regions";
@@ -21,6 +22,10 @@ import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
+import { NotesTab } from "./notes";
+import { PhotoStrip } from "./photos";
+import { SpeechSettings } from "./speech";
+import { ToursPanel } from "./tours";
 import "./style.css";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -31,9 +36,11 @@ const shell = new Shell((section) => {
   search.setActive(section === "plan");
   regions.setActive(section === "maps");
   view.setTrackVisible(section === "tours");
+  photos.setActive(section === "tours");
+  notes.setActive(section === "tours");
+  // whisper-cli may have been installed while Base runs.
+  if (section === "tours" || section === "settings") speech.refresh().catch(showError);
 });
-let tracks: TrackRecord[] = [];
-let selectedTrack: string | null = null;
 
 // --- messages ---------------------------------------------------------------
 
@@ -44,15 +51,19 @@ function showMessage(text: string, kind: "info" | "error" = "info"): void {
 }
 
 function showError(e: unknown): void {
+  showMessage(describeError(e), "error");
+}
+
+/** Logs an error and returns its text for the user. */
+function describeError(e: unknown): string {
   if (isCommandError(e)) {
     const key = `error.${e.code}` as MessageKey;
     const known = key in errorKeys;
-    showMessage(`${known ? t(key) : t("error.unknown")} (${e.message})`, "error");
     api.log("error", `${e.code}: ${e.message}`);
-  } else {
-    showMessage(`${t("error.unknown")} (${String(e)})`, "error");
-    api.log("error", String(e));
+    return `${known ? t(key) : t("error.unknown")} (${e.message})`;
   }
+  api.log("error", String(e));
+  return `${t("error.unknown")} (${String(e)})`;
 }
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -91,6 +102,12 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.route_plan": true,
   "error.no_route_planned": true,
   "error.share": true,
+  "error.tour_package": true,
+  "error.whisper_missing": true,
+  "error.whisper_model_missing": true,
+  "error.media_no_audio": true,
+  "error.transcribe_failed": true,
+  "error.whisper_download": true,
 };
 
 /** Runs a user action and reports failures in the message line. */
@@ -143,68 +160,6 @@ async function loadRecordingState(): Promise<void> {
   view.setLiveLine(state.line);
   renderRecording(state.status);
   renderRecovery(state.interrupted);
-}
-
-// --- tracks -----------------------------------------------------------------
-
-function trackTitle(track: TrackRecord): string {
-  return track.name ?? t("tracks.unnamed", { date: dateTime(track.started_at_ms ?? track.created_at_ms) });
-}
-
-function renderTrackList(): void {
-  const list = $("track-list");
-  if (tracks.length === 0) {
-    const empty = document.createElement("li");
-    empty.className = "empty";
-    empty.textContent = t("tracks.empty");
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(
-    ...tracks.map((track) => {
-      const item = document.createElement("li");
-      item.dataset.id = track.id;
-      item.classList.toggle("selected", track.id === selectedTrack);
-      const title = document.createElement("span");
-      title.textContent = trackTitle(track);
-      const meta = document.createElement("span");
-      meta.className = "meta";
-      meta.textContent = `${t(`activity.${track.activity}`)} · ${track.stats ? distance(track.stats.distance_m) : "–"}`;
-      item.append(title, meta);
-      item.addEventListener("click", action(() => selectTrack(track.id)));
-      return item;
-    }),
-  );
-}
-
-async function refreshTracks(): Promise<void> {
-  tracks = (await api.tracksList()).filter((track) => track.state === "finished");
-  if (selectedTrack && !tracks.some((track) => track.id === selectedTrack)) await selectTrack(null);
-  renderTrackList();
-}
-
-async function selectTrack(id: string | null): Promise<void> {
-  selectedTrack = id;
-  renderTrackList();
-  $("track-detail").hidden = id === null;
-  if (id === null) {
-    view.showTrack([]);
-    return;
-  }
-  const detail = await api.trackDetail(id);
-  $<HTMLInputElement>("track-name").value = trackTitle(detail.record);
-  const rows = detail.record.stats ? statsRows(detail.record.stats) : [];
-  const dem = detail.dem_stats;
-  if (dem) {
-    rows.push(
-      ["stats.ascent_dem", elevation(dem.ascent_m)],
-      ["stats.descent_dem", elevation(dem.descent_m)],
-      ["stats.elevation_dem", `${elevation(dem.min_ele_m)} / ${elevation(dem.max_ele_m)}`],
-    );
-  }
-  renderRows($("track-stats"), rows);
-  $("track-dem-hint").textContent = dem ? t("tracks.dem_hint") : "";
-  view.showTrack(detail.line);
 }
 
 // --- location ---------------------------------------------------------------
@@ -297,6 +252,54 @@ const search = new SearchPanel(view, {
   showError,
 });
 const share = new SharePanel({ showMessage: (text) => showMessage(text), showError });
+const tours = new ToursPanel(view, {
+  showMessage: (text) => showMessage(text),
+  showError,
+  describeError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  gpxActivity: selectedActivity,
+});
+const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
+const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
+const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showError });
+
+// --- closing ----------------------------------------------------------------
+
+/** How long closing waits for notes being saved; shorter than the limit for the answer in close.rs. */
+const CLOSE_WAIT_MS = 3000;
+/** `notes.newEdits()` when the window stayed open because of a failed save. */
+let warnedAt: number | null = null;
+
+/**
+ * Saves the notes before the window closes. If that fails, the window stays
+ * open once; the next try closes it, unless there was a new edit, which may
+ * fail as well, or everything was saved in between. Should this page hang,
+ * close.rs closes the window without an answer.
+ */
+async function watchClose(): Promise<void> {
+  await events.onCloseRequest((request) => void answerClose(request).catch(showError));
+  await api.closeWatched();
+}
+
+async function answerClose(request: number): Promise<void> {
+  let keep = false;
+  try {
+    const result = await notes.flush(CLOSE_WAIT_MS);
+    if (result === "saved") warnedAt = null;
+    keep = result === "failed" && warnedAt !== notes.newEdits();
+  } catch (e) {
+    // An error here must not keep the window open.
+    api.log("error", `closing: ${String(e)}`);
+  }
+  // The answer comes first: however long the message is read, the page does not count as hung.
+  const answered = api.closeAnswer(request, keep);
+  if (keep) {
+    warnedAt = notes.newEdits();
+    showMessage(t("notes.close_failed"), "error");
+    $("message").scrollIntoView({ block: "nearest" });
+  }
+  await answered;
+}
 
 // --- wiring -----------------------------------------------------------------
 
@@ -315,6 +318,7 @@ async function start(): Promise<void> {
   translateDocument();
   // Show a section at once, so that a failure further down still leaves a usable panel.
   shell.show(Shell.saved());
+  await watchClose();
   fillSelect(
     $<HTMLSelectElement>("activity"),
     ACTIVITIES.map((a) => [a, t(`activity.${a}`)]),
@@ -361,7 +365,7 @@ async function start(): Promise<void> {
       renderRecording(await api.recordingStart(selectedActivity()));
       // Starting anew finishes an interrupted recording; it is a track now.
       renderRecovery(null);
-      await refreshTracks();
+      await tours.refresh();
     }),
   );
   $("rec-pause").addEventListener("click", action(async () => renderRecording(await api.recordingPause())));
@@ -371,10 +375,10 @@ async function start(): Promise<void> {
     action(async () => {
       const record = await api.recordingStop();
       view.setLiveLine([]);
-      await refreshTracks();
+      await tours.refresh();
       if (record) {
         showMessage(t("recording.saved"));
-        await selectTrack(record.id);
+        await tours.select(record.id);
         shell.show("tours");
       } else {
         showMessage(t("recording.discarded"));
@@ -396,9 +400,9 @@ async function start(): Promise<void> {
     action(async () => {
       const record = await api.recordingFinishInterrupted();
       renderRecovery(null);
-      await refreshTracks();
+      await tours.refresh();
       if (record) {
-        await selectTrack(record.id);
+        await tours.select(record.id);
         shell.show("tours");
       }
     }),
@@ -424,63 +428,21 @@ async function start(): Promise<void> {
     view.followPosition = (e.target as HTMLInputElement).checked;
   });
 
-  $("track-import").addEventListener(
-    "click",
-    action(async () => {
-      const path = await open({ multiple: false, filters: gpxFilter() });
-      if (typeof path !== "string") return;
-      let imported: TrackRecord[];
-      try {
-        imported = await api.trackImportGpx(path, null);
-        showMessage(t("tracks.imported", { count: imported.length }));
-      } catch (e) {
-        if (!isCommandError(e) || e.code !== "activity_required") throw e;
-        const activity = selectedActivity();
-        imported = await api.trackImportGpx(path, activity);
-        showMessage(t("tracks.imported_as", { activity: t(`activity.${activity}`) }));
-      }
-      await refreshTracks();
-      if (imported[0]) await selectTrack(imported[0].id);
-    }),
-  );
-  $("track-export").addEventListener(
-    "click",
-    action(async () => {
-      if (!selectedTrack) return;
-      const name = $<HTMLInputElement>("track-name").value.replace(/[^\p{L}\p{N} ._-]/gu, "_");
-      const path = await save({ defaultPath: `${name}.gpx`, filters: gpxFilter() });
-      if (!path) return;
-      await api.trackExportGpx(selectedTrack, path);
-      showMessage(t("tracks.exported", { path }));
-    }),
-  );
-  $("track-delete").addEventListener(
-    "click",
-    action(async () => {
-      if (!selectedTrack) return;
-      await api.trackDelete(selectedTrack);
-      await selectTrack(null);
-      await refreshTracks();
-    }),
-  );
-  $<HTMLInputElement>("track-name").addEventListener(
-    "change",
-    action(async () => {
-      const name = $<HTMLInputElement>("track-name").value.trim();
-      if (!selectedTrack || name === "") return;
-      await api.trackRename(selectedTrack, name);
-      await refreshTracks();
-    }),
-  );
+  // Files dropped on the window belong to "Touren" only.
+  await getCurrentWebview().onDragDropEvent((e) => {
+    const drop = e.payload;
+    if (drop.type === "drop" && shell.current() === "tours") action(() => tours.importPaths(drop.paths))();
+  });
 
   const initial = await regions.refresh();
   if (initial?.installed_bounds) view.showBounds(initial.installed_bounds);
   await route.start();
   search.start();
   await share.refresh();
+  await speech.start();
   await loadRecordingState();
-  await refreshTracks();
-  await runDiagnostics(view, route);
+  await tours.refresh();
+  await runDiagnostics(view, route, tours, notes);
 }
 
 start().catch(showError);
