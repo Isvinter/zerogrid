@@ -15,6 +15,8 @@ const BOTTOM = 124;
 const FREE_LEFT = 200;
 /** ... unless the view would become narrower than this and its handles hard to reach. */
 const NARROWEST = 120;
+/** Smaller mouse movements along a side are a shaky click and do not resize it. */
+const MIN_MOVE = 3;
 /** Part of the map's width the view takes by default. */
 const DEFAULT_WIDTH = 0.46;
 
@@ -78,9 +80,12 @@ interface Drag {
   y: number;
   /** The size shown at the start; the wanted one may be larger than the map allows. */
   size: Size;
-  width: boolean;
-  height: boolean;
-  moved: boolean;
+  /** The wanted size at the start. */
+  wanted: WantedSize;
+  /** The sides this handle moves. */
+  sides: (keyof Size)[];
+  /** The sides moved far enough to be resized. */
+  moved: Set<keyof Size>;
 }
 
 /** Sizes the photo view, which hangs in the top right corner of the map, and drags its handles. */
@@ -109,7 +114,9 @@ export class PhotoSize {
     window.removeEventListener("mouseup", this.release);
     this.wrap.classList.remove("resizing");
     this.wrap.style.cursor = "";
-    if (drag.moved) localStorage.setItem(PHOTO_SIZE_KEY, JSON.stringify(this.wanted));
+    if (this.wanted.width !== drag.wanted.width || this.wanted.height !== drag.wanted.height) {
+      localStorage.setItem(PHOTO_SIZE_KEY, JSON.stringify(this.wanted));
+    }
   }
 
   private mapSize(): Size {
@@ -138,9 +145,9 @@ export class PhotoSize {
       x: e.clientX,
       y: e.clientY,
       size: fitPhotoSize(this.wanted, this.mapSize()),
-      width: edge !== "bottom",
-      height: edge !== "left",
-      moved: false,
+      wanted: { ...this.wanted },
+      sides: edge === "left" ? ["width"] : edge === "bottom" ? ["height"] : ["width", "height"],
+      moved: new Set(),
     };
     // The map does not see the mouse meanwhile, see style.css.
     this.wrap.classList.add("resizing");
@@ -157,14 +164,17 @@ export class PhotoSize {
       this.stop();
       return;
     }
-    const dx = drag.width ? e.clientX - drag.x : 0;
-    const dy = drag.height ? e.clientY - drag.y : 0;
-    if (!drag.moved && dx === 0 && dy === 0) return;
-    drag.moved = true;
-    const size = fitPhotoSize({ width: drag.size.width - dx, height: drag.size.height + dy }, this.mapSize());
-    // The other measure stays as wanted, even if the map has no room for it now.
-    if (drag.width) this.wanted.width = size.width;
-    if (drag.height) this.wanted.height = size.height;
+    const by: Size = { width: drag.x - e.clientX, height: e.clientY - drag.y };
+    const size = fitPhotoSize(
+      { width: drag.size.width + by.width, height: drag.size.height + by.height },
+      this.mapSize(),
+    );
+    for (const side of drag.sides) {
+      if (Math.abs(by[side]) >= MIN_MOVE) drag.moved.add(side);
+      if (!drag.moved.has(side)) continue;
+      // A side shown as before stays as wanted, even if the map has no room for that now.
+      this.wanted[side] = size[side] === drag.size[side] ? drag.wanted[side] : size[side];
+    }
     this.apply();
   };
 

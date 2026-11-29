@@ -2108,6 +2108,30 @@ async function tourChecks(
     return wrong.length === 0 || wrong.map((button) => button.id);
   });
 
+  await check("late_photo_stays_out_of_other_views", async () => {
+    const held = gate();
+    let waiting = false;
+    // Nothing is deleted; the next photo is to open once this is over.
+    api.mediaDelete = async () => {
+      waiting = true;
+      await held.opened;
+    };
+    clickElement(strip()[0]!);
+    await sleep(700);
+    clickElement(el("photo-delete"));
+    await until("photo being deleted", () => waiting);
+    await openView("plan");
+    const before = view.map.getCenter();
+    held.open();
+    await sleep(900);
+    const after = view.map.getCenter();
+    const closed = el("photo-viewer").hidden;
+    await openView("tours");
+    const still = before.lng === after.lng && before.lat === after.lat;
+    if (!el("photo-viewer").hidden) clickElement(el("photo-close"));
+    return (closed && still) || { closed, before, after };
+  });
+
   // Last, as a queue that does not recover loses every later edit.
   await check("save_queue_recovers", async () => {
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
@@ -2131,7 +2155,6 @@ async function tourChecks(
   return second;
 }
 
-/** Imports a tour package twice through the "Touren" section and checks what it shows. */
 /** The colour of the map `dx` pixels right of a place. */
 async function mapPixel(view: MapView, at: { lat: number; lon: number }, dx: number): Promise<number[]> {
   const canvas = view.map.getCanvas();
@@ -2572,6 +2595,46 @@ async function photoSizeSelfTest(
     return allTrue(found);
   });
 
+  await check("size_small_moves_ignored", async () => {
+    const found: unknown[] = [];
+    doubleClick(photoGrip("corner"));
+    const start = photoViewSize();
+    for (const [edge, dx, dy] of [["left", 0, 0], ["left", 2, 0], ["bottom", 0, -2], ["corner", 2, -2]] as const) {
+      drag(photoGrip(edge), dx, dy);
+      found.push((saved() === null && sameSize(photoViewSize(), start)) || [edge, dx, dy, saved()]);
+      doubleClick(photoGrip("corner"));
+    }
+    // Each side for itself: down with a little sideways movement changes only the height.
+    drag(photoGrip("corner"), 2, -60);
+    found.push(savedIs(null, start.height - 60) || saved());
+    return allTrue(found);
+  });
+
+  await check("size_unchanged_side_keeps_saved", async () => {
+    const found: unknown[] = [];
+    try {
+      resizeTo(600, 500);
+      wrap.style.flex = "0 0 600px";
+      await until("smaller", () => Math.abs(photoViewSize().width - 348) <= 1, 3000);
+      // Outwards there is no room: nothing changes on the screen.
+      drag(photoGrip("left"), -80, 0);
+      found.push(savedIs(600, 500) || saved());
+      drag(photoGrip("corner"), -80, -40);
+      found.push(savedIs(600, 460) || saved());
+    } finally {
+      wrap.style.flex = "";
+    }
+    await until("larger again", () => Math.abs(photoViewSize().width - 600) <= 1, 3000).catch(() => undefined);
+    found.push(sameSize(photoViewSize(), { width: 600, height: 460 }) || photoViewSize());
+    // Dragged there and back.
+    doubleClick(photoGrip("corner"));
+    const end = drag(photoGrip("left"), 60, 0, { release: false });
+    mouseAt("mousemove", end.x - 60, end.y, 1);
+    mouseAt("mouseup", end.x - 60, end.y, 0);
+    found.push(saved() === null || saved());
+    return allTrue(found);
+  });
+
   await check("size_lost_mouseup", async () => {
     const found: unknown[] = [];
     resizeTo(500, 500);
@@ -2732,6 +2795,7 @@ async function afterReload({ stage, report, shown }: Reloaded): Promise<void> {
   await api.probeReport(report);
 }
 
+/** Imports a tour package twice through the "Touren" section and checks what it shows. */
 async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, zip: string): Promise<void> {
   const kept = sessionStorage.getItem(RELOAD_KEY);
   if (kept !== null) {

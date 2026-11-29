@@ -237,7 +237,8 @@ export class PhotoStrip {
 
   /** Opens a photo large and moves the map to its place, keeping the zoom. */
   private open(id: string): void {
-    if (!this.labels.has(id)) return;
+    // Not active: "Touren" was left while the photo was being loaded.
+    if (!this.active || !this.labels.has(id)) return;
     this.current = id;
     this.hideHover();
     $("photo-viewer").hidden = false;
