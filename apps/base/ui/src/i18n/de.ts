@@ -76,6 +76,7 @@ export const de = {
   "photos.label": "Foto {n} · {time}",
   "photos.label_untimed": "Foto {n}",
   "photos.strip": "Fotos der Tour",
+  "photos.resize": "Ziehen ändert die Größe, Doppelklick setzt sie zurück",
   "photos.add": "Fotos hinzufügen",
   "photos.close": "Schließen",
   "photos.prev": "Vorheriges Foto",

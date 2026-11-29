@@ -8,6 +8,7 @@ import { dateTime } from "./format";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView, PhotoPin } from "./map";
+import { PhotoSize } from "./photo-size";
 import { clock, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
 
 export type { PhotoPin } from "./map";
@@ -102,6 +103,7 @@ export class PhotoStrip {
   private active = false;
   private hoverTimer: number | undefined;
   private overHover = false;
+  private readonly size: PhotoSize;
 
   constructor(
     private readonly view: MapView,
@@ -114,6 +116,11 @@ export class PhotoStrip {
       button.innerHTML = PHOTO_ICONS[name];
       button.title = t(`photos.${name}`);
       button.setAttribute("aria-label", t(`photos.${name}`));
+    }
+    this.size = new PhotoSize($("photo-viewer"), $("map-wrap"));
+    for (const grip of document.querySelectorAll<HTMLElement>("#photo-viewer .photo-resize")) {
+      grip.addEventListener("mousedown", () => this.hideHover());
+      if (grip.dataset.edge === "corner") grip.title = t("photos.resize");
     }
     $("photo-close").addEventListener("click", () => this.close());
     $("photo-prev").addEventListener("click", () => this.step(-1));
@@ -281,6 +288,7 @@ export class PhotoStrip {
   }
 
   private close(): void {
+    this.size.stop();
     this.current = null;
     $("photo-viewer").hidden = true;
     for (const button of document.querySelectorAll<HTMLElement>("#filmstrip button.selected")) {

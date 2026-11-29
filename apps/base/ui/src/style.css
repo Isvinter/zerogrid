@@ -255,7 +255,8 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 
 /* Photos of the selected tour, floating over the map. The map stays visible on the left. */
 .floating { position: absolute; z-index: 3; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); }
-.floating[hidden] { display: none; }
+/* Wins over the `display` of each window, whose id counts more than this selector. */
+.floating[hidden] { display: none !important; }
 button.icon { padding: 4px 10px; min-width: 34px; }
 button.icon svg { display: block; margin: auto; }
 #filmstrip {
@@ -267,8 +268,8 @@ button.icon svg { display: block; margin: auto; }
 #filmstrip button.selected { border-color: var(--accent); }
 #filmstrip button.add { font-size: 22px; color: var(--muted); }
 #photo-viewer {
-  /* Clear of the zoom buttons on the right and above the filmstrip. */
-  right: 52px; top: 12px; bottom: 124px; width: 46%;
+  /* Clear of the zoom buttons on the right. The size comes from photo-size.ts. */
+  right: 52px; top: 12px;
   display: flex; flex-direction: column; gap: 8px; padding: 10px;
 }
 #photo-viewer header, #photo-viewer footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -276,6 +277,18 @@ button.icon svg { display: block; margin: auto; }
 #photo-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--rail); border-radius: 6px; }
 #photo-viewer .meta, #photo-hover figcaption { color: var(--muted); font-size: 12px; }
 #photo-details { margin: 0; }
+/* Handles to resize the view, half outside of it. */
+.photo-resize { position: absolute; }
+.photo-resize[data-edge="left"] { left: -5px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; }
+.photo-resize[data-edge="bottom"] { left: 0; right: 0; bottom: -5px; height: 10px; cursor: ns-resize; }
+.photo-resize[data-edge="corner"] { left: -5px; bottom: -5px; width: 18px; height: 18px; cursor: nesw-resize; }
+.photo-resize[data-edge="corner"]::after {
+  content: ""; position: absolute; left: 7px; bottom: 7px; width: 8px; height: 8px;
+  border: solid var(--muted); border-width: 0 0 2px 2px; border-bottom-left-radius: 4px;
+}
+.photo-resize[data-edge="corner"]:hover::after { border-color: var(--accent); }
+#map-wrap.resizing { user-select: none; -webkit-user-select: none; }
+#map-wrap.resizing :is(#map, #photo-hover) { pointer-events: none; }
 /* Capped to the map, so that a group of many photos scrolls instead of covering it. */
 #photo-hover {
   display: flex; gap: 8px; padding: 8px; flex-wrap: wrap; align-content: flex-start;

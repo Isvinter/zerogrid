@@ -34,6 +34,7 @@ import { t } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
+import { fitPhotoSize, parseWanted, PHOTO_SIZE_KEY, type Size } from "./photo-size";
 import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
 import type { ToursPanel } from "./tours";
@@ -2327,7 +2328,346 @@ async function tourColorsSelfTest(
   return Object.values(results).every((result) => result === true);
 }
 
+/** The size of the photo view as shown. */
+function photoViewSize(): Size {
+  const { width, height } = document.getElementById("photo-viewer")!.getBoundingClientRect();
+  return { width: Math.round(width), height: Math.round(height) };
+}
+
+const sameSize = (a: Size, b: Size) => Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+
+/** A handle of the photo view. */
+function photoGrip(edge: "left" | "bottom" | "corner"): HTMLElement {
+  const grip = document.querySelector<HTMLElement>(`#photo-viewer .photo-resize[data-edge="${edge}"]`);
+  if (!grip) throw new Error(`no handle "${edge}"`);
+  return grip;
+}
+
+/** Sends a mouse event to what is at this point of the page, as a real mouse does. */
+function mouseAt(type: string, x: number, y: number, buttons: number): void {
+  const target = document.elementFromPoint(x, y) ?? document.body;
+  target.dispatchEvent(
+    new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons, bubbles: true, cancelable: true }),
+  );
+}
+
+/** Drags `el` with real mouse events; returns where the mouse ends. */
+function drag(el: HTMLElement, dx: number, dy: number, { release = true } = {}): { x: number; y: number } {
+  const box = el.getBoundingClientRect();
+  const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+  el.dispatchEvent(
+    new MouseEvent("mousedown", { clientX: x, clientY: y, button: 0, buttons: 1, bubbles: true, cancelable: true }),
+  );
+  mouseAt("mousemove", x + dx / 2, y + dy / 2, 1);
+  mouseAt("mousemove", x + dx, y + dy, 1);
+  if (release) mouseAt("mouseup", x + dx, y + dy, 0);
+  return { x: x + dx, y: y + dy };
+}
+
+function doubleClick(el: HTMLElement): void {
+  clickElement(el);
+  clickElement(el);
+  const box = el.getBoundingClientRect();
+  mouseAt("dblclick", box.left + box.width / 2, box.top + box.height / 2, 0);
+}
+
+/** The size of the large photo view: rules, default, handles, limits and what is remembered. */
+async function photoSizeSelfTest(view: MapView, report: Record<string, unknown>): Promise<boolean> {
+  const results: Record<string, unknown> = {};
+  report.photo_size = results;
+  const check = checksInto(results);
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const wrap = el("map-wrap");
+  const wrapSize = (): Size => ({ width: wrap.clientWidth, height: wrap.clientHeight });
+  const none = { width: null, height: null };
+  const saved = () => localStorage.getItem(PHOTO_SIZE_KEY);
+  const savedIs = (width: number | null, height: number | null) => {
+    const value = parseWanted(saved());
+    const near = (a: number | null, b: number | null) => (a === null || b === null ? a === b : Math.abs(a - b) <= 1);
+    return saved() !== null && near(value.width, width) && near(value.height, height);
+  };
+  const openPhoto = async () => {
+    if (!el("photo-viewer").hidden) return;
+    clickElement(document.querySelector<HTMLElement>("#filmstrip button[data-id]")!);
+    await until("photo open", () => !el("photo-viewer").hidden);
+    await sleep(600); // The map glides to the photo's place.
+  };
+  /** Brings the view to this size by dragging, from the default size. */
+  const resizeTo = (width: number, height: number) => {
+    doubleClick(photoGrip("corner"));
+    const now = photoViewSize();
+    drag(photoGrip("corner"), now.width - width, height - now.height);
+  };
+  const corner = () => {
+    const box = el("photo-viewer").getBoundingClientRect();
+    return `${Math.round(box.right - wrap.getBoundingClientRect().right)} ${Math.round(box.top)}`;
+  };
+  const photoInside = () => {
+    const inner = el("photo-image").getBoundingClientRect();
+    const outer = el("photo-viewer").getBoundingClientRect();
+    return (
+      getComputedStyle(el("photo-image")).objectFit === "contain" &&
+      inner.height > 0 &&
+      inner.left >= outer.left &&
+      inner.right <= outer.right &&
+      inner.top >= outer.top &&
+      inner.bottom <= outer.bottom
+    );
+  };
+  /** Each handle and button can be hit in its middle. */
+  const reachable = () =>
+    [
+      photoGrip("left"),
+      photoGrip("bottom"),
+      photoGrip("corner"),
+      ...["close", "prev", "delete", "next"].map((name) => el(`photo-${name}`)),
+    ].filter((target) => {
+      const box = target.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return !hit || !target.contains(hit);
+    }).length === 0;
+  const allTrue = (found: unknown[]) => found.every((ok) => ok === true) || found;
+
+  await check("size_rules", async () => {
+    const big = { width: 2000, height: 1200 };
+    const fits: [ReturnType<typeof parseWanted>, Size, Size][] = [
+      [none, big, { width: 920, height: 1064 }],
+      [{ width: 100, height: 100 }, big, { width: 280, height: 240 }],
+      [{ width: 5000, height: 5000 }, big, { width: 1748, height: 1064 }],
+      [{ width: 500, height: null }, big, { width: 500, height: 1064 }],
+      [{ width: 500, height: 500 }, { width: 400, height: 300 }, { width: 148, height: 164 }],
+      [{ width: 500, height: 500 }, { width: 300, height: 300 }, { width: 120, height: 164 }],
+    ];
+    const found: unknown[] = fits.map(([wanted, map, size]) => {
+      const got = fitPhotoSize(wanted, map);
+      return (got.width === size.width && got.height === size.height) || got;
+    });
+    const good = parseWanted('{"width":500,"height":null}');
+    found.push(good.width === 500 && good.height === null);
+    for (const bad of [
+      null,
+      "",
+      "x",
+      "null",
+      "[]",
+      "5",
+      '{"width":500}',
+      '{"width":-1,"height":300}',
+      '{"width":"500","height":300}',
+      '{"width":1e999,"height":300}',
+    ]) {
+      const got = parseWanted(bad);
+      found.push((got.width === null && got.height === null) || bad);
+    }
+    return allTrue(found);
+  });
+
+  // `hidden` must win over the `display` of the floating windows.
+  await check("hidden_windows_not_shown", async () => {
+    const display = (id: string) => getComputedStyle(el(id)).display;
+    await openPhoto();
+    const open = display("photo-viewer");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    el("photo-hover").hidden = true;
+    const found: Record<string, string> = { open, viewer: display("photo-viewer"), hover: display("photo-hover") };
+    await openView("plan");
+    found.strip = display("filmstrip");
+    await openView("tours");
+    found.strip_in_tours = display("filmstrip");
+    const ok =
+      found.viewer === "none" && found.hover === "none" && found.strip === "none" &&
+      found.open === "flex" && found.strip_in_tours === "flex";
+    return ok || found;
+  });
+
+  await openPhoto();
+  const anchor = corner();
+
+  await check("size_default", async () => {
+    doubleClick(photoGrip("corner"));
+    const found = { size: photoViewSize(), wanted: fitPhotoSize(none, wrapSize()), saved: saved() };
+    return (sameSize(found.size, found.wanted) && found.saved === null && corner() === anchor) || found;
+  });
+
+  await check("size_click_saves_nothing", async () => {
+    doubleClick(photoGrip("corner"));
+    const before = photoViewSize();
+    for (const edge of ["left", "bottom", "corner"] as const) clickElement(photoGrip(edge));
+    return (sameSize(photoViewSize(), before) && saved() === null) || { before, now: photoViewSize(), saved: saved() };
+  });
+
+  await check("size_drag", async () => {
+    const found: unknown[] = [];
+    doubleClick(photoGrip("corner"));
+    const start = photoViewSize();
+    const at = view.map.getCenter();
+    const zoom = view.map.getZoom();
+    const pointer = () => getComputedStyle(el("map")).pointerEvents;
+    const normal = pointer();
+    const step = (width: number, height: number, savedHeight: number | null) =>
+      found.push(
+        (sameSize(photoViewSize(), { width, height }) &&
+          savedIs(width, savedHeight) &&
+          corner() === anchor &&
+          photoInside()) || { shown: photoViewSize(), saved: saved(), expected: [width, height] },
+      );
+    drag(photoGrip("left"), 80, 0);
+    step(start.width - 80, start.height, null);
+    drag(photoGrip("bottom"), 0, -120);
+    step(start.width - 80, start.height - 120, start.height - 120);
+    drag(photoGrip("corner"), -40, 30);
+    step(start.width - 40, start.height - 90, start.height - 90);
+    // While dragging nothing is saved yet, and the map does not see the mouse.
+    const before = saved();
+    el("photo-hover").hidden = false;
+    const end = drag(photoGrip("left"), 30, 0, { release: false });
+    found.push(sameSize(photoViewSize(), { width: start.width - 70, height: start.height - 90 }));
+    found.push(pointer() === "none" && normal !== "none" && saved() === before && el("photo-hover").hidden);
+    mouseAt("mouseup", end.x, end.y, 0);
+    found.push(pointer() === normal);
+    step(start.width - 70, start.height - 90, start.height - 90);
+    const now = view.map.getCenter();
+    found.push(now.lng === at.lng && now.lat === at.lat && view.map.getZoom() === zoom && !view.map.isMoving());
+    return allTrue(found);
+  });
+
+  await check("size_limits", async () => {
+    const found: unknown[] = [];
+    doubleClick(photoGrip("corner"));
+    drag(photoGrip("corner"), 5000, -5000);
+    found.push(sameSize(photoViewSize(), { width: 280, height: 240 }) || photoViewSize());
+    found.push(savedIs(280, 240) || saved());
+    found.push(reachable() && photoInside());
+    drag(photoGrip("corner"), -5000, 5000);
+    const most = fitPhotoSize({ width: 9999, height: 9999 }, wrapSize());
+    const box = el("photo-viewer").getBoundingClientRect();
+    found.push(sameSize(photoViewSize(), most) || [photoViewSize(), most]);
+    found.push(savedIs(most.width, most.height) || saved());
+    found.push(Math.abs(box.left - wrap.getBoundingClientRect().left - 200) <= 1);
+    found.push(box.bottom <= el("filmstrip").getBoundingClientRect().top);
+    found.push(reachable() && photoInside() && corner() === anchor);
+    return allTrue(found);
+  });
+
+  await check("size_small_window", async () => {
+    const found: unknown[] = [];
+    try {
+      resizeTo(600, 500);
+      found.push(savedIs(600, 500) || saved());
+      wrap.style.flex = "0 0 600px";
+      await until("smaller", () => Math.abs(photoViewSize().width - 348) <= 1, 3000).catch(() => undefined);
+      found.push(sameSize(photoViewSize(), { width: 348, height: 500 }) || photoViewSize());
+      found.push(savedIs(600, 500) || saved());
+      drag(photoGrip("bottom"), 0, -50);
+      found.push(savedIs(600, 450) || saved());
+    } finally {
+      wrap.style.flex = "";
+    }
+    await until("larger again", () => Math.abs(photoViewSize().width - 600) <= 1, 3000).catch(() => undefined);
+    found.push(sameSize(photoViewSize(), { width: 600, height: 450 }) || photoViewSize());
+    return allTrue(found);
+  });
+
+  await check("size_lost_mouseup", async () => {
+    const found: unknown[] = [];
+    resizeTo(500, 500);
+    const end = drag(photoGrip("corner"), 60, -60, { release: false });
+    const shown = photoViewSize();
+    found.push(sameSize(shown, { width: 440, height: 440 }) || shown);
+    mouseAt("mousemove", end.x - 100, end.y + 50, 0);
+    found.push(sameSize(photoViewSize(), shown) && savedIs(440, 440));
+    mouseAt("mousemove", end.x - 120, end.y + 60, 1);
+    found.push(sameSize(photoViewSize(), shown) && savedIs(440, 440) && !wrap.classList.contains("resizing"));
+    return allTrue(found);
+  });
+
+  await check("size_escape_while_dragging", async () => {
+    const found: unknown[] = [];
+    resizeTo(500, 500);
+    const end = drag(photoGrip("left"), 40, 0, { release: false });
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    found.push(el("photo-viewer").hidden && getComputedStyle(el("map")).pointerEvents !== "none");
+    const after = saved();
+    found.push(savedIs(460, 500) || after);
+    mouseAt("mousemove", end.x - 90, end.y, 1);
+    mouseAt("mouseup", end.x - 90, end.y, 0);
+    found.push(saved() === after);
+    return allTrue(found);
+  });
+
+  await check("size_reset", async () => {
+    await openPhoto();
+    resizeTo(400, 400);
+    const changed = savedIs(400, 400);
+    doubleClick(photoGrip("corner"));
+    const fits = sameSize(photoViewSize(), fitPhotoSize(none, wrapSize()));
+    return (changed && fits && saved() === null) || { changed, fits, saved: saved() };
+  });
+
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  return Object.values(results).every((result) => result === true);
+}
+
+/** Where the self-test keeps its report while the page is loaded again. */
+const RELOAD_KEY = "zerogrid.selftest.photo-size";
+
+interface Reloaded {
+  stage: 1 | 2;
+  report: Record<string, unknown>;
+  shown: Size;
+}
+
+/** Keeps the report and loads the page again; `toursSelfTest` then goes on with `afterReload`. */
+function reloadWith(state: Reloaded): void {
+  sessionStorage.setItem(RELOAD_KEY, JSON.stringify(state));
+  location.reload();
+}
+
+/** Selects the only tour and opens its first photo. */
+async function openFirstPhoto(): Promise<void> {
+  await openView("tours");
+  const name = () => document.querySelector<HTMLElement>("#track-list li[data-id] .name");
+  await until("tours listed", () => name() !== null);
+  clickElement(name()!);
+  const photo = () => document.querySelector<HTMLElement>("#filmstrip button[data-id]");
+  await until("filmstrip", () => photo() !== null);
+  clickElement(photo()!);
+  await until("photo open", () => !(document.getElementById("photo-viewer") as HTMLElement).hidden);
+}
+
+/** Checks after loading the page again: first the remembered size, then the default one for an invalid value. */
+async function afterReload({ stage, report, shown }: Reloaded): Promise<void> {
+  try {
+    await openFirstPhoto();
+    const wrap = document.getElementById("map-wrap")!;
+    const size = photoViewSize();
+    const expected =
+      stage === 1
+        ? shown
+        : fitPhotoSize({ width: null, height: null }, { width: wrap.clientWidth, height: wrap.clientHeight });
+    const ok = sameSize(size, expected);
+    const results = report.photo_size as Record<string, unknown>;
+    results[stage === 1 ? "size_after_reload" : "size_invalid_after_reload"] = ok || { size, expected };
+    report.ok = report.ok === true && ok;
+    if (stage === 1) {
+      localStorage.setItem(PHOTO_SIZE_KEY, "x");
+      reloadWith({ stage: 2, report, shown });
+      return;
+    }
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e);
+    report.message = text("message");
+  }
+  await api.probeReport(report);
+}
+
 async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, zip: string): Promise<void> {
+  const kept = sessionStorage.getItem(RELOAD_KEY);
+  if (kept !== null) {
+    sessionStorage.removeItem(RELOAD_KEY);
+    return afterReload(JSON.parse(kept) as Reloaded);
+  }
   const report: Record<string, unknown> = {};
   // A second import of the same package must not ask anything; count the questions instead of blocking on them.
   const asked: string[] = [];
@@ -2363,6 +2703,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     const photosOk = await photosSelfTest(view, panel, zip, report);
     const notesOk = await notesSelfTest(view, panel, notes, report);
     const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
+    const photoSizeOk = await photoSizeSelfTest(view, report);
     const second = await tourChecks(view, panel, notes, zip, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];
@@ -2406,6 +2747,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       photosOk &&
       notesOk &&
       colorsOk &&
+      photoSizeOk &&
       report.sections === 3 &&
       report.sections_tab_shown === true &&
       report.rest_shown === true &&
@@ -2413,6 +2755,16 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       report.tour_line_on_map === true &&
       report.tours_hidden_in_plan === true &&
       (report.layout_problems as string[]).length === 0;
+    // Last, as the page is loaded again: the size is still there.
+    await openFirstPhoto();
+    const start = photoViewSize();
+    drag(photoGrip("corner"), 100, -100);
+    const shown = photoViewSize();
+    if (!sameSize(shown, { width: start.width - 100, height: start.height - 100 })) {
+      throw new Error(`photo view not resized: ${JSON.stringify([start, shown])}`);
+    }
+    reloadWith({ stage: 1, report, shown });
+    return;
   } catch (e) {
     report.ok = false;
     report.error = String(e);

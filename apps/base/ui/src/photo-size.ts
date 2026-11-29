@@ -1,0 +1,155 @@
+/** The size of the large photo view: its limits, its handles and what is remembered of it. */
+
+/** Where the size chosen by the user is kept. */
+export const PHOTO_SIZE_KEY = "zerogrid.base.photo-size";
+
+/** Smallest size, unless the map has no room for it. */
+const MIN: Size = { width: 280, height: 240 };
+/** Right of the view, for the zoom buttons. */
+const RIGHT = 52;
+/** Above the view. */
+const TOP = 12;
+/** Below the view, for the filmstrip. */
+const BOTTOM = 124;
+/** This much of the map stays free on the left ... */
+const FREE_LEFT = 200;
+/** ... unless the view would become narrower than this and its handles hard to reach. */
+const NARROWEST = 120;
+/** Part of the map's width the view takes by default. */
+const DEFAULT_WIDTH = 0.46;
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** The size chosen by the user; `null` stands for the default, which follows the map. */
+export interface WantedSize {
+  width: number | null;
+  height: number | null;
+}
+
+/** The size as it was saved; anything else than a saved size counts as the default. */
+export function parseWanted(stored: string | null): WantedSize {
+  const none: WantedSize = { width: null, height: null };
+  const valid = (value: unknown): value is number | null =>
+    value === null || (typeof value === "number" && Number.isFinite(value) && value > 0);
+  try {
+    const value: unknown = JSON.parse(stored ?? "null");
+    if (typeof value !== "object" || value === null) return none;
+    const { width, height } = value as Record<string, unknown>;
+    return valid(width) && valid(height) ? { width, height } : none;
+  } catch {
+    return none;
+  }
+}
+
+/** The size to show on a map of this size. */
+export function fitPhotoSize(wanted: WantedSize, map: Size): Size {
+  const maxWidth = Math.max(map.width - RIGHT - FREE_LEFT, Math.min(NARROWEST, map.width - RIGHT - TOP));
+  const maxHeight = Math.max(map.height - TOP - BOTTOM, 0);
+  const width = wanted.width === null ? DEFAULT_WIDTH * map.width : Math.max(wanted.width, MIN.width);
+  const height = wanted.height === null ? maxHeight : Math.max(wanted.height, MIN.height);
+  return { width: Math.round(Math.min(width, maxWidth)), height: Math.round(Math.min(height, maxHeight)) };
+}
+
+/** What is needed while a handle is dragged. */
+interface Drag {
+  x: number;
+  y: number;
+  /** The size shown at the start; the wanted one may be larger than the map allows. */
+  size: Size;
+  width: boolean;
+  height: boolean;
+  moved: boolean;
+}
+
+/** Sizes the photo view, which hangs in the top right corner of the map, and drags its handles. */
+export class PhotoSize {
+  private wanted = parseWanted(localStorage.getItem(PHOTO_SIZE_KEY));
+  private drag: Drag | null = null;
+
+  constructor(
+    private readonly viewer: HTMLElement,
+    private readonly wrap: HTMLElement,
+  ) {
+    for (const grip of viewer.querySelectorAll<HTMLElement>(".photo-resize")) {
+      grip.addEventListener("mousedown", (e) => this.start(e, grip));
+      if (grip.dataset.edge === "corner") grip.addEventListener("dblclick", () => this.reset());
+    }
+    new ResizeObserver(() => this.apply()).observe(wrap);
+    this.apply();
+  }
+
+  /** Ends dragging, if a handle is being dragged, and saves the size. */
+  stop(): void {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+    window.removeEventListener("mousemove", this.move);
+    window.removeEventListener("mouseup", this.release);
+    this.wrap.classList.remove("resizing");
+    this.wrap.style.cursor = "";
+    if (drag.moved) localStorage.setItem(PHOTO_SIZE_KEY, JSON.stringify(this.wanted));
+  }
+
+  private mapSize(): Size {
+    return { width: this.wrap.clientWidth, height: this.wrap.clientHeight };
+  }
+
+  private apply(): void {
+    const { width, height } = fitPhotoSize(this.wanted, this.mapSize());
+    this.viewer.style.width = `${width}px`;
+    this.viewer.style.height = `${height}px`;
+  }
+
+  private reset(): void {
+    this.stop();
+    this.wanted = { width: null, height: null };
+    localStorage.removeItem(PHOTO_SIZE_KEY);
+    this.apply();
+  }
+
+  private start(e: MouseEvent, grip: HTMLElement): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    this.stop();
+    const edge = grip.dataset.edge;
+    this.drag = {
+      x: e.clientX,
+      y: e.clientY,
+      size: fitPhotoSize(this.wanted, this.mapSize()),
+      width: edge !== "bottom",
+      height: edge !== "left",
+      moved: false,
+    };
+    // The map does not see the mouse meanwhile, see style.css.
+    this.wrap.classList.add("resizing");
+    this.wrap.style.cursor = getComputedStyle(grip).cursor;
+    window.addEventListener("mousemove", this.move);
+    window.addEventListener("mouseup", this.release);
+  }
+
+  private readonly move = (e: MouseEvent): void => {
+    const drag = this.drag;
+    if (!drag) return;
+    // The button was released where the page could not see it.
+    if ((e.buttons & 1) === 0) {
+      this.stop();
+      return;
+    }
+    const dx = drag.width ? e.clientX - drag.x : 0;
+    const dy = drag.height ? e.clientY - drag.y : 0;
+    if (!drag.moved && dx === 0 && dy === 0) return;
+    drag.moved = true;
+    const size = fitPhotoSize({ width: drag.size.width - dx, height: drag.size.height + dy }, this.mapSize());
+    // The other measure stays as wanted, even if the map has no room for it now.
+    if (drag.width) this.wanted.width = size.width;
+    if (drag.height) this.wanted.height = size.height;
+    this.apply();
+  };
+
+  private readonly release = (e: MouseEvent): void => {
+    if (e.button === 0) this.stop();
+  };
+}
