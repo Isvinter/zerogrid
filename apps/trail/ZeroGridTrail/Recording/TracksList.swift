@@ -431,24 +431,25 @@ struct TracksList<Header: View>: View {
                     .accessibilityIdentifier("tracks-empty")
             }
             ForEach(Array(tracks.tracks.enumerated()), id: \.element.id) { index, track in
-                Button {
-                    tracks.open(track)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(TracksController.title(track))
-                            .foregroundStyle(Color.primary)
-                        Text(meta(track))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                // One row; the state beside the button, so that the tests find it by itself.
+                VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        tracks.open(track)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TracksController.title(track))
+                                .foregroundStyle(Color.primary)
+                            Text(meta(track))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("track-row-\(index + 1)")
+                    TransferStatusLabel(transfer: transfer, trackId: track.id)
+                        .onTapGesture { tracks.open(track) }
                 }
-                .accessibilityIdentifier("track-row-\(index + 1)")
-                // Beside the button, so that the tests find it by itself.
-                TransferStatusLabel(transfer: transfer, trackId: track.id)
-                    .listRowSeparator(.hidden, edges: .top)
-                    .onTapGesture { tracks.open(track) }
             }
         } header: {
             header()

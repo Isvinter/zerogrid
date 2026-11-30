@@ -35,9 +35,13 @@ struct TransferStatusLabel: View {
 /// What the send that runs is doing, and "Abbrechen".
 struct SendProgressView: View {
     @ObservedObject var transfer: TransferController
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        // With the large sizes of accessibility, text and button one above the other.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             VStack(alignment: .leading, spacing: 4) {
                 if let progress = transfer.progress, progress.phase == "uploading", progress.totalBytes > 0 {
                     ProgressView(value: Double(TransferMessages.percent(progress)), total: 100)
@@ -46,6 +50,7 @@ struct SendProgressView: View {
                 }
                 Text(transfer.progressText ?? "Wird mit Base abgeglichen …")
                     .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("send-progress")
@@ -73,7 +78,9 @@ struct SendTourButton: View {
                 Button {
                     Task { await transfer.send(track) }
                 } label: {
-                    Label("An Base senden", systemImage: "arrow.up.circle")
+                    Text("An Base senden")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
                 .buttonStyle(.borderedProminent)
@@ -109,7 +116,9 @@ struct SendNewToursButton: View {
                 Button {
                     Task { await transfer.sendNew(tracks) }
                 } label: {
-                    Label("Neue an Base senden (\(transfer.batchCount))", systemImage: "arrow.up.circle")
+                    Text("Neue an Base senden (\(transfer.batchCount))")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
