@@ -694,6 +694,7 @@ dependencies = [
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "time",
+ "ureq",
  "uuid",
  "zip",
 ]
@@ -819,6 +820,8 @@ dependencies = [
  "core-location",
  "core-maps",
  "core-routing",
+ "core-storage",
+ "core-track",
  "if-addrs",
  "qrcode",
  "rustix",

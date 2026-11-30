@@ -311,7 +311,7 @@ impl ResponseParts<'_> {
 // --- messages ---------------------------------------------------------------
 
 /// 32 bytes as lower-case hexadecimal in JSON.
-mod hex32 {
+pub(super) mod hex32 {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(bytes: &[u8; 32], to: S) -> Result<S::Ok, S::Error> {

@@ -148,6 +148,8 @@ pub(crate) struct Shared {
     pub(crate) upload_locks: IdLocks,
     /// See `receive/import.rs`.
     pub(crate) imports: ImportQueue,
+    /// See `transfer/send.rs`.
+    pub(crate) sending: crate::transfer::Sending,
     /// Read by whoever has `.part` files in the media folder, written while
     /// leftover ones are deleted. Taken before `inner`, never while a lock is
     /// held.
@@ -434,7 +436,7 @@ impl App {
             recording: None,
             rest_detection: None,
         };
-        Ok(Self {
+        let app = Self {
             shared: Arc::new(Shared {
                 inner: Mutex::new(inner),
                 data_dir: data_dir.to_path_buf(),
@@ -448,11 +450,14 @@ impl App {
                 guide_generation: AtomicU64::new(0),
                 upload_locks: IdLocks::default(),
                 imports: ImportQueue::default(),
+                sending: crate::transfer::Sending::default(),
                 media_parts: RwLock::default(),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
             }),
-        })
+        };
+        app.shared.clean_outbox();
+        Ok(app)
     }
 
     // --- location ---------------------------------------------------------
@@ -851,16 +856,22 @@ impl App {
             .rename_track(id, name, now_ms())?)
     }
 
-    /// Deletes a track with its photos and notes and their files; not the one
-    /// being recorded, which would be lost on stopping.
+    /// Deletes a track with its photos and notes and their files, and what is
+    /// stored for sending it; not the one being recorded, which would be lost
+    /// on stopping. If it is being sent, that ends by itself soon.
     pub fn delete_track(&self, id: Uuid) -> Result<(), AppError> {
         let mut inner = self.shared.inner();
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
         let media = inner.storage.list_media(id)?;
-        inner.storage.delete_track(id, now_ms())?;
+        let deleted = inner.storage.transaction(|storage| {
+            storage.delete_track(id, now_ms())?;
+            storage.delete_transfer_sent_for(id)
+        });
+        deleted.map_err(|aborted| aborted.error)?;
         remove_media_files(&self.shared.data_dir, &media);
+        self.shared.delete_package(id);
         Ok(())
     }
 

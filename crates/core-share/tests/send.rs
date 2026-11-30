@@ -1,0 +1,2332 @@
+//! Sending tours: a real Trail and a real Base, each an `App` with its own
+//! folder, over real connections. Between them is a proxy that can lose, forge
+//! or hold up what passes. Where Base must say something that the real one
+//! hardly ever says, there is one that says what the test wants.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant, SystemTime};
+
+use common::{Action, FakeBase, Head, Proxy, Seen, answer};
+use core_app::wire::{HELLO_TARGET, HelloReply};
+use core_app::{
+    App, AppListener, ImportMode, MediaInput, Question, Receiver, ReceiverOptions, RecordingPhase,
+    RecordingStatus, SendControl, SendPhase, SendProgress, SendStatus, SendSummary, SentTour,
+    TourMarks, TourToSend, TourTransfer,
+};
+use core_location::{Fix, SourceStatus};
+use core_share::{ShareContent, ShareOptions, ShareServer};
+use core_storage::{MediaKind, MediaSource, SentRow, Storage};
+use core_track::Activity;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const MIB: u64 = 1 << 20;
+const UPLOADS: &str = "/transfer/v1/uploads";
+/// Far longer than anything here takes.
+const LONG: Duration = Duration::from_secs(60);
+
+struct Quiet;
+
+impl AppListener for Quiet {
+    fn on_position(&self, _: &Fix) {}
+    fn on_recording(&self, _: &RecordingStatus) {}
+    fn on_source_status(&self, _: &SourceStatus) {}
+    fn on_error(&self, _: &str) {}
+}
+
+fn now() -> i64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    i64::try_from(since.unwrap().as_millis()).unwrap()
+}
+
+fn open(dir: &Path) -> App {
+    std::fs::create_dir_all(dir).unwrap();
+    let app = App::open(&dir.join("app.sqlite"), Arc::new(Quiet)).unwrap();
+    app.set_transfer_retry_delays(vec![Duration::from_millis(5); 3]);
+    app.set_transfer_poll_interval(Duration::from_millis(5));
+    app
+}
+
+type OnceHook = Box<dyn FnOnce() + Send>;
+
+/// A running Base. The server ends before the receiver.
+struct Base {
+    server: ShareServer,
+    receiver: Arc<Receiver>,
+    app: Arc<App>,
+}
+
+struct World {
+    phone: Option<App>,
+    base: Option<Base>,
+    proxy: Proxy,
+    /// Called once, when the next import asks for the free space.
+    import: Arc<Mutex<Option<OnceHook>>>,
+    dir: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.phone = None;
+        self.base = None;
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl World {
+    /// Trail and Base, not paired.
+    fn new(name: &str) -> World {
+        let name = format!("core-share-send-{}-{name}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut world = World {
+            phone: Some(open(&dir.join("phone"))),
+            base: None,
+            proxy: Proxy::new(),
+            import: Arc::default(),
+            dir,
+        };
+        world.start_base();
+        world
+    }
+
+    fn paired(name: &str) -> World {
+        let world = World::new(name);
+        world.pair();
+        world.proxy.seen();
+        world
+    }
+
+    fn start_base(&mut self) {
+        let app = Arc::new(open(&self.dir.join("base")));
+        let import = Arc::clone(&self.import);
+        let options = ReceiverOptions {
+            free_space: Arc::new(move |_| {
+                if std::thread::current().name() == Some("tour-import") {
+                    let hook = import.lock().unwrap().take();
+                    if let Some(hook) = hook {
+                        hook();
+                    }
+                }
+                Ok(1 << 40)
+            }),
+        };
+        let receiver = app.receiver(options).unwrap();
+        let server = ShareServer::start_with_transfer(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&app) as Arc<dyn ShareContent>,
+            Arc::clone(&receiver),
+            ShareOptions::default(),
+        )
+        .unwrap();
+        self.proxy.connect_to(Some(server.local_addr()));
+        self.base = Some(Base {
+            server,
+            receiver,
+            app,
+        });
+    }
+
+    fn stop_base(&mut self) {
+        self.proxy.connect_to(None);
+        self.base = None;
+    }
+
+    fn restart_phone(&mut self) {
+        self.phone = None;
+        self.phone = Some(open(&self.dir.join("phone")));
+    }
+
+    /// Holds up the next import until the sender is dropped, once the receiver
+    /// was told that it began.
+    fn hold_import(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (enter, entered) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        *self.import.lock().unwrap() = Some(Box::new(move || {
+            let _ = enter.send(());
+            let _ = released.recv();
+        }));
+        (entered, release)
+    }
+
+    fn phone(&self) -> &App {
+        self.phone.as_ref().unwrap()
+    }
+
+    fn base(&self) -> &Base {
+        self.base.as_ref().unwrap()
+    }
+
+    fn receiver(&self) -> &Receiver {
+        &self.base().receiver
+    }
+
+    fn code_at(&self, address: &str) -> String {
+        let pairing = self.receiver().start_pairing(address, now()).unwrap();
+        pairing.code.to_url()
+    }
+
+    fn code(&self) -> String {
+        self.code_at(&self.proxy.url())
+    }
+
+    fn pair(&self) {
+        self.phone().pair_with_base(&self.code(), "T").unwrap();
+    }
+
+    fn idle(&self) {
+        assert!(self.receiver().wait_idle(LONG));
+    }
+
+    // --- Trail ----------------------------------------------------------------
+
+    /// A tour with a photo of `size` bytes.
+    fn tour(&self, size: u64) -> Uuid {
+        tour(self.phone(), size)
+    }
+
+    fn send_with(
+        &self,
+        tours: &[Uuid],
+        batch: bool,
+        control: &SendControl,
+        progress: &mut dyn FnMut(SendProgress),
+    ) -> SendSummary {
+        send(self.phone(), tours, batch, control, progress)
+    }
+
+    /// Sends one tour. Nothing may go wrong.
+    fn send(&self, tour: Uuid) -> SentTour {
+        single(self.phone(), tour)
+    }
+
+    /// Sends a tour and pauses as soon as `bytes` are confirmed.
+    fn send_until(&self, tour: Uuid, bytes: u64) {
+        let control = SendControl::new();
+        let summary = self.send_with(&[tour], false, &control, &mut |p| {
+            if p.phase == SendPhase::Uploading && p.done_bytes >= bytes {
+                control.pause();
+            }
+        });
+        assert_eq!(summary.stopped.as_deref(), Some("paused"));
+        assert_eq!(summary.tours[0].error, None);
+    }
+
+    fn status(&self, tour: Uuid) -> (SendStatus, bool) {
+        let found = transfer(self.phone(), tour);
+        (found.status, found.in_batch)
+    }
+
+    fn phone_storage(&self) -> Storage {
+        Storage::open(&self.dir.join("phone/app.sqlite")).unwrap()
+    }
+
+    fn row(&self, tour: Uuid) -> Option<SentRow> {
+        let base = self.phone().paired_base().unwrap().unwrap();
+        self.phone_storage()
+            .transfer_sent(base.base_id, tour)
+            .unwrap()
+    }
+
+    /// The stored upload.
+    fn upload(&self, tour: Uuid) -> Option<Value> {
+        let json = self.row(tour)?.upload_json?;
+        Some(serde_json::from_str(&json).unwrap())
+    }
+
+    fn package(&self, tour: Uuid) -> PathBuf {
+        self.dir.join(format!("phone/outbox/{tour}.zip"))
+    }
+
+    fn outbox_is_empty(&self) -> bool {
+        let files = std::fs::read_dir(self.phone().outbox_dir()).unwrap();
+        files.count() == 0
+    }
+
+    // --- Base -----------------------------------------------------------------
+
+    /// Whether Base has exactly the track and photos of Trail.
+    fn same(&self, tour: Uuid) -> bool {
+        let base = &self.base().app;
+        let (theirs, ours) = (base.tour_marks(tour), self.phone().tour_marks(tour));
+        let (theirs, ours) = (theirs.unwrap(), ours.unwrap());
+        let read = |app: &App, id: Uuid| std::fs::read(app.media_path(id).unwrap()).unwrap();
+        theirs.same_track(&ours)
+            && theirs.media == ours.media
+            && ours
+                .media
+                .iter()
+                .all(|id| read(base, *id) == read(self.phone(), *id))
+    }
+
+    fn uploads_in_base(&self) -> usize {
+        let storage = Storage::open(&self.dir.join("base/app.sqlite")).unwrap();
+        storage.list_transfer_uploads().unwrap().len()
+    }
+
+    fn question(&self) -> Question {
+        let mut questions = self.receiver().questions().unwrap();
+        assert_eq!(questions.len(), 1);
+        questions.remove(0)
+    }
+
+    fn answer(&self, yes: bool) {
+        let id = self.question().upload_id;
+        self.receiver().answer_question(id, yes).unwrap();
+        self.idle();
+    }
+}
+
+const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
+ xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Zugspitze</name><type>hike</type>
+ <trkseg><trkpt lat="47.0" lon="11"><time>2027-01-15T08:00:00Z</time></trkpt>
+ <trkpt lat="47.001" lon="11"><time>2027-01-15T08:01:00Z</time></trkpt></trkseg>
+ </trk></gpx>"#;
+
+fn tour(app: &App, size: u64) -> Uuid {
+    let id = app.import_gpx(GPX, None).unwrap()[0].id;
+    photo(app, id, size);
+    id
+}
+
+fn photo(app: &App, tour: Uuid, size: u64) -> Uuid {
+    let name = format!("{}.jpg", Uuid::now_v7());
+    let bytes: Vec<u8> = (0..size).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(app.media_dir().join(&name), bytes).unwrap();
+    let input = MediaInput {
+        kind: MediaKind::Photo,
+        source: MediaSource::Camera,
+        file: Some(format!("media/{name}")),
+        text: None,
+        time_ms: None,
+        lat: None,
+        lon: None,
+    };
+    app.add_track_media(tour, Some(0), input).unwrap().record.id
+}
+
+fn change_track(app: &App, tour: Uuid, activity: Activity) {
+    app.set_section_activity(tour, 0, activity).unwrap();
+}
+
+fn send(
+    app: &App,
+    tours: &[Uuid],
+    batch: bool,
+    control: &SendControl,
+    progress: &mut dyn FnMut(SendProgress),
+) -> SendSummary {
+    let tours: Vec<TourToSend> = tours
+        .iter()
+        .map(|id| TourToSend {
+            track_id: *id,
+            utc_offset_min: 60,
+        })
+        .collect();
+    app.send_tours(&tours, batch, control, progress).unwrap()
+}
+
+fn batch(app: &App, tours: &[Uuid]) -> SendSummary {
+    send(app, tours, true, &SendControl::new(), &mut |_| {})
+}
+
+fn single(app: &App, tour: Uuid) -> SentTour {
+    let mut summary = send(app, &[tour], false, &SendControl::new(), &mut |_| {});
+    assert_eq!(summary.stopped, None);
+    assert_eq!(summary.tours.len(), 1);
+    let sent = summary.tours.remove(0);
+    assert_eq!((sent.track_id, &sent.error), (tour, &None));
+    // The list says the same.
+    let listed = transfer(app, tour);
+    assert_eq!((listed.status, listed.missing), (sent.status, sent.missing));
+    sent
+}
+
+fn transfer(app: &App, tour: Uuid) -> TourTransfer {
+    let mut found = app.tour_transfers().unwrap();
+    found.retain(|t| t.track_id == tour);
+    assert_eq!(found.len(), 1);
+    found.remove(0)
+}
+
+/// The methods and the ends of the targets, without ids.
+fn steps(seen: &[Seen]) -> Vec<String> {
+    let step = |seen: &Seen| {
+        let path = seen.target.strip_prefix("/transfer/v1/").unwrap();
+        let path = path.split('?').next().unwrap();
+        let parts: Vec<&str> = path
+            .split('/')
+            .map(|part| {
+                if Uuid::parse_str(part).is_ok() {
+                    "*"
+                } else {
+                    part
+                }
+            })
+            .collect();
+        format!("{} {}", seen.method, parts.join("/"))
+    };
+    seen.iter().map(step).collect()
+}
+
+fn sent_bytes(seen: &[Seen]) -> usize {
+    let pieces = seen.iter().filter(|s| s.method == "PUT");
+    pieces.map(|s| s.sent).sum()
+}
+
+fn code_of<T>(result: Result<T, core_app::AppError>) -> &'static str {
+    match result {
+        Ok(_) => "ok",
+        Err(e) => e.code(),
+    }
+}
+
+// --- the way there ------------------------------------------------------------
+
+#[test]
+fn pair_send_and_import() {
+    let world = World::new("pair");
+    let phone = world.phone();
+    let tour = world.tour(100);
+    assert_eq!(phone.paired_base().unwrap(), None);
+    assert!(phone.tour_transfers().unwrap().is_empty());
+    let unpaired = phone.send_tours(&[], false, &SendControl::new(), &mut |_| {});
+    assert_eq!(code_of(unpaired), "transfer_not_paired");
+
+    let paired = phone
+        .pair_with_base(&world.code(), "Telefon von T")
+        .unwrap();
+    assert_eq!(phone.paired_base().unwrap(), Some(paired.clone()));
+    assert_eq!(paired.address, world.proxy.url());
+    let devices = world.receiver().devices().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "Telefon von T");
+    assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+
+    world.proxy.seen();
+    let mut told = Vec::new();
+    let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| told.push(p));
+    assert_eq!(
+        summary,
+        SendSummary {
+            tours: vec![SentTour {
+                track_id: tour,
+                status: SendStatus::Sent,
+                missing: 0,
+                error: None
+            }],
+            stopped: None
+        }
+    );
+    assert_eq!(world.status(tour), (SendStatus::Sent, false));
+    assert!(world.same(tour) && world.outbox_is_empty());
+    assert_eq!(world.upload(tour), None);
+    let seen = world.proxy.seen();
+    let begin = [
+        "POST hello",
+        "POST compare",
+        "POST uploads",
+        "PUT uploads/*",
+        "POST uploads/*/finish",
+        "GET uploads/*",
+    ];
+    assert_eq!(steps(&seen)[..6], begin);
+    assert!(steps(&seen)[6..].iter().all(|step| step == "GET uploads/*"));
+
+    let mut phases: Vec<SendPhase> = told.iter().map(|p| p.phase).collect();
+    phases.dedup();
+    assert_eq!(
+        phases,
+        [
+            SendPhase::Comparing,
+            SendPhase::Packing,
+            SendPhase::Uploading,
+            SendPhase::Importing
+        ]
+    );
+    assert!(
+        told.iter()
+            .all(|p| (p.track_id, p.index, p.total) == (tour, 0, 1))
+    );
+    let uploading: Vec<(u64, u64)> = told
+        .iter()
+        .filter(|p| p.phase == SendPhase::Uploading)
+        .map(|p| (p.done_bytes, p.total_bytes))
+        .collect();
+    let size = sent_bytes(&seen) as u64;
+    assert_eq!(uploading, [(0, size), (size, size)]);
+}
+
+#[test]
+fn already_imported_tour_is_not_uploaded() {
+    let world = World::paired("already");
+    let tour = world.tour(100);
+    let zip = world.dir.join("tour.zip");
+    world.phone().export_tour(tour, &zip, 60).unwrap();
+    let base = &world.base().app;
+    base.import_tour(&zip, ImportMode::Default).unwrap();
+
+    let summary = batch(world.phone(), &[tour]);
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    assert_eq!(steps(&world.proxy.seen()), ["POST hello", "POST compare"]);
+    assert_eq!(world.status(tour), (SendStatus::Sent, false));
+    photo(world.phone(), tour, 10);
+    assert_eq!(world.status(tour), (SendStatus::Updates, true));
+}
+
+#[test]
+fn resume_after_both_restart() {
+    let mut world = World::paired("resume");
+    let tour = world.tour(9 * MIB);
+    world.send_until(tour, 5 * MIB);
+    assert!(sent_bytes(&world.proxy.seen()) as u64 >= 8 * MIB);
+    assert!(world.package(tour).exists());
+    assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+
+    world.stop_base();
+    world.restart_phone();
+    world.start_base();
+    assert!(world.package(tour).exists());
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    let seen = world.proxy.seen();
+    let sent = sent_bytes(&seen) as u64;
+    assert!(sent > 0 && sent < 5 * MIB, "{sent}");
+    assert_eq!(
+        steps(&seen)[..3],
+        ["POST hello", "GET uploads/*", "PUT uploads/*"]
+    );
+    assert!(world.same(tour) && world.outbox_is_empty());
+    assert_eq!(world.uploads_in_base(), 1);
+}
+
+#[test]
+fn changed_text_rebuilds_package() {
+    let world = World::paired("text");
+    let tour = world.tour(5 * MIB);
+    world.send_until(tour, MIB);
+    let old = world.upload(tour).unwrap();
+    world.phone().rename_track(tour, "Anders").unwrap();
+    world.proxy.seen();
+
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    let seen = world.proxy.seen();
+    let begin = [
+        "POST hello",
+        "GET uploads/*",
+        "DELETE uploads/*",
+        "POST compare",
+        "POST uploads",
+    ];
+    assert_eq!(steps(&seen)[..5], begin);
+    let old_id = old["id"].as_str().unwrap();
+    assert!(seen[2].target.ends_with(old_id));
+    assert!(sent_bytes(&seen) as u64 > 5 * MIB);
+    let name = world.base().app.track_detail(tour).unwrap().record.name;
+    assert_eq!(name.as_deref(), Some("Anders"));
+}
+
+#[test]
+fn missing_package_starts_over() {
+    let world = World::paired("missing-package");
+    let tour = world.tour(5 * MIB);
+    for cut in [false, true] {
+        world.send_until(tour, MIB);
+        if cut {
+            let mut options = std::fs::OpenOptions::new();
+            let file = options.write(true).open(world.package(tour));
+            file.unwrap().set_len(100).unwrap();
+        } else {
+            std::fs::remove_file(world.package(tour)).unwrap();
+        }
+        world.proxy.seen();
+        let control = SendControl::new();
+        let summary = world.send_with(&[tour], false, &control, &mut |p| {
+            let pauses = match cut {
+                true => p.phase == SendPhase::Importing,
+                false => p.phase == SendPhase::Uploading && p.done_bytes > 0,
+            };
+            if pauses {
+                control.pause();
+            }
+        });
+        assert_eq!(summary.stopped.as_deref(), Some("paused"));
+        let seen = steps(&world.proxy.seen());
+        assert_eq!(seen[2..4], ["DELETE uploads/*", "POST compare"]);
+    }
+    // Paused during the import: its result is taken, without a comparison.
+    world.idle();
+    world.proxy.seen();
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert_eq!(steps(&world.proxy.seen()), ["POST hello", "GET uploads/*"]);
+    assert!(world.same(tour) && world.outbox_is_empty());
+}
+
+#[test]
+fn changes_during_upload_stay_news() {
+    let world = World::paired("changes");
+    let tour = world.tour(100);
+    let mut added = false;
+    let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| {
+        if p.phase == SendPhase::Uploading && !added {
+            photo(world.phone(), tour, 10);
+            added = true;
+        }
+    });
+    assert_eq!(summary.tours[0].status, SendStatus::Updates);
+    assert_eq!(world.status(tour), (SendStatus::Updates, true));
+    assert!(!world.same(tour));
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert!(world.same(tour));
+}
+
+/// The result of an older upload counts for what that had, not for what the
+/// tour has by now.
+#[test]
+fn old_result_keeps_its_marks() {
+    let world = World::paired("old-result");
+    let tour = world.tour(100);
+    let control = SendControl::new();
+    let (entered, release) = world.hold_import();
+    world.send_with(&[tour], false, &control, &mut |p| {
+        if p.phase == SendPhase::Importing {
+            control.pause();
+        }
+    });
+    entered.recv_timeout(LONG).unwrap();
+    let old = world.phone().tour_marks(tour).unwrap();
+    photo(world.phone(), tour, 10);
+    world.proxy.seen();
+    // Nothing is cancelled that is being imported. Its result comes first.
+    let control = SendControl::new();
+    let mut release = Some(release);
+    let summary = world.send_with(&[tour], false, &control, &mut |p| match p.phase {
+        SendPhase::Importing => drop(release.take()),
+        SendPhase::Packing => control.pause(),
+        _ => {}
+    });
+    assert_eq!(summary.stopped.as_deref(), Some("paused"));
+    assert_eq!(summary.tours[0].status, SendStatus::Updates);
+    let done = world.row(tour).unwrap().done_json.unwrap();
+    assert_eq!(serde_json::from_str::<TourMarks>(&done).unwrap(), old);
+    let seen = steps(&world.proxy.seen());
+    assert!(!seen.contains(&"DELETE uploads/*".to_owned()));
+    assert_eq!(seen.last().unwrap(), "POST compare");
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert!(world.same(tour));
+}
+
+// --- answers that are lost, forged or odd -------------------------------------
+
+#[test]
+fn lost_answers_do_not_duplicate() {
+    let world = World::new("lost");
+    let mut left = vec!["pair", "uploads", "piece", "finish"];
+    let lost = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&lost);
+    world.proxy.set_rule(move |head: &Head| {
+        let last = if head.method == "PUT" {
+            "piece"
+        } else {
+            head.target.rsplit('/').next().unwrap()
+        };
+        let Some(at) = left.iter().position(|step| *step == last) else {
+            return Action::Pass;
+        };
+        left.remove(at);
+        count.fetch_add(1, Ordering::SeqCst);
+        Action::Lose
+    });
+    world.pair();
+    let tour = world.tour(100);
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert_eq!(lost.load(Ordering::SeqCst), 4);
+    assert_eq!(world.receiver().devices().unwrap().len(), 1);
+    assert_eq!(world.uploads_in_base(), 1);
+    assert_eq!(world.base().app.list_tracks().unwrap().len(), 1);
+    assert!(world.same(tour));
+}
+
+#[test]
+fn forged_success_is_never_sent() {
+    fn unsigned(answer: Vec<u8>) -> Vec<u8> {
+        let text = String::from_utf8(answer).unwrap();
+        text.replace("X-ZG-Mac", "X-Other").into_bytes()
+    }
+    fn changed(answer: Vec<u8>) -> Vec<u8> {
+        let text = String::from_utf8(answer).unwrap();
+        text.replace("\"new\"}", "\"complete\"}")
+            .replace("Content-Length: 15", "Content-Length: 20")
+            .into_bytes()
+    }
+    let forged = |end: &'static str, body: &'static str| {
+        move |head: &Head| match head.target.ends_with(end) {
+            true => Action::Answer(answer(200, "", body)),
+            false => Action::Pass,
+        }
+    };
+    let world = World::paired("forged");
+    let tour = world.tour(100);
+    let fails = |tour: Uuid| {
+        let summary = batch(world.phone(), &[tour]);
+        assert_eq!(summary.stopped.as_deref(), Some("transfer_interrupted"));
+        assert_eq!(
+            summary.tours[0].error.as_deref(),
+            Some("transfer_interrupted")
+        );
+        assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+    };
+    let proxy = &world.proxy;
+    proxy.set_rule(forged("compare", r#"{"state":"complete"}"#));
+    fails(tour);
+    // The first request and three more.
+    assert_eq!(proxy.seen().len(), 1 + 4);
+    proxy.set_rule(|head| match head.is("POST", "compare") {
+        true => Action::Change(changed),
+        false => Action::Pass,
+    });
+    fails(tour);
+    proxy.set_rule(forged(
+        "finish",
+        r#"{"id":"x","state":{"kind":"done","missing":0}}"#,
+    ));
+    fails(tour);
+    let upload = world.upload(tour).unwrap();
+    proxy.set_rule(|head| match head.method == "GET" {
+        true => Action::Change(unsigned),
+        false => Action::Pass,
+    });
+    fails(tour);
+    // Nothing was deleted because of that.
+    assert_eq!(world.upload(tour), Some(upload));
+    assert!(world.package(tour).exists());
+    proxy.set_rule(|_| Action::Pass);
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+
+    // The same for a tour that waits.
+    world.base().app.delete_track(tour).unwrap();
+    photo(world.phone(), tour, 10);
+    assert_eq!(world.send(tour).status, SendStatus::Waiting);
+    world.answer(true);
+    proxy.set_rule(|head| match head.method == "GET" {
+        true => Action::Change(unsigned),
+        false => Action::Pass,
+    });
+    let refreshed = world.phone().refresh_waiting();
+    assert_eq!(code_of(refreshed), "transfer_interrupted");
+    assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+}
+
+#[test]
+fn imposter_gets_no_tour_data() {
+    let world = World::paired("imposter");
+    let tour = world.tour(100);
+    let base_id = world.phone().paired_base().unwrap().unwrap().base_id;
+    let other = FakeBase::new(|_, _, _| panic!("no more than hello may arrive"));
+    // Another Base, and one that says it is the paired one but cannot prove it.
+    for id in [other.code.base_id, base_id] {
+        world.proxy.seen();
+        world.proxy.set_rule(move |_| {
+            let reply = serde_json::to_string(&HelloReply {
+                base_id: id,
+                session_id: Uuid::now_v7(),
+                server_nonce: [1; 32],
+                proof: [2; 32],
+            });
+            Action::Answer(answer(200, "", &reply.unwrap()))
+        });
+        let summary = batch(world.phone(), &[tour]);
+        assert_eq!(summary.stopped.as_deref(), Some("transfer_wrong_base"));
+        let seen = world.proxy.seen();
+        assert_eq!(steps(&seen), ["POST hello"]);
+        assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+        assert!(world.outbox_is_empty());
+    }
+}
+
+#[test]
+fn redirect_is_not_followed() {
+    let world = World::paired("redirect");
+    let tour = world.tour(100);
+    let other = Proxy::new();
+    for end in ["hello", "compare"] {
+        let location = format!("{}transfer/v1/{end}", other.url());
+        for status in [302, 307, 308] {
+            let location = format!("Location: {location}\r\n");
+            world
+                .proxy
+                .set_rule(move |head| match head.is("POST", end) {
+                    true => Action::Answer(answer(status, &location, "")),
+                    false => Action::Pass,
+                });
+            let summary = batch(world.phone(), &[tour]);
+            let expected = match end {
+                "hello" => "transfer_unreachable",
+                _ => "transfer_interrupted",
+            };
+            assert_eq!(summary.stopped.as_deref(), Some(expected));
+        }
+    }
+    assert!(other.seen().is_empty());
+    assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+}
+
+/// A 401 and a 503 to a full piece reach Trail, which then goes on. Trail
+/// talks to the real server here, and through the proxy to see what it sends.
+#[test]
+fn refused_pieces_arrive() {
+    for direct in [true, false] {
+        let mut world = World::new(if direct { "refused" } else { "refused-seen" });
+        let addr = world.base().server.local_addr();
+        let address = if direct {
+            format!("http://{addr}/")
+        } else {
+            world.proxy.url()
+        };
+        let code = world.code_at(&address);
+        world.phone().pair_with_base(&code, "T").unwrap();
+
+        let tour = world.tour(9 * MIB);
+        world.proxy.seen();
+        let mut ended = 0;
+        let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| {
+            if p.phase == SendPhase::Uploading && p.done_bytes < p.total_bytes {
+                world.receiver().end_sessions();
+                ended += 1;
+            }
+        });
+        assert_eq!(summary.tours[0].status, SendStatus::Sent, "{summary:?}");
+        assert_eq!(ended, 3);
+        let refused = |seen: &[Seen], status| {
+            let refused = seen.iter().filter(|s| s.status == status);
+            refused
+                .map(|s| (s.method.clone(), s.sent))
+                .collect::<Vec<_>>()
+        };
+        let seen = world.proxy.seen();
+        if !direct {
+            assert_eq!(refused(&seen, 401), vec![("PUT".to_owned(), 0); 3]);
+        }
+
+        // Both places are taken until Trail has had time to ask.
+        let tour = world.tour(5 * MIB);
+        let delays = [50, 1000, 1000].map(Duration::from_millis);
+        world.phone().set_transfer_retry_delays(delays.to_vec());
+        let mut taken = None;
+        let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| {
+            if p.phase == SendPhase::Uploading && p.done_bytes == 0 {
+                let places = [take_place(addr), take_place(addr)];
+                taken = Some(std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    drop(places);
+                }));
+            }
+        });
+        taken.unwrap().join().unwrap();
+        assert_eq!(summary.tours[0].status, SendStatus::Sent, "{summary:?}");
+        if !direct {
+            let refused = refused(&world.proxy.seen(), 503);
+            assert!(!refused.is_empty());
+            assert!(refused.iter().all(|r| *r == ("PUT".to_owned(), 0)));
+        }
+        assert!(world.same(tour));
+        world.stop_base();
+    }
+}
+
+/// Takes one of the two places for requests with a body.
+fn take_place(addr: SocketAddr) -> TcpStream {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let head = format!(
+        "POST {HELLO_TARGET} HTTP/1.1\r\nContent-Length: 9\r\nExpect: 100-continue\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut answer = [0; 25];
+    stream.read_exact(&mut answer).unwrap();
+    assert!(answer.starts_with(b"HTTP/1.1 100 "));
+    stream
+}
+
+/// What Base can hardly say never counts as success, and the sending ends.
+#[test]
+fn impossible_answers_end_the_sending() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("impossible");
+    let phone = world.phone();
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    let id = Uuid::now_v7();
+    let reply = move |state: Value| (200, json!({ "id": id, "state": state }));
+    let at = move |offset: u64| reply(json!({ "kind": "receiving", "offset": offset }));
+    let done = move || reply(json!({ "kind": "done", "missing": 0 }));
+    type Say = Box<dyn FnMut(&str, &str, &[u8]) -> (u16, Value) + Send>;
+    let offset = |target: &str| -> u64 {
+        let (_, offset) = target.split_once("offset=").unwrap();
+        offset.parse().unwrap()
+    };
+    let cases: Vec<(&str, &str, Say)> = vec![
+        (
+            "beyond the size",
+            "transfer_internal",
+            Box::new(move |_, _, _| at(u64::MAX)),
+        ),
+        (
+            "beyond the size after a piece",
+            "transfer_internal",
+            Box::new(move |m, _, _| at(if m == "PUT" { 1 << 40 } else { 0 })),
+        ),
+        (
+            "never any progress",
+            "transfer_interrupted",
+            Box::new(move |_, _, _| at(0)),
+        ),
+        (
+            "back and forth",
+            "transfer_interrupted",
+            Box::new(move |m, target, body| match m {
+                "PUT" if offset(target) == 0 => at(body.len() as u64),
+                _ => at(0),
+            }),
+        ),
+        (
+            "finish does nothing",
+            "transfer_interrupted",
+            Box::new(move |m, target, body| match m {
+                "PUT" => at(offset(target) + body.len() as u64),
+                _ if target.ends_with("finish") => at(5 * MIB),
+                _ => at(0),
+            }),
+        ),
+        (
+            "done at once",
+            "transfer_internal",
+            Box::new(move |_, _, _| done()),
+        ),
+        (
+            "done after a piece",
+            "transfer_internal",
+            Box::new(move |m, _, _| if m == "PUT" { done() } else { at(0) }),
+        ),
+        (
+            "another upload",
+            "transfer_internal",
+            Box::new(move |_, _, _| {
+                let state = json!({ "kind": "receiving", "offset": 0 });
+                (200, json!({ "id": Uuid::now_v7(), "state": state }))
+            }),
+        ),
+        (
+            "receiving again after finish",
+            "transfer_interrupted",
+            Box::new(move |m, target, body| match m {
+                "PUT" => at(offset(target) + body.len() as u64),
+                _ if target.ends_with("finish") => reply(json!({ "kind": "importing" })),
+                _ => at(0),
+            }),
+        ),
+        (
+            "unknown state",
+            "transfer_internal",
+            Box::new(move |_, _, _| reply(json!({ "kind": "x" }))),
+        ),
+        (
+            "not JSON of the protocol",
+            "transfer_internal",
+            Box::new(|_, _, _| (200, json!([]))),
+        ),
+        (
+            "odd error",
+            "transfer_internal",
+            Box::new(|_, _, _| (500, json!({"code": "odd"}))),
+        ),
+        (
+            "always forgotten",
+            "transfer_interrupted",
+            Box::new(move |m, target, _| match target == UPLOADS && m == "POST" {
+                true => at(0),
+                false => (404, json!({"code": "not_found"})),
+            }),
+        ),
+    ];
+    for (name, expected, mut say) in cases {
+        let tour = world.tour(5 * MIB);
+        fake.set(
+            move |method, target, body| match target.ends_with("compare") {
+                true => (200, json!({"state": "new"})),
+                false => say(method, target, body),
+            },
+        );
+        let summary = send(phone, &[tour], false, &SendControl::new(), &mut |_| {});
+        let sent = &summary.tours[0];
+        assert_eq!(sent.error.as_deref(), Some(expected), "{name}");
+        assert_eq!(sent.status, SendStatus::NotSent, "{name}");
+        assert!(fake.seen().len() < 40, "{name}");
+        // It can be sent all the same, with whatever is left over.
+        phone.delete_track(tour).unwrap();
+    }
+}
+
+/// Base lost what it had confirmed: Trail goes on from there.
+#[test]
+fn position_may_move_back() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("back");
+    let phone = world.phone();
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    let tour = world.tour(9 * MIB);
+    let id = Uuid::now_v7();
+    let mut lost = false;
+    let mut got: Vec<u8> = Vec::new();
+    let mut announced = Value::Null;
+    fake.set(move |method, target, body| {
+        let reply = |state: Value| (200, json!({ "id": id, "state": state }));
+        let at = |offset| reply(json!({ "kind": "receiving", "offset": offset }));
+        match method {
+            "POST" if target.ends_with("compare") => (200, json!({"state": "new"})),
+            "POST" if target == UPLOADS => {
+                announced = serde_json::from_slice(body).unwrap();
+                at(0)
+            }
+            "PUT" => {
+                assert!(target.ends_with(&format!("?offset={}", got.len())));
+                got.extend_from_slice(body);
+                if got.len() as u64 >= 8 * MIB && !lost {
+                    lost = true;
+                    got.truncate(4 * MIB as usize);
+                }
+                at(got.len())
+            }
+            _ => {
+                let hash = core_app::wire::to_hex(&core_app::wire::sha256(&got));
+                assert_eq!(announced["sha256"], hash);
+                assert_eq!(announced["size"], got.len());
+                reply(json!({ "kind": "done", "missing": 0 }))
+            }
+        }
+    });
+    assert_eq!(single(phone, tour).status, SendStatus::Sent);
+}
+
+// --- addresses and errors -----------------------------------------------------
+
+#[test]
+fn new_address_is_taken_from_map_source() {
+    let world = World::paired("address");
+    let phone = world.phone();
+    let tours = [world.tour(10), world.tour(10)];
+    let address = || phone.paired_base().unwrap().unwrap().address;
+    let old = address();
+    // Base is at a new address, and at the old one another device.
+    let new = Proxy::new();
+    new.connect_to(Some(world.base().server.local_addr()));
+    world
+        .proxy
+        .set_rule(|_| Action::Answer(answer(200, "", "Hello!")));
+    for source in ["", "/maps", "ftp://127.0.0.1/"] {
+        phone.set_catalog_source(source).unwrap();
+        let summary = batch(phone, &tours[..1]);
+        assert_eq!(summary.stopped.as_deref(), Some("transfer_wrong_base"));
+    }
+    // The more useful of two errors is told.
+    let source = format!("{}some/catalog.json?x=http://127.0.0.1/", new.url());
+    phone.set_catalog_source(&source).unwrap();
+    for (first, second, code) in [
+        (401, 426, "transfer_not_paired"),
+        (426, 403, "transfer_not_paired"),
+        (200, 426, "transfer_version"),
+        (418, 200, "transfer_wrong_base"),
+        (418, 418, "transfer_unreachable"),
+    ] {
+        let says = |status| move |_: &Head| Action::Answer(answer(status, "", "{}"));
+        world.proxy.set_rule(says(first));
+        new.set_rule(says(second));
+        let summary = batch(phone, &tours[..1]);
+        assert_eq!(summary.stopped.as_deref(), Some(code));
+        assert_eq!(address(), old);
+    }
+
+    new.set_rule(|_| Action::Pass);
+    new.seen();
+    assert_eq!(single(phone, tours[0]).status, SendStatus::Sent);
+    assert_eq!(address(), new.url());
+    world.proxy.seen();
+    // From now on that is where Trail goes first, whatever the maps say.
+    phone.set_catalog_source("").unwrap();
+    assert_eq!(single(phone, tours[1]).status, SendStatus::Sent);
+    assert!(world.proxy.seen().is_empty());
+}
+
+#[test]
+fn address_may_have_a_path() {
+    for (name, prefix) in [("bare", ""), ("path", "/some/path")] {
+        for slash in ["", "/"] {
+            let world = World::new(&format!("{name}-{}", slash.len()));
+            world.proxy.set_prefix(prefix);
+            let url = world.proxy.url();
+            let address = format!("{}{prefix}{slash}", url.trim_end_matches('/'));
+            let code = world.code_at(&address);
+            let paired = world.phone().pair_with_base(&code, "T").unwrap();
+            assert_eq!(paired.address, address);
+            assert_eq!(world.send(world.tour(10)).status, SendStatus::Sent);
+        }
+    }
+}
+
+#[test]
+fn pairing_errors_have_their_own_code() {
+    let world = World::new("pairing");
+    let phone = world.phone();
+    let pair = |code: &str| code_of(phone.pair_with_base(code, "T"));
+    assert_eq!(pair("http://127.0.0.1/"), "transfer_pair_code");
+
+    // Nobody listens there any more.
+    let gone = Proxy::new().url();
+    assert_eq!(pair(&world.code_at(&gone)), "transfer_unreachable");
+    let code = world.code();
+    for (status, body, expected) in [
+        (401, "{}", "transfer_pair_expired"),
+        (403, "{}", "transfer_pair_expired"),
+        (404, "", "transfer_pair_expired"),
+        (405, "", "transfer_pair_expired"),
+        (403, r#"{"code":"pair_expired"}"#, "transfer_pair_expired"),
+        (403, r#"{"code":"pair_used"}"#, "transfer_pair_used"),
+        (426, r#"{"code":"transfer_version"}"#, "transfer_version"),
+        (400, r#"{"code":"bad_request"}"#, "transfer_internal"),
+        (500, r#"{"code":"internal"}"#, "transfer_internal"),
+        (200, "{}", "transfer_wrong_base"),
+        (503, "", "transfer_interrupted"),
+    ] {
+        world
+            .proxy
+            .set_rule(move |_| Action::Answer(answer(status, "", body)));
+        assert_eq!(pair(&code), expected, "{status} {body}");
+        assert_eq!(phone.paired_base().unwrap(), None);
+    }
+
+    // Only a signed answer to `pair` counts.
+    world.proxy.set_rule(|head| match head.is("POST", "pair") {
+        true => Action::Answer(answer(200, "", "{}")),
+        false => Action::Pass,
+    });
+    assert_eq!(pair(&code), "transfer_interrupted");
+    assert_eq!(phone.paired_base().unwrap(), None);
+    world.proxy.set_rule(|_| Action::Pass);
+    world.receiver().close_pairing();
+    assert_eq!(pair(&code), "transfer_pair_expired");
+
+    // Another installation uses the code first.
+    let code = world.code();
+    let other = open(&world.dir.join("other"));
+    other.pair_with_base(&code, "Other").unwrap();
+    assert_eq!(pair(&code), "transfer_pair_used");
+    assert_eq!(phone.paired_base().unwrap(), None);
+}
+
+#[test]
+fn pairing_can_be_repeated_after_a_restart() {
+    let mut world = World::new("repeat");
+    let code = world.code();
+    world.proxy.set_rule(|head| match head.is("POST", "pair") {
+        true => Action::Lose,
+        false => Action::Pass,
+    });
+    let paired = world.phone().pair_with_base(&code, "T");
+    assert_eq!(code_of(paired), "transfer_interrupted");
+    assert_eq!(world.phone().paired_base().unwrap(), None);
+    assert_eq!(world.receiver().devices().unwrap().len(), 1);
+
+    world.restart_phone();
+    world.proxy.set_rule(|_| Action::Pass);
+    world.phone().pair_with_base(&code, "T").unwrap();
+    assert_eq!(world.receiver().devices().unwrap().len(), 1);
+
+    // Doing so once more keeps what is under way.
+    let tour = world.tour(5 * MIB);
+    world.send_until(tour, MIB);
+    world.phone().pair_with_base(&code, "T").unwrap();
+    world.proxy.seen();
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert!((sent_bytes(&world.proxy.seen()) as u64) < 2 * MIB);
+}
+
+#[test]
+fn outage_is_interrupted_or_unreachable() {
+    let mut world = World::paired("outage");
+    let tours = [world.tour(5 * MIB), world.tour(10)];
+    // While nothing has answered yet, it is not tried again.
+    world.proxy.set_rule(|_| Action::Lose);
+    let summary = batch(world.phone(), &tours);
+    assert_eq!(summary.stopped.as_deref(), Some("transfer_unreachable"));
+    assert_eq!(summary.tours.len(), 1);
+    assert_eq!(world.proxy.seen().len(), 1);
+
+    world.proxy.set_rule(|head| match head.method == "PUT" {
+        true => Action::Lose,
+        false => Action::Pass,
+    });
+    let summary = batch(world.phone(), &tours);
+    assert_eq!(summary.stopped.as_deref(), Some("transfer_interrupted"));
+    assert_eq!(summary.tours.len(), 1);
+    let pieces = world
+        .proxy
+        .seen()
+        .iter()
+        .filter(|s| s.method == "PUT")
+        .count();
+    assert_eq!(pieces, 4);
+
+    // Base ends in the middle and is back soon, at first without sessions.
+    world.proxy.set_rule(|_| Action::Pass);
+    let running = std::cell::RefCell::new(world.base.take());
+    let proxy = &world.proxy;
+    let phone = world.phone.as_ref().unwrap();
+    let delays = [1, 1000, 1000].map(Duration::from_millis);
+    phone.set_transfer_retry_delays(delays.to_vec());
+    let restarted = std::cell::Cell::new(false);
+    let summary = send(phone, &tours, true, &SendControl::new(), &mut |p| {
+        if p.phase == SendPhase::Uploading && !restarted.replace(true) {
+            let base = running.borrow_mut().take().unwrap();
+            let Base {
+                server,
+                receiver,
+                app,
+            } = base;
+            server.stop();
+            let server = ShareServer::start_with_transfer(
+                "127.0.0.1:0".parse().unwrap(),
+                Arc::clone(&app) as Arc<dyn ShareContent>,
+                Arc::clone(&receiver),
+                ShareOptions::default(),
+            );
+            let server = server.unwrap();
+            proxy.connect_to(Some(server.local_addr()));
+            *running.borrow_mut() = Some(Base {
+                server,
+                receiver,
+                app,
+            });
+        }
+    });
+    assert_eq!(summary.stopped, None);
+    assert!(summary.tours.iter().all(|t| t.status == SendStatus::Sent));
+    world.base = running.into_inner();
+    assert!(world.same(tours[0]) && world.same(tours[1]));
+}
+
+// --- status -------------------------------------------------------------------
+
+#[test]
+fn status_table() {
+    use SendStatus::{DeletedInBase, Incomplete, NotSent, Sent, Updates, Waiting};
+    let world = World::paired("table");
+    let phone = world.phone();
+    let base_id = phone.paired_base().unwrap().unwrap().base_id;
+    let tour = world.tour(10);
+    let before = phone.tour_marks(tour).unwrap();
+    photo(phone, tour, 10);
+    let now = phone.tour_marks(tour).unwrap();
+    let json = |marks: &TourMarks| serde_json::to_string(marks).unwrap();
+    let mut storage = world.phone_storage();
+
+    // Stored status; whether a newer state waits; what is shown without and
+    // with news, and whether it counts for the batch.
+    let table = [
+        ("not_sent", false, (NotSent, true), (NotSent, true)),
+        ("sent", false, (Sent, false), (Updates, true)),
+        ("incomplete", false, (Incomplete, false), (Updates, true)),
+        ("not_sent", true, (Waiting, false), (Waiting, true)),
+        ("sent", true, (Waiting, false), (Waiting, true)),
+        ("incomplete", true, (Waiting, false), (Waiting, true)),
+        ("deleted_in_base", true, (Waiting, false), (Waiting, true)),
+        (
+            "deleted_in_base",
+            false,
+            (DeletedInBase, false),
+            (DeletedInBase, false),
+        ),
+    ];
+    for (status, waits, without, with) in table {
+        for (marks, expected) in [(&now, without), (&before, with)] {
+            let pending = json!({ "id": Uuid::now_v7(), "marks": marks });
+            // While something waits, only its marks count.
+            let done = if waits { &before } else { marks };
+            let row = SentRow {
+                base_id,
+                tour_id: tour,
+                status: status.into(),
+                missing: 2,
+                done_json: (status != "not_sent").then(|| json(done)),
+                pending_json: waits.then(|| pending.to_string()),
+                upload_json: None,
+                updated_at: 1,
+            };
+            storage.save_transfer_sent(&row).unwrap();
+            assert_eq!(world.status(tour), expected, "{status} {waits}");
+            let missing = if expected.0 == Incomplete { 2 } else { 0 };
+            assert_eq!(transfer(phone, tour).missing, missing);
+        }
+    }
+    // Neither a running nor an interrupted recording is listed or sent.
+    phone.start_recording(Activity::Hike).unwrap();
+    phone.handle_fix(fix(0));
+    let recording = phone.recording_status().track_id.unwrap();
+    assert_eq!(phone.tour_transfers().unwrap().len(), 1);
+    let summary = batch(phone, &[recording]);
+    assert_eq!(summary.tours[0].error.as_deref(), Some("recording_active"));
+    assert_eq!(summary.stopped, None);
+    let mut world = world;
+    world.restart_phone();
+    assert!(world.phone().interrupted_recording().unwrap().is_some());
+    assert_eq!(world.phone().tour_transfers().unwrap().len(), 1);
+    let summary = batch(world.phone(), &[recording]);
+    assert_eq!(summary.tours[0].error.as_deref(), Some("recording_active"));
+}
+
+fn fix(i: i64) -> Fix {
+    Fix {
+        time_ms: 1_800_000_000_000 + i * 10_000,
+        lat: 47.0 + i as f64 * 0.001,
+        lon: 11.0,
+        ele: None,
+        h_accuracy_m: None,
+        speed_mps: None,
+        course_deg: None,
+    }
+}
+
+#[test]
+fn incomplete_then_news() {
+    let world = World::paired("incomplete");
+    let phone = world.phone();
+    let tour = world.tour(10);
+    let lost = photo(phone, tour, 10);
+    let file = phone.media_path(lost).unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let sent = world.send(tour);
+    assert_eq!((sent.status, sent.missing), (SendStatus::Incomplete, 1));
+    assert_eq!(world.status(tour), (SendStatus::Incomplete, false));
+    // In a batch nothing happens without news.
+    world.proxy.seen();
+    let summary = batch(phone, &[tour]);
+    assert_eq!(summary.tours[0].status, SendStatus::Incomplete);
+    assert!(world.proxy.seen().is_empty());
+
+    photo(phone, tour, 20);
+    assert_eq!(world.status(tour), (SendStatus::Updates, true));
+    let summary = batch(phone, &[tour]);
+    assert_eq!(summary.tours[0].status, SendStatus::Incomplete);
+    assert_eq!(summary.tours[0].missing, 1);
+    // On its own it can be sent again at any time.
+    std::fs::write(&file, bytes).unwrap();
+    let sent = world.send(tour);
+    assert_eq!((sent.status, sent.missing), (SendStatus::Sent, 0));
+    assert!(world.same(tour));
+}
+
+#[test]
+fn waiting_then_answered() {
+    let world = World::paired("waiting");
+    let phone = world.phone();
+    let refresh = || phone.refresh_waiting().unwrap();
+    for yes in [true, false] {
+        // The changed track.
+        let tour = world.tour(10);
+        assert_eq!(world.send(tour).status, SendStatus::Sent);
+        change_track(phone, tour, Activity::Bike);
+        assert_eq!(world.status(tour), (SendStatus::Updates, true));
+        assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        assert!(world.outbox_is_empty());
+        assert_eq!(world.upload(tour), None);
+        assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+        assert!(!refresh());
+        world.answer(yes);
+        assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+        assert!(refresh());
+        // Either answer completes this state.
+        assert_eq!(world.status(tour), (SendStatus::Sent, false));
+        assert_eq!(world.same(tour), yes);
+        assert!(!refresh());
+
+        // The deleted tour.
+        world.base().app.delete_track(tour).unwrap();
+        assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        world.answer(yes);
+        // Sending takes the answer, too.
+        let expected = if yes {
+            (SendStatus::Sent, false)
+        } else {
+            (SendStatus::DeletedInBase, false)
+        };
+        assert!(refresh());
+        assert_eq!(world.status(tour), expected);
+    }
+
+    // A newer package takes the place of one that waits.
+    let tour = world.tour(10);
+    world.send(tour);
+    change_track(phone, tour, Activity::Bike);
+    assert_eq!(world.send(tour).status, SendStatus::Waiting);
+    let first = world.question().upload_id;
+    change_track(phone, tour, Activity::Mtb);
+    assert_eq!(world.status(tour), (SendStatus::Waiting, true));
+    let summary = batch(phone, &[tour]);
+    assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+    assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+    assert_ne!(world.question().upload_id, first);
+
+    // So does one from another device. What counts then is what was before.
+    let other = open(&world.dir.join("other"));
+    other.pair_with_base(&world.code(), "Other").unwrap();
+    let zip = world.dir.join("tour.zip");
+    phone.export_tour(tour, &zip, 60).unwrap();
+    other.import_tour(&zip, ImportMode::Default).unwrap();
+    change_track(&other, tour, Activity::SkiTour);
+    assert_eq!(single(&other, tour).status, SendStatus::Waiting);
+    assert!(refresh());
+    assert_eq!(world.status(tour), (SendStatus::Updates, true));
+    // And it can be sent again.
+    assert_eq!(world.send(tour).status, SendStatus::Waiting);
+    world.answer(true);
+    // Sending settles what waits before it compares.
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert!(world.same(tour));
+}
+
+/// A newer upload whose result Trail has not seen yet ended the question, and
+/// now waits itself. Asking for results must not lose that.
+#[test]
+fn newer_question_is_not_lost() {
+    let world = World::paired("newer-question");
+    let phone = world.phone();
+    let tour = world.tour(10);
+    world.send(tour);
+    change_track(phone, tour, Activity::Bike);
+    assert_eq!(world.send(tour).status, SendStatus::Waiting);
+    change_track(phone, tour, Activity::Mtb);
+    let control = SendControl::new();
+    let (entered, release) = world.hold_import();
+    world.send_with(&[tour], false, &control, &mut |p| {
+        if p.phase == SendPhase::Importing {
+            control.pause();
+        }
+    });
+    entered.recv_timeout(LONG).unwrap();
+    assert!(!phone.refresh_waiting().unwrap());
+    assert!(world.package(tour).exists());
+    drop(release);
+    world.idle();
+    assert_eq!(world.status(tour), (SendStatus::Waiting, true));
+    assert!(phone.refresh_waiting().unwrap());
+    assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+    assert!(world.upload(tour).is_none() && world.outbox_is_empty());
+    world.answer(false);
+    assert!(phone.refresh_waiting().unwrap());
+    assert_eq!(world.status(tour), (SendStatus::Sent, false));
+}
+
+#[test]
+fn failed_and_superseded_can_be_sent_again() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("again");
+    let phone = world.phone();
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    let answers = |end: Value| {
+        let id = Uuid::now_v7();
+        fake.set(move |method, target, body| {
+            let reply = |state: &Value| (200, json!({ "id": id, "state": state }));
+            match method {
+                "POST" if target.ends_with("compare") => (200, json!({"state": "updates"})),
+                "POST" if target == UPLOADS => reply(&json!({"kind": "receiving", "offset": 0})),
+                "PUT" => reply(&json!({"kind": "receiving", "offset": body.len()})),
+                "POST" => reply(&json!({"kind": "importing"})),
+                _ => reply(&end),
+            }
+        });
+    };
+    let tour = world.tour(10);
+    for (end, error) in [
+        (
+            json!({"kind": "failed", "code": "transfer_rejected"}),
+            Some("transfer_rejected"),
+        ),
+        (
+            json!({"kind": "failed", "code": "transfer_base_full"}),
+            Some("transfer_base_full"),
+        ),
+        (
+            json!({"kind": "failed", "code": "odd"}),
+            Some("transfer_internal"),
+        ),
+        (json!({"kind": "superseded"}), None),
+    ] {
+        answers(end);
+        let summary = batch(phone, &[tour]);
+        assert_eq!(summary.tours[0].error.as_deref(), error);
+        let stops = error == Some("transfer_base_full");
+        assert_eq!(summary.stopped.as_deref(), error.filter(|_| stops));
+        assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+        assert!(world.upload(tour).is_none() && world.outbox_is_empty());
+    }
+    // What is said of a stored upload that failed is not repeated once the
+    // tour changed.
+    let importing = json!({"kind": "importing"});
+    answers(importing);
+    let control = SendControl::new();
+    world.send_with(&[tour], false, &control, &mut |p| {
+        if p.phase == SendPhase::Importing {
+            control.pause();
+        }
+    });
+    phone.rename_track(tour, "Anders").unwrap();
+    let first = world.upload(tour).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = Uuid::now_v7();
+    fake.set(move |method, target, body| {
+        let reply = |state: Value| (200, json!({ "id": second, "state": state }));
+        let failed = json!({"kind": "failed", "code": "transfer_rejected"});
+        match method {
+            "GET" if target.ends_with(&first) => (200, json!({"id": first, "state": failed})),
+            "POST" if target.ends_with("compare") => (200, json!({"state": "new"})),
+            "POST" if target == UPLOADS => reply(json!({"kind": "receiving", "offset": 0})),
+            "PUT" => reply(json!({"kind": "receiving", "offset": body.len()})),
+            _ => reply(json!({"kind": "done", "missing": 0})),
+        }
+    });
+    assert_eq!(single(phone, tour).status, SendStatus::Sent);
+
+    // A Base that says it has nothing of a tour after all.
+    fake.set(|_, target, _| match target.ends_with("compare") {
+        true => (200, json!({"state": "new"})),
+        false => (507, json!({"code": "base_full"})),
+    });
+    let summary = send(phone, &[tour], false, &SendControl::new(), &mut |_| {});
+    assert_eq!(summary.stopped.as_deref(), Some("transfer_base_full"));
+    assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+}
+
+// --- batches ------------------------------------------------------------------
+
+#[test]
+fn batch_skips_deleted_single_asks() {
+    let world = World::paired("deleted");
+    let phone = world.phone();
+    let tours = [world.tour(10), world.tour(10)];
+    assert_eq!(world.send(tours[0]).status, SendStatus::Sent);
+    world.base().app.delete_track(tours[0]).unwrap();
+    photo(phone, tours[0], 10);
+    world.proxy.seen();
+    let summary = batch(phone, &tours);
+    let statuses: Vec<SendStatus> = summary.tours.iter().map(|t| t.status).collect();
+    assert_eq!(statuses, [SendStatus::DeletedInBase, SendStatus::Sent]);
+    assert_eq!(summary.stopped, None);
+    let seen = steps(&world.proxy.seen());
+    assert_eq!(seen.iter().filter(|s| *s == "POST uploads").count(), 1);
+    assert_eq!(world.status(tours[0]), (SendStatus::DeletedInBase, false));
+    assert!(world.receiver().questions().unwrap().is_empty());
+    // From now on a batch does not even ask.
+    world.proxy.seen();
+    batch(phone, &tours);
+    assert!(world.proxy.seen().is_empty());
+
+    // Nor does it go on with what was sent on its own.
+    world.send_until(tours[0], 1);
+    let summary = batch(phone, &tours[..1]);
+    assert_eq!(summary.tours[0].status, SendStatus::DeletedInBase);
+    assert!(world.receiver().questions().unwrap().is_empty());
+
+    assert_eq!(world.send(tours[0]).status, SendStatus::Waiting);
+    world.answer(false);
+    assert!(phone.refresh_waiting().unwrap());
+    assert_eq!(world.status(tours[0]), (SendStatus::DeletedInBase, false));
+    assert_eq!(world.send(tours[0]).status, SendStatus::Waiting);
+    world.answer(true);
+    assert!(phone.refresh_waiting().unwrap());
+    assert_eq!(world.status(tours[0]), (SendStatus::Sent, false));
+}
+
+#[test]
+fn batch_goes_on_or_stops() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("batch");
+    let phone = world.phone();
+    let mut code = fake.code.clone();
+    let door = world.proxy.url();
+    code.address = door;
+    let fake_at = fake.code.address.trim_start_matches("http://");
+    let fake_at: SocketAddr = fake_at.trim_end_matches('/').parse().unwrap();
+    world.proxy.connect_to(Some(fake_at));
+    phone.pair_with_base(&code.to_url(), "T").unwrap();
+
+    // Says `first` of the first upload and takes the others.
+    let says = |first: (u16, Value)| {
+        let mut first = Some(first);
+        fake.set(move |method, target, body| {
+            let id = Uuid::from_u128(7);
+            let reply = |state: Value| (200, json!({ "id": id, "state": state }));
+            match method {
+                "POST" if target.ends_with("compare") => (200, json!({"state": "new"})),
+                "POST" if target == UPLOADS => reply(json!({"kind": "receiving", "offset": 0})),
+                "PUT" => reply(json!({"kind": "receiving", "offset": body.len()})),
+                _ => match first.take() {
+                    Some((200, state)) => reply(state),
+                    Some(error) => error,
+                    None => reply(json!({"kind": "done", "missing": 0})),
+                },
+            }
+        });
+    };
+    let run = || {
+        let tours = [world.tour(10), world.tour(10)];
+        (tours, batch(phone, &tours))
+    };
+    let goes_on = |summary: SendSummary, code: &str| {
+        assert_eq!(summary.stopped, None, "{code}");
+        assert_eq!(summary.tours.len(), 2);
+        assert_eq!(summary.tours[0].error.as_deref(), Some(code));
+        assert_eq!(summary.tours[0].status, SendStatus::NotSent);
+        assert_eq!(summary.tours[1].status, SendStatus::Sent, "{code}");
+    };
+    let stops = |summary: SendSummary, code: &str| {
+        assert_eq!(summary.stopped.as_deref(), Some(code));
+        assert_eq!(summary.tours.len(), 1, "{code}");
+        assert_eq!(summary.tours[0].error.as_deref(), Some(code));
+        assert_eq!(summary.tours[0].status, SendStatus::NotSent);
+    };
+
+    let failed = |code: &str| (200, json!({"kind": "failed", "code": code}));
+    says(failed("transfer_rejected"));
+    goes_on(run().1, "transfer_rejected");
+    says((400, json!({"code": "bad_request"})));
+    goes_on(run().1, "transfer_rejected");
+    says(failed("transfer_base_full"));
+    stops(run().1, "transfer_base_full");
+    says((507, json!({"code": "base_full"})));
+    stops(run().1, "transfer_base_full");
+
+    // A package that cannot be written, or not for want of space.
+    says((200, json!({"kind": "done", "missing": 0})));
+    let tours = [world.tour(10), world.tour(10)];
+    let part = phone.outbox_dir().join(format!("{}.zip.part", tours[0]));
+    std::fs::create_dir(&part).unwrap();
+    goes_on(batch(phone, &tours), "export_failed");
+    if cfg!(target_os = "linux") {
+        let tours = [world.tour(10), world.tour(10)];
+        let part = phone.outbox_dir().join(format!("{}.zip.part", tours[0]));
+        full_disk(&part);
+        stops(batch(phone, &tours), "export_no_space");
+        assert!(part.symlink_metadata().is_err());
+    }
+
+    let only =
+        |status, body: &'static str| move |_: &Head| Action::Answer(answer(status, "", body));
+    for (status, code) in [
+        (418, "transfer_unreachable"),
+        (401, "transfer_not_paired"),
+        (200, "transfer_wrong_base"),
+        (426, "transfer_version"),
+        (503, "transfer_interrupted"),
+    ] {
+        world.proxy.set_rule(only(status, "{}"));
+        stops(run().1, code);
+    }
+    world.proxy.set_rule(|head| match head.is("POST", "hello") {
+        true => Action::Pass,
+        false => Action::Lose,
+    });
+    stops(run().1, "transfer_interrupted");
+}
+
+#[cfg(unix)]
+fn full_disk(path: &Path) {
+    std::os::unix::fs::symlink("/dev/full", path).unwrap();
+}
+
+#[cfg(not(unix))]
+fn full_disk(_: &Path) {}
+
+// --- stopping -----------------------------------------------------------------
+
+#[test]
+fn cancel_deletes_upload_and_package() {
+    let mut world = World::paired("cancel");
+    let tours = [world.tour(5 * MIB), world.tour(10)];
+    // `cancel` also counts after `pause`.
+    for pause in [false, true] {
+        let control = SendControl::new();
+        let summary = world.send_with(&tours, true, &control, &mut |p| {
+            if p.phase == SendPhase::Uploading && p.done_bytes > 0 {
+                assert_eq!(world.uploads_in_base(), 1);
+                if pause {
+                    control.pause();
+                }
+                control.cancel();
+                control.pause();
+            }
+        });
+        assert_eq!(summary.stopped.as_deref(), Some("cancelled"));
+        assert_eq!(summary.tours.len(), 1);
+        assert_eq!(summary.tours[0].error, None);
+        assert_eq!(world.uploads_in_base(), 0);
+        assert!(world.upload(tours[0]).is_none() && world.outbox_is_empty());
+        assert_eq!(world.status(tours[0]), (SendStatus::NotSent, true));
+    }
+
+    // While Base has begun it but Trail does not know its id yet.
+    let control = Arc::new(SendControl::new());
+    let cancel = Arc::clone(&control);
+    let mut first = true;
+    world.proxy.seen();
+    world.proxy.set_rule(move |head| {
+        if head.target == UPLOADS && std::mem::take(&mut first) {
+            let cancel = Arc::clone(&cancel);
+            return Action::Withhold(Box::new(move || cancel.cancel()));
+        }
+        Action::Pass
+    });
+    let summary = world.send_with(&tours, true, &control, &mut |_| {});
+    assert_eq!(summary.stopped.as_deref(), Some("cancelled"));
+    let seen = world.proxy.seen();
+    assert_eq!(seen[2].status, 200, "Base began it");
+    assert_eq!(world.uploads_in_base(), 0);
+    assert!(world.upload(tours[0]).is_none() && world.outbox_is_empty());
+
+    // Base cannot be reached any more, or does not answer.
+    world.proxy.set_rule(|_| Action::Pass);
+    for hang in [false, true] {
+        let control = SendControl::new();
+        let started = std::cell::Cell::new(None);
+        let summary = world.send_with(&tours, true, &control, &mut |p| {
+            if p.phase == SendPhase::Uploading && p.done_bytes > 0 {
+                let (reached, _) = mpsc::channel();
+                world.proxy.set_rule(move |_| match hang {
+                    true => Action::Hang(reached.clone()),
+                    false => Action::Lose,
+                });
+                started.set(Some(Instant::now()));
+                control.cancel();
+            }
+        });
+        let took = started.get().unwrap().elapsed();
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+        assert_eq!(summary.stopped.as_deref(), Some("cancelled"));
+        assert!(world.upload(tours[0]).is_none() && world.outbox_is_empty());
+        world.proxy.set_rule(|_| Action::Pass);
+    }
+    // What is left there does no harm.
+    assert_eq!(world.send(tours[0]).status, SendStatus::Sent);
+    world.stop_base();
+}
+
+#[test]
+fn cancel_during_import_reports_result() {
+    let world = World::paired("cancel-import");
+    let tours = [world.tour(10), world.tour(10)];
+    let control = SendControl::new();
+    let (entered, release) = world.hold_import();
+    let mut release = Some(release);
+    let mut polls = 0;
+    let summary = world.send_with(&tours[..1], true, &control, &mut |p| {
+        if p.phase == SendPhase::Importing {
+            polls += 1;
+            control.cancel();
+            if polls == 1 {
+                entered.recv_timeout(LONG).unwrap();
+                drop(release.take());
+            }
+        }
+    });
+    assert_eq!(summary.stopped, None);
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    assert!(world.same(tours[0]) && world.outbox_is_empty());
+
+    // The answer to `finish` did not arrive, so Trail has to ask. The next
+    // tour is not sent any more.
+    let tours = [world.tour(10), world.tour(10)];
+    let control = Arc::new(SendControl::new());
+    let cancel = Arc::clone(&control);
+    let finished = AtomicBool::new(false);
+    world.proxy.set_rule(move |head| {
+        if head.is("POST", "finish") && !finished.swap(true, Ordering::SeqCst) {
+            let cancel = Arc::clone(&cancel);
+            return Action::Withhold(Box::new(move || cancel.cancel()));
+        }
+        Action::Pass
+    });
+    world.proxy.seen();
+    let (entered, release) = world.hold_import();
+    let mut release = Some(release);
+    let summary = world.send_with(&tours, true, &control, &mut |p| {
+        if p.phase == SendPhase::Importing && release.is_some() {
+            entered.recv_timeout(LONG).unwrap();
+            drop(release.take());
+        }
+    });
+    let seen = world.proxy.seen();
+    let refused: Vec<&Seen> = seen.iter().filter(|s| s.method == "DELETE").collect();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].status, 409);
+    assert_eq!(summary.stopped.as_deref(), Some("cancelled"));
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    assert_eq!(world.status(tours[1]), (SendStatus::NotSent, true));
+
+    // Pausing ends the waiting at once, also after `cancel`.
+    let tour = world.tour(10);
+    let control = SendControl::new();
+    let (_entered, release) = world.hold_import();
+    world.phone().set_transfer_poll_interval(LONG);
+    let summary = std::thread::scope(|scope| {
+        let (told, importing) = mpsc::channel();
+        let sending = scope.spawn(|| {
+            let told = told;
+            world.send_with(&[tour], true, &control, &mut |p| {
+                if p.phase == SendPhase::Importing {
+                    control.cancel();
+                    told.send(()).unwrap();
+                }
+            })
+        });
+        importing.recv_timeout(LONG).unwrap();
+        let started = Instant::now();
+        control.pause();
+        let summary = sending.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        summary
+    });
+    assert_eq!(summary.stopped.as_deref(), Some("paused"));
+    assert!(world.package(tour).exists());
+    drop(release);
+    world.idle();
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+}
+
+#[test]
+fn pause_returns_quickly() {
+    let world = World::paired("pause");
+    let tour = world.tour(9 * MIB);
+    let hangs = |hold: fn(&Head) -> bool| {
+        let (reached, hanging) = mpsc::channel();
+        world.proxy.set_rule(move |head| match hold(head) {
+            true => Action::Hang(reached.clone()),
+            false => Action::Pass,
+        });
+        hanging
+    };
+    let pauses = |wait: &dyn Fn()| {
+        let control = SendControl::new();
+        std::thread::scope(|scope| {
+            let sending = scope.spawn(|| world.send_with(&[tour], false, &control, &mut |_| {}));
+            wait();
+            let started = Instant::now();
+            control.pause();
+            let summary = sending.join().unwrap();
+            assert!(started.elapsed() < Duration::from_secs(1));
+            assert_eq!(summary.stopped.as_deref(), Some("paused"));
+        });
+    };
+    for hold in [
+        (|head| head.is("POST", "hello")) as fn(&Head) -> bool,
+        |head| head.is("POST", "compare"),
+        |head| head.target == UPLOADS,
+        |head| head.method == "PUT",
+    ] {
+        let hanging = hangs(hold);
+        pauses(&|| hanging.recv_timeout(LONG).unwrap());
+    }
+    // It is kept, and the next time goes on with it.
+    assert!(world.package(tour).exists() && world.upload(tour).is_some());
+
+    // While it waits to try again.
+    world
+        .phone()
+        .set_transfer_retry_delays(vec![LONG, LONG, LONG]);
+    let (tried, trying) = mpsc::channel();
+    world.proxy.set_rule(move |head| {
+        if head.method == "PUT" {
+            tried.send(()).unwrap();
+            return Action::Answer(answer(503, "", ""));
+        }
+        Action::Pass
+    });
+    pauses(&|| trying.recv_timeout(LONG).unwrap());
+
+    world.proxy.set_rule(|_| Action::Pass);
+    world.proxy.seen();
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    let seen = steps(&world.proxy.seen());
+    assert!(!seen.contains(&"POST uploads".to_owned()));
+}
+
+#[test]
+fn second_send_is_busy() {
+    let world = World::paired("busy");
+    let phone = world.phone();
+    let tour = world.tour(10);
+    let code = world.code();
+    // Another instance in the same process does not disturb it either.
+    let check = |phone: &App| {
+        let tours = [TourToSend {
+            track_id: tour,
+            utc_offset_min: 60,
+        }];
+        let second = phone.send_tours(&tours, false, &SendControl::new(), &mut |_| {});
+        assert_eq!(code_of(second), "transfer_busy");
+        assert_eq!(code_of(phone.unpair_base()), "transfer_busy");
+        assert_eq!(code_of(phone.pair_with_base(&code, "T")), "transfer_busy");
+    };
+    let mut checked = Vec::new();
+    let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| {
+        if checked.last() != Some(&p.phase) {
+            checked.push(p.phase);
+            check(phone);
+            // Nor does it clean up now. This could be a new package.
+            let new = phone.outbox_dir().join(format!("{}.zip", Uuid::now_v7()));
+            std::fs::write(&new, "x").unwrap();
+            check(&open(&world.dir.join("phone")));
+            assert!(new.exists());
+            std::fs::remove_file(new).unwrap();
+            if p.phase == SendPhase::Uploading {
+                assert!(world.package(tour).exists());
+            }
+        }
+    });
+    assert_eq!(checked.len(), 4);
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    phone.unpair_base().unwrap();
+}
+
+#[test]
+fn recording_goes_on_while_sending() {
+    let world = World::paired("recording");
+    let phone = world.phone();
+    let tour = world.tour(5 * MIB);
+    phone.start_recording(Activity::Hike).unwrap();
+    let recording = phone.recording_status().track_id.unwrap();
+    // A fix during each request, from another thread, and in each phase.
+    let (reached, hanging) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    world.proxy.set_rule(move |_| {
+        reached.send(()).unwrap();
+        wait.recv_timeout(LONG).unwrap();
+        Action::Pass
+    });
+    let count = std::thread::scope(|scope| {
+        let fixes = scope.spawn(move || {
+            let mut count = 0;
+            while hanging.recv().is_ok() {
+                phone.handle_fix(fix(count));
+                let status = phone.recording_status();
+                assert_eq!(status.phase, RecordingPhase::Recording);
+                count += 1;
+                let _ = go_on.send(());
+            }
+            count
+        });
+        assert_eq!(world.send(tour).status, SendStatus::Sent);
+        world.proxy.set_rule(|_| Action::Pass);
+        fixes.join().unwrap()
+    });
+    assert!(count >= 5);
+    phone.stop_recording().unwrap();
+    let points = phone.track_detail(recording).unwrap().line;
+    assert_eq!(points.iter().map(Vec::len).sum::<usize>(), count as usize);
+}
+
+// --- what is deleted or not paired any more -----------------------------------
+
+#[test]
+fn deleted_tour_leaves_no_package() {
+    let mut world = World::paired("gone");
+    let gone = |world: &World, tour: Uuid| {
+        assert_eq!(world.row(tour), None);
+        assert!(world.outbox_is_empty());
+    };
+    // An interrupted upload.
+    let tour = world.tour(5 * MIB);
+    let other = world.tour(10);
+    world.send_until(tour, 1);
+    assert!(world.package(tour).exists());
+    world.phone().delete_track(tour).unwrap();
+    gone(&world, tour);
+    world.restart_phone();
+    let summary = batch(world.phone(), &[tour, other]);
+    assert_eq!(summary.stopped, None);
+    assert_eq!(summary.tours.len(), 1);
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    gone(&world, tour);
+
+    // An open question.
+    let tour = world.tour(10);
+    world.send(tour);
+    change_track(world.phone(), tour, Activity::Bike);
+    assert_eq!(world.send(tour).status, SendStatus::Waiting);
+    world.phone().delete_track(tour).unwrap();
+    gone(&world, tour);
+    world.proxy.seen();
+    assert!(!world.phone().refresh_waiting().unwrap());
+    assert!(world.proxy.seen().is_empty());
+    world.answer(true);
+
+    // While it is being sent, at each step. The next tour is sent all the same.
+    for (phase, bytes) in [
+        (SendPhase::Comparing, 0),
+        (SendPhase::Packing, 0),
+        (SendPhase::Uploading, 0),
+        (SendPhase::Uploading, MIB),
+        (SendPhase::Uploading, 5 * MIB),
+        (SendPhase::Importing, 0),
+    ] {
+        let tours = [world.tour(5 * MIB), world.tour(10)];
+        let summary = world.send_with(&tours, true, &SendControl::new(), &mut |p| {
+            if p.track_id == tours[0] && p.phase == phase && p.done_bytes >= bytes {
+                // Only the first time.
+                let _ = world.phone().delete_track(tours[0]);
+                assert_eq!(world.row(tours[0]), None);
+            }
+        });
+        assert_eq!(summary.stopped, None);
+        let sent: Vec<Uuid> = summary.tours.iter().map(|t| t.track_id).collect();
+        assert_eq!(sent, [tours[1]], "{phase:?} {bytes}");
+        gone(&world, tours[0]);
+    }
+    // While the request is on its way.
+    for step in ["compare", "uploads", "piece", "finish"] {
+        let tour = world.tour(10);
+        let phone = open(&world.dir.join("phone"));
+        world.proxy.set_rule(move |head| {
+            let piece = step == "piece" && head.method == "PUT";
+            if piece || head.target.ends_with(step) {
+                let _ = phone.delete_track(tour);
+            }
+            Action::Pass
+        });
+        let summary = batch(world.phone(), &[tour]);
+        assert_eq!((summary.tours.len(), summary.stopped), (0, None));
+        gone(&world, tour);
+        // Nor is it left half sent in Base.
+        world.idle();
+        let incoming = std::fs::read_dir(world.dir.join("base/incoming")).unwrap();
+        assert_eq!(incoming.count(), 0, "{step}");
+    }
+}
+
+#[test]
+fn unpair_and_pair_same_base_keeps_status() {
+    let world = World::paired("again-paired");
+    let phone = world.phone();
+    let (sent, waiting, half) = (world.tour(10), world.tour(10), world.tour(5 * MIB));
+    world.send(sent);
+    world.send(waiting);
+    change_track(phone, waiting, Activity::Bike);
+    assert_eq!(world.send(waiting).status, SendStatus::Waiting);
+    let statuses = || [sent, waiting, half].map(|tour| world.status(tour));
+    let before = statuses();
+    let expected = [
+        (SendStatus::Sent, false),
+        (SendStatus::Waiting, false),
+        (SendStatus::NotSent, true),
+    ];
+    assert_eq!(before, expected);
+
+    for unpair in [true, false] {
+        world.send_until(half, 1);
+        assert!(world.package(half).exists());
+        if unpair {
+            phone.unpair_base().unwrap();
+            assert_eq!(phone.paired_base().unwrap(), None);
+            assert!(phone.tour_transfers().unwrap().is_empty());
+            assert!(!phone.refresh_waiting().unwrap());
+            assert!(world.outbox_is_empty());
+        } else {
+            // A new pairing that fails changes nothing.
+            let code = world.code();
+            world.receiver().close_pairing();
+            assert!(phone.pair_with_base(&code, "T").is_err());
+            assert!(world.package(half).exists());
+            assert!(world.upload(half).is_some());
+        }
+        world.pair();
+        assert_eq!(statuses(), before);
+        assert!(world.upload(half).is_none() && world.outbox_is_empty());
+    }
+
+    // Another Base knows nothing of them, and what is known of the first stays.
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    assert!(statuses().iter().all(|s| *s == (SendStatus::NotSent, true)));
+    world.pair();
+    assert_eq!(statuses(), before);
+    assert_eq!(world.send(half).status, SendStatus::Sent);
+}
+
+#[test]
+fn removed_device_keeps_local_pairing() {
+    let world = World::paired("removed");
+    let phone = world.phone();
+    let tour = world.tour(5 * MIB);
+    world.send_until(tour, 1);
+    let pairing = phone.paired_base().unwrap();
+    let upload = world.upload(tour);
+    // Without any other device the share does not even know the protocol.
+    for other in [true, false] {
+        for device in world.receiver().devices().unwrap() {
+            world.receiver().remove_device(device.id).unwrap();
+        }
+        if other {
+            let other = open(&world.dir.join("other"));
+            other.pair_with_base(&world.code(), "Other").unwrap();
+        }
+        let summary = batch(phone, &[tour]);
+        assert_eq!(summary.stopped.as_deref(), Some("transfer_not_paired"));
+        assert_eq!(phone.paired_base().unwrap(), pairing);
+        assert_eq!(world.upload(tour), upload);
+        assert!(upload.is_some() && world.package(tour).exists());
+        assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+    }
+
+    // In the middle of it.
+    world.pair();
+    let summary = world.send_with(&[tour], true, &SendControl::new(), &mut |p| {
+        if p.phase == SendPhase::Uploading {
+            for device in world.receiver().devices().unwrap() {
+                world.receiver().remove_device(device.id).unwrap();
+            }
+        }
+    });
+    assert_eq!(summary.stopped.as_deref(), Some("transfer_not_paired"));
+    assert!(phone.paired_base().unwrap().is_some());
+}
+
+#[test]
+fn refresh_without_waiting_makes_no_request() {
+    let mut world = World::new("refresh");
+    assert!(!world.phone().refresh_waiting().unwrap());
+    world.pair();
+    let tour = world.tour(10);
+    world.send(tour);
+    world.send_until(world.tour(10), 1);
+    world.proxy.seen();
+    assert!(!world.phone().refresh_waiting().unwrap());
+    assert!(world.proxy.seen().is_empty());
+
+    change_track(world.phone(), tour, Activity::Bike);
+    assert_eq!(world.send(tour).status, SendStatus::Waiting);
+    world.stop_base();
+    let refreshed = world.phone().refresh_waiting();
+    assert_eq!(code_of(refreshed), "transfer_unreachable");
+    assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+
+    // Base does not know of it any more: what was before counts again.
+    world.start_base();
+    let id = world.question().upload_id;
+    let mut storage = Storage::open(&world.dir.join("base/app.sqlite")).unwrap();
+    storage.delete_transfer_upload(id).unwrap();
+    assert!(world.phone().refresh_waiting().unwrap());
+    assert_eq!(world.status(tour), (SendStatus::Updates, true));
+}
+
+#[test]
+fn open_deletes_only_packages_without_entry() {
+    let mut world = World::paired("clean");
+    let tour = world.tour(5 * MIB);
+    world.send_until(tour, 1);
+    let outbox = world.phone().outbox_dir();
+    assert_eq!(outbox, world.dir.join("phone/outbox"));
+    let id = Uuid::now_v7();
+    let stays = [
+        format!("{tour}.zip"),
+        "notes.zip".to_owned(),
+        format!("{id}.txt"),
+        format!("{}.zip", id.to_string().to_uppercase()),
+        format!("{id}.zip.part.part"),
+    ];
+    let goes = [format!("{id}.zip"), format!("{tour}.zip.part")];
+    for name in stays[1..].iter().chain(&goes) {
+        std::fs::write(outbox.join(name), "x").unwrap();
+    }
+    let folder = outbox.join(format!("{}.zip", Uuid::now_v7()));
+    std::fs::create_dir(&folder).unwrap();
+    let outside = world.dir.join("phone").join(format!("{id}.zip"));
+    std::fs::write(&outside, "x").unwrap();
+    world.restart_phone();
+    for name in &stays {
+        assert!(outbox.join(name).exists(), "{name}");
+    }
+    for name in &goes {
+        assert!(!outbox.join(name).exists(), "{name}");
+    }
+    assert!(folder.is_dir() && outside.exists());
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+}
+
+/// A package never has half of a change: it is written again once.
+#[test]
+fn tour_that_changes_while_packing() {
+    let world = World::paired("packing");
+    let phone = world.phone();
+    let tour = world.tour(20 * MIB);
+    let done = AtomicBool::new(false);
+    let summary = std::thread::scope(|scope| {
+        let (renamed, first) = mpsc::channel();
+        let done = &done;
+        scope.spawn(move || {
+            let mut count = 0;
+            while !done.load(Ordering::SeqCst) {
+                phone.rename_track(tour, &format!("T{count}")).unwrap();
+                count += 1;
+                let _ = renamed.send(());
+            }
+        });
+        first.recv_timeout(LONG).unwrap();
+        let summary = batch(phone, &[tour]);
+        done.store(true, Ordering::SeqCst);
+        summary
+    });
+    assert_eq!(summary.stopped.as_deref(), Some("transfer_interrupted"));
+    assert!(world.outbox_is_empty());
+    let seen = steps(&world.proxy.seen());
+    assert_eq!(seen, ["POST hello", "POST compare"]);
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+}
+
+/// `cancel` after the sending was paused and ended.
+#[test]
+fn cancel_deletes_an_earlier_upload() {
+    let world = World::paired("cancel-earlier");
+    let tours = [world.tour(5 * MIB), world.tour(5 * MIB)];
+    world.send_until(tours[0], MIB);
+    assert_eq!(world.uploads_in_base(), 1);
+    let control = SendControl::new();
+    control.cancel();
+    let summary = world.send_with(&tours, true, &control, &mut |_| {});
+    assert_eq!(summary.stopped.as_deref(), Some("cancelled"));
+    assert_eq!(summary.tours.len(), 1);
+    assert_eq!(world.uploads_in_base(), 0);
+    assert!(world.upload(tours[0]).is_none() && world.outbox_is_empty());
+}
+
+/// Base has older data again, or none: what it confirmed counts no more, even
+/// if the tour cannot be sent again at once.
+#[test]
+fn sent_is_taken_back_if_base_lost_it() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("lost-tour");
+    let phone = world.phone();
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    for lost in ["new", "updates"] {
+        let tour = world.tour(10);
+        fake.set(|_, _, _| (200, json!({"state": "complete"})));
+        assert_eq!(single(phone, tour).status, SendStatus::Sent);
+        fake.set(move |_, target, _| match target.ends_with("compare") {
+            true => (200, json!({ "state": lost })),
+            false => (507, json!({"code": "base_full"})),
+        });
+        let summary = send(phone, &[tour], false, &SendControl::new(), &mut |_| {});
+        assert_eq!(summary.stopped.as_deref(), Some("transfer_base_full"));
+        assert_eq!(world.status(tour), (SendStatus::NotSent, true), "{lost}");
+    }
+}
+
+/// The import of the newer upload ended the question, but is not done: until
+/// then, the tour still waits.
+#[test]
+fn question_ended_by_a_running_import_still_waits() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("running-import");
+    let phone = world.phone();
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    let tour = world.tour(10);
+    let marks = phone.tour_marks(tour).unwrap();
+    let (older, newer) = (Uuid::now_v7(), Uuid::now_v7());
+    let upload = json!({
+        "id": newer, "size": 1, "sha256": "00".repeat(32),
+        "marks": marks, "stamp": "00".repeat(32),
+    });
+    let row = SentRow {
+        base_id: fake.code.base_id,
+        tour_id: tour,
+        status: "not_sent".into(),
+        missing: 0,
+        done_json: None,
+        pending_json: Some(json!({ "id": older, "marks": marks }).to_string()),
+        upload_json: Some(upload.to_string()),
+        updated_at: 1,
+    };
+    world.phone_storage().save_transfer_sent(&row).unwrap();
+    let says = |state: Value| {
+        fake.set(move |_, target, _| {
+            let newest = target.ends_with(&newer.to_string());
+            let (id, state) = match newest {
+                true => (newer, state.clone()),
+                false => (older, json!({"kind": "superseded"})),
+            };
+            (200, json!({ "id": id, "state": state }))
+        });
+    };
+    says(json!({"kind": "importing"}));
+    assert!(!phone.refresh_waiting().unwrap());
+    assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+    says(json!({"kind": "done", "missing": 0}));
+    assert!(phone.refresh_waiting().unwrap());
+    assert_eq!(world.status(tour), (SendStatus::Sent, false));
+}
+
+/// The upload of a deleted tour says nothing about one with the same id.
+#[test]
+fn tour_that_comes_back_is_sent_anew() {
+    let world = World::paired("back-again");
+    let phone = world.phone();
+    let tour = world.tour(5 * MIB);
+    let zip = world.dir.join("tour.zip");
+    phone.export_tour(tour, &zip, 60).unwrap();
+    let mut back = false;
+    let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| {
+        if p.phase == SendPhase::Uploading && p.done_bytes == 0 && !back {
+            back = true;
+            phone.delete_track(tour).unwrap();
+            phone.import_tour(&zip, ImportMode::Recreate).unwrap();
+        }
+    });
+    assert_eq!(summary.tours[0].error, None);
+    assert_eq!(world.status(tour), (SendStatus::Sent, false));
+    assert!(world.same(tour) && world.outbox_is_empty());
+}
+
+/// `cancel` also counts if the request that it would have ended fails first.
+#[test]
+fn cancel_counts_although_the_request_failed() {
+    let fake = FakeBase::new(|_, _, _| (200, json!({})));
+    let world = World::new("cancel-failed");
+    let phone = world.phone();
+    phone.pair_with_base(&fake.code.to_url(), "T").unwrap();
+    let tour = world.tour(10);
+    let control = Arc::new(SendControl::new());
+    let cancel = Arc::clone(&control);
+    let id = Uuid::now_v7();
+    fake.set(move |method, target, _| match method {
+        "POST" if target.ends_with("compare") => (200, json!({"state": "new"})),
+        "POST" => {
+            let state = json!({"kind": "receiving", "offset": 0});
+            (200, json!({ "id": id, "state": state }))
+        }
+        "PUT" => {
+            cancel.cancel();
+            (500, json!({"code": "internal"}))
+        }
+        _ => (200, json!({})),
+    });
+    fake.seen();
+    let summary = world.send_with(&[tour], false, &control, &mut |_| {});
+    assert_eq!(summary.stopped.as_deref(), Some("cancelled"));
+    assert_eq!(summary.tours[0].error, None);
+    let seen = fake.seen();
+    assert!(seen.last().unwrap().starts_with("DELETE "), "{seen:?}");
+    assert!(world.upload(tour).is_none() && world.outbox_is_empty());
+}

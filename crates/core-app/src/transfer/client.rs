@@ -1,0 +1,786 @@
+//! The connection of Trail to Base: single HTTP requests that can be ended at
+//! once, and on top of them sessions, signatures and retries.
+//!
+//! Until Base has proved that it knows the key, nothing but `hello` is sent.
+//! After that only answers it signed count. Anything else can only lead to
+//! another attempt, a new session or an error.
+
+use std::io::{self, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use ureq::config::Config;
+use ureq::{Agent, SendBody, http};
+use uuid::Uuid;
+
+use super::wire::{
+    self, ErrorReply, Handshake, Hello, HelloReply, RequestParts, ResponseParts, Secret,
+};
+use crate::{AppError, TransferError};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// For a whole request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_ANSWER: u64 = 1 << 20;
+/// How soon a running request notices that it is to end.
+const POLL: Duration = Duration::from_millis(20);
+
+// --- stopping -----------------------------------------------------------------
+
+/// Stops a running [`crate::App::send_tours`] from another thread or from its
+/// progress. Use a new one for each call.
+#[derive(Debug, Default)]
+pub struct SendControl {
+    asked: Mutex<Asked>,
+    changed: Condvar,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Asked {
+    pause: bool,
+    cancel: bool,
+}
+
+impl SendControl {
+    pub fn new() -> SendControl {
+        SendControl::default()
+    }
+
+    /// Stops and keeps what is needed to go on later.
+    pub fn pause(&self) {
+        self.asked().pause = true;
+        self.changed.notify_all();
+    }
+
+    /// Stops and deletes the upload and its package, also after
+    /// [`SendControl::pause`]. A tour that Base is importing already cannot be
+    /// cancelled: its result is waited for, unless paused.
+    pub fn cancel(&self) {
+        self.asked().cancel = true;
+        self.changed.notify_all();
+    }
+
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Why something ended early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stop {
+    Paused,
+    Cancelled,
+    /// The [`Patience`] had a limit.
+    TimedOut,
+}
+
+/// How long to wait for something.
+#[derive(Clone, Copy)]
+pub(super) struct Patience<'a> {
+    control: &'a SendControl,
+    heeds_pause: bool,
+    heeds_cancel: bool,
+    deadline: Option<Instant>,
+}
+
+impl<'a> Patience<'a> {
+    /// Until paused or cancelled.
+    pub(super) fn new(control: &'a SendControl) -> Self {
+        Patience {
+            control,
+            heeds_pause: true,
+            heeds_cancel: true,
+            deadline: None,
+        }
+    }
+
+    /// Until paused.
+    pub(super) fn despite_cancel(control: &'a SendControl) -> Self {
+        Patience {
+            heeds_cancel: false,
+            ..Patience::new(control)
+        }
+    }
+
+    /// For `limit`, whatever is asked.
+    pub(super) fn limited(control: &'a SendControl, limit: Duration) -> Self {
+        Patience {
+            control,
+            heeds_pause: false,
+            heeds_cancel: false,
+            deadline: Some(Instant::now() + limit),
+        }
+    }
+
+    fn stop(&self, asked: Asked) -> Result<(), Stop> {
+        if self.heeds_cancel && asked.cancel {
+            Err(Stop::Cancelled)
+        } else if self.heeds_pause && asked.pause {
+            Err(Stop::Paused)
+        } else if self.deadline.is_some_and(|end| end <= Instant::now()) {
+            Err(Stop::TimedOut)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn check(&self) -> Result<(), Stop> {
+        let asked = *self.control.asked();
+        self.stop(asked)
+    }
+
+    /// Waits, but no longer than this allows.
+    pub(super) fn sleep(&self, time: Duration) -> Result<(), Stop> {
+        let end = Instant::now() + time;
+        let mut asked = self.control.asked();
+        loop {
+            self.stop(*asked)?;
+            let now = Instant::now();
+            if now >= end {
+                return Ok(());
+            }
+            let until = self.deadline.map_or(end, |deadline| deadline.min(end));
+            let left = until.saturating_duration_since(now);
+            let woken = self.control.changed.wait_timeout(asked, left);
+            asked = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+}
+
+// --- single requests ----------------------------------------------------------
+
+struct Request {
+    method: &'static str,
+    url: String,
+    headers: Vec<(&'static str, String)>,
+    body: Arc<Vec<u8>>,
+}
+
+struct Response {
+    status: u16,
+    /// [`wire::MAC_HEADER`], if it is there exactly once.
+    mac: Option<String>,
+    body: Vec<u8>,
+}
+
+/// Why there is no answer.
+enum Unanswered {
+    Stopped(Stop),
+    /// No connection, or it ended early, or what came was no HTTP or too long.
+    Broken,
+}
+
+fn config() -> Config {
+    Agent::config_builder()
+        // A redirect is an answer like any other.
+        .max_redirects(0)
+        .http_status_as_error(false)
+        // Not even one from the environment.
+        .proxy(None)
+        .timeout_resolve(Some(CONNECT_TIMEOUT))
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(REQUEST_TIMEOUT))
+        // Normally a body is sent after a second even if Base did not ask for
+        // it yet, and then its refusal would be lost.
+        .timeout_await_100(None)
+        .max_idle_connections(0)
+        .build()
+}
+
+/// A body that ends with an error once `ended`.
+struct Upload {
+    body: Arc<Vec<u8>>,
+    position: usize,
+    ended: Arc<AtomicBool>,
+}
+
+impl Read for Upload {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.ended.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the request was ended"));
+        }
+        let n = (&self.body[self.position..]).read(buf)?;
+        self.position += n;
+        Ok(n)
+    }
+}
+
+/// Makes one request, as long as `patience` lasts.
+///
+/// Nothing can interrupt a thread while it looks up a name or connects, so
+/// that is done by one of its own. It only passes on the answer. When the
+/// request is ended early, its agent is shut down: that ends the connection
+/// there is, and refuses one that comes about later, so nothing more is sent.
+fn exchange(request: Request, patience: &Patience) -> Result<Response, Unanswered> {
+    patience.check().map_err(Unanswered::Stopped)?;
+    let agent: Agent = config().into();
+    let ended = Arc::new(AtomicBool::new(false));
+    let (answer, answered) = mpsc::channel();
+    let (worker, seen) = (agent.clone(), Arc::clone(&ended));
+    std::thread::Builder::new()
+        .name("tour-send".to_owned())
+        .spawn(move || {
+            // Nobody listens if the request was ended.
+            let _ = answer.send(run(&worker, request, seen));
+        })
+        .map_err(|_| Unanswered::Broken)?;
+    loop {
+        match answered.recv_timeout(POLL) {
+            Ok(response) => return response.ok_or(Unanswered::Broken),
+            Err(RecvTimeoutError::Disconnected) => return Err(Unanswered::Broken),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if let Err(stop) = patience.check() {
+            ended.store(true, Ordering::SeqCst);
+            agent.shutdown();
+            return Err(Unanswered::Stopped(stop));
+        }
+    }
+}
+
+/// Why it failed does not matter, and must not end up in a message.
+fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Response> {
+    let mut head = http::Request::builder()
+        .method(request.method)
+        .uri(&request.url);
+    for (name, value) in &request.headers {
+        head = head.header(*name, value);
+    }
+    let mut response = if matches!(request.method, "POST" | "PUT") {
+        let body = SendBody::from_owned_reader(Upload {
+            body: Arc::clone(&request.body),
+            position: 0,
+            ended,
+        });
+        let head = head.header("Content-Length", request.body.len());
+        agent.run(head.body(body).ok()?)
+    } else {
+        agent.run(head.body(()).ok()?)
+    }
+    .ok()?;
+
+    let mut macs = response.headers().get_all(wire::MAC_HEADER).iter();
+    let mac = match (macs.next(), macs.next()) {
+        (Some(mac), None) => mac.to_str().ok().map(str::to_owned),
+        _ => None,
+    };
+    let status = response.status().as_u16();
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(MAX_ANSWER + 1)
+        .read_to_end(&mut body)
+        .ok()?;
+    let fits = u64::try_from(body.len()).is_ok_and(|length| length <= MAX_ANSWER);
+    fits.then_some(Response { status, mac, body })
+}
+
+// --- sessions -----------------------------------------------------------------
+
+/// Where `target` is at `address`, which may have a path of its own. Base
+/// still sees, and the signature covers, only `target`.
+fn url(address: &str, target: &str) -> String {
+    format!("{}{target}", address.trim_end_matches('/'))
+}
+
+/// Scheme, host and port of the address of a map source, if it is one that
+/// Base could have.
+pub(super) fn origin(source: &str) -> Option<String> {
+    let (scheme, rest) = source.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let origin = format!("{scheme}://{authority}/");
+    wire::is_address(&origin).then_some(origin)
+}
+
+/// Why Base did not do what it was asked for.
+#[derive(Debug)]
+pub(super) enum Failure {
+    Stopped(Stop),
+    /// Base signed an error with this code.
+    Refused(String),
+    Failed(TransferError),
+}
+
+impl Failure {
+    pub(super) fn is_refusal(&self, with: &str) -> bool {
+        matches!(self, Failure::Refused(code) if code == with)
+    }
+}
+
+/// The error for a code Base signed, also that of a failed import.
+pub(super) fn error_of(code: &str) -> TransferError {
+    match code {
+        "base_full" | "transfer_base_full" => TransferError::BaseFull,
+        "bad_request" | "transfer_rejected" => TransferError::Rejected,
+        "pair_used" => TransferError::PairUsed,
+        "pair_expired" => TransferError::PairExpired,
+        _ => TransferError::Internal,
+    }
+}
+
+/// Why one attempt failed.
+enum Problem {
+    Stopped(Stop),
+    /// There is no answer, or one that Base would not give. Trying again may
+    /// help.
+    Connection,
+    /// Trying again helps.
+    Busy,
+    /// Base does not know the session (any more); with the error if it does
+    /// not know the next one either.
+    Session(TransferError),
+    Failed(TransferError),
+}
+
+impl From<Unanswered> for Problem {
+    fn from(unanswered: Unanswered) -> Self {
+        match unanswered {
+            Unanswered::Stopped(stop) => Problem::Stopped(stop),
+            Unanswered::Broken => Problem::Connection,
+        }
+    }
+}
+
+impl Problem {
+    /// Of the problems at two addresses, the one with the higher rank is told.
+    fn rank(&self) -> u8 {
+        match self {
+            Problem::Stopped(_) => 8,
+            Problem::Busy => 7,
+            Problem::Failed(TransferError::PairUsed | TransferError::PairExpired) => 6,
+            Problem::Failed(TransferError::NotPaired) => 5,
+            Problem::Failed(TransferError::Version) => 4,
+            Problem::Failed(TransferError::WrongBase) => 3,
+            Problem::Failed(_) | Problem::Session(_) => 2,
+            Problem::Connection => 1,
+        }
+    }
+}
+
+struct Session {
+    id: Uuid,
+    key: Secret,
+    /// Of the last request.
+    counter: u64,
+}
+
+/// What a [`Client`] needs to know.
+pub(super) struct Peer {
+    pub(super) base_id: Uuid,
+    pub(super) device_id: Uuid,
+    pub(super) key: Secret,
+    pub(super) installation_id: Uuid,
+    /// Tried in this order.
+    pub(super) addresses: Vec<String>,
+}
+
+/// Talks to one Base, one request after the other.
+pub(super) struct Client {
+    peer: Peer,
+    session: Option<Session>,
+    /// Whether Base has proved itself at the first address.
+    answered: bool,
+    /// How long to wait before each further attempt.
+    delays: Vec<Duration>,
+}
+
+impl Client {
+    pub(super) fn new(peer: Peer, delays: Vec<Duration>) -> Client {
+        Client {
+            peer,
+            session: None,
+            answered: false,
+            delays,
+        }
+    }
+
+    /// Where Base last proved itself, if it did.
+    pub(super) fn proven_address(&self) -> Option<&str> {
+        let first = self.peer.addresses.first();
+        first.filter(|_| self.answered).map(String::as_str)
+    }
+
+    /// Sends JSON and reads the signed answer.
+    pub(super) fn post<T: DeserializeOwned>(
+        &mut self,
+        target: &str,
+        message: &impl Serialize,
+        patience: &Patience,
+    ) -> Result<T, Failure> {
+        let body =
+            serde_json::to_vec(message).map_err(|_| Failure::Failed(TransferError::Internal))?;
+        if u64::try_from(body.len()).map_or(true, |length| length > wire::MAX_JSON) {
+            return Err(Failure::Failed(TransferError::Rejected));
+        }
+        self.request("POST", target, body, patience)
+    }
+
+    /// Makes a signed request and reads the signed answer.
+    ///
+    /// It is made again after each of the delays if there is no valid answer
+    /// or Base is busy, and once with a new session if Base refuses the old
+    /// one. So Base may get it more than once.
+    pub(super) fn request<T: DeserializeOwned>(
+        &mut self,
+        method: &'static str,
+        target: &str,
+        body: Vec<u8>,
+        patience: &Patience,
+    ) -> Result<T, Failure> {
+        let body = Arc::new(body);
+        let digest = wire::sha256(&body);
+        let mut delays = self.delays.clone().into_iter();
+        let mut renewed = false;
+        let (status, answer) = loop {
+            match self.attempt(method, target, &body, &digest, patience) {
+                Ok(answer) => break answer,
+                Err(Problem::Stopped(stop)) => return Err(Failure::Stopped(stop)),
+                Err(Problem::Failed(error)) => return Err(Failure::Failed(error)),
+                Err(Problem::Session(error)) => {
+                    if std::mem::replace(&mut renewed, true) {
+                        return Err(Failure::Failed(error));
+                    }
+                    self.session = None;
+                    continue;
+                }
+                Err(Problem::Connection) if !self.answered => {
+                    return Err(Failure::Failed(TransferError::Unreachable));
+                }
+                Err(Problem::Connection | Problem::Busy) => {}
+            }
+            let Some(delay) = delays.next() else {
+                return Err(Failure::Failed(TransferError::Interrupted));
+            };
+            patience.sleep(delay).map_err(Failure::Stopped)?;
+        };
+
+        // From here on it is certain that Base said this.
+        let odd = || Failure::Failed(TransferError::Internal);
+        if status == 200 {
+            return serde_json::from_slice(&answer).map_err(|_| odd());
+        }
+        if let Ok(error) = serde_json::from_slice::<ErrorReply>(&answer) {
+            return Err(Failure::Refused(error.code));
+        }
+        // Not the position Base is at, which it names.
+        match status {
+            409 => serde_json::from_slice(&answer).map_err(|_| odd()),
+            _ => Err(odd()),
+        }
+    }
+
+    /// Makes a request once. Returns only what Base signed.
+    fn attempt(
+        &mut self,
+        method: &'static str,
+        target: &str,
+        body: &Arc<Vec<u8>>,
+        digest: &[u8; 32],
+        patience: &Patience,
+    ) -> Result<(u16, Vec<u8>), Problem> {
+        if self.session.is_none() {
+            self.session = Some(self.connect(patience)?);
+        }
+        let (Some(session), Some(address)) = (&mut self.session, self.peer.addresses.first())
+        else {
+            return Err(Problem::Failed(TransferError::Internal));
+        };
+        session.counter += 1;
+        let parts = RequestParts {
+            method,
+            target,
+            counter: session.counter,
+            content_length: body.len() as u64,
+            digest,
+        };
+        let mut headers = vec![
+            (wire::SESSION_HEADER, session.id.to_string()),
+            (wire::COUNTER_HEADER, session.counter.to_string()),
+            (wire::DIGEST_HEADER, wire::to_hex(digest)),
+            (wire::MAC_HEADER, wire::to_hex(&parts.sign(&session.key))),
+        ];
+        if method == "PUT" {
+            // Without it a refusal is lost while the piece is being sent.
+            headers.push(("Expect", "100-continue".to_owned()));
+        }
+        let request = Request {
+            method,
+            url: url(address, target),
+            headers,
+            body: Arc::clone(body),
+        };
+        let response = exchange(request, patience)?;
+
+        let signed = ResponseParts {
+            counter: session.counter,
+            status: response.status,
+            body: &response.body,
+        };
+        let tag = response.mac.as_deref().and_then(wire::parse_hex);
+        if tag.is_some_and(|tag| signed.verify(&session.key, &tag)) {
+            return Ok((response.status, response.body));
+        }
+        Err(match response.status {
+            // 404 and 405: no device is paired any more.
+            401 | 404 | 405 => Problem::Session(TransferError::NotPaired),
+            409 => Problem::Session(TransferError::Interrupted),
+            503 => Problem::Busy,
+            _ => Problem::Connection,
+        })
+    }
+
+    /// Begins a session with the first address where Base proves itself,
+    /// which then becomes the first one.
+    fn connect(&mut self, patience: &Patience) -> Result<Session, Problem> {
+        let mut problems = Vec::new();
+        for index in 0..self.peer.addresses.len() {
+            match self.hello(&self.peer.addresses[index], patience) {
+                Ok(session) => {
+                    self.peer.addresses.swap(0, index);
+                    self.answered = true;
+                    return Ok(session);
+                }
+                Err(Problem::Stopped(stop)) => return Err(Problem::Stopped(stop)),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        // If Base was at the first address a moment ago, whoever answers at
+        // another one says nothing about it.
+        if self.answered && matches!(problems.first(), Some(Problem::Connection)) {
+            return Err(Problem::Connection);
+        }
+        let worst = problems.into_iter().max_by_key(Problem::rank);
+        Err(worst.unwrap_or(Problem::Connection))
+    }
+
+    fn hello(&self, address: &str, patience: &Patience) -> Result<Session, Problem> {
+        let internal = |_| Problem::Failed(TransferError::Internal);
+        let peer = &self.peer;
+        let hello = Hello {
+            version: wire::VERSION,
+            device_id: peer.device_id,
+            installation_id: peer.installation_id,
+            client_nonce: wire::random_bytes().map_err(internal)?,
+        };
+        let body =
+            serde_json::to_vec(&hello).map_err(|_| Problem::Failed(TransferError::Internal))?;
+        let request = Request {
+            method: "POST",
+            url: url(address, wire::HELLO_TARGET),
+            headers: Vec::new(),
+            body: Arc::new(body),
+        };
+        let response = exchange(request, patience)?;
+        let code = || {
+            let error = serde_json::from_slice::<ErrorReply>(&response.body);
+            error.map(|error| error.code).unwrap_or_default()
+        };
+        match response.status {
+            200 => {}
+            403 if code() == "pair_used" => return Err(Problem::Failed(TransferError::PairUsed)),
+            403 if code() == "pair_expired" => {
+                return Err(Problem::Failed(TransferError::PairExpired));
+            }
+            401 | 403 | 404 | 405 => return Err(Problem::Failed(TransferError::NotPaired)),
+            426 => return Err(Problem::Failed(TransferError::Version)),
+            400 | 500 => return Err(Problem::Failed(TransferError::Internal)),
+            503 => return Err(Problem::Busy),
+            _ => return Err(Problem::Connection),
+        }
+        let wrong = || Problem::Failed(TransferError::WrongBase);
+        let reply: HelloReply = serde_json::from_slice(&response.body).map_err(|_| wrong())?;
+        let handshake = Handshake {
+            base_id: reply.base_id,
+            device_id: peer.device_id,
+            installation_id: peer.installation_id,
+            session_id: reply.session_id,
+            client_nonce: hello.client_nonce,
+            server_nonce: reply.server_nonce,
+        };
+        if reply.base_id != peer.base_id || !handshake.verify_proof(&peer.key, &reply.proof) {
+            return Err(wrong());
+        }
+        Ok(Session {
+            id: reply.session_id,
+            key: handshake.session_key(&peer.key),
+            counter: 0,
+        })
+    }
+}
+
+impl From<Failure> for AppError {
+    /// Where nothing can be stopped or goes on after a refusal.
+    fn from(failure: Failure) -> Self {
+        AppError::Transfer(match failure {
+            Failure::Stopped(_) => TransferError::Interrupted,
+            Failure::Refused(code) => error_of(&code),
+            Failure::Failed(error) => error,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::net::{Shutdown, TcpListener};
+
+    use super::*;
+
+    fn piece(url: String) -> Request {
+        Request {
+            method: "PUT",
+            url,
+            headers: vec![("Expect", "100-continue".to_owned())],
+            body: Arc::new(vec![7; 4 << 20]),
+        }
+    }
+
+    /// Answers each connection with the parts, one after the other, as soon as
+    /// the head arrived, and reads nothing more. Counts what came of the body.
+    fn refuse(parts: &'static [&'static str]) -> (String, mpsc::Receiver<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let (count, counted) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                for part in parts {
+                    stream.write_all(part.as_bytes()).unwrap();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                stream.shutdown(Shutdown::Write).unwrap();
+                let mut rest = Vec::new();
+                let _ = stream.read_to_end(&mut rest);
+                if count.send(rest.len()).is_err() {
+                    return;
+                }
+            }
+        });
+        (url, counted)
+    }
+
+    #[test]
+    fn refusal_of_a_piece_arrives_and_no_body_is_sent() {
+        let control = SendControl::new();
+        let patience = Patience::new(&control);
+        for (status, parts) in [
+            (
+                401,
+                &["HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}"][..],
+            ),
+            (503, &["HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"]),
+            // However it is cut.
+            (
+                401,
+                &["HTTP/1.1 40", "1 X\r\nContent-Le", "ngth: 0\r\n\r", "\n"],
+            ),
+        ] {
+            let (url, counted) = refuse(parts);
+            for _ in 0..20 {
+                let Ok(response) = exchange(piece(url.clone()), &patience) else {
+                    panic!("the refusal was lost");
+                };
+                assert_eq!(response.status, status);
+                assert_eq!(counted.recv().unwrap(), 0);
+            }
+        }
+        // However long Base takes.
+        assert_eq!(config().timeouts().await_100, None);
+    }
+
+    #[test]
+    fn answers_are_limited_and_proxies_ignored() {
+        assert!(config().proxy().is_none());
+        let control = SendControl::new();
+        let patience = Patience::new(&control);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for length in [MAX_ANSWER, MAX_ANSWER + 1] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 1000]).unwrap();
+                let head = format!("HTTP/1.1 200 X\r\nContent-Length: {length}\r\n\r\n");
+                stream.write_all(head.as_bytes()).unwrap();
+                let _ = stream.write_all(&vec![b'x'; usize::try_from(length).unwrap()]);
+            }
+        });
+        for fits in [true, false] {
+            let request = Request {
+                method: "GET",
+                headers: Vec::new(),
+                ..piece(url.clone())
+            };
+            assert_eq!(exchange(request, &patience).is_ok(), fits);
+        }
+    }
+
+    /// A request that was ended before it is connected sends nothing.
+    #[test]
+    fn ended_agent_makes_no_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let agent: Agent = config().into();
+        agent.clone().shutdown();
+        assert!(run(&agent, piece(url), Arc::default()).is_none());
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+    }
+
+    #[test]
+    fn patience_ends_at_once() {
+        let long = Duration::from_secs(60);
+        let control = SendControl::new();
+        let limited = Patience::limited(&control, Duration::from_millis(20));
+        assert_eq!(Patience::new(&control).sleep(Duration::ZERO), Ok(()));
+        assert_eq!(limited.sleep(long), Err(Stop::TimedOut));
+        std::thread::scope(|scope| {
+            let sleeping = scope.spawn(|| Patience::new(&control).sleep(long));
+            control.pause();
+            assert_eq!(sleeping.join().unwrap(), Err(Stop::Paused));
+        });
+        control.cancel();
+        let both = Patience::new(&control).check();
+        assert_eq!(both, Err(Stop::Cancelled));
+        let pause = Patience::despite_cancel(&control).check();
+        assert_eq!(pause, Err(Stop::Paused));
+        assert_eq!(Patience::limited(&control, long).check(), Ok(()));
+    }
+
+    #[test]
+    fn addresses_are_joined() {
+        for address in ["http://h:1", "http://h:1/", "http://h:1//"] {
+            assert_eq!(url(address, "/a/b?c=1"), "http://h:1/a/b?c=1");
+        }
+        assert_eq!(url("https://h/x/", "/a"), "https://h/x/a");
+
+        let some = |source, origin_of: &str| {
+            assert_eq!(origin(source).as_deref(), Some(origin_of));
+        };
+        some("http://192.0.2.1:8080/", "http://192.0.2.1:8080/");
+        some("HTTPS://h/some/catalog.json?x#y", "https://h/");
+        some("http://h?x", "http://h/");
+        some("http://[2001:db8::1]:80/x", "http://[2001:db8::1]:80/");
+        for source in [
+            "",
+            "/maps",
+            "ftp://h/",
+            "http://",
+            "http://u:p@h/",
+            "file:///x",
+        ] {
+            assert_eq!(origin(source), None, "{source}");
+        }
+    }
+}

@@ -48,4 +48,7 @@ pub use share::{
     ImportOutcome, ImportedRoute, RemoteRoute, RemoteRouteState, SharedRoute, SharedRouteInfo,
 };
 pub use tour_import::{ImportMode, TourImport};
-pub use transfer::{SectionMark, TourMarks, wire};
+pub use transfer::{
+    PairedBase, SectionMark, SendControl, SendPhase, SendProgress, SendStatus, SendSummary,
+    SentTour, TourMarks, TourToSend, TourTransfer, wire,
+};

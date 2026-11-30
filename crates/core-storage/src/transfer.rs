@@ -318,12 +318,24 @@ impl Storage {
     /// Like [`Storage::save_transfer_upload`], but returns only once this and
     /// everything stored before lasts through a power failure.
     pub fn save_transfer_upload_lasting(&mut self, upload: &UploadRow) -> Result<(), StorageError> {
+        self.lasting(|storage| storage.save_transfer_upload(upload))
+    }
+
+    /// Does `work`. What it commits, and everything stored before, lasts
+    /// through a power failure once this returns. Not inside a transaction;
+    /// `work` may use one.
+    pub fn lasting<T, E: From<StorageError>>(
+        &mut self,
+        work: impl FnOnce(&mut Storage) -> Result<T, E>,
+    ) -> Result<T, E> {
         // A commit then syncs the whole write-ahead log, see `Storage::open`.
-        self.conn.pragma_update(None, "synchronous", "FULL")?;
-        let saved = self.save_transfer_upload(upload);
+        self.conn
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(StorageError::from)?;
+        let done = work(self);
         // Otherwise the next commits only take longer.
         let _ = self.conn.pragma_update(None, "synchronous", "NORMAL");
-        saved
+        done
     }
 
     pub fn transfer_upload(&self, id: Uuid) -> Result<Option<UploadRow>, StorageError> {
@@ -569,10 +581,23 @@ mod tests {
         };
         storage.save_transfer_upload_lasting(&upload).unwrap();
         assert_eq!(storage.transfer_upload(upload.id).unwrap(), Some(upload));
-        let mode = storage
-            .conn
-            .query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0));
+        let mode = |storage: &Storage| {
+            let mode = storage
+                .conn
+                .query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0));
+            mode.unwrap()
+        };
         // NORMAL
-        assert_eq!(mode.unwrap(), 1);
+        assert_eq!(mode(&storage), 1);
+        // FULL, also within a transaction
+        let within = storage.lasting(|storage| {
+            let within = storage.transaction(|storage| Ok::<_, StorageError>(mode(storage)));
+            within.map_err(|aborted| aborted.error)
+        });
+        assert_eq!(within.unwrap(), 2);
+        let failed: Result<(), _> =
+            storage.lasting(|_| Err(StorageError::Invalid("expected".into())));
+        assert!(failed.is_err());
+        assert_eq!(mode(&storage), 1);
     }
 }

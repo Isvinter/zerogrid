@@ -19,6 +19,8 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+core-storage.workspace = true
+core-track.workspace = true
 ureq.workspace = true
 
 [lints]
