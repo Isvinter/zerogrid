@@ -979,10 +979,6 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     area.setSelectionRange(2, 6);
     area.dispatchEvent(new Event("input", { bubbles: true }));
     await until("save under way", () => saves.length === 1, 5000);
-    // A new name that was typed but not stored yet.
-    const nameField = el("track-name") as HTMLInputElement;
-    const typedName1 = `${nameField.value} neu`;
-    nameField.value = typedName1;
     const before = pageState(view, tours);
     const photosBefore = photoCount();
     holdLoads = true;
@@ -1008,7 +1004,6 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await until("saves done", () => saves.length >= 2, 10_000).catch(() => undefined);
     const flushed = await notes.flush(5000);
     const note = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text");
-    report.name_untouched = nameField.value === typedName1;
     report.note_untouched =
       kept4.text &&
       kept4.cursor &&
@@ -1019,6 +1014,13 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       note?.record.text === more &&
       photoCount() === photosBefore + 1;
     api.trackDetail = realDetail;
+
+    // A name that is being typed (the field has the focus, nothing is committed yet) stays when tours arrive.
+    const nameField = el("track-name") as HTMLInputElement;
+    nameField.focus();
+    nameField.select();
+    document.execCommand("insertText", false, "Getippt");
+    const typedName1 = nameField.value;
 
     // Photos that Base cannot take over are counted.
     await invoke("selftest_phone_photos", { tour: tour1, found: 1, lost: 1 });
@@ -1035,9 +1037,12 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       singularText === `${updatedText(name1, name)} · 1 Foto oder Notiz konnte nicht übernommen werden` &&
       plural.missing === 3 &&
       messageLabel() === `${updatedText(name1, name)} · 3 Fotos oder Notizen konnten nicht übernommen werden`;
+    report.name_untouched =
+      typedName1 === "Getippt" && nameField.value === typedName1 && document.activeElement === nameField;
+    // Leaving the field commits it (the next steps do not depend on the name).
+    nameField.blur();
     await idle(view);
     selectionKept = selectionKept && pageState(view, tours) === before;
-    report.name_untouched = report.name_untouched === true && nameField.value === typedName1;
 
     // Two tours at once: both are listed, the message names the one that came last. One has a photo.
     const [tour3, tour4] = await invoke<string[]>("selftest_phone_new_tours", { names: [PHONE_TOURS[1], PHONE_TOURS[2]] });
@@ -1157,15 +1162,15 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       input.select();
       document.execCommand(value === "" ? "delete" : "insertText", false, value);
     };
-    const dbName = async (id: string) => (await api.tracksList()).find((r) => r.id === id)?.name ?? null;
-    // Every read of a tour can be held back, made to fail, or let through.
+    const injected = { code: "storage", message: "refused by the self-test" };
+    // Every read of a tour can be held back, made to fail, or let through, as a script.
     let detailMode: "pass" | "hold" | "fail" = "pass";
     let detailGate = gate();
     let detailHeld = 0;
     api.trackDetail = async (id) => {
       const mode = detailMode;
       detailMode = "pass";
-      if (mode === "fail") throw { code: "storage", message: "refused by the self-test" };
+      if (mode === "fail") throw injected;
       const detail = await realDetail(id);
       if (mode === "hold") {
         detailHeld++;
@@ -1178,21 +1183,55 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       detailMode = "hold";
       return detailHeld;
     };
-    let listMode: "pass" | "hold" | "fail" = "pass";
+    // The same for the list: how many reads run at once, and how many were made.
+    let listScript: ("pass" | "hold" | "fail")[] = [];
     let listGate = gate();
     let listHeld = 0;
+    let listCalls = 0;
+    let listActive = 0;
+    let listMostActive = 0;
     const realList = api.tracksList;
     api.tracksList = async () => {
-      const mode = listMode;
-      listMode = "pass";
-      if (mode === "fail") throw { code: "storage", message: "refused by the self-test" };
-      const list = await realList();
-      if (mode === "hold") {
-        listHeld++;
-        await listGate.opened;
+      const mode = listScript.shift() ?? "pass";
+      listCalls++;
+      listActive++;
+      listMostActive = Math.max(listMostActive, listActive);
+      try {
+        if (mode === "fail") throw injected;
+        const list = await realList();
+        if (mode === "hold") {
+          listHeld++;
+          await listGate.opened;
+        }
+        return list;
+      } finally {
+        listActive--;
       }
-      return list;
     };
+    // And for renames: the names asked for, in the order they came.
+    let renameScript: ("pass" | "hold" | "failhold")[] = [];
+    let renameGate = gate();
+    const renameCalls: string[] = [];
+    let renameDone = 0;
+    const realRename = api.trackRename;
+    api.trackRename = async (id, newName) => {
+      const mode = renameScript.shift() ?? "pass";
+      renameCalls.push(newName);
+      try {
+        if (mode !== "pass") await renameGate.opened;
+        if (mode === "failhold") throw injected;
+        return await realRename(id, newName);
+      } finally {
+        renameDone++;
+      }
+    };
+    const renamesDone = () => until("renames done", () => renameDone === renameCalls.length, 8000).then(() => sleep(0));
+    const holdRenames = (...modes: ("hold" | "failhold" | "pass")[]) => {
+      renameGate = gate();
+      renameScript = modes;
+      return renameCalls.length;
+    };
+    const dbName = async (id: string) => (await realList()).find((r) => r.id === id)?.name ?? null;
     let lastShown: { record: { id: string }; media: unknown[] }[] = [];
     tours.onShown((details) => {
       lastShown = details;
@@ -1216,16 +1255,8 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       await until("message with button", () => showButton() !== null && messageLabel() === receivedText(newName, name));
       return id!;
     };
-    const realRename = api.trackRename;
-    let renameGate: ReturnType<typeof gate> | null = null;
-    api.trackRename = async (id, newName) => {
-      if (renameGate) {
-        await renameGate.opened;
-        throw { code: "storage", message: "refused by the self-test" };
-      }
-      return realRename(id, newName);
-    };
     const nameBox = el("track-name") as HTMLInputElement;
+    const ok = (run: Promise<unknown>) => run.then(() => "ok", () => "error");
 
     // I1: the name is committed while the tour is being loaded: the load must not bring the old name back.
     await selectInList(tour1);
@@ -1247,75 +1278,207 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       nameInList(tour1) === "Neuer Name" &&
       (await dbName(tour1)) === "Neuer Name";
 
-    // I2: a list that was read before a tour came is held back; the newer list stays.
-    listMode = "hold";
+    // The list is read one at a time: calls during a running read share the one read that follows.
+    listScript = ["hold"];
     listGate = gate();
-    const listHeldThen = listHeld;
-    const older = tours.refresh();
+    let listCallsThen = listCalls;
+    let listHeldThen = listHeld;
+    listMostActive = 0;
+    const firstRead = tours.refresh();
+    await until("read held", () => listHeld > listHeldThen);
+    const receivesThen = receivedRuns.length;
+    const [fifth] = await invoke<string[]>("selftest_phone_new_tours", { names: ["Fünf"] });
+    await phoneResend();
+    await until("fifth arrived", () => receivedRuns.length > receivesThen);
+    const queued = [tours.refresh(), tours.refresh()];
+    let timerFired = false;
+    window.setTimeout(() => {
+      timerFired = true;
+    }, 20);
+    await until("timer fires while a read runs", () => timerFired, 3000).catch(() => undefined);
+    const whileHeld = { calls: listCalls - listCallsThen, active: listActive };
+    listGate.open();
+    const together = await Promise.all([firstRead, ...queued].map(ok));
+    await until("fifth listed", () => trackIds().includes(fifth!), 5000).catch(() => undefined);
+    report.list_reads_one_at_a_time =
+      timerFired &&
+      whileHeld.calls === 1 &&
+      whileHeld.active === 1 &&
+      listCalls - listCallsThen === 2 &&
+      listMostActive === 1 &&
+      together.every((one) => one === "ok") &&
+      trackIds().includes(fifth!);
+
+    // A read that fails while more calls wait: they all return, with the error, and the next read works.
+    listScript = ["hold", "fail"];
+    listGate = gate();
+    listHeldThen = listHeld;
+    listMostActive = 0;
+    const early = tours.refresh();
+    await until("read held again", () => listHeld > listHeldThen);
+    const late = [tours.refresh(), tours.refresh()];
+    listGate.open();
+    const outcomes = await Promise.all([early, ...late].map(ok));
+    const later = await ok(tours.refresh());
+    report.list_failure_reaches_callers = outcomes.join() === "ok,error,error" && later === "ok" && listMostActive === 1;
+
+    // A local change (a rename) while a read runs, and then the reads fail: the list keeps the change.
+    // The old name typed again is really sent (the list does not decide that).
+    const oldName = "Neuer Name";
+    listScript = ["hold", "fail", "fail"];
+    listGate = gate();
+    listHeldThen = listHeld;
+    listCallsThen = listCalls;
+    const older = ok(tours.refresh());
     await until("old read held", () => listHeld > listHeldThen);
-    const fifth = await messageFor("Fünf");
-    const listedBefore = trackIds().length;
+    typeInto(nameBox, "Dritter Eins");
+    nameBox.blur();
+    await untilCore("renamed again", async () => (await dbName(tour1)) === "Dritter Eins", 4000).catch(() => undefined);
+    await until("patched in the list", () => nameInList(tour1) === "Dritter Eins", 4000).catch(() => undefined);
     listGate.open();
-    await older;
-    const keptNewer = trackIds().length === listedBefore && trackIds().includes(fifth!) && tickOf(tour2!).checked;
-    // If the newer reads fail, the older list reaches whoever waits, and the error whoever asked for the newer.
-    listMode = "hold";
-    listGate = gate();
-    const heldAgain = listHeld;
-    const waiting = tours.refresh();
-    await until("old read held again", () => listHeld > heldAgain);
-    listMode = "fail";
-    const failing = tours.refresh();
-    listGate.open();
-    const failed = await failing.then(
-      () => false,
-      () => true,
-    );
-    const waited = await waiting.then(
-      () => true,
-      () => false,
-    );
-    report.list_reads_ordered = keptNewer && failed && waited && trackIds().includes(fifth!);
+    const olderOutcome = await older;
+    await until("reads done", () => listCalls - listCallsThen >= 3 && listActive === 0, 5000).catch(() => undefined);
+    const keptRename =
+      olderOutcome === "error" &&
+      nameInList(tour1) === "Dritter Eins" &&
+      tours.selected()?.record.name === "Dritter Eins";
+    const sentThen = renameCalls.length;
+    typeInto(nameBox, oldName);
+    nameBox.blur();
+    await untilCore("old name stored", async () => (await dbName(tour1)) === oldName, 4000).catch(() => undefined);
+    report.local_changes_survive_failed_reads =
+      keptRename && renameCalls.length === sentThen + 1 && renameCalls.at(-1) === oldName;
+
+    // Renames of a tour run in the order they were asked for: A, then B, then A again, so A is stored.
+    let callsThen = holdRenames("hold");
+    typeInto(nameBox, "Beta");
+    nameBox.blur();
+    typeInto(nameBox, oldName);
+    nameBox.blur();
+    await until("first rename sent", () => renameCalls.length === callsThen + 1);
+    const heldOnly = renameCalls.length === callsThen + 1;
+    renameGate.open();
+    await until("second rename sent", () => renameCalls.length === callsThen + 2);
+    await untilCore("A stored", async () => (await dbName(tour1)) === oldName);
+    const plainOrder =
+      heldOnly && renameCalls.slice(callsThen).join() === `Beta,${oldName}` && nameBox.value === oldName;
+    // The same while "Anzeigen" is clicked with both of them pending.
+    const ninth = await messageFor("Neun");
+    const button9 = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("hold");
+    typeInto(nameBox, "Beta");
+    nameBox.blur();
+    typeInto(nameBox, oldName);
+    button9.focus();
+    clickElement(button9);
+    await until("first sent", () => renameCalls.length === callsThen + 1);
+    renameGate.open();
+    await until("ninth shown", () => tours.selected()?.record.id === ninth, 8000).catch(() => undefined);
+    report.names_in_order =
+      plainOrder &&
+      renameCalls.slice(callsThen).join() === `Beta,${oldName}` &&
+      tours.selected()?.record.id === ninth &&
+      (await dbName(tour1)) === oldName;
+    await selectInList(tour1);
+
+    // A rename that is pending, the user goes to another tour and back, the load still has the old name:
+    // the field shows the new name, and "Anzeigen" sends nothing more.
+    const tenth = await messageFor("Zehn");
+    const button10 = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("hold");
+    typeInto(nameBox, "Gamma");
+    nameBox.blur();
+    await until("gamma sent", () => renameCalls.length === callsThen + 1);
+    // Not through the list: a click there clears the message, and with it the button.
+    await tours.select(tour2!);
+    await tours.select(tour1);
+    const showsNew = nameBox.value === "Gamma";
+    clickElement(button10);
+    renameGate.open();
+    await until("tenth shown", () => tours.selected()?.record.id === tenth, 8000).catch(() => undefined);
+    report.rename_survives_switch =
+      showsNew &&
+      renameCalls.length === callsThen + 1 &&
+      tours.selected()?.record.id === tenth &&
+      (await dbName(tour1)) === "Gamma";
+    await selectInList(tour1);
+
+    // Failed renames: one with a newer one in the queue, one with text typed after it, one with nothing typed after it.
+    callsThen = holdRenames("failhold", "pass");
+    typeInto(nameBox, "F1");
+    nameBox.blur();
+    typeInto(nameBox, "F2");
+    nameBox.blur();
+    await until("f1 sent", () => renameCalls.length === callsThen + 1);
+    renameGate.open();
+    await until("f2 sent", () => renameCalls.length === callsThen + 2);
+    await untilCore("F2 stored", async () => (await dbName(tour1)) === "F2");
+    const newerRuns = renameCalls.slice(callsThen).join() === "F1,F2" && nameBox.value === "F2";
+    callsThen = holdRenames("failhold");
+    typeInto(nameBox, "G1");
+    nameBox.blur();
+    await until("g1 sent", () => renameCalls.length === callsThen + 1);
+    typeInto(nameBox, "G2");
+    renameGate.open();
+    await renamesDone();
+    const typedAfter = (await tours.commitName()) && (await dbName(tour1)) === "G2";
+    callsThen = holdRenames("failhold");
+    typeInto(nameBox, "H1");
+    nameBox.blur();
+    await until("h1 sent", () => renameCalls.length === callsThen + 1);
+    renameGate.open();
+    await renamesDone();
+    // Nothing was typed after it: what is in the field counts as typed again, and is sent with the next commit.
+    const sameAgain = (await tours.commitName()) && (await dbName(tour1)) === "H1" && renameCalls.at(-1) === "H1";
+    report.failed_renames_handled = newerRuns && typedAfter && sameAgain;
 
     // I3: leaving the name field for "Anzeigen" must not take the button away; the typed name is saved first.
+    const fifthShown = await messageFor("Elf");
     const button = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("hold");
     typeInto(nameBox, "Zweiter Name");
     button.focus();
     const kept1 = showButton() === button && button.isConnected;
     clickElement(button);
-    // Without the button (the fault) nothing is opened, and the report says so.
-    await until("fifth shown", () => tours.selected()?.record.id === fifth, 3000).catch(() => undefined);
-    report.show_survives_name_change = kept1 && (await dbName(tour1)) === "Zweiter Name";
-    // A name that cannot be saved: the error is shown, nothing is opened, the typed name stays.
-    await messageFor("Sieben");
+    await until("rename sent", () => renameCalls.length === callsThen + 1);
+    await sleep(0);
+    // The rename is not done: nothing is opened yet.
+    const waits = tours.selected()?.record.id === tour1;
+    renameGate.open();
+    await until("eleventh shown", () => tours.selected()?.record.id === fifthShown, 8000).catch(() => undefined);
+    report.show_survives_name_change =
+      kept1 && waits && tours.selected()?.record.id === fifthShown && (await dbName(tour1)) === "Zweiter Name";
     await selectInList(tour1);
+    // A name that cannot be saved: the error is shown, nothing is opened, the typed name stays.
+    const twelfth = await messageFor("Zwölf");
     const button2 = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("failhold");
     typeInto(nameBox, "Dritter Name");
-    renameGate = gate();
     button2.focus();
     clickElement(button2);
+    await until("rename sent", () => renameCalls.length === callsThen + 1);
     renameGate.open();
-    await until("error shown", () => el("message").classList.contains("error"), 5000).catch(() => undefined);
-    await sleep(0);
-    renameGate = null;
+    await renamesDone();
     report.show_after_failed_rename =
       tours.selected()?.record.id === tour1 &&
       nameBox.value === "Dritter Name" &&
-      (await dbName(tour1)) === "Zweiter Name";
-    nameBox.value = "Zweiter Name";
+      (await dbName(tour1)) === "Zweiter Name" &&
+      twelfth !== tour1;
+    await selectInList(tour2!);
+    await selectInList(tour1);
     // A blank note: leaving it keeps its notice, which comes beside the button; the note itself keeps its text.
-    await messageFor("Acht");
+    const eighth = await messageFor("Acht");
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
-    const noteBefore = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
+    const noteBefore = (await realDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
     const button3 = showButton() ?? document.createElement("button");
     typeInto(area, "");
     button3.focus();
     const kept3 = showButton() === button3 && button3.isConnected && el("message").textContent!.includes(t("notes.text_required"));
     clickElement(button3);
-    await until("eighth shown", () => tours.selected()?.record.id !== tour1, 3000).catch(() => undefined);
-    const noteAfter = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
-    report.show_survives_blank_note = kept3 && noteAfter === noteBefore;
+    await until("eighth shown", () => tours.selected()?.record.id === eighth, 8000).catch(() => undefined);
+    const noteAfter = (await realDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
+    report.show_survives_blank_note = kept3 && tours.selected()?.record.id === eighth && noteAfter === noteBefore;
 
     // I4: a tour that was received while the user went elsewhere must not stay cached with old content.
     const mediaOf = async (id: string) => (await realDetail(id)).media.length;
@@ -1531,31 +1694,42 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       (await api.transferQuestions()).length === 0 &&
       el("transfer-questions").hidden;
 
-    // A list that was read before a tour was deleted must not bring it back.
+    // A tour is deleted while a read of the list runs and the reads after it fail: it stays gone from the list.
     const realList = api.tracksList;
-    let holdList = false;
+    let script: ("hold" | "fail")[] = ["hold", "fail", "fail"];
     let listHeld = 0;
     const listGate = gate();
     api.tracksList = async () => {
-      const hold = holdList;
-      holdList = false;
+      const mode = script.shift();
+      if (mode === "fail") throw { code: "storage", message: "refused by the self-test" };
       const list = await realList();
-      if (hold) {
+      if (mode === "hold") {
         listHeld++;
         await listGate.opened;
       }
       return list;
     };
-    holdList = true;
-    const older = tours.refresh();
-    await until("old read held", () => listHeld > 0);
-    await api.trackDelete(stage.tours[3]!);
-    await tours.refresh();
+    const t4 = stage.tours[3]!;
+    clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${t4}"] .name`)!);
+    await until("tour selected", () => tours.selected()?.record.id === t4);
+    tours.autoConfirm = () => true;
+    const older = tours.refresh().then(() => "ok", () => "error");
+    await until("read held", () => listHeld > 0);
+    clickElement(el("track-delete"));
+    await until("deleted in the list", () => !trackIds().includes(t4), 8000).catch(() => undefined);
     listGate.open();
-    await older;
+    const olderOutcome = await older;
+    await until("reads done", () => script.length === 0, 5000).catch(() => undefined);
+    await sleep(0);
+    tours.autoConfirm = null;
     api.tracksList = realList;
-    report.list_reads_ordered =
-      report.list_reads_ordered === true && !trackIds().includes(stage.tours[3]!) && trackIds().length > 0;
+    script = [];
+    report.local_changes_survive_failed_reads =
+      report.local_changes_survive_failed_reads === true &&
+      olderOutcome === "error" &&
+      !trackIds().includes(t4) &&
+      tours.selected() === null &&
+      !(await api.tracksList()).some((track) => track.id === t4);
 
     // --- the rest of the pairing --------------------------------------------------
     await openView("maps");
@@ -1621,7 +1795,12 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       report.name_untouched === true &&
       report.show_opens_tour === true &&
       report.name_kept_over_load === true &&
-      report.list_reads_ordered === true &&
+      report.list_reads_one_at_a_time === true &&
+      report.list_failure_reaches_callers === true &&
+      report.local_changes_survive_failed_reads === true &&
+      report.names_in_order === true &&
+      report.rename_survives_switch === true &&
+      report.failed_renames_handled === true &&
       report.show_survives_name_change === true &&
       report.show_after_failed_rename === true &&
       report.show_survives_blank_note === true &&
@@ -3081,6 +3260,8 @@ async function tourChecks(
     const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
     (el("track-delete") as HTMLButtonElement).click();
     (el("track-name") as HTMLInputElement).value = "Falscher Name";
+    // As typing does: the page counts a name as typed by its `input` event.
+    el("track-name").dispatchEvent(new Event("input", { bubbles: true }));
     el("track-name").dispatchEvent(new Event("change"));
     await sleep(200);
     const during = [...calls, ...asked];
@@ -3146,6 +3327,8 @@ async function tourChecks(
   await check("delete_question_after_rename", async () => {
     await panel.select(third);
     (el("track-name") as HTMLInputElement).value = "Neuer Name";
+    // As typing does: the page counts a name as typed by its `input` event.
+    el("track-name").dispatchEvent(new Event("input", { bubbles: true }));
     el("track-name").dispatchEvent(new Event("change"));
     await until("renamed", () => row(third)!.textContent!.includes("Neuer Name"));
     answer(false);

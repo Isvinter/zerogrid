@@ -313,6 +313,9 @@ const share = new SharePanel({ showMessage, showError }, pairing);
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
+  clearMessage: () => {
+    if ($("message").querySelector("button") === null) showMessage("");
+  },
   describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
@@ -328,7 +331,8 @@ const incoming = new IncomingPanel(tours, {
   showTours: () => shell.show("tours"),
   // A name that was typed is saved first; if that fails nothing is opened.
   saveNote: async () => {
-    await tours.commitName();
+    // Its error is shown by then.
+    if (!(await tours.commitName())) return "refused";
     return notes.flush(NOTE_SAVE_WAIT_MS);
   },
 });

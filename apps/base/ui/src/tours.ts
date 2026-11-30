@@ -17,12 +17,16 @@ import {
 import { dateTime, distance, elevation, hours, renderRows, statsRows } from "./format";
 import { currentLocale, t } from "./i18n";
 import type { MapView } from "./map";
+import { ListReads } from "./list-reads";
+import { RenameQueue } from "./renames";
 import { SELECTED_TOUR_COLOR, TickedColors } from "./tour-colors";
 
 /** What the panel needs from the page around it. */
 export interface ToursHost {
   showMessage(text: string): void;
   showError(e: unknown): void;
+  /** Clears the message line after a name was committed; a message with a button stays. */
+  clearMessage(): void;
   /** Logs an error and returns its text for the user. */
   describeError(e: unknown): string;
   /** Asks a yes/no question. */
@@ -132,19 +136,18 @@ export class ToursPanel {
   private loads = 0;
   /** The number of the newest load that was taken over, for each tour. */
   private taken = new Map<string, number>();
-  /** The tour whose title is in the name field, and the title that was put there. */
+  /** The tour whose name is in the name field. */
   private nameOf: string | null = null;
-  private nameShown = "";
-  /** The newest rename that is under way; renames run one after the other. */
-  private renaming: Promise<void> | null = null;
-  /** Counts the reads of the list, see `refresh`. */
-  private listReads = 0;
-  /** The reads of the list that are not done. */
-  private readonly listsUnderWay = new Set<number>();
-  /** The number of the read whose list is shown. */
-  private listShown = 0;
-  /** Settles when the newest read of the list is done, whatever it came to. */
-  private listNewest: Promise<void> = Promise.resolve();
+  /** Whether the user typed what is in the name field (the `input` event, never a comparison). */
+  private typed = false;
+  private readonly names = new RenameQueue(
+    (id, name) => this.storeName(id, name),
+    (id, name) => this.renameFailed(id, name),
+  );
+  private readonly reads = new ListReads<TrackRecord[]>(
+    () => api.tracksList(),
+    (list) => this.applyList(list),
+  );
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
   private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
@@ -181,8 +184,13 @@ export class ToursPanel {
     $("track-delete").addEventListener("click", this.action(() => this.deleteShown()));
     // Not `action()`: committing a name by leaving the field must not take away a message with a button
     // (leaving the field for "Anzeigen" would remove the button before its click).
-    $<HTMLInputElement>("track-name").addEventListener("change", () => {
-      this.commitName().catch((e) => this.host.showError(e));
+    const nameField = $<HTMLInputElement>("track-name");
+    nameField.addEventListener("input", () => {
+      this.typed = true;
+    });
+    nameField.addEventListener("change", () => {
+      this.host.clearMessage();
+      void this.commitName();
     });
     for (const button of document.querySelectorAll<HTMLButtonElement>("#track-detail .tabs [data-tab]")) {
       button.addEventListener("click", () => this.showTab(button.dataset.tab as TourTab));
@@ -223,38 +231,20 @@ export class ToursPanel {
   }
 
   /**
-   * Reloads the list, e.g. after a recording or an import. Reads may end in
-   * any order: an older list is never shown while a newer read is under way
-   * (it might lack a tour that was imported, or still have one that was
-   * deleted). When this returns, a list read after the call is shown; if the
-   * newer reads fail, an older one that succeeded, else the error.
+   * Reloads the list, e.g. after a recording or an import. Reads of the list
+   * run one at a time (see `ListReads`); when this returns, a list read after
+   * the call is shown and drawn.
    */
-  refresh(): Promise<void> {
-    const read = ++this.listReads;
-    this.listsUnderWay.add(read);
-    const run = this.readList(read).finally(() => {
-      this.listsUnderWay.delete(read);
-    });
-    this.listNewest = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
+  async refresh(): Promise<void> {
+    await this.reads.refresh();
+    // Only the drawing waits for anything but the read; it cannot hold up another read.
+    if (this.selectedId && !this.knows(this.selectedId)) await this.select(null);
+    this.renderList();
+    await this.showOnMap();
   }
 
-  private async readList(read: number): Promise<void> {
-    let list: TrackRecord[] | null = null;
-    let failure: unknown;
-    try {
-      list = await api.tracksList();
-    } catch (e) {
-      failure = e;
-    }
-    // A newer read decides, and shows its list; this one is what is left if it fails.
-    while ([...this.listsUnderWay].some((other) => other > read)) await this.listNewest;
-    if (this.listShown > read) return;
-    if (list === null) throw failure;
-    this.listShown = read;
+  /** Takes over a list that was read (at once after the read, nothing waits). */
+  private applyList(list: TrackRecord[]): void {
     this.tracks = list.filter((track) => track.state === "finished").sort((a, b) => startOf(b) - startOf(a));
     const known = new Set(this.tracks.map((track) => track.id));
     for (const id of [...this.ticked]) {
@@ -264,37 +254,39 @@ export class ToursPanel {
         this.details.delete(id);
       }
     }
-    if (this.selectedId && !known.has(this.selectedId)) await this.select(null);
-    this.renderList();
-    await this.showOnMap();
+    this.names.keepOnly(known);
   }
 
   /**
-   * Saves a name that was typed for the tour shown, if there is one; waits for
-   * renames that are under way. Fails if one of them failed, and then the
-   * typed name stays in the field.
+   * Saves a name that was typed for the tour shown, if there is one, and waits
+   * for the renames of this tour that are asked for. `false` if the last one
+   * could not be stored (the error is shown by then): nothing may go on as if
+   * the name were saved, and the typed name stays in the field.
    */
-  commitName(): Promise<void> {
-    const field = $<HTMLInputElement>("track-name");
-    const id = this.detail?.record.id;
-    const name = field.value.trim();
-    if (id !== undefined && this.nameOf === id && field.value !== this.nameShown && name !== "") {
-      const before = this.renaming ?? Promise.resolve();
-      const run = before.catch(() => undefined).then(() => this.renameNow(id, name));
-      this.renaming = run;
-      const done = () => {
-        if (this.renaming === run) this.renaming = null;
-      };
-      run.then(done, done);
+  commitName(): Promise<boolean> {
+    const id = this.nameOf;
+    if (id === null) return Promise.resolve(true);
+    if (this.typed && this.detail?.record.id === id) {
+      const name = $<HTMLInputElement>("track-name").value.trim();
+      // An emptied name is not sent.
+      if (name !== "") {
+        this.typed = false;
+        if (name !== this.names.baseline(id)) void this.names.request(id, name);
+      }
     }
-    return this.renaming ?? Promise.resolve();
+    return this.names.settled(id);
   }
 
-  private async renameNow(id: string, name: string): Promise<void> {
-    const named = this.tracks.find((track) => track.id === id)?.name;
-    if (named === name) return;
-    await api.trackRename(id, name);
-    // Loads that began before cannot have the name: they are made again (see `load`).
+  /** Stores a name; what the page knows of the tour is patched by id. */
+  private async storeName(id: string, name: string): Promise<void> {
+    try {
+      await api.trackRename(id, name);
+    } catch (e) {
+      this.host.showError(e);
+      throw e;
+    }
+    // A list read or a load that began before does not know it: they are made again.
+    this.reads.changed();
     this.replaced += 1;
     for (const record of [
       this.tracks.find((track) => track.id === id),
@@ -303,9 +295,13 @@ export class ToursPanel {
     ]) {
       if (record) record.name = name;
     }
-    // What was typed is the title now, whatever the field holds; more typed meanwhile stays.
-    if (this.nameOf === id) this.nameShown = name;
-    await this.refresh().catch((e) => this.host.showError(e));
+    this.renderList();
+    this.refresh().catch((e) => this.host.showError(e));
+  }
+
+  /** The newest rename of a tour failed: what is in the field stays, and counts as typed again. */
+  private renameFailed(id: string, name: string): void {
+    if (this.nameOf === id && $<HTMLInputElement>("track-name").value.trim() === name) this.typed = true;
   }
 
   /**
@@ -449,7 +445,17 @@ export class ToursPanel {
     if (!(await this.confirm(question))) return;
     for (const handler of this.deleteHandlers) await handler.before(id);
     await api.trackDelete(id);
+    // Gone from the list at once, also if reading it again fails.
+    this.reads.changed();
+    this.tracks = this.tracks.filter((track) => track.id !== id);
+    this.ticked.delete(id);
+    this.colors.remove(id);
+    this.details.delete(id);
+    this.names.forget(id);
+    // The handlers first: they drop what was typed for the deleted tour, which selecting nothing would save.
     for (const handler of this.deleteHandlers) handler.after(id);
+    if (this.selectedId === id) await this.select(null);
+    this.renderList();
     // Takes the selection away, unless another tour was selected meanwhile.
     await this.refresh();
   }
@@ -728,14 +734,17 @@ export class ToursPanel {
     this.renderSections(detail.sections);
   }
 
-  /** Puts the title in the name field, but not over a new name being typed for this tour. */
+  /**
+   * Puts the name in the name field: the one asked for last if a rename is not
+   * done, else the title. Text the user typed for this tour stays.
+   */
   private showName(record: TrackRecord): void {
     const field = $<HTMLInputElement>("track-name");
-    const title = trackTitle(record);
-    const typed = this.nameOf === record.id && field.value !== this.nameShown;
+    this.names.known(record.id, record.name);
+    if (this.nameOf === record.id && this.typed) return;
     this.nameOf = record.id;
-    if (typed) return;
-    this.nameShown = title;
+    this.typed = false;
+    const title = this.names.pendingName(record.id) ?? trackTitle(record);
     if (field.value !== title) field.value = title;
   }
 

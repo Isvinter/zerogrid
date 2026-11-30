@@ -25,7 +25,7 @@ export interface IncomingHost {
   /** Shows the "Touren" section. */
   showTours(): void;
   /** Saves an open note; see `NotesTab.flush`. */
-  saveNote(): Promise<FlushResult>;
+  saveNote(): Promise<FlushResult | "refused">;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -104,7 +104,10 @@ export class IncomingPanel {
 
   /** "Anzeigen": saves an open note first; if that fails, nothing else changes. */
   private async show(id: string, stillShown: () => boolean): Promise<void> {
-    if ((await this.host.saveNote()) !== "saved") {
+    const saved = await this.host.saveNote();
+    // A name that could not be saved was reported already.
+    if (saved === "refused") return;
+    if (saved !== "saved") {
       this.host.showMessage(t("incoming.unsaved"), "error");
       return;
     }
