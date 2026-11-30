@@ -18,6 +18,9 @@
  *  - OUTDOOR_SELFTEST_SHARE=1: switch the home-network share on and off with
  *    real clicks, read the catalog and routes from it, report, exit. Together
  *    with OUTDOOR_SNAPSHOT the picture shows the share controls.
+ *  - OUTDOOR_SELFTEST_TRANSFER=<tour package>: switch the share on, pair a
+ *    second app ("phone") with the real dialog, send a tour from it, remove
+ *    the device, report, exit. The report holds no addresses, codes or folders.
  *  - OUTDOOR_SELFTEST=<gpx file>: drive the real controls through a recording
  *    with a simulated receiver, report what the page shows, exit.
  *  - OUTDOOR_SELFTEST_TOURS=<zip>: import a tour package from Trail twice in
@@ -37,6 +40,7 @@ import { notePins, type NotesTab } from "./notes";
 import { fitPhotoSize, freeMiddleOffset, parseWanted, PHOTO_SIZE_KEY, type Box, type Size } from "./photo-size";
 import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
+import type { PairingPanel } from "./pairing";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
@@ -548,6 +552,195 @@ async function shareSelfTest(shot: boolean): Promise<void> {
   } else {
     await api.probeReport(report);
   }
+}
+
+/**
+ * Pairs a second app (the "phone") with Base through the real dialog and
+ * controls. It looks at the page, not at the pairing key: the phone gets the
+ * code on the Rust side.
+ */
+async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const text = (id: string) => el(id).textContent ?? "";
+  const toggle = () => el("share-on") as HTMLInputElement;
+  const dialog = () => el("pair-dialog") as HTMLDialogElement;
+  const qrShown = () => dialog().querySelector("#pair-qr svg") !== null;
+  const rows = () => [...document.querySelectorAll<HTMLElement>("#device-list li")];
+  const shareUrlShown = () => !el("share-details").hidden;
+  /** The code of the error the phone met, or null if it worked. */
+  const phone = (command: string, args: Record<string, unknown>) =>
+    invoke(command, args).then(
+      () => null,
+      (e: unknown) => (e as { code?: string }).code ?? String(e),
+    );
+  const report: Record<string, unknown> = {};
+  const asked: string[] = [];
+  pairing.autoConfirm = (question) => {
+    asked.push(question);
+    return true;
+  };
+  const name = "<b>x</b>";
+  const closeCalls = { count: 0 };
+  const closeCode = api.transferPairClose;
+  const countCloses: typeof api.transferPairClose = (id) => {
+    closeCalls.count++;
+    return closeCode(id);
+  };
+  try {
+    await openView("maps");
+    await until("share controls", () => !toggle().disabled);
+    report.pairing_hidden_while_off = el("pair-open").offsetParent === null;
+    clickElement(toggle());
+    await until("share url shown", shareUrlShown, 15_000);
+
+    // The switch for the start with Base only stores the setting.
+    const autostart = el("share-autostart") as HTMLInputElement;
+    const stored = async () => api.shareStatus();
+    const first = await stored();
+    clickElement(autostart);
+    for (let i = 0; i < 40 && (await stored()).autostart === first.autostart; i++) await sleep(50);
+    const second = await stored();
+    clickElement(autostart);
+    await sleep(300);
+    const third = await stored();
+    report.autostart_saved =
+      second.autostart === !first.autostart &&
+      third.autostart === first.autostart &&
+      second.running === first.running &&
+      third.running === first.running &&
+      autostart.checked === first.autostart;
+
+    // A code that was closed is no good any more.
+    // As with the keyboard: the button has the focus, which the dialog gives back.
+    el("pair-open").focus();
+    clickElement(el("pair-open"));
+    await until("pair dialog", () => dialog().open && qrShown());
+    const titleId = dialog().getAttribute("aria-labelledby") ?? "";
+    report.pair_dialog =
+      text(titleId) === t("pair.title") &&
+      text("pair-steps") === t("pair.steps") &&
+      text("pair-warning") === t("pair.warning") &&
+      // The key is not on the page as text, only in the picture.
+      !/[0-9a-f]{32}/i.test(dialog().textContent ?? "") &&
+      el("pair-copy").hidden &&
+      el("pair-expired").hidden &&
+      el("pair-done").hidden &&
+      el("pair-open").textContent === t("pair.open");
+    clickElement(el("pair-close"));
+    await until("dialog closed", () => !dialog().open);
+    report.focus_back = document.activeElement === el("pair-open");
+    report.qr_gone_after_close = !qrShown();
+    const closedError = await phone("selftest_phone_pair", { name: "closed" });
+    report.closed_code_error = closedError;
+    report.code_gone_after_close =
+      closedError !== null && closedError !== "transfer_unreachable" && (await api.transferDevices()).length === 0;
+
+    // The page notices the end of a code by itself, and keeps the dialog.
+    api.transferPairClose = countCloses;
+    pairing.now = () => Date.now() + 11 * 60_000;
+    clickElement(el("pair-open"));
+    await until("expired hint", () => !el("pair-expired").hidden);
+    report.expired_hint =
+      text("pair-expired-text") === t("pair.expired") &&
+      text("pair-renew") === t("pair.renew") &&
+      dialog().open &&
+      !qrShown() &&
+      closeCalls.count === 0;
+    pairing.now = Date.now;
+    clickElement(el("pair-renew"));
+    await until("new code", () => qrShown() && el("pair-expired").hidden === true);
+    report.expired_renewed = true;
+    api.transferPairClose = closeCode;
+
+    // A phone pairs: the dialog shows its name instead of the code.
+    const pairError = await phone("selftest_phone_pair", { name });
+    report.pair_error = pairError;
+    await until("paired", () => !el("pair-done").hidden, 15_000);
+    report.paired_name =
+      pairError === null &&
+      text("pair-done-text") === t("pair.done", { name }) &&
+      el("pair-done-text").querySelector("b") === null &&
+      !qrShown();
+    clickElement(el("pair-close"));
+    await until("dialog closed", () => !dialog().open);
+    await until("device listed", () => rows().length === 1);
+    const row = rows()[0]!;
+    report.device_listed =
+      text("devices-title") === t("devices.title") &&
+      row.querySelector(".name")?.textContent === name &&
+      (row.querySelector(".meta")?.textContent ?? "").startsWith(t("devices.paired", { date: "" }).trim()) &&
+      (row.querySelector(".meta")?.textContent ?? "").includes(t("devices.never"));
+    report.names_are_text = row.querySelector("b") === null && row.textContent?.includes(name) === true;
+    report.layout_problems = layoutProblems();
+
+    // It sends a tour; the list shows when.
+    const sent = await invoke<{ tours: number; error: string | null }>("selftest_phone_send", { zip });
+    report.sent = sent;
+    await until("last sent shown", () => (rows()[0]?.textContent ?? "").includes(t("devices.sent", { date: "" }).trim()));
+    report.last_sent_shown = !(rows()[0]?.textContent ?? "").includes(t("devices.never"));
+
+    // A device that was removed can send nothing any more.
+    clickElement(rows()[0]!.querySelector("button") as HTMLElement);
+    await until("device removed", () => rows().length === 0);
+    report.remove_asked = asked.length === 1 && asked[0] === t("devices.remove.confirm", { name });
+    report.devices_after_remove = (await api.transferDevices()).length;
+    const again = await invoke<{ tours: number; error: string | null }>("selftest_phone_send", { zip }).catch(
+      (e: { code?: string }) => ({ tours: 0, error: e.code ?? String(e) }),
+    );
+    report.removed_error = again.error;
+    report.device_removed_cannot_send =
+      again.error !== null && again.error !== "transfer_unreachable" && report.devices_after_remove === 0;
+
+    // The share goes off while a code is shown, and the page's request to close it is lost.
+    clickElement(el("pair-open"));
+    await until("pair dialog", () => dialog().open && qrShown());
+    api.transferPairClose = () => Promise.resolve();
+    clickElement(toggle());
+    await until("share off", () => !toggle().checked && !shareUrlShown() && !toggle().disabled);
+    api.transferPairClose = closeCode;
+    report.qr_gone_after_share_off = !dialog().open && !qrShown();
+    clickElement(toggle());
+    await until("share url shown", shareUrlShown, 15_000);
+    const offError = await phone("selftest_phone_pair", { name: "after off" });
+    report.off_code_error = offError;
+    report.code_gone_after_share_off =
+      report.qr_gone_after_share_off === true &&
+      offError !== null &&
+      offError !== "transfer_unreachable" &&
+      (await api.transferDevices()).length === 0;
+
+    // And off for good.
+    clickElement(toggle());
+    await until("share off", () => !toggle().checked && !shareUrlShown() && !toggle().disabled);
+    report.running_after_off = (await invoke<{ running: boolean }>("share_status")).running;
+    report.message = text("message");
+    report.ok =
+      report.pairing_hidden_while_off === true &&
+      report.autostart_saved === true &&
+      report.pair_dialog === true &&
+      report.focus_back === true &&
+      report.qr_gone_after_close === true &&
+      report.code_gone_after_close === true &&
+      report.expired_hint === true &&
+      report.paired_name === true &&
+      report.device_listed === true &&
+      report.names_are_text === true &&
+      (report.layout_problems as string[]).length === 0 &&
+      sent.error === null &&
+      sent.tours === 1 &&
+      report.last_sent_shown === true &&
+      report.remove_asked === true &&
+      report.device_removed_cannot_send === true &&
+      report.code_gone_after_share_off === true &&
+      report.running_after_off === false;
+  } catch (e) {
+    report.ok = false;
+    // A failed command is an object with a code and a message.
+    report.error = typeof e === "object" && e !== null ? JSON.stringify(e) : String(e);
+    report.message = text("message");
+  }
+  api.transferPairClose = closeCode;
+  await api.probeReport(report);
 }
 
 /** Saves a picture of the map once everything in view is drawn (OUTDOOR_SNAPSHOT). */
@@ -2912,11 +3105,14 @@ export async function runDiagnostics(
   routePanel: RoutePanel,
   toursPanel: ToursPanel,
   notes: NotesTab,
+  pairing: PairingPanel,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const tours = await invoke<string | null>("selftest_tours");
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
+  const transfer = await invoke<string | null>("selftest_transfer");
+  if (transfer) return transferSelfTest(pairing, transfer);
   const close = await invoke<string | null>("selftest_close");
   if (close) return closeSelfTest(toursPanel, close);
   const search = await invoke<string | null>("selftest_search");

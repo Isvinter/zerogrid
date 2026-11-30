@@ -1,0 +1,571 @@
+//! Pairing devices with Base, the list of paired devices, and the stand-in
+//! "phone" of the self-test. What the page may know of the pairing key is only
+//! the QR code, and with `OUTDOOR_PAIR_CODE_COPY=1` the text for "Code kopieren".
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use core_app::{
+    App, AppError, AppListener, DeviceInfo, ImportMode, Pairing, Receiver, RecordingStatus,
+    SendControl, TourToSend,
+};
+use core_share::qr_svg;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+use crate::error::{CommandError, CommandResult};
+use crate::share::{self, blocking};
+
+/// Set to `1` to let the page copy the pairing code ("Code kopieren").
+const COPY_ENV: &str = "OUTDOOR_PAIR_CODE_COPY";
+/// Set to a tour package to run the pairing self-test (see README).
+pub(crate) const SELFTEST_TRANSFER_ENV: &str = "OUTDOOR_SELFTEST_TRANSFER";
+/// How long a command waits for the receiver, which is made after the window.
+const RECEIVER_WAIT: Duration = Duration::from_secs(10);
+
+fn copy_enabled(value: Option<&OsStr>) -> bool {
+    value == Some(OsStr::new("1"))
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|now| i64::try_from(now.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+// --- the receiver -------------------------------------------------------------
+
+enum Slot {
+    /// Not made yet: the window is built first.
+    Pending,
+    Ready(Arc<Receiver>),
+    Failed(CommandError),
+}
+
+/// The receiving side of Base and what belongs to pairing. Without the
+/// receiver Base only shares read-only.
+pub struct Transfer {
+    slot: Mutex<Slot>,
+    made: Condvar,
+    pairings: Pairings,
+    phone: Phone,
+}
+
+impl Transfer {
+    pub fn new(phone_dir: PathBuf) -> Self {
+        let keep_code = std::env::var_os(SELFTEST_TRANSFER_ENV).is_some();
+        Self {
+            slot: Mutex::new(Slot::Pending),
+            made: Condvar::new(),
+            pairings: Pairings::new(keep_code),
+            phone: Phone::new(phone_dir),
+        }
+    }
+
+    /// Stores what making the receiver came to.
+    pub fn set(&self, receiver: Result<Arc<Receiver>, AppError>) {
+        *self.slot() = match receiver {
+            Ok(receiver) => Slot::Ready(receiver),
+            Err(e) => Slot::Failed(CommandError::from(e)),
+        };
+        self.made.notify_all();
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The receiver, waiting a little for it if it is not made yet.
+    pub fn receiver(&self) -> CommandResult<Arc<Receiver>> {
+        let (slot, _) = self
+            .made
+            .wait_timeout_while(self.slot(), RECEIVER_WAIT, |slot| {
+                matches!(slot, Slot::Pending)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        match &*slot {
+            Slot::Ready(receiver) => Ok(Arc::clone(receiver)),
+            Slot::Failed(e) => Err(CommandError::unavailable(&e.message)),
+            Slot::Pending => Err(CommandError::unavailable("not ready")),
+        }
+    }
+
+    /// The receiver if there is one now; never waits.
+    pub fn receiver_now(&self) -> Option<Arc<Receiver>> {
+        match &*self.slot() {
+            Slot::Ready(receiver) => Some(Arc::clone(receiver)),
+            _ => None,
+        }
+    }
+
+    /// Why there is no receiver, once that is known.
+    pub fn failure(&self) -> Option<CommandError> {
+        match &*self.slot() {
+            Slot::Failed(e) => Some(e.clone()),
+            _ => None,
+        }
+    }
+
+    /// Ends the sessions and the open code; for when the share stops.
+    pub fn end_access(&self) {
+        if let Some(receiver) = self.receiver_now() {
+            receiver.end_sessions();
+            self.pairings.close(&receiver, None);
+        }
+    }
+
+    /// Closes the open code only; for when the address shown changes.
+    pub fn close_code(&self) {
+        if let Some(receiver) = self.receiver_now() {
+            self.pairings.close(&receiver, None);
+        }
+    }
+}
+
+// --- the code that is shown ----------------------------------------------------
+
+struct Current {
+    serial: u64,
+    /// The devices when the code was made; `None` if they could not be read.
+    before: Option<Vec<Uuid>>,
+}
+
+#[derive(Default)]
+struct PairState {
+    serial: u64,
+    current: Option<Current>,
+    /// The latest code, for the self-test's "phone" only.
+    last_code: Option<String>,
+}
+
+/// The code shown now. Every code gets a number, so that the cleanup of an
+/// older request cannot close a newer code.
+pub struct Pairings {
+    state: Mutex<PairState>,
+    keep_code: bool,
+}
+
+pub struct Started {
+    pub serial: u64,
+    pub pairing: Pairing,
+}
+
+/// The newest device in `now` that was not in `before`.
+fn new_device<'a>(before: &[Uuid], now: &'a [DeviceInfo]) -> Option<&'a DeviceInfo> {
+    now.iter().rev().find(|device| !before.contains(&device.id))
+}
+
+impl Pairings {
+    pub fn new(keep_code: bool) -> Self {
+        Self {
+            state: Mutex::default(),
+            keep_code,
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, PairState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes a code for `address`; an earlier one becomes invalid.
+    pub fn start(
+        &self,
+        receiver: &Receiver,
+        address: &str,
+        now_ms: i64,
+    ) -> Result<Started, AppError> {
+        let mut state = self.state();
+        // Before the code exists, so that a device paired with it is not in it.
+        let before = receiver
+            .devices()
+            .ok()
+            .map(|devices| devices.iter().map(|device| device.id).collect());
+        let pairing = receiver.start_pairing(address, now_ms)?;
+        state.serial += 1;
+        let serial = state.serial;
+        state.current = Some(Current { serial, before });
+        if self.keep_code {
+            state.last_code = Some(pairing.code.to_url());
+        }
+        Ok(Started { serial, pairing })
+    }
+
+    /// Closes the code `only`, or whatever is open without a number. Returns
+    /// whether it closed one that was shown.
+    pub fn close(&self, receiver: &Receiver, only: Option<u64>) -> bool {
+        let mut state = self.state();
+        let current = state.current.as_ref().map(|current| current.serial);
+        if only.is_some() && only != current {
+            return false;
+        }
+        receiver.close_pairing();
+        state.current.take().is_some()
+    }
+
+    /// The name of the device that was paired since the code `serial` was made.
+    pub fn added_device(&self, receiver: &Receiver, serial: u64) -> Option<String> {
+        let state = self.state();
+        let current = state.current.as_ref().filter(|c| c.serial == serial)?;
+        let before = current.before.as_ref()?;
+        let devices = receiver.devices().ok()?;
+        new_device(before, &devices).map(|device| device.name.clone())
+    }
+
+    pub fn last_code(&self) -> Option<String> {
+        self.state().last_code.clone()
+    }
+}
+
+// --- commands ---------------------------------------------------------------------
+
+/// What the page needs to show a code. Not `Debug`: `code` is a key.
+#[derive(Serialize)]
+pub struct PairingView {
+    /// Tells this code from a newer one; the page closes by it.
+    id: u64,
+    qr_svg: String,
+    expires_at_ms: i64,
+    /// Only with `OUTDOOR_PAIR_CODE_COPY=1`.
+    code: Option<String>,
+}
+
+/// Shows a code for the address that is shown for the share. Only while it runs.
+#[tauri::command]
+pub async fn transfer_pair_start(handle: AppHandle) -> CommandResult<PairingView> {
+    blocking(handle, |handle| {
+        let transfer = handle.state::<Transfer>();
+        let receiver = transfer.receiver()?;
+        let copy = copy_enabled(std::env::var_os(COPY_ENV).as_deref());
+        // The share cannot stop between the check and the code.
+        share::with_shown_url(handle, |url| {
+            let started = transfer.pairings.start(&receiver, url, now_ms())?;
+            let code = started.pairing.code.to_url();
+            Ok(PairingView {
+                id: started.serial,
+                qr_svg: qr_svg(&code),
+                expires_at_ms: started.pairing.expires_at_ms,
+                code: copy.then_some(code),
+            })
+        })
+    })
+    .await
+}
+
+/// Closes the code `id`, or whatever is open without one.
+#[tauri::command]
+pub async fn transfer_pair_close(handle: AppHandle, id: Option<u64>) -> CommandResult<()> {
+    blocking(handle, move |handle| {
+        let transfer = handle.state::<Transfer>();
+        // Nothing to close without a receiver.
+        if let Some(receiver) = transfer.receiver_now() {
+            transfer.pairings.close(&receiver, id);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The name of the device paired with the code `id`, if there is one.
+#[tauri::command]
+pub async fn transfer_pair_check(handle: AppHandle, id: u64) -> CommandResult<Option<String>> {
+    blocking(handle, move |handle| {
+        let transfer = handle.state::<Transfer>();
+        let receiver = transfer.receiver()?;
+        Ok(transfer.pairings.added_device(&receiver, id))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn transfer_devices(handle: AppHandle) -> CommandResult<Vec<DeviceInfo>> {
+    blocking(handle, |handle| {
+        Ok(handle.state::<Transfer>().receiver()?.devices()?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn transfer_device_remove(handle: AppHandle, id: Uuid) -> CommandResult<()> {
+    blocking(handle, move |handle| {
+        Ok(handle.state::<Transfer>().receiver()?.remove_device(id)?)
+    })
+    .await
+}
+
+// --- the "phone" of the self-test ----------------------------------------------------
+
+struct PhoneListener;
+
+impl AppListener for PhoneListener {
+    fn on_position(&self, _: &core_location::Fix) {}
+    fn on_recording(&self, _: &RecordingStatus) {}
+    fn on_source_status(&self, _: &core_location::SourceStatus) {}
+    fn on_error(&self, _: &str) {}
+}
+
+/// A second app in a folder of its own, which sends like Trail.
+struct Phone {
+    dir: PathBuf,
+    app: Mutex<Option<Arc<App>>>,
+}
+
+impl Phone {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            app: Mutex::new(None),
+        }
+    }
+
+    /// Made on first use. The lock is not held afterwards, so that nothing
+    /// that uses the network holds it.
+    fn app(&self) -> CommandResult<Arc<App>> {
+        let mut app = self.app.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(app) = app.as_ref() {
+            return Ok(Arc::clone(app));
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| CommandError::io("phone", &e))?;
+        let made = Arc::new(App::open(
+            &self.dir.join("outdoor.sqlite"),
+            Arc::new(PhoneListener),
+        )?);
+        made.set_transfer_retry_delays(vec![Duration::from_millis(100)]);
+        *app = Some(Arc::clone(&made));
+        Ok(made)
+    }
+}
+
+/// The tour package of the pairing self-test, if it is asked for.
+#[tauri::command]
+pub fn selftest_transfer() -> Option<String> {
+    std::env::var(SELFTEST_TRANSFER_ENV).ok()
+}
+
+/// The self-test commands do nothing unless it was asked for, and then only
+/// with folders of its own (checked at start, and again here).
+fn selftest_allowed() -> CommandResult<()> {
+    if std::env::var_os(SELFTEST_TRANSFER_ENV).is_none() {
+        return Err(CommandError::task(&format!(
+            "{SELFTEST_TRANSFER_ENV} is not set"
+        )));
+    }
+    crate::selftest::check().map_err(|reason| CommandError::task(&reason))
+}
+
+/// The "phone" pairs with the latest code, valid or not.
+#[tauri::command]
+pub async fn selftest_phone_pair(handle: AppHandle, name: String) -> CommandResult<()> {
+    selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let transfer = handle.state::<Transfer>();
+        let code = transfer
+            .pairings
+            .last_code()
+            .ok_or_else(|| CommandError::task(&"no code was made"))?;
+        let phone = transfer.phone.app()?;
+        phone.pair_with_base(&code, &name)?;
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct PhoneSent {
+    tours: usize,
+    /// The code of the first error, if the sending failed.
+    error: Option<String>,
+}
+
+/// The "phone" takes in the tour package `zip` and sends all its tours.
+#[tauri::command]
+pub async fn selftest_phone_send(handle: AppHandle, zip: String) -> CommandResult<PhoneSent> {
+    selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let phone = handle.state::<Transfer>().phone.app()?;
+        phone.import_tour(Path::new(&zip), ImportMode::Default)?;
+        let tours: Vec<TourToSend> = phone
+            .tour_transfers()?
+            .into_iter()
+            .map(|tour| TourToSend {
+                track_id: tour.track_id,
+                utc_offset_min: 0,
+            })
+            .collect();
+        let summary = phone.send_tours(&tours, false, &SendControl::new(), &mut |_| {})?;
+        let error = summary
+            .tours
+            .iter()
+            .find_map(|tour| tour.error.clone())
+            .or(summary.stopped);
+        Ok(PhoneSent {
+            tours: summary.tours.len(),
+            error,
+        })
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_app::{App, AppListener, DeviceInfo, ReceiverOptions, RecordingStatus};
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    struct Quiet;
+
+    impl AppListener for Quiet {
+        fn on_position(&self, _: &core_location::Fix) {}
+        fn on_recording(&self, _: &RecordingStatus) {}
+        fn on_source_status(&self, _: &core_location::SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("base-transfer-{}", Uuid::now_v7()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn receiver(&self) -> (App, Arc<core_app::Receiver>) {
+            let app = App::open(&self.0.join("outdoor.sqlite"), Arc::new(Quiet)).unwrap();
+            let options = ReceiverOptions {
+                free_space: Arc::new(|_| Ok(u64::MAX)),
+            };
+            let receiver = app.receiver(options).unwrap();
+            (app, receiver)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const ADDRESS: &str = "http://192.0.2.1:8765/";
+
+    fn device(id: u128, name: &str) -> DeviceInfo {
+        DeviceInfo {
+            id: Uuid::from_u128(id),
+            name: name.to_owned(),
+            paired_at_ms: 0,
+            last_sent_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn only_a_device_added_since_the_code_counts() {
+        let before = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        let same = [device(1, "a"), device(2, "b")];
+        assert_eq!(new_device(&before, &same), None);
+        // One that sent something meanwhile is still the same device.
+        let mut sent = same.clone();
+        sent[0].last_sent_at_ms = Some(5);
+        assert_eq!(new_device(&before, &sent), None);
+        // One that was removed meanwhile is no new one.
+        assert_eq!(new_device(&before, &same[..1]), None);
+        let added = [device(1, "a"), device(2, "b"), device(3, "c")];
+        assert_eq!(
+            new_device(&before, &added).map(|d| d.name.as_str()),
+            Some("c")
+        );
+        assert_eq!(new_device(&[], &same).map(|d| d.name.as_str()), Some("b"));
+    }
+
+    #[test]
+    fn an_older_request_cannot_close_a_newer_code() {
+        let scratch = Scratch::new();
+        let (_app, receiver) = scratch.receiver();
+        let pairings = Pairings::new(false);
+        let old = pairings.start(&receiver, ADDRESS, 1_000).unwrap();
+        let new = pairings.start(&receiver, ADDRESS, 2_000).unwrap();
+        assert!(new.serial > old.serial);
+        assert!(receiver.active(3_000));
+        // The cleanup of the old request: the new code stays.
+        assert!(!pairings.close(&receiver, Some(old.serial)));
+        assert!(receiver.active(3_000));
+        assert!(pairings.close(&receiver, Some(new.serial)));
+        assert!(!receiver.active(3_000));
+        // Closing twice is harmless.
+        assert!(!pairings.close(&receiver, Some(new.serial)));
+    }
+
+    #[test]
+    fn closing_without_a_number_closes_whatever_is_open() {
+        let scratch = Scratch::new();
+        let (_app, receiver) = scratch.receiver();
+        let pairings = Pairings::new(false);
+        pairings.start(&receiver, ADDRESS, 1_000).unwrap();
+        assert!(pairings.close(&receiver, None));
+        assert!(!receiver.active(2_000));
+        // A page that was loaded again closes a code it never knew about.
+        receiver.start_pairing(ADDRESS, 1_000).unwrap();
+        pairings.close(&receiver, None);
+        assert!(!receiver.active(2_000));
+    }
+
+    #[test]
+    fn the_code_is_kept_for_the_self_test_only() {
+        let scratch = Scratch::new();
+        let (_app, receiver) = scratch.receiver();
+        let off = Pairings::new(false);
+        off.start(&receiver, ADDRESS, 1_000).unwrap();
+        assert_eq!(off.last_code(), None);
+        let on = Pairings::new(true);
+        on.start(&receiver, ADDRESS, 1_000).unwrap();
+        let code = on.last_code().unwrap();
+        assert!(code.starts_with("zerogrid://pair?"));
+        // Still there after closing: the self-test tries the closed code.
+        on.close(&receiver, None);
+        assert_eq!(on.last_code(), Some(code));
+    }
+
+    #[test]
+    fn no_device_is_new_right_after_the_code() {
+        let scratch = Scratch::new();
+        let (_app, receiver) = scratch.receiver();
+        let pairings = Pairings::new(false);
+        let started = pairings.start(&receiver, ADDRESS, 1_000).unwrap();
+        assert_eq!(pairings.added_device(&receiver, started.serial), None);
+        // Nothing for a number that is not the current one.
+        assert_eq!(pairings.added_device(&receiver, started.serial + 1), None);
+        assert_eq!(pairings.added_device(&receiver, 0), None);
+    }
+
+    #[test]
+    fn ending_access_closes_the_code_and_waits_for_nothing() {
+        let scratch = Scratch::new();
+        let (_app, receiver) = scratch.receiver();
+        let transfer = Transfer::new(scratch.0.join("phone"));
+        transfer.set(Ok(Arc::clone(&receiver)));
+        transfer
+            .pairings
+            .start(&receiver, ADDRESS, now_ms())
+            .unwrap();
+        assert!(receiver.active(now_ms()));
+        transfer.end_access();
+        assert!(!receiver.active(now_ms()));
+        // Without a receiver there is nothing to end.
+        let none = Transfer::new(scratch.0.join("phone"));
+        none.end_access();
+        assert!(none.receiver_now().is_none());
+    }
+
+    #[test]
+    fn the_copy_variable_must_be_exactly_one() {
+        assert!(copy_enabled(Some("1".as_ref())));
+        for other in ["", "0", "true", "yes", "11", " 1", "1 "] {
+            assert!(!copy_enabled(Some(other.as_ref())), "{other:?}");
+        }
+        assert!(!copy_enabled(None));
+    }
+}

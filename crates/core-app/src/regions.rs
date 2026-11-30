@@ -17,6 +17,8 @@ use crate::app::{App, now_ms};
 const CATALOG_SOURCE_KEY: &str = "maps.catalog_source";
 /// Settings key holding the port of the home-network share.
 const SHARE_PORT_KEY: &str = "share.port";
+/// Settings key: whether Base switches the share on when it starts.
+const SHARE_AUTOSTART_KEY: &str = "share.autostart";
 /// Port of the share unless set otherwise.
 const DEFAULT_SHARE_PORT: u16 = 8765;
 /// Download progress is sent to the listener at most this often.
@@ -189,6 +191,24 @@ impl App {
             .inner()
             .storage
             .set_setting(SHARE_PORT_KEY, &port.to_string(), now_ms())?)
+    }
+
+    /// Whether Base switches the share on when it starts; off unless set.
+    pub fn share_autostart(&self) -> Result<bool, AppError> {
+        Ok(self
+            .shared
+            .inner()
+            .storage
+            .setting(SHARE_AUTOSTART_KEY)?
+            .is_some_and(|value| value == "1"))
+    }
+
+    pub fn set_share_autostart(&self, on: bool) -> Result<(), AppError> {
+        Ok(self.shared.inner().storage.set_setting(
+            SHARE_AUTOSTART_KEY,
+            if on { "1" } else { "0" },
+            now_ms(),
+        )?)
     }
 
     /// Lists installed regions and what the catalog offers. Reads the catalog,

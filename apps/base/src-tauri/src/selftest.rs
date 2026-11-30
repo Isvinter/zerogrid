@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::DATA_DIR_ENV;
 use crate::commands::{SELFTEST_CLOSE_ENV, SELFTEST_TOURS_ENV};
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
+use crate::transfer::SELFTEST_TRANSFER_ENV;
 
 /// Where the build script keeps its files, see `region-builder`.
 const BUILD_DATA_ENV: &str = "OUTDOOR_DATA";
@@ -28,13 +29,24 @@ struct Setup {
     real: Vec<PathBuf>,
 }
 
+/// Whether one of these self-tests is asked for; `is_set` tells if a variable is.
+fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
+    [
+        SELFTEST_CLOSE_ENV,
+        SELFTEST_TOURS_ENV,
+        SELFTEST_TRANSFER_ENV,
+    ]
+    .into_iter()
+    .any(is_set)
+}
+
 /// An error with the reason if one of these self-tests is asked for and must
 /// not run.
 pub fn check() -> Result<(), String> {
-    let close = std::env::var_os(SELFTEST_CLOSE_ENV);
-    if close.is_none() && std::env::var_os(SELFTEST_TOURS_ENV).is_none() {
+    if !asks_for_folders(|name| std::env::var_os(name).is_some()) {
         return Ok(());
     }
+    let close = std::env::var_os(SELFTEST_CLOSE_ENV);
     let current_dir = std::env::current_dir().map_err(|e| format!("current folder: {e}"))?;
     let variable = |name| (name, std::env::var_os(name));
     let setup = Setup {
@@ -211,6 +223,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn transfer_self_test_needs_the_folders_like_the_tours_one() {
+        let only = |name: &'static str| move |asked: &str| asked == name;
+        for name in [
+            SELFTEST_TOURS_ENV,
+            SELFTEST_CLOSE_ENV,
+            SELFTEST_TRANSFER_ENV,
+        ] {
+            assert!(asks_for_folders(only(name)), "{name}");
+        }
+        assert!(!asks_for_folders(only("OUTDOOR_SELFTEST_SHARE")));
+        assert!(!asks_for_folders(|_| false));
+        assert_eq!(SELFTEST_TRANSFER_ENV, "OUTDOOR_SELFTEST_TRANSFER");
     }
 
     #[test]

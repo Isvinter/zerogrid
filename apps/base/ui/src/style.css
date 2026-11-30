@@ -218,6 +218,25 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 }
 #share-qr { width: 200px; height: 200px; margin: 4px auto 8px; }
 #share-qr svg { display: block; width: 200px; height: 200px; }
+#pair-open { width: 100%; margin-bottom: 8px; }
+#devices h3 { font-size: 1em; margin: 8px 0 6px; }
+#device-list { list-style: none; margin: 0; padding: 0; }
+#device-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+#device-list .text { flex: 1; min-width: 0; }
+#device-list .name { display: block; overflow-wrap: anywhere; }
+#device-list .meta { display: block; color: var(--muted); font-size: 12px; }
+#device-list button { flex: none; }
+#pair-dialog {
+  max-width: 340px; padding: 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+#pair-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+#pair-dialog h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0 0 8px; }
+#pair-dialog [hidden] { display: none; }
+#pair-dialog p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#pair-qr { width: 220px; height: 220px; margin: 8px auto; }
+#pair-qr svg { display: block; width: 220px; height: 220px; }
+#pair-dialog .dialog-buttons { justify-content: flex-end; margin: 8px 0 0; }
 
 /* Search */
 #search { display: flex; flex-direction: column; gap: 8px; }

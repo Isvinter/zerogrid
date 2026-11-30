@@ -18,6 +18,7 @@ import { MapView, type BaseStyle } from "./map";
 import { RegionsPanel } from "./regions";
 import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
+import { PairingPanel } from "./pairing";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
@@ -102,6 +103,9 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.route_plan": true,
   "error.no_route_planned": true,
   "error.share": true,
+  "error.share_off": true,
+  "error.share_no_address": true,
+  "error.transfer_unavailable": true,
   "error.tour_package": true,
   "error.whisper_missing": true,
   "error.whisper_model_missing": true,
@@ -251,7 +255,12 @@ const search = new SearchPanel(view, {
   selectionCleared: () => route.cancelRouteHere(),
   showError,
 });
-const share = new SharePanel({ showMessage: (text) => showMessage(text), showError });
+const pairing = new PairingPanel({
+  showMessage: (text) => showMessage(text),
+  showError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+});
+const share = new SharePanel({ showMessage: (text) => showMessage(text), showError }, pairing);
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
@@ -438,11 +447,14 @@ async function start(): Promise<void> {
   if (initial?.installed_bounds) view.showBounds(initial.installed_bounds);
   await route.start();
   search.start();
+  // First a code of an earlier load is closed, and the start with Base is followed.
+  await pairing.start();
+  await share.listen();
   await share.refresh();
   await speech.start();
   await loadRecordingState();
   await tours.refresh();
-  await runDiagnostics(view, route, tours, notes);
+  await runDiagnostics(view, route, tours, notes, pairing);
 }
 
 start().catch(showError);

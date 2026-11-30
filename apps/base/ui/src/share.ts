@@ -1,6 +1,7 @@
 /** "Im Heimnetz freigeben" in the "Karten" panel: switch, port, address, QR code, firewall hint. Rendering only. */
-import { api, type ShareStatus } from "./api";
+import { api, events, type ShareStatus } from "./api";
 import { t } from "./i18n";
+import type { PairingPanel } from "./pairing";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -9,7 +10,7 @@ export interface SharePanelHost {
   showError(error: unknown): void;
 }
 
-async function copy(text: string): Promise<void> {
+export async function copy(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -26,17 +27,48 @@ async function copy(text: string): Promise<void> {
 export class SharePanel {
   private status: ShareStatus | null = null;
   private busy = false;
+  /** The failures of the start with Base and of the receiver are shown once. */
+  private reported = false;
 
-  constructor(private readonly host: SharePanelHost) {
+  constructor(
+    private readonly host: SharePanelHost,
+    private readonly pairing: PairingPanel,
+  ) {
     $("share-on").addEventListener("change", () => void this.toggle());
+    $("share-autostart").addEventListener("change", () => void this.saveAutostart());
     $("share-address").addEventListener("change", () => void this.chooseAddress());
     $("share-url-copy").addEventListener("click", () => void this.copy("share-url"));
     $("share-firewall-copy").addEventListener("click", () => void this.copy("share-firewall"));
   }
 
+  /** Follows the start with Base, which ends at any time after the window is built. */
+  async listen(): Promise<void> {
+    await events.onShareChanged(() => void this.refresh());
+  }
+
   async refresh(): Promise<void> {
     try {
       this.status = await api.shareStatus();
+      this.report(this.status);
+    } catch (e) {
+      this.host.showError(e);
+    }
+    this.render();
+  }
+
+  private report(status: ShareStatus): void {
+    const failure = status.autostart_error ?? status.transfer_error;
+    if (failure === null || this.reported) return;
+    this.reported = true;
+    this.host.showError(failure);
+  }
+
+  /** Only stores the setting. If that fails, the switch shows what is stored. */
+  private async saveAutostart(): Promise<void> {
+    const on = $<HTMLInputElement>("share-autostart").checked;
+    try {
+      await api.shareSetAutostart(on);
+      if (this.status) this.status.autostart = on;
     } catch (e) {
       this.host.showError(e);
     }
@@ -89,6 +121,10 @@ export class SharePanel {
     const toggle = $<HTMLInputElement>("share-on");
     toggle.checked = running;
     toggle.disabled = status === null || this.busy;
+    const autostart = $<HTMLInputElement>("share-autostart");
+    autostart.checked = status?.autostart ?? false;
+    autostart.disabled = status === null;
+    this.pairing.update(status);
     const port = $<HTMLInputElement>("share-port");
     port.disabled = running || this.busy;
     // Keep what the user typed while the share is off.

@@ -12,13 +12,14 @@ mod selftest;
 mod share;
 mod tiles;
 mod tours;
+mod transfer;
 mod whisper;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use core_app::App;
+use core_app::{App, ReceiverOptions};
 use tauri::Manager;
 
 /// Overrides the directory holding the database (default: the per-user app data directory).
@@ -72,10 +73,11 @@ fn main() -> ExitCode {
         .setup(|app| {
             let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
             let dir = data_dir(app)?;
-            let core = App::open(&dir.join("outdoor.sqlite"), listener)?;
+            let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             app.manage(core);
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
+            app.manage(transfer::Transfer::new(dir.join("phone")));
             app.manage(whisper::Whisper::default());
             app.manage(close::Closing::default());
             // Created here, not from the config: with a data directory override the
@@ -92,6 +94,20 @@ fn main() -> ExitCode {
                 window = window.data_directory(dir.join("webview"));
             }
             window.build()?;
+            // After the window: opening it may take a moment (it finishes what an
+            // earlier run left). It must exist whenever Base runs, also with
+            // the share off, as it imports what arrived. If it cannot be made,
+            // Base shows why and shares read-only.
+            let receiver = app.state::<App>().receiver(ReceiverOptions {
+                free_space: Arc::new(core_share::free_space),
+            });
+            if let Err(e) = &receiver {
+                use core_app::AppListener;
+                listener.on_error(&format!("tours cannot be received: {e}"));
+            }
+            app.state::<transfer::Transfer>().set(receiver);
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || share::autostart(&handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -134,6 +150,15 @@ fn main() -> ExitCode {
             share::share_stop,
             share::selftest_share,
             share::selftest_fetch,
+            share::share_set_autostart,
+            transfer::transfer_pair_start,
+            transfer::transfer_pair_close,
+            transfer::transfer_pair_check,
+            transfer::transfer_devices,
+            transfer::transfer_device_remove,
+            transfer::selftest_transfer,
+            transfer::selftest_phone_pair,
+            transfer::selftest_phone_send,
             commands::regions_overview,
             commands::regions_set_source,
             commands::region_install,
