@@ -820,6 +820,7 @@ dependencies = [
  "core-routing",
  "if-addrs",
  "qrcode",
+ "rustix",
  "serde",
  "serde_json",
  "ureq",

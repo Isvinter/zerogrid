@@ -1,6 +1,6 @@
 [package]
 name = "core-share"
-description = "Read-only sharing of map regions and routes in the home network"
+description = "Sharing of map regions and routes in the home network, and receiving of tours"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ core-maps.workspace = true
 core-routing.workspace = true
 if-addrs.workspace = true
 qrcode.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

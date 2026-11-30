@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
-use crate::receive::TransferEvent;
+use crate::receive::{IdLocks, TransferEvent};
 
 /// Recording updates are sent to the listener at most this often.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(250);
@@ -144,6 +144,8 @@ pub(crate) struct Shared {
     pub(crate) guide_told: Mutex<()>,
     /// Numbers the guides started; a fix taken in by an older one is dropped.
     pub(crate) guide_generation: AtomicU64,
+    /// See `receive/uploads.rs`.
+    pub(crate) upload_locks: IdLocks,
 }
 
 pub(crate) struct Inner {
@@ -426,6 +428,7 @@ impl App {
                 guide_turn: Mutex::new(()),
                 guide_told: Mutex::new(()),
                 guide_generation: AtomicU64::new(0),
+                upload_locks: IdLocks::default(),
             }),
         })
     }

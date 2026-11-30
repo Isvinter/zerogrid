@@ -2,6 +2,7 @@
 //! server passes on what it got and sends back the [`Reply`].
 
 mod auth;
+mod uploads;
 
 use std::io;
 use std::path::Path;
@@ -16,6 +17,7 @@ use crate::{App, AppError, TransferError};
 
 use auth::AuthState;
 pub use auth::{Authorized, SignedHead};
+pub(crate) use uploads::IdLocks;
 
 /// The setting with the id of this Base.
 const BASE_ID: &str = "transfer.base_id";
@@ -35,11 +37,10 @@ pub struct ReceiverOptions {
 pub struct Receiver {
     shared: Arc<Shared>,
     base_id: Uuid,
-    // Used by the uploads, which a later change adds.
-    #[expect(dead_code)]
     options: ReceiverOptions,
     /// Open pairings and sessions. `Shared::inner` may be locked while this
     /// is, never the other way round, and the listener is called with neither.
+    /// See `uploads` for the locks of uploads, which come before both.
     auth: Mutex<AuthState>,
 }
 
@@ -120,12 +121,15 @@ impl App {
     /// The receiving side of this app. The first call gives this Base its id,
     /// which it keeps.
     pub fn receiver(&self, options: ReceiverOptions) -> Result<Arc<Receiver>, AppError> {
-        Ok(Arc::new(Receiver {
+        let receiver = Receiver {
             shared: Arc::clone(&self.shared),
             base_id: base_id(&self.shared)?,
             options,
             auth: Mutex::default(),
-        }))
+        };
+        // What cannot be deleted now is no reason not to receive anything.
+        let _ = receiver.clean_up(now_ms());
+        Ok(Arc::new(receiver))
     }
 }
 
@@ -174,7 +178,7 @@ impl Receiver {
         }
         match (request.method(), request.target()) {
             ("POST", wire::PAIR_TARGET) => self.pair(&request, body, now_ms),
-            _ => request.error(404, "not_found"),
+            _ => self.transfer(&request, body, now_ms),
         }
     }
 }

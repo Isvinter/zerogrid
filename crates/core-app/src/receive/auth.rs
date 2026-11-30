@@ -8,6 +8,7 @@ use core_storage::{DeviceRow, StorageError};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::uploads::delete_partials;
 use super::{Pairing, Receiver, Reply, TransferEvent, error_body};
 use crate::transfer::wire::{
     self, Handshake, Hello, HelloReply, PairCode, PairRequest, RequestParts, ResponseParts, Secret,
@@ -170,6 +171,14 @@ pub struct Authorized {
 }
 
 impl Authorized {
+    pub(super) fn device_id(&self) -> Uuid {
+        self.device_id
+    }
+
+    pub(super) fn installation_id(&self) -> Uuid {
+        self.installation_id
+    }
+
     pub(super) fn method(&self) -> &str {
         &self.method
     }
@@ -304,17 +313,25 @@ impl Receiver {
         self.auth().void_open();
     }
 
-    /// Removes a device with its key and its sessions; it can send nothing
-    /// from now on, and cannot use its code again.
+    /// Removes a device with its key, its sessions and its unfinished uploads;
+    /// it can send nothing from now on, and cannot use its code again. What it
+    /// sent completely stays.
     pub fn remove_device(&self, id: Uuid) -> Result<(), AppError> {
-        {
+        let partials = {
             let mut auth = self.auth();
-            self.shared.inner().storage.delete_transfer_device(id)?;
+            let mut inner = self.shared.inner();
+            inner.storage.delete_transfer_device(id)?;
             auth.used.retain(|(device_id, _)| *device_id != id);
             auth.sessions.retain(|s| s.device_id != id);
-        }
+            delete_partials(&mut inner.storage, |row| row.device_id == id)
+        };
+        let deleted = partials
+            .map_err(AppError::from)
+            .and_then(|ids| self.delete_files(&ids));
+        // The device is gone even if something of its uploads is left, which
+        // is deleted when Base cleans up.
         self.shared.listener.on_transfer(&TransferEvent::Devices);
-        Ok(())
+        deleted
     }
 
     /// Ends all sessions; the devices stay paired.

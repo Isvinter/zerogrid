@@ -1,9 +1,10 @@
-//! A small read-only HTTP/1.1 server on `std::net`.
+//! A small HTTP/1.1 server on `std::net`. It is read-only unless it was started
+//! to receive tours as well, see `transfer`.
 //!
-//! Only `GET` is answered, every response carries `Content-Length` and closes
-//! the connection afterwards. Stopping the server shuts down the connections
-//! of running responses, so a client sees its download end early and can
-//! continue it later with `Range`.
+//! Apart from that only `GET` is answered. Every response carries
+//! `Content-Length` and closes the connection afterwards. Stopping the server
+//! shuts down the connections of running requests, so a client sees its
+//! download end early and can continue it later with `Range`.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -16,9 +17,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use core_app::{App, SharedRoute, SharedRouteInfo};
+use core_app::{App, Receiver, SharedRoute, SharedRouteInfo};
 use core_maps::Catalog;
 use uuid::Uuid;
+
+use crate::transfer::{REQUEST_TIMEOUT, Transfer};
 
 /// What the share hands out. Implemented by [`App`]; tests bring their own.
 pub trait ShareContent: Send + Sync {
@@ -58,7 +61,7 @@ pub struct ShareOptions {
 const WORKERS: usize = 4;
 /// Bodies are read and sent in pieces of this size; the stop flag is checked
 /// before each one.
-const CHUNK: usize = 64 << 10;
+pub(crate) const CHUNK: usize = 64 << 10;
 /// Requests with a longer head are refused.
 const MAX_HEAD: usize = 16 << 10;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -94,6 +97,8 @@ pub struct ShareServer {
 struct Shared {
     listener: TcpListener,
     content: Arc<dyn ShareContent>,
+    /// `None` if the server is only for reading.
+    transfer: Option<Transfer>,
     options: ShareOptions,
     deadlines: Deadlines,
     stop: AtomicBool,
@@ -112,9 +117,45 @@ impl ShareServer {
         Self::start_with(addr, content, options, Deadlines::default())
     }
 
+    /// Like [`ShareServer::start`], and also passes requests below
+    /// `/transfer/` on to `receiver` while a device could send something.
+    /// Stopping the server ends the sessions of the receiver.
+    pub fn start_with_transfer(
+        addr: SocketAddr,
+        content: Arc<dyn ShareContent>,
+        receiver: Arc<Receiver>,
+        options: ShareOptions,
+    ) -> io::Result<ShareServer> {
+        Self::start_with_transfer_timeout(addr, content, receiver, options, REQUEST_TIMEOUT)
+    }
+
+    /// Like [`ShareServer::start_with_transfer`], with another limit for how
+    /// long a request with its body may take; only for tests.
+    #[doc(hidden)]
+    pub fn start_with_transfer_timeout(
+        addr: SocketAddr,
+        content: Arc<dyn ShareContent>,
+        receiver: Arc<Receiver>,
+        options: ShareOptions,
+        total: Duration,
+    ) -> io::Result<ShareServer> {
+        let transfer = Some(Transfer::new(receiver, total));
+        Self::start_all(addr, content, transfer, options, Deadlines::default())
+    }
+
     fn start_with(
         addr: SocketAddr,
         content: Arc<dyn ShareContent>,
+        options: ShareOptions,
+        deadlines: Deadlines,
+    ) -> io::Result<ShareServer> {
+        Self::start_all(addr, content, None, options, deadlines)
+    }
+
+    fn start_all(
+        addr: SocketAddr,
+        content: Arc<dyn ShareContent>,
+        transfer: Option<Transfer>,
         options: ShareOptions,
         deadlines: Deadlines,
     ) -> io::Result<ShareServer> {
@@ -126,6 +167,7 @@ impl ShareServer {
         let shared = Arc::new(Shared {
             listener,
             content,
+            transfer,
             options,
             deadlines,
             stop: AtomicBool::new(false),
@@ -173,6 +215,10 @@ impl ShareServer {
         // Idle workers see the flag within one poll interval.
         for worker in self.workers.drain(..) {
             let _ = worker.join();
+        }
+        // Now no worker can begin a new one. An import that is running goes on.
+        if let Some(transfer) = &self.shared.transfer {
+            transfer.end_sessions();
         }
         // The listener closes when `shared` is dropped right after this.
     }
@@ -222,18 +268,19 @@ impl Shared {
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
         // A panic in the content (or here) ends only this connection; the
         // worker goes on, and `_registered` still removes the entry.
-        let answered = catch_unwind(AssertUnwindSafe(|| {
-            self.answer(&mut stream, accepted + self.deadlines.head)
-        }));
+        let answered = catch_unwind(AssertUnwindSafe(|| self.answer(&mut stream, accepted)));
         if matches!(answered, Ok(Ok(()))) && !self.stopped() {
             finish(&mut stream, Instant::now() + self.deadlines.finish);
         }
     }
 
-    fn answer(&self, stream: &mut TcpStream, head_deadline: Instant) -> io::Result<()> {
-        let Some(request) = read_request(stream, head_deadline)? else {
+    fn answer(&self, stream: &mut TcpStream, accepted: Instant) -> io::Result<()> {
+        let Some(request) = read_request(stream, accepted + self.deadlines.head)? else {
             return respond_empty(stream, 400, &[]);
         };
+        if let Some(transfer) = self.transfer.as_ref().filter(|t| t.takes(&request)) {
+            return transfer.answer(stream, request, accepted, &self.stop);
+        }
         if request.method != "GET" {
             return respond_empty(stream, 405, &[("Allow", "GET".into())]);
         }
@@ -331,7 +378,11 @@ fn finish(stream: &mut TcpStream, deadline: Instant) {
 
 /// Reads with the time left until `deadline` as the timeout; fails with
 /// `TimedOut` once it has passed.
-fn read_until(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Result<usize> {
+pub(crate) fn read_until(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    deadline: Instant,
+) -> io::Result<usize> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(io::ErrorKind::TimedOut.into());
@@ -409,21 +460,24 @@ impl<R: Read> Read for StopReader<'_, R> {
     }
 }
 
-struct Request {
-    method: String,
-    target: String,
-    range: Option<String>,
+pub(crate) struct Request {
+    pub(crate) method: String,
+    pub(crate) target: String,
+    /// The lines of the headers just as they came.
+    pub(crate) lines: Vec<String>,
+    /// What was read beyond the head: the beginning of the body, if any.
+    pub(crate) rest: Vec<u8>,
 }
 
 impl Request {
     /// The start of a `Range: bytes=<n>-` header. Other forms are ignored.
     fn range_start(&self) -> Option<u64> {
-        let digits = self
-            .range
-            .as_deref()?
-            .trim()
-            .strip_prefix("bytes=")?
-            .strip_suffix('-')?;
+        let (_, range) = self
+            .lines
+            .iter()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case("range"))?;
+        let digits = range.trim().strip_prefix("bytes=")?.strip_suffix('-')?;
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -451,6 +505,7 @@ fn read_request(stream: &mut TcpStream, deadline: Instant) -> io::Result<Option<
             break scan_from + at;
         }
     };
+    let rest = head.split_off(end + 4);
     let Ok(head) = std::str::from_utf8(&head[..end]) else {
         return Ok(None);
     };
@@ -464,14 +519,11 @@ fn read_request(stream: &mut TcpStream, deadline: Instant) -> io::Result<Option<
     if method.is_empty() || !version.starts_with("HTTP/1.") {
         return Ok(None);
     }
-    let range = lines
-        .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("range"))
-        .map(|(_, value)| value.trim().to_string());
     Ok(Some(Request {
         method: method.to_string(),
         target: target.to_string(),
-        range,
+        lines: lines.map(str::to_string).collect(),
+        rest,
     }))
 }
 
@@ -524,14 +576,22 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         206 => "Partial Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
+        411 => "Length Required",
+        413 => "Content Too Large",
         416 => "Range Not Satisfiable",
+        426 => "Upgrade Required",
+        503 => "Service Unavailable",
+        507 => "Insufficient Storage",
         _ => "Internal Server Error",
     }
 }
 
-fn write_head(
+pub(crate) fn write_head(
     stream: &mut TcpStream,
     status: u16,
     headers: &[(&str, String)],
@@ -547,7 +607,7 @@ fn write_head(
     stream.write_all(head.as_bytes())
 }
 
-fn respond_empty(
+pub(crate) fn respond_empty(
     stream: &mut TcpStream,
     status: u16,
     headers: &[(&str, String)],
