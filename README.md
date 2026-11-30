@@ -393,18 +393,31 @@ Beide arbeiten nur in einem Ordner, den man angibt; nimm dafür immer einen neue
   Touren, die für das Sammelsenden zählen, und `--stop-after <bytes>` hält an, sobald Base so viele
   Bytes bestätigt hat. Ein zweiter Aufruf setzt das Unterbrochene fort.
 
+Beide Terminals starten im Projektordner (der Pfad der ZIP ist relativ). Jedes legt seinen eigenen
+Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, bevor ein Programm
+startet. Der Code kommt mit `read` in die Variable, also weder in die Befehlsliste (History) noch in
+die Liste der Prozesse; `unset` entfernt ihn nach dem Koppeln.
+
 ```sh
-BASE=$(mktemp -d); PHONE=$(mktemp -d)
-cargo run --release -p core-share --bin share-serve -- --data "$BASE" --port 18765 --pair
-# in einem zweiten Terminal; den Code aus der Zeile "pair …" einfügen (er wird nicht angezeigt):
-read -r -s CODE
-ZEROGRID_PAIR_CODE=$CODE cargo run --release -p core-share --bin tour-send -- --data "$PHONE" \
-  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1     # koppelt, sendet, hält an
-unset CODE
-cargo run --release -p core-share --bin tour-send -- --data "$PHONE" --send-all   # setzt fort
+# Terminal 1 (Base)
+BASE=$(mktemp -d)
+cargo run --release -p core-share --bin share-serve -- --data "${BASE:?}" --port 18765 --pair
+# Strg-C beendet den Server, danach:
+rm -rf "${BASE:?}"; unset BASE
 ```
 
-Die Ordner danach löschen. Statt `share-serve` lässt sich auch Base selbst nehmen
+```sh
+# Terminal 2 („iPhone“); den Code aus der Zeile "pair …" von Terminal 1 einfügen (er wird nicht angezeigt)
+PHONE=$(mktemp -d)
+read -r -s ZEROGRID_PAIR_CODE; export ZEROGRID_PAIR_CODE
+cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" \
+  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1     # koppelt, sendet, hält an
+unset ZEROGRID_PAIR_CODE
+cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" --send-all   # setzt fort
+rm -rf "${PHONE:?}"; unset PHONE
+```
+
+Statt `share-serve` lässt sich auch Base selbst nehmen
 (`OUTDOOR_DATA_DIR=$(mktemp -d)`, Freigabe einschalten, „Gerät koppeln“, mit
 `OUTDOOR_PAIR_CODE_COPY=1` auch „Code kopieren“).
 

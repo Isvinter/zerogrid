@@ -280,10 +280,15 @@ impl CoreApp {
     /// Base has confirmed the new one; the status of the tours is kept for each
     /// Base.
     ///
-    /// Blocks while it talks to Base: up to 5 s to connect to its address and
-    /// up to 2 minutes for its answer. It cannot be stopped from outside. Fails
-    /// at once with `transfer_busy` while `send_tours` or another pairing is
-    /// running, also when called from `on_progress`.
+    /// Blocks while it talks to Base. It needs a `hello` and the pairing
+    /// request. Each of the two may take up to 5 s to look up the name, up
+    /// to 5 s to connect and up to 120 s in all. Once Base has answered, a
+    /// failed attempt is made again after 1, 2 and 4 s, each time with a new
+    /// `hello`, so the whole call can take well over 2 minutes. An address
+    /// that nobody answers at fails with `transfer_unreachable` after the
+    /// first attempt. It cannot be stopped from outside. Fails at once with
+    /// `transfer_busy` while `send_tours` or another pairing is running, also
+    /// when called from `on_progress`.
     pub fn pair_with_base(
         &self,
         code: String,
@@ -325,12 +330,23 @@ impl CoreApp {
     /// Asks Base what became of the tours that wait for its user. Returns
     /// whether the status of any changed, which `tour_transfers` then shows.
     ///
-    /// Makes no request, and returns `false` at once, if no tour waits, while
-    /// `send_tours` or a pairing is running (also when called from
-    /// `on_progress`) and when one begins meanwhile: it ends then, with what it
-    /// has learned so far stored. Otherwise it blocks while it talks to Base: one
-    /// request for each tour that waits, each as long as in `pair_with_base`.
-    /// Call it when the list of tours is opened, not in a loop.
+    /// Returns `false` at once, without a request, while `send_tours` or a
+    /// pairing change is running (also when called from `on_progress`). If
+    /// another refresh is running, it first waits for that one, for as long as
+    /// that one needs, which can be minutes; that wait ends, with `false`, as
+    /// soon as a sending or a pairing change begins. So run only one refresh
+    /// at a time and do not start another while one is running. Then it
+    /// returns `false` without a request if no tour waits. Otherwise it
+    /// blocks while it talks to Base, and a tour can take several requests:
+    /// one about a newer upload, one about the upload that waits (for a tour
+    /// from an earlier pairing a `compare` instead), and a `hello` before
+    /// each of them that has no session that Base proved lately. Each `hello`
+    /// and each request has the limits of `pair_with_base` (name, connect,
+    /// 120 s), and both the address of sending and the address of the maps
+    /// are tried for the `hello`. Once Base has answered, a failed request is
+    /// repeated after 1, 2 and 4 s. A sending or a pairing change that begins
+    /// meanwhile ends the refresh within a moment, with what it has learned so
+    /// far stored. Call it when the list of tours is opened, not in a loop.
     pub fn refresh_waiting(&self) -> Result<bool, CoreError> {
         Ok(self.app.refresh_waiting()?)
     }

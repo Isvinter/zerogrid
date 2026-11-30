@@ -21,6 +21,7 @@ use outdoor_core::{
     CoreApp, CoreError, CoreListener, FixInput, GuidanceInfo, MediaInput, RecordingInfo,
     SendObserver, SendProgressInfo, SendSummaryInfo, TourToSendInput,
 };
+use uuid::Uuid;
 
 const MIB: usize = 1 << 20;
 /// Far longer than anything here takes.
@@ -617,6 +618,15 @@ fn error_codes_are_stable() {
         (AppError::ExportNoSpace, "export_no_space"),
         (AppError::Export("x".into()), "export_failed"),
         (AppError::RecordingActive, "recording_active"),
+        (AppError::TourPackage("x".into()), "tour_package"),
+        (
+            AppError::Maps(core_maps::MapsError::Elevation("x".into())),
+            "region_elevation",
+        ),
+        (
+            AppError::Storage(core_storage::StorageError::NotFound(Uuid::nil())),
+            "storage",
+        ),
     ] {
         let CoreError::Failed { code: got, .. } = CoreError::from(error);
         assert_eq!(got, code);

@@ -80,9 +80,9 @@ Thread: in `Task.detached`, nie auf dem Main-Thread. Es gibt keine Sperre, die T
 | Aufruf | Wartet auf |
 |---|---|
 | `sendTours` | die ganze Übertragung: Sekunden bis Stunden (ein Paket von Gigabytes). Der Observer läuft auf diesem Thread. Gibt zurück, wenn alle Touren fertig oder gestoppt sind |
-| `pairWithBase` | Base: je Anfrage bis 5 s zum Verbinden und bis 2 min auf die Antwort, bei Wiederholungen nach 1, 2 und 4 s Pause entsprechend mehr. Lässt sich nicht abbrechen. Schreibt die Datenbank |
+| `pairWithBase` | Base: ein `hello` und die Kopplungsanfrage, jede bis 5 s für den Namen, bis 5 s zum Verbinden und bis 120 s insgesamt. Hat Base einmal geantwortet, wird ein gescheiterter Versuch nach 1, 2 und 4 s wiederholt, jedes Mal mit neuem `hello`: insgesamt gut über 2 min. Eine Adresse, an der niemand antwortet, scheitert dagegen gleich im ersten Versuch (`transfer_unreachable`). Lässt sich nicht abbrechen. Schreibt die Datenbank |
 | `unpairBase` | Datenbank und Löschen der Pakete: einen Moment |
-| `refreshWaiting` | je wartender Tour eine Anfrage an Base (wie bei `pairWithBase`). Ohne wartende Tour, bei laufendem `sendTours` oder laufender Kopplung kein Netz und sofort `false` |
+| `refreshWaiting` | 1. **eine andere Auffrischung im selben Ordner**: Davor wartet der Aufruf, so lange sie braucht (Minuten sind möglich); das Warten endet mit `false`, sobald ein Senden oder eine Kopplung beginnt. 2. Bei laufendem `sendTours` oder laufender Kopplung: sofort `false`, ohne Anfrage. 3. Ohne wartende Tour: `false`, ohne Anfrage. 4. Sonst Anfragen an Base, je wartender Tour **mehrere**: eine zu einem neueren Upload, eine zum wartenden Upload (bei einer Tour aus einer früheren Kopplung stattdessen ein `compare`), und vor jeder, für die keine kürzlich bestätigte Sitzung da ist, ein `hello` (an beiden Adressen: Sendeadresse und Adresse der Karten). Jedes `hello` und jede Anfrage hat die Grenzen von `pairWithBase` (5 s Name, 5 s Verbinden, 120 s insgesamt), und nach einer Antwort von Base wird ein gescheiterter Versuch nach 1, 2 und 4 s wiederholt. Beginnt ein Senden oder eine Kopplung, endet sie nach einem Moment mit dem, was sie bis dahin erfahren hat |
 | `tourTransfers`, `pairedBase` | nur Datenbank, kurz (warten nur auf andere kurze Zugriffe). `tourTransfers` ist ohne Kopplung leer |
 | `outboxDir` | legt den Ordner an, nur Platte |
 | `isPairCode` | nichts; reine Prüfung der Form |
@@ -90,7 +90,9 @@ Thread: in `Task.detached`, nie auf dem Main-Thread. Es gibt keine Sperre, die T
 
 `pairWithBase` und `unpairBase` bei laufendem Senden: sofort `transfer_busy`, ebenso eine zweite
 Kopplung gleichzeitig. `refreshWaiting` verdrängt nie ein Senden: Beginnt eines, bricht sie ab und
-behält, was sie bis dahin erfahren hat.
+behält, was sie bis dahin erfahren hat. **Trail soll immer nur eine Auffrischung gleichzeitig laufen
+lassen** (z. B. `listOpened()` nicht überlappen lassen, sondern einen laufenden Aufruf abwarten oder
+den neuen verwerfen): Jede weitere blockiert sonst einen Thread, bis die vorige fertig ist.
 
 `isPairCode` nimmt dieselbe Prüfung wie die Kopplung (Form des QR-Codes von Base: `zerogrid://pair?…`
 mit allen Feldern genau einmal). Sie sagt nicht, ob Base den Code annimmt; der Code wird weder
@@ -187,12 +189,26 @@ Nicht in der Tabelle von Task 9, also der allgemeine Text „Senden ist fehlgesc
 |---|---|
 | `transfer_busy` | ein Senden oder eine Kopplung läuft schon (auch aus `onProgress`). Trail verhindert das selbst (`testOnlyOneSendAtATime`); sehen sollte man ihn nicht |
 | `transfer_internal` | Base antwortet unverständlich, mit einem unbekannten Code oder gegen das Protokoll; auch wenn das Gerät keine Zufallswerte bekommt |
-| `storage` | Fehler der Datenbank (ein voller Speicher heißt `export_no_space`) |
+| `storage` | Fehler der Datenbank (beim Senden heißt ein voller Speicher `export_no_space`) |
 | `export_failed` | das Paket konnte nicht geschrieben werden (kein Platzmangel) |
 | `recording_active` | die Tour wird gerade aufgezeichnet; der Knopf gehört dort gar nicht hin |
 | `track_id` | eine ID in `tours` ist keine Tour-ID (nur beim Aufruf, nichts begonnen) |
+| `tour_package` | das fertige Paket ließ sich nicht wieder lesen (es wird nach dem Schreiben zum Berechnen der Merkmale geöffnet: kein gültiges ZIP, `tour.json` oder `track.gpx` fehlt, ist falsch oder größer als 256 MiB). Betrifft nur diese Tour |
 | `gpx` | der Track ließ sich nicht als GPX schreiben (beim Bauen des Pakets) |
-| `region_…` | beim Bauen des Pakets ließ sich das Höhenmodell einer installierten Region nicht lesen (ein Code aus `core-maps`, z. B. `region_io`, `region_elevation`) |
+| `region_…` | beim Bauen des Pakets ließ sich das Höhenmodell einer installierten Region nicht lesen (ein Code aus `core-maps`: `region_io`, `region_archive` oder `region_elevation`) |
+
+Welche Methode welche Codes liefern kann (aus den Funktionen im Kern und deren Aufrufen abgeleitet,
+siehe Bericht):
+
+| Methode | Codes |
+|---|---|
+| `pairWithBase` | `transfer_pair_code`, `transfer_pair_expired` (auch wenn Base den Code nicht kennt), `transfer_pair_used`, `transfer_unreachable`, `transfer_interrupted`, `transfer_wrong_base`, `transfer_version`, `transfer_rejected`, `transfer_internal`, `transfer_busy`, `storage`. Nie `transfer_not_paired` |
+| `unpairBase` | `transfer_busy`, `storage` |
+| `pairedBase`, `tourTransfers` | `storage` |
+| `refreshWaiting` | `transfer_*`, `storage`, `export_no_space` (ein Fehler wird nur gemeldet, wenn sich kein Status geändert hat) |
+| `outboxDir`, `isPairCode`, `pauseSending`, `cancelSending` | werfen nichts |
+| `sendTours`, der Aufruf selbst | `track_id`, `transfer_busy`, `transfer_not_paired`, `transfer_internal`, `storage`, `export_no_space` (beim Lesen des Status am Ende) |
+| `sendTours`, je Tour in `error` | alle `transfer_*`, `export_no_space`, `export_failed`, `recording_active`, `tour_package`, `gpx`, `region_io`, `region_archive`, `region_elevation`, `storage` |
 
 Beim Senden mehrerer Touren: Ein Fehler beendet auch die übrigen (`stopped` bekommt denselben Code), wenn er
 mit `transfer_` beginnt, außer `transfer_rejected` und `transfer_internal`, und bei `export_no_space`. Alle
@@ -212,7 +228,29 @@ anderen Fehler (`recording_active`, `export_failed`, `storage`, …) betreffen n
   allen Schnittstellen. Beenden mit der PID, die man selbst gestartet hat.
 - **Als „iPhone“ ohne iPhone:** `tour-send --data <Ordner> [--pair <code>] [--import <tour.zip>]
   [--send-all] [--stop-after <bytes>]`; der Code lieber in `ZEROGRID_PAIR_CODE`. Mit `--stop-after`
-  unterbricht es, ein zweiter Aufruf setzt fort. Beispiele stehen im README unter „Kommandozeile“.
+  unterbricht es, ein zweiter Aufruf setzt fort. Jedes Programm bekommt einen eigenen Ordner aus
+  `mktemp -d`, nie den Datenordner von Base; ein leerer `--data`-Wert würde in den aktuellen Ordner
+  schreiben, deshalb steht überall `"${VAR:?}"`. Beispiel für bash 3.2 und zsh (zwei Terminals im
+  Projektordner; die Befehle sind dieselben wie im README unter „Kommandozeile“):
+
+```sh
+# Terminal 1
+BASE=$(mktemp -d)
+cargo build -p core-share --bins
+target/debug/share-serve --data "${BASE:?}" --port 18765 --pair & SERVER_PID=$!
+# die Zeile "pair …" zeigen oder weitergeben; sie enthält den Schlüssel. Am Ende:
+kill "${SERVER_PID:?}"; rm -rf "${BASE:?}"; unset BASE SERVER_PID
+```
+
+```sh
+# Terminal 2; der Code kommt mit read in die Variable und damit nicht in die History
+PHONE=$(mktemp -d)
+read -r -s ZEROGRID_PAIR_CODE; export ZEROGRID_PAIR_CODE
+target/debug/tour-send --data "${PHONE:?}" --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
+unset ZEROGRID_PAIR_CODE
+target/debug/tour-send --data "${PHONE:?}" --send-all
+rm -rf "${PHONE:?}"; unset PHONE
+```
 
 ## Offen
 
