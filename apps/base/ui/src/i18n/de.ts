@@ -180,6 +180,7 @@ export const de = {
   "share.address": "Adresse",
   "share.copy": "Kopieren",
   "share.copied": "Kopiert",
+  "share.copy_failed": "Kopieren fehlgeschlagen",
   "share.firewall": "Erreicht das iPhone die Adresse nicht, lässt die Firewall den Port vielleicht nicht durch:",
   "share.no_address": "Keine Heimnetz-Adresse gefunden. Ist der Rechner im WLAN oder per Kabel verbunden?",
   "share.autostart": "Beim Start von Base einschalten",

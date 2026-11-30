@@ -260,7 +260,7 @@ const pairing = new PairingPanel({
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),
 });
-const share = new SharePanel({ showMessage: (text) => showMessage(text), showError }, pairing);
+const share = new SharePanel({ showMessage, showError }, pairing);
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
@@ -324,6 +324,9 @@ function fillSelect(select: HTMLSelectElement, options: [string, string][]): voi
 }
 
 async function start(): Promise<void> {
+  // First of all: a code of an earlier load of the page is closed. Nothing
+  // before this can fail or wait, and the pairing button is still hidden.
+  await pairing.start();
   translateDocument();
   // Show a section at once, so that a failure further down still leaves a usable panel.
   shell.show(Shell.saved());
@@ -447,8 +450,6 @@ async function start(): Promise<void> {
   if (initial?.installed_bounds) view.showBounds(initial.installed_bounds);
   await route.start();
   search.start();
-  // First a code of an earlier load is closed, and the start with Base is followed.
-  await pairing.start();
   await share.listen();
   await share.refresh();
   await speech.start();

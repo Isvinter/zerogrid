@@ -234,6 +234,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #pair-dialog h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0 0 8px; }
 #pair-dialog [hidden] { display: none; }
 #pair-dialog p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#pair-copy-result.error { color: var(--danger); }
 #pair-qr { width: 220px; height: 220px; margin: 8px auto; }
 #pair-qr svg { display: block; width: 220px; height: 220px; }
 #pair-dialog .dialog-buttons { justify-content: flex-end; margin: 8px 0 0; }

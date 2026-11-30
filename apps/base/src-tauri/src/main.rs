@@ -157,6 +157,7 @@ fn main() -> ExitCode {
             transfer::transfer_devices,
             transfer::transfer_device_remove,
             transfer::selftest_transfer,
+            transfer::selftest_pair_copy,
             transfer::selftest_phone_pair,
             transfer::selftest_phone_send,
             commands::regions_overview,

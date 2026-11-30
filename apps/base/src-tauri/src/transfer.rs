@@ -346,6 +346,13 @@ pub fn selftest_transfer() -> Option<String> {
     std::env::var(SELFTEST_TRANSFER_ENV).ok()
 }
 
+/// Whether "Code kopieren" is to be shown, as the self-test expects it.
+#[tauri::command]
+pub fn selftest_pair_copy() -> CommandResult<bool> {
+    selftest_allowed()?;
+    Ok(copy_enabled(std::env::var_os(COPY_ENV).as_deref()))
+}
+
 /// The self-test commands do nothing unless it was asked for, and then only
 /// with folders of its own (checked at start, and again here).
 fn selftest_allowed() -> CommandResult<()> {

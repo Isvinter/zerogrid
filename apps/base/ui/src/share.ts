@@ -6,20 +6,35 @@ import type { PairingPanel } from "./pairing";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 export interface SharePanelHost {
-  showMessage(text: string): void;
+  showMessage(text: string, kind?: "info" | "error"): void;
   showError(error: unknown): void;
 }
 
-export async function copy(text: string): Promise<void> {
+/**
+ * Copies `text`; true only if that worked. The fallback needs a field that is
+ * selectable, so it goes into `parent`: an open modal dialog makes the rest of
+ * the page inert. The field is removed at once, also after an error.
+ */
+export async function copy(text: string, parent: HTMLElement = document.body): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
-    // Without the clipboard API: copy a selection the old way.
-    const area = document.createElement("textarea");
-    area.value = text;
-    document.body.append(area);
+    // Without the clipboard API, or refused: select a field and copy the old way.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.readOnly = true;
+  area.setAttribute("aria-hidden", "true");
+  area.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  parent.append(area);
+  try {
+    area.focus();
     area.select();
-    document.execCommand("copy");
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
     area.remove();
   }
 }
@@ -111,8 +126,8 @@ export class SharePanel {
   }
 
   private async copy(id: string): Promise<void> {
-    await copy($(id).textContent ?? "");
-    this.host.showMessage(t("share.copied"));
+    if (await copy($(id).textContent ?? "")) this.host.showMessage(t("share.copied"));
+    else this.host.showMessage(t("share.copy_failed"), "error");
   }
 
   private render(): void {

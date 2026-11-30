@@ -50,11 +50,20 @@ export class PairingPanel {
     this.dialog.addEventListener("close", () => this.closed());
   }
 
-  /** Closes a code of an earlier page load, and follows the devices from now on. */
+  /**
+   * Closes a code of an earlier page load, then follows the devices. Called
+   * before anything else that can wait or fail, and awaited, so that the close
+   * cannot reach the core after a code made from this page. A failure of either
+   * part is shown and does not stop the page.
+   */
   async start(): Promise<void> {
-    await events.onTransfer((event) => void this.onTransfer(event));
     try {
       await api.transferPairClose(null);
+    } catch (e) {
+      this.host.showError(e);
+    }
+    try {
+      await events.onTransfer((event) => void this.onTransfer(event));
     } catch (e) {
       this.host.showError(e);
     }
@@ -132,6 +141,7 @@ export class PairingPanel {
     window.clearTimeout(this.timer);
     $("pair-qr").replaceChildren();
     $("pair-copy").hidden = true;
+    $("pair-copy-result").textContent = "";
     this.code = null;
   }
 
@@ -158,10 +168,13 @@ export class PairingPanel {
     this.opener = null;
   }
 
+  /** The result is shown in the dialog: the message line lies behind its backdrop. */
   private async copyCode(): Promise<void> {
     if (this.code === null) return;
-    await copy(this.code);
-    this.host.showMessage(t("share.copied"));
+    const copied = await copy(this.code, this.dialog);
+    const result = $("pair-copy-result");
+    result.textContent = copied ? t("share.copied") : t("share.copy_failed");
+    result.className = copied ? "hint" : "error";
   }
 
   private async onTransfer(event: TransferEvent): Promise<void> {

@@ -555,6 +555,18 @@ async function shareSelfTest(shot: boolean): Promise<void> {
 }
 
 /**
+ * What may go into a self-test report about a failure: the code of a command
+ * error, or the fixed name of a step that timed out. Never a message, which can
+ * hold folders, addresses or what the page shows.
+ */
+function errorCode(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[a-z_]+$/.test(code)) return code;
+  const message = e instanceof Error ? e.message : "";
+  return /^timed out waiting for [a-z0-9 ]+$/.test(message) ? message : "unexpected";
+}
+
+/**
  * Pairs a second app (the "phone") with Base through the real dialog and
  * controls. It looks at the page, not at the pairing key: the phone gets the
  * code on the Rust side.
@@ -571,7 +583,7 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
   const phone = (command: string, args: Record<string, unknown>) =>
     invoke(command, args).then(
       () => null,
-      (e: unknown) => (e as { code?: string }).code ?? String(e),
+      (e: unknown) => errorCode(e),
     );
   const report: Record<string, unknown> = {};
   const asked: string[] = [];
@@ -610,6 +622,25 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
       third.running === first.running &&
       autostart.checked === first.autostart;
 
+    // A code of an earlier page load is closed when the page starts, also if the
+    // subscription to the events fails. The code is made behind the page's back
+    // (as a page that was loaded before would have), then `start()` runs as on
+    // a load. This is no real reload and cannot tell how late `start()` is
+    // called in `main.ts`.
+    await api.transferPairStart();
+    const subscribe = events.onTransfer;
+    events.onTransfer = () => Promise.reject(new Error("subscription failed"));
+    try {
+      await pairing.start();
+    } catch {
+      // Starting may fail; the code must be closed all the same.
+    }
+    events.onTransfer = subscribe;
+    const reloadError = await phone("selftest_phone_pair", { name: "old code" });
+    report.reload_error = reloadError;
+    report.old_code_closed_on_load =
+      reloadError !== null && reloadError !== "transfer_unreachable" && (await api.transferDevices()).length === 0;
+
     // A code that was closed is no good any more.
     // As with the keyboard: the button has the focus, which the dialog gives back.
     el("pair-open").focus();
@@ -622,10 +653,11 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
       text("pair-warning") === t("pair.warning") &&
       // The key is not on the page as text, only in the picture.
       !/[0-9a-f]{32}/i.test(dialog().textContent ?? "") &&
-      el("pair-copy").hidden &&
       el("pair-expired").hidden &&
       el("pair-done").hidden &&
       el("pair-open").textContent === t("pair.open");
+    // "Code kopieren" only with OUTDOOR_PAIR_CODE_COPY=1.
+    report.copy_button_as_asked = (el("pair-copy").hidden !== true) === (await invoke<boolean>("selftest_pair_copy"));
     clickElement(el("pair-close"));
     await until("dialog closed", () => !dialog().open);
     report.focus_back = document.activeElement === el("pair-open");
@@ -685,7 +717,7 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
     report.remove_asked = asked.length === 1 && asked[0] === t("devices.remove.confirm", { name });
     report.devices_after_remove = (await api.transferDevices()).length;
     const again = await invoke<{ tours: number; error: string | null }>("selftest_phone_send", { zip }).catch(
-      (e: { code?: string }) => ({ tours: 0, error: e.code ?? String(e) }),
+      (e: unknown) => ({ tours: 0, error: errorCode(e) }),
     );
     report.removed_error = again.error;
     report.device_removed_cannot_send =
@@ -713,10 +745,11 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
     clickElement(toggle());
     await until("share off", () => !toggle().checked && !shareUrlShown() && !toggle().disabled);
     report.running_after_off = (await invoke<{ running: boolean }>("share_status")).running;
-    report.message = text("message");
     report.ok =
       report.pairing_hidden_while_off === true &&
       report.autostart_saved === true &&
+      report.old_code_closed_on_load === true &&
+      report.copy_button_as_asked === true &&
       report.pair_dialog === true &&
       report.focus_back === true &&
       report.qr_gone_after_close === true &&
@@ -735,9 +768,8 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
       report.running_after_off === false;
   } catch (e) {
     report.ok = false;
-    // A failed command is an object with a code and a message.
-    report.error = typeof e === "object" && e !== null ? JSON.stringify(e) : String(e);
-    report.message = text("message");
+    // Only the code or the fixed name of the step: messages can hold paths and addresses.
+    report.error = errorCode(e);
   }
   api.transferPairClose = closeCode;
   await api.probeReport(report);
