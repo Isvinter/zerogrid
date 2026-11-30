@@ -2175,11 +2175,13 @@ fn open_deletes_only_packages_without_entry() {
     let outbox = world.phone().outbox_dir();
     assert_eq!(outbox, world.dir.join("phone/outbox"));
     let id = Uuid::now_v7();
+    // Its own id: on a case-insensitive disk (macOS) it would be the same file as `{id}.zip`.
+    let upper = Uuid::now_v7();
     let stays = [
         format!("{tour}.zip"),
         "notes.zip".to_owned(),
         format!("{id}.txt"),
-        format!("{}.zip", id.to_string().to_uppercase()),
+        format!("{}.zip", upper.to_string().to_uppercase()),
         format!("{id}.zip.part.part"),
     ];
     let goes = [format!("{id}.zip"), format!("{tour}.zip.part")];
