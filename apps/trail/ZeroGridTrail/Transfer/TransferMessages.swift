@@ -28,6 +28,57 @@ enum TransferMessages {
         }
     }
 
+    /// The state of a tour; without an entry it was not sent. In the list an
+    /// incomplete tour is only "Unvollständig gesendet", in the tour (`detail`) with the count.
+    static func status(_ info: TourTransferInfo?, detail: Bool = false) -> String {
+        switch info?.status ?? "not_sent" {
+        case "sent": return "gesendet"
+        case "incomplete":
+            guard detail, let missing = info?.missing, missing > 0 else { return "Unvollständig gesendet" }
+            let count = missing == 1 ? "1 Foto oder Notiz" : "\(missing) Fotos oder Notizen"
+            return "Unvollständig gesendet · \(count) nicht übernommen"
+        case "updates": return "Neues seit dem Senden"
+        case "waiting": return "In Base bestätigen"
+        case "deleted_in_base": return "In Base gelöscht"
+        default: return "nicht gesendet"
+        }
+    }
+
+    /// What the send is doing; when several are sent, which tour it is at.
+    static func progress(_ progress: SendProgressInfo, batch: Bool) -> String {
+        let phase: String
+        switch progress.phase {
+        case "comparing": phase = "Wird mit Base abgeglichen …"
+        case "packing": phase = "Paket wird gebaut …"
+        case "uploading": phase = "Wird gesendet … \(percent(progress)) %"
+        case "importing": phase = "Base importiert …"
+        default: phase = "Wird gesendet …"
+        }
+        guard batch else { return phase }
+        return "Tour \(progress.index + 1) von \(progress.total): \(phase)"
+    }
+
+    /// How much Base confirmed, 0 to 100; 0 while the size is not known.
+    static func percent(_ progress: SendProgressInfo) -> Int {
+        guard progress.totalBytes > 0 else { return 0 }
+        return Int(min(progress.doneBytes, progress.totalBytes) * 100 / progress.totalBytes)
+    }
+
+    /// "2 gesendet · 1 fehlgeschlagen", only the parts that are not 0; then why it stopped early.
+    static func summary(_ summary: SendSummaryInfo, reason: String?) -> String {
+        let failed = summary.tours.filter { $0.error != nil }
+        let done = summary.tours.filter { $0.error == nil }
+        let count = { (status: String) in done.filter { $0.status == status }.count }
+        let parts = [
+            (count("sent"), "gesendet"), (count("incomplete"), "unvollständig"),
+            (count("waiting"), "in Base bestätigen"), (count("deleted_in_base"), "in Base gelöscht"),
+            (failed.count, "fehlgeschlagen"),
+        ].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        let text = parts.joined(separator: " · ")
+        guard let reason else { return text }
+        return text.isEmpty ? reason : "\(text). \(reason)"
+    }
+
     /// The code of a failure of the core; any other error counts as a failure without a code.
     static func code(_ error: Error) -> String {
         if case CoreError.Failed(let code, _) = error { return code }

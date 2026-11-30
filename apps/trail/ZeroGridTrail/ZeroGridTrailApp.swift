@@ -133,7 +133,7 @@ private struct RootView: View {
             recording.onTracksChanged = { [weak tracks] in tracks?.refresh() }
             let fakes = start.options.mediaFakes
             let media = MediaController(
-                core: start.host.core, camera: fakes ? FakeCamera() : SystemCamera(),
+                core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : SystemCamera(),
                 audio: fakes ? FakeAudio() : SystemAudio(), library: fakes ? FakeLibrary() : SystemLibrary(),
                 picker: fakes ? FakeImagePicker() : SystemImagePicker(),
                 permissions: fakes ? AllowingPermissions() : SystemPermissions(),
@@ -165,8 +165,14 @@ private struct RootView: View {
             }
             let transfer = TransferController(
                 core: start.host.core, deviceName: UIDevice.current.name, screen: SystemScreen(),
-                background: SystemBackgroundTime(), network: LocalNetworkCheck())
+                background: SystemBackgroundTime(), network: LocalNetworkCheck(),
+                slowProgress: start.options.slowSend)
+            // What Base gets of the tracks is read anew when they change.
+            tracks.onChanged = { [weak transfer] in transfer?.refresh() }
             transfer.refresh()
+            if let code = start.options.pairCode {
+                Task { await transfer.pair(code) }
+            }
             phase = .ready(start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer)
         case .failure(let error):
             phase = .failed(describe(error))

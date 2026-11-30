@@ -383,4 +383,100 @@ final class TransferControllerTests: XCTestCase {
         ])
         XCTAssertTrue(core.sent[1].1)
     }
+    // MARK: List and details (task 10)
+
+    func testBatchCountUsesInBatch() async {
+        let core = paired()
+        core.transfers = [
+            TourTransferInfo(trackId: "a", status: "not_sent", missing: 0, inBatch: true),
+            TourTransferInfo(trackId: "b", status: "updates", missing: 0, inBatch: true),
+            TourTransferInfo(trackId: "c", status: "waiting", missing: 0, inBatch: false),
+            TourTransferInfo(trackId: "d", status: "deleted_in_base", missing: 0, inBatch: false),
+            TourTransferInfo(trackId: "e", status: "sent", missing: 0, inBatch: false),
+        ]
+        let transfer = controller(core)
+        XCTAssertEqual(transfer.batchCount, 0)
+        await transfer.refreshNow()
+        XCTAssertEqual(transfer.batchCount, 2)
+    }
+
+    func testSummaryText() {
+        func tour(_ status: String, _ error: String? = nil) -> SentTourInfo {
+            SentTourInfo(trackId: UUID().uuidString, status: status, missing: 0, error: error)
+        }
+        let all = SendSummaryInfo(
+            tours: [
+                tour("sent"), tour("sent"), tour("incomplete"), tour("waiting"), tour("deleted_in_base"),
+                tour("not_sent", "gpx"),
+            ], stopped: nil)
+        XCTAssertEqual(
+            TransferMessages.summary(all, reason: nil),
+            "2 gesendet · 1 unvollständig · 1 in Base bestätigen · 1 in Base gelöscht · 1 fehlgeschlagen")
+        XCTAssertEqual(
+            TransferMessages.summary(SendSummaryInfo(tours: [tour("sent")], stopped: nil), reason: nil), "1 gesendet")
+        let stopped = SendSummaryInfo(
+            tours: [tour("sent"), tour("not_sent", "transfer_unreachable")], stopped: "transfer_unreachable")
+        XCTAssertEqual(
+            TransferMessages.summary(stopped, reason: TransferMessages.text("transfer_unreachable")),
+            "1 gesendet · 1 fehlgeschlagen. Base ist nicht erreichbar. Ist die Freigabe in Base eingeschaltet?")
+        XCTAssertEqual(
+            TransferMessages.summary(SendSummaryInfo(tours: [], stopped: "paused"), reason: TransferMessages.text("paused")),
+            TransferMessages.text("paused"))
+    }
+
+    /// The summary of a batch carries the reason; a cancel has none.
+    func testBatchEndsWithSummary() async {
+        let core = paired()
+        core.sendResult = .success(SendSummaryInfo(
+            tours: [SentTourInfo(trackId: track().id, status: "sent", missing: 0, error: nil)], stopped: "cancelled"))
+        let transfer = controller(core)
+        await transfer.refreshNow()
+        await transfer.sendNew([track()])
+        XCTAssertEqual(transfer.summaryText, "1 gesendet")
+        XCTAssertNil(transfer.message)
+    }
+
+    func testStatusTexts() {
+        func info(_ status: String, missing: UInt32 = 0) -> TourTransferInfo {
+            TourTransferInfo(trackId: "a", status: status, missing: missing, inBatch: false)
+        }
+        XCTAssertEqual(TransferMessages.status(nil), "nicht gesendet")
+        XCTAssertEqual(TransferMessages.status(info("not_sent")), "nicht gesendet")
+        XCTAssertEqual(TransferMessages.status(info("sent")), "gesendet")
+        XCTAssertEqual(TransferMessages.status(info("incomplete", missing: 3)), "Unvollständig gesendet")
+        XCTAssertEqual(
+            TransferMessages.status(info("incomplete", missing: 3), detail: true),
+            "Unvollständig gesendet · 3 Fotos oder Notizen nicht übernommen")
+        XCTAssertEqual(
+            TransferMessages.status(info("incomplete", missing: 1), detail: true),
+            "Unvollständig gesendet · 1 Foto oder Notiz nicht übernommen")
+        XCTAssertEqual(TransferMessages.status(info("updates")), "Neues seit dem Senden")
+        XCTAssertEqual(TransferMessages.status(info("waiting")), "In Base bestätigen")
+        XCTAssertEqual(TransferMessages.status(info("deleted_in_base")), "In Base gelöscht")
+    }
+
+    func testProgressOfEmptyPackageIsZero() {
+        func progress(_ phase: String, _ done: UInt64, _ total: UInt64) -> SendProgressInfo {
+            SendProgressInfo(trackId: "a", index: 1, total: 3, phase: phase, doneBytes: done, totalBytes: total)
+        }
+        XCTAssertEqual(TransferMessages.percent(progress("uploading", 0, 0)), 0)
+        XCTAssertEqual(TransferMessages.percent(progress("uploading", 5, 0)), 0)
+        XCTAssertEqual(TransferMessages.percent(progress("uploading", 1, 4)), 25)
+        XCTAssertEqual(TransferMessages.progress(progress("uploading", 0, 0), batch: false), "Wird gesendet … 0 %")
+        XCTAssertEqual(
+            TransferMessages.progress(progress("comparing", 0, 0), batch: true),
+            "Tour 2 von 3: Wird mit Base abgeglichen …")
+        XCTAssertEqual(TransferMessages.progress(progress("packing", 0, 0), batch: false), "Paket wird gebaut …")
+        XCTAssertEqual(TransferMessages.progress(progress("importing", 0, 0), batch: false), "Base importiert …")
+    }
+
+    func testSendWithoutPairingOpensScannerAndDoesNotSend() async {
+        let core = FakeTransferCore()
+        let transfer = controller(core)
+        await transfer.refreshNow()
+        await transfer.send(track())
+        XCTAssertTrue(transfer.wantsPairing)
+        XCTAssertEqual(core.count("send"), 0)
+        XCTAssertFalse(transfer.sending)
+    }
 }

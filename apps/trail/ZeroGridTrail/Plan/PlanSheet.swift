@@ -36,7 +36,7 @@ struct PlanSheet: View {
                 // A list, for the swipe actions of the saved routes.
                 List {
                     if let track = tracks.selected {
-                        TrackDetailView(tracks: tracks, media: media, track: track)
+                        TrackDetailView(tracks: tracks, media: media, transfer: transfer, track: track)
                             .listRowSeparator(.hidden)
                     } else {
                         Section {
@@ -45,7 +45,9 @@ struct PlanSheet: View {
                         }
                         // The saved routes show when the sheet is pulled up all the way.
                         if detent == .large {
-                            SavedLists(plan: plan, regions: regions, tracks: tracks) { showingRemoteRoutes = true }
+                            SavedLists(plan: plan, regions: regions, tracks: tracks, transfer: transfer) {
+                                showingRemoteRoutes = true
+                            }
                         }
                     }
                 }

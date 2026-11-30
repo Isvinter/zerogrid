@@ -33,6 +33,14 @@ final class TransferController: ObservableObject {
     @Published private(set) var pairing = false
     /// What the last send came to.
     @Published private(set) var summary: SendSummaryInfo?
+    /// After "Neue an Base senden": what was sent, and why it stopped early.
+    @Published var summaryText: String?
+    /// The tour sent alone, while it is sent.
+    @Published private(set) var sendingTrack: String?
+    /// "Neue an Base senden" runs.
+    @Published private(set) var sendingBatch = false
+    /// "An Base senden" without pairing: the scanner for the pairing code is to open.
+    @Published var wantsPairing = false
     @Published var message: String?
 
     /// How many tours "Neue an Base senden" would send.
@@ -44,6 +52,8 @@ final class TransferController: ObservableObject {
     private let background: BackgroundTime
     private let network: LocalNetworkChecking
     private let timeZone: TimeZone
+    /// Only for the UI tests (`-slowSend`): each progress is held that long.
+    private let slowProgress: TimeInterval
     private let log = Logger(subsystem: "de.zeibig.zerogrid.trail", category: "transfer")
     /// Counts the reads of the states; an older answer than the newest is dropped.
     private var reads = 0
@@ -52,8 +62,9 @@ final class TransferController: ObservableObject {
 
     init(
         core: TransferCore, deviceName: String, screen: ScreenKeeping, background: BackgroundTime,
-        network: LocalNetworkChecking, timeZone: TimeZone = .current
+        network: LocalNetworkChecking, timeZone: TimeZone = .current, slowProgress: TimeInterval = 0
     ) {
+        self.slowProgress = slowProgress
         self.core = core
         self.deviceName = deviceName
         self.screen = screen
@@ -165,9 +176,19 @@ final class TransferController: ObservableObject {
 
     // MARK: Sending
 
-    /// "An Base senden" for one tour.
+    /// "An Base senden" for one tour; without pairing, the scanner opens instead
+    /// and the tour is sent with the next tap.
     func send(_ track: TrackSummary) async {
+        guard base != nil else {
+            if !sending, !pairing { wantsPairing = true }
+            return
+        }
         await run([track], batch: false)
+    }
+
+    /// The text of what the send that runs is doing.
+    var progressText: String? {
+        progress.map { TransferMessages.progress($0, batch: sendingBatch) }
     }
 
     /// "Neue an Base senden": the core sends those of `tracks` that count (`inBatch`).
@@ -200,14 +221,17 @@ final class TransferController: ObservableObject {
     private func run(_ tracks: [TrackSummary], batch: Bool) async {
         guard !sending, !pairing, base != nil, !tracks.isEmpty else { return }
         sending = true
+        sendingBatch = batch
+        sendingTrack = batch ? nil : tracks.first?.id
         message = nil
         summary = nil
+        summaryText = nil
         let screenWasKept = screen.isIdleTimerDisabled
         screen.isIdleTimerDisabled = true
         let tours = tracks.map {
             TourToSendInput(trackId: $0.id, utcOffsetMin: TracksController.utcOffsetMin($0, in: timeZone))
         }
-        let relay = ProgressRelay { [weak self] progress in self?.progress = progress }
+        let relay = ProgressRelay(hold: slowProgress) { [weak self] progress in self?.progress = progress }
         let core = core
         let result = await Task.detached(priority: .userInitiated) {
             Result { try core.sendTours(tours: tours, batch: batch, observer: relay) }
@@ -216,13 +240,19 @@ final class TransferController: ObservableObject {
         progress = nil
         screen.isIdleTimerDisabled = screenWasKept
         sending = false
+        sendingBatch = false
+        sendingTrack = nil
         endBackground()
 
         switch result {
+        case .success(let done) where batch:
+            summary = done
+            var reason: String?
+            if let stopped = done.stopped { reason = await text(stopped, address: base?.address) }
+            summaryText = TransferMessages.summary(done, reason: reason)
         case .success(let done):
             summary = done
-            // One tour: its own failure; several: why the rest was not sent (task 10 sums them up).
-            if let code = done.stopped ?? (batch ? nil : done.tours.first?.error) {
+            if let code = done.stopped ?? done.tours.first?.error {
                 await show(code, address: base?.address)
             }
         case .failure(let error):
@@ -235,11 +265,14 @@ final class TransferController: ObservableObject {
 
     /// The text for `code`; after `transfer_unreachable`, first whether iOS keeps Trail off the network.
     private func show(_ code: String, address: String?) async {
+        message = await text(code, address: address)
+    }
+
+    private func text(_ code: String, address: String?) async -> String? {
         if code == "transfer_unreachable", let address, await network.denied(address) {
-            message = TransferMessages.localNetworkDenied
-        } else {
-            message = TransferMessages.text(code)
+            return TransferMessages.localNetworkDenied
         }
+        return TransferMessages.text(code)
     }
 
     /// The address of Base inside a pairing code (`a=`), for the check of the local network.
@@ -257,13 +290,16 @@ private final class ProgressRelay: SendObserver, @unchecked Sendable {
     private var scheduled = false
     private var closed = false
     private var last = DispatchTime(uptimeNanoseconds: 0)
+    private let hold: TimeInterval
     private static let gap: UInt64 = 100_000_000
 
-    init(deliver: @escaping @MainActor (SendProgressInfo) -> Void) {
+    init(hold: TimeInterval = 0, deliver: @escaping @MainActor (SendProgressInfo) -> Void) {
+        self.hold = hold
         self.deliver = deliver
     }
 
     func onProgress(progress: SendProgressInfo) {
+        defer { if hold > 0 { Thread.sleep(forTimeInterval: hold) } }
         let wait: UInt64? = lock.withLock {
             latest = progress
             guard !scheduled, !closed else { return nil }
