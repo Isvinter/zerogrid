@@ -2848,3 +2848,526 @@ fn short_takeover_after_a_new_session_is_survived() {
     assert_eq!(world.send(tour).status, SendStatus::Sent);
     assert!(world.same(tour));
 }
+
+// --- a refused `hello` ----------------------------------------------------------
+
+/// How a `hello` can be refused, with the error if that does not end while it
+/// is tried again.
+fn refusals(base_id: Uuid) -> Vec<(&'static str, Vec<u8>, &'static str)> {
+    let wrong_proof = |base_id| {
+        let reply = HelloReply {
+            base_id,
+            session_id: Uuid::now_v7(),
+            server_nonce: [1; 32],
+            proof: [2; 32],
+        };
+        answer(200, "", &serde_json::to_string(&reply).unwrap())
+    };
+    let coded = |status, code: &str| answer(status, "", &json!({ "code": code }).to_string());
+    vec![
+        ("401", answer(401, "", "{}"), "transfer_not_paired"),
+        ("404", answer(404, "", ""), "transfer_not_paired"),
+        ("405", answer(405, "", ""), "transfer_not_paired"),
+        ("403", answer(403, "", "{}"), "transfer_interrupted"),
+        ("403 used", coded(403, "pair_used"), "transfer_pair_used"),
+        (
+            "403 expired",
+            coded(403, "pair_expired"),
+            "transfer_pair_expired",
+        ),
+        (
+            "426",
+            coded(426, "transfer_version"),
+            "transfer_interrupted",
+        ),
+        ("400", coded(400, "bad_request"), "transfer_interrupted"),
+        ("500", coded(500, "internal"), "transfer_interrupted"),
+        ("503", answer(503, "", ""), "transfer_interrupted"),
+        ("wrong proof", wrong_proof(base_id), "transfer_interrupted"),
+        (
+            "another Base",
+            wrong_proof(Uuid::now_v7()),
+            "transfer_interrupted",
+        ),
+    ]
+}
+
+/// What Trail gets for its requests, beginning with the first piece: each of
+/// `first`, then `then` from now on, if there is one.
+fn from_first_piece(world: &World, first: Vec<Vec<u8>>, then: Option<Vec<u8>>) {
+    let mut begun = false;
+    let mut first = first.into_iter();
+    world.proxy.seen();
+    world.proxy.set_rule(move |head| {
+        begun |= head.method == "PUT";
+        if !begun {
+            return Action::Pass;
+        }
+        match first.next().or_else(|| then.clone()) {
+            Some(bytes) => Action::Answer(bytes),
+            None => Action::Pass,
+        }
+    });
+}
+
+/// How sending the tour ended, and the requests after the first piece.
+fn outcome(world: &World, tour: Uuid) -> (String, Vec<String>) {
+    let summary = batch(world.phone(), &[tour]);
+    world.proxy.set_rule(|_| Action::Pass);
+    let mut seen = steps(&world.proxy.seen());
+    let piece = seen.iter().position(|step| step == "PUT uploads/*");
+    let after = seen.split_off(piece.map_or(0, |piece| piece + 1));
+    let ended = match (&summary.stopped, summary.tours[0].status) {
+        (Some(code), SendStatus::NotSent) => code.clone(),
+        (None, SendStatus::Sent) => "sent".to_owned(),
+        other => format!("{other:?}"),
+    };
+    (ended, after)
+}
+
+/// One row of a table, for all that are wrong.
+fn row(wrong: &mut Vec<String>, name: &str, found: (String, usize), expected: (&str, usize)) {
+    if (found.0.as_str(), found.1) != expected {
+        wrong.push(format!("{name}: {found:?} instead of {expected:?}"));
+    }
+}
+
+#[test]
+fn refused_hello_is_tried_again() {
+    let world = World::paired("refused-hello");
+    let base_id = world.phone().paired_base().unwrap().unwrap().base_id;
+    let mut wrong = Vec::new();
+    for (name, refusal, error) in refusals(base_id) {
+        for broken in [true, false] {
+            let first = if broken { Vec::new() } else { refusal.clone() };
+            // What a refused session always ended with stays as it is.
+            let renewed = !broken && error == "transfer_not_paired";
+            let start = if broken { "broken" } else { "piece" };
+
+            let tour = world.tour(10);
+            from_first_piece(&world, vec![first.clone()], Some(refusal.clone()));
+            let (ended, after) = outcome(&world, tour);
+            assert!(after.iter().all(|step| step == "POST hello"));
+            let expected = (error, if renewed { 1 } else { 3 });
+            let name_of = |what: &str| format!("{name}, {start}, {what}");
+            row(
+                &mut wrong,
+                &name_of("permanent"),
+                (ended, after.len()),
+                expected,
+            );
+            assert_eq!(world.send(tour).status, SendStatus::Sent);
+
+            let tour = world.tour(10);
+            from_first_piece(&world, vec![first, refusal.clone()], None);
+            let (ended, after) = outcome(&world, tour);
+            let hellos = after.iter().take_while(|step| *step == "POST hello");
+            let expected = if renewed { (error, 1) } else { ("sent", 2) };
+            row(
+                &mut wrong,
+                &name_of("brief"),
+                (ended, hellos.count()),
+                expected,
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Also if the `hello` is only needed because the last proof is too old.
+#[test]
+fn refused_hello_after_a_gap_is_tried_again() {
+    let world = World::paired("refused-gap");
+    let base_id = world.phone().paired_base().unwrap().unwrap().base_id;
+    world.phone().set_transfer_proof_age(Duration::ZERO);
+    let mut wrong = Vec::new();
+    for (name, refusal, error) in refusals(base_id) {
+        for brief in [true, false] {
+            let tour = world.tour(10);
+            let mut seen = 0;
+            let summary = world.send_with(&[tour], true, &SendControl::new(), &mut |p| {
+                if p.phase == SendPhase::Packing {
+                    let refusal = refusal.clone();
+                    let mut left = if brief { 1 } else { usize::MAX };
+                    world.proxy.seen();
+                    world.proxy.set_rule(move |_| {
+                        if left == 0 {
+                            return Action::Pass;
+                        }
+                        left -= 1;
+                        Action::Answer(refusal.clone())
+                    });
+                }
+                if p.phase == SendPhase::Uploading && seen == 0 {
+                    seen = world.proxy.seen().len();
+                }
+            });
+            world.proxy.set_rule(|_| Action::Pass);
+            let ended = summary.stopped.unwrap_or("sent".to_owned());
+            if brief {
+                // Two `hello` and the announcement.
+                row(
+                    &mut wrong,
+                    &format!("{name}, brief"),
+                    (ended, seen),
+                    ("sent", 3),
+                );
+            } else {
+                let seen = steps(&world.proxy.seen());
+                assert!(seen.iter().all(|step| step == "POST hello"));
+                let found = (ended, seen.len());
+                row(&mut wrong, &format!("{name}, permanent"), found, (error, 4));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// If it does not help, the last refusal decides, until Base proves itself
+/// again. 0 is a broken connection, 200 what Base does.
+#[test]
+fn last_refusal_decides() {
+    let world = World::paired("last-refusal");
+    let mut wrong = Vec::new();
+    for (answers, error) in [
+        ([0, 401, 500, 500], "transfer_interrupted"),
+        ([0, 401, 401, 503], "transfer_interrupted"),
+        ([0, 500, 503, 401], "transfer_not_paired"),
+        ([0, 401, 0, 0], "transfer_not_paired"),
+        // The request after the second `hello` breaks.
+        ([0, 401, 200, 0], "transfer_interrupted"),
+    ] {
+        let tour = world.tour(10);
+        let mut left = answers.into_iter();
+        let mut begun = false;
+        let mut break_piece = false;
+        world.proxy.seen();
+        world.proxy.set_rule(move |head| {
+            begun |= head.method == "PUT";
+            if !begun {
+                return Action::Pass;
+            }
+            if std::mem::take(&mut break_piece) {
+                return Action::Answer(Vec::new());
+            }
+            match left.next() {
+                Some(200) => {
+                    break_piece = true;
+                    Action::Pass
+                }
+                None | Some(0) => Action::Answer(Vec::new()),
+                Some(status) => Action::Answer(answer(status, "", "")),
+            }
+        });
+        let (ended, _) = outcome(&world, tour);
+        if ended != error {
+            wrong.push(format!("{answers:?}: {ended} instead of {error}"));
+        }
+        assert_eq!(world.send(tour).status, SendStatus::Sent);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The one new session right after a refused one: if it is refused, too, that
+/// ends the sending, unless the request was being tried again already.
+#[test]
+fn refused_renewal_ends_only_a_first_attempt() {
+    let world = World::paired("refused-renewal");
+    let mut wrong = Vec::new();
+    for (status, error) in [(403, "transfer_not_paired"), (426, "transfer_version")] {
+        for session in [401, 404, 405, 409] {
+            let (refused, hello) = (answer(session, "", ""), answer(status, "", ""));
+            let name = format!("{session}, then {status}");
+            let tour = world.tour(10);
+            from_first_piece(&world, vec![refused.clone()], Some(hello.clone()));
+            let (ended, after) = outcome(&world, tour);
+            row(&mut wrong, &name, (ended, after.len()), (error, 1));
+
+            // Broken, `hello`, refused, refused `hello`.
+            let tour = world.tour(10);
+            let (mut pieces, mut refuse) = (0, false);
+            world.proxy.seen();
+            world.proxy.set_rule(move |head| {
+                if head.method == "PUT" {
+                    pieces += 1;
+                    refuse = pieces == 2;
+                    return match pieces {
+                        1 => Action::Answer(Vec::new()),
+                        2 => Action::Answer(refused.clone()),
+                        _ => Action::Pass,
+                    };
+                }
+                match std::mem::take(&mut refuse) {
+                    true => Action::Answer(hello.clone()),
+                    false => Action::Pass,
+                }
+            });
+            let (ended, after) = outcome(&world, tour);
+            let hellos = after.iter().filter(|step| *step == "POST hello").count();
+            let name = format!("broken, {name}");
+            row(&mut wrong, &name, (ended, hellos), ("sent", 3));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn removed_device_is_told_after_a_broken_connection() {
+    let mut wrong = Vec::new();
+    for other in [false, true] {
+        for broken in [false, true] {
+            let name = format!("removed-{other}-{broken}");
+            let world = World::paired(&name);
+            let device = world.receiver().devices().unwrap()[0].id;
+            if other {
+                let other = open(&world.dir.join("other"));
+                other.pair_with_base(&world.code(), "Other").unwrap();
+            }
+            world.receiver().close_pairing();
+            let tour = world.tour(10);
+            let receiver = Arc::clone(&world.base().receiver);
+            let mut first = true;
+            world.proxy.seen();
+            world.proxy.set_rule(move |head| {
+                if head.method != "PUT" || !std::mem::take(&mut first) {
+                    return Action::Pass;
+                }
+                receiver.remove_device(device).unwrap();
+                match broken {
+                    true => Action::Answer(Vec::new()),
+                    false => Action::Pass,
+                }
+            });
+            let (ended, after) = outcome(&world, tour);
+            let expected = ("transfer_not_paired", if broken { 3 } else { 1 });
+            row(&mut wrong, &name, (ended, after.len()), expected);
+            assert!(world.phone().paired_base().unwrap().is_some());
+            assert!(world.upload(tour).is_some() && world.package(tour).exists());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn refused_hello_while_pairing_is_tried_again() {
+    let mut wrong = Vec::new();
+    for (index, (name, refusal, error)) in refusals(Uuid::now_v7()).into_iter().enumerate() {
+        for brief in [true, false] {
+            let world = World::new(&format!("refused-pair-{index}-{brief}"));
+            let code = world.code();
+            let mut lost = false;
+            let mut left = if brief { 1 } else { usize::MAX };
+            let refusal = refusal.clone();
+            world.proxy.set_rule(move |head| {
+                if head.is("POST", "pair") && !lost {
+                    lost = true;
+                    return Action::Lose;
+                }
+                if !lost || left == 0 {
+                    return Action::Pass;
+                }
+                left -= 1;
+                Action::Answer(refusal.clone())
+            });
+            let paired = world.phone().pair_with_base(&code, "T");
+            let found = (code_of(paired).to_owned(), world.proxy.seen().len());
+            // `hello` and `pair`, then the same after the refused `hello`, or
+            // three of those.
+            let expected = match error {
+                _ if brief => ("ok", 5),
+                "transfer_not_paired" => ("transfer_pair_expired", 5),
+                error => (error, 5),
+            };
+            let stored = world.phone().paired_base().unwrap().is_some();
+            assert_eq!(stored, found.0 == "ok");
+            row(
+                &mut wrong,
+                &format!("{name}, brief: {brief}"),
+                found,
+                expected,
+            );
+            assert_eq!(world.receiver().devices().unwrap().len(), 1);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// --- a batch and a paused upload of a tour deleted in Base ----------------------
+
+impl World {
+    /// A tour that is deleted in Base, about which Base asks, and with a newer
+    /// upload that was announced and paused. Returns the question, too.
+    fn paused_deleted_tour(&self, again: bool) -> (Uuid, Uuid) {
+        let tour = self.tour(10);
+        self.send(tour);
+        self.base().app.delete_track(tour).unwrap();
+        assert_eq!(self.send(tour).status, SendStatus::Waiting);
+        let question = self.question().upload_id;
+        if again {
+            self.pair_again();
+        }
+        photo(self.phone(), tour, 10);
+        let summary = batch(self.phone(), &[tour]);
+        assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+        assert_eq!(self.upload(tour), None);
+        self.send_until(tour, 0);
+        assert!(self.package(tour).exists());
+        assert_eq!(self.status(tour), (SendStatus::Waiting, true));
+        assert_eq!(self.question().upload_id, question);
+        self.proxy.seen();
+        (tour, question)
+    }
+}
+
+#[test]
+fn batch_leaves_paused_upload_of_deleted_tour() {
+    for again in [false, true] {
+        for declined in [false, true] {
+            let world = World::paired(&format!("paused-{again}-{declined}"));
+            let phone = world.phone();
+            let (tour, question) = world.paused_deleted_tour(again);
+            let upload = world.upload(tour);
+            let mut status = (SendStatus::Waiting, true);
+            if declined {
+                world.answer(false);
+                // Base does not tell the new device what became of it.
+                assert_eq!(phone.refresh_waiting().unwrap(), !again);
+                if !again {
+                    status = (SendStatus::DeletedInBase, false);
+                }
+            }
+            for _ in 0..2 {
+                assert_eq!(world.status(tour), status);
+                world.proxy.seen();
+                let summary = batch(phone, &[tour]);
+                assert_eq!((summary.stopped, &summary.tours[0].error), (None, &None));
+                assert_eq!(summary.tours[0].status, status.0);
+                let seen = steps(&world.proxy.seen());
+                // Without news there is not even a reason to compare.
+                let expected = ["POST hello", "GET uploads/*", "POST compare"];
+                let count = if status.1 { 3 } else { 2 };
+                assert_eq!(seen, expected[..count], "{again}, {declined}");
+            }
+            assert_eq!(world.status(tour), status);
+            assert_eq!(world.upload(tour), upload);
+            assert!(world.package(tour).exists());
+            match declined {
+                true => assert!(world.receiver().questions().unwrap().is_empty()),
+                false => assert_eq!(world.question().upload_id, question),
+            }
+
+            // On its own it goes on where it was, and is asked about.
+            world.proxy.seen();
+            assert_eq!(world.send(tour).status, SendStatus::Waiting);
+            let seen = steps(&world.proxy.seen());
+            assert_eq!(seen[..3], ["POST hello", "GET uploads/*", "PUT uploads/*"]);
+            let id = upload.unwrap()["id"].as_str().unwrap().to_owned();
+            assert_eq!(world.question().upload_id.to_string(), id);
+            world.answer(true);
+            assert!(phone.refresh_waiting().unwrap());
+            assert_eq!(world.status(tour), (SendStatus::Sent, false));
+            assert!(world.same(tour) && world.outbox_is_empty());
+        }
+    }
+}
+
+/// Then the batch does what it does with any other tour.
+#[test]
+fn batch_goes_on_once_deleted_tour_is_restored() {
+    for again in [false, true] {
+        for now in ["older", "changed", "complete"] {
+            let world = World::paired(&format!("restored-{again}-{now}"));
+            let phone = world.phone();
+            let (tour, _) = world.paused_deleted_tour(again);
+            match now {
+                "complete" => {
+                    let zip = world.dir.join("tour.zip");
+                    phone.export_tour(tour, &zip, 60).unwrap();
+                    let base = &world.base().app;
+                    base.import_tour(&zip, ImportMode::Recreate).unwrap();
+                }
+                _ => world.answer(true),
+            }
+            if now == "changed" {
+                photo(phone, tour, 20);
+            }
+            world.proxy.seen();
+            let summary = batch(phone, &[tour]);
+            assert_eq!((summary.stopped, &summary.tours[0].error), (None, &None));
+            let seen = world.proxy.seen();
+            for step in seen.iter().filter(|step| step.method == "DELETE") {
+                assert_eq!(step.status, 200);
+            }
+            let seen = steps(&seen);
+            let expected = match now {
+                "older" => vec!["PUT uploads/*", "POST uploads/*/finish"],
+                _ => vec!["DELETE uploads/*"],
+            };
+            assert_eq!(seen[..3], ["POST hello", "GET uploads/*", "POST compare"]);
+            assert_eq!(seen[3..3 + expected.len()], expected, "{now}");
+            if now == "complete" {
+                assert_eq!(seen.len(), 4);
+                // The question of this device can still be answered.
+                let status = match again {
+                    true => SendStatus::Sent,
+                    false => SendStatus::Waiting,
+                };
+                // There is news since that question.
+                assert_eq!(world.status(tour), (status, !again));
+            } else {
+                assert_eq!(world.status(tour), (SendStatus::Sent, false), "{now}");
+            }
+            assert!(world.same(tour) && world.outbox_is_empty());
+            assert_eq!(world.upload(tour), None);
+        }
+    }
+}
+
+/// Any other paused upload just goes on.
+#[test]
+fn batch_resumes_other_tours_without_comparing() {
+    let world = World::paired("paused-other");
+    let tour = world.tour(10);
+    world.send_until(tour, 0);
+    world.proxy.seen();
+    let summary = batch(world.phone(), &[tour]);
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    let seen = steps(&world.proxy.seen());
+    assert_eq!(seen[..3], ["POST hello", "GET uploads/*", "PUT uploads/*"]);
+}
+
+/// What Base already imports is not left alone: its result counts.
+#[test]
+fn batch_takes_result_of_deleted_tour() {
+    for held in [false, true] {
+        let world = World::paired(&format!("deleted-result-{held}"));
+        let phone = world.phone();
+        let (tour, question) = world.paused_deleted_tour(false);
+        let control = SendControl::new();
+        let (entered, release) = world.hold_import();
+        world.send_with(&[tour], false, &control, &mut |p| {
+            if p.phase == SendPhase::Importing {
+                control.pause();
+            }
+        });
+        entered.recv_timeout(LONG).unwrap();
+        let mut release = Some(release);
+        if !held {
+            drop(release.take());
+            world.idle();
+        }
+        world.proxy.seen();
+        let summary = send(phone, &[tour], true, &SendControl::new(), &mut |p| {
+            if p.phase == SendPhase::Importing {
+                drop(release.take());
+            }
+        });
+        assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+        assert_ne!(world.question().upload_id, question);
+        assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+        assert!(world.upload(tour).is_none() && world.outbox_is_empty());
+        let seen = steps(&world.proxy.seen());
+        assert_eq!(seen[0], "POST hello");
+        assert!(seen[1..].iter().all(|step| step == "GET uploads/*"));
+    }
+}

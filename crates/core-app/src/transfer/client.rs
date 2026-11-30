@@ -345,6 +345,8 @@ enum Problem {
     /// Base does not know the session (any more); with the error if it does
     /// not know the next one either.
     Session(TransferError),
+    /// `hello` got a 403 without a code: not paired, unless it is tried again.
+    Forbidden,
     Failed(TransferError),
 }
 
@@ -364,7 +366,7 @@ impl Problem {
             Problem::Stopped(_) => 8,
             Problem::Busy => 7,
             Problem::Failed(TransferError::PairUsed | TransferError::PairExpired) => 6,
-            Problem::Failed(TransferError::NotPaired) => 5,
+            Problem::Forbidden | Problem::Failed(TransferError::NotPaired) => 5,
             Problem::Failed(TransferError::Version) => 4,
             Problem::Failed(TransferError::WrongBase) => 3,
             Problem::Failed(_) | Problem::Session(_) => 2,
@@ -426,6 +428,9 @@ pub(super) struct Client {
     proof_age: Duration,
     /// Whether Base has proved itself at the first address.
     answered: bool,
+    /// What the running request ends with if trying again does not help: the
+    /// error of the last refused `hello` since Base last proved itself.
+    refusal: Option<TransferError>,
     /// How long to wait before each further attempt.
     delays: Vec<Duration>,
 }
@@ -438,6 +443,7 @@ impl Client {
             session: None,
             proof_age,
             answered: false,
+            refusal: None,
             delays,
         }
     }
@@ -469,6 +475,11 @@ impl Client {
     /// or Base is busy, and once without a delay if Base refuses the session.
     /// So Base may get it more than once, but each time only after a new
     /// `hello`, which counts as part of the attempt.
+    ///
+    /// Once Base has proved itself, a refused `hello` is no more than a failed
+    /// attempt, as another device may have answered. Only right after a
+    /// refused session it ends the request, so that a removed device is told
+    /// soon, unless the request was being made again after a delay already.
     pub(super) fn request<T: DeserializeOwned>(
         &mut self,
         method: &'static str,
@@ -481,12 +492,17 @@ impl Client {
         let mut delays = self.delays.clone().into_iter();
         let mut renewed = false;
         let mut just_refused = false;
+        let mut delayed = false;
+        self.refusal = None;
         let (status, answer) = loop {
-            let refused = std::mem::take(&mut just_refused);
-            match self.attempt(method, target, &body, &digest, refused, patience) {
+            let last = std::mem::take(&mut just_refused) && !delayed;
+            match self.attempt(method, target, &body, &digest, last, patience) {
                 Ok(answer) => break answer,
                 Err(Problem::Stopped(stop)) => return Err(Failure::Stopped(stop)),
                 Err(Problem::Failed(error)) => return Err(Failure::Failed(error)),
+                Err(Problem::Forbidden) => {
+                    return Err(Failure::Failed(TransferError::NotPaired));
+                }
                 Err(Problem::Session(error)) => {
                     if std::mem::replace(&mut renewed, true) {
                         return Err(Failure::Failed(error));
@@ -500,9 +516,13 @@ impl Client {
                 Err(Problem::Connection | Problem::Busy) => {}
             }
             let Some(delay) = delays.next() else {
-                return Err(Failure::Failed(TransferError::Interrupted));
+                let refusal = self.refusal.take();
+                return Err(Failure::Failed(
+                    refusal.unwrap_or(TransferError::Interrupted),
+                ));
             };
             patience.sleep(delay).map_err(Failure::Stopped)?;
+            delayed = true;
         };
 
         // From here on it is certain that Base said this.
@@ -520,22 +540,22 @@ impl Client {
         }
     }
 
-    /// Makes a request once. Returns only what Base signed. `refused`: whether
-    /// the session of the attempt right before was.
+    /// Makes a request once. Returns only what Base signed. `last`: as for
+    /// `connect`.
     fn attempt(
         &mut self,
         method: &'static str,
         target: &str,
         body: &Arc<Vec<u8>>,
         digest: &[u8; 32],
-        refused: bool,
+        last: bool,
         patience: &Patience,
     ) -> Result<(u16, Vec<u8>), Problem> {
         // It only comes back with an answer that Base signed.
         let proved = self.session.take();
         let mut session = match proved {
             Some(session) if session.proof.lasts(Proof::now(), self.proof_age) => session,
-            _ => self.connect(refused, patience)?,
+            _ => self.connect(last, patience)?,
         };
         let Some(address) = self.peer.addresses.first() else {
             return Err(Problem::Failed(TransferError::Internal));
@@ -587,15 +607,16 @@ impl Client {
     }
 
     /// Begins a session with the first address where Base proves itself,
-    /// which then becomes the first one. `refused`: whether this is because
-    /// the last session was.
-    fn connect(&mut self, refused: bool, patience: &Patience) -> Result<Session, Problem> {
+    /// which then becomes the first one. `last`: whether a refused `hello`
+    /// ends the request even if Base has proved itself before.
+    fn connect(&mut self, last: bool, patience: &Patience) -> Result<Session, Problem> {
         let mut problems = Vec::new();
         for index in 0..self.peer.addresses.len() {
             match self.hello(&self.peer.addresses[index], patience) {
                 Ok(session) => {
                     self.peer.addresses.swap(0, index);
                     self.answered = true;
+                    self.refusal = None;
                     return Ok(session);
                 }
                 Err(Problem::Stopped(stop)) => return Err(Problem::Stopped(stop)),
@@ -603,14 +624,21 @@ impl Client {
             }
         }
         // If Base was at the first address a moment ago, it may be back soon.
-        // Until then, whoever answers there or at another one says nothing
-        // about it.
-        let gone = match problems.first() {
-            Some(Problem::Connection) => true,
-            Some(Problem::Failed(TransferError::WrongBase | TransferError::Internal)) => !refused,
-            _ => false,
-        };
-        if self.answered && gone {
+        // Until then, whoever answers there says nothing certain about it, and
+        // whoever answers at another one nothing at all.
+        if self.answered && !last {
+            match problems.first() {
+                Some(Problem::Failed(
+                    error @ (TransferError::NotPaired
+                    | TransferError::PairUsed
+                    | TransferError::PairExpired),
+                )) => self.refusal = Some(*error),
+                Some(Problem::Connection) | None => {}
+                Some(_) => self.refusal = Some(TransferError::Interrupted),
+            }
+            return Err(Problem::Connection);
+        }
+        if self.answered && matches!(problems.first(), Some(Problem::Connection)) {
             return Err(Problem::Connection);
         }
         let worst = problems.into_iter().max_by_key(Problem::rank);
@@ -645,7 +673,8 @@ impl Client {
             403 if code() == "pair_expired" => {
                 return Err(Problem::Failed(TransferError::PairExpired));
             }
-            401 | 403 | 404 | 405 => return Err(Problem::Failed(TransferError::NotPaired)),
+            403 => return Err(Problem::Forbidden),
+            401 | 404 | 405 => return Err(Problem::Failed(TransferError::NotPaired)),
             426 => return Err(Problem::Failed(TransferError::Version)),
             400 | 500 => return Err(Problem::Failed(TransferError::Internal)),
             503 => return Err(Problem::Busy),

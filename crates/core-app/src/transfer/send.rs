@@ -640,6 +640,16 @@ impl Sender<'_> {
         if self.skips(id)? {
             return Ok(Next::Done);
         }
+        // Finishing it would restore the tour or ask about it again, which a
+        // batch never does.
+        let completed = self.outbox.entry(id)?.completed;
+        if self.batch && completed == Completed::DeletedInBase && self.compare(id)? == Next::Done {
+            // Base has everything, but would still count its size.
+            if self.outbox.entry(id)?.upload.is_none() {
+                self.abandon();
+            }
+            return Ok(Next::Done);
+        }
         if self.is_current(tour, upload)?
             && let Some(package) = self.outbox.open_package(id, upload).map_err(io_error)?
         {
@@ -964,7 +974,7 @@ impl Sender<'_> {
         Err(End::Stopped(Stop::Cancelled))
     }
 
-    /// Deletes the upload of a tour that was deleted, if Base can be reached.
+    /// Deletes an upload that is not needed any more, if Base can be reached.
     fn abandon(&mut self) {
         if let Some(upload_id) = self.upload.take() {
             let patience = Patience::limited(self.control, CANCEL_TIME);
