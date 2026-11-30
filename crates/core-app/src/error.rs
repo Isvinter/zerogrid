@@ -37,6 +37,12 @@ pub enum AppError {
     InvalidMedia,
     #[error("media file: {0}")]
     MediaFile(String),
+    /// Like `MediaFile`, because the disk is full.
+    #[error("media file: {0}")]
+    MediaNoSpace(String),
+    /// Like `MediaFile`, because of what is in the package.
+    #[error("media file: {0}")]
+    MediaEntry(String),
     #[error("not enough free space for the package")]
     ExportNoSpace,
     #[error("the package cannot be written: {0}")]
@@ -125,7 +131,9 @@ impl AppError {
             AppError::ActivityRequired => "activity_required",
             AppError::InvalidSection => "invalid_section",
             AppError::InvalidMedia => "invalid_media",
-            AppError::MediaFile(_) => "media_file",
+            AppError::MediaFile(_) | AppError::MediaNoSpace(_) | AppError::MediaEntry(_) => {
+                "media_file"
+            }
             AppError::ExportNoSpace => "export_no_space",
             AppError::Export(_) => "export_failed",
             AppError::TourPackage(_) => "tour_package",

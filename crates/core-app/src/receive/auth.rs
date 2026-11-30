@@ -327,7 +327,7 @@ impl Receiver {
         };
         let deleted = partials
             .map_err(AppError::from)
-            .and_then(|ids| self.delete_files(&ids));
+            .and_then(|ids| self.shared.delete_files(&ids));
         // The device is gone even if something of its uploads is left, which
         // is deleted when Base cleans up.
         self.shared.listener.on_transfer(&TransferEvent::Devices);

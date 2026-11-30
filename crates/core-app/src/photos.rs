@@ -70,7 +70,10 @@ impl App {
         let name = format!("{}.{ext}", Uuid::now_v7());
         let file = format!("{MEDIA_DIR}/{name}");
         let target = self.shared.data_dir.join(&file);
-        copy_into_place(source, &target)?;
+        {
+            let _parts = self.shared.keep_media_parts();
+            copy_into_place(source, &target)?;
+        }
         let added = self.add_track_media(
             track,
             section,

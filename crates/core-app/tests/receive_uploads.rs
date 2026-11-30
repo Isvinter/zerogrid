@@ -131,7 +131,8 @@ impl Drop for Base {
 
 fn receiver(app: &App, free: &Arc<AtomicU64>, hook: &Arc<Mutex<Option<Hook>>>) -> Arc<Receiver> {
     let (free, hook) = (Arc::clone(free), Arc::clone(hook));
-    app.receiver(ReceiverOptions {
+    // These packages are no tours; `receive_import.rs` has the imports.
+    app.receiver_without_imports(ReceiverOptions {
         free_space: Arc::new(move |path| {
             assert!(path.is_dir());
             let hook = hook.lock().unwrap().take();
@@ -802,7 +803,8 @@ fn partials_expire_after_seven_days() {
     assert!(!base.part(&old).exists());
 
     // Opening does, too: what expired, files without an entry, and what a
-    // device that is gone had not finished. It leaves everything else alone.
+    // device that is gone had not finished, and the package of an upload that
+    // ended. It leaves everything else alone.
     base.free.store(1 << 40, Ordering::SeqCst);
     sender.reconnect(&base);
     let kept = sender.begun(tour, &package, 0);
@@ -824,7 +826,6 @@ fn partials_expire_after_seven_days() {
     let mut left = vec![
         format!("{importing_id}.zip"),
         format!("{waiting}.zip"),
-        format!("{done}.zip"),
         format!("{kept}.part"),
         "note.txt".into(),
     ];

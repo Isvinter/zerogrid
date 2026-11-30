@@ -4,4 +4,5 @@
 mod marks;
 pub mod wire;
 
+pub(crate) use marks::package_marks;
 pub use marks::{SectionMark, TourMarks};

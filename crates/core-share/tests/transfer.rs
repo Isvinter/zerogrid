@@ -64,7 +64,8 @@ impl Base {
                 Ok(1 << 40)
             }),
         };
-        let receiver = app.receiver(options).unwrap();
+        // These packages are no tours, and stay as they arrived.
+        let receiver = app.receiver_without_imports(options).unwrap();
         Base {
             dir,
             app,

@@ -13,7 +13,9 @@
 //! there and its device still paired ([`own_upload`]). Whoever deletes it then
 //! waits for the lock of the upload to delete the file, so that nothing writes
 //! to that any more. Only `finish`, with both locks, ends the state
-//! `Receiving`.
+//! `Receiving`. From then on neither an upload nor its package is touched by
+//! anything here, until it has ended; `import` alone goes on with it, and
+//! changes the entry under the lock of `Shared::inner` only.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -25,7 +27,9 @@ use core_storage::{DeviceRow, Presence, Storage, StorageError, UploadRow};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::import::Asked;
 use super::{Authorized, Receiver, Reply};
+use crate::app::Shared;
 use crate::transfer::wire::{
     self, BeginUpload, CompareReply, CompareState, UploadReply, UploadState,
 };
@@ -37,7 +41,7 @@ const INCOMING_DIR: &str = "incoming";
 /// The only [`BeginUpload::kind`] so far.
 const KIND_TOUR: &str = "tour";
 /// Free space that must remain besides the package and what is unpacked of it.
-const RESERVE: u64 = 1 << 30;
+pub(super) const RESERVE: u64 = 1 << 30;
 /// An unfinished upload is deleted this long after its last new piece.
 const PARTIAL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -65,32 +69,46 @@ fn hold(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
 }
 
 /// What [`UploadRow::state_json`] holds.
-#[derive(Serialize, Deserialize)]
-struct Stored {
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Stored {
     /// The position in `Receiving` means nothing here, see [`Upload::state`].
-    state: UploadState,
+    pub(super) state: UploadState,
+    /// What the user is asked while the state is `Waiting`. It stays while the
+    /// answer, [`UploadRow::answer`], is carried out in the state `Importing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) question: Option<Asked>,
 }
 
-struct Upload {
-    row: UploadRow,
-    stored: Stored,
+#[derive(Clone)]
+pub(super) struct Upload {
+    pub(super) row: UploadRow,
+    pub(super) stored: Stored,
 }
 
 impl Upload {
-    fn read(row: UploadRow) -> Result<Upload, StorageError> {
+    pub(super) fn read(row: UploadRow) -> Result<Upload, StorageError> {
         let stored = serde_json::from_str(&row.state_json)
             .map_err(|e| StorageError::Corrupt(format!("state of an upload: {e}")))?;
         Ok(Upload { row, stored })
     }
 
-    fn save(&self, storage: &mut Storage) -> Result<(), AppError> {
+    fn to_row(&self) -> Result<UploadRow, AppError> {
         let state_json =
             serde_json::to_string(&self.stored).map_err(|_| TransferError::Internal)?;
-        storage.save_transfer_upload(&UploadRow {
+        Ok(UploadRow {
             state_json,
             ..self.row.clone()
-        })?;
-        Ok(())
+        })
+    }
+
+    fn save(&self, storage: &mut Storage) -> Result<(), AppError> {
+        Ok(storage.save_transfer_upload(&self.to_row()?)?)
+    }
+
+    /// Like `save`, and makes it and everything stored before last through a
+    /// power failure.
+    pub(super) fn save_lasting(&self, storage: &mut Storage) -> Result<(), AppError> {
+        Ok(storage.save_transfer_upload_lasting(&self.to_row()?)?)
     }
 
     /// The state with the confirmed position, which is [`UploadRow::received`].
@@ -107,12 +125,12 @@ impl Upload {
         matches!(self.stored.state, UploadState::Receiving { .. })
     }
 
-    fn importing(&self) -> bool {
+    pub(super) fn importing(&self) -> bool {
         matches!(self.stored.state, UploadState::Importing)
     }
 
     /// Whether nothing happens to it any more and its package is not needed.
-    fn ended(&self) -> bool {
+    pub(super) fn ended(&self) -> bool {
         match self.stored.state {
             UploadState::Receiving { .. }
             | UploadState::Importing
@@ -143,7 +161,7 @@ impl Upload {
 
 /// All uploads, the oldest first, without those whose state cannot be read:
 /// nothing may be done to them.
-fn uploads(storage: &Storage) -> Result<Vec<Upload>, StorageError> {
+pub(super) fn uploads(storage: &Storage) -> Result<Vec<Upload>, StorageError> {
     let rows = storage.list_transfer_uploads()?;
     Ok(rows
         .into_iter()
@@ -152,7 +170,7 @@ fn uploads(storage: &Storage) -> Result<Vec<Upload>, StorageError> {
 }
 
 /// Deletes the entries of those unfinished uploads that `which` is true for.
-/// The caller passes them on to [`Receiver::delete_files`] without any lock.
+/// The caller passes them on to [`Shared::delete_files`] without any lock.
 pub(super) fn delete_partials(
     storage: &mut Storage,
     which: impl Fn(&UploadRow) -> bool,
@@ -314,7 +332,7 @@ fn delete_file(path: &Path) -> io::Result<()> {
 
 /// Makes new and renamed files in a folder last through a power failure.
 /// Elsewhere than on Unix a folder cannot be opened for that.
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     if cfg!(unix) {
         File::open(dir)?.sync_all()?;
     }
@@ -363,16 +381,16 @@ fn upload_of_file(name: &str) -> Option<Uuid> {
     wire::parse_id(id)
 }
 
-impl Receiver {
+impl Shared {
     fn incoming_dir(&self) -> PathBuf {
-        self.shared.data_dir.join(INCOMING_DIR)
+        self.data_dir.join(INCOMING_DIR)
     }
 
     fn part_path(&self, id: Uuid) -> PathBuf {
         self.incoming_dir().join(format!("{id}.part"))
     }
 
-    fn package_path(&self, id: Uuid) -> PathBuf {
+    pub(super) fn package_path(&self, id: Uuid) -> PathBuf {
         self.incoming_dir().join(format!("{id}.zip"))
     }
 
@@ -382,7 +400,7 @@ impl Receiver {
     pub(super) fn delete_files(&self, ids: &[Uuid]) -> Result<(), AppError> {
         let mut result = Ok(());
         for id in ids {
-            let lock = self.shared.upload_locks.get(*id);
+            let lock = self.upload_locks.get(*id);
             let _held = hold(&lock);
             for path in [self.part_path(*id), self.package_path(*id)] {
                 if delete_file(&path).is_err() {
@@ -392,10 +410,12 @@ impl Receiver {
         }
         result
     }
+}
 
+impl Receiver {
     /// The uploads there are files of, with or without an entry.
     fn uploads_with_files(&self) -> io::Result<HashSet<Uuid>> {
-        let entries = match fs::read_dir(self.incoming_dir()) {
+        let entries = match fs::read_dir(self.shared.incoming_dir()) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
             entries => entries?,
         };
@@ -407,9 +427,9 @@ impl Receiver {
     }
 
     /// Deletes unfinished uploads that got no new piece for seven days or whose
-    /// device is not paired any more, files without an entry, and results
-    /// there is a newer one of. Runs when the receiver is opened and whenever
-    /// an upload begins.
+    /// device is not paired any more, files without an entry or of an upload
+    /// that ended, and results there is a newer one of. Runs when the receiver
+    /// is opened and whenever an upload begins.
     pub fn clean_up(&self, now_ms: i64) -> Result<(), AppError> {
         // Before the entries: a file comes after its entry, whose id is never
         // used again. So a file seen now that has no entry then is left over.
@@ -427,12 +447,17 @@ impl Receiver {
                     || !devices.contains(&row.device_id)
             })?;
             delete_old_results(storage)?;
-            let rows = storage.list_transfer_uploads()?;
-            let known: HashSet<Uuid> = rows.into_iter().map(|row| row.id).collect();
-            deleted.extend(files.iter().flatten().filter(|id| !known.contains(id)));
+            // Those whose state cannot be read keep their files.
+            let needed: HashSet<Uuid> = storage
+                .list_transfer_uploads()?
+                .into_iter()
+                .filter(|row| !Upload::read(row.clone()).is_ok_and(|upload| upload.ended()))
+                .map(|row| row.id)
+                .collect();
+            deleted.extend(files.iter().flatten().filter(|id| !needed.contains(id)));
             deleted
         };
-        self.delete_files(&deleted)?;
+        self.shared.delete_files(&deleted)?;
         match files {
             Ok(_) => Ok(()),
             Err(_) => Err(TransferError::Internal.into()),
@@ -515,7 +540,7 @@ impl Receiver {
             }
         };
         // What is left of them is deleted when Base cleans up.
-        let _ = self.delete_files(&replaced);
+        let _ = self.shared.delete_files(&replaced);
         upload.reply(200)
     }
 
@@ -550,7 +575,7 @@ impl Receiver {
             .checked_add(size)
             .and_then(|bytes| bytes.checked_add(RESERVE))
             .ok_or(BASE_FULL)?;
-        let dir = self.incoming_dir();
+        let dir = self.shared.incoming_dir();
         fs::create_dir_all(&dir)?;
         if (self.options.free_space)(&dir)? < needed {
             return Err(BASE_FULL);
@@ -590,6 +615,7 @@ impl Receiver {
             },
             stored: Stored {
                 state: UploadState::Receiving { offset: 0 },
+                question: None,
             },
         };
         upload.save(storage)?;
@@ -604,7 +630,7 @@ impl Receiver {
         if !upload.receiving() {
             return Ok(upload);
         }
-        let (part, package) = (self.part_path(id), self.package_path(id));
+        let (part, package) = (self.shared.part_path(id), self.shared.package_path(id));
         let length = match file_len(&part)? {
             Some(length) => length,
             None => match file_len(&package)? {
@@ -658,7 +684,12 @@ impl Receiver {
         if offset != upload.row.received {
             return upload.reply(409);
         }
-        write_piece(&self.incoming_dir(), &self.part_path(id), offset, piece)?;
+        write_piece(
+            &self.shared.incoming_dir(),
+            &self.shared.part_path(id),
+            offset,
+            piece,
+        )?;
         upload.row.received = end;
         upload.row.updated_at = now_ms;
         self.store(request, &upload)?;
@@ -678,14 +709,15 @@ impl Receiver {
         }
         // First the file: what is being imported always has its package.
         complete(
-            &self.incoming_dir(),
-            &self.part_path(id),
-            &self.package_path(id),
+            &self.shared.incoming_dir(),
+            &self.shared.part_path(id),
+            &self.shared.package_path(id),
             upload.row.size,
         )?;
         upload.stored.state = UploadState::Importing;
         upload.row.updated_at = now_ms;
         self.store(request, &upload)?;
+        self.shared.imports.add(&upload);
         upload.reply(200)
     }
 
@@ -698,7 +730,7 @@ impl Receiver {
             inner.storage.delete_transfer_upload(id)?;
         }
         // What is left of it is deleted when Base cleans up.
-        let _ = self.delete_files(&[id]);
+        let _ = self.shared.delete_files(&[id]);
         json(200, &serde_json::json!({}))
     }
 
@@ -725,14 +757,19 @@ fn delete_others(storage: &mut Storage, row: &UploadRow) -> Result<Vec<Uuid>, St
     })
 }
 
+/// Whether the user declined to take over this track.
+pub(super) fn is_declined(storage: &Storage, marks: &TourMarks) -> Result<bool, StorageError> {
+    Ok(storage
+        .transfer_declined(marks.tour_id)?
+        .and_then(|declined| serde_json::from_str::<TourMarks>(&declined).ok())
+        .is_some_and(|declined| declined.same_track(marks)))
+}
+
 /// Whether Base has everything of a tour it has: the same track, or one its
 /// user declined, and all its media, even if they were deleted here.
 fn has_all(storage: &Storage, marks: &TourMarks) -> Result<bool, AppError> {
     let same_track = TourMarks::stored(storage, marks.tour_id)?.same_track(marks)
-        || storage
-            .transfer_declined(marks.tour_id)?
-            .and_then(|declined| serde_json::from_str::<TourMarks>(&declined).ok())
-            .is_some_and(|declined| declined.same_track(marks));
+        || is_declined(storage, marks)?;
     if !same_track {
         return Ok(false);
     }
@@ -742,4 +779,114 @@ fn has_all(storage: &Storage, marks: &TourMarks) -> Result<bool, AppError> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::receive::ReceiverOptions;
+    use crate::{App, AppListener};
+
+    struct Quiet;
+
+    impl AppListener for Quiet {
+        fn on_position(&self, _: &core_location::Fix) {}
+        fn on_recording(&self, _: &crate::RecordingStatus) {}
+        fn on_source_status(&self, _: &core_location::SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    /// A folder for an app, removed at the end.
+    pub(in crate::receive) struct Dir(PathBuf);
+
+    impl Dir {
+        pub(in crate::receive) fn new(name: &str) -> Dir {
+            let name = format!("core-app-receive-{name}-{}", Uuid::now_v7());
+            let dir = std::env::temp_dir().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            Dir(dir)
+        }
+
+        pub(in crate::receive) fn open(&self) -> App {
+            App::open(&self.0.join("app.sqlite"), Arc::new(Quiet)).unwrap()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub(in crate::receive) fn options() -> ReceiverOptions {
+        ReceiverOptions {
+            free_space: Arc::new(|_| Ok(1 << 40)),
+        }
+    }
+
+    #[test]
+    fn delete_files_waits_for_the_writer() {
+        let dir = Dir::new("waits");
+        let app = dir.open();
+        let receiver = app.receiver_without_imports(options()).unwrap();
+        let shared = &receiver.shared;
+        fs::create_dir_all(shared.incoming_dir()).unwrap();
+        // More than once: if the removal did not wait, it might still happen
+        // to come after the file.
+        for _ in 0..50 {
+            let device = DeviceRow {
+                id: Uuid::now_v7(),
+                installation_id: Uuid::now_v7(),
+                name: "T".into(),
+                key: [1; 32],
+                paired_at: 0,
+                last_sent_at: None,
+            };
+            let upload = Upload {
+                row: UploadRow {
+                    id: Uuid::now_v7(),
+                    device_id: device.id,
+                    device_name: device.name.clone(),
+                    kind: KIND_TOUR.into(),
+                    item_id: Uuid::now_v7(),
+                    size: 1,
+                    sha256: [0; 32],
+                    received: 0,
+                    state_json: String::new(),
+                    answer: None,
+                    created_at: 0,
+                    updated_at: 0,
+                },
+                stored: Stored {
+                    state: UploadState::Receiving { offset: 0 },
+                    question: None,
+                },
+            };
+            {
+                let mut inner = shared.inner();
+                inner.storage.save_transfer_device(&device).unwrap();
+                upload.save(&mut inner.storage).unwrap();
+            }
+            let id = upload.row.id;
+            let part = shared.part_path(id);
+            let lock = shared.upload_locks.get(id);
+            let writing = hold(&lock);
+            std::thread::scope(|scope| {
+                let removal = scope.spawn(|| receiver.remove_device(device.id));
+                let entry = || shared.inner().storage.transfer_upload(id).unwrap();
+                while entry().is_some() {
+                    std::thread::yield_now();
+                }
+                // Until the removal has asked for the lock, too, or did not
+                // care for it.
+                while Arc::strong_count(&lock) < 2 && !removal.is_finished() {
+                    std::thread::yield_now();
+                }
+                fs::write(&part, b"x").unwrap();
+                drop(writing);
+                removal.join().unwrap().unwrap();
+            });
+            assert!(!part.exists());
+        }
+    }
 }

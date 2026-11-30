@@ -315,6 +315,17 @@ impl Storage {
         Ok(())
     }
 
+    /// Like [`Storage::save_transfer_upload`], but returns only once this and
+    /// everything stored before lasts through a power failure.
+    pub fn save_transfer_upload_lasting(&mut self, upload: &UploadRow) -> Result<(), StorageError> {
+        // A commit then syncs the whole write-ahead log, see `Storage::open`.
+        self.conn.pragma_update(None, "synchronous", "FULL")?;
+        let saved = self.save_transfer_upload(upload);
+        // Otherwise the next commits only take longer.
+        let _ = self.conn.pragma_update(None, "synchronous", "NORMAL");
+        saved
+    }
+
     pub fn transfer_upload(&self, id: Uuid) -> Result<Option<UploadRow>, StorageError> {
         let raw = self
             .conn
@@ -532,5 +543,36 @@ impl Storage {
             ));
         }
         Ok((activity, sections))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lasting_save_stores_and_leaves_the_mode() {
+        let mut storage = Storage::open_in_memory().unwrap();
+        let upload = UploadRow {
+            id: Uuid::from_u128(1),
+            device_id: Uuid::from_u128(2),
+            device_name: "T".into(),
+            kind: "tour".into(),
+            item_id: Uuid::from_u128(3),
+            size: 4,
+            sha256: [5; 32],
+            received: 4,
+            state_json: "{}".into(),
+            answer: Some("recreate".into()),
+            created_at: 6,
+            updated_at: 7,
+        };
+        storage.save_transfer_upload_lasting(&upload).unwrap();
+        assert_eq!(storage.transfer_upload(upload.id).unwrap(), Some(upload));
+        let mode = storage
+            .conn
+            .query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0));
+        // NORMAL
+        assert_eq!(mode.unwrap(), 1);
     }
 }

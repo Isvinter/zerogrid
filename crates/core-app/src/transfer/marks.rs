@@ -104,8 +104,6 @@ impl App {
 }
 
 /// The marks of the tour in a package, without importing it.
-// Used by the receiving side, which a later change adds.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn package_marks(zip: &Path) -> Result<TourMarks, AppError> {
     let package = open_package(zip)?;
     let manifest = &package.manifest;

@@ -1,0 +1,725 @@
+//! Imports the packages that arrived, and asks the user of Base before
+//! anything is replaced or created again.
+//!
+//! What is to be done is in the database: each upload in the state
+//! `Importing`, to be imported or, if it has an answer, to have that carried
+//! out. [`ImportQueue`] only says in which order. Each receiver has a thread
+//! that works on the queue of the app, one upload at a time for all of them.
+//!
+//! While a package is checked and unpacked, no lock is held but, where `.part`
+//! files are written, `Shared::media_parts`. Nothing else changes or deletes
+//! an upload in this state, nor its package (see `uploads`). Still, whatever
+//! the import stores it stores only if the entry is as it was ([`unchanged`]).
+//!
+//! The entry changes last, after everything else that follows from a result.
+//! So after a crash the same is done again, which changes nothing that is
+//! done already. With the entry, everything before it lasts through a power
+//! failure: only then may the device learn of a result and the package, which
+//! may be the only copy here, be deleted (by `clean_up` if need be).
+
+use std::collections::{BTreeSet, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
+
+use core_storage::{Storage, StorageError, UploadRow};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::uploads::{RESERVE, Upload, is_declined, sync_dir, uploads};
+use super::{FreeSpace, Receiver, TransferEvent};
+use crate::app::Shared;
+use crate::media::MEDIA_DIR;
+use crate::tour_import::{import_tour_in, unpacked_size};
+use crate::transfer::package_marks;
+use crate::transfer::wire::UploadState;
+use crate::{AppError, ImportMode, TourImport, TourMarks, TransferError};
+
+/// What the user is asked about a tour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionKind {
+    /// Its track is another one than in Base: take that over?
+    Changed,
+    /// It was deleted in Base: create it again?
+    Deleted,
+}
+
+/// A question to the user, see [`Receiver::answer_question`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub upload_id: Uuid,
+    pub tour_id: Uuid,
+    /// Name of the tour.
+    pub name: Option<String>,
+    /// Name of the device that sent it.
+    pub device: String,
+    pub kind: QuestionKind,
+}
+
+/// What is stored of a question.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Asked {
+    kind: QuestionKind,
+    name: Option<String>,
+    /// As in [`UploadState::Waiting`], which a failed answer leads back to.
+    missing: u32,
+    /// The marks of the package, without its media.
+    marks: TourMarks,
+}
+
+/// What "yes" does, which is also how it is stored.
+fn yes(kind: QuestionKind) -> (ImportMode, &'static str) {
+    match kind {
+        QuestionKind::Changed => (ImportMode::ReplaceTrack, "replace_track"),
+        QuestionKind::Deleted => (ImportMode::Recreate, "recreate"),
+    }
+}
+
+impl Upload {
+    /// Whether the user is asked about it, or the answer is being carried out.
+    fn asked(&self) -> bool {
+        !self.ended() && self.stored.question.is_some()
+    }
+
+    /// The question that waits for an answer.
+    fn waiting(&self) -> Option<&Asked> {
+        let waiting = matches!(self.stored.state, UploadState::Waiting { .. });
+        self.stored.question.as_ref().filter(|_| waiting)
+    }
+
+    /// The question whose "yes" is to be carried out, and how; `None` if the
+    /// package is to be imported.
+    fn answered(&self) -> Option<(&Asked, ImportMode)> {
+        let asked = self.stored.question.as_ref()?;
+        let (mode, answer) = yes(asked.kind);
+        (self.row.answer.as_deref() == Some(answer)).then_some((asked, mode))
+    }
+
+    /// When it was created, unique among the uploads.
+    fn age(&self) -> (i64, Uuid) {
+        (self.row.created_at, self.row.id)
+    }
+
+    fn set(&mut self, state: UploadState, question: Option<Asked>) {
+        self.stored.state = state;
+        self.stored.question = question;
+        self.row.answer = None;
+    }
+
+    fn ask(&mut self, question: Asked) {
+        let missing = question.missing;
+        self.set(UploadState::Waiting { missing }, Some(question));
+    }
+}
+
+// --- the queue ----------------------------------------------------------------
+
+/// The uploads to work on, for all receivers of the app together. Nothing else
+/// is locked while this is.
+#[derive(Default)]
+pub(crate) struct ImportQueue {
+    state: Mutex<QueueState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct QueueState {
+    /// By [`Upload::age`], so those created first come first. May hold some
+    /// that are done already.
+    uploads: BTreeSet<(i64, Uuid)>,
+    /// Whether a thread is working on one, until its events are delivered.
+    running: bool,
+}
+
+impl ImportQueue {
+    fn state(&self) -> MutexGuard<'_, QueueState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds an upload that is stored as `Importing`.
+    pub(super) fn add(&self, upload: &Upload) {
+        self.state().uploads.insert(upload.age());
+        self.changed.notify_all();
+    }
+
+    /// Ends the thread that has `closed`, after what it is working on.
+    pub(super) fn close(&self, closed: &AtomicBool) {
+        let state = self.state();
+        closed.store(true, Ordering::SeqCst);
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// Waits for the next upload; the caller works on it and then calls
+    /// `finished`. `None` once `closed`.
+    fn next(&self, closed: &AtomicBool) -> Option<Uuid> {
+        let mut state = self.state();
+        loop {
+            if closed.load(Ordering::SeqCst) {
+                return None;
+            }
+            if !state.running
+                && let Some((_, id)) = state.uploads.pop_first()
+            {
+                state.running = true;
+                return Some(id);
+            }
+            let woken = self.changed.wait(state);
+            state = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn finished(&self) {
+        self.state().running = false;
+        self.changed.notify_all();
+    }
+
+    fn wait_idle(&self, timeout: Duration) -> bool {
+        let waited = self
+            .changed
+            .wait_timeout_while(self.state(), timeout, |state| {
+                state.running || !state.uploads.is_empty()
+            });
+        let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        !state.running && state.uploads.is_empty()
+    }
+}
+
+// --- the receiver -------------------------------------------------------------
+
+impl Receiver {
+    /// Deletes what earlier imports left behind, begins with what is stored
+    /// as to be done, and goes on with whatever comes until `self` is dropped.
+    pub(super) fn start_imports(&self) -> Result<(), AppError> {
+        delete_media_parts(&self.shared);
+        let stored = uploads(&self.shared.inner().storage)?;
+        for upload in stored.iter().filter(|upload| upload.importing()) {
+            self.shared.imports.add(upload);
+        }
+        let shared = Arc::clone(&self.shared);
+        let free_space = Arc::clone(&self.options.free_space);
+        let closed = Arc::clone(&self.closed);
+        std::thread::Builder::new()
+            .name("tour-import".to_owned())
+            .spawn(move || {
+                while let Some(id) = shared.imports.next(&closed) {
+                    let worked = catch_unwind(AssertUnwindSafe(|| {
+                        work_on(&shared, &free_space, id);
+                    }));
+                    if worked.is_err() {
+                        tell_error(&shared, "storing the result of an import panicked");
+                    }
+                    shared.imports.finished();
+                }
+            })
+            .map_err(|_| TransferError::Internal)?;
+        Ok(())
+    }
+
+    /// The questions that wait for an answer, the oldest first.
+    pub fn questions(&self) -> Result<Vec<Question>, AppError> {
+        let uploads = uploads(&self.shared.inner().storage)?;
+        let question = |upload: &Upload| {
+            let asked = upload.waiting()?;
+            Some(Question {
+                upload_id: upload.row.id,
+                tour_id: upload.row.item_id,
+                name: asked.name.clone(),
+                device: upload.row.device_name.clone(),
+                kind: asked.kind,
+            })
+        };
+        Ok(uploads.iter().filter_map(question).collect())
+    }
+
+    /// Answers a question. "No" takes effect at once. "Yes" is stored and then
+    /// carried out like an import. If that fails, the question is asked again,
+    /// unless the package was damaged. [`StorageError::NotFound`] if there is
+    /// no such question (any more).
+    pub fn answer_question(&self, upload_id: Uuid, yes: bool) -> Result<(), AppError> {
+        let upload = {
+            let mut inner = self.shared.inner();
+            answer(&mut inner.storage, upload_id, yes)?
+        };
+        if upload.ended() {
+            // What is left of it is deleted when Base cleans up.
+            let _ = self.shared.delete_files(&[upload_id]);
+        }
+        tell(&self.shared, &TransferEvent::Questions);
+        if upload.importing() {
+            self.shared.imports.add(&upload);
+        }
+        Ok(())
+    }
+
+    /// Waits until there is nothing left to import and the listener was told
+    /// of everything. Returns `false` if that takes longer than `timeout`.
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        self.shared.imports.wait_idle(timeout)
+    }
+}
+
+/// Stores the answer to a question and, if it is "no", what follows from it.
+fn answer(storage: &mut Storage, id: Uuid, is_yes: bool) -> Result<Upload, AppError> {
+    let row = storage.transfer_upload(id)?;
+    let mut upload = Upload::read(row.ok_or(StorageError::NotFound(id))?)?;
+    let asked = upload.waiting().ok_or(StorageError::NotFound(id))?.clone();
+    if is_yes {
+        let (_, answer) = yes(asked.kind);
+        upload.set(UploadState::Importing, Some(asked));
+        upload.row.answer = Some(answer.to_owned());
+    } else {
+        let state = match asked.kind {
+            QuestionKind::Changed => {
+                decline(storage, &asked.marks)?;
+                UploadState::Done {
+                    missing: asked.missing,
+                }
+            }
+            QuestionKind::Deleted => UploadState::DeletedInBase,
+        };
+        upload.set(state, None);
+    }
+    upload.save_lasting(storage)?;
+    Ok(upload)
+}
+
+/// Remembers that the user does not want this track, unless Base has it by
+/// now.
+fn decline(storage: &mut Storage, marks: &TourMarks) -> Result<(), AppError> {
+    let has_it = match TourMarks::stored(storage, marks.tour_id) {
+        Ok(stored) => stored.same_track(marks),
+        // It was deleted meanwhile.
+        Err(AppError::Storage(StorageError::NotFound(_))) => false,
+        Err(e) => return Err(e),
+    };
+    if has_it {
+        storage.delete_transfer_declined(marks.tour_id)?;
+    } else {
+        let json = serde_json::to_string(marks).map_err(|_| TransferError::Internal)?;
+        storage.save_transfer_declined(marks.tour_id, &json)?;
+    }
+    Ok(())
+}
+
+/// Deletes the files that imports (and added photos) left in the media folder
+/// when Base ended. Does nothing while there may be others in use; they are
+/// deleted some other time.
+fn delete_media_parts(shared: &Shared) {
+    let _alone = match shared.media_parts.try_write() {
+        Ok(alone) => alone,
+        Err(TryLockError::Poisoned(alone)) => alone.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    let Ok(entries) = fs::read_dir(shared.data_dir.join(MEDIA_DIR)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_part = entry.file_name().as_encoded_bytes().ends_with(b".part");
+        // Not what a link points to.
+        if is_part && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+// --- the listener -------------------------------------------------------------
+
+/// Tells the listener, with no lock held. If it panics, everything goes on.
+fn tell(shared: &Shared, event: &TransferEvent) {
+    let _ = catch_unwind(AssertUnwindSafe(|| shared.listener.on_transfer(event)));
+}
+
+fn tell_error(shared: &Shared, message: &str) {
+    let _ = catch_unwind(AssertUnwindSafe(|| shared.listener.on_error(message)));
+}
+
+// --- the import ---------------------------------------------------------------
+
+/// Why nothing came of an import.
+struct Failure {
+    /// Its code is what the device is told.
+    error: TransferError,
+    /// Only for the listener of Base.
+    reason: String,
+    /// Whether the package is not the announced one (any more). Then a "yes"
+    /// cannot be tried again.
+    damaged: bool,
+}
+
+impl Failure {
+    fn new(error: TransferError, reason: impl Into<String>) -> Failure {
+        Failure {
+            error,
+            reason: reason.into(),
+            damaged: false,
+        }
+    }
+
+    fn damaged(reason: &str) -> Failure {
+        Failure {
+            damaged: true,
+            ..Failure::new(TransferError::Rejected, reason)
+        }
+    }
+}
+
+impl From<AppError> for Failure {
+    fn from(error: AppError) -> Self {
+        let kind = match &error {
+            AppError::TourPackage(_) | AppError::MediaEntry(_) => TransferError::Rejected,
+            AppError::Storage(e) if e.is_refusal() => TransferError::Rejected,
+            AppError::MediaNoSpace(_) => TransferError::BaseFull,
+            AppError::Storage(e) if e.is_full() => TransferError::BaseFull,
+            _ => TransferError::Internal,
+        };
+        Failure::new(kind, error.to_string())
+    }
+}
+
+impl From<StorageError> for Failure {
+    fn from(error: StorageError) -> Self {
+        AppError::from(error).into()
+    }
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        let kind = match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => TransferError::BaseFull,
+            _ => TransferError::Internal,
+        };
+        Failure::new(kind, error.to_string())
+    }
+}
+
+/// Imports an upload or carries out its answer, stores the result and tells
+/// the listener. If not even a failure can be stored, the upload stays as it
+/// is, and the next receiver opened tries again.
+fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
+    let found = shared.inner().storage.transfer_upload(id);
+    let upload = match found.and_then(|row| row.map(Upload::read).transpose()) {
+        Ok(Some(upload)) if upload.importing() => upload,
+        Ok(_) => return,
+        Err(e) => return tell_error(shared, &format!("an upload cannot be read: {e}")),
+    };
+    let imported = catch_unwind(AssertUnwindSafe(|| import(shared, free_space, &upload)));
+    let stored = imported
+        .unwrap_or_else(|_| {
+            let reason = "the import panicked";
+            Err(Failure::new(TransferError::Internal, reason))
+        })
+        .or_else(|failure| {
+            let reason = format!("a received tour was not imported: {}", failure.reason);
+            let stored = store_failure(shared, &upload, &failure);
+            tell_error(shared, &reason);
+            stored
+        });
+    match stored {
+        Ok(stored) => {
+            if stored.ended {
+                // What is left of it is deleted when Base cleans up.
+                let _ = shared.delete_files(&[id]);
+            }
+            for event in &stored.events {
+                tell(shared, event);
+            }
+        }
+        Err(e) => {
+            let reason = format!("the result of an import was not stored: {}", e.reason);
+            tell_error(shared, &reason);
+        }
+    }
+}
+
+/// What is left to do once a result is stored.
+struct StoredResult {
+    ended: bool,
+    events: Vec<TransferEvent>,
+}
+
+fn import(
+    shared: &Shared,
+    free_space: &FreeSpace,
+    upload: &Upload,
+) -> Result<StoredResult, Failure> {
+    let package = shared.package_path(upload.row.id);
+    check_bytes(&package, &upload.row)?;
+    let marks = package_marks(&package)?;
+    if marks.tour_id != upload.row.item_id {
+        let reason = "the package is of another tour than announced";
+        return Err(Failure::new(TransferError::Rejected, reason));
+    }
+    check_space(shared, free_space, &package)?;
+    if !supersede_others(shared, upload)? {
+        return Ok(StoredResult {
+            ended: true,
+            events: Vec::new(),
+        });
+    }
+    let mode = match upload.answered() {
+        Some((_, mode)) => mode,
+        None => ImportMode::Default,
+    };
+    let import = import_tour_in(shared, &package, mode)?;
+    // The files were synced before they got their names.
+    sync_dir(&shared.data_dir.join(MEDIA_DIR))?;
+    store_result(shared, upload, mode, marks, import)
+}
+
+/// Checks that the package is exactly what was announced. Nothing else may be
+/// read from it before.
+fn check_bytes(package: &Path, row: &UploadRow) -> Result<(), Failure> {
+    let found = match fs::symlink_metadata(package) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(Failure::damaged("the package is missing"));
+        }
+        found => found?,
+    };
+    if !found.is_file() || found.len() != row.size {
+        return Err(Failure::damaged("the package has not the announced size"));
+    }
+    let mut file = File::open(package)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1 << 16];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(length) => hash.update(&buffer[..length]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if <[u8; 32]>::from(hash.finalize()) != row.sha256 {
+        return Err(Failure::damaged("the package has another checksum"));
+    }
+    Ok(())
+}
+
+/// Checks that there is space for everything in the package, and the reserve.
+fn check_space(shared: &Shared, free_space: &FreeSpace, package: &Path) -> Result<(), Failure> {
+    let needed = unpacked_size(package)?.and_then(|size| size.checked_add(RESERVE));
+    let dir = shared.data_dir.join(MEDIA_DIR);
+    fs::create_dir_all(&dir)?;
+    let free = free_space(&dir)?;
+    if needed.is_none_or(|needed| free < needed) {
+        let reason = "there is not enough space to unpack the package";
+        return Err(Failure::new(TransferError::BaseFull, reason));
+    }
+    Ok(())
+}
+
+/// Fails if the entry of `upload` is not the one it was read from any more.
+fn unchanged(storage: &Storage, upload: &Upload) -> Result<(), Failure> {
+    if storage.transfer_upload(upload.row.id)?.as_ref() == Some(&upload.row) {
+        return Ok(());
+    }
+    let reason = "its entry was changed meanwhile";
+    Err(Failure::new(TransferError::Internal, reason))
+}
+
+/// Only the newest question about a tour counts, also if an older one has been
+/// answered but that was not carried out yet. So `upload`, whose package is
+/// good, ends all older ones, from any device. But if there is one about a
+/// newer upload, `upload` itself ends, and this returns `false`.
+fn supersede_others(shared: &Shared, upload: &Upload) -> Result<bool, Failure> {
+    let (go_on, ended) = {
+        let mut inner = shared.inner();
+        let storage = &mut inner.storage;
+        unchanged(storage, upload)?;
+        let same_tour = |other: &Upload| {
+            (other.row.kind == upload.row.kind && other.row.item_id == upload.row.item_id)
+                && other.row.id != upload.row.id
+        };
+        let mut ended: Vec<Upload> = uploads(storage)?;
+        ended.retain(|other| other.asked() && same_tour(other));
+        let go_on = ended.iter().all(|other| other.age() < upload.age());
+        if !go_on {
+            ended = vec![upload.clone()];
+        }
+        for other in &mut ended {
+            other.set(UploadState::Superseded, None);
+            other.save_lasting(storage)?;
+        }
+        (go_on, ended)
+    };
+    if go_on && !ended.is_empty() {
+        let ids: Vec<Uuid> = ended.iter().map(|other| other.row.id).collect();
+        // What is left of them is deleted when Base cleans up.
+        let _ = shared.delete_files(&ids);
+        tell(shared, &TransferEvent::Questions);
+    }
+    Ok(go_on)
+}
+
+/// Stores what came of an import: it is done, or the user is asked. The
+/// entry comes last, see above.
+fn store_result(
+    shared: &Shared,
+    upload: &Upload,
+    mode: ImportMode,
+    marks: TourMarks,
+    import: TourImport,
+) -> Result<StoredResult, Failure> {
+    let mut inner = shared.inner();
+    let storage = &mut inner.storage;
+    unchanged(storage, upload)?;
+    let mut unknown = HashSet::new();
+    for id in &marks.media {
+        if !storage.media_known(*id)? {
+            unknown.insert(*id);
+        }
+    }
+    let missing = u32::try_from(unknown.len()).unwrap_or(u32::MAX);
+    let marks = TourMarks {
+        media: Vec::new(),
+        ..marks
+    };
+
+    let mut events = Vec::new();
+    let track_differs = mode == ImportMode::Default
+        && matches!(
+            import,
+            TourImport::Merged {
+                track_changed: true,
+                ..
+            }
+        );
+    let question = match &import {
+        TourImport::Deleted { name, .. } => Some((QuestionKind::Deleted, name)),
+        TourImport::Merged { track, .. } if track_differs && !is_declined(storage, &marks)? => {
+            Some((QuestionKind::Changed, &track.name))
+        }
+        _ => None,
+    };
+    let question = question.map(|(kind, name)| Asked {
+        kind,
+        name: name.clone(),
+        missing,
+        marks,
+    });
+
+    let received = match import {
+        TourImport::Imported { track, added } => Some((track, added, true)),
+        TourImport::Merged {
+            track,
+            added,
+            track_changed,
+        } => {
+            let replaced = mode == ImportMode::ReplaceTrack && track_changed;
+            (added > 0 || replaced).then_some((track, added, false))
+        }
+        TourImport::Deleted { .. } => None,
+    };
+    if let Some((track, added, is_new)) = received {
+        events.push(TransferEvent::Received {
+            track_id: track.id,
+            name: track.name,
+            device: upload.row.device_name.clone(),
+            added,
+            missing,
+            is_new,
+        });
+    }
+
+    let mut result = upload.clone();
+    match question {
+        Some(question) => {
+            result.ask(question);
+            events.push(TransferEvent::Questions);
+        }
+        None => {
+            // Base has the track of the package now, or the user just decided:
+            // what was declined before does not matter any more.
+            if !track_differs {
+                storage.delete_transfer_declined(upload.row.item_id)?;
+            }
+            result.set(UploadState::Done { missing }, None);
+        }
+    }
+    if let Some(device) = storage.transfer_device(upload.row.device_id)? {
+        // When it was sent, not when it was imported or answered. The answer
+        // to an older question must not set it back.
+        let sent_at = upload.row.updated_at;
+        let last = device.last_sent_at.map_or(sent_at, |at| at.max(sent_at));
+        storage.set_transfer_device_last_sent(device.id, last)?;
+        events.push(TransferEvent::Devices);
+    }
+    result.save_lasting(storage)?;
+    Ok(StoredResult {
+        ended: result.ended(),
+        events,
+    })
+}
+
+/// Stores that an import failed. After an answer the question is asked again,
+/// if that makes sense.
+fn store_failure(
+    shared: &Shared,
+    upload: &Upload,
+    failure: &Failure,
+) -> Result<StoredResult, Failure> {
+    let code = failure.error.code().to_owned();
+    let mut events = vec![TransferEvent::Failed {
+        device: upload.row.device_name.clone(),
+        code: code.clone(),
+    }];
+    let mut result = upload.clone();
+    match upload.answered() {
+        Some((asked, _)) if !failure.damaged => {
+            result.ask(asked.clone());
+            events.push(TransferEvent::Questions);
+        }
+        _ => result.set(UploadState::Failed { code }, None),
+    }
+    let mut inner = shared.inner();
+    unchanged(&inner.storage, upload)?;
+    result.save_lasting(&mut inner.storage)?;
+    Ok(StoredResult {
+        ended: result.ended(),
+        events,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::receive::uploads::tests::{Dir, options};
+
+    #[test]
+    fn only_unused_media_parts_are_deleted() {
+        let dir = Dir::new("media-parts");
+        let app = dir.open();
+        let part = app.media_dir().join("x.part");
+        fs::write(&part, b"x").unwrap();
+        let in_use = app.shared.keep_media_parts();
+        let _one = app.receiver(options()).unwrap();
+        assert!(part.exists());
+        drop(in_use);
+        let _two = app.receiver(options()).unwrap();
+        assert!(!part.exists());
+    }
+
+    #[test]
+    fn errors_have_the_code_of_their_cause() {
+        let code = |error: AppError| Failure::from(error).error.code();
+        let text = || "x".to_owned();
+        assert_eq!(code(AppError::TourPackage(text())), "transfer_rejected");
+        assert_eq!(code(AppError::MediaEntry(text())), "transfer_rejected");
+        assert_eq!(code(AppError::MediaNoSpace(text())), "transfer_base_full");
+        assert_eq!(code(AppError::MediaFile(text())), "transfer_internal");
+        assert_eq!(code(AppError::RecordingActive), "transfer_internal");
+        let refused = StorageError::Invalid(text());
+        assert_eq!(code(refused.into()), "transfer_rejected");
+        let corrupt = StorageError::Corrupt(text());
+        assert_eq!(code(corrupt.into()), "transfer_internal");
+        let full = io::Error::from(io::ErrorKind::StorageFull);
+        assert_eq!(Failure::from(full).error, TransferError::BaseFull);
+    }
+}

@@ -2,10 +2,12 @@
 //! server passes on what it got and sends back the [`Reply`].
 
 mod auth;
+mod import;
 mod uploads;
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -17,6 +19,8 @@ use crate::{App, AppError, TransferError};
 
 use auth::AuthState;
 pub use auth::{Authorized, SignedHead};
+pub(crate) use import::ImportQueue;
+pub use import::{Question, QuestionKind};
 pub(crate) use uploads::IdLocks;
 
 /// The setting with the id of this Base.
@@ -42,6 +46,8 @@ pub struct Receiver {
     /// is, never the other way round, and the listener is called with neither.
     /// See `uploads` for the locks of uploads, which come before both.
     auth: Mutex<AuthState>,
+    /// Tells the thread of `import` that this receiver is gone.
+    closed: Arc<AtomicBool>,
 }
 
 /// A pairing code to show.
@@ -64,11 +70,11 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TransferEvent {
-    /// A device was paired or removed.
+    /// A device was paired or removed, or has sent something.
     Devices,
-    /// There is a new question to the user, or one less.
+    /// The questions to the user changed.
     Questions,
-    /// A tour was taken over.
+    /// A tour was taken over, or something new of one Base has.
     Received {
         track_id: Uuid,
         name: Option<String>,
@@ -78,10 +84,9 @@ pub enum TransferEvent {
         missing: u32,
         is_new: bool,
     },
-    Failed {
-        device: String,
-        code: String,
-    },
+    /// Something a device sent, or the answer to a question about it, could
+    /// not be carried out.
+    Failed { device: String, code: String },
 }
 
 /// The answer to a request; the body is always JSON.
@@ -118,18 +123,40 @@ fn error_body(code: &str) -> Vec<u8> {
 }
 
 impl App {
-    /// The receiving side of this app. The first call gives this Base its id,
-    /// which it keeps.
+    /// The receiving side of this app, which also imports what arrived. Several
+    /// of them share this work. The first call gives this Base its id, which
+    /// it keeps. Once it is dropped, an import that is running is finished, but
+    /// no other is begun.
     pub fn receiver(&self, options: ReceiverOptions) -> Result<Arc<Receiver>, AppError> {
+        let receiver = self.receiver_without_imports(options)?;
+        receiver.start_imports()?;
+        Ok(receiver)
+    }
+
+    /// For tests: takes packages and answers in, but imports nothing, as if
+    /// Base ended right after it stored them.
+    #[doc(hidden)]
+    pub fn receiver_without_imports(
+        &self,
+        options: ReceiverOptions,
+    ) -> Result<Arc<Receiver>, AppError> {
         let receiver = Receiver {
             shared: Arc::clone(&self.shared),
             base_id: base_id(&self.shared)?,
             options,
             auth: Mutex::default(),
+            closed: Arc::default(),
         };
         // What cannot be deleted now is no reason not to receive anything.
         let _ = receiver.clean_up(now_ms());
         Ok(Arc::new(receiver))
+    }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        // Waits for nobody: this may be the import thread itself.
+        self.shared.imports.close(&self.closed);
     }
 }
 

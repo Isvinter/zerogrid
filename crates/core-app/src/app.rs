@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use core_gpx::{GpxDocument, parse_gpx, write_gpx};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
-use crate::receive::{IdLocks, TransferEvent};
+use crate::receive::{IdLocks, ImportQueue, TransferEvent};
 
 /// Recording updates are sent to the listener at most this often.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(250);
@@ -146,6 +146,12 @@ pub(crate) struct Shared {
     pub(crate) guide_generation: AtomicU64,
     /// See `receive/uploads.rs`.
     pub(crate) upload_locks: IdLocks,
+    /// See `receive/import.rs`.
+    pub(crate) imports: ImportQueue,
+    /// Read by whoever has `.part` files in the media folder, written while
+    /// leftover ones are deleted. Taken before `inner`, never while a lock is
+    /// held.
+    pub(crate) media_parts: RwLock<()>,
 }
 
 pub(crate) struct Inner {
@@ -233,6 +239,12 @@ fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
 impl Shared {
     pub(crate) fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Held by whoever has `.part` files in the media folder, see `media_parts`.
+    pub(crate) fn keep_media_parts(&self) -> RwLockReadGuard<'_, ()> {
+        let parts = self.media_parts.read();
+        parts.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn handle_fix(&self, fix: Fix) {
@@ -429,6 +441,8 @@ impl App {
                 guide_told: Mutex::new(()),
                 guide_generation: AtomicU64::new(0),
                 upload_locks: IdLocks::default(),
+                imports: ImportQueue::default(),
+                media_parts: RwLock::default(),
             }),
         })
     }
