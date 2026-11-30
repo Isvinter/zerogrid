@@ -20,7 +20,7 @@ use core_app::{
     RecordingStatus, TransferEvent,
 };
 use core_location::{Fix, SourceStatus};
-use core_storage::{MediaKind, MediaSource, Storage, UploadRow};
+use core_storage::{MediaKind, MediaSource, Presence, Storage, UploadRow};
 use core_track::Activity;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -868,6 +868,42 @@ fn failed_answer_keeps_question() {
         world.answer(id, false);
         assert_eq!(world.state(&phone, id), done(0));
     }
+}
+
+#[test]
+fn failed_recreate_still_asks_after_no() {
+    let world = World::new("failed-recreate");
+    let phone = world.phone();
+    let (tour, id) = world.deleted(&phone);
+    world
+        .storage()
+        .save_transfer_declined(tour, "kept")
+        .unwrap();
+    let db = rusqlite::Connection::open(world.dir.join("base/app.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE INSERT ON tracks
+         BEGIN SELECT RAISE(ABORT, 'expected in this test'); END",
+    )
+    .unwrap();
+    world.answer(id, true);
+    db.execute_batch("DROP TRIGGER refuse").unwrap();
+    assert_eq!(world.question().upload_id, id);
+    let presence = || world.storage().track_presence(tour).unwrap();
+    assert_eq!(presence(), Presence::Deleted);
+    for photo in World::media_ids(&world.trail, tour) {
+        assert!(world.storage().media_known(photo).unwrap());
+    }
+    assert!(world.declined(tour) && world.media_files().is_empty());
+
+    world.answer(id, false);
+    assert_eq!(world.state(&phone, id), kind("deleted_in_base"));
+    assert_eq!(world.compare(&phone, tour), CompareState::Deleted);
+    let (id, state) = world.deliver(&phone, tour);
+    assert_eq!(state["kind"], "waiting");
+    assert_eq!(world.question().kind, QuestionKind::Deleted);
+    assert!(world.tours().is_empty());
+    world.answer(id, true);
+    assert!(world.same_track(tour) && world.same_media(tour));
 }
 
 #[test]

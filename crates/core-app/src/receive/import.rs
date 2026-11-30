@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::uploads::{RESERVE, Upload, is_declined, sync_dir, uploads};
+use super::uploads::{RESERVE, Upload, is_declined, uploads};
 use super::{FreeSpace, Receiver, TransferEvent};
 use crate::app::Shared;
 use crate::media::MEDIA_DIR;
@@ -468,8 +468,6 @@ fn import(
         None => ImportMode::Default,
     };
     let import = import_tour_in(shared, &package, mode)?;
-    // The files were synced before they got their names.
-    sync_dir(&shared.data_dir.join(MEDIA_DIR))?;
     store_result(shared, upload, mode, marks, import)
 }
 
@@ -689,8 +687,185 @@ fn store_failure(
 
 #[cfg(test)]
 mod tests {
+    use core_storage::{MediaKind, MediaSource};
+
     use super::*;
     use crate::receive::uploads::tests::{Dir, options};
+    use crate::{App, MediaInput};
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
+ xmlns="http://www.topografix.com/GPX/1/1"><trk><name>T</name><type>hike</type>
+ <trkseg><trkpt lat="47.0" lon="11"><time>2027-01-15T08:00:00Z</time></trkpt>
+ <trkpt lat="47.001" lon="11"><time>2027-01-15T08:01:00Z</time></trkpt></trkseg>
+ </trk></gpx>"#;
+
+    /// The package of a tour with two photos.
+    fn package(dir: &Dir) -> (Uuid, std::path::PathBuf) {
+        let trail = dir.open();
+        let tour = trail.import_gpx(GPX, None).unwrap()[0].id;
+        for name in ["a.jpg", "b.jpg"] {
+            fs::write(trail.media_dir().join(name), name).unwrap();
+            let photo = MediaInput {
+                kind: MediaKind::Photo,
+                source: MediaSource::Camera,
+                file: Some(format!("media/{name}")),
+                text: None,
+                time_ms: None,
+                lat: None,
+                lon: None,
+            };
+            trail.add_track_media(tour, Some(0), photo).unwrap();
+        }
+        let zip = dir.path().join("tour.zip");
+        trail.export_tour(tour, &zip, 0).unwrap();
+        (tour, zip)
+    }
+
+    fn media_files(app: &App) -> usize {
+        fs::read_dir(app.media_dir()).unwrap().count()
+    }
+
+    /// Hands a package over to the import, like `finish`.
+    fn hand_over(app: &App, tour: Uuid, zip: &Path, created_at: i64) -> Uuid {
+        let bytes = fs::read(zip).unwrap();
+        let mut upload = Upload {
+            row: UploadRow {
+                id: Uuid::now_v7(),
+                device_id: Uuid::nil(),
+                device_name: "T".into(),
+                kind: "tour".into(),
+                item_id: tour,
+                size: bytes.len() as u64,
+                sha256: crate::wire::sha256(&bytes),
+                received: bytes.len() as u64,
+                state_json: String::new(),
+                answer: None,
+                created_at,
+                updated_at: 0,
+            },
+            stored: crate::receive::uploads::Stored {
+                state: UploadState::Importing,
+                question: None,
+            },
+        };
+        let path = app.shared.package_path(upload.row.id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+        upload.set(UploadState::Importing, None);
+        upload
+            .save_lasting(&mut app.shared.inner().storage)
+            .unwrap();
+        app.shared.imports.add(&upload);
+        upload.row.id
+    }
+
+    fn state(app: &App, id: Uuid) -> UploadState {
+        let row = app.shared.inner().storage.transfer_upload(id).unwrap();
+        Upload::read(row.unwrap()).unwrap().stored.state
+    }
+
+    #[test]
+    fn panic_while_storing_undoes_everything() {
+        let (trail, base) = (Dir::new("panic-trail"), Dir::new("panic-base"));
+        let (tour, zip) = package(&trail);
+        let app = base.open();
+        let receiver = app.receiver(options()).unwrap();
+        *app.shared.before_commit.lock().unwrap() =
+            Some(Box::new(|_| panic!("expected in this test")));
+        let failed = hand_over(&app, tour, &zip, 1);
+        assert!(receiver.wait_idle(LONG));
+        let code = "transfer_internal".to_owned();
+        assert_eq!(state(&app, failed), UploadState::Failed { code });
+        assert!(app.list_tracks().unwrap().is_empty());
+
+        // Nothing written later ends up in a transaction that stayed open.
+        let other = app.import_gpx(GPX, None).unwrap()[0].id;
+        drop((receiver, app));
+        let app = base.open();
+        let tours = || app.list_tracks().unwrap().into_iter().map(|t| t.id);
+        assert!(tours().eq([other]));
+
+        // The same thread goes on after a panic, too.
+        let receiver = app.receiver(options()).unwrap();
+        *app.shared.before_commit.lock().unwrap() =
+            Some(Box::new(|_| panic!("expected in this test")));
+        hand_over(&app, tour, &zip, 2);
+        let done = hand_over(&app, tour, &zip, 3);
+        assert!(receiver.wait_idle(LONG));
+        assert_eq!(state(&app, done), UploadState::Done { missing: 0 });
+        assert_eq!(tours().count(), 2);
+        for photo in app.tour_marks(tour).unwrap().media {
+            assert!(app.media_path(photo).unwrap().is_file());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn failed_sync_of_the_files_undoes_everything() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (trail, base) = (Dir::new("sync-trail"), Dir::new("sync-base"));
+        let (tour, zip) = package(&trail);
+        let app = base.open();
+        let media = app.media_dir();
+        // It can be written to but not opened, unless by root.
+        let allow = |dir: &Path, mode| {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(&media, 0o300);
+        let for_all = File::open(&media).is_ok();
+        allow(&media, 0o700);
+        if for_all {
+            return;
+        }
+        let dir = media.clone();
+        *app.shared.before_commit.lock().unwrap() = Some(Box::new(move |_| allow(&dir, 0o300)));
+        let failed = app.import_tour(&zip, ImportMode::Default);
+        allow(&media, 0o700);
+        assert_eq!(failed.unwrap_err().code(), "media_file");
+        assert!(app.list_tracks().unwrap().is_empty());
+        assert_eq!(media_files(&app), 0);
+
+        // Without new files there is nothing to sync.
+        app.import_tour(&zip, ImportMode::Default).unwrap();
+        let dir = media.clone();
+        *app.shared.before_commit.lock().unwrap() = Some(Box::new(move |_| allow(&dir, 0o300)));
+        let again = app.import_tour(&zip, ImportMode::Default);
+        allow(&media, 0o700);
+        assert!(matches!(
+            again.unwrap(),
+            TourImport::Merged { added: 0, .. }
+        ));
+        assert_eq!(app.tour_marks(tour).unwrap().media.len(), 2);
+    }
+
+    #[test]
+    fn files_stay_if_the_outcome_is_unclear() {
+        let (trail, base) = (Dir::new("unclear-trail"), Dir::new("unclear-base"));
+        let (tour, zip) = package(&trail);
+        let app = base.open();
+        // SQLite ends the transaction before its COMMIT, which then fails.
+        let db = rusqlite::Connection::open(base.path().join("app.sqlite")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER ends BEFORE INSERT ON transfer_declined
+             BEGIN SELECT RAISE(ROLLBACK, 'expected in this test'); END",
+        )
+        .unwrap();
+        *app.shared.before_commit.lock().unwrap() = Some(Box::new(move |storage| {
+            storage.save_transfer_declined(tour, "").unwrap_err();
+        }));
+        let failed = app.import_tour(&zip, ImportMode::Default);
+        assert_eq!(failed.unwrap_err().code(), "storage");
+        assert!(app.list_tracks().unwrap().is_empty());
+        assert_eq!(media_files(&app), 2);
+        // They are in nobody's way.
+        app.import_tour(&zip, ImportMode::Default).unwrap();
+        for photo in app.tour_marks(tour).unwrap().media {
+            assert!(app.media_path(photo).unwrap().is_file());
+        }
+    }
 
     #[test]
     fn only_unused_media_parts_are_deleted() {

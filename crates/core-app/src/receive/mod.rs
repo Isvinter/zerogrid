@@ -21,7 +21,7 @@ use auth::AuthState;
 pub use auth::{Authorized, SignedHead};
 pub(crate) use import::ImportQueue;
 pub use import::{Question, QuestionKind};
-pub(crate) use uploads::IdLocks;
+pub(crate) use uploads::{IdLocks, sync_dir};
 
 /// The setting with the id of this Base.
 const BASE_ID: &str = "transfer.base_id";

@@ -19,6 +19,7 @@ use zip::result::ZipError;
 
 use crate::app::{Shared, now_ms};
 use crate::media::{MEDIA_DIR, check};
+use crate::receive::sync_dir;
 use crate::transfer::TourMarks;
 use crate::{App, AppError, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, TourManifest};
 
@@ -347,9 +348,10 @@ pub(crate) fn import_tour_in(
     result
 }
 
-/// Stores what the package adds, with the lock held throughout. Staged files
-/// get their final names only for media that are stored; on an error those of
-/// this call are removed again, with a track it created.
+/// Stores all the package adds or, on an error or a panic, nothing of it, with
+/// the lock held throughout. Staged files get their final names only for media
+/// that are stored. These names last through a power failure before anything
+/// that names them does.
 fn store_tour(
     shared: &Shared,
     package: &Package,
@@ -360,18 +362,25 @@ fn store_tour(
     let mut inner = shared.inner();
     let mut placed: Vec<(Uuid, String)> = Vec::new();
     let mut kept = HashSet::new();
-    let mut created = false;
-    let result = store_locked(
-        &mut inner.storage,
-        data_dir,
-        package,
-        mode,
-        staged,
-        (&mut placed, &mut kept, &mut created),
-    );
-    if result.is_err() && created {
-        // Nothing of the tour stays, so neither do its files.
-        let _ = inner.storage.purge_track(package.manifest.tour.id);
+    let result = inner.storage.transaction(|storage| {
+        let files = (&mut placed, &mut kept);
+        let import = store_locked(storage, data_dir, package, mode, staged, files)?;
+        #[cfg(test)]
+        {
+            let hook = shared.before_commit.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook(storage);
+            }
+        }
+        if !placed.is_empty() {
+            sync_dir(&data_dir.join(MEDIA_DIR)).map_err(|e| media_error(MEDIA_DIR, &e))?;
+        }
+        Ok(import)
+    });
+    // Better a file too many than a medium without its file: unless it is
+    // certain that nothing was stored, those of stored media stay. After a
+    // panic, which does not get here, all of them do.
+    if result.as_ref().is_err_and(|aborted| aborted.rolled_back) {
         kept.clear();
     }
     for (id, file) in &placed {
@@ -379,24 +388,20 @@ fn store_tour(
             let _ = std::fs::remove_file(data_dir.join(file));
         }
     }
-    result
+    result.map_err(|aborted| aborted.error)
 }
 
-/// What [`store_locked`] did: files it placed, media it stored, whether it
-/// created the track.
-type Done<'a> = (
-    &'a mut Vec<(Uuid, String)>,
-    &'a mut HashSet<Uuid>,
-    &'a mut bool,
-);
+/// What [`store_locked`] did: files it placed, media it stored.
+type Done<'a> = (&'a mut Vec<(Uuid, String)>, &'a mut HashSet<Uuid>);
 
+/// Runs in the transaction of [`store_tour`].
 fn store_locked(
     storage: &mut Storage,
     data_dir: &Path,
     package: &Package,
     mode: ImportMode,
     staged: &[Staged],
-    (placed, kept, created): Done<'_>,
+    (placed, kept): Done<'_>,
 ) -> Result<TourImport, AppError> {
     let manifest = &package.manifest;
     let track = &package.track;
@@ -413,7 +418,7 @@ fn store_locked(
         Presence::Deleted if mode != ImportMode::Recreate => return Ok(deleted(manifest)),
         Presence::Deleted | Presence::Absent => {
             // A change declined in place of another track says nothing about
-            // the new one. First, so that a crash cannot leave it behind.
+            // the new one.
             storage.delete_transfer_declined(id)?;
             if presence == Presence::Deleted {
                 storage.purge_track(id)?;
@@ -426,7 +431,6 @@ fn store_locked(
                 &stats,
                 now,
             )?;
-            *created = true;
             None
         }
         Presence::Live => {

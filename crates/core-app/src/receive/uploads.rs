@@ -332,7 +332,7 @@ fn delete_file(path: &Path) -> io::Result<()> {
 
 /// Makes new and renamed files in a folder last through a power failure.
 /// Elsewhere than on Unix a folder cannot be opened for that.
-pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     if cfg!(unix) {
         File::open(dir)?.sync_all()?;
     }
@@ -805,6 +805,10 @@ pub(super) mod tests {
             let dir = std::env::temp_dir().join(name);
             fs::create_dir_all(&dir).unwrap();
             Dir(dir)
+        }
+
+        pub(in crate::receive) fn path(&self) -> &Path {
+            &self.0
         }
 
         pub(in crate::receive) fn open(&self) -> App {

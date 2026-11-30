@@ -152,7 +152,13 @@ pub(crate) struct Shared {
     /// leftover ones are deleted. Taken before `inner`, never while a lock is
     /// held.
     pub(crate) media_parts: RwLock<()>,
+    /// Called once, when an import has written everything but not committed it.
+    #[cfg(test)]
+    pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
 }
+
+#[cfg(test)]
+pub(crate) type BeforeCommit = Box<dyn FnOnce(&mut Storage) + Send>;
 
 pub(crate) struct Inner {
     pub(crate) storage: Storage,
@@ -443,6 +449,8 @@ impl App {
                 upload_locks: IdLocks::default(),
                 imports: ImportQueue::default(),
                 media_parts: RwLock::default(),
+                #[cfg(test)]
+                before_commit: Mutex::default(),
             }),
         })
     }

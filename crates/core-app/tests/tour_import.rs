@@ -1044,6 +1044,158 @@ fn delete_media_audio_requires_text() {
     assert_eq!(media_of(&p.b, tour.id)[&tour.voice].record.file, None);
 }
 
+/// Changes Base's database through another connection.
+fn in_base_db(p: &Pair, sql: &str) {
+    let db = rusqlite::Connection::open(p.dir.join("b/app.sqlite")).unwrap();
+    db.execute_batch(sql).unwrap();
+}
+
+/// Makes Base refuse what `when` (after `BEFORE`) says, until `allow`.
+fn refuse(p: &Pair, when: &str) {
+    let sql = format!(
+        "CREATE TRIGGER refuse BEFORE {when} BEGIN SELECT RAISE(ABORT, 'expected in this test'); END"
+    );
+    in_base_db(p, &sql);
+}
+
+fn allow(p: &Pair) {
+    in_base_db(p, "DROP TRIGGER refuse");
+}
+
+/// Everything in the tables an import changes, and the names of the media files.
+fn snapshot(p: &Pair) -> Vec<String> {
+    let db = rusqlite::Connection::open(p.dir.join("b/app.sqlite")).unwrap();
+    let mut all = Vec::new();
+    for table in [
+        "tracks",
+        "track_segments",
+        "track_points",
+        "track_media",
+        "transfer_declined",
+    ] {
+        let sql = format!("SELECT * FROM {table} ORDER BY 1, 2");
+        let mut stmt = db.prepare(&sql).unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let values: Vec<rusqlite::types::Value> =
+                (0..columns).map(|i| row.get(i).unwrap()).collect();
+            all.push(format!("{table}: {values:?}"));
+        }
+    }
+    let mut files = files_below(&p.b.media_dir());
+    files.sort();
+    all.extend(files.into_iter().map(|file| file.display().to_string()));
+    all
+}
+
+#[test]
+fn failed_import_of_a_new_tour_leaves_nothing() {
+    let p = pair("failed-new");
+    let tour = build_tour(&p.a);
+    let zip = export(&p, &tour, "tour.zip");
+    let before = snapshot(&p);
+    assert!(before.is_empty());
+    let late = "INSERT ON track_media WHEN (SELECT COUNT(*) FROM track_media) >= 4";
+    refuse(&p, late);
+    let error = p.b.import_tour(&zip, ImportMode::Default).unwrap_err();
+    assert_eq!(error.code(), "storage");
+    assert_eq!(snapshot(&p), before);
+    allow(&p);
+    let (_, added) = imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(added, 6);
+    assert_files_present(&p.b, &p.dir.join("b"), tour.id);
+}
+
+#[test]
+fn failed_import_of_new_media_adds_none() {
+    let p = pair("failed-media");
+    let tour = build_tour(&p.a);
+    let all = export(&p, &tour, "all.zip");
+    let none = export(&p, &tour, "none.zip");
+    rewrite(&none, |manifest, _, _| manifest.media.clear());
+    imported(p.b.import_tour(&none, ImportMode::Default).unwrap());
+    let before = snapshot(&p);
+    refuse(
+        &p,
+        "INSERT ON track_media WHEN (SELECT COUNT(*) FROM track_media) >= 4",
+    );
+    assert!(p.b.import_tour(&all, ImportMode::Default).is_err());
+    assert_eq!(snapshot(&p), before);
+    allow(&p);
+    let added = merged(p.b.import_tour(&all, ImportMode::Default).unwrap());
+    assert_eq!(added, (6, false));
+    assert_files_present(&p.b, &p.dir.join("b"), tour.id);
+}
+
+#[test]
+fn failed_recreate_leaves_the_tour_deleted() {
+    let p = pair("failed-recreate");
+    let tour = build_tour(&p.a);
+    let zip = export(&p, &tour, "tour.zip");
+    imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    p.b.delete_track(tour.id).unwrap();
+    in_base_db(
+        &p,
+        "INSERT INTO transfer_declined (tour_id, marks_json)
+         SELECT id, '{}' FROM tracks",
+    );
+    let before = snapshot(&p);
+    for step in [
+        // Right after the purge, and after some media.
+        "INSERT ON tracks",
+        "INSERT ON track_media WHEN (SELECT COUNT(*) FROM track_media) >= 4",
+    ] {
+        refuse(&p, step);
+        assert!(p.b.import_tour(&zip, ImportMode::Recreate).is_err());
+        assert_eq!(snapshot(&p), before, "{step}");
+        allow(&p);
+        let again = p.b.import_tour(&zip, ImportMode::Default).unwrap();
+        assert!(matches!(again, TourImport::Deleted { .. }), "{again:?}");
+    }
+    let (_, added) = imported(p.b.import_tour(&zip, ImportMode::Recreate).unwrap());
+    assert_eq!(added, 6);
+}
+
+#[test]
+fn failed_replacement_leaves_the_track() {
+    let p = pair("failed-replace");
+    let tour = build_tour(&p.a);
+    let zip = export(&p, &tour, "tour.zip");
+    imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    in_base_db(
+        &p,
+        "INSERT INTO transfer_declined (tour_id, marks_json)
+         SELECT id, '{}' FROM tracks",
+    );
+    // All sections are new, and so is one note.
+    rewrite(&zip, |manifest, _, _| {
+        for section in &mut manifest.sections {
+            section.id = Uuid::now_v7();
+        }
+    });
+    let note = add_whole_tour_note(&zip, tour.text, 10);
+    let before = snapshot(&p);
+    // Not the first medium that gets its new section.
+    refuse(
+        &p,
+        "UPDATE OF segment_id ON track_media WHEN NEW.segment_id IS NOT NULL
+         AND (SELECT COUNT(*) FROM track_media WHERE segment_id IS NOT NULL) >= 2",
+    );
+    assert!(p.b.import_tour(&zip, ImportMode::ReplaceTrack).is_err());
+    assert_eq!(snapshot(&p), before);
+    allow(&p);
+    let replaced = merged(p.b.import_tour(&zip, ImportMode::ReplaceTrack).unwrap());
+    assert_eq!(replaced, (1, true));
+    let media = media_of(&p.b, tour.id);
+    let without: Vec<Uuid> = media
+        .values()
+        .filter(|m| m.section.is_none())
+        .map(|m| m.record.id)
+        .collect();
+    assert_eq!(without, [note]);
+}
+
 #[test]
 fn modes_are_named_in_snake_case() {
     assert_eq!(
