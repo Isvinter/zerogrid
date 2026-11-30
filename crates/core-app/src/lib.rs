@@ -15,6 +15,7 @@ mod search;
 mod search_routes;
 mod share;
 mod tour_import;
+mod transfer;
 
 pub use app::{
     App, AppListener, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail,
@@ -42,3 +43,4 @@ pub use share::{
     ImportOutcome, ImportedRoute, RemoteRoute, RemoteRouteState, SharedRoute, SharedRouteInfo,
 };
 pub use tour_import::{ImportMode, TourImport};
+pub use transfer::{SectionMark, TourMarks};

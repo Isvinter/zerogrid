@@ -8,9 +8,11 @@ mod error;
 mod media;
 mod migrations;
 mod storage;
+mod transfer;
 
 pub use error::StorageError;
 pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue};
 pub use storage::{
     Presence, RouteRecord, RouteSync, Storage, SyncedRoute, TrackRecord, TrackState,
 };
+pub use transfer::{DeviceRow, PairedBaseRow, SentRow, UploadRow};

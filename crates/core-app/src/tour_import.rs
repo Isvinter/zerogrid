@@ -19,6 +19,7 @@ use zip::result::ZipError;
 
 use crate::app::now_ms;
 use crate::media::{MEDIA_DIR, check};
+use crate::transfer::TourMarks;
 use crate::{App, AppError, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, TourManifest};
 
 /// `tour.json` and `track.gpx` are read into memory up to this size.
@@ -95,11 +96,11 @@ fn invalid(reason: impl Into<String>) -> AppError {
 }
 
 /// A checked package: its manifest and track, ready to be stored.
-struct Package {
+pub(crate) struct Package {
     archive: ZipArchive<File>,
-    manifest: TourManifest,
+    pub(crate) manifest: TourManifest,
     /// The track with the tour's name and activity.
-    track: Track,
+    pub(crate) track: Track,
 }
 
 fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String, AppError> {
@@ -119,7 +120,7 @@ fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String, AppEr
     Ok(text)
 }
 
-fn open_package(zip: &Path) -> Result<Package, AppError> {
+pub(crate) fn open_package(zip: &Path) -> Result<Package, AppError> {
     let file = File::open(zip).map_err(|e| invalid(e.to_string()))?;
     let mut archive = ZipArchive::new(file).map_err(|_| invalid("not a ZIP file"))?;
 
@@ -480,17 +481,9 @@ fn differs(
     section_ids: &[Uuid],
     track: &Track,
 ) -> Result<bool, AppError> {
-    if storage.segment_ids(id)? != section_ids {
-        return Ok(true);
-    }
-    let stored = storage.load_track(id)?;
-    let sections = |track: &Track| -> Vec<_> {
-        let segments = track.segments.iter().enumerate();
-        segments
-            .map(|(i, s)| (track.segment_activity(i), s.reason, s.points.len()))
-            .collect()
-    };
-    Ok(stored.activity != track.activity || sections(&stored) != sections(track))
+    let stored = TourMarks::stored(storage, id)?;
+    let package = TourMarks::of_track(id, section_ids, track, Vec::new());
+    Ok(!stored.same_track(&package))
 }
 
 #[cfg(test)]
