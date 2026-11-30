@@ -425,6 +425,16 @@ export type TransferEvent =
     }
   | { kind: "failed"; device: string; code: string };
 
+/** A question to the user about a tour a device sent (`Question` in the core). */
+export interface TransferQuestion {
+  upload_id: string;
+  tour_id: string;
+  name: string | null;
+  device: string;
+  /** "changed": its track is another one than in Base. "deleted": it was deleted in Base. */
+  kind: "changed" | "deleted";
+}
+
 export interface SnapshotRequest {
   path: string;
   /** Longitude, latitude and zoom to show, if given. */
@@ -524,6 +534,10 @@ export const api = {
   transferPairCheck: (id: number) => invoke<string | null>("transfer_pair_check", { id }),
   transferDevices: () => invoke<Device[]>("transfer_devices"),
   transferDeviceRemove: (id: string) => invoke<void>("transfer_device_remove", { id }),
+  /** The questions that wait for an answer; none if tours cannot be received. */
+  transferQuestions: () => invoke<TransferQuestion[]>("transfer_questions"),
+  /** Returns once the answer is stored; "yes" is carried out afterwards. */
+  transferAnswer: (uploadId: string, yes: boolean) => invoke<void>("transfer_answer", { uploadId, yes }),
 
   snapshotRequest: () => invoke<SnapshotRequest | null>("snapshot_request"),
   snapshotSave: (png: number[]) => invoke<void>("snapshot_save", { png }),

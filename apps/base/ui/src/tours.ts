@@ -128,6 +128,13 @@ export class ToursPanel {
   private summary: string[] = [];
   /** Counts `replaceMedia` calls, see `load`. */
   private replaced = 0;
+  /** Numbers the loads of a tour that may be shown, so that an older one cannot overwrite a newer one. */
+  private loads = 0;
+  /** The number of the newest load that was taken over, for each tour. */
+  private taken = new Map<string, number>();
+  /** The tour whose title is in the name field, and the title that was put there. */
+  private nameOf: string | null = null;
+  private nameShown = "";
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
   private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
@@ -170,6 +177,8 @@ export class ToursPanel {
         if (!record || name === "") return;
         await api.trackRename(record.id, name);
         record.name = name;
+        // What was typed is the title now, whatever the field holds.
+        if (this.nameOf === record.id) this.nameShown = name;
         await this.refresh();
       }),
     );
@@ -246,6 +255,7 @@ export class ToursPanel {
       return;
     }
     let detail: TrackDetail;
+    const load = ++this.loads;
     try {
       detail = await this.load(id);
     } catch (e) {
@@ -253,6 +263,8 @@ export class ToursPanel {
       throw e;
     }
     if (request !== this.request) return;
+    // A load that began later may have been taken over already: it is newer.
+    if (!this.take(id, load)) detail = this.details.get(id) ?? detail;
     this.details.set(id, detail);
     this.setDetail(detail);
     await this.showOnMap();
@@ -270,11 +282,80 @@ export class ToursPanel {
   async reload(): Promise<void> {
     if (!this.selectedId) return;
     const id = this.selectedId;
+    const load = ++this.loads;
     const detail = await this.load(id);
-    if (id !== this.selectedId) return;
+    // Also if a load that began later was taken over already: it is newer.
+    if (id !== this.selectedId || !this.take(id, load)) return;
     this.details.set(id, detail);
     this.setDetail(detail);
     await this.showOnMap();
+  }
+
+  /** Whether the load `load` of a tour is the newest one so far; then it is the one taken over. */
+  private take(id: string, load: number): boolean {
+    if (load < (this.taken.get(id) ?? 0)) return false;
+    this.taken.set(id, load);
+    return true;
+  }
+
+  /** Whether the list has the tour. */
+  knows(id: string): boolean {
+    return this.tracks.some((track) => track.id === id);
+  }
+
+  /** The title of a tour as the list shows it, if the list has it. */
+  titleOf(id: string): string | null {
+    const track = this.tracks.find((track) => track.id === id);
+    return track ? trackTitle(track) : null;
+  }
+
+  /**
+   * A tour was received or changed by a device. The list is read again. The
+   * tour is loaded again only if it is on the map: then the selected tour shows
+   * its new photos, notes and track, and a ticked tour its new line. Nothing
+   * moves (map, selection, section, open photo, text being typed); only
+   * choosing a tour fits the map. A tour that is gone by now is no error.
+   */
+  async received(id: string): Promise<void> {
+    await this.refresh();
+    if (!this.shows(id)) {
+      // Whatever was loaded of it before is out of date.
+      this.details.delete(id);
+      return;
+    }
+    const load = ++this.loads;
+    let detail: TrackDetail;
+    try {
+      detail = await this.load(id);
+    } catch (e) {
+      // Deleted meanwhile: the list is up to date then.
+      await this.refresh();
+      if (!this.knows(id)) return;
+      throw e;
+    }
+    // The user may have chosen another tour, deleted this one or loaded it newer.
+    if (!this.shows(id) || !this.take(id, load)) return;
+    this.details.set(id, detail);
+    if (this.selectedId === id) {
+      this.keepSection(detail);
+      this.setDetail(detail);
+    }
+    await this.showOnMap();
+  }
+
+  /** Whether the tour exists and is on the map. */
+  private shows(id: string): boolean {
+    return this.knows(id) && (this.selectedId === id || this.ticked.has(id));
+  }
+
+  /** The marked section stays if the tour still has it, marked in the tour's new line. */
+  private keepSection(detail: TrackDetail): void {
+    if (this.section === null) return;
+    const line = detail.sections.some((section) => section.index === this.section)
+      ? detail.line[this.section]
+      : undefined;
+    if (!line) this.section = null;
+    this.view.highlightSection(line ?? null);
   }
 
   /** Deletes the tour shown now, after asking. */
@@ -471,7 +552,8 @@ export class ToursPanel {
       if (this.details.has(track.id)) continue;
       const detail = await this.load(track.id);
       if (request !== this.drawing) return;
-      this.details.set(track.id, detail);
+      // Absent still: one that was set meanwhile is not older than this one.
+      if (!this.details.has(track.id)) this.details.set(track.id, detail);
     }
     this.view.setTours(
       shown.flatMap(({ id }) => {
@@ -487,6 +569,20 @@ export class ToursPanel {
 
   private renderList(): void {
     const list = $("track-list");
+    // A new list must not move what the user is on: the place in it and the tick that has the focus.
+    const scroll = list.scrollTop;
+    const focus = document.activeElement;
+    const focused =
+      focus instanceof HTMLInputElement && list.contains(focus) ? (focus.closest("li")?.dataset.id ?? null) : null;
+    this.fillList(list);
+    list.scrollTop = scroll;
+    if (focused === null) return;
+    for (const item of list.querySelectorAll<HTMLElement>("li[data-id]")) {
+      if (item.dataset.id === focused) item.querySelector("input")?.focus({ preventScroll: true });
+    }
+  }
+
+  private fillList(list: HTMLElement): void {
     if (this.tracks.length === 0) {
       const empty = document.createElement("li");
       empty.className = "empty";
@@ -540,7 +636,7 @@ export class ToursPanel {
     const detail = this.detail;
     $("track-detail").hidden = detail === null;
     if (!detail) return;
-    $<HTMLInputElement>("track-name").value = trackTitle(detail.record);
+    this.showName(detail.record);
     const rows = detail.record.stats ? statsRows(detail.record.stats) : [];
     const dem = detail.dem_stats;
     if (dem) {
@@ -553,6 +649,17 @@ export class ToursPanel {
     renderRows($("track-stats"), rows);
     $("track-dem-hint").textContent = dem ? t("tracks.dem_hint") : "";
     this.renderSections(detail.sections);
+  }
+
+  /** Puts the title in the name field, but not over a new name being typed for this tour. */
+  private showName(record: TrackRecord): void {
+    const field = $<HTMLInputElement>("track-name");
+    const title = trackTitle(record);
+    const typed = this.nameOf === record.id && field.value !== this.nameShown;
+    this.nameOf = record.id;
+    if (typed) return;
+    this.nameShown = title;
+    if (field.value !== title) field.value = title;
   }
 
   private renderSections(sections: SectionDetail[]): void {

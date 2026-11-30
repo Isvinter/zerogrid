@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::DATA_DIR_ENV;
 use crate::commands::{SELFTEST_CLOSE_ENV, SELFTEST_TOURS_ENV};
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
-use crate::transfer::SELFTEST_TRANSFER_ENV;
+use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
 
 /// Where the build script keeps its files, see `region-builder`.
 const BUILD_DATA_ENV: &str = "OUTDOOR_DATA";
@@ -43,6 +43,10 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
 /// An error with the reason if one of these self-tests is asked for and must
 /// not run.
 pub fn check() -> Result<(), String> {
+    check_phase(
+        std::env::var_os(SELFTEST_PHASE_ENV).as_deref(),
+        std::env::var_os(SELFTEST_TRANSFER_ENV).is_some(),
+    )?;
     if !asks_for_folders(|name| std::env::var_os(name).is_some()) {
         return Ok(());
     }
@@ -64,6 +68,23 @@ pub fn check() -> Result<(), String> {
         check_script(std::env::var_os(BUILD_SCRIPT_ENV).as_deref(), &fake)?;
     }
     Ok(())
+}
+
+/// The part of the transfer self-test around a restart must be `prepare` or
+/// `verify`, and only makes sense for that self-test.
+fn check_phase(phase: Option<&OsStr>, transfer: bool) -> Result<(), String> {
+    let Some(phase) = phase else {
+        return Ok(());
+    };
+    if !transfer {
+        return Err(format!(
+            "{SELFTEST_PHASE_ENV} needs {SELFTEST_TRANSFER_ENV}"
+        ));
+    }
+    if phase == "prepare" || phase == "verify" {
+        return Ok(());
+    }
+    Err(format!("{SELFTEST_PHASE_ENV} must be prepare or verify"))
 }
 
 /// The per-user data folder of the app, under its old name too, and the one
@@ -185,6 +206,22 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn only_prepare_and_verify_are_phases_of_the_transfer_test() {
+        assert!(check_phase(None, false).is_ok());
+        assert!(check_phase(None, true).is_ok());
+        for phase in ["prepare", "verify"] {
+            assert!(check_phase(Some(phase.as_ref()), true).is_ok());
+            assert!(check_phase(Some(phase.as_ref()), false).is_err());
+        }
+        for other in ["", "Prepare", "verify ", "both", "1"] {
+            assert!(
+                check_phase(Some(other.as_ref()), true).is_err(),
+                "{other:?}"
+            );
+        }
+    }
 
     /// A folder with stand-ins for the real locations, removed at the end.
     struct Scratch(PathBuf);

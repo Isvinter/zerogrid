@@ -8,10 +8,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use core_app::{
-    App, AppError, AppListener, DeviceInfo, ImportMode, Pairing, Receiver, RecordingStatus,
-    SendControl, TourToSend,
+    App, AppError, AppListener, DeviceInfo, ImportMode, MediaInput, Pairing, Question, Receiver,
+    RecordingStatus, SendControl, TourToSend,
 };
 use core_share::qr_svg;
+use core_storage::{MediaKind, MediaSource};
+use core_track::Activity;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -23,6 +25,8 @@ use crate::share::{self, blocking};
 const COPY_ENV: &str = "OUTDOOR_PAIR_CODE_COPY";
 /// Set to a tour package to run the pairing self-test (see README).
 pub(crate) const SELFTEST_TRANSFER_ENV: &str = "OUTDOOR_SELFTEST_TRANSFER";
+/// `prepare` or `verify`: runs the part of that self-test around a restart.
+pub(crate) const SELFTEST_PHASE_ENV: &str = "OUTDOOR_SELFTEST_TRANSFER_PHASE";
 /// How long a command waits for the receiver, which is made after the window.
 const RECEIVER_WAIT: Duration = Duration::from_secs(10);
 
@@ -297,6 +301,30 @@ pub async fn transfer_device_remove(handle: AppHandle, id: Uuid) -> CommandResul
     .await
 }
 
+/// The questions that wait for an answer; none if tours cannot be received.
+#[tauri::command]
+pub async fn transfer_questions(handle: AppHandle) -> CommandResult<Vec<Question>> {
+    blocking(handle, |handle| {
+        match handle.state::<Transfer>().receiver() {
+            Ok(receiver) => Ok(receiver.questions()?),
+            // The start of the page must not fail for it, nor every event after.
+            Err(e) if e.code == "transfer_unavailable" => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    })
+    .await
+}
+
+/// Stores the answer to a question; the import carries "yes" out afterwards.
+#[tauri::command]
+pub async fn transfer_answer(handle: AppHandle, upload_id: Uuid, yes: bool) -> CommandResult<()> {
+    blocking(handle, move |handle| {
+        let receiver = handle.state::<Transfer>().receiver()?;
+        Ok(receiver.answer_question(upload_id, yes)?)
+    })
+    .await
+}
+
 // --- the "phone" of the self-test ----------------------------------------------------
 
 struct PhoneListener;
@@ -395,26 +423,175 @@ pub async fn selftest_phone_send(handle: AppHandle, zip: String) -> CommandResul
     blocking(handle, move |handle| {
         let phone = handle.state::<Transfer>().phone.app()?;
         phone.import_tour(Path::new(&zip), ImportMode::Default)?;
-        let tours: Vec<TourToSend> = phone
-            .tour_transfers()?
-            .into_iter()
-            .map(|tour| TourToSend {
-                track_id: tour.track_id,
-                utc_offset_min: 0,
-            })
-            .collect();
-        let summary = phone.send_tours(&tours, false, &SendControl::new(), &mut |_| {})?;
-        let error = summary
-            .tours
-            .iter()
-            .find_map(|tour| tour.error.clone())
-            .or(summary.stopped);
-        Ok(PhoneSent {
-            tours: summary.tours.len(),
-            error,
-        })
+        send_all(&phone)
     })
     .await
+}
+
+/// The "phone" sends all its tours again, with what changed in them.
+#[tauri::command]
+pub async fn selftest_phone_resend(handle: AppHandle) -> CommandResult<PhoneSent> {
+    selftest_allowed()?;
+    blocking(handle, |handle| {
+        let phone = handle.state::<Transfer>().phone.app()?;
+        send_all(&phone)
+    })
+    .await
+}
+
+fn send_all(phone: &App) -> CommandResult<PhoneSent> {
+    let tours: Vec<TourToSend> = phone
+        .tour_transfers()?
+        .into_iter()
+        .map(|tour| TourToSend {
+            track_id: tour.track_id,
+            utc_offset_min: 0,
+        })
+        .collect();
+    let summary = phone.send_tours(&tours, false, &SendControl::new(), &mut |_| {})?;
+    let error = summary
+        .tours
+        .iter()
+        .find_map(|tour| tour.error.clone())
+        .or(summary.stopped);
+    Ok(PhoneSent {
+        tours: summary.tours.len(),
+        error,
+    })
+}
+
+/// The "phone" makes a tour of its own for each name, which it does not send yet.
+/// Returns their ids.
+#[tauri::command]
+pub async fn selftest_phone_new_tours(
+    handle: AppHandle,
+    names: Vec<String>,
+) -> CommandResult<Vec<Uuid>> {
+    selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let phone = handle.state::<Transfer>().phone.app()?;
+        let mut ids = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let lat = 47.0 + 0.01 * i as f64;
+            let gpx = format!(
+                r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
+ xmlns="http://www.topografix.com/GPX/1/1"><trk><name>{name}</name><type>hike</type>
+ <trkseg><trkpt lat="{lat}" lon="11"><time>2027-01-15T08:00:00Z</time></trkpt>
+ <trkpt lat="{lat2}" lon="11"><time>2027-01-15T08:01:00Z</time></trkpt></trkseg>
+ </trk></gpx>"#,
+                name = xml_escape(name),
+                lat2 = lat + 0.001,
+            );
+            ids.extend(phone.import_gpx(&gpx, None)?.iter().map(|track| track.id));
+        }
+        Ok(ids)
+    })
+    .await
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The "phone" adds photos to a tour: `found` with their files, `lost` whose
+/// file is gone again, which Base can only count.
+#[tauri::command]
+pub async fn selftest_phone_photos(
+    handle: AppHandle,
+    tour: Uuid,
+    found: u32,
+    lost: u32,
+) -> CommandResult<()> {
+    selftest_allowed()?;
+    let source = std::env::var_os(SELFTEST_TRANSFER_ENV)
+        .map(PathBuf::from)
+        .and_then(|zip| zip.parent().map(|dir| dir.join("src/a.jpg")))
+        .ok_or_else(|| CommandError::task(&"no picture"))?;
+    blocking(handle, move |handle| {
+        let phone = handle.state::<Transfer>().phone.app()?;
+        let picture = std::fs::read(&source).map_err(|e| CommandError::io("picture", &e))?;
+        for i in 0..found + lost {
+            let name = format!("{}.jpg", Uuid::now_v7());
+            let path = phone.media_dir().join(&name);
+            std::fs::write(&path, &picture).map_err(|e| CommandError::io("photo", &e))?;
+            phone.add_track_media(
+                tour,
+                Some(0),
+                MediaInput {
+                    kind: MediaKind::Photo,
+                    source: MediaSource::Camera,
+                    file: Some(format!("media/{name}")),
+                    text: None,
+                    time_ms: None,
+                    lat: None,
+                    lon: None,
+                },
+            )?;
+            if i >= found {
+                std::fs::remove_file(&path).map_err(|e| CommandError::io("photo", &e))?;
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The "phone" changes the track of a tour: the first section that is no rest
+/// gets the next activity in line.
+#[tauri::command]
+pub async fn selftest_phone_track(handle: AppHandle, tour: Uuid) -> CommandResult<()> {
+    selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let phone = handle.state::<Transfer>().phone.app()?;
+        let detail = phone.track_detail(tour)?;
+        let section = detail
+            .sections
+            .iter()
+            .find(|section| section.reason != core_track::SegmentReason::Rest)
+            .ok_or_else(|| CommandError::task(&"no section"))?;
+        // The next one in line, so that each call makes another change.
+        let all = Activity::ALL;
+        let at = all
+            .iter()
+            .position(|activity| *activity == section.activity);
+        let next = all[at.map_or(0, |at| (at + 1) % all.len())];
+        phone.set_section_activity(tour, section.index, next)?;
+        Ok(())
+    })
+    .await
+}
+
+/// Takes the right to write from the folder of Base's media, or gives it back:
+/// what is received then cannot be stored. Only for the self-test.
+#[tauri::command]
+pub async fn selftest_media_readonly(handle: AppHandle, on: bool) -> CommandResult<()> {
+    selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let dir = handle.state::<App>().media_dir();
+        set_writable(&dir, !on).map_err(|e| CommandError::io("media", &e))
+    })
+    .await
+}
+
+#[cfg(unix)]
+fn set_writable(dir: &Path, writable: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if writable { 0o755 } else { 0o555 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_writable(_: &Path, _: bool) -> std::io::Result<()> {
+    Err(std::io::Error::other("not supported here"))
+}
+
+/// Which part of the self-test around a restart is asked for, if any.
+#[tauri::command]
+pub fn selftest_transfer_phase() -> Option<String> {
+    std::env::var(SELFTEST_PHASE_ENV).ok()
 }
 
 #[cfg(test)]

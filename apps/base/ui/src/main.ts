@@ -19,6 +19,7 @@ import { RegionsPanel } from "./regions";
 import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
 import { PairingPanel } from "./pairing";
+import { IncomingPanel, type MessageAction } from "./incoming";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
@@ -45,14 +46,44 @@ const shell = new Shell((section) => {
 
 // --- messages ---------------------------------------------------------------
 
-function showMessage(text: string, kind: "info" | "error" = "info"): void {
+/** Counts the messages, so that a button can tell if its message is still the one shown. */
+let messageNumber = 0;
+
+/** The message line. An `action` is a button after the text; it lives and dies with the message. */
+function showMessage(text: string, kind: "info" | "error" = "info", action?: MessageAction): void {
   const el = $("message");
-  el.textContent = text;
+  const number = ++messageNumber;
   el.className = kind;
+  if (!action) {
+    el.textContent = text;
+    return;
+  }
+  const label = document.createElement("span");
+  label.textContent = text;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = action.label;
+  button.addEventListener("click", () => {
+    // A second click while it runs does nothing.
+    if (button.disabled) return;
+    button.disabled = true;
+    new Promise<void>((resolve) => resolve(action.run(() => number === messageNumber)))
+      .catch(showError)
+      .finally(() => {
+        button.disabled = false;
+      });
+  });
+  el.replaceChildren(label, button);
 }
 
 function showError(e: unknown): void {
   showMessage(describeError(e), "error");
+}
+
+/** The text for the code of an error, if there is one; nothing is logged. */
+function errorText(code: string): string | null {
+  const key = `error.${code}` as MessageKey;
+  return key in errorKeys ? t(key) : null;
 }
 
 /** Logs an error and returns its text for the user. */
@@ -272,10 +303,20 @@ const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showError });
 
+const incoming = new IncomingPanel(tours, {
+  showMessage,
+  showError,
+  errorText,
+  showTours: () => shell.show("tours"),
+  saveNote: () => notes.flush(NOTE_SAVE_WAIT_MS),
+});
+
 // --- closing ----------------------------------------------------------------
 
 /** How long closing waits for notes being saved; shorter than the limit for the answer in close.rs. */
 const CLOSE_WAIT_MS = 3000;
+/** How long "Anzeigen" waits for an open note to be saved; the same as closing. */
+const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `notes.newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
@@ -455,6 +496,7 @@ async function start(): Promise<void> {
   await speech.start();
   await loadRecordingState();
   await tours.refresh();
+  await incoming.start();
   await runDiagnostics(view, route, tours, notes, pairing);
 }
 

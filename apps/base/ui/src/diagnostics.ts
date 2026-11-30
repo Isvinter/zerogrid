@@ -19,8 +19,11 @@
  *    real clicks, read the catalog and routes from it, report, exit. Together
  *    with OUTDOOR_SNAPSHOT the picture shows the share controls.
  *  - OUTDOOR_SELFTEST_TRANSFER=<tour package>: switch the share on, pair a
- *    second app ("phone") with the real dialog, send a tour from it, remove
+ *    second app ("phone") with the real dialog, send tours from it, check what
+ *    Base shows of them (list, message, questions, a note being typed), remove
  *    the device, report, exit. The report holds no addresses, codes or folders.
+ *    With OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare|verify: the questions before
+ *    and after a restart of Base (see `transferPrepare`, `transferVerify`).
  *  - OUTDOOR_SELFTEST=<gpx file>: drive the real controls through a recording
  *    with a simulated receiver, report what the page shows, exit.
  *  - OUTDOOR_SELFTEST_TOURS=<zip>: import a tour package from Trail twice in
@@ -32,7 +35,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
-import { api, events, type Bbox } from "./api";
+import { api, events, type Bbox, type TransferEvent } from "./api";
 import { t } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
@@ -566,38 +569,231 @@ function errorCode(e: unknown): string {
   return /^timed out waiting for [a-z0-9 ]+$/.test(message) ? message : "unexpected";
 }
 
+/** What the transfer self-test looks at besides the dialog. */
+interface TransferTools {
+  pairing: PairingPanel;
+  tours: ToursPanel;
+  notes: NotesTab;
+  view: MapView;
+  /** The tour package the "phone" takes in. */
+  zip: string;
+}
+
+/** Where the transfer self-test keeps what it knows while the page is loaded again. */
+const TRANSFER_KEY = "zerogrid.selftest.transfer";
+/** The name of the "phone": shown as text, never as markup. */
+const PHONE_NAME = "<b>x</b>";
+/** Names of the tours the "phone" makes: quotes, markup and `$&` are text. */
+const PHONE_TOURS = ['Zwei „Gipfel“ <i>$&</i>', 'Drei <b>Seen</b> $1 "x"', "Vier '$&' & mehr"];
+
+/** What the first part of the transfer self-test hands to the one after the page was loaded again. */
+interface TransferStage {
+  report: Record<string, unknown>;
+  /** The ids of the tours the "phone" made. */
+  tours: string[];
+  /** The questions shown before: their ids and texts. */
+  questions: { id: string; text: string }[];
+}
+
+type ReceivedEvent = Extract<TransferEvent, { kind: "received" }>;
+type FailedEvent = Extract<TransferEvent, { kind: "failed" }>;
+
+const byId = (id: string) => document.getElementById(id) as HTMLElement;
+const trackIds = () => [...document.querySelectorAll<HTMLElement>("#track-list li[data-id]")].map((li) => li.dataset.id!);
+/** The questions on the page, not those whose answer was stored. */
+const questionItems = () => [...document.querySelectorAll<HTMLElement>("#transfer-questions li")].filter((li) => !li.hidden);
+const questionText = (item: Element) => item.querySelector(".text")?.textContent ?? "";
+const questionButtons = (item: Element) => [...item.querySelectorAll<HTMLButtonElement>("button")];
+/** The text of the message line without its button. */
+const messageLabel = () => byId("message").querySelector("span")?.textContent ?? byId("message").textContent ?? "";
+const showButton = () => byId("message").querySelector("button");
+const photoCount = () => document.querySelectorAll("#filmstrip button[data-id]").length;
+const receivedText = (name: string, device: string) => `Tour „${name}“ von „${device}“ empfangen`;
+const updatedText = (name: string, device: string) => `Tour „${name}“ von „${device}“ aktualisiert`;
+const changedText = (name: string, device: string) =>
+  `„${name}“ von ${device}: Der Track hat sich in Trail geändert. Track aus Trail übernehmen? Fotos und Notizen bleiben.`;
+const deletedText = (name: string, device: string) =>
+  `„${name}“ von ${device}: Diese Tour wurde in Base gelöscht. Neu anlegen?`;
+
+/** The code of the error the "phone" met, or null if it worked. */
+const phoneCall = (command: string, args: Record<string, unknown> = {}) =>
+  invoke(command, args).then(
+    () => null,
+    (e: unknown) => errorCode(e),
+  );
+
+/** The "phone" sends all its tours; a failure ends the test. */
+async function phoneResend(): Promise<void> {
+  const sent = await invoke<{ tours: number; error: string | null }>("selftest_phone_resend");
+  if (sent.error !== null) throw Object.assign(new Error("the phone could not send"), { code: "phone_send_failed" });
+}
+
+/** What the events say about received and failed tours. */
+async function watchTransfer(): Promise<{ received: ReceivedEvent[]; failed: FailedEvent[] }> {
+  const seen = { received: [] as ReceivedEvent[], failed: [] as FailedEvent[] };
+  await events.onTransfer((event) => {
+    if (event.kind === "received") seen.received.push(event);
+    else if (event.kind === "failed") seen.failed.push(event);
+  });
+  return seen;
+}
+
+/** What the user would see change: section, selection, ticks, map, open photo and place in the list. */
+function pageState(view: MapView, tours: ToursPanel): string {
+  const center = view.map.getCenter();
+  return JSON.stringify({
+    section: VIEWS.find((name) => !byId(`view-${name}`).hidden),
+    selected: tours.selected()?.record.id ?? null,
+    ticked: [...document.querySelectorAll<HTMLInputElement>("#track-list li[data-id] input:checked")]
+      .filter((input) => !input.disabled)
+      .map((input) => input.closest("li")!.dataset.id),
+    map: [center.lng, center.lat, view.map.getZoom(), view.map.getBearing(), view.map.getPitch()],
+    photo: byId("photo-viewer").hidden ? null : byId("photo-image").getAttribute("src"),
+    scroll: byId("track-list").scrollTop,
+  });
+}
+
 /**
  * Pairs a second app (the "phone") with Base through the real dialog and
- * controls. It looks at the page, not at the pairing key: the phone gets the
- * code on the Rust side.
+ * controls, lets it send tours, and checks what Base shows of what it
+ * receives: list, message, questions. It looks at the page, not at the pairing
+ * key: the phone gets the code on the Rust side. Around a restart it runs in
+ * two parts, see OUTDOOR_SELFTEST_TRANSFER_PHASE in the README.
  */
-async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<void> {
-  const el = (id: string) => document.getElementById(id) as HTMLElement;
+async function transferSelfTest(tools: TransferTools): Promise<void> {
+  const phase = await invoke<string | null>("selftest_transfer_phase");
+  const kept = sessionStorage.getItem(TRANSFER_KEY);
+  if (kept !== null) {
+    sessionStorage.removeItem(TRANSFER_KEY);
+    return transferSecond(tools, JSON.parse(kept) as TransferStage);
+  }
+  if (phase === "prepare") return transferPrepare(tools);
+  if (phase === "verify") return transferVerify(tools);
+  return transferFirst(tools);
+}
+
+/** Switches the share on and pairs the "phone" through the dialog. */
+async function pairThePhone(): Promise<void> {
+  const toggle = byId("share-on") as HTMLInputElement;
+  await openView("maps");
+  await until("share controls", () => !toggle.disabled);
+  clickElement(toggle);
+  await until("share url shown", () => !byId("share-details").hidden, 15_000);
+  const dialog = byId("pair-dialog") as HTMLDialogElement;
+  clickElement(byId("pair-open"));
+  await until("pair dialog", () => dialog.open && dialog.querySelector("#pair-qr svg") !== null);
+  const error = await phoneCall("selftest_phone_pair", { name: PHONE_NAME });
+  if (error !== null) throw Object.assign(new Error("pairing failed"), { code: "phone_pair_failed" });
+  await until("paired", () => !byId("pair-done").hidden, 15_000);
+  clickElement(byId("pair-close"));
+  await until("dialog closed", () => !dialog.open);
+}
+
+/** Switches the share off again. */
+async function shareOff(): Promise<void> {
+  const toggle = byId("share-on") as HTMLInputElement;
+  await openView("maps");
+  if (toggle.checked) clickElement(toggle);
+  await until("share off", () => !toggle.checked && byId("share-details").hidden && !toggle.disabled);
+}
+
+/** The tour the "phone" has not sent yet is sent, deleted in Base and sent again: Base asks. */
+async function transferPrepare(tools: TransferTools): Promise<void> {
+  const report: Record<string, unknown> = {};
+  try {
+    const used =
+      (await api.tracksList()).length > 0 ||
+      (await api.transferDevices()).length > 0 ||
+      (await api.transferQuestions()).length > 0;
+    if (used) throw Object.assign(new Error("test data"), { code: "folder_has_test_data" });
+    await pairThePhone();
+    const seen = await watchTransfer();
+    const first = await invoke<{ error: string | null }>("selftest_phone_send", { zip: tools.zip });
+    if (first.error !== null) throw Object.assign(new Error("send"), { code: "phone_send_failed" });
+    await until("first tour", () => seen.received.length >= 1);
+    const [changed] = seen.received;
+    // A changed track, and a tour that is deleted in Base: two questions.
+    await invoke("selftest_phone_track", { tour: changed!.track_id });
+    const [other] = await invoke<string[]>("selftest_phone_new_tours", { names: [PHONE_TOURS[0]] });
+    await phoneResend();
+    await until("second tour", () => seen.received.length >= 2);
+    await api.trackDelete(other!);
+    await tools.tours.refresh();
+    await phoneResend();
+    await until("two questions", () => questionItems().length === 2, 20_000);
+    const questions = await api.transferQuestions();
+    report.questions_prepared =
+      questions.length === 2 &&
+      questions.map((question) => question.kind).sort().join() === "changed,deleted" &&
+      questions.every((question) => question.device === PHONE_NAME);
+    await shareOff();
+    report.ok = report.questions_prepared === true;
+  } catch (e) {
+    report.ok = false;
+    report.error = errorCode(e);
+  }
+  await api.probeReport(report);
+}
+
+/** After a real restart of Base: the questions of `transferPrepare` are still there, on the page too. */
+async function transferVerify(tools: TransferTools): Promise<void> {
+  const report: Record<string, unknown> = {};
+  try {
+    if ((await api.transferDevices()).length === 0) {
+      throw Object.assign(new Error("no test data"), { code: "folder_has_no_test_data" });
+    }
+    const questions = await api.transferQuestions();
+    await openView("tours");
+    await until("questions shown", () => questionItems().length === questions.length, 20_000);
+    const shown = questionItems();
+    const expected = questions.map((question) =>
+      (question.kind === "changed" ? changedText : deletedText)(question.name ?? "", question.device),
+    );
+    report.questions_after_restart =
+      questions.length === 2 &&
+      questions.map((question) => question.kind).sort().join() === "changed,deleted" &&
+      questions.every((question) => question.name !== null && question.device === PHONE_NAME) &&
+      // In the order of the core, which is the order of the page.
+      shown.map(questionText).join("\n") === expected.join("\n") &&
+      shown.every((item) => questionButtons(item).length === 2 && questionButtons(item).every((b) => !b.disabled)) &&
+      document.querySelector("dialog[open]") === null &&
+      tools.tours.selected() === null;
+    report.ok = report.questions_after_restart === true;
+  } catch (e) {
+    report.ok = false;
+    report.error = errorCode(e);
+  }
+  await api.probeReport(report);
+}
+
+/** The first part of the whole self-test: pairing, receiving and the questions, up to the new page. */
+async function transferFirst(tools: TransferTools): Promise<void> {
+  const { pairing, tours, view, notes, zip } = tools;
+  const el = byId;
   const text = (id: string) => el(id).textContent ?? "";
   const toggle = () => el("share-on") as HTMLInputElement;
   const dialog = () => el("pair-dialog") as HTMLDialogElement;
   const qrShown = () => dialog().querySelector("#pair-qr svg") !== null;
   const rows = () => [...document.querySelectorAll<HTMLElement>("#device-list li")];
   const shareUrlShown = () => !el("share-details").hidden;
-  /** The code of the error the phone met, or null if it worked. */
-  const phone = (command: string, args: Record<string, unknown>) =>
-    invoke(command, args).then(
-      () => null,
-      (e: unknown) => errorCode(e),
-    );
+  const phone = phoneCall;
   const report: Record<string, unknown> = {};
   const asked: string[] = [];
   pairing.autoConfirm = (question) => {
     asked.push(question);
     return true;
   };
-  const name = "<b>x</b>";
+  const name = PHONE_NAME;
   const closeCalls = { count: 0 };
   const closeCode = api.transferPairClose;
   const countCloses: typeof api.transferPairClose = (id) => {
     closeCalls.count++;
     return closeCode(id);
   };
+  const realSetText = api.mediaSetText;
+  const realDetail = api.trackDetail;
+  const realAnswer = api.transferAnswer;
+  const realSetTours = view.setTours.bind(view);
   try {
     await openView("maps");
     await until("share controls", () => !toggle().disabled);
@@ -705,23 +901,425 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
     report.names_are_text = row.querySelector("b") === null && row.textContent?.includes(name) === true;
     report.layout_problems = layoutProblems();
 
-    // It sends a tour; the list shows when.
+    // It sends a tour while "Karten" is shown and nothing is selected; the list shows when.
+    const seen = await watchTransfer();
+    const kept = pageState(view, tours);
     const sent = await invoke<{ tours: number; error: string | null }>("selftest_phone_send", { zip });
     report.sent = sent;
     await until("last sent shown", () => (rows()[0]?.textContent ?? "").includes(t("devices.sent", { date: "" }).trim()));
     report.last_sent_shown = !(rows()[0]?.textContent ?? "").includes(t("devices.never"));
 
+    // --- a tour is received -------------------------------------------------
+    await until("first tour received", () => seen.received.length >= 1 && showButton() !== null);
+    const one = seen.received[0]!;
+    const tour1 = one.track_id;
+    const name1 = one.name ?? "";
+    await until("first message", () => messageLabel() === receivedText(name1, name));
+    const item1 = document.querySelector<HTMLElement>(`#track-list li[data-id="${tour1}"]`);
+    report.received_listed =
+      one.is_new &&
+      name1 !== "" &&
+      trackIds().join() === tour1 &&
+      item1?.querySelector(".name")?.textContent === name1 &&
+      messageLabel() === `Tour „${name1}“ von „${name}“ empfangen` &&
+      showButton()?.textContent === "Anzeigen" &&
+      el("message").querySelector("b") === null &&
+      pageState(view, tours) === kept;
+    let selectionKept = pageState(view, tours) === kept;
+
+    // "Anzeigen" opens the tour from "Karten".
+    clickElement(showButton()!);
+    await until("tour shown", () => tours.selected()?.record.id === tour1 && !el("view-tours").hidden);
+    await until("filmstrip", () => photoCount() >= 1);
+    await idle(view);
+    const fromMaps =
+      el("view-maps").hidden &&
+      document.querySelector(`#track-list li[data-id="${tour1}"]`)?.classList.contains("selected") === true &&
+      !showButton()?.disabled;
+
+    // A second tour, ticked, then the first one is selected with a photo open.
+    const [tour2] = await invoke<string[]>("selftest_phone_new_tours", { names: [PHONE_TOURS[0]] });
+    await phoneResend();
+    await until("second tour received", () => seen.received.length >= 2 && trackIds().includes(tour2!));
+    const tick = document.querySelector<HTMLInputElement>(`#track-list li[data-id="${tour2}"] input`)!;
+    clickElement(tick);
+    await until("second tour on the map", () => view.tourCount() === 2);
+    clickElement(document.querySelector<HTMLElement>("#filmstrip button[data-id]")!);
+    await until("photo open", () => !el("photo-viewer").hidden);
+    await idle(view);
+
+    // --- a note is being written in the tour that is received ------------------
+    // The text is being saved when the tour arrives; more is typed while it is loaded.
+    const saves: string[] = [];
+    const saveGate = gate();
+    let failSaves = false;
+    api.mediaSetText = async (id, text) => {
+      saves.push(text);
+      await saveGate.opened;
+      if (failSaves) throw { code: "storage", message: "refused by the self-test" };
+      return realSetText(id, text);
+    };
+    const loadGate = gate();
+    let holdLoads = false;
+    let held = 0;
+    api.trackDetail = async (id) => {
+      const detail = await realDetail(id);
+      if (holdLoads) {
+        held++;
+        await loadGate.opened;
+      }
+      return detail;
+    };
+    clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
+    await until("note open", () => !el("note-editor").hidden);
+    const area = el("note-text") as HTMLTextAreaElement;
+    const typed = `${area.value} – Zusatz`;
+    area.focus();
+    area.value = typed;
+    area.setSelectionRange(2, 6);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("save under way", () => saves.length === 1, 5000);
+    // A new name that was typed but not stored yet.
+    const nameField = el("track-name") as HTMLInputElement;
+    const typedName1 = `${nameField.value} neu`;
+    nameField.value = typedName1;
+    const before = pageState(view, tours);
+    const photosBefore = photoCount();
+    holdLoads = true;
+    await invoke("selftest_phone_photos", { tour: tour1, found: 1, lost: 0 });
+    await phoneResend();
+    await until("load under way", () => held >= 1);
+    holdLoads = false;
+    const more = typed.slice(0, 6) + "B" + typed.slice(6);
+    area.setRangeText("B", 6, 6, "end");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    loadGate.open();
+    await until("new photo shown", () => photoCount() === photosBefore + 1);
+    await until("update shown", () => messageLabel() === updatedText(name1, name));
+    await idle(view);
+    const kept4 = {
+      text: area.value === more,
+      cursor: area.selectionStart === 7 && area.selectionEnd === 7,
+      focus: document.activeElement === area,
+    };
+    selectionKept = selectionKept && pageState(view, tours) === before;
+    saveGate.open();
+    // Without the second text (it was lost) this ends the wait and the report says so.
+    await until("saves done", () => saves.length >= 2, 10_000).catch(() => undefined);
+    const flushed = await notes.flush(5000);
+    const note = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text");
+    report.name_untouched = nameField.value === typedName1;
+    report.note_untouched =
+      kept4.text &&
+      kept4.cursor &&
+      kept4.focus &&
+      area.value === more &&
+      saves.every((text) => text === typed || text === more) &&
+      flushed === "saved" &&
+      note?.record.text === more &&
+      photoCount() === photosBefore + 1;
+    api.trackDetail = realDetail;
+
+    // Photos that Base cannot take over are counted.
+    await invoke("selftest_phone_photos", { tour: tour1, found: 1, lost: 1 });
+    await phoneResend();
+    await until("one missing", () => messageLabel().endsWith(t("incoming.missing.one")));
+    const singular = seen.received.at(-1)!;
+    const singularText = messageLabel();
+    await invoke("selftest_phone_photos", { tour: tour1, found: 1, lost: 2 });
+    await phoneResend();
+    await until("three missing", () => messageLabel().endsWith("3 Fotos oder Notizen konnten nicht übernommen werden"));
+    const plural = seen.received.at(-1)!;
+    report.missing_shown =
+      singular.missing === 1 &&
+      singularText === `${updatedText(name1, name)} · 1 Foto oder Notiz konnte nicht übernommen werden` &&
+      plural.missing === 3 &&
+      messageLabel() === `${updatedText(name1, name)} · 3 Fotos oder Notizen konnten nicht übernommen werden`;
+    await idle(view);
+    selectionKept = selectionKept && pageState(view, tours) === before;
+    report.name_untouched = report.name_untouched === true && nameField.value === typedName1;
+
+    // Two tours at once: both are listed, the message names the one that came last. One has a photo.
+    const [tour3, tour4] = await invoke<string[]>("selftest_phone_new_tours", { names: [PHONE_TOURS[1], PHONE_TOURS[2]] });
+    await invoke("selftest_phone_photos", { tour: tour4, found: 1, lost: 0 });
+    const receivedBefore = seen.received.length;
+    await phoneResend();
+    await until("two tours received", () => seen.received.length >= receivedBefore + 2);
+    const last = seen.received.at(-1)!;
+    const lastName = last.track_id === tour3 ? PHONE_TOURS[1]! : PHONE_TOURS[2]!;
+    await until("message of the last", () => messageLabel() === receivedText(lastName, name));
+    report.two_receives_at_once =
+      trackIds().includes(tour3!) &&
+      trackIds().includes(tour4!) &&
+      [tour3, tour4].every((id) => seen.received.some((e) => e.track_id === id && e.is_new)) &&
+      showButton() !== null &&
+      el("message").querySelector("b") === null &&
+      el("message").querySelector("i") === null;
+
+    // "Anzeigen" saves an open note first. If that fails, nothing changes and it says so.
+    area.setRangeText("Z", 0, 0, "end");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    failSaves = true;
+    const beforeShow = pageState(view, tours);
+    clickElement(showButton()!);
+    await until("refused", () => messageLabel() === t("incoming.unsaved"));
+    await idle(view);
+    const refused = pageState(view, tours) === beforeShow && showButton() === null && tours.selected()?.record.id === tour1;
+    failSaves = false;
+    // The next update of the tour brings the button again; now the note is saved first.
+    await invoke("selftest_phone_photos", { tour: last.track_id, found: 1, lost: 0 });
+    await phoneResend();
+    await until("update message", () => showButton() !== null && messageLabel().startsWith("Tour „"));
+    clickElement(showButton()!);
+    await until("tour shown from tours", () => tours.selected()?.record.id === last.track_id);
+    const saved = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text");
+    report.show_opens_tour =
+      fromMaps &&
+      refused &&
+      saved?.record.text === `Z${more}` &&
+      el("view-maps").hidden &&
+      !el("view-tours").hidden;
+    await idle(view);
+
+    // --- questions ---------------------------------------------------------------
+    // The track of the ticked tour is changed: a question, which does not take the focus.
+    api.mediaSetText = realSetText;
+    const name2 = PHONE_TOURS[0]!;
+    const answers: string[] = [];
+    api.transferAnswer = (id, yes) => {
+      answers.push(`${id}:${yes}`);
+      return realAnswer(id, yes);
+    };
+    const drawn: { id: string }[][] = [];
+    view.setTours = (lines) => {
+      drawn.push(lines.map(({ id }) => ({ id })));
+      realSetTours(lines);
+    };
+    const field = el("track-name") as HTMLInputElement;
+    field.focus();
+    const typedName = `${field.value} neu`;
+    field.value = typedName;
+    await invoke("selftest_phone_track", { tour: tour2 });
+    await phoneResend();
+    await until("question", () => questionItems().length === 1, 20_000);
+    const [asking] = questionItems();
+    const [yes, no] = questionButtons(asking!);
+    report.questions_shown_without_dialog =
+      questionText(asking!) === changedText(name2, name) &&
+      yes?.textContent === "Ja" &&
+      no?.textContent === "Nein" &&
+      !yes!.disabled &&
+      !no!.disabled &&
+      !el("transfer-questions").hidden &&
+      (el("transfer-questions").compareDocumentPosition(el("track-list")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+      document.querySelector("dialog[open]") === null &&
+      document.activeElement === field &&
+      field.value === typedName &&
+      asking!.querySelector("b") === null;
+    // "Ja", clicked twice: one answer, both buttons disabled at once.
+    const detailCalls: string[] = [];
+    api.trackDetail = async (id) => {
+      detailCalls.push(id);
+      return realDetail(id);
+    };
+    const receivedAt = seen.received.length;
+    const drawnAt = drawn.length;
+    clickElement(yes!);
+    const disabledAtOnce = yes!.disabled && no!.disabled;
+    clickElement(yes!);
+    await until("answered", () => seen.received.length > receivedAt);
+    await until("updated message", () => messageLabel() === updatedText(name2, name));
+    const replaced = seen.received.at(-1)!;
+    // The tour is only ticked: its line is drawn again from a new load, and no other tour is loaded.
+    const ticked =
+      replaced.track_id === tour2 &&
+      !replaced.is_new &&
+      replaced.added === 0 &&
+      detailCalls.includes(tour2!) &&
+      detailCalls.every((id) => id === tour2) &&
+      drawn.slice(drawnAt).some((lines) => lines.some(({ id }) => id === tour2));
+    api.trackDetail = realDetail;
+    const yesAnswered = answers.length === 1 && disabledAtOnce && questionItems().length === 0;
+    selectionKept = selectionKept && ticked && field.value === typedName;
+    await idle(view);
+
+    // A question replaced by a newer one is a new line with usable buttons.
+    await invoke("selftest_phone_track", { tour: tour2 });
+    await phoneResend();
+    await until("second question", () => questionItems().length === 1, 20_000);
+    const oldItem = questionItems()[0]!;
+    const oldId = oldItem.dataset.id!;
+    const hold = gate();
+    api.transferAnswer = async () => {
+      await hold.opened;
+      throw { code: "storage", message: "gone" };
+    };
+    clickElement(questionButtons(oldItem)[0]!);
+    const oldBusy = questionButtons(oldItem).every((button) => button.disabled);
+    await invoke("selftest_phone_track", { tour: tour2 });
+    await phoneResend();
+    await until("replacing question", () => questionItems().some((item) => item.dataset.id !== oldId), 20_000);
+    const newItem = questionItems().find((item) => item.dataset.id !== oldId)!;
+    const replacedAt = questionItems().length === 1 && !oldItem.isConnected;
+    hold.open();
+    await until("old answer ended", () => !questionButtons(oldItem).some((button) => button.disabled) || !oldItem.isConnected);
+    api.transferAnswer = (id, yes) => {
+      answers.push(`${id}:${yes}`);
+      return realAnswer(id, yes);
+    };
+    report.question_replaced =
+      oldBusy &&
+      replacedAt &&
+      questionButtons(newItem).length === 2 &&
+      questionButtons(newItem).every((button) => !button.disabled) &&
+      questionItems().length === 1 &&
+      questionText(newItem) === changedText(name2, name);
+
+    // Two tours are deleted in Base and sent again: two more questions, three in all.
+    await api.trackDelete(tour3!);
+    await api.trackDelete(tour4!);
+    await tours.refresh();
+    await phoneResend();
+    await until("three questions", () => questionItems().length === 3, 20_000);
+    const shown = questionItems().map((item) => ({ id: item.dataset.id!, text: questionText(item) }));
+    // In the order the core lists them, which is not the order they came in.
+    const wantedTexts = [
+      changedText(name2, name),
+      deletedText(PHONE_TOURS[1]!, name),
+      deletedText(PHONE_TOURS[2]!, name),
+    ];
+    report.questions_texts_right = shown.map((one) => one.text).sort().join("\n") === wantedTexts.sort().join("\n");
+    report.selection_kept = selectionKept;
+    report.yes_answered_once = yesAnswered;
+    api.transferAnswer = realAnswer;
+    view.setTours = realSetTours;
+
+    // The page is loaded again: the questions come back.
+    const stage: TransferStage = { report, tours: [tour1, tour2!, tour3!, tour4!], questions: shown };
+    sessionStorage.setItem(TRANSFER_KEY, JSON.stringify(stage));
+    location.reload();
+    return;
+  } catch (e) {
+    report.ok = false;
+    // Only the code or the fixed name of the step: messages can hold paths and addresses.
+    report.error = errorCode(e);
+  }
+  api.mediaSetText = realSetText;
+  api.trackDetail = realDetail;
+  api.transferAnswer = realAnswer;
+  view.setTours = realSetTours;
+  api.transferPairClose = closeCode;
+  await api.probeReport(report);
+}
+
+/** The second part: the page was loaded again; answers, the failing one, and the end of the pairing checks. */
+async function transferSecond(tools: TransferTools, stage: TransferStage): Promise<void> {
+  const { pairing } = tools;
+  const el = byId;
+  const toggle = () => el("share-on") as HTMLInputElement;
+  const dialog = () => el("pair-dialog") as HTMLDialogElement;
+  const qrShown = () => dialog().querySelector("#pair-qr svg") !== null;
+  const rows = () => [...document.querySelectorAll<HTMLElement>("#device-list li")];
+  const shareUrlShown = () => !el("share-details").hidden;
+  const { report } = stage;
+  const name = PHONE_NAME;
+  const asked: string[] = [];
+  pairing.autoConfirm = (question) => {
+    asked.push(question);
+    return true;
+  };
+  const closeCode = api.transferPairClose;
+  const realAnswer = api.transferAnswer;
+  const answers: string[] = [];
+  api.transferAnswer = (id, yes) => {
+    answers.push(`${id}:${yes}`);
+    return realAnswer(id, yes);
+  };
+  try {
+    const seen = await watchTransfer();
+    // --- after loading the page again ----------------------------------------------
+    const find = (wanted: string) => stage.questions.find((one) => one.text === wanted)!;
+    const changed = find(changedText(PHONE_TOURS[0]!, name));
+    const deleted3 = find(deletedText(PHONE_TOURS[1]!, name));
+    const deleted4 = find(deletedText(PHONE_TOURS[2]!, name));
+    const there = questionItems();
+    report.questions_after_reload =
+      there.map((item) => item.dataset.id).join() === stage.questions.map((one) => one.id).join() &&
+      there.map(questionText).join("\n") === stage.questions.map((one) => one.text).join("\n") &&
+      there.every((item) => questionButtons(item).length === 2 && questionButtons(item).every((b) => !b.disabled)) &&
+      document.querySelector("dialog[open]") === null;
+    const item = (id: string) => document.querySelector<HTMLElement>(`#transfer-questions li[data-id="${id}"]`);
+    const answer = async (id: string, yes: boolean) => {
+      const line = item(id)!;
+      const [ja, nein] = questionButtons(line);
+      const before = answers.length;
+      clickElement(yes ? ja! : nein!);
+      const disabled = ja!.disabled && nein!.disabled;
+      clickElement(yes ? ja! : nein!);
+      clickElement(yes ? nein! : ja!);
+      await until("answer sent", () => answers.length > before);
+      return disabled && answers.length === before + 1;
+    };
+
+    // "Nein" to the changed track and to the deleted tour: nothing is changed.
+    const recordsBefore = (await api.tracksList()).length;
+    const noChanged = await answer(changed.id, false);
+    const noDeleted = await answer(deleted3.id, false);
+    await until("two answered", () => questionItems().length === 1);
+    const stillAsked = (await api.transferQuestions()).map((question) => question.upload_id);
+    const declined = noChanged && noDeleted && stillAsked.join() === deleted4.id;
+    const unchanged = (await api.tracksList()).length === recordsBefore;
+
+    // "Ja" to the deleted tour fails: its photo cannot be stored. The question is there again.
+    await invoke("selftest_media_readonly", { on: true });
+    let again = false;
+    try {
+      const old = item(deleted4.id)!;
+      const failedBefore = seen.failed.length;
+      clickElement(questionButtons(old)[0]!);
+      await until("failure", () => seen.failed.length > failedBefore, 20_000);
+      await until("question again", () => {
+        const line = item(deleted4.id);
+        return line !== null && line !== old && !line.hidden;
+      });
+      const line = item(deleted4.id)!;
+      again =
+        messageLabel().startsWith(`Eine Tour von „${name}“ konnte nicht übernommen werden`) &&
+        el("message").classList.contains("error") &&
+        questionItems().length === 1 &&
+        questionButtons(line).every((button) => !button.disabled) &&
+        questionText(line) === deleted4.text;
+    } finally {
+      await invoke("selftest_media_readonly", { on: false });
+    }
+    report.failed_answer_shown_again = again;
+    const yesDeleted = await answer(deleted4.id, true);
+    await until("tour created again", () => seen.received.some((e) => e.is_new && e.track_id === stage.tours[3]) && trackIds().includes(stage.tours[3]!));
+    await until("question gone", () => questionItems().length === 0);
+    report.answers_work =
+      declined &&
+      unchanged &&
+      yesDeleted &&
+      stage.report.yes_answered_once === true &&
+      trackIds().includes(stage.tours[3]!) &&
+      !trackIds().includes(stage.tours[2]!) &&
+      (await api.transferQuestions()).length === 0 &&
+      el("transfer-questions").hidden;
+
+    // --- the rest of the pairing --------------------------------------------------
+    await openView("maps");
+    await until("device listed", () => rows().length === 1);
     // A device that was removed can send nothing any more.
     clickElement(rows()[0]!.querySelector("button") as HTMLElement);
     await until("device removed", () => rows().length === 0);
     report.remove_asked = asked.length === 1 && asked[0] === t("devices.remove.confirm", { name });
     report.devices_after_remove = (await api.transferDevices()).length;
-    const again = await invoke<{ tours: number; error: string | null }>("selftest_phone_send", { zip }).catch(
+    const again2 = await invoke<{ tours: number; error: string | null }>("selftest_phone_send", { zip: tools.zip }).catch(
       (e: unknown) => ({ tours: 0, error: errorCode(e) }),
     );
-    report.removed_error = again.error;
+    report.removed_error = again2.error;
     report.device_removed_cannot_send =
-      again.error !== null && again.error !== "transfer_unreachable" && report.devices_after_remove === 0;
+      again2.error !== null && again2.error !== "transfer_unreachable" && report.devices_after_remove === 0;
 
     // The share goes off while a code is shown, and the page's request to close it is lost.
     clickElement(el("pair-open"));
@@ -733,7 +1331,7 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
     report.qr_gone_after_share_off = !dialog().open && !qrShown();
     clickElement(toggle());
     await until("share url shown", shareUrlShown, 15_000);
-    const offError = await phone("selftest_phone_pair", { name: "after off" });
+    const offError = await phoneCall("selftest_phone_pair", { name: "after off" });
     report.off_code_error = offError;
     report.code_gone_after_share_off =
       report.qr_gone_after_share_off === true &&
@@ -745,6 +1343,7 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
     clickElement(toggle());
     await until("share off", () => !toggle().checked && !shareUrlShown() && !toggle().disabled);
     report.running_after_off = (await invoke<{ running: boolean }>("share_status")).running;
+    const sent = report.sent as { tours: number; error: string | null };
     report.ok =
       report.pairing_hidden_while_off === true &&
       report.autostart_saved === true &&
@@ -765,15 +1364,30 @@ async function transferSelfTest(pairing: PairingPanel, zip: string): Promise<voi
       report.remove_asked === true &&
       report.device_removed_cannot_send === true &&
       report.code_gone_after_share_off === true &&
-      report.running_after_off === false;
+      report.running_after_off === false &&
+      report.received_listed === true &&
+      report.selection_kept === true &&
+      report.name_untouched === true &&
+      report.show_opens_tour === true &&
+      report.note_untouched === true &&
+      report.questions_shown_without_dialog === true &&
+      report.questions_texts_right === true &&
+      report.questions_after_reload === true &&
+      report.answers_work === true &&
+      report.failed_answer_shown_again === true &&
+      report.question_replaced === true &&
+      report.missing_shown === true &&
+      report.two_receives_at_once === true;
   } catch (e) {
     report.ok = false;
-    // Only the code or the fixed name of the step: messages can hold paths and addresses.
     report.error = errorCode(e);
   }
+  await invoke("selftest_media_readonly", { on: false }).catch(() => undefined);
+  api.transferAnswer = realAnswer;
   api.transferPairClose = closeCode;
   await api.probeReport(report);
 }
+
 
 /** Saves a picture of the map once everything in view is drawn (OUTDOOR_SNAPSHOT). */
 async function snapshot(view: MapView, target: [number, number, number] | null, style: string | null): Promise<void> {
@@ -3144,7 +3758,7 @@ export async function runDiagnostics(
   const tours = await invoke<string | null>("selftest_tours");
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
   const transfer = await invoke<string | null>("selftest_transfer");
-  if (transfer) return transferSelfTest(pairing, transfer);
+  if (transfer) return transferSelfTest({ pairing, tours: toursPanel, notes, view, zip: transfer });
   const close = await invoke<string | null>("selftest_close");
   if (close) return closeSelfTest(toursPanel, close);
   const search = await invoke<string | null>("selftest_search");
