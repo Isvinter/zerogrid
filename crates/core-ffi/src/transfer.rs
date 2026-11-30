@@ -336,7 +336,8 @@ impl CoreApp {
     /// that one needs, which can be minutes; that wait ends, with `false`, as
     /// soon as a sending or a pairing change begins. So run only one refresh
     /// at a time and do not start another while one is running. Then it
-    /// returns `false` without a request if no tour waits. Otherwise it
+    /// returns `false` without a request if not paired or if no tour waits.
+    /// Otherwise it
     /// blocks while it talks to Base, and a tour can take several requests:
     /// one about a newer upload, one about the upload that waits (for a tour
     /// from an earlier pairing a `compare` instead), and a `hello` before
@@ -373,7 +374,13 @@ impl CoreApp {
     /// single tour is in its `SentTourInfo`; this only fails if nothing could
     /// be begun: `transfer_not_paired`, `transfer_busy` (a sending or a pairing
     /// is running; it does not touch that one), `track_id` for an id that is no
-    /// tour id, or a failure of the database.
+    /// tour id, or a failure of the database. A failure of the database can
+    /// also come later, when the status of a tour cannot be read. If at least
+    /// one tour has its result by then, the call does not throw: it returns
+    /// those results and the code of the error in `stopped`, and the tour that
+    /// failed is missing from them. Otherwise it throws that error. After a
+    /// thrown error some tours may have been sent all the same, so read
+    /// `tour_transfers` again.
     ///
     /// From the moment this call has been let through, which is before it
     /// reads the pairing or reports anything, `pause_sending` and
@@ -381,7 +388,9 @@ impl CoreApp {
     /// was running. A call from then on takes effect at the next step of the
     /// core: before each request, between two pieces of a package, while the
     /// package is written and while it waits to try again. One that comes in
-    /// before the first step means that nothing is reported.
+    /// before the first step reports no progress, except that an earlier
+    /// upload of the tour which Base is already importing is not cancelled:
+    /// `importing` is reported while its result is awaited.
     pub fn send_tours(
         &self,
         tours: Vec<TourToSendInput>,
@@ -415,8 +424,11 @@ impl CoreApp {
     /// package, also after `pause_sending`: `send_tours` returns `cancelled` in
     /// `stopped`, after it has deleted them, which takes up to 1 s more. A
     /// tour that Base is already importing cannot be cancelled; its result is
-    /// waited for. Without a sending it does nothing, also for the next one.
-    /// Returns at once; works from any thread and from `on_progress`.
+    /// waited for, and `stopped` is then `None` if that was the last tour, or
+    /// `cancelled` if more tours follow; if `pause_sending` came first, it
+    /// is `paused`, as a pause is still heeded while waiting for the result.
+    /// Without a sending it does nothing, also for the next one. Returns at
+    /// once; works from any thread and from `on_progress`.
     pub fn cancel_sending(&self) {
         if let Some(control) = self.transfer.running() {
             control.cancel();

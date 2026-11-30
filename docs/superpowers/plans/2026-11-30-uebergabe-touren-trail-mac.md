@@ -22,11 +22,16 @@ Stand: 2026-11-30 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Pla
   bb9efcb `Keep newer tour names, lists and details while tours arrive`,
   404651e `Read the tour list one at a time and track typed names`,
   3cae9b5 `Open no tour over a name typed while waiting`.
-- Task 8 (FFI, Doku, Übergabe): `Expose tour transfer to Trail and document it` (dieser Commit).
-  `crates/core-ffi/src/transfer.rs`, Tests `crates/core-ffi/tests/transfer.rs`, README (Base empfängt,
-  Testprogramme, fehlende Verschlüsselung; Trail nur als „kommt mit Meilenstein 2“).
-- `cargo test --workspace`: 1350 Tests grün, 4 ignoriert; Clippy, `cargo fmt --all --check` und
-  `pnpm build` in `apps/base/ui` sauber.
+- Task 8 (FFI, Doku, Übergabe) besteht aus mehreren Commits: 7fb493a `Expose tour transfer to Trail and
+  document it` (`crates/core-ffi/src/transfer.rs`, Tests `crates/core-ffi/tests/transfer.rs`, README: Base
+  empfängt, Testprogramme, fehlende Verschlüsselung; Trail nur als „kommt mit Meilenstein 2“), e0d0ec8
+  `Correct the transfer examples, codes and waiting rules` und die Commits der Schlussrunde
+  (`Reject empty data folders and tighten the transfer edges`, `Make the transfer examples safe to paste
+  and correct the handover`, `Handle quota errors and listener panics in the receiver`).
+- `cargo test --workspace`: 1357 Tests grün, 4 ignoriert; Clippy, `cargo fmt --all --check` und `pnpm build` in
+  `apps/base/ui` sauber. Die Zahl gehört zum Stand nach dem letzten Commit der Schlussrunde (`Handle quota
+  errors and listener panics in the receiver`); davor, nach 7fb493a und e0d0ec8, waren es 1350 Tests und
+  4 ignorierte.
 
 ## Weiter (erste Schritte auf dem Mac)
 
@@ -82,7 +87,7 @@ Thread: in `Task.detached`, nie auf dem Main-Thread. Es gibt keine Sperre, die T
 | `sendTours` | die ganze Übertragung: Sekunden bis Stunden (ein Paket von Gigabytes). Der Observer läuft auf diesem Thread. Gibt zurück, wenn alle Touren fertig oder gestoppt sind |
 | `pairWithBase` | Base: ein `hello` und die Kopplungsanfrage, jede bis 5 s für den Namen, bis 5 s zum Verbinden und bis 120 s insgesamt. Hat Base einmal geantwortet, wird ein gescheiterter Versuch nach 1, 2 und 4 s wiederholt, jedes Mal mit neuem `hello`: insgesamt gut über 2 min. Eine Adresse, an der niemand antwortet, scheitert dagegen gleich im ersten Versuch (`transfer_unreachable`). Lässt sich nicht abbrechen. Schreibt die Datenbank |
 | `unpairBase` | Datenbank und Löschen der Pakete: einen Moment |
-| `refreshWaiting` | 1. **eine andere Auffrischung im selben Ordner**: Davor wartet der Aufruf, so lange sie braucht (Minuten sind möglich); das Warten endet mit `false`, sobald ein Senden oder eine Kopplung beginnt. 2. Bei laufendem `sendTours` oder laufender Kopplung: sofort `false`, ohne Anfrage. 3. Ohne wartende Tour: `false`, ohne Anfrage. 4. Sonst Anfragen an Base, je wartender Tour **mehrere**: eine zu einem neueren Upload, eine zum wartenden Upload (bei einer Tour aus einer früheren Kopplung stattdessen ein `compare`), und vor jeder, für die keine kürzlich bestätigte Sitzung da ist, ein `hello` (an beiden Adressen: Sendeadresse und Adresse der Karten). Jedes `hello` und jede Anfrage hat die Grenzen von `pairWithBase` (5 s Name, 5 s Verbinden, 120 s insgesamt), und nach einer Antwort von Base wird ein gescheiterter Versuch nach 1, 2 und 4 s wiederholt. Beginnt ein Senden oder eine Kopplung, endet sie nach einem Moment mit dem, was sie bis dahin erfahren hat |
+| `refreshWaiting` | 1. **eine andere Auffrischung im selben Ordner**: Davor wartet der Aufruf, so lange sie braucht (Minuten sind möglich); das Warten endet mit `false`, sobald ein Senden oder eine Kopplung beginnt. 2. Bei laufendem `sendTours` oder laufender Kopplung: sofort `false`, ohne Anfrage. 3. Ohne Kopplung oder ohne wartende Tour: `false`, ohne Anfrage. 4. Sonst Anfragen an Base, je wartender Tour **mehrere**: eine zu einem neueren Upload, eine zum wartenden Upload (bei einer Tour aus einer früheren Kopplung stattdessen ein `compare`), und vor jeder, für die keine kürzlich bestätigte Sitzung da ist, ein `hello` (an beiden Adressen: Sendeadresse und Adresse der Karten). Jedes `hello` und jede Anfrage hat die Grenzen von `pairWithBase` (5 s Name, 5 s Verbinden, 120 s insgesamt), und nach einer Antwort von Base wird ein gescheiterter Versuch nach 1, 2 und 4 s wiederholt. Beginnt ein Senden oder eine Kopplung, endet sie nach einem Moment mit dem, was sie bis dahin erfahren hat |
 | `tourTransfers`, `pairedBase` | nur Datenbank, kurz (warten nur auf andere kurze Zugriffe). `tourTransfers` ist ohne Kopplung leer |
 | `outboxDir` | legt den Ordner an, nur Platte |
 | `isPairCode` | nichts; reine Prüfung der Form |
@@ -107,7 +112,9 @@ zurückgegeben noch protokolliert. Die Adresse der Karten ist keiner.
   und bevor es den ersten Fortschritt meldet. Ein Aufruf davor hat keine Wirkung (es läuft ja nichts), ein
   Aufruf danach gilt für dieses Senden: Er wirkt am nächsten Prüfpunkt des Kerns, also vor jeder Anfrage,
   zwischen den Stücken, beim Schreiben des Pakets und beim Warten zwischen zwei Versuchen. Kommt der
-  Aufruf vor der ersten Prüfung, wird gar kein Fortschritt mehr gemeldet.
+  Aufruf vor der ersten Prüfung, wird kein Fortschritt mehr gemeldet. Ausnahme: Importiert Base schon einen
+  früheren Upload der ersten Tour, lässt der sich nicht abbrechen; dann wird `importing` gemeldet, bis sein
+  Ergebnis da ist.
 - Ein zweites `sendTours` (oder eine Kopplung), während eines läuft, scheitert sofort mit
   `transfer_busy` und ändert nichts am laufenden: Dessen Steuerung bleibt die eingetragene, und ein Senden,
   das endet, trägt nur die eigene aus. `pauseSending()` danach erreicht also noch das erste. Die
@@ -115,7 +122,9 @@ zurückgegeben noch protokolliert. Die Adresse der Karten ist keiner.
 - Pause: `stopped == "paused"`; Upload und Paket bleiben, das nächste `sendTours` setzt fort. Abbruch:
   `stopped == "cancelled"`; Upload und Paket werden gelöscht, das dauert bis zu 1 s länger, bevor
   `sendTours` zurückkehrt. Eine Tour, die Base gerade importiert, lässt sich nicht abbrechen; ihr Ergebnis
-  wird abgewartet (bei einer Pause nicht).
+  wird abgewartet. Kam vorher eine Pause, endet das Warten mit `paused` (die Pause gilt noch, der Abbruch
+  nicht). Ohne Pause hat `stopped` danach `cancelled`, wenn noch Touren folgen, und `nil`, wenn es die letzte
+  war.
 - **`onProgress`:** wird ohne irgendeine Sperre aufgerufen, auf dem Thread von `sendTours`, zwischen zwei
   Schritten. Der Observer darf jede Methode aufrufen. Es gilt: `pauseSending`, `cancelSending`,
   `tourTransfers`, `pairedBase`, `isPairCode`, `outboxDir` gehen normal. `sendTours`, `pairWithBase` und
@@ -146,14 +155,18 @@ zurückgegeben noch protokolliert. Die Adresse der Karten ist keiner.
 - **„Wartet“:** In Base liegt eine Rückfrage zu dieser Tour offen: „Track aus Trail übernehmen?“ (der Track
   hat sich geändert) oder „Neu anlegen?“ (die Tour wurde in Base gelöscht). Trail fragt Base nicht von
   allein. `refreshWaiting()` holt die Antwort; je nach Antwort wird der Status `sent`, `incomplete` oder
-  `deleted_in_base`, oder die Tour wartet weiter. Es gibt `true` zurück, wenn sich ein Status geändert hat. Plan: beim Öffnen der Liste, nur wenn eine Tour
+  `deleted_in_base`, oder die Tour wartet weiter. Hat sich die Tour seit der Frage geändert, folgt auf
+  `sent` oder `incomplete` gleich `updates`. Ist der Upload ersetzt worden, gescheitert oder bei Base
+  vergessen, gilt der Stand von davor wieder (`not_sent`, `updates` oder was das Senden zuvor ergeben
+  hatte). Es gibt `true` zurück, wenn sich ein Status geändert hat. Plan: beim Öffnen der Liste, nur wenn eine Tour
   `waiting` ist (`testListOpenedAsksOnlyWhenWaiting`).
 - **Nach erneutem Koppeln:** Der Status bleibt je Base erhalten. Gehörte eine Rückfrage zu einer früheren
   Kopplung (anderes Gerät in Base), kann Base sie nicht mehr diesem Gerät zuordnen. Sie endet nur, wenn
   Base inzwischen alles hat (`sent`) oder etwas Neueres gesendet wurde. Wurde die Tour in Base gelöscht und
   die Antwort war „Nein“, bleibt sie `waiting`, bis die Tour einmal von sich aus (einzeln, nicht im Sammeln)
   gesendet wird; dann fragt Base noch einmal.
-- Ein Wechsel der Kopplung (andere Base) verwirft halb gesendete Uploads, nicht den Status der Touren.
+- Eine neue Kopplung (auch mit derselben Base und einem neuen Code) und `unpairBase` verwerfen halb
+  gesendete Uploads, nicht den Status der Touren. Der Status wird je Base gespeichert.
 
 ### Fehlercodes
 
@@ -175,7 +188,7 @@ Mit Text in der Tabelle von Task 9 (der Kern erzeugt jeden davon):
 | `export_no_space` | auf dem iPhone ist nicht genug Platz für das Paket |
 | `transfer_version` | Trail und Base sprechen andere Protokollversionen |
 | `transfer_pair_code` | `pairWithBase` bekam keinen Code von Base (Form falsch oder Adresse unbrauchbar; `isPairCode` sagt das vorher) |
-| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt |
+| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt. Auch, wenn Base zwischen dem Speichern des Geräts und der wiederholten Kopplungsanfrage neu startet (R10, sehr selten, nichts geht verloren): Der Nutzer koppelt mit einem neuen Code und entfernt das alte Gerät in Base |
 | `transfer_pair_used` | ein anderes Gerät hat den Code schon benutzt |
 | `transfer_rejected` | Base hat die Anfrage oder das Paket abgelehnt (Paket beim Import als kaputt erkannt, `bad_request`) |
 | `cancelled` | nur in `stopped`: `cancelSending()`; keine Meldung zeigen |
@@ -189,7 +202,7 @@ Nicht in der Tabelle von Task 9, also der allgemeine Text „Senden ist fehlgesc
 |---|---|
 | `transfer_busy` | ein Senden oder eine Kopplung läuft schon (auch aus `onProgress`). Trail verhindert das selbst (`testOnlyOneSendAtATime`); sehen sollte man ihn nicht |
 | `transfer_internal` | Base antwortet unverständlich, mit einem unbekannten Code oder gegen das Protokoll; auch wenn das Gerät keine Zufallswerte bekommt |
-| `storage` | Fehler der Datenbank (beim Senden heißt ein voller Speicher `export_no_space`) |
+| `storage` | Fehler der Datenbank. Ein voller Speicher heißt `export_no_space`, aber nur beim Senden (und in `refreshWaiting`); `pairWithBase` und `unpairBase` melden dann `storage` |
 | `export_failed` | das Paket konnte nicht geschrieben werden (kein Platzmangel) |
 | `recording_active` | die Tour wird gerade aufgezeichnet; der Knopf gehört dort gar nicht hin |
 | `track_id` | eine ID in `tours` ist keine Tour-ID (nur beim Aufruf, nichts begonnen) |
@@ -205,10 +218,10 @@ siehe Bericht):
 | `pairWithBase` | `transfer_pair_code`, `transfer_pair_expired` (auch wenn Base den Code nicht kennt), `transfer_pair_used`, `transfer_unreachable`, `transfer_interrupted`, `transfer_wrong_base`, `transfer_version`, `transfer_rejected`, `transfer_internal`, `transfer_busy`, `storage`. Nie `transfer_not_paired` |
 | `unpairBase` | `transfer_busy`, `storage` |
 | `pairedBase`, `tourTransfers` | `storage` |
-| `refreshWaiting` | `transfer_*`, `storage`, `export_no_space` (ein Fehler wird nur gemeldet, wenn sich kein Status geändert hat) |
+| `refreshWaiting` | `transfer_unreachable`, `transfer_interrupted`, `transfer_not_paired`, `transfer_wrong_base`, `transfer_version`, `transfer_base_full`, `transfer_rejected`, `transfer_internal`, `storage`, `export_no_space` (ein Fehler wird nur gemeldet, wenn sich kein Status geändert hat). Nie `transfer_busy` und `transfer_pair_code`; `transfer_pair_used` und `transfer_pair_expired` nur, wenn Base sie zu einer anderen Anfrage als der Kopplung signiert, was die echte Base nicht tut |
 | `outboxDir`, `isPairCode`, `pauseSending`, `cancelSending` | werfen nichts |
-| `sendTours`, der Aufruf selbst | `track_id`, `transfer_busy`, `transfer_not_paired`, `transfer_internal`, `storage`, `export_no_space` (beim Lesen des Status am Ende) |
-| `sendTours`, je Tour in `error` | alle `transfer_*`, `export_no_space`, `export_failed`, `recording_active`, `tour_package`, `gpx`, `region_io`, `region_archive`, `region_elevation`, `storage` |
+| `sendTours`, der Aufruf selbst | `track_id`, `transfer_busy`, `transfer_not_paired`, `transfer_internal`, `storage`, `export_no_space`. Die beiden letzten kommen auch beim Lesen des Status am Ende: Hat bis dahin schon eine Tour ihr Ergebnis, wirft der Aufruf nicht, sondern gibt diese Ergebnisse zurück, mit dem Code in `stopped` (die Tour, deren Status sich nicht lesen ließ, fehlt dann); sonst wirft er den Fehler. **Nach einem geworfenen `sendTours` `tourTransfers()` neu laden:** Touren können trotzdem schon gesendet sein |
+| `sendTours`, je Tour in `error` | `transfer_unreachable`, `transfer_interrupted`, `transfer_not_paired`, `transfer_wrong_base`, `transfer_version`, `transfer_base_full`, `transfer_rejected`, `transfer_internal` (nie `transfer_busy` und `transfer_pair_code`; `transfer_pair_used` und `transfer_pair_expired` nur wie bei `refreshWaiting`), `export_no_space`, `export_failed`, `recording_active`, `tour_package`, `gpx`, `region_io`, `region_archive`, `region_elevation`, `storage` |
 
 Beim Senden mehrerer Touren: Ein Fehler beendet auch die übrigen (`stopped` bekommt denselben Code), wenn er
 mit `transfer_` beginnt, außer `transfer_rejected` und `transfer_internal`, und bei `export_no_space`. Alle
@@ -222,34 +235,72 @@ anderen Fehler (`recording_active`, `export_failed`, `storage`, …) betreffen n
   Vorlage nehmen (`core-share` bleibt nur Dev-Abhängigkeit von `core-ffi`).
 - **Für die UI-Tests auf dem Mac:** `share-serve --data <neuer Ordner aus mktemp -d> --port <port> --pair`
   (`cargo run -p core-share --bin share-serve`) gibt `serving http://127.0.0.1:<port>/` und
-  `pair <code>` aus und nimmt Touren an. Der Code gilt einmal und 10 Minuten und enthält den Schlüssel:
+  `pair <code>` aus und nimmt Touren an. **Der Code enthält die Adresse `127.0.0.1`:** Er taugt für
+  `tour-send` und für Tests auf demselben Rechner, aber nicht für ein echtes iPhone im WLAN, das den Mac
+  unter `127.0.0.1` nicht erreicht. Für das iPhone braucht es Base selbst mit „Gerät koppeln“. Der Code gilt
+  einmal und 10 Minuten und enthält den Schlüssel:
   Er darf nicht ins Protokoll (nur an die Tests weitergeben). Jeder UI-Test braucht deshalb einen neuen
   Server mit neuem Ordner auf einem neuen Port (Plan, Task 10: ab `SHARE_PORT + 2`). Der Server lauscht auf
   allen Schnittstellen. Beenden mit der PID, die man selbst gestartet hat.
 - **Als „iPhone“ ohne iPhone:** `tour-send --data <Ordner> [--pair <code>] [--import <tour.zip>]
   [--send-all] [--stop-after <bytes>]`; der Code lieber in `ZEROGRID_PAIR_CODE`. Mit `--stop-after`
   unterbricht es, ein zweiter Aufruf setzt fort. Jedes Programm bekommt einen eigenen Ordner aus
-  `mktemp -d`, nie den Datenordner von Base; ein leerer `--data`-Wert würde in den aktuellen Ordner
-  schreiben, deshalb steht überall `"${VAR:?}"`. Beispiel für bash 3.2 und zsh (zwei Terminals im
-  Projektordner; die Befehle sind dieselben wie im README unter „Kommandozeile“):
+  `mktemp -d`, nie den Datenordner von Base. Ein leerer oder nur aus Leerzeichen bestehender `--data`-Wert
+  wird von `tour-send` und `share-serve` abgelehnt, bevor etwas angelegt wird (sonst läge die Datenbank
+  mit dem Schlüssel im aktuellen Ordner); trotzdem steht überall `"${VAR:?}"`. Die Blöcke sind für bash
+  und zsh geschrieben, aber nur in bash geprüft (zsh war nicht installiert): Sie enthalten keine
+  Kommentare und nichts, was zsh anders behandelt als bash. Zwei Terminals im Projektordner; die Befehle
+  sind dieselben wie im README unter „Kommandozeile“. Jeder Block lässt sich als Ganzes einfügen.
+
+Terminal 1 läuft im Vordergrund:
 
 ```sh
-# Terminal 1
 BASE=$(mktemp -d)
-cargo build -p core-share --bins
-target/debug/share-serve --data "${BASE:?}" --port 18765 --pair & SERVER_PID=$!
-# die Zeile "pair …" zeigen oder weitergeben; sie enthält den Schlüssel. Am Ende:
-kill "${SERVER_PID:?}"; rm -rf "${BASE:?}"; unset BASE SERVER_PID
+cargo run -p core-share --bin share-serve -- --data "${BASE:?}" --port 18765 --pair
 ```
 
+Die Zeile `pair …` zeigen oder weitergeben; sie enthält den Schlüssel. Strg-C beendet den Server, danach
+am Ende:
+
 ```sh
-# Terminal 2; der Code kommt mit read in die Variable und damit nicht in die History
+rm -rf "${BASE:?}"
+unset BASE
+```
+
+Terminal 2: zuerst der Ordner.
+
+```sh
 PHONE=$(mktemp -d)
-read -r -s ZEROGRID_PAIR_CODE; export ZEROGRID_PAIR_CODE
-target/debug/tour-send --data "${PHONE:?}" --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
+```
+
+Der Code kommt mit `read` in die Variable, weder in die History noch in die Argumentliste. Diesen Befehl
+allein ausführen, dann den Code einfügen und Enter drücken:
+
+```sh
+read -r -s ZEROGRID_PAIR_CODE
+```
+
+Er steht danach in der Umgebung der gestarteten Programme, bis `unset` ihn entfernt (derselbe Benutzer
+kann ihn dort lesen). Koppeln und senden:
+
+```sh
+export ZEROGRID_PAIR_CODE
+cargo run -p core-share --bin tour-send -- --data "${PHONE:?}" \
+  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
 unset ZEROGRID_PAIR_CODE
-target/debug/tour-send --data "${PHONE:?}" --send-all
-rm -rf "${PHONE:?}"; unset PHONE
+```
+
+Fortsetzen:
+
+```sh
+cargo run -p core-share --bin tour-send -- --data "${PHONE:?}" --send-all
+```
+
+Am Ende:
+
+```sh
+rm -rf "${PHONE:?}"
+unset PHONE ZEROGRID_PAIR_CODE
 ```
 
 ## Offen
@@ -274,7 +325,16 @@ rm -rf "${PHONE:?}"; unset PHONE
   einem Router oder Repeater dazwischen.
 - **Der Nutzer prüft:** „Code kopieren“ (`OUTDOOR_PAIR_CODE_COPY=1`) und wie die neuen Teile von Base aussehen
   und mit der Tastatur zu bedienen sind (Kopplungsdialog, Geräteliste, Meldung und Rückfragen).
-- **Offene Entscheidung (Restrisiko bei Adresswechsel):** Übernimmt ein anderes Gerät die Adresse von Base,
+- **Vor Trails Auslieferung (M3):** `Sender::result` fragt `Importing` ohne obere Grenze ab. Dazu kann ein
+  Upload in Base nach Datenbankfehlern bei `Importing` bleiben; dann wartet `sendTours` ohne Ende (nur
+  Pause beendet es).
+- **Vor Trails Auslieferung (M2):** Eine ältere Rückfrage wird ersetzt, bevor der neuere Import noch
+  scheitern kann. Es geht nichts verloren; wer noch einmal sendet, wird noch einmal gefragt.
+- **Entscheidung des Nutzers (M4):** `hello` (mit Geräte- und Installationskennung, ohne Schlüssel und
+  Tourdaten) geht, wie der Entwurf es verlangt, auch an die Adresse, von der die Karten geladen wurden,
+  selbst wenn dort nicht Base antwortet. Wie das Restrisiko R20 unten entscheidet der Nutzer, ob das so
+  bleibt.
+- **Offene Entscheidung (Restrisiko bei Adresswechsel, R20):** Übernimmt ein anderes Gerät die Adresse von Base,
   unmittelbar nachdem sich Base mit dem Schlüssel ausgewiesen hat, kann es den Inhalt von höchstens einer
   Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten. Ob das vor Trails Auslieferung noch geändert
   wird, entscheidet der Nutzer; bis dahin steht es so im README.

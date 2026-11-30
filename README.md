@@ -107,7 +107,7 @@ Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 | `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
-| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; „Ja“ und „Nein“ brauchen keinen doppelten Klick; ein „Ja“, das scheitert, weil der Ordner `media` schreibgeschützt ist, gilt danach wieder. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
@@ -264,10 +264,13 @@ senden. Der QR-Code enthält den Schlüssel des Geräts. Er steht sonst nirgends
 keine halbe Tour.
 
 **Rückfragen:** Base ersetzt nichts ohne Rückfrage. Hat sich der Track einer Tour in Trail
-geändert, fragt es „Track aus Trail übernehmen? Fotos und Notizen bleiben.“. Eine Tour, die in
+geändert, fragt es „Track aus Trail übernehmen? Fotos und Notizen bleiben.“. Bei einer Tour, die in
 Base gelöscht wurde, fragt es, ob es sie neu anlegen soll. Die Fragen stehen über der Liste, bis
-man **Ja** oder **Nein** wählt, auch nach einem Neustart von Base. Bei „Nein“ fragt Base
-dieselbe Änderung nicht noch einmal, übernimmt aber neue Fotos und Notizen.
+man **Ja** oder **Nein** wählt, auch nach einem Neustart von Base. Bei einem geänderten Track gilt:
+Bei „Nein“ fragt Base dieselbe Änderung nicht noch einmal, übernimmt aber neue Fotos und Notizen.
+Bei einer gelöschten Tour bedeutet „Nein“, dass sie gelöscht bleibt und Base auch keine neuen Fotos
+übernimmt; Trail zeigt sie als „In Base gelöscht“. Das Sammelsenden überspringt sie; sendet man sie
+einzeln, fragt Base erneut.
 
 **Keine Verschlüsselung:** Wie bei Karten und Routen geht alles im Heimnetz **unverschlüsselt**
 über das Netz; wer im selben Netz mitliest, kann Touren und Fotos sehen. Die Signaturen schützen
@@ -385,36 +388,74 @@ Beide arbeiten nur in einem Ordner, den man angibt; nimm dafür immer einen neue
 
 - `share-serve --data <ordner> --port <port> --pair` ist eine Base ohne Oberfläche. Es gibt
   `serving <adresse>` und `pair <code>` aus, wartet dann und nimmt Touren an. **Der Code enthält den
-  Schlüssel und gilt einmal und 10 Minuten.** Der Server lauscht auf allen Schnittstellen, also
-  nicht in fremden Netzen laufen lassen.
+  Schlüssel und gilt einmal und 10 Minuten.** Die Adresse im Code ist `127.0.0.1`: Er taugt für
+  `tour-send` auf demselben Rechner, nicht für ein echtes iPhone. Der Server lauscht auf allen
+  Schnittstellen, also nicht in fremden Netzen laufen lassen.
 - `tour-send --data <ordner>` ist ein „iPhone“ mit eigenem Ordner. `--pair <code>` koppelt;
   besser steht der Code in `ZEROGRID_PAIR_CODE`, dann taucht der Schlüssel nicht in der Liste der
   Prozesse auf (jeder Aufruf mit dem Code koppelt neu), `--import <tour.zip>` legt eine Tour im Ordner des „iPhone“ an, `--send-all` sendet alle
   Touren, die für das Sammelsenden zählen, und `--stop-after <bytes>` hält an, sobald Base so viele
-  Bytes bestätigt hat. Ein zweiter Aufruf setzt das Unterbrochene fort.
+  Bytes bestätigt hat. Ein zweiter Aufruf setzt das Unterbrochene fort. Ein leerer `--data`-Wert wird
+bei beiden Programmen abgelehnt, bevor etwas angelegt wird.
 
 Beide Terminals starten im Projektordner (der Pfad der ZIP ist relativ). Jedes legt seinen eigenen
 Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, bevor ein Programm
-startet. Der Code kommt mit `read` in die Variable, also weder in die Befehlsliste (History) noch in
-die Liste der Prozesse; `unset` entfernt ihn nach dem Koppeln.
+startet. Jeder Block unten ist ein Schritt und lässt sich als Ganzes einfügen; Erklärungen stehen
+zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht gelten.
+
+**Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
+zeigt `serving …` und `pair …`:
 
 ```sh
-# Terminal 1 (Base)
 BASE=$(mktemp -d)
 cargo run --release -p core-share --bin share-serve -- --data "${BASE:?}" --port 18765 --pair
-# Strg-C beendet den Server, danach:
-rm -rf "${BASE:?}"; unset BASE
 ```
 
+Strg-C beendet den Server. Erst danach, am Ende, den Ordner löschen (ein Befehl, der während des Servers
+schon eingefügt wäre, ginge mit Strg-C verloren):
+
 ```sh
-# Terminal 2 („iPhone“); den Code aus der Zeile "pair …" von Terminal 1 einfügen (er wird nicht angezeigt)
+rm -rf "${BASE:?}"
+unset BASE
+```
+
+**Terminal 2 („iPhone“).** Zuerst der Ordner:
+
+```sh
 PHONE=$(mktemp -d)
-read -r -s ZEROGRID_PAIR_CODE; export ZEROGRID_PAIR_CODE
+```
+
+Dann den Code holen. Diesen Befehl allein ausführen, dann den Code aus der Zeile `pair …` von Terminal 1
+einfügen und Enter drücken (er wird nicht angezeigt). Der Code kommt so weder in die Befehlsliste
+(History) noch in die Argumentliste der Prozesse. Er steht danach in der Variablen und, sobald sie
+exportiert ist, in der Umgebung der Programme, die man startet: Derselbe Benutzer kann ihn dort lesen
+(`ps e`, `/proc/<pid>/environ`), bis `unset` ihn entfernt.
+
+```sh
+read -r -s ZEROGRID_PAIR_CODE
+```
+
+Danach koppeln und senden; `--stop-after 1` hält an, sobald Base ein Byte bestätigt hat. Der Code wird
+gleich wieder entfernt, denn jeder Aufruf mit dem Code koppelt neu:
+
+```sh
+export ZEROGRID_PAIR_CODE
 cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" \
-  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1     # koppelt, sendet, hält an
+  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
 unset ZEROGRID_PAIR_CODE
-cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" --send-all   # setzt fort
-rm -rf "${PHONE:?}"; unset PHONE
+```
+
+Ein zweiter Aufruf setzt das Unterbrochene fort:
+
+```sh
+cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" --send-all
+```
+
+Am Ende den Ordner löschen:
+
+```sh
+rm -rf "${PHONE:?}"
+unset PHONE ZEROGRID_PAIR_CODE
 ```
 
 Statt `share-serve` lässt sich auch Base selbst nehmen
