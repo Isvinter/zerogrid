@@ -105,9 +105,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     "ALTER TABLE track_media ADD COLUMN original_name TEXT;",
     // 7: sending tours from Trail to Base. Uploads carry no foreign key to their
     // device, so that a question outlives a device that was removed meanwhile.
-    // `IF NOT EXISTS` lets tests that wind the version back run it again.
     "
-    CREATE TABLE IF NOT EXISTS transfer_devices (
+    CREATE TABLE transfer_devices (
         id              BLOB PRIMARY KEY NOT NULL,
         installation_id BLOB NOT NULL,
         name            TEXT NOT NULL,
@@ -116,7 +115,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         last_sent_at    INTEGER
     ) STRICT;
 
-    CREATE TABLE IF NOT EXISTS transfer_uploads (
+    CREATE TABLE transfer_uploads (
         id          BLOB PRIMARY KEY NOT NULL,
         device_id   BLOB NOT NULL,
         device_name TEXT NOT NULL,
@@ -131,12 +130,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         updated_at  INTEGER NOT NULL
     ) STRICT;
 
-    CREATE TABLE IF NOT EXISTS transfer_declined (
+    CREATE TABLE transfer_declined (
         tour_id     BLOB PRIMARY KEY NOT NULL,
         marks_json  TEXT NOT NULL
     ) STRICT;
 
-    CREATE TABLE IF NOT EXISTS transfer_base (
+    CREATE TABLE transfer_base (
         one         INTEGER PRIMARY KEY NOT NULL CHECK (one = 1),
         base_id     BLOB NOT NULL,
         device_id   BLOB NOT NULL,
@@ -145,7 +144,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         paired_at   INTEGER NOT NULL
     ) STRICT;
 
-    CREATE TABLE IF NOT EXISTS transfer_sent (
+    CREATE TABLE transfer_sent (
         base_id      BLOB NOT NULL,
         tour_id      BLOB NOT NULL,
         status       TEXT NOT NULL,
