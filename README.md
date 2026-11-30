@@ -391,71 +391,77 @@ Beide arbeiten nur in einem Ordner, den man angibt; nimm dafür immer einen neue
   Schlüssel und gilt einmal und 10 Minuten.** Die Adresse im Code ist `127.0.0.1`: Er taugt für
   `tour-send` auf demselben Rechner, nicht für ein echtes iPhone. Der Server lauscht auf allen
   Schnittstellen, also nicht in fremden Netzen laufen lassen.
-- `tour-send --data <ordner>` ist ein „iPhone“ mit eigenem Ordner. `--pair <code>` koppelt;
-  besser steht der Code in `ZEROGRID_PAIR_CODE`, dann taucht der Schlüssel nicht in der Liste der
-  Prozesse auf (jeder Aufruf mit dem Code koppelt neu), `--import <tour.zip>` legt eine Tour im Ordner des „iPhone“ an, `--send-all` sendet alle
-  Touren, die für das Sammelsenden zählen, und `--stop-after <bytes>` hält an, sobald Base so viele
-  Bytes bestätigt hat. Ein zweiter Aufruf setzt das Unterbrochene fort. Ein leerer `--data`-Wert wird
-bei beiden Programmen abgelehnt, bevor etwas angelegt wird.
+- `tour-send --data <ordner>` ist ein „iPhone“ mit eigenem Ordner. `--pair <code>` koppelt; besser
+  steht der Code in `ZEROGRID_PAIR_CODE`, dann taucht der Schlüssel nicht in der Liste der Prozesse
+  auf (jeder Aufruf mit dem Code koppelt neu). `--import <tour.zip>` legt eine Tour im Ordner des
+  „iPhone“ an, `--send-all` sendet alle Touren, die für das Sammelsenden zählen, und
+  `--stop-after <bytes>` hält an, sobald Base so viele Bytes bestätigt hat. Ein zweiter Aufruf setzt
+  das Unterbrochene fort. Ein leerer `--data`-Wert wird bei beiden Programmen abgelehnt, bevor etwas
+  angelegt wird.
 
 Beide Terminals starten im Projektordner (der Pfad der ZIP ist relativ). Jedes legt seinen eigenen
 Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, bevor ein Programm
-startet. Jeder Block unten ist ein Schritt und lässt sich als Ganzes einfügen; Erklärungen stehen
-zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht gelten.
+startet. Jeder Block unten ist ein Schritt, wird für sich kopiert (ohne den Text drumherum) und lässt sich als
+Ganzes einfügen; Erklärungen stehen zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht
+gelten. Wer von vorn beginnt, führt zuerst die Blöcke „am Ende“ aus; sonst bleibt der alte Ordner, in dem
+der Schlüssel liegt, auf der Platte.
 
 **Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
 zeigt `serving …` und `pair …`:
 
 ```sh
-BASE=$(mktemp -d)
-cargo run --release -p core-share --bin share-serve -- --data "${BASE:?}" --port 18765 --pair
+ZEROGRID_TEST_BASE_DIR=$(mktemp -d)
+cargo run --release -p core-share --bin share-serve -- --data "${ZEROGRID_TEST_BASE_DIR:?}" --port 18765 --pair
 ```
 
 Strg-C beendet den Server. Erst danach, am Ende, den Ordner löschen (ein Befehl, der während des Servers
 schon eingefügt wäre, ginge mit Strg-C verloren):
 
 ```sh
-rm -rf "${BASE:?}"
-unset BASE
+rm -rf "${ZEROGRID_TEST_BASE_DIR:?}"
+unset ZEROGRID_TEST_BASE_DIR
 ```
 
 **Terminal 2 („iPhone“).** Zuerst der Ordner:
 
 ```sh
-PHONE=$(mktemp -d)
+ZEROGRID_TEST_PHONE_DIR=$(mktemp -d)
 ```
 
-Dann den Code holen. Diesen Befehl allein ausführen, dann den Code aus der Zeile `pair …` von Terminal 1
-einfügen und Enter drücken (er wird nicht angezeigt). Der Code kommt so weder in die Befehlsliste
-(History) noch in die Argumentliste der Prozesse. Er steht danach in der Variablen und, sobald sie
-exportiert ist, in der Umgebung der Programme, die man startet: Derselbe Benutzer kann ihn dort lesen
-(`ps e`, `/proc/<pid>/environ`), bis `unset` ihn entfernt.
+Dann koppeln und senden. Dieser Block prüft zuerst den Ordner und fragt dann nach dem Code. Erst wenn die
+Zeile „Code einfügen, dann Enter …“ dasteht, den Code aus der Zeile `pair …` von Terminal 1 kopieren,
+einfügen und Enter drücken; er wird nicht angezeigt. `--stop-after 1` hält an, sobald Base ein Byte
+bestätigt hat:
 
 ```sh
-read -r -s ZEROGRID_PAIR_CODE
+(
+  : "${ZEROGRID_TEST_PHONE_DIR:?}"
+  printf 'Code einfügen, dann Enter (er wird nicht angezeigt): '
+  read -r -s ZEROGRID_PAIR_CODE
+  echo
+  export ZEROGRID_PAIR_CODE
+  cargo run --release -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" \
+    --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
+)
 ```
 
-Danach koppeln und senden; `--stop-after 1` hält an, sobald Base ein Byte bestätigt hat. Der Code wird
-gleich wieder entfernt, denn jeder Aufruf mit dem Code koppelt neu:
-
-```sh
-export ZEROGRID_PAIR_CODE
-cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" \
-  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
-unset ZEROGRID_PAIR_CODE
-```
+Der Block läuft in einer Subshell `( … )`: Der Code steht nur dort in der Variablen. Er kommt weder in die
+Befehlsliste (History) noch in die Argumentliste der Prozesse; solange die Programme laufen, steht er in
+deren Umgebung, und derselbe Benutzer kann ihn dort lesen (`ps e`, `/proc/<pid>/environ`). Wenn die
+Subshell endet, auch mit Strg-C, ist er weg; ein `unset` braucht es nicht. Jeder Aufruf mit dem Code koppelt
+neu, deshalb bekommt der zweite Aufruf ihn nicht.
 
 Ein zweiter Aufruf setzt das Unterbrochene fort:
 
 ```sh
-cargo run --release -p core-share --bin tour-send -- --data "${PHONE:?}" --send-all
+cargo run --release -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" --send-all
 ```
 
 Am Ende den Ordner löschen:
 
 ```sh
-rm -rf "${PHONE:?}"
-unset PHONE ZEROGRID_PAIR_CODE
+rm -rf "${ZEROGRID_TEST_PHONE_DIR:?}"
+unset ZEROGRID_TEST_PHONE_DIR
 ```
 
 Statt `share-serve` lässt sich auch Base selbst nehmen

@@ -27,11 +27,12 @@ Stand: 2026-11-30 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Pla
   empfängt, Testprogramme, fehlende Verschlüsselung; Trail nur als „kommt mit Meilenstein 2“), e0d0ec8
   `Correct the transfer examples, codes and waiting rules` und die Commits der Schlussrunde
   (`Reject empty data folders and tighten the transfer edges`, `Make the transfer examples safe to paste
-  and correct the handover`, `Handle quota errors and listener panics in the receiver`).
-- `cargo test --workspace`: 1357 Tests grün, 4 ignoriert; Clippy, `cargo fmt --all --check` und `pnpm build` in
-  `apps/base/ui` sauber. Die Zahl gehört zum Stand nach dem letzten Commit der Schlussrunde (`Handle quota
-  errors and listener panics in the receiver`); davor, nach 7fb493a und e0d0ec8, waren es 1350 Tests und
-  4 ignorierte.
+  and correct the handover`, `Handle quota errors and listener panics in the receiver`, `Resume when Base is
+  missing the end of an upload`, `Make the pairing example visible and correct the codes in the handover`).
+- `cargo test --workspace`: 1358 Tests grün, 4 ignoriert; Clippy, `cargo fmt --all --check` und `pnpm build` in
+  `apps/base/ui` sauber. Die Zahl gehört zum Stand nach dem letzten Commit der Schlussrunde (`Make the pairing
+  example visible and correct the codes in the handover`; der Code ist seit `Resume when Base is missing the
+  end of an upload` unverändert); davor, nach 7fb493a und e0d0ec8, waren es 1350 Tests und 4 ignorierte.
 
 ## Weiter (erste Schritte auf dem Mac)
 
@@ -171,9 +172,10 @@ zurückgegeben noch protokolliert. Die Adresse der Karten ist keiner.
 ### Fehlercodes
 
 `CoreError.Failed.code` bei `pairWithBase`, `unpairBase`, `refreshWaiting`, `tourTransfers`,
-`sendTours` (nur wenn nichts begonnen werden konnte). Der Code einer einzelnen Tour steht in
-`SentTourInfo.error`, der Grund fürs Aufhören in `SendSummaryInfo.stopped` (auch `paused` und
-`cancelled`, die keine Fehler sind). Der Rust-Test `error_codes_are_stable` hält die Codes fest.
+`sendTours` (nur wenn nichts begonnen werden konnte, oder wenn ein Status nicht lesbar ist, bevor eine Tour
+ein Ergebnis hat; siehe unten). Der Code einer einzelnen Tour steht in `SentTourInfo.error`, der Grund fürs
+Aufhören in `SendSummaryInfo.stopped` (auch `paused` und `cancelled`, die keine Fehler sind, und der Code
+eines Fehlers beim Lesen eines Status, z. B. `storage`). Der Rust-Test `error_codes_are_stable` hält die Codes fest.
 
 Mit Text in der Tabelle von Task 9 (der Kern erzeugt jeden davon):
 
@@ -188,8 +190,8 @@ Mit Text in der Tabelle von Task 9 (der Kern erzeugt jeden davon):
 | `export_no_space` | auf dem iPhone ist nicht genug Platz für das Paket |
 | `transfer_version` | Trail und Base sprechen andere Protokollversionen |
 | `transfer_pair_code` | `pairWithBase` bekam keinen Code von Base (Form falsch oder Adresse unbrauchbar; `isPairCode` sagt das vorher) |
-| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt. Auch, wenn Base zwischen dem Speichern des Geräts und der wiederholten Kopplungsanfrage neu startet (R10, sehr selten, nichts geht verloren): Der Nutzer koppelt mit einem neuen Code und entfernt das alte Gerät in Base |
-| `transfer_pair_used` | ein anderes Gerät hat den Code schon benutzt |
+| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt. Auch, wenn Base zwischen dem Speichern des Geräts und der wiederholten Kopplungsanfrage neu startet (R10, sehr selten, nichts geht verloren): Der Nutzer koppelt mit einem neuen Code und entfernt das alte Gerät in Base. Auch bei `refreshWaiting` und `sendTours` (dort auch in `stopped`) durch ein unsigniertes 403 auf `hello`, auch von einem anderen Gerät unter der Adresse |
+| `transfer_pair_used` | ein anderes Gerät hat den Code schon benutzt. Auch bei `refreshWaiting` und `sendTours` (dort auch in `stopped`): Ein unsigniertes 403 auf `hello` genügt, auch von einem anderen Gerät unter der Adresse. Trail muss ihn dort behandeln (wie `transfer_not_paired`: neu koppeln) |
 | `transfer_rejected` | Base hat die Anfrage oder das Paket abgelehnt (Paket beim Import als kaputt erkannt, `bad_request`) |
 | `cancelled` | nur in `stopped`: `cancelSending()`; keine Meldung zeigen |
 
@@ -218,14 +220,17 @@ siehe Bericht):
 | `pairWithBase` | `transfer_pair_code`, `transfer_pair_expired` (auch wenn Base den Code nicht kennt), `transfer_pair_used`, `transfer_unreachable`, `transfer_interrupted`, `transfer_wrong_base`, `transfer_version`, `transfer_rejected`, `transfer_internal`, `transfer_busy`, `storage`. Nie `transfer_not_paired` |
 | `unpairBase` | `transfer_busy`, `storage` |
 | `pairedBase`, `tourTransfers` | `storage` |
-| `refreshWaiting` | `transfer_unreachable`, `transfer_interrupted`, `transfer_not_paired`, `transfer_wrong_base`, `transfer_version`, `transfer_base_full`, `transfer_rejected`, `transfer_internal`, `storage`, `export_no_space` (ein Fehler wird nur gemeldet, wenn sich kein Status geändert hat). Nie `transfer_busy` und `transfer_pair_code`; `transfer_pair_used` und `transfer_pair_expired` nur, wenn Base sie zu einer anderen Anfrage als der Kopplung signiert, was die echte Base nicht tut |
+| `refreshWaiting` | `transfer_unreachable`, `transfer_interrupted`, `transfer_not_paired`, `transfer_wrong_base`, `transfer_version`, `transfer_base_full`, `transfer_rejected`, `transfer_internal`, `transfer_pair_used`, `transfer_pair_expired` (unsigniertes 403 auf `hello`, auch von einem anderen Gerät unter der Adresse), `storage`, `export_no_space` (ein Fehler wird nur gemeldet, wenn sich kein Status geändert hat). Nie `transfer_busy` und `transfer_pair_code` |
 | `outboxDir`, `isPairCode`, `pauseSending`, `cancelSending` | werfen nichts |
 | `sendTours`, der Aufruf selbst | `track_id`, `transfer_busy`, `transfer_not_paired`, `transfer_internal`, `storage`, `export_no_space`. Die beiden letzten kommen auch beim Lesen des Status am Ende: Hat bis dahin schon eine Tour ihr Ergebnis, wirft der Aufruf nicht, sondern gibt diese Ergebnisse zurück, mit dem Code in `stopped` (die Tour, deren Status sich nicht lesen ließ, fehlt dann); sonst wirft er den Fehler. **Nach einem geworfenen `sendTours` `tourTransfers()` neu laden:** Touren können trotzdem schon gesendet sein |
-| `sendTours`, je Tour in `error` | `transfer_unreachable`, `transfer_interrupted`, `transfer_not_paired`, `transfer_wrong_base`, `transfer_version`, `transfer_base_full`, `transfer_rejected`, `transfer_internal` (nie `transfer_busy` und `transfer_pair_code`; `transfer_pair_used` und `transfer_pair_expired` nur wie bei `refreshWaiting`), `export_no_space`, `export_failed`, `recording_active`, `tour_package`, `gpx`, `region_io`, `region_archive`, `region_elevation`, `storage` |
+| `sendTours`, je Tour in `error` | `transfer_unreachable`, `transfer_interrupted`, `transfer_not_paired`, `transfer_wrong_base`, `transfer_version`, `transfer_base_full`, `transfer_rejected`, `transfer_internal`, `transfer_pair_used`, `transfer_pair_expired` (wie bei `refreshWaiting`; nie `transfer_busy` und `transfer_pair_code`), `export_no_space`, `export_failed`, `recording_active`, `tour_package`, `gpx`, `region_io`, `region_archive`, `region_elevation`, `storage` |
 
 Beim Senden mehrerer Touren: Ein Fehler beendet auch die übrigen (`stopped` bekommt denselben Code), wenn er
 mit `transfer_` beginnt, außer `transfer_rejected` und `transfer_internal`, und bei `export_no_space`. Alle
-anderen Fehler (`recording_active`, `export_failed`, `storage`, …) betreffen nur ihre Tour.
+anderen Fehler (`recording_active`, `export_failed`, `tour_package`, `gpx`, `region_…`, `storage`, …)
+betreffen nur ihre Tour. Ausnahme: Lässt sich der Status einer Tour nach dem Senden nicht lesen (z. B.
+`storage`), endet das Senden, und `stopped` hat diesen Code; hatte noch keine Tour ein Ergebnis, wirft
+`sendTours` ihn.
 
 ### Testserver
 
@@ -252,55 +257,67 @@ anderen Fehler (`recording_active`, `export_failed`, `storage`, …) betreffen n
   Kommentare und nichts, was zsh anders behandelt als bash. Zwei Terminals im Projektordner; die Befehle
   sind dieselben wie im README unter „Kommandozeile“. Jeder Block lässt sich als Ganzes einfügen.
 
-Terminal 1 läuft im Vordergrund:
+Jeder Block unten ist ein Schritt, wird für sich kopiert (ohne den Text drumherum) und lässt sich als
+Ganzes einfügen; Erklärungen stehen zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht
+gelten. Wer von vorn beginnt, führt zuerst die Blöcke „am Ende“ aus; sonst bleibt der alte Ordner, in dem
+der Schlüssel liegt, auf der Platte.
+
+**Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
+zeigt `serving …` und `pair …`:
 
 ```sh
-BASE=$(mktemp -d)
-cargo run -p core-share --bin share-serve -- --data "${BASE:?}" --port 18765 --pair
+ZEROGRID_TEST_BASE_DIR=$(mktemp -d)
+cargo run -p core-share --bin share-serve -- --data "${ZEROGRID_TEST_BASE_DIR:?}" --port 18765 --pair
 ```
 
-Die Zeile `pair …` zeigen oder weitergeben; sie enthält den Schlüssel. Strg-C beendet den Server, danach
-am Ende:
+Strg-C beendet den Server. Erst danach, am Ende, den Ordner löschen (ein Befehl, der während des Servers
+schon eingefügt wäre, ginge mit Strg-C verloren):
 
 ```sh
-rm -rf "${BASE:?}"
-unset BASE
+rm -rf "${ZEROGRID_TEST_BASE_DIR:?}"
+unset ZEROGRID_TEST_BASE_DIR
 ```
 
-Terminal 2: zuerst der Ordner.
+**Terminal 2 („iPhone“).** Zuerst der Ordner:
 
 ```sh
-PHONE=$(mktemp -d)
+ZEROGRID_TEST_PHONE_DIR=$(mktemp -d)
 ```
 
-Der Code kommt mit `read` in die Variable, weder in die History noch in die Argumentliste. Diesen Befehl
-allein ausführen, dann den Code einfügen und Enter drücken:
+Dann koppeln und senden. Dieser Block prüft zuerst den Ordner und fragt dann nach dem Code. Erst wenn die
+Zeile „Code einfügen, dann Enter …“ dasteht, den Code aus der Zeile `pair …` von Terminal 1 kopieren,
+einfügen und Enter drücken; er wird nicht angezeigt. `--stop-after 1` hält an, sobald Base ein Byte
+bestätigt hat:
 
 ```sh
-read -r -s ZEROGRID_PAIR_CODE
+(
+  : "${ZEROGRID_TEST_PHONE_DIR:?}"
+  printf 'Code einfügen, dann Enter (er wird nicht angezeigt): '
+  read -r -s ZEROGRID_PAIR_CODE
+  echo
+  export ZEROGRID_PAIR_CODE
+  cargo run -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" \
+    --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
+)
 ```
 
-Er steht danach in der Umgebung der gestarteten Programme, bis `unset` ihn entfernt (derselbe Benutzer
-kann ihn dort lesen). Koppeln und senden:
+Der Block läuft in einer Subshell `( … )`: Der Code steht nur dort in der Variablen. Er kommt weder in die
+Befehlsliste (History) noch in die Argumentliste der Prozesse; solange die Programme laufen, steht er in
+deren Umgebung, und derselbe Benutzer kann ihn dort lesen (`ps e`, `/proc/<pid>/environ`). Wenn die
+Subshell endet, auch mit Strg-C, ist er weg; ein `unset` braucht es nicht. Jeder Aufruf mit dem Code koppelt
+neu, deshalb bekommt der zweite Aufruf ihn nicht.
+
+Ein zweiter Aufruf setzt das Unterbrochene fort:
 
 ```sh
-export ZEROGRID_PAIR_CODE
-cargo run -p core-share --bin tour-send -- --data "${PHONE:?}" \
-  --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
-unset ZEROGRID_PAIR_CODE
+cargo run -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" --send-all
 ```
 
-Fortsetzen:
+Am Ende den Ordner löschen:
 
 ```sh
-cargo run -p core-share --bin tour-send -- --data "${PHONE:?}" --send-all
-```
-
-Am Ende:
-
-```sh
-rm -rf "${PHONE:?}"
-unset PHONE ZEROGRID_PAIR_CODE
+rm -rf "${ZEROGRID_TEST_PHONE_DIR:?}"
+unset ZEROGRID_TEST_PHONE_DIR
 ```
 
 ## Offen
@@ -326,8 +343,10 @@ unset PHONE ZEROGRID_PAIR_CODE
 - **Der Nutzer prüft:** „Code kopieren“ (`OUTDOOR_PAIR_CODE_COPY=1`) und wie die neuen Teile von Base aussehen
   und mit der Tastatur zu bedienen sind (Kopplungsdialog, Geräteliste, Meldung und Rückfragen).
 - **Vor Trails Auslieferung (M3):** `Sender::result` fragt `Importing` ohne obere Grenze ab. Dazu kann ein
-  Upload in Base nach Datenbankfehlern bei `Importing` bleiben; dann wartet `sendTours` ohne Ende (nur
-  Pause beendet es).
+  Upload in Base nach Datenbankfehlern bei `Importing` bleiben; dann wartet `sendTours`, ohne dass es eine
+  Grenze gibt. Beenden können es nur: eine Pause (ein Abbruch nicht), das Löschen der Tour in Trail, eine
+  Anfrage, die am Ende scheitert (alle Versuche), oder ein Neustart von Base, nach dem der Import fertig
+  wird oder der Upload unbekannt ist.
 - **Vor Trails Auslieferung (M2):** Eine ältere Rückfrage wird ersetzt, bevor der neuere Import noch
   scheitern kann. Es geht nichts verloren; wer noch einmal sendet, wird noch einmal gefragt.
 - **Entscheidung des Nutzers (M4):** `hello` (mit Geräte- und Installationskennung, ohne Schlüssel und
