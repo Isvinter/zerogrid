@@ -126,21 +126,28 @@ impl ShareServer {
         receiver: Arc<Receiver>,
         options: ShareOptions,
     ) -> io::Result<ShareServer> {
-        Self::start_with_transfer_timeout(addr, content, receiver, options, REQUEST_TIMEOUT)
+        let head = Deadlines::default().head;
+        Self::start_with_transfer_limits(addr, content, receiver, options, head, REQUEST_TIMEOUT)
     }
 
-    /// Like [`ShareServer::start_with_transfer`], with another limit for how
-    /// long a request with its body may take; only for tests.
+    /// Like [`ShareServer::start_with_transfer`], with other limits for how
+    /// long a head (and with it the body of `hello`, which nothing has
+    /// authenticated) and a request with its body may take; only for tests.
     #[doc(hidden)]
-    pub fn start_with_transfer_timeout(
+    pub fn start_with_transfer_limits(
         addr: SocketAddr,
         content: Arc<dyn ShareContent>,
         receiver: Arc<Receiver>,
         options: ShareOptions,
+        head: Duration,
         total: Duration,
     ) -> io::Result<ShareServer> {
         let transfer = Some(Transfer::new(receiver, total));
-        Self::start_all(addr, content, transfer, options, Deadlines::default())
+        let deadlines = Deadlines {
+            head,
+            ..Deadlines::default()
+        };
+        Self::start_all(addr, content, transfer, options, deadlines)
     }
 
     fn start_with(
@@ -279,7 +286,7 @@ impl Shared {
             return respond_empty(stream, 400, &[]);
         };
         if let Some(transfer) = self.transfer.as_ref().filter(|t| t.takes(&request)) {
-            return transfer.answer(stream, request, accepted, &self.stop);
+            return transfer.answer(stream, request, accepted, self.deadlines.head, &self.stop);
         }
         if request.method != "GET" {
             return respond_empty(stream, 405, &[("Allow", "GET".into())]);

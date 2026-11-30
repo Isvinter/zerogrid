@@ -37,7 +37,14 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
-            "--data" => parsed.data = Some(PathBuf::from(value()?)),
+            "--data" => {
+                let dir = value()?;
+                // An empty path would put the database in the current folder.
+                if dir.trim().is_empty() {
+                    return Err("--data needs a folder name".to_string());
+                }
+                parsed.data = Some(PathBuf::from(dir));
+            }
             "--port" => {
                 parsed.port = Some(value()?.parse().map_err(|e| format!("--port: {e}"))?);
             }
@@ -178,5 +185,24 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+
+    fn parse(args: &[&str]) -> Result<super::Args, String> {
+        parse_args(args.iter().map(|a| a.to_string()))
+    }
+
+    #[test]
+    fn empty_or_blank_data_is_rejected() {
+        for value in ["", " ", "\t\n "] {
+            let error = parse(&["--data", value]).err().unwrap_or_default();
+            assert!(error.contains("--data"), "{value:?} gave {error:?}");
+        }
+        let args = parse(&["--data", "some-dir"]).expect("a real folder is fine");
+        assert_eq!(args.data.as_deref(), Some(std::path::Path::new("some-dir")));
     }
 }

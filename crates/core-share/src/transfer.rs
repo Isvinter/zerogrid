@@ -91,12 +91,15 @@ impl Transfer {
     }
 
     /// Answers a request that this [takes](Transfer::takes). Reading its body
-    /// ends when `stop` is set.
+    /// ends when `stop` is set. `head` is the time limit for a head, from
+    /// `accepted`; it also holds for the body of `hello`, which nothing has
+    /// authenticated yet.
     pub(crate) fn answer(
         &self,
         stream: &mut TcpStream,
         request: Request,
         accepted: Instant,
+        head_limit: Duration,
         stop: &AtomicBool,
     ) -> io::Result<()> {
         let hello = request.method == "POST" && request.target == HELLO_TARGET;
@@ -116,7 +119,7 @@ impl Transfer {
             rest: request.rest,
             length: head.length,
             expects_continue: head.expects_continue,
-            deadline: accepted + self.total,
+            deadline: body_deadline(hello, accepted, head_limit, self.total),
             stop,
         };
         let reply = if hello {
@@ -141,6 +144,13 @@ impl Transfer {
         };
         respond(stream, reply)
     }
+}
+
+/// When a body must have arrived. Nothing has authenticated `hello` yet, so
+/// its body gets no more time than the head did, as two of them that trickle
+/// in would hold both places for the whole request time.
+fn body_deadline(hello: bool, accepted: Instant, head: Duration, total: Duration) -> Instant {
+    accepted + if hello { head } else { total }
 }
 
 fn respond(stream: &mut TcpStream, reply: Reply) -> io::Result<()> {
@@ -260,4 +270,20 @@ fn parse_length(digits: &str) -> Option<u64> {
         .bytes()
         .all(|b| b.is_ascii_digit())
         .then(|| digits.parse().ok())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_hello_gets_the_head_deadline() {
+        let accepted = Instant::now();
+        let (head, total) = (Duration::from_secs(15), REQUEST_TIMEOUT);
+        assert_eq!(body_deadline(true, accepted, head, total), accepted + head);
+        assert_eq!(
+            body_deadline(false, accepted, head, total),
+            accepted + total
+        );
+    }
 }

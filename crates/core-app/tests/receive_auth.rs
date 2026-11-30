@@ -322,7 +322,8 @@ fn changed_or_replayed_request_is_refused() {
         let send = |(i, head)| {
             arrived.fetch_add(1, Ordering::SeqCst);
             while arrived.load(Ordering::SeqCst) < 2 * (i + 1) {
-                std::hint::spin_loop();
+                // Lets the other thread run if there is only one core free.
+                std::thread::yield_now();
             }
             receiver
                 .authorize(head, T0)

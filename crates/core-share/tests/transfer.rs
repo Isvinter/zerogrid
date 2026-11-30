@@ -584,15 +584,19 @@ fn panic_frees_its_place() {
     begin(addr, &mut session, b"abc");
 }
 
+/// A slow piece has until the total deadline. The body of `hello` is not
+/// authenticated, so it only has as long as a head: then its place is free.
 #[test]
-fn slow_body_hits_total_deadline() {
+fn slow_body_hits_its_deadline() {
     let base = Base::new("slow");
-    let server = ShareServer::start_with_transfer_timeout(
+    let (head_limit, total) = (Duration::from_millis(300), Duration::from_millis(1200));
+    let server = ShareServer::start_with_transfer_limits(
         any_port(),
         base.content(),
         Arc::clone(&base.receiver),
         ShareOptions::default(),
-        Duration::from_millis(400),
+        head_limit,
+        total,
     )
     .unwrap();
     let addr = server.local_addr();
@@ -603,7 +607,7 @@ fn slow_body_hits_total_deadline() {
     let target = format!("{upload}?offset=0");
     let head = session.head("PUT", &target, &package);
     let hello = format!("POST {HELLO_TARGET} HTTP/1.1\r\nContent-Length: 1000");
-    for head in [with_length(&head), hello] {
+    for (head, shortest, longest) in [(hello, 250, 900), (with_length(&head), 1150, 3000)] {
         let started = Instant::now();
         let mut stream = waiting_for_body(addr, &head);
         stream
@@ -625,8 +629,8 @@ fn slow_body_hits_total_deadline() {
             }
         }
         let took = started.elapsed();
-        assert!(took >= Duration::from_millis(350), "{took:?}");
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(took >= Duration::from_millis(shortest), "{took:?}");
+        assert!(took < Duration::from_millis(longest), "{took:?}");
     }
     // Nothing of it counts, and both places are free.
     assert_eq!(state(addr, &mut session, &upload), receiving(0));

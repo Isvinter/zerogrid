@@ -533,9 +533,11 @@ impl Client {
         if let Ok(error) = serde_json::from_slice::<ErrorReply>(&answer) {
             return Err(Failure::Refused(error.code));
         }
-        // Not the position Base is at, which it names.
-        match status {
-            409 => serde_json::from_slice(&answer).map_err(|_| odd()),
+        // Only a piece at the wrong position gets this: Base names the
+        // position it is at. For any other request it is no answer.
+        match (status, method) {
+            (409, "PUT") => serde_json::from_slice(&answer).map_err(|_| odd()),
+            (409, _) => Err(Failure::Failed(TransferError::Interrupted)),
             _ => Err(odd()),
         }
     }

@@ -107,10 +107,12 @@ impl Transfer {
         }
     }
 
-    /// Why there is no receiver, once that is known.
+    /// Why there is no receiver, once that is known. The code is always
+    /// `transfer_unavailable`, which the page has a text for; the cause is in
+    /// the message.
     pub fn failure(&self) -> Option<CommandError> {
         match &*self.slot() {
-            Slot::Failed(e) => Some(e.clone()),
+            Slot::Failed(e) => Some(CommandError::unavailable(&e.message)),
             _ => None,
         }
     }
@@ -742,6 +744,20 @@ mod tests {
         let none = Transfer::new(scratch.0.join("phone"));
         none.end_access();
         assert!(none.receiver_now().is_none());
+    }
+
+    #[test]
+    fn a_receiver_that_failed_is_unavailable_for_the_page() {
+        let scratch = Scratch::new();
+        let transfer = Transfer::new(scratch.0.join("phone"));
+        assert!(transfer.failure().is_none());
+        transfer.set(Err(core_app::AppError::RecordingActive));
+        let failure = transfer.failure().expect("the failure is kept");
+        assert_eq!(failure.code, "transfer_unavailable");
+        let Err(unavailable) = transfer.receiver() else {
+            panic!("there is no receiver");
+        };
+        assert_eq!(unavailable.code, "transfer_unavailable");
     }
 
     #[test]

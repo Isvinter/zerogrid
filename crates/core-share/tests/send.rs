@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use common::{Action, FakeBase, Head, Proxy, Seen, answer};
-use core_app::wire::{HELLO_TARGET, HelloReply};
+use core_app::wire::{HELLO_TARGET, HelloReply, PairCode};
 use core_app::{
     App, AppListener, ImportMode, MediaInput, Question, Receiver, ReceiverOptions, RecordingPhase,
     RecordingStatus, SendControl, SendPhase, SendProgress, SendStatus, SendSummary, SentTour,
@@ -946,6 +946,21 @@ fn impossible_answers_end_the_sending() {
             "odd error",
             "transfer_internal",
             Box::new(|_, _, _| (500, json!({"code": "odd"}))),
+        ),
+        (
+            "409 without a code to the announcement",
+            "transfer_interrupted",
+            // Everything else is what an honest Base says, so only the
+            // status of the first answer can end the sending.
+            Box::new(move |m, target, body| match m {
+                "POST" if target == UPLOADS => (
+                    409,
+                    json!({ "id": id, "state": { "kind": "receiving", "offset": 0 } }),
+                ),
+                "PUT" => at(offset(target) + body.len() as u64),
+                _ if target.ends_with("finish") => done(),
+                _ => at(0),
+            }),
         ),
         (
             "always forgotten",
@@ -3151,10 +3166,14 @@ fn removed_device_is_told_after_a_broken_connection() {
 #[test]
 fn refused_hello_while_pairing_is_tried_again() {
     let mut wrong = Vec::new();
-    for (index, (name, refusal, error)) in refusals(Uuid::now_v7()).into_iter().enumerate() {
+    for index in 0..refusals(Uuid::nil()).len() {
         for brief in [true, false] {
             let world = World::new(&format!("refused-pair-{index}-{brief}"));
             let code = world.code();
+            // With the id of this Base, so that a wrong proof is all that is
+            // wrong with the answer.
+            let base_id = PairCode::parse(&code).unwrap().base_id;
+            let (name, refusal, error) = refusals(base_id).swap_remove(index);
             let mut lost = false;
             let mut left = if brief { 1 } else { usize::MAX };
             let refusal = refusal.clone();
@@ -3370,4 +3389,58 @@ fn batch_takes_result_of_deleted_tour() {
         assert_eq!(seen[0], "POST hello");
         assert!(seen[1..].iter().all(|step| step == "GET uploads/*"));
     }
+}
+
+/// Makes the stored sections of a tour unreadable, as a failing disk might.
+fn break_sections(world: &World, tour: Uuid) {
+    let conn = rusqlite::Connection::open(world.dir.join("phone/app.sqlite")).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    let broken = conn
+        .execute(
+            "UPDATE track_segments SET id = randomblob(3) WHERE track_id = ?1",
+            [tour],
+        )
+        .unwrap();
+    assert_eq!(broken, 1);
+}
+
+/// A status that cannot be read ends the sending. Whatever was sent before is
+/// still reported, and only an error before the first result is thrown.
+#[test]
+fn unreadable_status_keeps_earlier_results() {
+    let world = World::paired("status-unreadable");
+    let (first, second) = (world.tour(10), world.tour(10));
+    let mut broke = false;
+    let summary = world.send_with(&[first, second], false, &SendControl::new(), &mut |p| {
+        if p.index == 1 && !std::mem::replace(&mut broke, true) {
+            break_sections(&world, second);
+        }
+    });
+    assert!(broke);
+    let kept: Vec<_> = summary
+        .tours
+        .iter()
+        .map(|t| (t.track_id, t.status))
+        .collect();
+    assert_eq!(kept, vec![(first, SendStatus::Sent)], "{summary:?}");
+    assert_eq!(summary.stopped.as_deref(), Some("storage"), "{summary:?}");
+    assert_eq!(summary.tours[0].error, None);
+
+    // Before the first result the call still fails.
+    let (third, fourth) = (world.tour(10), world.tour(10));
+    let mut broke = false;
+    let tours: Vec<TourToSend> = [third, fourth]
+        .map(|track_id| TourToSend {
+            track_id,
+            utc_offset_min: 0,
+        })
+        .into();
+    let result = world
+        .phone()
+        .send_tours(&tours, false, &SendControl::new(), &mut |p| {
+            if p.index == 0 && !std::mem::replace(&mut broke, true) {
+                break_sections(&world, third);
+            }
+        });
+    assert_eq!(code_of(result), "storage");
 }

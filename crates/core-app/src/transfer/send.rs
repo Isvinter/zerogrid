@@ -168,7 +168,10 @@ impl App {
     /// With `batch`, tours that do not count for it (see
     /// [`TourTransfer::in_batch`]) are left as they are. An error of a single
     /// tour is in its [`SentTour`]; this only fails if nothing could be begun,
-    /// or if a status cannot be read.
+    /// or if a status cannot be read before any tour has a result. Once one
+    /// has, a status that cannot be read ends the sending instead, and
+    /// `stopped` is the code of that error. The tour it concerns is then not
+    /// in the summary, so reload [`App::tour_transfers`].
     pub fn send_tours(
         &self,
         tours: &[TourToSend],
@@ -223,7 +226,12 @@ impl App {
                     error: error.map(str::to_owned),
                 }),
                 Err(OutboxError::Gone) => {}
-                Err(OutboxError::Failed(e)) => return Err(e),
+                // What was sent before stays reported; only a call without
+                // any result of its own fails.
+                Err(OutboxError::Failed(e)) if summary.tours.is_empty() => return Err(e),
+                Err(OutboxError::Failed(e)) => {
+                    summary.stopped = Some(e.code().to_owned());
+                }
             }
             if summary.stopped.is_some() {
                 break;

@@ -824,6 +824,7 @@ dependencies = [
  "core-track",
  "if-addrs",
  "qrcode",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",
