@@ -117,6 +117,9 @@ export class IncomingPanel {
       this.host.showMessage(t("tours.no_selection"));
       return;
     }
+    // The user went back to the name while we waited (a name typed or committed, a rename not done): it must
+    // neither be saved half-typed nor be lost to the other tour. No `await` from here to `select()`.
+    if (this.tours.nameUnsaved()) return;
     this.host.showTours();
     await this.tours.select(id);
   }

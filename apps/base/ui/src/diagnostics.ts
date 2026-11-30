@@ -1218,7 +1218,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       const mode = renameScript.shift() ?? "pass";
       renameCalls.push(newName);
       try {
-        if (mode !== "pass") await renameGate.opened;
+        if (mode !== "pass") await (renameGates.shift() ?? renameGate).opened;
         if (mode === "failhold") throw injected;
         return await realRename(id, newName);
       } finally {
@@ -1226,8 +1226,11 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       }
     };
     const renamesDone = () => until("renames done", () => renameDone === renameCalls.length, 8000).then(() => sleep(0));
+    // One gate for each call that is held, in the order of the calls.
+    let renameGates: ReturnType<typeof gate>[] = [];
     const holdRenames = (...modes: ("hold" | "failhold" | "pass")[]) => {
-      renameGate = gate();
+      renameGates = modes.filter((mode) => mode !== "pass").map(() => gate());
+      renameGate = renameGates[0] ?? gate();
       renameScript = modes;
       return renameCalls.length;
     };
@@ -1479,6 +1482,150 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await until("eighth shown", () => tours.selected()?.record.id === eighth, 8000).catch(() => undefined);
     const noteAfter = (await realDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
     report.show_survives_blank_note = kept3 && tours.selected()?.record.id === eighth && noteAfter === noteBefore;
+
+    // "Anzeigen" and names: a name asked for while it waits, or typed while it waits, opens nothing.
+    // B is pending, "Anzeigen" is clicked, C is committed, B succeeds: nothing opens while C is pending.
+    await selectInList(tour1);
+    const thirteenth = await messageFor("Dreizehn");
+    const btn13 = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("hold", "hold");
+    let [gateB, gateC] = renameGates;
+    typeInto(nameBox, "BB");
+    btn13.focus();
+    clickElement(btn13);
+    typeInto(nameBox, "CC");
+    // The button is disabled while it runs, so the field is left by hand.
+    nameBox.blur();
+    await until("B sent", () => renameCalls.length === callsThen + 1);
+    gateB!.open();
+    await until("C sent", () => renameCalls.length === callsThen + 2);
+    await until("button usable again", () => !btn13.disabled);
+    const closedWhileC = tours.selected()?.record.id === tour1 && btn13.isConnected;
+    gateC!.open();
+    await renamesDone();
+    clickElement(btn13);
+    await until("thirteenth shown", () => tours.selected()?.record.id === thirteenth, 8000).catch(() => undefined);
+    const cStored = tours.selected()?.record.id === thirteenth && (await dbName(tour1)) === "CC";
+    // The same, C fails: the error is shown, C stays in the field as typed, nothing opens.
+    await selectInList(tour1);
+    const fourteenth = await messageFor("Vierzehn");
+    const btn14 = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("hold", "failhold");
+    [gateB, gateC] = renameGates;
+    typeInto(nameBox, "DD");
+    btn14.focus();
+    clickElement(btn14);
+    typeInto(nameBox, "EE");
+    nameBox.blur();
+    await until("DD sent", () => renameCalls.length === callsThen + 1);
+    gateB!.open();
+    await until("EE sent", () => renameCalls.length === callsThen + 2);
+    gateC!.open();
+    await renamesDone();
+    const failedKept =
+      tours.selected()?.record.id === tour1 &&
+      el("message").classList.contains("error") &&
+      nameBox.value === "EE" &&
+      tours.selected()?.record.id !== fourteenth;
+    // It counts as typed again: the next commit sends it.
+    const resent = (await tours.commitName()) && (await dbName(tour1)) === "EE";
+    report.show_waits_for_newer_names = closedWhileC && cStored && failedKept && resent;
+
+    // C is typed during the rename wait: nothing opens, text, cursor and focus stay, the button works.
+    await selectInList(tour1);
+    const fifteenth = await messageFor("Fünfzehn");
+    const btn15 = showButton() ?? document.createElement("button");
+    callsThen = holdRenames("hold");
+    typeInto(nameBox, "FF");
+    btn15.focus();
+    clickElement(btn15);
+    await until("FF sent", () => renameCalls.length === callsThen + 1);
+    typeInto(nameBox, "GG");
+    nameBox.setSelectionRange(1, 1);
+    renameGate.open();
+    await until("button usable again", () => !btn15.disabled);
+    const keptDuringRename =
+      tours.selected()?.record.id === tour1 &&
+      nameBox.value === "GG" &&
+      document.activeElement === nameBox &&
+      nameBox.selectionStart === 1 &&
+      nameBox.selectionEnd === 1 &&
+      btn15.isConnected;
+    btn15.focus();
+    clickElement(btn15);
+    await until("fifteenth shown", () => tours.selected()?.record.id === fifteenth, 8000).catch(() => undefined);
+    const typedStoredThen = tours.selected()?.record.id === fifteenth && (await dbName(tour1)) === "GG";
+    // The same during the wait for the note: it is held, the name is typed, then the note is released.
+    await selectInList(tour1);
+    const sixteenth = await messageFor("Sechzehn");
+    const btn16 = showButton() ?? document.createElement("button");
+    clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
+    await until("note open", () => !el("note-editor").hidden);
+    const holdSave = gate();
+    api.mediaSetText = async (id, text) => {
+      await holdSave.opened;
+      return realSetText(id, text);
+    };
+    typeInto(area, "Notiz im Warten");
+    btn16.focus();
+    clickElement(btn16);
+    typeInto(nameBox, "HH");
+    nameBox.setSelectionRange(1, 1);
+    holdSave.open();
+    await until("button usable again", () => !btn16.disabled);
+    const keptDuringNote =
+      tours.selected()?.record.id === tour1 &&
+      nameBox.value === "HH" &&
+      document.activeElement === nameBox &&
+      nameBox.selectionStart === 1 &&
+      btn16.isConnected;
+    btn16.focus();
+    clickElement(btn16);
+    await until("sixteenth shown", () => tours.selected()?.record.id === sixteenth, 8000).catch(() => undefined);
+    report.show_keeps_typed_name =
+      keptDuringRename &&
+      typedStoredThen &&
+      keptDuringNote &&
+      tours.selected()?.record.id === sixteenth &&
+      (await dbName(tour1)) === "HH";
+    // Note text typed while the note is saved first is saved when the tour is left (guard: notes.ts does it).
+    await selectInList(tour1);
+    const seventeenth = await messageFor("Siebzehn");
+    const btn17 = showButton() ?? document.createElement("button");
+    clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
+    await until("note open", () => !el("note-editor").hidden);
+    const holdNote = gate();
+    api.mediaSetText = async (id, text) => {
+      await holdNote.opened;
+      return realSetText(id, text);
+    };
+    typeInto(area, "Erster Text");
+    btn17.focus();
+    clickElement(btn17);
+    typeInto(area, "Zweiter Text im Warten");
+    holdNote.open();
+    await until("seventeenth shown", () => tours.selected()?.record.id === seventeenth, 8000).catch(() => undefined);
+    await untilCore(
+      "note stored",
+      async () => (await realDetail(tour1)).media.find((m) => m.record.kind === "text")?.record.text === "Zweiter Text im Warten",
+      5000,
+    ).catch(() => undefined);
+    report.note_typed_during_wait_saved =
+      (await realDetail(tour1)).media.find((m) => m.record.kind === "text")?.record.text === "Zweiter Text im Warten";
+    api.mediaSetText = realSetText;
+    // An emptied name is not sent and does not block "Anzeigen".
+    await selectInList(tour1);
+    const eighteenth = await messageFor("Achtzehn");
+    const btn18 = showButton() ?? document.createElement("button");
+    const nameThen = await dbName(tour1);
+    callsThen = renameCalls.length;
+    typeInto(nameBox, "");
+    btn18.focus();
+    clickElement(btn18);
+    await until("eighteenth shown", () => tours.selected()?.record.id === eighteenth, 8000).catch(() => undefined);
+    report.show_with_emptied_name =
+      tours.selected()?.record.id === eighteenth && renameCalls.length === callsThen && (await dbName(tour1)) === nameThen;
+    await selectInList(tour1);
 
     // I4: a tour that was received while the user went elsewhere must not stay cached with old content.
     const mediaOf = async (id: string) => (await realDetail(id)).media.length;
@@ -1802,6 +1949,10 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       report.rename_survives_switch === true &&
       report.failed_renames_handled === true &&
       report.show_survives_name_change === true &&
+      report.show_waits_for_newer_names === true &&
+      report.show_keeps_typed_name === true &&
+      report.note_typed_during_wait_saved === true &&
+      report.show_with_emptied_name === true &&
       report.show_after_failed_rename === true &&
       report.show_survives_blank_note === true &&
       report.abandoned_load_not_cached === true &&

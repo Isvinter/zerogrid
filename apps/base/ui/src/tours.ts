@@ -277,6 +277,18 @@ export class ToursPanel {
     return this.names.settled(id);
   }
 
+  /**
+   * Whether the tour in the name field has a typed name that is not committed,
+   * or a rename that is not done. An emptied name is not sent, so it does not
+   * count. For "Anzeigen" to ask, synchronously, right before it opens a tour.
+   */
+  nameUnsaved(): boolean {
+    const id = this.nameOf;
+    if (id === null || this.detail?.record.id !== id) return false;
+    const typed = this.typed && $<HTMLInputElement>("track-name").value.trim() !== "";
+    return typed || this.names.pendingName(id) !== undefined;
+  }
+
   /** Stores a name; what the page knows of the tour is patched by id. */
   private async storeName(id: string, name: string): Promise<void> {
     try {
