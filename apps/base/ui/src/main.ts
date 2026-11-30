@@ -76,6 +76,24 @@ function showMessage(text: string, kind: "info" | "error" = "info", action?: Mes
   el.replaceChildren(label, button);
 }
 
+/**
+ * A notice that nobody asked for (leaving a field): it goes beside a message
+ * with a button instead of replacing it, as the button may be what the user is
+ * about to press.
+ */
+function showNotice(text: string): void {
+  const el = $("message");
+  if (el.querySelector("button") === null) {
+    showMessage(text);
+    return;
+  }
+  el.querySelector(".notice")?.remove();
+  const notice = document.createElement("span");
+  notice.className = "notice";
+  notice.textContent = ` · ${text}`;
+  el.append(notice);
+}
+
 function showError(e: unknown): void {
   showMessage(describeError(e), "error");
 }
@@ -301,14 +319,18 @@ const tours = new ToursPanel(view, {
 });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
-const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showError });
+const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
 
 const incoming = new IncomingPanel(tours, {
   showMessage,
   showError,
   errorText,
   showTours: () => shell.show("tours"),
-  saveNote: () => notes.flush(NOTE_SAVE_WAIT_MS),
+  // A name that was typed is saved first; if that fails nothing is opened.
+  saveNote: async () => {
+    await tours.commitName();
+    return notes.flush(NOTE_SAVE_WAIT_MS);
+  },
 });
 
 // --- closing ----------------------------------------------------------------
