@@ -963,6 +963,18 @@ fn impossible_answers_end_the_sending() {
             }),
         ),
         (
+            "finish always answers 409 with an earlier position",
+            "transfer_interrupted",
+            Box::new(move |m, target, body| match m {
+                "PUT" => at(offset(target) + body.len() as u64),
+                _ if target.ends_with("finish") => (
+                    409,
+                    json!({ "id": id, "state": { "kind": "receiving", "offset": 1 } }),
+                ),
+                _ => at(0),
+            }),
+        ),
+        (
             "always forgotten",
             "transfer_interrupted",
             Box::new(move |m, target, _| match target == UPLOADS && m == "POST" {
@@ -3443,4 +3455,44 @@ fn unreadable_status_keeps_earlier_results() {
             }
         });
     assert_eq!(code_of(result), "storage");
+}
+
+/// Base lost the end of its file after confirming all pieces: it answers
+/// `finish` with the position it is at, and the same call sends the rest.
+#[test]
+fn lost_end_of_upload_is_sent_again() {
+    let world = World::paired("lost-end");
+    let tour = world.tour(5 * MIB);
+    let mut lost = false;
+    let base_dir = world.dir.join("base");
+    let summary = world.send_with(&[tour], false, &SendControl::new(), &mut |p| {
+        // All pieces are confirmed when `finish` is next.
+        if p.phase == SendPhase::Uploading && p.done_bytes == p.total_bytes && !lost {
+            lost = true;
+            let part = part_file(&base_dir).expect("Base has the file of the upload");
+            let file = std::fs::OpenOptions::new().write(true).open(part).unwrap();
+            file.set_len(p.total_bytes - 100_000).unwrap();
+        }
+    });
+    assert!(lost);
+    assert_eq!(summary.stopped, None, "{summary:?}");
+    assert_eq!(summary.tours[0].error, None, "{summary:?}");
+    assert_eq!(summary.tours[0].status, SendStatus::Sent, "{summary:?}");
+    assert!(world.same(tour));
+}
+
+/// The file of an unfinished upload below `dir`.
+fn part_file(dir: &Path) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.extension().is_some_and(|ext| ext == "part") {
+            return Some(path);
+        }
+        if path.is_dir()
+            && let Some(found) = part_file(&path)
+        {
+            return Some(found);
+        }
+    }
+    None
 }

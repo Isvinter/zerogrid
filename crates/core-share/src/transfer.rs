@@ -20,7 +20,9 @@ use crate::server::{CHUNK, Request, read_until, respond_empty, write_head};
 /// for maps and routes.
 const BODY_PLACES: usize = 2;
 /// Overall time limit of a request with its body, from accepting the
-/// connection: enough for a piece of 4 MiB at 35 KiB/s.
+/// connection: enough for a piece of 4 MiB at 35 KiB/s. The body of `hello`
+/// has less: nothing has authenticated it yet, so it gets no more time than a
+/// head (see `body_deadline`).
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The free space, in bytes, that users without special rights can use on the
@@ -91,7 +93,7 @@ impl Transfer {
     }
 
     /// Answers a request that this [takes](Transfer::takes). Reading its body
-    /// ends when `stop` is set. `head` is the time limit for a head, from
+    /// ends when `stop` is set. `head_limit` is the time limit for a head, from
     /// `accepted`; it also holds for the body of `hello`, which nothing has
     /// authenticated yet.
     pub(crate) fn answer(

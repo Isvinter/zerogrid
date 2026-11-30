@@ -82,10 +82,13 @@ pub struct SentTourInfo {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SendSummaryInfo {
-    /// Without the tours that were not begun or were deleted meanwhile.
+    /// Without the tours that were not begun or were deleted meanwhile, and
+    /// without the tour whose status could not be read, which ended the
+    /// sending (see `stopped`).
     pub tours: Vec<SentTourInfo>,
-    /// Why the tours after these were not begun: the code of an error,
-    /// `paused` or `cancelled`.
+    /// Why the tours after these were not begun: the code of an error
+    /// (also that of a status that could not be read), `paused` or
+    /// `cancelled`.
     pub stopped: Option<String>,
 }
 

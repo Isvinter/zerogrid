@@ -533,11 +533,14 @@ impl Client {
         if let Ok(error) = serde_json::from_slice::<ErrorReply>(&answer) {
             return Err(Failure::Refused(error.code));
         }
-        // Only a piece at the wrong position gets this: Base names the
-        // position it is at. For any other request it is no answer.
-        match (status, method) {
-            (409, "PUT") => serde_json::from_slice(&answer).map_err(|_| odd()),
-            (409, _) => Err(Failure::Failed(TransferError::Interrupted)),
+        // A signed 409 without a code is the answer to a piece at the wrong
+        // position, and to `finish` while Base lacks the end of the file:
+        // both name the position Base is at. For any other request it is no
+        // answer.
+        let names_position = method == "PUT" || (method == "POST" && target.ends_with("/finish"));
+        match status {
+            409 if names_position => serde_json::from_slice(&answer).map_err(|_| odd()),
+            409 => Err(Failure::Failed(TransferError::Interrupted)),
             _ => Err(odd()),
         }
     }
