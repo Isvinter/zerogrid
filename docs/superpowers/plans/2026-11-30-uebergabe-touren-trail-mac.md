@@ -28,9 +28,9 @@ Stand: 2026-11-30 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Pla
   `Correct the transfer examples, codes and waiting rules` und die Commits der Schlussrunde
   (`Reject empty data folders and tighten the transfer edges`, `Make the transfer examples safe to paste
   and correct the handover`, `Handle quota errors and listener panics in the receiver`, `Resume when Base is
-  missing the end of an upload`, `Make the pairing example visible and correct the codes in the handover`).
+  missing the end of an upload`, `Make the pairing example visible and correct the codes in the handover`), danach nur noch Doku.
 - `cargo test --workspace`: 1358 Tests grün, 4 ignoriert; Clippy, `cargo fmt --all --check` und `pnpm build` in
-  `apps/base/ui` sauber. Die Zahl gehört zum Stand nach dem letzten Commit der Schlussrunde (`Make the pairing
+  `apps/base/ui` sauber. Die Zahl gehört zum Stand nach dem Commit (`Make the pairing
   example visible and correct the codes in the handover`; der Code ist seit `Resume when Base is missing the
   end of an upload` unverändert); davor, nach 7fb493a und e0d0ec8, waren es 1350 Tests und 4 ignorierte.
 
@@ -350,14 +350,15 @@ unset ZEROGRID_TEST_PHONE_DIR
   wird oder der Upload unbekannt ist.
 - **Vor Trails Auslieferung (M2):** Eine ältere Rückfrage wird ersetzt, bevor der neuere Import noch
   scheitern kann. Es geht nichts verloren; wer noch einmal sendet, wird noch einmal gefragt.
-- **Entscheidung des Nutzers (M4):** `hello` (mit Geräte- und Installationskennung, ohne Schlüssel und
-  Tourdaten) geht, wie der Entwurf es verlangt, auch an die Adresse, von der die Karten geladen wurden,
-  selbst wenn dort nicht Base antwortet. Wie das Restrisiko R20 unten entscheidet der Nutzer, ob das so
-  bleibt.
-- **Offene Entscheidung (Restrisiko bei Adresswechsel, R20):** Übernimmt ein anderes Gerät die Adresse von Base,
+- **Entschieden, Pflicht vor dem Server (M4):** `hello` (mit Geräte- und Installationskennung, ohne Schlüssel
+  und Tourdaten) geht derzeit auch an die Adresse, von der die Karten geladen wurden, selbst wenn dort nicht
+  Base antwortet. Für Meilenstein 2 bleibt das so. Bevor es den Server für Kartenpakete und Touren gibt,
+  darf Trail Base nur noch unter Adressen suchen, die ausdrücklich zu ihr gehören.
+- **Entschieden, im Heimnetz akzeptiert (R20):** Übernimmt ein anderes Gerät die Adresse von Base,
   unmittelbar nachdem sich Base mit dem Schlüssel ausgewiesen hat, kann es den Inhalt von höchstens einer
-  Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten. Ob das vor Trails Auslieferung noch geändert
-  wird, entscheidet der Nutzer; bis dahin steht es so im README.
+  Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten. Das steht als Ausnahme im Entwurf und im README.
+- **Entschieden (Verschlüsselung):** nicht in Meilenstein 2. Sie wird mit dem Server geplant und muss fertig
+  sein, bevor Touren über das Internet gehen. Bis dahin darf Base aus dem Internet nicht erreichbar sein.
 - Der FFI-Test `pause_that_arrives_as_the_call_begins_takes_effect` braucht zwei Prozessoren (sonst läuft er
   ohne Prüfung durch); er lief auf einem und auf zwei zugewiesenen Prozessoren sowie mehrfach auf allen
   grün. Er beweist die Zeit „ab dem Durchlassen“ nur, indem er nach einem Durchlauf sucht, in dem die Pause

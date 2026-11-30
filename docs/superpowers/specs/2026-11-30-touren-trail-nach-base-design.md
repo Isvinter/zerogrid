@@ -89,7 +89,9 @@ Danach folgt das Brainstorming zum Map-Builder (Nutzer).
 - Eine Tour wird doppelt angelegt, oder etwas in Base wird ohne Rückfrage ersetzt.
 - Ein Abbruch oder voller Speicher lässt eine halbe Tour in „Touren“ zurück.
 - Tourdaten gehen an ein anderes Gerät, das inzwischen die alte Adresse von Base hat und sich
-  nicht als die gekoppelte Base ausweisen kann.
+  nicht als die gekoppelte Base ausweisen kann. **Ausnahme, im Heimnetz akzeptiert (Nutzer,
+  30.11.2026):** Übernimmt es die Adresse, unmittelbar nachdem sich Base ausgewiesen hat, kann
+  es den Inhalt von höchstens einer Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten.
 - Karten und Routen lassen sich nicht mehr laden, auch nicht von bisherigen Versionen von Trail
   und Sky, oder sie hängen, weil gerade eine Tour empfangen wird.
 - Export und Import als Datei gehen nicht mehr.
@@ -126,6 +128,9 @@ würde oft unfertige Touren schicken, und spätere Namen und Texte übernimmt Ba
 Daten sind wie heute bei Karten und Routen **nicht verschlüsselt**; wer im selben Netz mitliest,
 kann sie sehen. TLS mit eigenem Zertifikat würde das verhindern, macht die Kopplung aber
 aufwendiger. README und Dialog raten, die Freigabe in fremden Netzen auszulassen.
+Entschieden (Nutzer, 30.11.2026): Im Heimnetz ist keine Verschlüsselung nötig. Sie wird zusammen
+mit dem späteren Server für Kartenpakete und Touren geplant und muss fertig sein, **bevor Touren
+über das Internet gehen**. Bis dahin darf Base aus dem Internet nicht erreichbar sein.
 
 ## Entwurf
 
@@ -161,6 +166,10 @@ einem anderen Server kommen. Ist Base unter der Sendeadresse nicht erreichbar od
 dort nicht ausweisen, versucht Trail die Kartenadresse. Weist sich dort die gekoppelte Base aus,
 wird das die neue Sendeadresse. Hat Base eine neue IP, reicht es also, den Karten-QR-Code neu zu
 scannen. Trail folgt keinen HTTP-Weiterleitungen.
+
+**Pflicht, bevor es den Server gibt (Nutzer, 30.11.2026):** Trail sucht Base nur noch unter
+Adressen, die ausdrücklich zu ihr gehören. Sonst erführe ein Kartenserver durch die Suche die
+Kennungen von Gerät und Installation (aber weder Schlüssel noch Tourdaten).
 
 ### Übertragung
 
