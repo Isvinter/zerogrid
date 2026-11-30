@@ -11,6 +11,7 @@ struct MapScreen: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var guide: GuideController
     @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
     let start: AppStart.Ready
     @State private var detent = PlanSheet.collapsed
 
@@ -138,7 +139,9 @@ struct MapScreen: View {
         }
         // Always there, like the sheet of Apple Maps; the map stays usable beside it.
         .sheet(isPresented: .constant(true)) {
-            PlanSheet(plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, detent: $detent)
+            PlanSheet(
+                plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
+                detent: $detent)
                 .presentationDetents(PlanSheet.detents, selection: $detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)

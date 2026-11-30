@@ -324,9 +324,9 @@ final class TracksController: ObservableObject {
     }
 
     /// The offset of local time at the start of the tour, in minutes.
-    nonisolated static func utcOffsetMin(_ track: TrackSummary) -> Int32 {
+    nonisolated static func utcOffsetMin(_ track: TrackSummary, in zone: TimeZone = .current) -> Int32 {
         let start = Date(timeIntervalSince1970: Double(track.startedMs) / 1000)
-        return Int32(TimeZone.current.secondsFromGMT(for: start) / 60)
+        return Int32(zone.secondsFromGMT(for: start) / 60)
     }
 
     /// "Tour exportieren": the core builds the ZIP in the background, then the share sheet offers it.

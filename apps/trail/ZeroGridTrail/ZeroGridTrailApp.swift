@@ -1,5 +1,6 @@
 import CoreLocation
 import SwiftUI
+import UIKit
 import UserNotifications
 
 @main
@@ -25,11 +26,12 @@ private struct RootView: View {
         case starting
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
-            RecordingController, TracksController, GuideController, MediaController)
+            RecordingController, TracksController, GuideController, MediaController, TransferController)
         case failed(String)
     }
 
     @State private var phase = Phase.starting
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         switch phase {
@@ -37,10 +39,14 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media):
+            let tracks, let guide, let media, let transfer):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
-                recording: recording, tracks: tracks, guide: guide, media: media, start: start)
+                recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, start: start)
+                // A send that runs gets the time iOS grants in the background, then pauses.
+                .onChange(of: scenePhase) { scene in
+                    if scene == .background { transfer.enteredBackground() }
+                }
         case .failed(let message):
             Text("Die App kann nicht starten: \(message)")
                 .padding()
@@ -157,7 +163,11 @@ private struct RootView: View {
                 let ends = start.options.route.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
                 _ = plan.startRoute(from: ends[0], to: ends[1])
             }
-            phase = .ready(start, map, plan, regions, search, routeHere, recording, tracks, guide, media)
+            let transfer = TransferController(
+                core: start.host.core, deviceName: UIDevice.current.name, screen: SystemScreen(),
+                background: SystemBackgroundTime(), network: LocalNetworkCheck())
+            transfer.refresh()
+            phase = .ready(start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer)
         case .failure(let error):
             phase = .failed(describe(error))
         }

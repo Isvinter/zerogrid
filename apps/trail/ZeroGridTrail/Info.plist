@@ -30,9 +30,9 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Fotografiert unterwegs für deine Tour und liest den QR-Code der Freigabe in ZeroGrid Base.</string>
+	<string>Fotografiert unterwegs für deine Tour und liest die QR-Codes von ZeroGrid Base für die Freigabe und die Kopplung.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Lädt Karten und Routen von ZeroGrid Base im Heimnetz.</string>
+	<string>Lädt Karten und Routen von ZeroGrid Base im Heimnetz und sendet Touren dorthin.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Zeigt deine Position auf der Karte, zeichnet Touren auf und führt dich auf der Route.</string>
 	<key>NSMicrophoneUsageDescription</key>

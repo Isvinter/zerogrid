@@ -9,6 +9,7 @@ struct PlanSheet: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var guide: GuideController
     @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
     @Environment(\.colorScheme) private var colorScheme
     @Binding var detent: PresentationDetent
     @State private var showingRemoteRoutes = false
@@ -59,7 +60,7 @@ struct PlanSheet: View {
         .modifier(MediaPresenter(media: media, tracks: tracks))
         // From here, because the map already presents this sheet.
         .sheet(isPresented: $regions.showing) {
-            RegionsScreen(regions: regions)
+            RegionsScreen(regions: regions, transfer: transfer)
         }
         .sheet(isPresented: $showingRemoteRoutes) {
             RemoteRoutesList(plan: plan)
