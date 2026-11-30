@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::uploads::{RESERVE, Upload, is_declined, uploads};
+use super::uploads::{RESERVE, Upload, is_declined, is_no_space, uploads};
 use super::{FreeSpace, Receiver, TransferEvent};
 use crate::app::Shared;
 use crate::media::MEDIA_DIR;
@@ -332,7 +332,7 @@ fn delete_media_parts(shared: &Shared) {
 // --- the listener -------------------------------------------------------------
 
 /// Tells the listener, with no lock held. If it panics, everything goes on.
-fn tell(shared: &Shared, event: &TransferEvent) {
+pub(super) fn tell(shared: &Shared, event: &TransferEvent) {
     let _ = catch_unwind(AssertUnwindSafe(|| shared.listener.on_transfer(event)));
 }
 
@@ -391,9 +391,9 @@ impl From<StorageError> for Failure {
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
-        let kind = match error.kind() {
-            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => TransferError::BaseFull,
-            _ => TransferError::Internal,
+        let kind = match is_no_space(&error) {
+            true => TransferError::BaseFull,
+            false => TransferError::Internal,
         };
         Failure::new(kind, error.to_string())
     }

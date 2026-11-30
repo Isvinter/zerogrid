@@ -8,6 +8,7 @@ use core_storage::{DeviceRow, StorageError};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::import::tell;
 use super::uploads::delete_partials;
 use super::{Pairing, Receiver, Reply, TransferEvent, error_body};
 use crate::transfer::wire::{
@@ -330,7 +331,7 @@ impl Receiver {
             .and_then(|ids| self.shared.delete_files(&ids));
         // The device is gone even if something of its uploads is left, which
         // is deleted when Base cleans up.
-        self.shared.listener.on_transfer(&TransferEvent::Devices);
+        tell(&self.shared, &TransferEvent::Devices);
         deleted
     }
 
@@ -539,7 +540,7 @@ impl Receiver {
                 Err(_) => return request.error(500, "internal"),
             }
         }
-        self.shared.listener.on_transfer(&TransferEvent::Devices);
+        tell(&self.shared, &TransferEvent::Devices);
         done()
     }
 }

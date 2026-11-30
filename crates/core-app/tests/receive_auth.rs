@@ -632,6 +632,48 @@ fn listener_hears_of_devices_without_locks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Panics on every event while `panicking` is set.
+#[derive(Default)]
+struct Panicking {
+    panicking: std::sync::atomic::AtomicBool,
+}
+
+impl AppListener for Panicking {
+    fn on_position(&self, _: &Fix) {}
+    fn on_recording(&self, _: &RecordingStatus) {}
+    fn on_source_status(&self, _: &SourceStatus) {}
+    fn on_error(&self, _: &str) {}
+    fn on_transfer(&self, _: &TransferEvent) {
+        assert!(!self.panicking.load(Ordering::SeqCst), "the listener broke");
+    }
+}
+
+#[test]
+fn panicking_listener_breaks_neither_pairing_nor_removal() {
+    let dir = temp_dir("receive-panicking");
+    let listener = Arc::new(Panicking::default());
+    let app = open_with(&dir, listener.clone());
+    let receiver = app.receiver(options()).unwrap();
+    listener.panicking.store(true, Ordering::SeqCst);
+
+    let first = Phone::new(receiver.start_pairing(ADDRESS, T0).unwrap().code);
+    let mut session = first.connect(&receiver, T0).unwrap();
+    assert_eq!(session.pair(&receiver, T0), (200, json!({})));
+    assert_eq!(receiver.devices().unwrap().len(), 1);
+    receiver.remove_device(first.code.device_id).unwrap();
+    assert!(receiver.devices().unwrap().is_empty());
+
+    // Both still work afterwards, and the listener is told again.
+    listener.panicking.store(false, Ordering::SeqCst);
+    let second = Phone::new(receiver.start_pairing(ADDRESS, T0).unwrap().code);
+    let mut session = second.connect(&receiver, T0).unwrap();
+    assert_eq!(session.pair(&receiver, T0), (200, json!({})));
+    assert_eq!(receiver.devices().unwrap().len(), 1);
+    receiver.remove_device(second.code.device_id).unwrap();
+    assert!(receiver.devices().unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn dropping_receiver_keeps_location_source() {
     let dir = temp_dir("receive-location");

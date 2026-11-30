@@ -223,11 +223,19 @@ impl From<AppError> for Refusal {
     }
 }
 
+/// Whether the disk or the quota of the user has no room left.
+pub(super) fn is_no_space(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
+}
+
 impl From<io::Error> for Refusal {
     fn from(error: io::Error) -> Self {
-        match error.kind() {
-            io::ErrorKind::StorageFull => BASE_FULL,
-            _ => INTERNAL,
+        match is_no_space(&error) {
+            true => BASE_FULL,
+            false => INTERNAL,
         }
     }
 }
@@ -786,6 +794,19 @@ pub(super) mod tests {
     use super::*;
     use crate::receive::ReceiverOptions;
     use crate::{App, AppListener};
+
+    #[test]
+    fn a_full_disk_or_a_quota_is_base_full() {
+        for kind in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
+            let refusal = Refusal::from(io::Error::from(kind));
+            assert!(
+                matches!(refusal, Refusal::Error(507, "base_full")),
+                "{kind:?}"
+            );
+        }
+        let other = Refusal::from(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(matches!(other, Refusal::Error(500, "internal")));
+    }
 
     struct Quiet;
 
