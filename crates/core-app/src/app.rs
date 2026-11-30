@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
+use crate::receive::TransferEvent;
 
 /// Recording updates are sent to the listener at most this often.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(250);
@@ -113,6 +114,9 @@ pub trait AppListener: Send + Sync {
     /// fix changes it; `None` when it ends. Told in the order of the changes;
     /// must not start or stop the guidance or take in a fix (see `guide/app.rs`).
     fn on_guidance(&self, _status: Option<&GuideStatus>) {}
+    /// Something happened while receiving tours (see [`crate::Receiver`]).
+    /// Called without any lock held.
+    fn on_transfer(&self, _event: &TransferEvent) {}
 }
 
 /// The application. One instance per database.

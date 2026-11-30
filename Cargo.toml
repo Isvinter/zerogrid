@@ -29,6 +29,8 @@ vario-audio = { path = "crates/vario-audio" }
 vario-engine = { path = "crates/vario-engine" }
 
 flate2 = "1.1"
+getrandom = "0.4"
+hmac = "0.13"
 if-addrs = "0.15"
 image-webp = "0.2"
 png = "0.18"

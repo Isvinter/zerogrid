@@ -9,6 +9,7 @@ mod media;
 mod package;
 mod photos;
 mod plan;
+mod receive;
 mod regions;
 mod routes;
 mod search;
@@ -20,7 +21,7 @@ mod transfer;
 pub use app::{
     App, AppListener, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail,
 };
-pub use error::AppError;
+pub use error::{AppError, TransferError};
 pub use guide::{
     Guide, GuideParams, GuidePhase, GuideStatus, HintParams, HintStage, LegKind, LegSpan, LineTurn,
     NextWaypoint, OffNetwork, Projection, Remaining, RouteLine, TurnHint, WayBack, WayBackRouter,
@@ -35,6 +36,9 @@ pub use plan::{
     KnownPosition, Leg, LegError, LegSpec, MAX_POSITION_AGE_S, PlanRequest, RoutePlan, RoutePoint,
     RouteStart, Stage, Totals,
 };
+pub use receive::{
+    Authorized, DeviceInfo, Pairing, Receiver, ReceiverOptions, Reply, SignedHead, TransferEvent,
+};
 pub use regions::{MapOverview, RegionInfo, RegionState, RegionsOverview};
 pub use routes::{ProfileInfo, RouterFactory};
 pub use search::{SearchHit, SearchResults};
@@ -43,4 +47,4 @@ pub use share::{
     ImportOutcome, ImportedRoute, RemoteRoute, RemoteRouteState, SharedRoute, SharedRouteInfo,
 };
 pub use tour_import::{ImportMode, TourImport};
-pub use transfer::{SectionMark, TourMarks};
+pub use transfer::{SectionMark, TourMarks, wire};
