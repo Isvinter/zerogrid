@@ -17,6 +17,7 @@ mod plan;
 mod search;
 mod share;
 mod track;
+mod transfer;
 
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use media::{MediaInput, MediaItem};
@@ -30,6 +31,10 @@ pub use search::{KnownPosition, RouteStart, SearchHit, SearchResults};
 pub use share::{ImportedRoute, RegionEntry, RegionList, RemoteRouteEntry};
 pub use track::{
     FixInput, LineVertex, RecordingInfo, RestSettings, TrackSection, TrackSummary, TrackView,
+};
+pub use transfer::{
+    PairedBaseInfo, SendObserver, SendProgressInfo, SendSummaryInfo, SentTourInfo, TourToSendInput,
+    TourTransferInfo,
 };
 
 uniffi::setup_scaffolding!();
@@ -133,6 +138,8 @@ impl AppListener for Listener {
 #[derive(uniffi::Object)]
 pub struct CoreApp {
     pub(crate) app: App,
+    /// Which sending `pause_sending` and `cancel_sending` mean.
+    pub(crate) transfer: transfer::Gate,
 }
 
 #[uniffi::export]
@@ -143,7 +150,10 @@ impl CoreApp {
     pub fn open(data_dir: String, listener: Arc<dyn CoreListener>) -> Result<Arc<Self>, CoreError> {
         let db = Path::new(&data_dir).join("outdoor.sqlite");
         let app = App::open(&db, Arc::new(Listener(listener)))?;
-        Ok(Arc::new(CoreApp { app }))
+        Ok(Arc::new(CoreApp {
+            app,
+            transfer: transfer::Gate::default(),
+        }))
     }
 
     pub fn overview(&self) -> Result<MapOverview, CoreError> {

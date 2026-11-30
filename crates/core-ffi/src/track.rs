@@ -188,7 +188,7 @@ fn parse_activity(name: &str) -> Result<Activity, CoreError> {
     })
 }
 
-fn track_id(id: &str) -> Result<Uuid, CoreError> {
+pub(crate) fn track_id(id: &str) -> Result<Uuid, CoreError> {
     Uuid::parse_str(id).map_err(|_| CoreError::Failed {
         code: "track_id".into(),
         message: format!("not a track id: {id}"),

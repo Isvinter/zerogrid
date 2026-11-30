@@ -1,0 +1,246 @@
+# Übergabe Touren von Trail nach Base an den Mac (Task 8)
+
+Stand: 2026-11-30 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Plan
+`docs/superpowers/plans/2026-11-30-touren-trail-nach-base.md` · Entwurf
+`docs/superpowers/specs/2026-11-30-touren-trail-nach-base-design.md`
+
+## Erledigt (Linux, Meilenstein 1)
+
+- Entwurf und Plan: 4dea1e7, eaf167d.
+- Task 1 (Speicher und Merkmale einer Tour): 05d5817 `Add storage and marks for sending tours`,
+  fc51181 `Create the transfer tables strictly`.
+- Task 2 (Protokoll, Kopplung, Sitzungen): e2a0606 `Add pairing and signed sessions for tour transfer`.
+- Task 3 (Uploads annehmen, über HTTP): fadc911 `Receive tour uploads in the home network share`.
+- Task 4 (Import, Rückfragen, Neustart): 860fdad `Import received tours and keep questions for Base`,
+  6c799db `Store imported tours in one transaction`.
+- Task 5 (Sendeseite im Kern, Testprogramm): a00194b `Send tours from the core and add a test sender`,
+  8161156 `Prove Base again before resending and keep waiting tours`,
+  982248b `Retry refused sessions and leave deleted tours alone in a batch`.
+- Task 6 (Base: Kopplung, Geräte, Start mit Base): 32d45ff `Let Base pair devices and start sharing on
+  launch`, 36fcd0e `Close old pairing codes on reload and copy them reliably`.
+- Task 7 (Base: Empfang und Rückfragen): e9ec810 `Show received tours and their questions in Base`,
+  bb9efcb `Keep newer tour names, lists and details while tours arrive`,
+  404651e `Read the tour list one at a time and track typed names`,
+  3cae9b5 `Open no tour over a name typed while waiting`.
+- Task 8 (FFI, Doku, Übergabe): `Expose tour transfer to Trail and document it` (dieser Commit).
+  `crates/core-ffi/src/transfer.rs`, Tests `crates/core-ffi/tests/transfer.rs`, README (Base empfängt,
+  Testprogramme, fehlende Verschlüsselung; Trail nur als „kommt mit Meilenstein 2“).
+- `cargo test --workspace`: 1350 Tests grün, 4 ignoriert; Clippy, `cargo fmt --all --check` und
+  `pnpm build` in `apps/base/ui` sauber.
+
+## Weiter (erste Schritte auf dem Mac)
+
+1. Den Branch holen (der Nutzer pusht ihn nach Meilenstein 1).
+2. Prüfen, ob der Kern auf dem Mac baut: `cargo test --workspace --exclude zerogrid-base
+   --exclude region-builder` (das ist der erste Lauf von `core-share` mit `rustix` auf macOS).
+3. `apps/trail/scripts/build-core.sh` (iOS-Kern und Swift-Bindings, erster Lauf von `core-app` und
+   `core-ffi` mit `ureq`, `hmac` und `getrandom` für iOS), dann `xcodegen generate` in `apps/trail`.
+   Nach jeder neuen Datei wieder `xcodegen generate`.
+4. `apps/trail/scripts/test.sh` muss vor Task 9 grün sein. Dann Task 9 bis 11 nach Plan.
+
+## Für Swift wichtig
+
+### Namen
+
+Aus den Bindings, die `uniffi-bindgen` (uniffi 0.32.2) auf Linux aus der Bibliothek erzeugt hat.
+Beim ersten Lauf von `build-core.sh` gegen `apps/trail/Generated/outdoor_core.swift` prüfen.
+
+| Rust | Swift |
+|---|---|
+| `pair_with_base(code, device_name)` | `pairWithBase(code:deviceName:) throws -> PairedBaseInfo` |
+| `paired_base()` | `pairedBase() throws -> PairedBaseInfo?` |
+| `unpair_base()` | `unpairBase() throws` |
+| `is_pair_code(text)` | `isPairCode(text:) -> Bool` |
+| `outbox_dir()` | `outboxDir() -> String` |
+| `refresh_waiting()` | `refreshWaiting() throws -> Bool` |
+| `tour_transfers()` | `tourTransfers() throws -> [TourTransferInfo]` |
+| `send_tours(tours, batch, observer)` | `sendTours(tours:batch:observer:) throws -> SendSummaryInfo` |
+| `pause_sending()`, `cancel_sending()` | `pauseSending()`, `cancelSending()` (werfen nicht) |
+| `SendObserver` | `protocol SendObserver: AnyObject, Sendable { func onProgress(progress: SendProgressInfo) }` |
+
+Typen (alle `Equatable, Hashable`, IDs als `String`):
+
+- `PairedBaseInfo { baseId, address, pairedAtMs: Int64 }`. Enthält keinen Schlüssel.
+- `TourTransferInfo { trackId, status: String, missing: UInt32, inBatch: Bool }`
+- `TourToSendInput { trackId, utcOffsetMin: Int32 }`
+- `SendSummaryInfo { tours: [SentTourInfo], stopped: String? }`
+- `SentTourInfo { trackId, status, missing: UInt32, error: String? }`
+- `SendProgressInfo { trackId, index: UInt32, total: UInt32, phase: String, doneBytes: UInt64, totalBytes: UInt64 }`
+- Fehler: `CoreError.Failed(code:message:)`, wie überall; `code` ist stabil, `message` nur für das Protokoll.
+
+Phasen: `comparing`, `packing`, `uploading`, `importing`. `doneBytes` und `totalBytes` sind außer bei
+`uploading` 0; dort ist `doneBytes` das, was Base bestätigt hat, und `totalBytes` die Größe des Pakets.
+Trail soll nie durch `totalBytes` teilen, ohne es auf 0 zu prüfen. `index` zählt die Tour in der Liste ab 0, `total` ist deren Länge.
+
+### Wie lange Aufrufe dauern, und Threads
+
+Alle Methoden dürfen von jedem Thread kommen. Was das Netz oder die Platte nutzt, blockiert den
+Thread: in `Task.detached`, nie auf dem Main-Thread. Es gibt keine Sperre, die Trail halten müsste.
+
+| Aufruf | Wartet auf |
+|---|---|
+| `sendTours` | die ganze Übertragung: Sekunden bis Stunden (ein Paket von Gigabytes). Der Observer läuft auf diesem Thread. Gibt zurück, wenn alle Touren fertig oder gestoppt sind |
+| `pairWithBase` | Base: je Anfrage bis 5 s zum Verbinden und bis 2 min auf die Antwort, bei Wiederholungen nach 1, 2 und 4 s Pause entsprechend mehr. Lässt sich nicht abbrechen. Schreibt die Datenbank |
+| `unpairBase` | Datenbank und Löschen der Pakete: einen Moment |
+| `refreshWaiting` | je wartender Tour eine Anfrage an Base (wie bei `pairWithBase`). Ohne wartende Tour, bei laufendem `sendTours` oder laufender Kopplung kein Netz und sofort `false` |
+| `tourTransfers`, `pairedBase` | nur Datenbank, kurz (warten nur auf andere kurze Zugriffe). `tourTransfers` ist ohne Kopplung leer |
+| `outboxDir` | legt den Ordner an, nur Platte |
+| `isPairCode` | nichts; reine Prüfung der Form |
+| `pauseSending`, `cancelSending` | nichts, kehren sofort zurück, von jedem Thread und aus `onProgress` |
+
+`pairWithBase` und `unpairBase` bei laufendem Senden: sofort `transfer_busy`, ebenso eine zweite
+Kopplung gleichzeitig. `refreshWaiting` verdrängt nie ein Senden: Beginnt eines, bricht sie ab und
+behält, was sie bis dahin erfahren hat.
+
+`isPairCode` nimmt dieselbe Prüfung wie die Kopplung (Form des QR-Codes von Base: `zerogrid://pair?…`
+mit allen Feldern genau einmal). Sie sagt nicht, ob Base den Code annimmt; der Code wird weder
+zurückgegeben noch protokolliert. Die Adresse der Karten ist keiner.
+
+### Pausieren und Abbrechen
+
+- `pauseSending()` und `cancelSending()` gelten für das Senden, das **jetzt läuft**. Jeder Aufruf von
+  `sendTours` bekommt eine neue Steuerung. Ohne laufendes Senden tun beide nichts, auch nicht für das
+  nächste. `cancelSending()` gilt auch nach `pauseSending()`.
+- **Ab wann:** von dem Moment an, in dem `sendTours` durchgelassen wurde, also bevor es die Kopplung liest
+  und bevor es den ersten Fortschritt meldet. Ein Aufruf davor hat keine Wirkung (es läuft ja nichts), ein
+  Aufruf danach gilt für dieses Senden: Er wirkt am nächsten Prüfpunkt des Kerns, also vor jeder Anfrage,
+  zwischen den Stücken, beim Schreiben des Pakets und beim Warten zwischen zwei Versuchen. Kommt der
+  Aufruf vor der ersten Prüfung, wird gar kein Fortschritt mehr gemeldet.
+- Ein zweites `sendTours` (oder eine Kopplung), während eines läuft, scheitert sofort mit
+  `transfer_busy` und ändert nichts am laufenden: Dessen Steuerung bleibt die eingetragene, und ein Senden,
+  das endet, trägt nur die eigene aus. `pauseSending()` danach erreicht also noch das erste. Die
+  Entscheidung fällt in `core-ffi` (`Gate`), weil `App::send_tours` selbst entscheidet, wer belegt ist.
+- Pause: `stopped == "paused"`; Upload und Paket bleiben, das nächste `sendTours` setzt fort. Abbruch:
+  `stopped == "cancelled"`; Upload und Paket werden gelöscht, das dauert bis zu 1 s länger, bevor
+  `sendTours` zurückkehrt. Eine Tour, die Base gerade importiert, lässt sich nicht abbrechen; ihr Ergebnis
+  wird abgewartet (bei einer Pause nicht).
+- **`onProgress`:** wird ohne irgendeine Sperre aufgerufen, auf dem Thread von `sendTours`, zwischen zwei
+  Schritten. Der Observer darf jede Methode aufrufen. Es gilt: `pauseSending`, `cancelSending`,
+  `tourTransfers`, `pairedBase`, `isPairCode`, `outboxDir` gehen normal. `sendTours`, `pairWithBase` und
+  `unpairBase` scheitern sofort mit `transfer_busy`, und `refreshWaiting` gibt `false` ohne Anfrage
+  zurück: Das Senden läuft ja, und der Kern verweigert es. Nichts davon wartet auf das Senden. Der Observer
+  soll trotzdem kurz sein: Solange er läuft, geht der Upload nicht weiter. Für die Anzeige an den
+  Main-Actor übergeben (Plan: höchstens 10-mal je Sekunde, der letzte Stand immer).
+- Ungültige ID in `tours`: `track_id` vor allem anderen, nichts wird begonnen.
+- Hintergrundzeit läuft ab: `pauseSending()` aufrufen (kehrt sofort zurück). Bis `sendTours` zurückkehrt,
+  kann es noch etwas dauern (siehe offene Punkte).
+
+### Status
+
+`status` in `TourTransferInfo` und `SentTourInfo`:
+
+| `status` | Bedeutung | Text in Trail (Task 10) |
+|---|---|---|
+| `not_sent` | Base hat die Tour (noch) nicht | „nicht gesendet“ |
+| `sent` | Base hat alles, was es übernehmen kann | „gesendet“ |
+| `incomplete` | Base konnte `missing` Fotos oder Notizen nicht übernehmen (sonst ist `missing` 0) | „Unvollständig gesendet“, in der Tour mit der Anzahl |
+| `updates` | seit dem Senden gibt es etwas Neues für Base (Track, Foto, Notiz) | „Neues seit dem Senden“ |
+| `waiting` | **Wartet:** Base fragt seinen Nutzer („Wartet“), die Antwort steht aus | „In Base bestätigen“ |
+| `deleted_in_base` | die Tour wurde in Base gelöscht | „In Base gelöscht“ |
+
+- `inBatch`: zählt die Tour beim Sammelsenden (`batch: true`)? `not_sent` und `updates` ja,
+  `deleted_in_base`, `sent` und `incomplete` nein. Bei `waiting` nur, wenn es seit der Frage Neues gibt.
+  Mit `batch: true` bleiben alle anderen Touren unberührt.
+- **„Wartet“:** In Base liegt eine Rückfrage zu dieser Tour offen: „Track aus Trail übernehmen?“ (der Track
+  hat sich geändert) oder „Neu anlegen?“ (die Tour wurde in Base gelöscht). Trail fragt Base nicht von
+  allein. `refreshWaiting()` holt die Antwort; je nach Antwort wird der Status `sent`, `incomplete` oder
+  `deleted_in_base`, oder die Tour wartet weiter. Es gibt `true` zurück, wenn sich ein Status geändert hat. Plan: beim Öffnen der Liste, nur wenn eine Tour
+  `waiting` ist (`testListOpenedAsksOnlyWhenWaiting`).
+- **Nach erneutem Koppeln:** Der Status bleibt je Base erhalten. Gehörte eine Rückfrage zu einer früheren
+  Kopplung (anderes Gerät in Base), kann Base sie nicht mehr diesem Gerät zuordnen. Sie endet nur, wenn
+  Base inzwischen alles hat (`sent`) oder etwas Neueres gesendet wurde. Wurde die Tour in Base gelöscht und
+  die Antwort war „Nein“, bleibt sie `waiting`, bis die Tour einmal von sich aus (einzeln, nicht im Sammeln)
+  gesendet wird; dann fragt Base noch einmal.
+- Ein Wechsel der Kopplung (andere Base) verwirft halb gesendete Uploads, nicht den Status der Touren.
+
+### Fehlercodes
+
+`CoreError.Failed.code` bei `pairWithBase`, `unpairBase`, `refreshWaiting`, `tourTransfers`,
+`sendTours` (nur wenn nichts begonnen werden konnte). Der Code einer einzelnen Tour steht in
+`SentTourInfo.error`, der Grund fürs Aufhören in `SendSummaryInfo.stopped` (auch `paused` und
+`cancelled`, die keine Fehler sind). Der Rust-Test `error_codes_are_stable` hält die Codes fest.
+
+Mit Text in der Tabelle von Task 9 (der Kern erzeugt jeden davon):
+
+| Code | Wann |
+|---|---|
+| `transfer_unreachable` | Base antwortet nicht oder lehnt die Verbindung ab, bevor sie in diesem Aufruf je geantwortet hat (Freigabe aus, falsche Adresse, Rechner aus). Bei `sendTours` zählen beide Adressen (Sendeadresse und Adresse der Karten). Danach prüft Trail, ob das lokale Netz verboten ist |
+| `transfer_interrupted` | Base hat geantwortet, dann riss die Verbindung ab, oder Base war belegt, und alle Versuche (nach 1, 2 und 4 s) scheiterten. Der Stand bleibt, nochmal senden setzt fort |
+| `paused` | nur in `stopped`: `pauseSending()` |
+| `transfer_not_paired` | Trail ist nicht gekoppelt, oder Base kennt das Gerät nicht mehr (entfernt, neue Datenbank) |
+| `transfer_wrong_base` | Unter der Adresse meldet sich eine andere Base (falsche Kennung oder Bestätigung beim Aufbau der Sitzung) |
+| `transfer_base_full` | Base hat nicht genug freien Platz (Reserve 1 GiB). Stoppt auch die übrigen Touren |
+| `export_no_space` | auf dem iPhone ist nicht genug Platz für das Paket |
+| `transfer_version` | Trail und Base sprechen andere Protokollversionen |
+| `transfer_pair_code` | `pairWithBase` bekam keinen Code von Base (Form falsch oder Adresse unbrauchbar; `isPairCode` sagt das vorher) |
+| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt |
+| `transfer_pair_used` | ein anderes Gerät hat den Code schon benutzt |
+| `transfer_rejected` | Base hat die Anfrage oder das Paket abgelehnt (Paket beim Import als kaputt erkannt, `bad_request`) |
+| `cancelled` | nur in `stopped`: `cancelSending()`; keine Meldung zeigen |
+
+Der Kern erzeugt jeden Code dieser Tabelle; keiner fehlt.
+
+Nicht in der Tabelle von Task 9, also der allgemeine Text „Senden ist fehlgeschlagen.“ (Task 9 sagt
+„alle anderen“):
+
+| Code | Wann |
+|---|---|
+| `transfer_busy` | ein Senden oder eine Kopplung läuft schon (auch aus `onProgress`). Trail verhindert das selbst (`testOnlyOneSendAtATime`); sehen sollte man ihn nicht |
+| `transfer_internal` | Base antwortet unverständlich, mit einem unbekannten Code oder gegen das Protokoll; auch wenn das Gerät keine Zufallswerte bekommt |
+| `storage` | Fehler der Datenbank (ein voller Speicher heißt `export_no_space`) |
+| `export_failed` | das Paket konnte nicht geschrieben werden (kein Platzmangel) |
+| `recording_active` | die Tour wird gerade aufgezeichnet; der Knopf gehört dort gar nicht hin |
+| `track_id` | eine ID in `tours` ist keine Tour-ID (nur beim Aufruf, nichts begonnen) |
+| `gpx` | der Track ließ sich nicht als GPX schreiben (beim Bauen des Pakets) |
+| `region_…` | beim Bauen des Pakets ließ sich das Höhenmodell einer installierten Region nicht lesen (ein Code aus `core-maps`, z. B. `region_io`, `region_elevation`) |
+
+Beim Senden mehrerer Touren: Ein Fehler beendet auch die übrigen (`stopped` bekommt denselben Code), wenn er
+mit `transfer_` beginnt, außer `transfer_rejected` und `transfer_internal`, und bei `export_no_space`. Alle
+anderen Fehler (`recording_active`, `export_failed`, `storage`, …) betreffen nur ihre Tour.
+
+### Testserver
+
+- **Im Rust-Test:** `crates/core-ffi/tests/transfer.rs` baut eine echte Base (`App`, `Receiver`,
+  `ShareServer` auf `127.0.0.1:0`) in einem eigenen Ordner und koppelt Trail über den Code aus
+  `Receiver::start_pairing`. Nichts wartet auf Zeit; Schleusen und Zeitgrenzen. Für weitere Fälle diese
+  Vorlage nehmen (`core-share` bleibt nur Dev-Abhängigkeit von `core-ffi`).
+- **Für die UI-Tests auf dem Mac:** `share-serve --data <neuer Ordner aus mktemp -d> --port <port> --pair`
+  (`cargo run -p core-share --bin share-serve`) gibt `serving http://127.0.0.1:<port>/` und
+  `pair <code>` aus und nimmt Touren an. Der Code gilt einmal und 10 Minuten und enthält den Schlüssel:
+  Er darf nicht ins Protokoll (nur an die Tests weitergeben). Jeder UI-Test braucht deshalb einen neuen
+  Server mit neuem Ordner auf einem neuen Port (Plan, Task 10: ab `SHARE_PORT + 2`). Der Server lauscht auf
+  allen Schnittstellen. Beenden mit der PID, die man selbst gestartet hat.
+- **Als „iPhone“ ohne iPhone:** `tour-send --data <Ordner> [--pair <code>] [--import <tour.zip>]
+  [--send-all] [--stop-after <bytes>]`; der Code lieber in `ZEROGRID_PAIR_CODE`. Mit `--stop-after`
+  unterbricht es, ein zweiter Aufruf setzt fort. Beispiele stehen im README unter „Kommandozeile“.
+
+## Offen
+
+- **Mobile und macOS gebaut?** Nein. Lokal fehlt unter Linux das Android-NDK (`cargo check -p core-app
+  -p core-ffi --target aarch64-linux-android` scheitert beim C-Compiler für SQLite:
+  `aarch64-linux-android-clang` fehlt), also keine Prüfung von `core-app` und `core-ffi` mit `ureq`,
+  `hmac` und `getrandom` für Android oder iOS und von `core-share` mit `rustix` auf macOS. Das prüfen die
+  Jobs `android-check` und `ios-check` der CI und der erste Lauf auf dem Mac (siehe oben).
+- **CI (`.github/workflows/ci.yml`):** Sie läuft bei einem Push nur auf `main` und bei jedem Pull Request
+  (`pull_request` ohne Einschränkung: geöffnet, neuer Commit, wieder geöffnet). Ein Push dieses Branchs
+  **startet nichts**, erst ein Pull Request. Die Jobs: `test` (Ubuntu: Frontend bauen, `cargo fmt`, Clippy
+  und `cargo test` für alles außer `vario-app` und `tauri-plugin-vario-sensors`, dann `core-routing` und
+  `core-app` ohne Valhalla), `android-check` (`cargo check` für drei Android-Ziele, mit `core-app` und
+  `core-ffi`, nicht mit `core-share`) und `ios-check` (macOS, `aarch64-apple-ios`, mit `core-app` und
+  `core-ffi`). `core-share` baut also keine CI-Prüfung auf macOS.
+- **Pause und Abbruch am Ende eines Pakets:** Beim Schreiben des Pakets wird zum Schluss synchronisiert
+  (`fsync`). Das kann auf einem iPhone bei großen Paketen länger als 1 s dauern, ein Abbruch also länger als
+  die 1 s, die der Kern für das Löschen vorsieht. Auf dem iPhone mit einem großen Paket messen (Task 11).
+- **`Expect: 100-continue`:** Stücke werden immer so gesendet, damit eine Ablehnung bei 4 MiB nicht
+  verloren geht. Das ist nur auf einem Rechner (Loopback) getestet. Im WLAN mit dem iPhone testen, auch mit
+  einem Router oder Repeater dazwischen.
+- **Der Nutzer prüft:** „Code kopieren“ (`OUTDOOR_PAIR_CODE_COPY=1`) und wie die neuen Teile von Base aussehen
+  und mit der Tastatur zu bedienen sind (Kopplungsdialog, Geräteliste, Meldung und Rückfragen).
+- **Offene Entscheidung (Restrisiko bei Adresswechsel):** Übernimmt ein anderes Gerät die Adresse von Base,
+  unmittelbar nachdem sich Base mit dem Schlüssel ausgewiesen hat, kann es den Inhalt von höchstens einer
+  Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten. Ob das vor Trails Auslieferung noch geändert
+  wird, entscheidet der Nutzer; bis dahin steht es so im README.
+- Der FFI-Test `pause_that_arrives_as_the_call_begins_takes_effect` braucht zwei Prozessoren (sonst läuft er
+  ohne Prüfung durch); er lief auf einem und auf zwei zugewiesenen Prozessoren sowie mehrfach auf allen
+  grün. Er beweist die Zeit „ab dem Durchlassen“ nur, indem er nach einem Durchlauf sucht, in dem die Pause
+  vor dem ersten Fortschritt ankam.
