@@ -146,6 +146,11 @@ pub enum Action {
     /// Base gets the request and answers. Then this is called, and Trail
     /// waits for the answer in vain.
     Withhold(Box<dyn FnOnce() + Send>),
+    /// Like another device that asks for the whole body and answers this.
+    Take(Vec<u8>),
+    /// Passes a piece, but calls this after Base allowed it and before it gets
+    /// the body.
+    During(Box<dyn FnOnce() + Send>),
 }
 
 /// A request that came through a [`Proxy`].
@@ -234,7 +239,7 @@ impl Passing {
                 change(seen);
             }
         };
-        let action = (self.rule.lock().unwrap())(&head);
+        let mut action = (self.rule.lock().unwrap())(&head);
         match action {
             Action::Answer(bytes) => {
                 trail.write_all(&bytes).ok()?;
@@ -249,7 +254,27 @@ impl Passing {
                 let _ = reached.send(());
                 return None;
             }
-            Action::Pass | Action::Lose | Action::Change(_) | Action::Withhold(_) => {}
+            Action::Take(bytes) => {
+                if head.expects_continue() {
+                    trail.write_all(CONTINUE).ok()?;
+                }
+                let mut left = head.length() - head.rest.len();
+                let mut buf = vec![0; 1 << 16];
+                while left > 0 {
+                    let max = left.min(buf.len());
+                    let n = trail.read(&mut buf[..max]).ok().filter(|n| *n > 0)?;
+                    note(&|seen| seen.sent += n);
+                    left -= n;
+                }
+                trail.write_all(&bytes).ok()?;
+                close(trail);
+                return None;
+            }
+            Action::Pass
+            | Action::Lose
+            | Action::Change(_)
+            | Action::Withhold(_)
+            | Action::During(_) => {}
         }
 
         let base = *self.base.lock().unwrap();
@@ -269,6 +294,10 @@ impl Passing {
             } else {
                 answer = begin;
             }
+        }
+        if let Action::During(then) = action {
+            then();
+            action = Action::Pass;
         }
         if wanted {
             base.write_all(&head.rest).ok()?;

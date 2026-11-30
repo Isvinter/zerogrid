@@ -685,8 +685,9 @@ fn forged_success_is_never_sent() {
     let proxy = &world.proxy;
     proxy.set_rule(forged("compare", r#"{"state":"complete"}"#));
     fails(tour);
-    // The first request and three more.
-    assert_eq!(proxy.seen().len(), 1 + 4);
+    // The first request and three more, each only after Base proved itself.
+    let seen = steps(&proxy.seen());
+    assert_eq!(seen, ["POST hello", "POST compare"].repeat(4));
     proxy.set_rule(|head| match head.is("POST", "compare") {
         true => Action::Change(changed),
         false => Action::Pass,
@@ -831,9 +832,11 @@ fn refused_pieces_arrive() {
         taken.unwrap().join().unwrap();
         assert_eq!(summary.tours[0].status, SendStatus::Sent, "{summary:?}");
         if !direct {
-            let refused = refused(&world.proxy.seen(), 503);
-            assert!(!refused.is_empty());
-            assert!(refused.iter().all(|r| *r == ("PUT".to_owned(), 0)));
+            let mut refused = refused(&world.proxy.seen(), 503);
+            // Then maybe the `hello` before the next attempt, too.
+            assert_eq!(refused[0], ("PUT".to_owned(), 0));
+            refused.retain(|(method, _)| method == "PUT");
+            assert!(refused.iter().all(|(_, sent)| *sent == 0));
         }
         assert!(world.same(tour));
         world.stop_base();
@@ -1252,7 +1255,8 @@ fn status_table() {
     ];
     for (status, waits, without, with) in table {
         for (marks, expected) in [(&now, without), (&before, with)] {
-            let pending = json!({ "id": Uuid::now_v7(), "marks": marks });
+            let device = Uuid::now_v7();
+            let pending = json!({ "id": Uuid::now_v7(), "device_id": device, "marks": marks });
             // While something waits, only its marks count.
             let done = if waits { &before } else { marks };
             let row = SentRow {
@@ -2055,6 +2059,10 @@ fn unpair_and_pair_same_base_keeps_status() {
         world.pair();
         assert_eq!(statuses(), before);
         assert!(world.upload(half).is_none() && world.outbox_is_empty());
+        // Base still asks, although it does not tell the new device about it.
+        assert!(!phone.refresh_waiting().unwrap());
+        assert_eq!(statuses(), before);
+        world.question();
     }
 
     // Another Base knows nothing of them, and what is known of the first stays.
@@ -2249,13 +2257,14 @@ fn question_ended_by_a_running_import_still_waits() {
         "id": newer, "size": 1, "sha256": "00".repeat(32),
         "marks": marks, "stamp": "00".repeat(32),
     });
+    let pending = json!({ "id": older, "device_id": fake.code.device_id, "marks": marks });
     let row = SentRow {
         base_id: fake.code.base_id,
         tour_id: tour,
         status: "not_sent".into(),
         missing: 0,
         done_json: None,
-        pending_json: Some(json!({ "id": older, "marks": marks }).to_string()),
+        pending_json: Some(pending.to_string()),
         upload_json: Some(upload.to_string()),
         updated_at: 1,
     };
@@ -2329,4 +2338,513 @@ fn cancel_counts_although_the_request_failed() {
     let seen = fake.seen();
     assert!(seen.last().unwrap().starts_with("DELETE "), "{seen:?}");
     assert!(world.upload(tour).is_none() && world.outbox_is_empty());
+}
+
+// --- another device at the address of Base ------------------------------------
+
+/// What happens to the first request that another device gets.
+type First = fn() -> Action;
+
+/// What another device says to everything, also to `hello`.
+fn impostor() -> Vec<u8> {
+    answer(200, "", r#"{"hello":"from another device"}"#)
+}
+
+/// Whether `hello` is all that arrived after the first request.
+fn only_hello_after_first(seen: &[Seen]) -> bool {
+    let steps = steps(seen);
+    steps.len() > 1
+        && steps[0] != "POST hello"
+        && steps[1..].iter().all(|step| step == "POST hello")
+}
+
+/// Sends a tour whose `step` another device answers with `first`, like
+/// everything after it. Returns what that device saw.
+fn taken_over(
+    world: &World,
+    tour: Uuid,
+    step: &'static str,
+    first: First,
+    expected: &str,
+) -> Vec<Seen> {
+    let begun = Arc::new(Mutex::new(None));
+    let at = Arc::clone(&begun);
+    let mut count = 0;
+    world.proxy.seen();
+    world.proxy.set_rule(move |head| {
+        count += 1;
+        let mut at = at.lock().unwrap();
+        if at.is_some() {
+            return Action::Take(impostor());
+        }
+        let name = match head.method.as_str() {
+            "PUT" => "piece",
+            _ => head.target.rsplit('/').next().unwrap(),
+        };
+        if name != step {
+            return Action::Pass;
+        }
+        *at = Some(count - 1);
+        first()
+    });
+    let summary = batch(world.phone(), &[tour]);
+    world.proxy.set_rule(|_| Action::Pass);
+    assert_eq!(summary.stopped.as_deref(), Some(expected), "{step}");
+    assert_eq!(world.status(tour), (SendStatus::NotSent, true));
+    let begun = begun.lock().unwrap().unwrap();
+    world.proxy.seen().split_off(begun)
+}
+
+#[test]
+fn takeover_after_a_broken_connection_gets_no_more() {
+    let world = World::paired("takeover-broken");
+    let tour = world.tour(5 * MIB);
+    let seen = taken_over(
+        &world,
+        tour,
+        "piece",
+        || Action::Answer(Vec::new()),
+        "transfer_interrupted",
+    );
+    assert!(only_hello_after_first(&seen), "{:?}", steps(&seen));
+    assert_eq!(seen.len(), 1 + 3);
+    assert_eq!(sent_bytes(&seen), 0);
+    // Nothing was lost.
+    assert!(world.upload(tour).is_some() && world.package(tour).exists());
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+}
+
+#[test]
+fn takeover_that_answers_a_piece_gets_only_this_one() {
+    let world = World::paired("takeover-piece");
+    let tour = world.tour(9 * MIB);
+    let cases: [(First, &str, usize); 4] = [
+        (|| Action::Take(impostor()), "transfer_interrupted", 3),
+        (
+            || Action::Take(answer(503, "", "")),
+            "transfer_interrupted",
+            3,
+        ),
+        // Renewed at once, and no more than that.
+        (
+            || Action::Take(answer(401, "", "")),
+            "transfer_wrong_base",
+            1,
+        ),
+        (
+            || Action::Take(answer(409, "", "")),
+            "transfer_wrong_base",
+            1,
+        ),
+    ];
+    for (first, expected, hellos) in cases {
+        let seen = taken_over(&world, tour, "piece", first, expected);
+        assert!(only_hello_after_first(&seen), "{:?}", steps(&seen));
+        assert_eq!(seen.len(), 1 + hellos);
+        assert_eq!(sent_bytes(&seen), 4 << 20);
+    }
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+}
+
+#[test]
+fn takeover_of_compare_or_announcement_gets_only_this_one() {
+    let world = World::paired("takeover-small");
+    for step in ["compare", "uploads"] {
+        let cases: [First; 3] = [
+            || Action::Answer(Vec::new()),
+            || Action::Take(impostor()),
+            || Action::Take(answer(503, "", "")),
+        ];
+        for first in cases {
+            let tour = world.tour(10);
+            let seen = taken_over(&world, tour, step, first, "transfer_interrupted");
+            assert!(only_hello_after_first(&seen), "{:?}", steps(&seen));
+            assert_eq!(seen.len(), 1 + 3);
+            assert_eq!(world.send(tour).status, SendStatus::Sent);
+        }
+    }
+}
+
+/// Another device, or nobody, only for a moment: it is sent all the same.
+#[test]
+fn short_takeover_or_outage_is_survived() {
+    let world = World::paired("short");
+    let cases: [First; 4] = [
+        || Action::Take(impostor()),
+        || Action::Answer(Vec::new()),
+        || Action::Take(answer(500, "", "")),
+        || Action::Take(answer(503, "", "")),
+    ];
+    for other in cases {
+        let tour = world.tour(5 * MIB);
+        let mut left = 0;
+        let mut begun = false;
+        world.proxy.seen();
+        world.proxy.set_rule(move |head| {
+            if head.method == "PUT" && !begun {
+                begun = true;
+                left = 3;
+            }
+            if left == 0 {
+                return Action::Pass;
+            }
+            left -= 1;
+            other()
+        });
+        assert_eq!(world.send(tour).status, SendStatus::Sent);
+        let seen = steps(&world.proxy.seen());
+        let piece = seen.iter().position(|s| s == "PUT uploads/*").unwrap();
+        let after = ["POST hello", "POST hello", "POST hello", "PUT uploads/*"];
+        assert_eq!(seen[piece + 1..piece + 5], after);
+        assert!(world.same(tour));
+    }
+}
+
+/// A proof does not last: after a gap, like while packing, Base has to prove
+/// itself again.
+#[test]
+fn base_is_proved_again_after_a_gap() {
+    let world = World::paired("gap");
+    let tour = world.tour(10);
+    world.phone().set_transfer_proof_age(Duration::ZERO);
+    let mut count = 0;
+    let summary = world.send_with(&[tour], true, &SendControl::new(), &mut |p| {
+        if p.phase == SendPhase::Packing {
+            world.proxy.set_rule(|_| Action::Take(impostor()));
+            count = world.proxy.seen().len();
+        }
+    });
+    assert_eq!(count, 2);
+    assert_eq!(summary.stopped.as_deref(), Some("transfer_interrupted"));
+    assert_eq!(steps(&world.proxy.seen()), ["POST hello"; 4]);
+
+    world.proxy.set_rule(|_| Action::Pass);
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    let seen = steps(&world.proxy.seen());
+    for pair in seen.chunks(2) {
+        assert!(pair[0] == "POST hello" && pair[1] != "POST hello");
+    }
+}
+
+// --- asking for answers meanwhile ---------------------------------------------
+
+impl World {
+    /// A tour that waits for an answer to a changed track.
+    fn waiting_tour(&self) -> Uuid {
+        let tour = self.tour(10);
+        assert_eq!(self.send(tour).status, SendStatus::Sent);
+        change_track(self.phone(), tour, Activity::Bike);
+        assert_eq!(self.send(tour).status, SendStatus::Waiting);
+        tour
+    }
+}
+
+#[test]
+fn refreshing_does_not_disturb_sending() {
+    let world = World::paired("refresh-send");
+    let waiting = world.waiting_tour();
+    let tour = world.tour(5 * MIB);
+    let other = open(&world.dir.join("phone"));
+    // Holds up the first two pieces, also if the second one is the first
+    // again.
+    let (reached, held) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Arc::new(Mutex::new(released));
+    let mut left = 2;
+    world.proxy.seen();
+    world.proxy.set_rule(move |head| {
+        if head.method != "PUT" || left == 0 {
+            return Action::Pass;
+        }
+        left -= 1;
+        let (reached, released) = (reached.clone(), Arc::clone(&released));
+        Action::During(Box::new(move || {
+            reached.send(()).unwrap();
+            let _ = released.lock().unwrap().recv_timeout(LONG);
+        }))
+    });
+    let summary = std::thread::scope(|scope| {
+        let sending = scope.spawn(|| batch(world.phone(), &[tour]));
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            held.recv_timeout(LONG).unwrap();
+            for app in [world.phone(), &other, world.phone(), &other] {
+                asked.push(app.refresh_waiting());
+            }
+            release.send(()).unwrap();
+        }
+        (sending.join().unwrap(), asked)
+    });
+    let (summary, asked) = summary;
+    assert_eq!(summary.stopped, None, "{summary:?}");
+    assert_eq!(summary.tours[0].status, SendStatus::Sent);
+    assert!(asked.into_iter().all(|changed| !changed.unwrap()));
+    let seen = world.proxy.seen();
+    assert_eq!(steps(&seen)[0], "POST hello");
+    assert_eq!(
+        seen.iter()
+            .filter(|s| s.method == "POST" && s.target == HELLO_TARGET)
+            .count(),
+        1
+    );
+
+    // It is only put off.
+    world.answer(true);
+    assert_eq!(world.status(waiting), (SendStatus::Waiting, false));
+    assert!(other.refresh_waiting().unwrap());
+    assert_eq!(world.status(waiting), (SendStatus::Sent, false));
+}
+
+/// Whatever needs the turn neither waits for a refresh nor is refused because
+/// of it, and the refresh makes no more requests.
+#[test]
+fn refresh_gives_way() {
+    for what in ["send", "pair", "unpair"] {
+        // Its `hello`, its first question, and the wait before another attempt.
+        for step in ["hello", "ask", "retry"] {
+            let world = World::paired(&format!("way-{what}-{step}"));
+            let waiting = world.waiting_tour();
+            let tour = world.tour(10);
+            let code = world.code();
+            let other = Arc::new(open(&world.dir.join("phone")));
+            other.set_transfer_retry_delays(vec![LONG; 3]);
+            let (reached, held) = mpsc::channel();
+            let mut first = true;
+            world.proxy.seen();
+            world.proxy.set_rule(move |head| {
+                let hello = head.target == HELLO_TARGET;
+                if !first || hello != (step == "hello") {
+                    return Action::Pass;
+                }
+                first = false;
+                if step == "retry" {
+                    reached.send(()).unwrap();
+                    return Action::Answer(answer(503, "", ""));
+                }
+                Action::Hang(reached.clone())
+            });
+            let (refreshed, result) = mpsc::channel();
+            let refreshing = Arc::clone(&other);
+            std::thread::spawn(move || refreshed.send(refreshing.refresh_waiting()));
+            held.recv_timeout(LONG).unwrap();
+            let before = world.proxy.seen().len();
+            assert_eq!(before, if step == "hello" { 1 } else { 2 });
+
+            let started = Instant::now();
+            match what {
+                "send" => assert_eq!(world.send(tour).status, SendStatus::Sent),
+                "pair" => drop(world.phone().pair_with_base(&code, "T").unwrap()),
+                _ => world.phone().unpair_base().unwrap(),
+            }
+            assert!(started.elapsed() < Duration::from_secs(10));
+            // Asking while another refresh runs would have to wait for it.
+            let result = result.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(!result.unwrap());
+            let hellos = steps(&world.proxy.seen())
+                .iter()
+                .filter(|step| *step == "POST hello")
+                .count();
+            assert_eq!(hellos, usize::from(what != "unpair"));
+            if what == "send" {
+                assert_eq!(world.status(waiting), (SendStatus::Waiting, false));
+                world.answer(true);
+                assert!(other.refresh_waiting().unwrap());
+            }
+        }
+    }
+}
+
+// --- questions from before a new pairing --------------------------------------
+
+impl World {
+    /// Pairs again as a new device, and removes the old one.
+    fn pair_again(&self) {
+        let old = self.receiver().devices().unwrap();
+        self.pair();
+        for device in old {
+            self.receiver().remove_device(device.id).unwrap();
+        }
+        assert_eq!(self.receiver().devices().unwrap().len(), 1);
+    }
+
+    fn done_marks(&self, tour: Uuid) -> TourMarks {
+        let done = self.row(tour).unwrap().done_json.unwrap();
+        serde_json::from_str(&done).unwrap()
+    }
+}
+
+#[test]
+fn question_from_before_pairing_again_stays_until_settled() {
+    for yes in [true, false] {
+        let world = World::paired(&format!("earlier-changed-{yes}"));
+        let phone = world.phone();
+        let tour = world.waiting_tour();
+        let asked = phone.tour_marks(tour).unwrap();
+        world.pair_again();
+        for _ in 0..2 {
+            assert!(!phone.refresh_waiting().unwrap());
+            assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+        }
+        world.question();
+        // What the tour got since then was not part of the question.
+        photo(phone, tour, 10);
+        assert_eq!(world.status(tour), (SendStatus::Waiting, true));
+        assert!(!phone.refresh_waiting().unwrap());
+        world.answer(yes);
+        assert!(phone.refresh_waiting().unwrap());
+        assert_eq!(world.status(tour), (SendStatus::Updates, true));
+        assert_eq!(world.done_marks(tour), asked);
+        assert_eq!(world.send(tour).status, SendStatus::Sent);
+    }
+    // Without anything new it is just sent.
+    for yes in [true, false] {
+        let world = World::paired(&format!("earlier-same-{yes}"));
+        let tour = world.waiting_tour();
+        world.pair_again();
+        world.answer(yes);
+        assert!(world.phone().refresh_waiting().unwrap());
+        assert_eq!(world.status(tour), (SendStatus::Sent, false));
+        assert!(!world.phone().refresh_waiting().unwrap());
+    }
+}
+
+#[test]
+fn deleted_tour_asked_before_pairing_again() {
+    for yes in [true, false] {
+        let world = World::paired(&format!("earlier-deleted-{yes}"));
+        let phone = world.phone();
+        let tour = world.tour(10);
+        world.send(tour);
+        world.base().app.delete_track(tour).unwrap();
+        assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        world.pair_again();
+        assert!(!phone.refresh_waiting().unwrap());
+        assert_eq!(world.status(tour), (SendStatus::Waiting, false));
+
+        world.answer(yes);
+        if yes {
+            assert!(phone.refresh_waiting().unwrap());
+            assert_eq!(world.status(tour), (SendStatus::Sent, false));
+            continue;
+        }
+        // Base says the same as before the answer.
+        assert!(!phone.refresh_waiting().unwrap());
+        photo(phone, tour, 10);
+        world.proxy.seen();
+        let summary = batch(phone, &[tour]);
+        assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+        assert_eq!(summary.stopped, None);
+        assert!(!steps(&world.proxy.seen()).contains(&"POST uploads".to_owned()));
+        assert_eq!(world.status(tour), (SendStatus::Waiting, true));
+        // On its own, it is asked anew, and that answer counts.
+        assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        world.answer(false);
+        assert!(phone.refresh_waiting().unwrap());
+        assert_eq!(world.status(tour), (SendStatus::DeletedInBase, false));
+    }
+}
+
+#[test]
+fn sending_settles_a_question_from_before_pairing_again() {
+    // A changed track: it is asked anew, and only that counts from then on.
+    for in_batch in [false, true] {
+        let world = World::paired(&format!("earlier-send-{in_batch}"));
+        let phone = world.phone();
+        let tour = world.waiting_tour();
+        let first = world.question().upload_id;
+        world.pair_again();
+        if in_batch {
+            // There is nothing new yet.
+            let summary = batch(phone, &[tour]);
+            assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+            assert_eq!(world.question().upload_id, first);
+            change_track(phone, tour, Activity::Mtb);
+            let summary = batch(phone, &[tour]);
+            assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+        } else {
+            assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        }
+        assert_ne!(world.question().upload_id, first);
+        world.answer(false);
+        assert!(phone.refresh_waiting().unwrap());
+        assert_eq!(world.status(tour), (SendStatus::Sent, false));
+    }
+
+    // A deleted tour: asked anew on its own, left alone by a batch.
+    for in_batch in [false, true] {
+        let world = World::paired(&format!("earlier-send-deleted-{in_batch}"));
+        let phone = world.phone();
+        let tour = world.tour(10);
+        world.send(tour);
+        world.base().app.delete_track(tour).unwrap();
+        assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        let first = world.question().upload_id;
+        photo(phone, tour, 10);
+        world.pair_again();
+        if in_batch {
+            let summary = batch(phone, &[tour]);
+            assert_eq!(summary.tours[0].status, SendStatus::Waiting);
+            assert_eq!(world.question().upload_id, first);
+            assert_eq!(world.status(tour), (SendStatus::Waiting, true));
+        }
+        assert_eq!(world.send(tour).status, SendStatus::Waiting);
+        assert_ne!(world.question().upload_id, first);
+        world.answer(true);
+        assert!(phone.refresh_waiting().unwrap());
+        assert_eq!(world.status(tour), (SendStatus::Sent, false));
+    }
+}
+
+/// Base has what the tour is now, though not what it asked about. That
+/// settles only a question that can never be asked for again.
+#[test]
+fn complete_settles_only_a_question_from_before() {
+    for again in [false, true] {
+        let world = World::paired(&format!("complete-{again}"));
+        let phone = world.phone();
+        let tour = world.waiting_tour();
+        if again {
+            world.pair_again();
+        }
+        change_track(phone, tour, Activity::Hike);
+        assert_eq!(world.status(tour), (SendStatus::Waiting, true));
+        world.proxy.seen();
+        let sent = world.send(tour);
+        assert!(!steps(&world.proxy.seen()).contains(&"POST uploads".to_owned()));
+        world.question();
+        match again {
+            true => assert_eq!(sent.status, SendStatus::Sent),
+            false => assert_eq!(sent.status, SendStatus::Waiting),
+        }
+    }
+}
+
+/// Base ends the sessions, and after the new one, another device is there for
+/// a moment: that does not end the sending either.
+#[test]
+fn short_takeover_after_a_new_session_is_survived() {
+    let world = World::paired("short-renewed");
+    let tour = world.tour(5 * MIB);
+    let mut pieces = 0;
+    let mut left = 0;
+    world.proxy.set_rule(move |head| {
+        if left > 0 {
+            left -= 1;
+            return Action::Take(impostor());
+        }
+        if head.method != "PUT" {
+            return Action::Pass;
+        }
+        pieces += 1;
+        match pieces {
+            1 => Action::Take(answer(401, "", "")),
+            2 => {
+                left = 1;
+                Action::Answer(Vec::new())
+            }
+            _ => Action::Pass,
+        }
+    });
+    assert_eq!(world.send(tour).status, SendStatus::Sent);
+    assert!(world.same(tour));
 }

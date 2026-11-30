@@ -10,19 +10,20 @@
 //! before anything that relies on it happens.
 //!
 //! Only whoever has the [`Turn`] of the folder adds or replaces packages and
-//! changes the pairing.
+//! changes the pairing. Asking for answers ([`Refresh`]) gives way to that.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use core_storage::{Aborted, PairedBaseRow, Presence, SentRow, Storage, StorageError, TrackState};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::client::SendControl;
 use super::wire::{self, PairCode, UploadState};
 use crate::app::{Shared, now_ms};
 use crate::package::io_error;
@@ -105,6 +106,9 @@ impl Completed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pending {
     pub(super) id: Uuid,
+    /// That sent it. Base tells nothing about it to any other one, such as
+    /// the one that this Trail is after pairing again.
+    pub(super) device_id: Uuid,
     /// Of its package.
     pub(super) marks: TourMarks,
 }
@@ -195,11 +199,11 @@ impl Entry {
         }
     }
 
-    /// Takes in what Base signed about the upload `id`. That counts for the
-    /// marks stored with this upload, and for nothing if it is neither the
-    /// stored upload nor the one that waits. An upload that waits is always
-    /// older than the stored one, whose import ended its question.
-    pub(super) fn apply(&mut self, id: Uuid, state: &UploadState) {
+    /// Takes in what Base signed to `device_id` about its upload `id`. That
+    /// counts for the marks stored with this upload, and for nothing if it is
+    /// neither the stored upload nor the one that waits. An upload that waits
+    /// is always older than the stored one, whose import ended its question.
+    fn apply(&mut self, device_id: Uuid, id: Uuid, state: &UploadState) {
         let uploaded = self.upload.as_ref().filter(|upload| upload.id == Some(id));
         let waited = self.pending.as_ref().filter(|pending| pending.id == id);
         let marks = match (uploaded, waited) {
@@ -210,7 +214,13 @@ impl Entry {
         let uploaded = uploaded.is_some();
         match state {
             UploadState::Receiving { .. } | UploadState::Importing => return,
-            UploadState::Waiting { .. } => self.pending = Some(Pending { id, marks }),
+            UploadState::Waiting { .. } => {
+                self.pending = Some(Pending {
+                    id,
+                    device_id,
+                    marks,
+                });
+            }
             UploadState::Done { missing } => {
                 self.completed = match missing {
                     0 => Completed::Sent,
@@ -225,11 +235,38 @@ impl Entry {
                 self.missing = 0;
                 self.pending = None;
             }
-            UploadState::Superseded | UploadState::Failed { .. } => self.forget_pending(id),
+            UploadState::Superseded => {
+                self.forget_pending(id);
+                if uploaded {
+                    // Base ended all older questions first. About that of
+                    // another device, it can never be asked.
+                    self.settle_earlier(device_id);
+                }
+            }
+            UploadState::Failed { .. } => self.forget_pending(id),
         }
         if uploaded {
             self.upload = None;
         }
+    }
+
+    /// Ends the waiting for an answer to what was sent as another device than
+    /// `device_id`, because of something newer.
+    pub(super) fn settle_earlier(&mut self, device_id: Uuid) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.device_id != device_id)
+        {
+            self.pending = None;
+        }
+    }
+
+    /// Base has exactly these marks.
+    pub(super) fn complete(&mut self, marks: TourMarks) {
+        self.completed = Completed::Sent;
+        self.missing = 0;
+        self.done = Some(marks);
     }
 
     /// What was before counts again, unless another upload waits by now.
@@ -265,12 +302,25 @@ impl From<StorageError> for OutboxError {
 
 // --- one at a time --------------------------------------------------------------
 
-/// The folders in which something is being sent, or the pairing changed, by
-/// any app of this process. Locked before `Shared::inner`, never after it.
-static TURNS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// What any app of this process does in which folder.
+struct Busy {
+    /// Where something is being sent, or the pairing changed.
+    turns: BTreeSet<PathBuf>,
+    /// Where Base is being asked for answers, with what stops that.
+    refreshes: BTreeMap<PathBuf, Arc<SendControl>>,
+}
 
-fn turns() -> MutexGuard<'static, BTreeSet<PathBuf>> {
-    TURNS.lock().unwrap_or_else(PoisonError::into_inner)
+/// Locked before `Shared::inner`, never after it, and never while waiting for
+/// the network.
+static BUSY: Mutex<Busy> = Mutex::new(Busy {
+    turns: BTreeSet::new(),
+    refreshes: BTreeMap::new(),
+});
+/// Whenever there is one more turn or one refresh less.
+static BUSY_CHANGED: Condvar = Condvar::new();
+
+fn busy() -> MutexGuard<'static, Busy> {
+    BUSY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn turn_key(shared: &Shared) -> PathBuf {
@@ -288,18 +338,63 @@ fn turn_key(shared: &Shared) -> PathBuf {
 pub(super) struct Turn(PathBuf);
 
 impl Turn {
+    /// Does not wait for a [`Refresh`], but stops it: its sessions could
+    /// otherwise end those of a sending, as Base keeps only a few of a device.
     pub(super) fn take(shared: &Shared) -> Result<Turn, AppError> {
         let key = turn_key(shared);
-        if !turns().insert(key.clone()) {
+        let mut busy = busy();
+        if !busy.turns.insert(key.clone()) {
             return Err(TransferError::Busy.into());
         }
+        if let Some(refresh) = busy.refreshes.get(&key) {
+            refresh.pause();
+        }
+        BUSY_CHANGED.notify_all();
         Ok(Turn(key))
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        turns().remove(&self.0);
+        busy().turns.remove(&self.0);
+    }
+}
+
+/// The right to ask Base for answers, given back when dropped. It ends, and
+/// [`Refresh::control`] is paused, as soon as someone takes the [`Turn`].
+pub(super) struct Refresh {
+    key: PathBuf,
+    control: Arc<SendControl>,
+}
+
+impl Refresh {
+    /// Waits for another refresh. `None` if someone has the [`Turn`].
+    pub(super) fn begin(shared: &Shared) -> Option<Refresh> {
+        let key = turn_key(shared);
+        let mut busy = busy();
+        loop {
+            if busy.turns.contains(&key) {
+                return None;
+            }
+            if !busy.refreshes.contains_key(&key) {
+                let control = Arc::new(SendControl::new());
+                busy.refreshes.insert(key.clone(), Arc::clone(&control));
+                return Some(Refresh { key, control });
+            }
+            let woken = BUSY_CHANGED.wait(busy);
+            busy = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    pub(super) fn control(&self) -> &SendControl {
+        &self.control
+    }
+}
+
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        busy().refreshes.remove(&self.key);
+        BUSY_CHANGED.notify_all();
     }
 }
 
@@ -349,8 +444,8 @@ impl Shared {
     /// Deletes what earlier sendings left over, unless something is being sent
     /// by another app of this process, whose packages may have no entry yet.
     pub(crate) fn clean_outbox(&self) {
-        let turns = turns();
-        if !turns.contains(&turn_key(self)) {
+        let busy = busy();
+        if !busy.turns.contains(&turn_key(self)) {
             // Nobody can begin to send meanwhile.
             let _ = self.delete_leftovers();
         }
@@ -476,6 +571,23 @@ impl Outbox {
             base_id: base.base_id,
             device_id: base.device_id,
         }
+    }
+
+    /// What Trail is for Base.
+    pub(super) fn device_id(&self) -> Uuid {
+        self.device_id
+    }
+
+    /// Takes in what Base signed about the upload `id` of this device, see
+    /// [`Entry::apply`].
+    pub(super) fn apply(
+        &self,
+        tour: Uuid,
+        id: Uuid,
+        state: &UploadState,
+    ) -> Result<(), OutboxError> {
+        self.change(tour, |entry| entry.apply(self.device_id, id, state))?;
+        Ok(())
     }
 
     /// The pairing, if it is still the same.
@@ -669,6 +781,10 @@ mod tests {
         }
     }
 
+    const DEVICE: Uuid = Uuid::from_u128(40);
+    /// What Trail was before it paired again.
+    const EARLIER: Uuid = Uuid::from_u128(41);
+
     /// An entry that was sent with one photo, waits with two and has an upload
     /// with three.
     fn entry() -> Entry {
@@ -678,6 +794,7 @@ mod tests {
             done: Some(marks(&[1])),
             pending: Some(Pending {
                 id: Uuid::from_u128(10),
+                device_id: DEVICE,
                 marks: marks(&[1, 2]),
             }),
             upload: Some(Upload {
@@ -692,8 +809,35 @@ mod tests {
 
     fn applied(id: u128, state: UploadState) -> Entry {
         let mut entry = entry();
-        entry.apply(Uuid::from_u128(id), &state);
+        entry.apply(DEVICE, Uuid::from_u128(id), &state);
         entry
+    }
+
+    #[test]
+    fn newer_result_settles_the_question_of_an_earlier_device() {
+        let failed = UploadState::Failed { code: "x".into() };
+        for (state, settles) in [
+            (UploadState::Receiving { offset: 1 }, false),
+            (UploadState::Importing, false),
+            // Maybe before the older questions were ended.
+            (failed, false),
+            (UploadState::Superseded, true),
+            (UploadState::DeletedInBase, true),
+            (UploadState::Done { missing: 0 }, true),
+        ] {
+            let mut entry = entry();
+            let earlier = entry.pending.as_mut().unwrap();
+            earlier.device_id = EARLIER;
+            entry.apply(DEVICE, Uuid::from_u128(20), &state);
+            assert_eq!(entry.pending.is_none(), settles, "{state:?}");
+        }
+        let mut entry = entry();
+        entry.pending.as_mut().unwrap().device_id = EARLIER;
+        let waiting = UploadState::Waiting { missing: 0 };
+        entry.apply(DEVICE, Uuid::from_u128(20), &waiting);
+        let pending = entry.pending.unwrap();
+        assert_eq!(pending.id, Uuid::from_u128(20));
+        assert_eq!(pending.device_id, DEVICE);
     }
 
     #[test]

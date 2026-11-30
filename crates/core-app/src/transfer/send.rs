@@ -20,9 +20,11 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::client::{Client, Failure, Patience, Peer, SendControl, Stop, error_of, origin};
+use super::client::{
+    Client, Failure, PROOF_AGE, Patience, Peer, SendControl, Stop, error_of, origin,
+};
 use super::outbox::{
-    Completed, Outbox, OutboxError, PairedBase, SendStatus, TourTransfer, Turn, Upload,
+    Completed, Outbox, OutboxError, PairedBase, Refresh, SendStatus, TourTransfer, Turn, Upload,
     paired_base, statuses,
 };
 use super::wire::{
@@ -32,7 +34,7 @@ use super::wire::{
 use crate::app::now_ms;
 use crate::package::{TourContent, io_error};
 use crate::transfer::package_marks;
-use crate::{App, AppError, TransferError};
+use crate::{App, AppError, TourMarks, TransferError};
 
 /// How often a tour is begun again, because Base forgot its upload or the
 /// result of an older one says nothing about what it has now.
@@ -95,9 +97,7 @@ pub struct SentTour {
 pub(crate) struct Sending {
     retry_delays: Mutex<Vec<Duration>>,
     poll_interval: Mutex<Duration>,
-    /// Held while asking for answers: Base keeps only a few sessions of a
-    /// device.
-    refreshing: Mutex<()>,
+    proof_age: Mutex<Duration>,
 }
 
 impl Default for Sending {
@@ -105,7 +105,7 @@ impl Default for Sending {
         Sending {
             retry_delays: Mutex::new([1, 2, 4].map(Duration::from_secs).to_vec()),
             poll_interval: Mutex::new(Duration::from_secs(1)),
-            refreshing: Mutex::new(()),
+            proof_age: Mutex::new(PROOF_AGE),
         }
     }
 }
@@ -233,9 +233,14 @@ impl App {
     }
 
     /// Asks Base what became of the tours that wait for its user. Returns
-    /// whether the status of any changed. Makes no request if none waits.
+    /// whether the status of any changed. Makes no request if none waits, or
+    /// while this process sends tours or changes the pairing in the same
+    /// folder, also if that only begins meanwhile. What was stored until then
+    /// still counts.
     pub fn refresh_waiting(&self) -> Result<bool, AppError> {
-        let _one = lock(&self.shared.sending.refreshing);
+        let Some(refreshing) = Refresh::begin(&self.shared) else {
+            return Ok(false);
+        };
         let Some(base) = self.shared.inner().storage.paired_base()? else {
             return Ok(false);
         };
@@ -245,8 +250,8 @@ impl App {
             return Ok(false);
         }
         let mut client = self.client_of(&base)?;
-        let control = SendControl::new();
-        let patience = Patience::new(&control);
+        // Also ends a request that is under way.
+        let patience = Patience::new(refreshing.control());
         let mut changed = false;
         let mut failed = None;
         for tour in waiting {
@@ -255,6 +260,9 @@ impl App {
             };
             let refreshed = refresh(&mut client, &outbox, tour, &patience);
             changed |= outbox.status(tour).is_ok_and(|after| after != before);
+            if patience.check().is_err() {
+                return Ok(changed);
+            }
             if let Err(End::Failed(e)) = refreshed {
                 let stops = stops_batch(&e);
                 failed.get_or_insert(e);
@@ -292,6 +300,12 @@ impl App {
         *lock(&self.shared.sending.poll_interval) = interval;
     }
 
+    /// How old the last proof of Base may be when a request begins, for tests.
+    #[doc(hidden)]
+    pub fn set_transfer_proof_age(&self, age: Duration) {
+        *lock(&self.shared.sending.proof_age) = age;
+    }
+
     fn client_of(&self, base: &PairedBaseRow) -> Result<Client, AppError> {
         let mut addresses = vec![base.address.clone()];
         // Base also serves the maps, so it may have moved there.
@@ -318,7 +332,8 @@ impl App {
             addresses,
         };
         let delays = lock(&self.shared.sending.retry_delays).clone();
-        Ok(Client::new(peer, delays))
+        let proof_age = *lock(&self.shared.sending.proof_age);
+        Ok(Client::new(peer, delays, proof_age))
     }
 }
 
@@ -425,7 +440,22 @@ fn state_of(
     }
 }
 
+fn compare(
+    client: &mut Client,
+    marks: &TourMarks,
+    patience: &Patience,
+) -> Result<CompareState, Failure> {
+    let target = format!("{}compare", wire::PATH_PREFIX);
+    let reply: CompareReply = client.post(&target, marks, patience)?;
+    Ok(reply.state)
+}
+
 /// Takes in what became of the upload that waits.
+///
+/// If another device sent it, which Trail was before it paired again, Base
+/// does not know it as one of this device. It can only say whether it has all
+/// that was asked about by now. Anything else could also be while the question
+/// is open, so the tour still waits, until something newer settles that.
 fn refresh_pending(
     client: &mut Client,
     outbox: &Outbox,
@@ -435,11 +465,23 @@ fn refresh_pending(
     let Some(pending) = outbox.entry(tour)?.pending else {
         return Ok(());
     };
-    let state = state_of(client, pending.id, patience)?;
-    outbox.change(tour, |entry| match &state {
-        Some(state) => entry.apply(pending.id, state),
-        None => entry.forget_pending(pending.id),
-    })?;
+    if pending.device_id != outbox.device_id() {
+        if compare(client, &pending.marks, patience)? == CompareState::Complete {
+            outbox.change(tour, |entry| {
+                if entry.pending.as_ref() == Some(&pending) {
+                    entry.pending = None;
+                    entry.complete(pending.marks.clone());
+                }
+            })?;
+        }
+        return Ok(());
+    }
+    match state_of(client, pending.id, patience)? {
+        Some(state) => outbox.apply(tour, pending.id, &state)?,
+        None => {
+            outbox.change(tour, |entry| entry.forget_pending(pending.id))?;
+        }
+    }
     Ok(())
 }
 
@@ -456,9 +498,7 @@ fn refresh(
     if let Some(id) = newer {
         match state_of(client, id, patience)? {
             Some(UploadState::Importing) => return Ok(()),
-            Some(state) => {
-                outbox.change(tour, |entry| entry.apply(id, &state))?;
-            }
+            Some(state) => outbox.apply(tour, id, &state)?,
             // Sending the tour will find out, too.
             None => {}
         }
@@ -635,20 +675,19 @@ impl Sender<'_> {
         self.tell(tour, SendPhase::Comparing, 0, 0);
         self.check()?;
         let marks = self.outbox.marks(tour)?;
-        let target = format!("{}compare", wire::PATH_PREFIX);
         let patience = Patience::new(self.control);
-        let reply: CompareReply = self.client.post(&target, &marks, &patience)?;
+        let state = compare(&mut self.client, &marks, &patience)?;
+        let device_id = self.outbox.device_id();
         self.outbox.change(tour, |entry| {
             let complete = matches!(entry.completed, Completed::Sent)
                 && entry
                     .done
                     .as_ref()
                     .is_some_and(|done| !marks.has_news(done));
-            match reply.state {
+            match state {
                 CompareState::Complete => {
-                    entry.completed = Completed::Sent;
-                    entry.missing = 0;
-                    entry.done = Some(marks.clone());
+                    entry.complete(marks.clone());
+                    entry.settle_earlier(device_id);
                     entry.upload = None;
                 }
                 CompareState::Deleted => {
@@ -666,7 +705,7 @@ impl Sender<'_> {
                 }
             }
         })?;
-        Ok(match reply.state {
+        Ok(match state {
             CompareState::Complete => Next::Done,
             CompareState::Deleted if self.batch => Next::Done,
             _ => Next::Again,
@@ -881,8 +920,7 @@ impl Sender<'_> {
         if matches!(state, UploadState::Receiving { .. }) {
             return Err(TransferError::Interrupted.into());
         }
-        self.outbox
-            .change(tour, |entry| entry.apply(upload_id, &state))?;
+        self.outbox.apply(tour, upload_id, &state)?;
         self.upload = None;
         if matches!(state, UploadState::Failed { .. } | UploadState::Superseded) {
             // It may have ended the question of an older one before. If that

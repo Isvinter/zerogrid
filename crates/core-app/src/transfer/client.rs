@@ -4,12 +4,20 @@
 //! Until Base has proved that it knows the key, nothing but `hello` is sent.
 //! After that only answers it signed count. Anything else can only lead to
 //! another attempt, a new session or an error.
+//!
+//! Every request has its own connection, and the address may belong to
+//! another device by then. So a proof only lasts until a request gets no
+//! answer signed by Base, whatever the reason, and for [`PROOF_AGE`] after the
+//! last one. Then Base has to prove itself again before anything else is
+//! sent. What remains: a device that takes over the address right after Base
+//! answered can get the content of one request, but never of a second one:
+//! nothing but `hello` follows until Base itself has proved itself again.
 
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -25,6 +33,8 @@ use crate::{AppError, TransferError};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// For a whole request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// How old the last answer that Base signed may be when a request begins.
+pub(super) const PROOF_AGE: Duration = Duration::from_secs(5);
 const MAX_ANSWER: u64 = 1 << 20;
 /// How soon a running request notices that it is to end.
 const POLL: Duration = Duration::from_millis(20);
@@ -363,11 +373,39 @@ impl Problem {
     }
 }
 
+/// When Base last proved itself, with its `hello` or a signed answer.
+#[derive(Clone, Copy)]
+struct Proof {
+    /// Never goes back, but stands still on some systems, like iOS, while the
+    /// device is asleep.
+    steady: Instant,
+    /// Goes on meanwhile, but may be set.
+    clock: SystemTime,
+}
+
+impl Proof {
+    fn now() -> Proof {
+        Proof {
+            steady: Instant::now(),
+            clock: SystemTime::now(),
+        }
+    }
+
+    /// Whether neither clock says that it is at least `age` old at `now`, or
+    /// was set back.
+    fn lasts(&self, now: Proof, age: Duration) -> bool {
+        let steady = now.steady.saturating_duration_since(self.steady);
+        let clock = now.clock.duration_since(self.clock);
+        steady < age && clock.is_ok_and(|clock| clock < age)
+    }
+}
+
 struct Session {
     id: Uuid,
     key: Secret,
     /// Of the last request.
     counter: u64,
+    proof: Proof,
 }
 
 /// What a [`Client`] needs to know.
@@ -383,7 +421,9 @@ pub(super) struct Peer {
 /// Talks to one Base, one request after the other.
 pub(super) struct Client {
     peer: Peer,
+    /// Only while the last request got an answer that Base signed.
     session: Option<Session>,
+    proof_age: Duration,
     /// Whether Base has proved itself at the first address.
     answered: bool,
     /// How long to wait before each further attempt.
@@ -391,10 +431,12 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub(super) fn new(peer: Peer, delays: Vec<Duration>) -> Client {
+    /// `proof_age` is [`PROOF_AGE`] except in tests.
+    pub(super) fn new(peer: Peer, delays: Vec<Duration>, proof_age: Duration) -> Client {
         Client {
             peer,
             session: None,
+            proof_age,
             answered: false,
             delays,
         }
@@ -424,8 +466,9 @@ impl Client {
     /// Makes a signed request and reads the signed answer.
     ///
     /// It is made again after each of the delays if there is no valid answer
-    /// or Base is busy, and once with a new session if Base refuses the old
-    /// one. So Base may get it more than once.
+    /// or Base is busy, and once without a delay if Base refuses the session.
+    /// So Base may get it more than once, but each time only after a new
+    /// `hello`, which counts as part of the attempt.
     pub(super) fn request<T: DeserializeOwned>(
         &mut self,
         method: &'static str,
@@ -437,8 +480,10 @@ impl Client {
         let digest = wire::sha256(&body);
         let mut delays = self.delays.clone().into_iter();
         let mut renewed = false;
+        let mut just_refused = false;
         let (status, answer) = loop {
-            match self.attempt(method, target, &body, &digest, patience) {
+            let refused = std::mem::take(&mut just_refused);
+            match self.attempt(method, target, &body, &digest, refused, patience) {
                 Ok(answer) => break answer,
                 Err(Problem::Stopped(stop)) => return Err(Failure::Stopped(stop)),
                 Err(Problem::Failed(error)) => return Err(Failure::Failed(error)),
@@ -446,7 +491,7 @@ impl Client {
                     if std::mem::replace(&mut renewed, true) {
                         return Err(Failure::Failed(error));
                     }
-                    self.session = None;
+                    just_refused = true;
                     continue;
                 }
                 Err(Problem::Connection) if !self.answered => {
@@ -475,20 +520,24 @@ impl Client {
         }
     }
 
-    /// Makes a request once. Returns only what Base signed.
+    /// Makes a request once. Returns only what Base signed. `refused`: whether
+    /// the session of the attempt right before was.
     fn attempt(
         &mut self,
         method: &'static str,
         target: &str,
         body: &Arc<Vec<u8>>,
         digest: &[u8; 32],
+        refused: bool,
         patience: &Patience,
     ) -> Result<(u16, Vec<u8>), Problem> {
-        if self.session.is_none() {
-            self.session = Some(self.connect(patience)?);
-        }
-        let (Some(session), Some(address)) = (&mut self.session, self.peer.addresses.first())
-        else {
+        // It only comes back with an answer that Base signed.
+        let proved = self.session.take();
+        let mut session = match proved {
+            Some(session) if session.proof.lasts(Proof::now(), self.proof_age) => session,
+            _ => self.connect(refused, patience)?,
+        };
+        let Some(address) = self.peer.addresses.first() else {
             return Err(Problem::Failed(TransferError::Internal));
         };
         session.counter += 1;
@@ -524,6 +573,8 @@ impl Client {
         };
         let tag = response.mac.as_deref().and_then(wire::parse_hex);
         if tag.is_some_and(|tag| signed.verify(&session.key, &tag)) {
+            session.proof = Proof::now();
+            self.session = Some(session);
             return Ok((response.status, response.body));
         }
         Err(match response.status {
@@ -536,8 +587,9 @@ impl Client {
     }
 
     /// Begins a session with the first address where Base proves itself,
-    /// which then becomes the first one.
-    fn connect(&mut self, patience: &Patience) -> Result<Session, Problem> {
+    /// which then becomes the first one. `refused`: whether this is because
+    /// the last session was.
+    fn connect(&mut self, refused: bool, patience: &Patience) -> Result<Session, Problem> {
         let mut problems = Vec::new();
         for index in 0..self.peer.addresses.len() {
             match self.hello(&self.peer.addresses[index], patience) {
@@ -550,9 +602,15 @@ impl Client {
                 Err(problem) => problems.push(problem),
             }
         }
-        // If Base was at the first address a moment ago, whoever answers at
-        // another one says nothing about it.
-        if self.answered && matches!(problems.first(), Some(Problem::Connection)) {
+        // If Base was at the first address a moment ago, it may be back soon.
+        // Until then, whoever answers there or at another one says nothing
+        // about it.
+        let gone = match problems.first() {
+            Some(Problem::Connection) => true,
+            Some(Problem::Failed(TransferError::WrongBase | TransferError::Internal)) => !refused,
+            _ => false,
+        };
+        if self.answered && gone {
             return Err(Problem::Connection);
         }
         let worst = problems.into_iter().max_by_key(Problem::rank);
@@ -610,6 +668,7 @@ impl Client {
             id: reply.session_id,
             key: handshake.session_key(&peer.key),
             counter: 0,
+            proof: Proof::now(),
         })
     }
 }
@@ -756,6 +815,29 @@ mod tests {
         let pause = Patience::despite_cancel(&control).check();
         assert_eq!(pause, Err(Stop::Paused));
         assert_eq!(Patience::limited(&control, long).check(), Ok(()));
+    }
+
+    #[test]
+    fn proof_ends_by_either_clock() {
+        let age = PROOF_AGE;
+        let before = Proof::now();
+        let later = |steady: Duration, clock: Duration| Proof {
+            steady: before.steady + steady,
+            clock: before.clock + clock,
+        };
+        let almost = age - Duration::from_millis(1);
+        assert!(before.lasts(before, age));
+        assert!(before.lasts(later(almost, almost), age));
+        assert!(!before.lasts(later(age, age), age));
+        // Asleep, or the clock was set.
+        assert!(!before.lasts(later(Duration::ZERO, age), age));
+        assert!(!before.lasts(later(age, Duration::ZERO), age));
+        let set_back = Proof {
+            clock: before.clock - Duration::from_secs(1),
+            ..before
+        };
+        assert!(!before.lasts(set_back, age));
+        assert!(!before.lasts(before, Duration::ZERO));
     }
 
     #[test]
