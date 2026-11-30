@@ -404,7 +404,8 @@ Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, 
 startet. Jeder Block unten ist ein Schritt, wird für sich kopiert (ohne den Text drumherum) und lässt sich als
 Ganzes einfügen; Erklärungen stehen zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht
 gelten. Wer von vorn beginnt, führt zuerst die Blöcke „am Ende“ aus; sonst bleibt der alte Ordner, in dem
-der Schlüssel liegt, auf der Platte.
+der Schlüssel liegt, auf der Platte. Läuft ein Block nach dem Einfügen nicht los, einmal Enter drücken
+(nicht bei der Frage nach dem Code).
 
 **Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
 zeigt `serving …` und `pair …`:

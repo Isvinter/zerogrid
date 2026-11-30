@@ -190,7 +190,7 @@ Mit Text in der Tabelle von Task 9 (der Kern erzeugt jeden davon):
 | `export_no_space` | auf dem iPhone ist nicht genug Platz für das Paket |
 | `transfer_version` | Trail und Base sprechen andere Protokollversionen |
 | `transfer_pair_code` | `pairWithBase` bekam keinen Code von Base (Form falsch oder Adresse unbrauchbar; `isPairCode` sagt das vorher) |
-| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt. Auch, wenn Base zwischen dem Speichern des Geräts und der wiederholten Kopplungsanfrage neu startet (R10, sehr selten, nichts geht verloren): Der Nutzer koppelt mit einem neuen Code und entfernt das alte Gerät in Base. Auch bei `refreshWaiting` und `sendTours` (dort auch in `stopped`) durch ein unsigniertes 403 auf `hello`, auch von einem anderen Gerät unter der Adresse |
+| `transfer_pair_expired` | der Code ist abgelaufen (10 min), geschlossen oder von einem neueren ersetzt; auch wenn Base ihn nicht kennt. Auch, wenn Base zwischen dem Speichern des Geräts und der wiederholten Kopplungsanfrage neu startet (R10, sehr selten, nichts geht verloren): Der Nutzer koppelt mit einem neuen Code und entfernt das alte Gerät in Base. Auch bei `refreshWaiting` und `sendTours` (dort auch in `stopped`) durch ein unsigniertes 403 auf `hello`, auch von einem anderen Gerät unter der Adresse. Trail muss ihn dort behandeln (wie `transfer_not_paired`: neu koppeln) |
 | `transfer_pair_used` | ein anderes Gerät hat den Code schon benutzt. Auch bei `refreshWaiting` und `sendTours` (dort auch in `stopped`): Ein unsigniertes 403 auf `hello` genügt, auch von einem anderen Gerät unter der Adresse. Trail muss ihn dort behandeln (wie `transfer_not_paired`: neu koppeln) |
 | `transfer_rejected` | Base hat die Anfrage oder das Paket abgelehnt (Paket beim Import als kaputt erkannt, `bad_request`) |
 | `cancelled` | nur in `stopped`: `cancelSending()`; keine Meldung zeigen |
@@ -260,7 +260,8 @@ betreffen nur ihre Tour. Ausnahme: Lässt sich der Status einer Tour nach dem Se
 Jeder Block unten ist ein Schritt, wird für sich kopiert (ohne den Text drumherum) und lässt sich als
 Ganzes einfügen; Erklärungen stehen zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht
 gelten. Wer von vorn beginnt, führt zuerst die Blöcke „am Ende“ aus; sonst bleibt der alte Ordner, in dem
-der Schlüssel liegt, auf der Platte.
+der Schlüssel liegt, auf der Platte. Läuft ein Block nach dem Einfügen nicht los, einmal Enter drücken
+(nicht bei der Frage nach dem Code).
 
 **Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
 zeigt `serving …` und `pair …`:
@@ -344,8 +345,8 @@ unset ZEROGRID_TEST_PHONE_DIR
   und mit der Tastatur zu bedienen sind (Kopplungsdialog, Geräteliste, Meldung und Rückfragen).
 - **Vor Trails Auslieferung (M3):** `Sender::result` fragt `Importing` ohne obere Grenze ab. Dazu kann ein
   Upload in Base nach Datenbankfehlern bei `Importing` bleiben; dann wartet `sendTours`, ohne dass es eine
-  Grenze gibt. Beenden können es nur: eine Pause (ein Abbruch nicht), das Löschen der Tour in Trail, eine
-  Anfrage, die am Ende scheitert (alle Versuche), oder ein Neustart von Base, nach dem der Import fertig
+  Grenze gibt. Beenden können es z. B.: eine Pause (ein Abbruch nicht), das Löschen der Tour in Trail, eine
+  Anfrage, die am Ende scheitert, oder ein Neustart von Base, nach dem der Import fertig
   wird oder der Upload unbekannt ist.
 - **Vor Trails Auslieferung (M2):** Eine ältere Rückfrage wird ersetzt, bevor der neuere Import noch
   scheitern kann. Es geht nichts verloren; wer noch einmal sendet, wird noch einmal gefragt.
