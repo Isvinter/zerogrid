@@ -1,6 +1,7 @@
 /** Map legend: what the line colours of the offline styles mean. Rendering only. */
 import { t, type MessageKey } from "./i18n";
 import type { BaseStyle } from "./map";
+import { SELECTED_TOUR_COLOR } from "./tour-colors";
 
 type Stroke = "solid" | "dashed" | "dotted" | "band";
 type Entry = [key: MessageKey, color: string, stroke: Stroke];
@@ -29,7 +30,7 @@ const WINTER: Entry[] = [
 ];
 const OWN: Entry[] = [
   ["legend.live", "#d93025", "solid"],
-  ["legend.track", "#7b3fb5", "solid"],
+  ["legend.track", SELECTED_TOUR_COLOR, "solid"],
   ["legend.planned", "#0b63ce", "solid"],
 ];
 

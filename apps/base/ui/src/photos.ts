@@ -8,6 +8,7 @@ import { dateTime } from "./format";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView, PhotoPin } from "./map";
+import { freeMiddleOffset, PhotoSize } from "./photo-size";
 import { clock, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
 
 export type { PhotoPin } from "./map";
@@ -102,6 +103,7 @@ export class PhotoStrip {
   private active = false;
   private hoverTimer: number | undefined;
   private overHover = false;
+  private readonly size: PhotoSize;
 
   constructor(
     private readonly view: MapView,
@@ -114,6 +116,11 @@ export class PhotoStrip {
       button.innerHTML = PHOTO_ICONS[name];
       button.title = t(`photos.${name}`);
       button.setAttribute("aria-label", t(`photos.${name}`));
+    }
+    this.size = new PhotoSize($("photo-viewer"), $("map-wrap"));
+    for (const grip of document.querySelectorAll<HTMLElement>("#photo-viewer .photo-resize")) {
+      grip.addEventListener("mousedown", () => this.hideHover());
+      if (grip.dataset.edge === "corner") grip.title = t("photos.resize");
     }
     $("photo-close").addEventListener("click", () => this.close());
     $("photo-prev").addEventListener("click", () => this.step(-1));
@@ -230,7 +237,8 @@ export class PhotoStrip {
 
   /** Opens a photo large and moves the map to its place, keeping the zoom. */
   private open(id: string): void {
-    if (!this.labels.has(id)) return;
+    // Not active: "Touren" was left while the photo was being loaded.
+    if (!this.active || !this.labels.has(id)) return;
     this.current = id;
     this.hideHover();
     $("photo-viewer").hidden = false;
@@ -244,14 +252,9 @@ export class PhotoStrip {
     if (lat !== null && lon !== null) this.view.showPlace({ lat, lon }, this.visibleMiddleOffset());
   }
 
-  /** How far the middle of the map left of the view and above the strip is from the map's middle. */
   private visibleMiddleOffset(): [number, number] {
-    const map = $("map").getBoundingClientRect();
-    const viewer = $("photo-viewer").getBoundingClientRect();
-    const strip = $("filmstrip").getBoundingClientRect();
-    const right = viewer.width > 0 ? viewer.left : map.right;
-    const bottom = strip.height > 0 ? strip.top : map.bottom;
-    return [(map.left + right) / 2 - (map.left + map.right) / 2, (map.top + bottom) / 2 - (map.top + map.bottom) / 2];
+    const [map, viewer, strip] = ["map", "photo-viewer", "filmstrip"].map((id) => $(id).getBoundingClientRect());
+    return freeMiddleOffset(map!, viewer!, strip!);
   }
 
   private renderViewer(): void {
@@ -281,6 +284,7 @@ export class PhotoStrip {
   }
 
   private close(): void {
+    this.size.stop();
     this.current = null;
     $("photo-viewer").hidden = true;
     for (const button of document.querySelectorAll<HTMLElement>("#filmstrip button.selected")) {

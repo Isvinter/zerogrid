@@ -37,6 +37,7 @@ const FOLLOW_GLIDE_PX = 60;
 const LIVE = "live-track";
 /** The tours shown in "Touren", one line per tour in its colour. */
 const TOURS = "tours";
+const TOUR_CASING = "tours-casing";
 /** A section of a tour picked in the list. */
 const HIGHLIGHT = "tour-highlight";
 /** The photos of the selected tour; pins close together on screen are drawn as one. */
@@ -98,19 +99,24 @@ function searchHitData(points: LatLon[]) {
   };
 }
 
+/** Widths in pixels of the tours' lines and of the white casing below them. */
+export const TOUR_WIDTHS = { selected: { line: 5, casing: 9 }, other: { line: 4, casing: 7 } };
+
 /** One tour as drawn on the map. */
 export interface TourLine {
   id: string;
   color: string;
+  selected: boolean;
   line: Line;
 }
 
+/** The selected tour comes last, so that it is drawn above the others. */
 function tourData(tours: TourLine[]) {
   return {
     type: "FeatureCollection" as const,
-    features: tours.map((tour) => ({
+    features: [...tours.filter((tour) => !tour.selected), ...tours.filter((tour) => tour.selected)].map((tour) => ({
       ...multiLine(tour.line),
-      properties: { id: tour.id, color: tour.color },
+      properties: { id: tour.id, color: tour.color, selected: tour.selected },
     })),
   };
 }
@@ -241,6 +247,7 @@ function noteStemImage(): ImageData {
 
 /** Layers of the tours, all shown or hidden with the "Touren" section. */
 const TOUR_LAYERS = [
+  TOUR_CASING,
   TOURS,
   `${HIGHLIGHT}-line`,
   `${HIGHLIGHT}-point`,
@@ -548,12 +555,27 @@ export class MapView {
   /** The tours in their colours and, above them, the highlighted section. */
   private addTourLayers(): void {
     this.map.addSource(TOURS, { type: "geojson", data: tourData(this.tours) });
+    // A white casing sets the tours apart from trails drawn in similar colours.
+    // It is below the lines of all tours and covers none of them.
+    this.map.addLayer({
+      id: TOUR_CASING,
+      type: "line",
+      source: TOURS,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": ["case", ["get", "selected"], TOUR_WIDTHS.selected.casing, TOUR_WIDTHS.other.casing],
+      },
+    });
     this.map.addLayer({
       id: TOURS,
       type: "line",
       source: TOURS,
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": ["get", "color"], "line-width": 4, "line-opacity": 0.9 },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": ["case", ["get", "selected"], TOUR_WIDTHS.selected.line, TOUR_WIDTHS.other.line],
+      },
     });
     this.map.addSource(HIGHLIGHT, { type: "geojson", data: highlightData(this.highlight) });
     this.map.addLayer({

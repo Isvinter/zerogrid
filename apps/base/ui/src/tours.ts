@@ -17,9 +17,7 @@ import {
 import { dateTime, distance, elevation, hours, renderRows, statsRows } from "./format";
 import { currentLocale, t } from "./i18n";
 import type { MapView } from "./map";
-
-/** Colours of the tours on the map, by their place in the list. */
-export const TOUR_COLORS = ["#d6336c", "#1c7ed6", "#f08c00", "#7048e8", "#2f9e44", "#0c8599"];
+import { SELECTED_TOUR_COLOR, TickedColors } from "./tour-colors";
 
 /** What the panel needs from the page around it. */
 export interface ToursHost {
@@ -114,6 +112,7 @@ export class ToursPanel {
   private detail: TrackDetail | null = null;
   /** Tours ticked to be shown besides the selected one. */
   private readonly ticked = new Set<string>();
+  private readonly colors = new TickedColors();
   /** Details (line, sections, media) of the shown tours, loaded once. */
   private readonly details = new Map<string, TrackDetail>();
   private section: number | null = null;
@@ -221,6 +220,7 @@ export class ToursPanel {
     for (const id of [...this.ticked]) {
       if (!known.has(id)) {
         this.ticked.delete(id);
+        this.colors.remove(id);
         this.details.delete(id);
       }
     }
@@ -455,9 +455,9 @@ export class ToursPanel {
     for (const listener of this.listeners) listener(this.detail);
   }
 
-  private colorOf(id: string): string {
-    const index = this.tracks.findIndex((track) => track.id === id);
-    return TOUR_COLORS[Math.max(index, 0) % TOUR_COLORS.length]!;
+  /** The colour of a tour on the map; `null` if it is neither selected nor ticked. */
+  private colorOf(id: string): string | null {
+    return id === this.selectedId ? SELECTED_TOUR_COLOR : (this.colors.get(id) ?? null);
   }
 
   /**
@@ -474,9 +474,12 @@ export class ToursPanel {
       this.details.set(track.id, detail);
     }
     this.view.setTours(
-      shown
-        .filter((track) => this.details.has(track.id))
-        .map((track) => ({ id: track.id, color: this.colorOf(track.id), line: this.details.get(track.id)!.line })),
+      shown.flatMap(({ id }) => {
+        const line = this.details.get(id)?.line;
+        // No colour: deselected or unticked while other tours were loaded.
+        const color = this.colorOf(id);
+        return line && color !== null ? [{ id, color, selected: id === this.selectedId, line }] : [];
+      }),
     );
     const details = shown.flatMap((track) => this.details.get(track.id) ?? []);
     for (const listener of this.shownListeners) listener(details);
@@ -504,13 +507,19 @@ export class ToursPanel {
         // The selected tour is always on the map.
         tick.checked = selected || this.ticked.has(track.id);
         tick.disabled = selected;
-        tick.style.accentColor = this.colorOf(track.id);
+        tick.style.accentColor = this.colorOf(track.id) ?? "";
         tick.addEventListener("click", (e) => e.stopPropagation());
         tick.addEventListener(
           "change",
           this.action(async () => {
-            if (tick.checked) this.ticked.add(track.id);
-            else this.ticked.delete(track.id);
+            if (tick.checked) {
+              this.ticked.add(track.id);
+              this.colors.add(track.id);
+            } else {
+              this.ticked.delete(track.id);
+              this.colors.remove(track.id);
+            }
+            tick.style.accentColor = this.colorOf(track.id) ?? "";
             await this.showOnMap();
           }),
         );
