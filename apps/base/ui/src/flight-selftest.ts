@@ -671,6 +671,66 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       return right || found;
     });
 
+    await check("clicks_without_a_press", async () => {
+      // As from a screen reader: the click comes alone, with no mouse or key.
+      const found: Record<string, string> = {};
+      choose("tour-period", "range");
+      const field = el("tour-from");
+      const mouse = (type: string) => field.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      const key = (type: string, name: string) =>
+        field.dispatchEvent(new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true }));
+      const elsewhere: Record<string, () => void> = {
+        click: () => ["mousedown", "mouseup", "click"].forEach(mouse),
+        drag: () => void mouse("mousedown"),
+        selection: () => ["mousedown", "mouseup"].forEach(mouse),
+        enter: () => ["keydown", "keyup"].forEach((type) => key(type, "Enter")),
+        space: () => ["keydown", "keyup"].forEach((type) => key(type, " ")),
+        enter_without_end: () => void key("keydown", "Enter"),
+        space_without_end: () => void key("keydown", " "),
+      };
+      for (const [name, press] of Object.entries(elsewhere)) {
+        const state = await ask(["a"], () => Promise.resolve());
+        press();
+        state.label = "Gerat";
+        await tours.refresh();
+        await sleep(250);
+        yes().click();
+        const during = state.calls.length;
+        // That click must not be what makes the next one count.
+        press();
+        state.label = "Gerät 2";
+        await tours.refresh();
+        await sleep(1200);
+        yes().click();
+        found[name] = `${during},${state.calls.length}`;
+        for (const one of ["Enter", " "]) key("keyup", one);
+        mouse("mouseup");
+        await sleep(300);
+      }
+      const wrong = Object.entries(found).filter(([, calls]) => calls !== "0,1");
+      return wrong.length === 0 || found;
+    });
+
+    await check("space_counts_from_its_press", async () => {
+      const state = await ask(["a"], () => Promise.resolve());
+      const space = (type: string) =>
+        yes().dispatchEvent(new KeyboardEvent(type, { key: " ", bubbles: true, cancelable: true }));
+      // Pressed before the question changes, let go long after: that is when it clicks.
+      space("keydown");
+      state.label = "Gerat";
+      await tours.refresh();
+      await sleep(1200);
+      space("keydown");
+      space("keyup");
+      yes().click();
+      const held = state.calls.length;
+      await sleep(300);
+      space("keydown");
+      space("keyup");
+      yes().click();
+      return (held === 0 && state.calls.length === 1) || { held, calls: state.calls.length };
+    });
+
     await check("texts_are_no_markup", async () => {
       const markup = "<img src=x onerror=\"document.title='broken'\"><b>$&</b>";
       changeOverview((overview) => {

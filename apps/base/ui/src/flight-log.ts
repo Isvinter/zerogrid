@@ -32,6 +32,9 @@ interface Entry {
  */
 const PAUSE_MS = 700;
 
+/** A click comes at once after the event that makes it; one that comes later has no press. */
+const CLICK_MS = 50;
+
 /** A question about another flight is another question. */
 const keyOf = (question: FlightQuestion) => `${question.recording} ${question.flight}`;
 
@@ -42,10 +45,16 @@ export class FlightLog {
   /** Only what was pressed since then answers; none does during a pause. */
   private openSince = Infinity;
   private pauseTimer: number | undefined;
-  /** When the mouse or key of the next click was pressed. */
-  private pressedAt: number | null = null;
-  /** The keys held down, and since when: their repeats are no new presses. */
-  private readonly heldKeys = new Map<string, number>();
+  /**
+   * Since when each mouse button and key is down. Repeats of a key are no new
+   * presses. Alone, this decides nothing, as a press need not become a click.
+   */
+  private readonly down = new Map<string, number>();
+  /** When the press began whose click should come right now. */
+  private clicking: number | null = null;
+  private clickingTimer: number | undefined;
+  /** When the press of the click being handled began; without a press, the time of the click. */
+  private clickBegan = 0;
 
   constructor(
     private readonly tours: ToursPanel,
@@ -145,28 +154,58 @@ export class FlightLog {
     }, PAUSE_MS);
   }
 
+  /**
+   * Notes when the press of each click began. A press is joined with a click
+   * only by the event that makes the click: letting go of the mouse or Space,
+   * or pressing Enter. A click without one, e.g. from a screen reader, has no
+   * press. Where it was pressed does not matter, as questions can move.
+   */
   private watchPresses(): void {
     const capture = { capture: true };
-    window.addEventListener("mousedown", () => (this.pressedAt = performance.now()), capture);
+    const mouse = ({ button }: MouseEvent) => `mouse ${button}`;
+    window.addEventListener("mousedown", (e) => this.down.set(mouse(e), performance.now()), capture);
+    window.addEventListener("mouseup", (e) => this.expectClick(mouse(e), true), capture);
     window.addEventListener(
       "keydown",
       ({ key, repeat }) => {
         if (key !== "Enter" && key !== " ") return;
-        const since = this.heldKeys.get(key) ?? (repeat ? 0 : performance.now());
-        this.heldKeys.set(key, since);
-        this.pressedAt = since;
+        if (!this.down.has(key)) this.down.set(key, repeat ? 0 : performance.now());
+        if (key === "Enter") this.expectClick(key, false);
       },
       capture,
     );
-    window.addEventListener("keyup", ({ key }) => this.heldKeys.delete(key), capture);
-    window.addEventListener("blur", () => this.heldKeys.clear());
+    window.addEventListener(
+      "keyup",
+      ({ key }) => {
+        if (key === " ") this.expectClick(key, true);
+        else this.down.delete(key);
+      },
+      capture,
+    );
+    window.addEventListener("blur", () => {
+      for (const key of ["Enter", " "]) this.down.delete(key);
+    });
+    window.addEventListener(
+      "click",
+      () => {
+        this.clickBegan = this.clicking ?? performance.now();
+        this.clicking = null;
+      },
+      capture,
+    );
+  }
+
+  /** The click of this press comes now, if at all. A press whose begin was missed counts as old. */
+  private expectClick(input: string, ended: boolean): void {
+    this.clicking = this.down.get(input) ?? 0;
+    if (ended) this.down.delete(input);
+    clearTimeout(this.clickingTimer);
+    this.clickingTimer = window.setTimeout(() => (this.clicking = null), CLICK_MS);
   }
 
   /** Whether a click counts: if its press, not only its end, came after the pause. */
   private takesClick(): boolean {
-    const pressed = this.pressedAt ?? performance.now();
-    this.pressedAt = null;
-    return pressed >= this.openSince;
+    return this.clickBegan >= this.openSince;
   }
 
   /** Sends an answer. Until it has come to something, and in the pause after it, no question can be answered. */
