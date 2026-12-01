@@ -59,6 +59,8 @@ private struct CameraPicker: UIViewControllerRepresentable {
 
 /// For the simulator, which has no camera: "Auslösen" hands over a fixed picture.
 struct FakeCamera: CameraSource {
+    /// A photo of several MiB, for sending that can be cancelled while it runs.
+    var large = false
     var available: Bool { true }
 
     func view(capture: @escaping (Data, [String: Any]) -> Void, cancel: @escaping () -> Void) -> AnyView {
@@ -73,7 +75,7 @@ struct FakeCamera: CameraSource {
                     Button("Abbrechen", action: cancel)
                         .accessibilityIdentifier("camera-cancel")
                     Spacer()
-                    Button("Auslösen") { capture(MediaFakes.jpeg(), [:]) }
+                    Button("Auslösen") { capture(large ? MediaFakes.largeJPEG() : MediaFakes.jpeg(), [:]) }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("camera-shutter")
                 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// the desktop offers in the home network (load).
 struct RegionsScreen: View {
     @ObservedObject var regions: RegionsController
+    @ObservedObject var transfer: TransferController
     @State private var deleting: RegionSummary?
     @State private var typing = false
     @State private var scanning = false
@@ -38,6 +39,7 @@ struct RegionsScreen: View {
                         offeredRow(entry)
                     }
                 }
+                PairingSection(transfer: transfer)
             }
             // Only this and opening the screen read the catalog.
             .refreshable { await regions.read() }
@@ -50,7 +52,10 @@ struct RegionsScreen: View {
                 }
             }
         }
-        .onAppear { regions.refresh() }
+        .onAppear {
+            regions.refresh()
+            transfer.refresh()
+        }
         .alert(
             "Region löschen?",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

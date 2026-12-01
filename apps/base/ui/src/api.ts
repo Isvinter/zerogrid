@@ -383,6 +383,56 @@ export interface ShareStatus {
   url: string | null;
   qr_svg: string | null;
   firewall_hint: string | null;
+  /** Whether the share starts with Base. */
+  autostart: boolean;
+  /** Whether devices can be paired. */
+  pairing: boolean;
+  /** Why not, if known. */
+  transfer_error: CommandError | null;
+  /** Why the start with Base failed. */
+  autostart_error: CommandError | null;
+}
+
+/** What `transfer_pair_start` returns. `code` only with OUTDOOR_PAIR_CODE_COPY=1. */
+export interface PairingView {
+  /** Tells this code from a newer one. */
+  id: number;
+  /** The image comes from the core. */
+  qr_svg: string;
+  expires_at_ms: number;
+  code: string | null;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  paired_at_ms: number;
+  last_sent_at_ms: number | null;
+}
+
+/** What `transfer:event` carries (`TransferEvent` in the core). */
+export type TransferEvent =
+  | { kind: "devices" }
+  | { kind: "questions" }
+  | {
+      kind: "received";
+      track_id: string;
+      name: string | null;
+      device: string;
+      added: number;
+      missing: number;
+      is_new: boolean;
+    }
+  | { kind: "failed"; device: string; code: string };
+
+/** A question to the user about a tour a device sent (`Question` in the core). */
+export interface TransferQuestion {
+  upload_id: string;
+  tour_id: string;
+  name: string | null;
+  device: string;
+  /** "changed": its track is another one than in Base. "deleted": it was deleted in Base. */
+  kind: "changed" | "deleted";
 }
 
 export interface SnapshotRequest {
@@ -474,6 +524,20 @@ export const api = {
   /** Starts the share (stores a changed port); while it runs, only picks the address shown. */
   shareStart: (port: number, ip: string | null) => invoke<ShareStatus>("share_start", { port, ip }),
   shareStop: () => invoke<void>("share_stop"),
+  /** Only stores the setting; neither starts nor stops the share. */
+  shareSetAutostart: (on: boolean) => invoke<void>("share_set_autostart", { on }),
+
+  transferPairStart: () => invoke<PairingView>("transfer_pair_start"),
+  /** Closes the code `id`, or, without one, whatever is open. */
+  transferPairClose: (id: number | null) => invoke<void>("transfer_pair_close", { id }),
+  /** The name of the device paired with the code `id`, if one was. */
+  transferPairCheck: (id: number) => invoke<string | null>("transfer_pair_check", { id }),
+  transferDevices: () => invoke<Device[]>("transfer_devices"),
+  transferDeviceRemove: (id: string) => invoke<void>("transfer_device_remove", { id }),
+  /** The questions that wait for an answer; none if tours cannot be received. */
+  transferQuestions: () => invoke<TransferQuestion[]>("transfer_questions"),
+  /** Returns once the answer is stored; "yes" is carried out afterwards. */
+  transferAnswer: (uploadId: string, yes: boolean) => invoke<void>("transfer_answer", { uploadId, yes }),
 
   snapshotRequest: () => invoke<SnapshotRequest | null>("snapshot_request"),
   snapshotSave: (png: number[]) => invoke<void>("snapshot_save", { png }),
@@ -498,6 +562,11 @@ export const events = {
     listen<number>("whisper-progress", (e) => handler(e.payload)),
   onCloseRequest: (handler: (request: number) => void): Promise<UnlistenFn> =>
     listen<number>("app:close-request", (e) => handler(e.payload)),
+  /** Every call adds a handler of its own; all of them get every event. */
+  onTransfer: (handler: (event: TransferEvent) => void): Promise<UnlistenFn> =>
+    listen<TransferEvent>("transfer:event", (e) => handler(e.payload)),
+  /** The share was started or failed to start with Base. */
+  onShareChanged: (handler: () => void): Promise<UnlistenFn> => listen("share:changed", () => handler()),
   onError: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("app:error", (e) => handler(e.payload)),
 };

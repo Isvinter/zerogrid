@@ -121,3 +121,13 @@ fn share_port_defaults_to_8765() {
     app.set_share_port(9000).unwrap();
     assert_eq!(app.share_port().unwrap(), 9000);
 }
+
+#[test]
+fn autostart_is_off_by_default() {
+    let (app, _) = app_with_mini("offline-autostart");
+    assert!(!app.share_autostart().unwrap());
+    app.set_share_autostart(true).unwrap();
+    assert!(app.share_autostart().unwrap());
+    app.set_share_autostart(false).unwrap();
+    assert!(!app.share_autostart().unwrap());
+}

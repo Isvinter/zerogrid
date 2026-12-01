@@ -2,7 +2,7 @@ use core_app::AppError;
 use serde::Serialize;
 
 /// Error as the frontend sees it: a stable code for translation plus details.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CommandError {
     pub code: &'static str,
     pub message: String,
@@ -40,6 +40,30 @@ impl CommandError {
         Self {
             code: "share",
             message: format!("Port {port}: {e}"),
+        }
+    }
+
+    /// Pairing needs sharing that runs.
+    pub fn share_off() -> Self {
+        Self {
+            code: "share_off",
+            message: "the share is off".to_owned(),
+        }
+    }
+
+    /// Pairing needs an address to show.
+    pub fn no_address() -> Self {
+        Self {
+            code: "share_no_address",
+            message: "no home network address".to_owned(),
+        }
+    }
+
+    /// Base cannot receive tours: the receiver could not be made.
+    pub fn unavailable(reason: &str) -> Self {
+        Self {
+            code: "transfer_unavailable",
+            message: reason.to_owned(),
         }
     }
 

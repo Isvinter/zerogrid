@@ -4,12 +4,13 @@
 
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{self, BufWriter, Write as _};
+use std::io::{self, BufWriter, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 use core_storage::{MediaKind, MediaRecord, MediaSource};
 use core_track::{Activity, SegmentReason, TrackStats};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
@@ -380,30 +381,67 @@ impl Clock {
 /// Entries of at least this size need ZIP64 headers of their own.
 const LARGE_FILE: u64 = u32::MAX as u64;
 
+/// Everything that goes into a package, read from the app.
+pub(crate) struct TourContent {
+    gpx: String,
+    /// `exported_at_ms` is 0.
+    manifest: TourManifest,
+    /// Only paths: a tour has hundreds of photos, more than iOS lets an app
+    /// keep open at once. Each file is opened when it is written.
+    files: Vec<(String, PathBuf)>,
+}
+
+impl TourContent {
+    /// The same for the same texts, track and list of media, whenever it is
+    /// computed. Does not cover the content of the files.
+    pub(crate) fn stamp(&self) -> Result<[u8; 32], AppError> {
+        let manifest =
+            serde_json::to_vec(&self.manifest).map_err(|e| AppError::Export(e.to_string()))?;
+        let mut hash = Sha256::new();
+        hash.update(self.gpx.as_bytes());
+        hash.update(&manifest);
+        Ok(hash.finalize().into())
+    }
+
+    /// Writes the package to `path` and syncs it. Fails soon after `stopped`
+    /// becomes true. What it leaves at `path` if it fails is up to the caller.
+    pub(crate) fn write(
+        &self,
+        path: &Path,
+        exported_at_ms: i64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), AppError> {
+        let manifest = TourManifest {
+            exported_at_ms,
+            ..self.manifest.clone()
+        };
+        write_package(path, &self.gpx, &manifest, &self.files, stopped)
+    }
+}
+
 impl App {
-    /// Writes a tour as a ZIP package to `dest`, replacing a file there; see
-    /// [`tour_manifest`] and [`notes_markdown`]. `utc_offset_min` is the offset
-    /// of local time for the readable notes. Not for the track being recorded.
-    pub fn export_tour(&self, id: Uuid, dest: &Path, utc_offset_min: i32) -> Result<(), AppError> {
+    /// Reads what goes into the package of a tour. Not for the track being
+    /// recorded. Each step holds the app's lock only while it reads, so the
+    /// tour may change in between.
+    pub(crate) fn tour_content(
+        &self,
+        id: Uuid,
+        utc_offset_min: i32,
+    ) -> Result<TourContent, AppError> {
         if self.shared.inner().recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
-        // Each call holds the app's lock only while it reads; writing a package
-        // of gigabytes must not hold up a recording.
         let detail = self.track_detail(id)?;
         let segment_ids = self.section_ids(id)?;
         let gpx = self.export_gpx(id)?;
-        let data_dir = self.shared.data_dir.clone();
 
-        // Only paths here: a tour has hundreds of photos, more than iOS lets an
-        // app keep open at once. Each file is opened when it is written.
         let mut files: Vec<(String, PathBuf)> = Vec::new();
         let mut present = std::collections::HashSet::new();
         for media in detail.media.iter().map(|d| &d.record) {
             let (Some(target), Some(file)) = (package_path(media), media.file.as_deref()) else {
                 continue;
             };
-            let source = data_dir.join(file);
+            let source = self.shared.data_dir.join(file);
             if File::open(&source).is_ok() {
                 present.insert(media.id);
                 files.push((target, source));
@@ -413,11 +451,26 @@ impl App {
             &detail,
             &segment_ids,
             &|m| present.contains(&m.id),
-            now_ms(),
+            0,
             utc_offset_min,
         );
+        Ok(TourContent {
+            gpx,
+            manifest,
+            files,
+        })
+    }
+
+    /// Writes a tour as a ZIP package to `dest`, replacing a file there; see
+    /// [`tour_manifest`] and [`notes_markdown`]. `utc_offset_min` is the offset
+    /// of local time for the readable notes. Not for the track being recorded.
+    pub fn export_tour(&self, id: Uuid, dest: &Path, utc_offset_min: i32) -> Result<(), AppError> {
+        // Writing a package of gigabytes must not hold up a recording, so it
+        // happens without the app's lock.
+        let content = self.tour_content(id, utc_offset_min)?;
         let part = part_path(dest);
-        let written = write_package(&part, &gpx, &manifest, files)
+        let written = content
+            .write(&part, now_ms(), &|| false)
             .and_then(|()| std::fs::rename(&part, dest).map_err(io_error));
         if written.is_err() {
             let _ = std::fs::remove_file(&part);
@@ -436,7 +489,8 @@ fn write_package(
     path: &Path,
     gpx: &str,
     manifest: &TourManifest,
-    files: Vec<(String, PathBuf)>,
+    files: &[(String, PathBuf)],
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), AppError> {
     let json = serde_json::to_vec_pretty(manifest).map_err(|e| AppError::Export(e.to_string()))?;
     let notes = notes_markdown(manifest);
@@ -452,20 +506,35 @@ fn write_package(
     }
     // Photos and audio are compressed already; storing them saves battery.
     for (name, path) in files {
-        let mut source = File::open(&path).map_err(io_error)?;
+        let source = File::open(path).map_err(io_error)?;
         let size = source.metadata().map_err(io_error)?.len();
         let stored = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored)
             .large_file(size >= LARGE_FILE);
-        zip.start_file(name, stored).map_err(zip_error)?;
-        io::copy(&mut source, &mut zip).map_err(io_error)?;
+        zip.start_file(name.as_str(), stored).map_err(zip_error)?;
+        io::copy(&mut Stoppable { source, stopped }, &mut zip).map_err(io_error)?;
     }
     let mut out = zip.finish().map_err(zip_error)?;
     out.flush().map_err(io_error)?;
     out.get_ref().sync_all().map_err(io_error)
 }
 
-fn io_error(e: io::Error) -> AppError {
+/// Reads from a file until it ends or `stopped` becomes true.
+struct Stoppable<'a> {
+    source: File,
+    stopped: &'a dyn Fn() -> bool,
+}
+
+impl Read for Stoppable<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if (self.stopped)() {
+            return Err(io::Error::other("stopped"));
+        }
+        self.source.read(buf)
+    }
+}
+
+pub(crate) fn io_error(e: io::Error) -> AppError {
     if e.kind() == io::ErrorKind::StorageFull {
         AppError::ExportNoSpace
     } else {

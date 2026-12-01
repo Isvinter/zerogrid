@@ -39,6 +39,8 @@ final class TracksController: ObservableObject {
     var onSectionChosen: (() -> Void)?
     /// A track is opened; the map is fitted to it.
     var onOpen: (() -> Void)?
+    /// The tracks or what Base gets of them changed (recorded, renamed, sections, photos, notes, deleted).
+    var onChanged: (() -> Void)?
     /// Builds the package of a tour at a path; slow for a long tour, so off the main thread.
     var buildTour: @Sendable (_ id: String, _ path: String, _ utcOffsetMin: Int32) throws -> Void
 
@@ -61,6 +63,7 @@ final class TracksController: ObservableObject {
     func refresh() {
         do {
             tracks = try core.listTracks().sorted { $0.startedMs > $1.startedMs }
+            onChanged?()
         } catch {
             message = "Die Tracks konnten nicht gelesen werden: \(describe(error))"
         }
@@ -187,6 +190,7 @@ final class TracksController: ObservableObject {
 
     /// The photos and notes of `track` changed: what shows it is read anew.
     func mediaChanged(track: String) {
+        onChanged?()
         if selected?.summary.id == track, let view = try? core.trackDetail(id: track) {
             selected = view
         }
@@ -324,9 +328,9 @@ final class TracksController: ObservableObject {
     }
 
     /// The offset of local time at the start of the tour, in minutes.
-    nonisolated static func utcOffsetMin(_ track: TrackSummary) -> Int32 {
+    nonisolated static func utcOffsetMin(_ track: TrackSummary, in zone: TimeZone = .current) -> Int32 {
         let start = Date(timeIntervalSince1970: Double(track.startedMs) / 1000)
-        return Int32(TimeZone.current.secondsFromGMT(for: start) / 60)
+        return Int32(zone.secondsFromGMT(for: start) / 60)
     }
 
     /// "Tour exportieren": the core builds the ZIP in the background, then the share sheet offers it.
@@ -414,10 +418,12 @@ final class TracksController: ObservableObject {
 /// The recorded tracks, newest first. A tap opens one.
 struct TracksList<Header: View>: View {
     @ObservedObject var tracks: TracksController
+    @ObservedObject var transfer: TransferController
     @ViewBuilder let header: () -> Header
 
     var body: some View {
         Section {
+            SendNewToursButton(transfer: transfer, tracks: tracks.tracks)
             if tracks.tracks.isEmpty {
                 Text("Noch keine Tracks")
                     .font(.callout)
@@ -425,25 +431,37 @@ struct TracksList<Header: View>: View {
                     .accessibilityIdentifier("tracks-empty")
             }
             ForEach(Array(tracks.tracks.enumerated()), id: \.element.id) { index, track in
-                Button {
-                    tracks.open(track)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(TracksController.title(track))
-                            .foregroundStyle(Color.primary)
-                        Text(meta(track))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                // One row; the state beside the button, so that the tests find it by itself.
+                VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        tracks.open(track)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TracksController.title(track))
+                                .foregroundStyle(Color.primary)
+                            Text(meta(track))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("track-row-\(index + 1)")
+                    TransferStatusLabel(transfer: transfer, trackId: track.id)
+                        .onTapGesture { tracks.open(track) }
                 }
-                .accessibilityIdentifier("track-row-\(index + 1)")
             }
         } header: {
             header()
         }
-        .onAppear { tracks.refresh() }
+        .onAppear {
+            tracks.refresh()
+            // Base is asked only about tours that wait for an answer there.
+            Task {
+                await transfer.refreshNow()
+                await transfer.listOpened()
+            }
+        }
     }
 
     private func meta(_ track: TrackSummary) -> String {

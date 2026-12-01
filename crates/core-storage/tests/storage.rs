@@ -379,7 +379,12 @@ fn migration_4_keeps_old_segments() {
     conn.execute_batch(
         "DROP TABLE track_media;
          ALTER TABLE track_segments DROP COLUMN activity;
-         ALTER TABLE track_segments DROP COLUMN reason;",
+         ALTER TABLE track_segments DROP COLUMN reason;
+         DROP TABLE transfer_devices;
+         DROP TABLE transfer_uploads;
+         DROP TABLE transfer_declined;
+         DROP TABLE transfer_base;
+         DROP TABLE transfer_sent;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 3).unwrap();

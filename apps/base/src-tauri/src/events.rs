@@ -1,4 +1,4 @@
-use core_app::{AppListener, RecordingStatus};
+use core_app::{AppListener, RecordingStatus, TransferEvent};
 use core_location::{Fix, SourceStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -35,6 +35,11 @@ impl AppListener for EventForwarder {
 
     fn on_region_progress(&self, progress: &core_maps::Progress) {
         self.emit("regions:progress", progress.clone());
+    }
+
+    /// May be called from server and import threads: only passes it on.
+    fn on_transfer(&self, event: &TransferEvent) {
+        self.emit("transfer:event", event.clone());
     }
 
     fn on_error(&self, message: &str) {

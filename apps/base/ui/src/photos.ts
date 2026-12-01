@@ -208,6 +208,10 @@ export class PhotoStrip {
     const strip = $("filmstrip");
     strip.hidden = !this.active || this.detail === null;
     if (strip.hidden) return;
+    // New buttons replace the old ones; what the user is on must stay.
+    const scroll = strip.scrollLeft;
+    const focus = document.activeElement;
+    const focused = focus instanceof HTMLElement && strip.contains(focus) ? (focus.dataset.id ?? "") : null;
     const add = document.createElement("button");
     add.type = "button";
     add.className = "add";
@@ -233,6 +237,10 @@ export class PhotoStrip {
       }),
       add,
     );
+    strip.scrollLeft = scroll;
+    if (focused === null) return;
+    const again = [...strip.querySelectorAll<HTMLElement>("button")].find((button) => (button.dataset.id ?? "") === focused);
+    again?.focus({ preventScroll: true });
   }
 
   /** Opens a photo large and moves the map to its place, keeping the zoom. */

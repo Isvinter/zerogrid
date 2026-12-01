@@ -12,6 +12,8 @@ import { clock, type ToursPanel } from "./tours";
 /** What the notes need from the page around them. */
 export interface NotesHost {
   showMessage(text: string): void;
+  /** A notice that came by itself, e.g. when the field is left: it must not take away a message's button. */
+  showNotice(text: string): void;
   showError(e: unknown): void;
 }
 
@@ -214,7 +216,7 @@ export class NotesTab {
     }
     // Without its recording, a voice note has nothing but its text either.
     if ((kind === "text" || file === null) && text.trim() === "") {
-      if (!quiet) this.host.showMessage(t("notes.text_required"));
+      if (!quiet) this.host.showNotice(t("notes.text_required"));
       return;
     }
     if (text !== this.base) this.edited += 1;

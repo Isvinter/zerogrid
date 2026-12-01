@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 use core_gpx::parse_gpx;
@@ -17,8 +17,10 @@ use uuid::Uuid;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use crate::app::now_ms;
+use crate::app::{Shared, now_ms};
 use crate::media::{MEDIA_DIR, check};
+use crate::receive::sync_dir;
+use crate::transfer::TourMarks;
 use crate::{App, AppError, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, TourManifest};
 
 /// `tour.json` and `track.gpx` are read into memory up to this size.
@@ -95,11 +97,11 @@ fn invalid(reason: impl Into<String>) -> AppError {
 }
 
 /// A checked package: its manifest and track, ready to be stored.
-struct Package {
+pub(crate) struct Package {
     archive: ZipArchive<File>,
-    manifest: TourManifest,
+    pub(crate) manifest: TourManifest,
     /// The track with the tour's name and activity.
-    track: Track,
+    pub(crate) track: Track,
 }
 
 fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String, AppError> {
@@ -119,7 +121,7 @@ fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String, AppEr
     Ok(text)
 }
 
-fn open_package(zip: &Path) -> Result<Package, AppError> {
+pub(crate) fn open_package(zip: &Path) -> Result<Package, AppError> {
     let file = File::open(zip).map_err(|e| invalid(e.to_string()))?;
     let mut archive = ZipArchive::new(file).map_err(|_| invalid("not a ZIP file"))?;
 
@@ -165,6 +167,24 @@ fn open_package(zip: &Path) -> Result<Package, AppError> {
     })
 }
 
+/// What all entries of a package say they take unpacked, in bytes; `None` if
+/// that is more than can be counted. None can be unpacked to more than it says
+/// (see [`copy_entry`]).
+pub(crate) fn unpacked_size(zip: &Path) -> Result<Option<u64>, AppError> {
+    let file = File::open(zip).map_err(|e| invalid(e.to_string()))?;
+    let archive = ZipArchive::new(file).map_err(|_| invalid("not a ZIP file"))?;
+    let mut sizes = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        let entry = archive.by_index_data(i);
+        sizes.push(entry.map_err(|e| invalid(e.to_string()))?.size());
+    }
+    Ok(sum(sizes))
+}
+
+fn sum(sizes: impl IntoIterator<Item = u64>) -> Option<u64> {
+    sizes.into_iter().try_fold(0, u64::checked_add)
+}
+
 /// The entry of a medium's file in the package and the extension it keeps:
 /// only `fotos/<id>.<ext>` for photos and `notizen/<id>.m4a` for voice notes,
 /// `<id>` its own.
@@ -191,6 +211,32 @@ struct Staged {
     ext: String,
 }
 
+/// Copies an entry that says it has `size` bytes, and fails if it has more.
+fn copy_entry(source: impl Read, size: u64, out: &mut impl Write) -> io::Result<()> {
+    let copied = io::copy(&mut source.take(size.saturating_add(1)), out)?;
+    if copied > size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "larger than the package says",
+        ));
+    }
+    Ok(())
+}
+
+/// An error while writing the media file `name`, or while unpacking it.
+fn media_error(name: &str, error: &io::Error) -> AppError {
+    let message = format!("`{name}`: {error}");
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            AppError::MediaNoSpace(message)
+        }
+        // Only what the system reports has a number, not what the unpacking
+        // finds wrong with the data.
+        _ if error.raw_os_error().is_none() => AppError::MediaEntry(message),
+        _ => AppError::MediaFile(message),
+    }
+}
+
 /// Copies one entry to a temporary file of its own in the media folder.
 fn extract(
     archive: &mut ZipArchive<File>,
@@ -199,7 +245,7 @@ fn extract(
     id: Uuid,
     ext: &str,
 ) -> Result<Option<Staged>, AppError> {
-    let mut source = match archive.by_name(entry) {
+    let source = match archive.by_name(entry) {
         Ok(source) => source,
         Err(ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(invalid(format!("`{entry}`: {e}"))),
@@ -207,13 +253,14 @@ fn extract(
     // Unique, so that imports running at the same time never share a file.
     let temp = format!("{MEDIA_DIR}/{id}.{ext}.{}.part", Uuid::now_v7().simple());
     let path = data_dir.join(&temp);
+    let size = source.size();
     let copied = File::create_new(&path).and_then(|mut out| {
-        io::copy(&mut source, &mut out)?;
+        copy_entry(source, size, &mut out)?;
         out.sync_all()
     });
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&path);
-        return Err(AppError::MediaFile(format!("`{entry}`: {e}")));
+        return Err(media_error(entry, &e));
     }
     let ext = ext.to_owned();
     Ok(Some(Staged { id, temp, ext }))
@@ -230,7 +277,7 @@ fn place(data_dir: &Path, staged: &Staged) -> Result<String, AppError> {
         target = format!("{MEDIA_DIR}/{id}-{}.{ext}", Uuid::now_v7().simple());
     }
     std::fs::rename(data_dir.join(temp), data_dir.join(&target))
-        .map_err(|e| AppError::MediaFile(format!("`{target}`: {e}")))?;
+        .map_err(|e| media_error(&target, &e))?;
     Ok(target)
 }
 
@@ -239,108 +286,122 @@ impl App {
     /// outcomes and [`ImportMode`] for the choices. A package that cannot be
     /// read is refused with [`AppError::TourPackage`] and nothing is stored.
     pub fn import_tour(&self, zip: &Path, mode: ImportMode) -> Result<TourImport, AppError> {
-        let mut package = open_package(zip)?;
-        let id = package.manifest.tour.id;
-        let data_dir = self.shared.data_dir.clone();
-
-        // Which files are likely needed; decided for good below with the lock held.
-        let wanted: Vec<Uuid> = {
-            let inner = self.shared.inner();
-            if inner.recording_track() == Some(id) {
-                return Err(AppError::RecordingActive);
-            }
-            let presence = inner.storage.track_presence(id)?;
-            if presence == Presence::Deleted && mode != ImportMode::Recreate {
-                return Ok(deleted(&package.manifest));
-            }
-            let mut wanted = Vec::new();
-            for media in &package.manifest.media {
-                // Recreating purges the tour's own media, which are known as tombstones.
-                let recreate = presence == Presence::Deleted;
-                if recreate || !inner.storage.media_known(media.id)? {
-                    wanted.push(media.id);
-                }
-            }
-            wanted
-        };
-
-        // Copying the files may take long; without holding the app's lock.
-        let mut staged: Vec<Staged> = Vec::new();
-        let copied = (|| {
-            std::fs::create_dir_all(data_dir.join(MEDIA_DIR))
-                .map_err(|e| AppError::MediaFile(e.to_string()))?;
-            for media in &package.manifest.media {
-                if !wanted.contains(&media.id) || staged.iter().any(|s| s.id == media.id) {
-                    continue;
-                }
-                let Some((entry, ext)) = package_entry(media) else {
-                    continue;
-                };
-                if let Some(s) = extract(&mut package.archive, entry, &data_dir, media.id, &ext)? {
-                    staged.push(s);
-                }
-            }
-            Ok(())
-        })();
-        let result = copied.and_then(|()| self.store_tour(&package, mode, &staged));
-        // Whatever was not placed under its final name.
-        for s in &staged {
-            let _ = std::fs::remove_file(data_dir.join(&s.temp));
-        }
-        result
-    }
-
-    /// Stores what the package adds, with the lock held throughout. Staged
-    /// files get their final names only for media that are stored; on an
-    /// error those of this call are removed again, with a track it created.
-    fn store_tour(
-        &self,
-        package: &Package,
-        mode: ImportMode,
-        staged: &[Staged],
-    ) -> Result<TourImport, AppError> {
-        let data_dir = &self.shared.data_dir;
-        let mut inner = self.shared.inner();
-        let mut placed: Vec<(Uuid, String)> = Vec::new();
-        let mut kept = HashSet::new();
-        let mut created = false;
-        let result = store_locked(
-            &mut inner.storage,
-            data_dir,
-            package,
-            mode,
-            staged,
-            (&mut placed, &mut kept, &mut created),
-        );
-        if result.is_err() && created {
-            // Nothing of the tour stays, so neither do its files.
-            let _ = inner.storage.purge_track(package.manifest.tour.id);
-            kept.clear();
-        }
-        for (id, file) in &placed {
-            if !kept.contains(id) {
-                let _ = std::fs::remove_file(data_dir.join(file));
-            }
-        }
-        result
+        import_tour_in(&self.shared, zip, mode)
     }
 }
 
-/// What [`store_locked`] did: files it placed, media it stored, whether it
-/// created the track.
-type Done<'a> = (
-    &'a mut Vec<(Uuid, String)>,
-    &'a mut HashSet<Uuid>,
-    &'a mut bool,
-);
+/// What [`App::import_tour`] does.
+pub(crate) fn import_tour_in(
+    shared: &Shared,
+    zip: &Path,
+    mode: ImportMode,
+) -> Result<TourImport, AppError> {
+    let mut package = open_package(zip)?;
+    let id = package.manifest.tour.id;
+    let data_dir = &shared.data_dir;
+    let _parts = shared.keep_media_parts();
 
+    // Which files are likely needed; decided for good below with the lock held.
+    let wanted: Vec<Uuid> = {
+        let inner = shared.inner();
+        if inner.recording_track() == Some(id) {
+            return Err(AppError::RecordingActive);
+        }
+        let presence = inner.storage.track_presence(id)?;
+        if presence == Presence::Deleted && mode != ImportMode::Recreate {
+            return Ok(deleted(&package.manifest));
+        }
+        let mut wanted = Vec::new();
+        for media in &package.manifest.media {
+            // Recreating purges the tour's own media, which are known as tombstones.
+            let recreate = presence == Presence::Deleted;
+            if recreate || !inner.storage.media_known(media.id)? {
+                wanted.push(media.id);
+            }
+        }
+        wanted
+    };
+
+    // Copying the files may take long; without holding the app's lock.
+    let mut staged: Vec<Staged> = Vec::new();
+    let copied = (|| {
+        std::fs::create_dir_all(data_dir.join(MEDIA_DIR))
+            .map_err(|e| media_error(MEDIA_DIR, &e))?;
+        for media in &package.manifest.media {
+            if !wanted.contains(&media.id) || staged.iter().any(|s| s.id == media.id) {
+                continue;
+            }
+            let Some((entry, ext)) = package_entry(media) else {
+                continue;
+            };
+            if let Some(s) = extract(&mut package.archive, entry, data_dir, media.id, &ext)? {
+                staged.push(s);
+            }
+        }
+        Ok(())
+    })();
+    let result = copied.and_then(|()| store_tour(shared, &package, mode, &staged));
+    // Whatever was not placed under its final name.
+    for s in &staged {
+        let _ = std::fs::remove_file(data_dir.join(&s.temp));
+    }
+    result
+}
+
+/// Stores all the package adds or, on an error or a panic, nothing of it, with
+/// the lock held throughout. Staged files get their final names only for media
+/// that are stored. These names last through a power failure before anything
+/// that names them does.
+fn store_tour(
+    shared: &Shared,
+    package: &Package,
+    mode: ImportMode,
+    staged: &[Staged],
+) -> Result<TourImport, AppError> {
+    let data_dir = &shared.data_dir;
+    let mut inner = shared.inner();
+    let mut placed: Vec<(Uuid, String)> = Vec::new();
+    let mut kept = HashSet::new();
+    let result = inner.storage.transaction(|storage| {
+        let files = (&mut placed, &mut kept);
+        let import = store_locked(storage, data_dir, package, mode, staged, files)?;
+        #[cfg(test)]
+        {
+            let hook = shared.before_commit.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook(storage);
+            }
+        }
+        if !placed.is_empty() {
+            sync_dir(&data_dir.join(MEDIA_DIR)).map_err(|e| media_error(MEDIA_DIR, &e))?;
+        }
+        Ok(import)
+    });
+    // Better a file too many than a medium without its file: unless it is
+    // certain that nothing was stored, those of stored media stay. After a
+    // panic, which does not get here, all of them do.
+    if result.as_ref().is_err_and(|aborted| aborted.rolled_back) {
+        kept.clear();
+    }
+    for (id, file) in &placed {
+        if !kept.contains(id) {
+            let _ = std::fs::remove_file(data_dir.join(file));
+        }
+    }
+    result.map_err(|aborted| aborted.error)
+}
+
+/// What [`store_locked`] did: files it placed, media it stored.
+type Done<'a> = (&'a mut Vec<(Uuid, String)>, &'a mut HashSet<Uuid>);
+
+/// Runs in the transaction of [`store_tour`].
 fn store_locked(
     storage: &mut Storage,
     data_dir: &Path,
     package: &Package,
     mode: ImportMode,
     staged: &[Staged],
-    (placed, kept, created): Done<'_>,
+    (placed, kept): Done<'_>,
 ) -> Result<TourImport, AppError> {
     let manifest = &package.manifest;
     let track = &package.track;
@@ -356,6 +417,9 @@ fn store_locked(
     let track_changed = match presence {
         Presence::Deleted if mode != ImportMode::Recreate => return Ok(deleted(manifest)),
         Presence::Deleted | Presence::Absent => {
+            // A change declined in place of another track says nothing about
+            // the new one.
+            storage.delete_transfer_declined(id)?;
             if presence == Presence::Deleted {
                 storage.purge_track(id)?;
             }
@@ -367,7 +431,6 @@ fn store_locked(
                 &stats,
                 now,
             )?;
-            *created = true;
             None
         }
         Presence::Live => {
@@ -375,6 +438,7 @@ fn store_locked(
             if changed && mode == ImportMode::ReplaceTrack {
                 let media = storage.list_media(id)?.into_iter();
                 whole_tour.extend(media.filter(|m| m.segment_id.is_none()).map(|m| m.id));
+                storage.delete_transfer_declined(id)?;
                 storage.replace_segments(id, &section_ids, track, &stats, now)?;
             }
             Some(changed)
@@ -480,17 +544,9 @@ fn differs(
     section_ids: &[Uuid],
     track: &Track,
 ) -> Result<bool, AppError> {
-    if storage.segment_ids(id)? != section_ids {
-        return Ok(true);
-    }
-    let stored = storage.load_track(id)?;
-    let sections = |track: &Track| -> Vec<_> {
-        let segments = track.segments.iter().enumerate();
-        segments
-            .map(|(i, s)| (track.segment_activity(i), s.reason, s.points.len()))
-            .collect()
-    };
-    Ok(stored.activity != track.activity || sections(&stored) != sections(track))
+    let stored = TourMarks::stored(storage, id)?;
+    let package = TourMarks::of_track(id, section_ids, track, Vec::new());
+    Ok(!stored.same_track(&package))
 }
 
 #[cfg(test)]
@@ -556,6 +612,55 @@ mod tests {
         let error = place(&dir, &first).unwrap_err();
         assert_eq!(error.code(), "media_file");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn entries_are_copied_up_to_their_size() {
+        let copy = |content: &[u8], size| {
+            let mut source = content;
+            let mut out = Vec::new();
+            let copied = copy_entry(&mut source, size, &mut out);
+            (copied.map_err(|e| e.kind()), out.len(), source.len())
+        };
+        assert_eq!(copy(b"abcd", 4), (Ok(()), 4, 0));
+        assert_eq!(copy(b"abcd", u64::MAX), (Ok(()), 4, 0));
+        // Not read any further than needed to know.
+        let larger = Err(io::ErrorKind::InvalidData);
+        assert_eq!(copy(b"abcdefgh", 4), (larger, 5, 3));
+    }
+
+    #[test]
+    fn sizes_are_added_without_overflow() {
+        assert_eq!(sum([]), Some(0));
+        assert_eq!(sum([u64::MAX - 1, 1]), Some(u64::MAX));
+        assert_eq!(sum([u64::MAX, 1]), None);
+        assert_eq!(sum([1 << 63, 1 << 63, 5]), None);
+    }
+
+    #[test]
+    fn media_errors_say_whose_fault_it_is() {
+        let kind = |error: io::Error| {
+            let error = media_error("x", &error);
+            // The same for whoever imports a file.
+            assert_eq!(error.code(), "media_file");
+            assert!(error.to_string().starts_with("media file: `x`: "));
+            match error {
+                AppError::MediaNoSpace(_) => "full",
+                AppError::MediaEntry(_) => "entry",
+                _ => "other",
+            }
+        };
+        assert_eq!(kind(io::ErrorKind::StorageFull.into()), "full");
+        assert_eq!(kind(io::ErrorKind::QuotaExceeded.into()), "full");
+        assert_eq!(kind(io::ErrorKind::InvalidData.into()), "entry");
+        assert_eq!(kind(File::open("/no/such/file").unwrap_err()), "other");
+        #[cfg(target_os = "linux")]
+        {
+            let mut full = std::fs::OpenOptions::new();
+            let full = full.write(true).open("/dev/full");
+            let error = full.unwrap().write_all(b"x").unwrap_err();
+            assert_eq!(kind(error), "full");
+        }
     }
 
     #[test]

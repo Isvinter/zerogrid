@@ -18,6 +18,8 @@ import { MapView, type BaseStyle } from "./map";
 import { RegionsPanel } from "./regions";
 import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
+import { PairingPanel } from "./pairing";
+import { IncomingPanel, type MessageAction } from "./incoming";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
@@ -44,14 +46,62 @@ const shell = new Shell((section) => {
 
 // --- messages ---------------------------------------------------------------
 
-function showMessage(text: string, kind: "info" | "error" = "info"): void {
+/** Counts the messages, so that a button can tell if its message is still the one shown. */
+let messageNumber = 0;
+
+/** The message line. An `action` is a button after the text; it lives and dies with the message. */
+function showMessage(text: string, kind: "info" | "error" = "info", action?: MessageAction): void {
   const el = $("message");
-  el.textContent = text;
+  const number = ++messageNumber;
   el.className = kind;
+  if (!action) {
+    el.textContent = text;
+    return;
+  }
+  const label = document.createElement("span");
+  label.textContent = text;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = action.label;
+  button.addEventListener("click", () => {
+    // A second click while it runs does nothing.
+    if (button.disabled) return;
+    button.disabled = true;
+    new Promise<void>((resolve) => resolve(action.run(() => number === messageNumber)))
+      .catch(showError)
+      .finally(() => {
+        button.disabled = false;
+      });
+  });
+  el.replaceChildren(label, button);
+}
+
+/**
+ * A notice that nobody asked for (leaving a field): it goes beside a message
+ * with a button instead of replacing it, as the button may be what the user is
+ * about to press.
+ */
+function showNotice(text: string): void {
+  const el = $("message");
+  if (el.querySelector("button") === null) {
+    showMessage(text);
+    return;
+  }
+  el.querySelector(".notice")?.remove();
+  const notice = document.createElement("span");
+  notice.className = "notice";
+  notice.textContent = ` · ${text}`;
+  el.append(notice);
 }
 
 function showError(e: unknown): void {
   showMessage(describeError(e), "error");
+}
+
+/** The text for the code of an error, if there is one; nothing is logged. */
+function errorText(code: string): string | null {
+  const key = `error.${code}` as MessageKey;
+  return key in errorKeys ? t(key) : null;
 }
 
 /** Logs an error and returns its text for the user. */
@@ -102,6 +152,13 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.route_plan": true,
   "error.no_route_planned": true,
   "error.share": true,
+  "error.share_off": true,
+  "error.share_no_address": true,
+  "error.transfer_unavailable": true,
+  "error.transfer_pair_code": true,
+  "error.transfer_rejected": true,
+  "error.transfer_base_full": true,
+  "error.transfer_internal": true,
   "error.tour_package": true,
   "error.whisper_missing": true,
   "error.whisper_model_missing": true,
@@ -251,22 +308,45 @@ const search = new SearchPanel(view, {
   selectionCleared: () => route.cancelRouteHere(),
   showError,
 });
-const share = new SharePanel({ showMessage: (text) => showMessage(text), showError });
+const pairing = new PairingPanel({
+  showMessage: (text) => showMessage(text),
+  showError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+});
+const share = new SharePanel({ showMessage, showError }, pairing);
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
+  clearMessage: () => {
+    if ($("message").querySelector("button") === null) showMessage("");
+  },
   describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
 });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
-const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showError });
+const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
+
+const incoming = new IncomingPanel(tours, {
+  showMessage,
+  showError,
+  errorText,
+  showTours: () => shell.show("tours"),
+  // A name that was typed is saved first; if that fails nothing is opened.
+  saveNote: async () => {
+    // Its error is shown by then.
+    if (!(await tours.commitName())) return "refused";
+    return notes.flush(NOTE_SAVE_WAIT_MS);
+  },
+});
 
 // --- closing ----------------------------------------------------------------
 
 /** How long closing waits for notes being saved; shorter than the limit for the answer in close.rs. */
 const CLOSE_WAIT_MS = 3000;
+/** How long "Anzeigen" waits for an open note to be saved; the same as closing. */
+const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `notes.newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
@@ -315,6 +395,9 @@ function fillSelect(select: HTMLSelectElement, options: [string, string][]): voi
 }
 
 async function start(): Promise<void> {
+  // First of all: a code of an earlier load of the page is closed. Nothing
+  // before this can fail or wait, and the pairing button is still hidden.
+  await pairing.start();
   translateDocument();
   // Show a section at once, so that a failure further down still leaves a usable panel.
   shell.show(Shell.saved());
@@ -438,11 +521,13 @@ async function start(): Promise<void> {
   if (initial?.installed_bounds) view.showBounds(initial.installed_bounds);
   await route.start();
   search.start();
+  await share.listen();
   await share.refresh();
   await speech.start();
   await loadRecordingState();
   await tours.refresh();
-  await runDiagnostics(view, route, tours, notes);
+  await incoming.start();
+  await runDiagnostics(view, route, tours, notes, pairing);
 }
 
 start().catch(showError);

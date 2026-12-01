@@ -31,6 +31,12 @@ enum AppStart {
         /// `-media-fakes`: camera, microphone, photo library and speech
         /// recognition are stand-ins, as the simulator has none of them.
         var mediaFakes = false
+        /// `-pairCode <code>`: pairs with Base at the start, as if the code was scanned.
+        var pairCode: String?
+        /// `-largePhoto`: the stand-in camera takes a photo of several MiB.
+        var largePhoto = false
+        /// `-slowSend <seconds>`: each progress of a send is held that long, so that a test can cancel.
+        var slowSend: TimeInterval = 0
 
         init(arguments: [String] = ProcessInfo.processInfo.arguments) {
             guard arguments.contains("-selftest") else { return }
@@ -39,6 +45,13 @@ enum AppStart {
             #if DEBUG
             resetData = arguments.contains("-resetData")
             mediaFakes = arguments.contains("-media-fakes")
+            largePhoto = arguments.contains("-largePhoto")
+            if let flag = arguments.firstIndex(of: "-pairCode"), flag + 1 < arguments.count {
+                pairCode = arguments[flag + 1]
+            }
+            if let flag = arguments.firstIndex(of: "-slowSend"), flag + 1 < arguments.count {
+                slowSend = TimeInterval(arguments[flag + 1]) ?? 0
+            }
             if let flag = arguments.firstIndex(of: "-importFixture"), flag + 1 < arguments.count {
                 importFixture = arguments[flag + 1]
             }
@@ -102,6 +115,7 @@ enum AppStart {
             try? files.removeItem(at: documents.appendingPathComponent("Import"))
         }
         let host = try CoreHost(dataDirectory: data, documentsDirectory: documents)
+        TransferController.excludeOutboxFromBackup(host.core)
         let engine = ValhallaMobileEngine()
         host.core.setValhallaEngine(engine: engine)
         if let source = options.catalogSource {

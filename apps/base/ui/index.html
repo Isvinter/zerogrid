@@ -82,6 +82,7 @@
           <div class="row">
             <button id="track-import" class="primary" data-i18n="tours.import"></button>
           </div>
+          <ul id="transfer-questions" hidden></ul>
           <ul id="track-list"></ul>
         </section>
 
@@ -149,6 +150,10 @@
               <input type="checkbox" id="share-on" class="switch" disabled />
               <span id="share-on-label" data-i18n="share.toggle"></span>
             </label>
+            <label class="check share-switch">
+              <input type="checkbox" id="share-autostart" class="switch" disabled />
+              <span data-i18n="share.autostart"></span>
+            </label>
             <label class="field">
               <span data-i18n="share.port"></span>
               <input id="share-port" type="number" min="1" max="65535" step="1" />
@@ -164,11 +169,16 @@
                 <button id="share-url-copy" data-i18n="share.copy"></button>
               </div>
               <div id="share-qr"></div>
+              <button id="pair-open" data-i18n="pair.open"></button>
               <p class="hint" data-i18n="share.firewall"></p>
               <div class="copyable">
                 <code id="share-firewall"></code>
                 <button id="share-firewall-copy" data-i18n="share.copy"></button>
               </div>
+            </div>
+            <div id="devices" hidden>
+              <h3 id="devices-title" data-i18n="devices.title"></h3>
+              <ul id="device-list"></ul>
             </div>
           </div>
         </section>
@@ -284,6 +294,24 @@
         </details>
       </details>
     </div>
+    <dialog id="pair-dialog" aria-labelledby="pair-title">
+      <h2 id="pair-title" data-i18n="pair.title"></h2>
+      <div id="pair-code">
+        <p id="pair-steps" data-i18n="pair.steps"></p>
+        <div id="pair-qr"></div>
+        <p id="pair-warning" class="hint" data-i18n="pair.warning"></p>
+        <button id="pair-copy" data-i18n="pair.copy" hidden></button>
+        <p id="pair-copy-result" role="status" class="hint"></p>
+      </div>
+      <div id="pair-expired" hidden>
+        <p id="pair-expired-text" data-i18n="pair.expired"></p>
+        <button id="pair-renew" data-i18n="pair.renew"></button>
+      </div>
+      <p id="pair-done" hidden><span id="pair-done-text"></span></p>
+      <div class="row dialog-buttons">
+        <button id="pair-close" data-i18n="pair.close"></button>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

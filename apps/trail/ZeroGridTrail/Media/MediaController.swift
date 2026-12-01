@@ -306,6 +306,23 @@ enum MediaFakes {
         }
     }
 
+    /// A JPEG of noise that hardly compresses: about 10 MiB, more than two pieces of an upload.
+    static func largeJPEG() -> Data {
+        let width = 2400, height = 1800
+        var generator = SystemRandomNumberGenerator()
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for index in pixels.indices where index % 4 != 3 {
+            pixels[index] = UInt8.random(in: 0...255, using: &generator)
+        }
+        let image = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
+            CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        }
+        guard let image else { return jpeg() }
+        return UIImage(cgImage: image).jpegData(compressionQuality: 1) ?? jpeg()
+    }
+
     /// A small PNG without metadata, like a screenshot.
     static func png() -> Data {
         renderer().pngData { context in

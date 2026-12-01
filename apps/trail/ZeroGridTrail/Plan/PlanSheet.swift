@@ -9,6 +9,7 @@ struct PlanSheet: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var guide: GuideController
     @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
     @Environment(\.colorScheme) private var colorScheme
     @Binding var detent: PresentationDetent
     @State private var showingRemoteRoutes = false
@@ -35,7 +36,7 @@ struct PlanSheet: View {
                 // A list, for the swipe actions of the saved routes.
                 List {
                     if let track = tracks.selected {
-                        TrackDetailView(tracks: tracks, media: media, track: track)
+                        TrackDetailView(tracks: tracks, media: media, transfer: transfer, track: track)
                             .listRowSeparator(.hidden)
                     } else {
                         Section {
@@ -44,7 +45,9 @@ struct PlanSheet: View {
                         }
                         // The saved routes show when the sheet is pulled up all the way.
                         if detent == .large {
-                            SavedLists(plan: plan, regions: regions, tracks: tracks) { showingRemoteRoutes = true }
+                            SavedLists(plan: plan, regions: regions, tracks: tracks, transfer: transfer) {
+                                showingRemoteRoutes = true
+                            }
                         }
                     }
                 }
@@ -59,7 +62,7 @@ struct PlanSheet: View {
         .modifier(MediaPresenter(media: media, tracks: tracks))
         // From here, because the map already presents this sheet.
         .sheet(isPresented: $regions.showing) {
-            RegionsScreen(regions: regions)
+            RegionsScreen(regions: regions, transfer: transfer)
         }
         .sheet(isPresented: $showingRemoteRoutes) {
             RemoteRoutesList(plan: plan)

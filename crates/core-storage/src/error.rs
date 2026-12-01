@@ -1,3 +1,4 @@
+use rusqlite::ErrorCode;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -17,4 +18,48 @@ pub enum StorageError {
     Corrupt(String),
     #[error("invalid request: {0}")]
     Invalid(String),
+}
+
+impl StorageError {
+    /// Whether there was no space left on the disk.
+    pub fn is_full(&self) -> bool {
+        self.has_code(ErrorCode::DiskFull)
+    }
+
+    /// Whether the data to be stored was refused, e.g. because one of its ids
+    /// is taken. Trying again cannot help.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, StorageError::Invalid(_)) || self.has_code(ErrorCode::ConstraintViolation)
+    }
+
+    fn has_code(&self, code: ErrorCode) -> bool {
+        matches!(self, StorageError::Sqlite(e) if e.sqlite_error_code() == Some(code))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::*;
+
+    #[test]
+    fn full_and_refused_are_told_apart() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY NOT NULL, data BLOB)")
+            .unwrap();
+        let insert = |id: i64, size: i64| {
+            let sql = "INSERT INTO t VALUES (?1, zeroblob(?2))";
+            conn.execute(sql, [id, size]).map_err(StorageError::from)
+        };
+        insert(1, 1).unwrap();
+        let taken = insert(1, 1).unwrap_err();
+        assert!(taken.is_refusal() && !taken.is_full());
+        conn.pragma_update(None, "max_page_count", 3).unwrap();
+        let full = insert(2, 1 << 20).unwrap_err();
+        assert!(full.is_full() && !full.is_refusal(), "{full}");
+        assert!(StorageError::Invalid(String::new()).is_refusal());
+        let other = StorageError::NotFound(Uuid::nil());
+        assert!(!other.is_full() && !other.is_refusal());
+    }
 }

@@ -13,7 +13,8 @@
 # The tests of the region manager and of the routes from the desktop load over
 # real HTTP: the script runs `share-serve` twice while the tests run, on port
 # 8766 and, slowed down for the interrupted download, on 8767 (SHARE_PORT
-# names another first port).
+# names another first port). The tests of sending tours get a Base of their
+# own each, from port 8768 on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(cd ../.. && pwd)"
@@ -67,7 +68,8 @@ cargo build --release --manifest-path "$root/Cargo.toml" -p core-share --bin sha
 share_serve="${CARGO_TARGET_DIR:-$root/target}/release/share-serve"
 share_data="$(mktemp -d)"
 share_pids=()
-trap 'kill "${share_pids[@]}" 2>/dev/null || true; rm -rf "$share_data"' EXIT
+pair_dir="$share_data/pair"
+trap 'kill "${share_pids[@]}" 2>/dev/null || true; [ -f "$pair_dir/pids" ] && kill $(cat "$pair_dir/pids") 2>/dev/null; rm -rf "$share_data"' EXIT
 share_port="${SHARE_PORT:-8766}"
 serve() { # <name> <port> [options of share-serve]
   local name="$1" port="$2"
@@ -89,6 +91,42 @@ serve slow "$((share_port + 1))" --throttle 200
 if [ -n "$share_host" ]; then
   export TEST_RUNNER_SHARE_URL="http://$share_host:$share_port/"
   export TEST_RUNNER_SHARE_SLOW_URL="http://$share_host:$((share_port + 1))/"
+fi
+
+# Base for the tests of sending tours: each test asks for a pairing code by
+# writing `<name>.want`, gets a new share-serve --pair with a folder of its own
+# on the next port, and reads the code from `<name>.code`. The code is valid
+# once and for 10 minutes, so it is made when the test needs it. It holds a key:
+# it stays in this folder, which goes at the end. Only the simulator reaches
+# 127.0.0.1, the address in the code; a device does not.
+pair_broker() {
+  local port=$((share_port + 2)) want name data code
+  while true; do
+    for want in "$pair_dir"/*.want; do
+      [ -e "$want" ] || continue
+      name="$(basename "$want" .want)"
+      rm -f "$want"
+      data="$share_data/pair-$port"
+      "$share_serve" --data "$data" --port "$port" --pair > "$data.log" 2>&1 &
+      echo $! >> "$pair_dir/pids"
+      code=""
+      for _ in $(seq 100); do
+        code="$(sed -n 's/^pair //p' "$data.log")"
+        [ -n "$code" ] && break
+        sleep 0.1
+      done
+      printf '%s' "$code" > "$pair_dir/$name.tmp"
+      mv "$pair_dir/$name.tmp" "$pair_dir/$name.code"
+      port=$((port + 1))
+    done
+    sleep 0.2
+  done
+}
+if [ -z "${DEVICE:-}" ]; then
+  mkdir -p "$pair_dir"
+  pair_broker &
+  share_pids+=($!)
+  export TEST_RUNNER_PAIR_DIR="$pair_dir"
 fi
 
 xcodegen generate --quiet

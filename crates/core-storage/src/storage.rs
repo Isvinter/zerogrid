@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::StorageError;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
+use crate::transaction::atomic;
 
 /// Life cycle of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,7 +158,7 @@ impl Storage {
         now_ms: i64,
     ) -> Result<(), StorageError> {
         check_segment_ids(segment_ids, track)?;
-        let tx = self.conn.transaction()?;
+        let tx = atomic(&mut self.conn)?;
         tx.execute(
             "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
@@ -198,7 +199,7 @@ impl Storage {
     /// Removes a track with its segments, points and media for good, leaving
     /// no tombstone. Only meant to create it anew under the same id.
     pub fn purge_track(&mut self, id: Uuid) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        let tx = atomic(&mut self.conn)?;
         tx.execute("DELETE FROM track_media WHERE track_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM track_points WHERE segment_id IN
@@ -223,7 +224,7 @@ impl Storage {
         now_ms: i64,
     ) -> Result<(), StorageError> {
         check_segment_ids(segment_ids, new)?;
-        let tx = self.conn.transaction()?;
+        let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4,
              activity = COALESCE(?5, activity), rev = rev + 1
@@ -307,7 +308,7 @@ impl Storage {
         activity: Activity,
         now_ms: i64,
     ) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             "UPDATE track_segments SET activity = ?3 WHERE track_id = ?1 AND seq = ?2
              AND EXISTS (SELECT 1 FROM tracks WHERE id = ?1 AND deleted_at IS NULL)",
@@ -335,7 +336,7 @@ impl Storage {
         segment: Uuid,
         points: &[TrackPoint],
     ) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        let tx = atomic(&mut self.conn)?;
         let next_seq: Option<i64> = tx
             .query_row(
                 "SELECT (SELECT COALESCE(MAX(seq), -1) + 1 FROM track_points WHERE segment_id = s.id)
@@ -412,7 +413,7 @@ impl Storage {
     /// Marks a track as deleted. The row stays as a tombstone for synchronisation.
     /// Its photos and notes are marked deleted with it.
     pub fn delete_track(&mut self, track: Uuid, now_ms: i64) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             "UPDATE tracks SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
              WHERE id = ?1 AND deleted_at IS NULL",
@@ -736,7 +737,7 @@ fn last_point_time(track: &Track) -> Option<i64> {
 }
 
 fn insert_segment(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Connection,
     id: Uuid,
     track: Uuid,
     seq: usize,

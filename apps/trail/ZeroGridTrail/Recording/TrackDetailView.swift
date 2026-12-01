@@ -6,6 +6,7 @@ import SwiftUI
 struct TrackDetailView: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
     let track: TrackView
     @StateObject private var player = VoicePlayer()
     @State private var renaming = false
@@ -57,6 +58,8 @@ struct TrackDetailView: View {
                     }
                 }
             }
+            // Sending and exporting do not lock each other.
+            SendTourButton(transfer: transfer, track: track.summary)
             Button {
                 Task { await tracks.exportTour() }
             } label: {

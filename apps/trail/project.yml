@@ -58,8 +58,8 @@ targets:
         UIBackgroundModes:
           - location
           - audio
-        NSLocalNetworkUsageDescription: Lädt Karten und Routen von ZeroGrid Base im Heimnetz.
-        NSCameraUsageDescription: Fotografiert unterwegs für deine Tour und liest den QR-Code der Freigabe in ZeroGrid Base.
+        NSLocalNetworkUsageDescription: Lädt Karten und Routen von ZeroGrid Base im Heimnetz und sendet Touren dorthin.
+        NSCameraUsageDescription: Fotografiert unterwegs für deine Tour und liest die QR-Codes von ZeroGrid Base für die Freigabe und die Kopplung.
         NSMicrophoneUsageDescription: Nimmt Sprachnotizen zu deiner Tour auf.
         NSPhotoLibraryAddUsageDescription: Sichert deine Fotos von unterwegs auch in der Fotomediathek.
         NSSpeechRecognitionUsageDescription: Wandelt deine Sprachnotizen auf dem iPhone in Text um, ohne Netz.

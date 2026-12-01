@@ -12,6 +12,10 @@ fn temp_db(name: &str) -> std::path::PathBuf {
     dir.join("test.sqlite")
 }
 
+/// The tables of migration 7, dropped when a test turns the database back.
+const DROP_TRANSFER: &str = "DROP TABLE transfer_devices; DROP TABLE transfer_uploads;
+    DROP TABLE transfer_declined; DROP TABLE transfer_base; DROP TABLE transfer_sent;";
+
 fn track_with_segment(db: &mut Storage) -> (Uuid, Uuid) {
     let track = db
         .create_track(None, Activity::Bike, TrackState::Recording, 1000)
@@ -60,7 +64,8 @@ fn migration_5_opens_schema_4() {
         track_with_segment(&mut db).0
     };
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE track_media;").unwrap();
+    conn.execute_batch(&format!("DROP TABLE track_media; {DROP_TRANSFER}"))
+        .unwrap();
     conn.pragma_update(None, "user_version", 4).unwrap();
     drop(conn);
 
@@ -269,8 +274,10 @@ fn original_name_survives_reopen() {
     };
     // Turn the database back into schema 5.
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch("ALTER TABLE track_media DROP COLUMN original_name;")
-        .unwrap();
+    conn.execute_batch(&format!(
+        "ALTER TABLE track_media DROP COLUMN original_name; {DROP_TRANSFER}"
+    ))
+    .unwrap();
     conn.pragma_update(None, "user_version", 5).unwrap();
     drop(conn);
 

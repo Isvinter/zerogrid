@@ -54,11 +54,12 @@ struct SavedLists: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var regions: RegionsController
     @ObservedObject var tracks: TracksController
+    @ObservedObject var transfer: TransferController
     let fromDesktop: () -> Void
 
     var body: some View {
         if tracks.listShown {
-            TracksList(tracks: tracks) { header }
+            TracksList(tracks: tracks, transfer: transfer) { header }
         } else {
             RoutesList(plan: plan, regions: regions, fromDesktop: fromDesktop) { header }
         }

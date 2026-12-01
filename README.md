@@ -107,6 +107,8 @@ Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 | `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
+| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
 ## Touren
@@ -228,7 +230,10 @@ Ausgabe; das ganze Protokoll liegt in `region-build/<id>/build.log`.
 ### Im Heimnetz freigeben
 
 **Karten → Im Heimnetz freigeben** startet einen kleinen Server, der die installierten
-Regionen und die gespeicherten Routen nur ausliefert (nur lesen, nur `GET`). Er lauscht auf
+Regionen und die gespeicherten Routen ausliefert. Ohne gekoppeltes Gerät und ohne offene
+Kopplung ist das alles: nur lesen, nur `GET`. Mit einem gekoppelten Gerät oder einer offenen
+Kopplung nimmt er außerdem Touren von diesem Gerät an, siehe
+[Touren von Trail empfangen](#touren-von-trail-empfangen). Er lauscht auf
 allen Schnittstellen auf dem Port aus dem Feld **Port** (Standard 8765, nur bei ausgeschaltetem
 Schalter änderbar; ein geänderter Port wird gespeichert). Die App zeigt die Adresse als Text und
 als QR-Code; hat der Rechner mehrere Heimnetz-Adressen, lässt sich die gezeigte wählen. Lässt die
@@ -236,6 +241,45 @@ Firewall den Port nicht durch, nennt die App den passenden Befehl, z. B.
 `sudo ufw allow from 192.168.x.0/24 to any port 8765 proto tcp`. Ist der Port belegt, bleibt der
 Schalter aus. Schalter aus oder App beenden stoppt den Server sofort, auch laufende Downloads.
 Das iPhone holt sich von dort Regionen und Routen, siehe „iOS“ weiter unten.
+
+### Touren von Trail empfangen
+
+Base nimmt Touren von gekoppelten Geräten an: von Trail auf dem iPhone (siehe [iOS](#ios)) und
+vom Testprogramm `tour-send` (siehe unten). Sky kann noch nichts senden.
+
+**Einrichten:** Unter **Karten → Im Heimnetz freigeben** die Freigabe einschalten. „Beim Start von
+Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nach einem Neustart aus.
+**Gerät koppeln** zeigt einen QR-Code, den Trail scannt. Er gilt für ein Gerät und 10 Minuten;
+„Neuer Code“ macht einen neuen, „Schließen“ schließt den Dialog und macht einen noch
+nicht benutzten Code ungültig. Danach steht „Gekoppelt mit
+„Name““ da, und das Gerät erscheint unter „Gekoppelte Geräte“ mit dem Tag der Kopplung und
+dem letzten Senden. **Entfernen** (nach Rückfrage) nimmt es wieder heraus; es kann dann nichts mehr
+senden. Der QR-Code enthält den Schlüssel des Geräts. Er steht sonst nirgends als Text; nur mit
+`OUTDOOR_PAIR_CODE_COPY=1` kommt „Code kopieren“ dazu (für Tests), und `share-serve --pair` gibt ihn aus.
+
+**Empfangen:** Eine neue oder aktualisierte Tour erscheint in „Touren“, mit einer Meldung
+(„Tour „…“ von „…“ empfangen“) und dem Knopf **Anzeigen**. Konnten Fotos oder Notizen nicht
+übernommen werden, steht auch das dort. Eine unfertige oder abgebrochene Übertragung hinterlässt
+keine halbe Tour.
+
+**Rückfragen:** Base ersetzt nichts ohne Rückfrage. Hat sich der Track einer Tour in Trail
+geändert, fragt es „Track aus Trail übernehmen? Fotos und Notizen bleiben.“. Bei einer Tour, die in
+Base gelöscht wurde, fragt es, ob es sie neu anlegen soll. Die Fragen stehen über der Liste, bis
+man **Ja** oder **Nein** wählt, auch nach einem Neustart von Base. Bei einem geänderten Track gilt:
+Bei „Nein“ fragt Base dieselbe Änderung nicht noch einmal, übernimmt aber neue Fotos und Notizen.
+Bei einer gelöschten Tour bedeutet „Nein“, dass sie gelöscht bleibt und Base auch keine neuen Fotos
+übernimmt; Trail zeigt sie als „In Base gelöscht“. Das Sammelsenden überspringt sie; sendet man sie
+einzeln, fragt Base erneut.
+
+**Keine Verschlüsselung:** Wie bei Karten und Routen geht alles im Heimnetz **unverschlüsselt**
+über das Netz; wer im selben Netz mitliest, kann Touren und Fotos sehen. Die Signaturen schützen
+anderes: Base nimmt nur Anfragen von gekoppelten Geräten an, jede Anfrage ist mit dem Schlüssel
+des Geräts bestätigt und lässt sich nicht wiederholen, und Trail sendet erst, wenn sich Base mit
+demselben Schlüssel ausgewiesen hat. Ein anderes Gerät unter der alten Adresse von Base bekommt
+deshalb keine Tour von Trail. Das Mitlesen verhindern sie nicht. Ein kleiner Rest bleibt:
+Übernimmt ein anderes Gerät die Adresse von Base, unmittelbar nachdem sich Base ausgewiesen hat,
+kann es den Inhalt von höchstens einer Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten. **Schalte die Freigabe in Netzen aus, die nicht deine
+eigenen sind.**
 
 Kartenstil: Wanderwege nach SAC-Skala (braun gestrichelt = Wanderweg, rot = Bergwanderweg,
 blau gepunktet = alpin), MTB-Trails farbig hinterlegt nach Singletrail-Skala (grün S0, blau
@@ -337,13 +381,101 @@ cargo run --release -p track-cli -- stats tour.gpx --set ele_threshold_m=5   # P
 cargo run --release -p track-cli -- record tour.gpx --db test.sqlite         # GPX in eine Datenbank aufzeichnen
 ```
 
+**Touren senden ohne iPhone:** Zwei Testprogramme aus `crates/core-share` ersetzen Trail und Base.
+Beide arbeiten nur in einem Ordner, den man angibt; nimm dafür immer einen neuen Ordner aus
+`mktemp -d`, nie den Datenordner von Base.
+
+- `share-serve --data <ordner> --port <port> --pair` ist eine Base ohne Oberfläche. Es gibt
+  `serving <adresse>` und `pair <code>` aus, wartet dann und nimmt Touren an. **Der Code enthält den
+  Schlüssel und gilt einmal und 10 Minuten.** Die Adresse im Code ist `127.0.0.1`: Er taugt für
+  `tour-send` auf demselben Rechner, nicht für ein echtes iPhone. Der Server lauscht auf allen
+  Schnittstellen, also nicht in fremden Netzen laufen lassen.
+- `tour-send --data <ordner>` ist ein „iPhone“ mit eigenem Ordner. `--pair <code>` koppelt; besser
+  steht der Code in `ZEROGRID_PAIR_CODE`, dann taucht der Schlüssel nicht in der Liste der Prozesse
+  auf (jeder Aufruf mit dem Code koppelt neu). `--import <tour.zip>` legt eine Tour im Ordner des
+  „iPhone“ an, `--send-all` sendet alle Touren, die für das Sammelsenden zählen, und
+  `--stop-after <bytes>` hält an, sobald Base so viele Bytes bestätigt hat. Ein zweiter Aufruf setzt
+  das Unterbrochene fort. Ein leerer `--data`-Wert wird bei beiden Programmen abgelehnt, bevor etwas
+  angelegt wird.
+
+Beide Terminals starten im Projektordner (der Pfad der ZIP ist relativ). Jedes legt seinen eigenen
+Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, bevor ein Programm
+startet. Jeder Block unten ist ein Schritt, wird für sich kopiert (ohne den Text drumherum) und lässt sich als
+Ganzes einfügen; Erklärungen stehen zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht
+gelten. Wer von vorn beginnt, führt zuerst die Blöcke „am Ende“ aus; sonst bleibt der alte Ordner, in dem
+der Schlüssel liegt, auf der Platte. Läuft ein Block nach dem Einfügen nicht los, einmal Enter drücken
+(nicht bei der Frage nach dem Code).
+
+**Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
+zeigt `serving …` und `pair …`:
+
+```sh
+ZEROGRID_TEST_BASE_DIR=$(mktemp -d)
+cargo run --release -p core-share --bin share-serve -- --data "${ZEROGRID_TEST_BASE_DIR:?}" --port 18765 --pair
+```
+
+Strg-C beendet den Server. Erst danach, am Ende, den Ordner löschen (ein Befehl, der während des Servers
+schon eingefügt wäre, ginge mit Strg-C verloren):
+
+```sh
+rm -rf "${ZEROGRID_TEST_BASE_DIR:?}"
+unset ZEROGRID_TEST_BASE_DIR
+```
+
+**Terminal 2 („iPhone“).** Zuerst der Ordner:
+
+```sh
+ZEROGRID_TEST_PHONE_DIR=$(mktemp -d)
+```
+
+Dann koppeln und senden. Dieser Block prüft zuerst den Ordner und fragt dann nach dem Code. Erst wenn die
+Zeile „Code einfügen, dann Enter …“ dasteht, den Code aus der Zeile `pair …` von Terminal 1 kopieren,
+einfügen und Enter drücken; er wird nicht angezeigt. `--stop-after 1` hält an, sobald Base ein Byte
+bestätigt hat:
+
+```sh
+(
+  : "${ZEROGRID_TEST_PHONE_DIR:?}"
+  printf 'Code einfügen, dann Enter (er wird nicht angezeigt): '
+  read -r -s ZEROGRID_PAIR_CODE
+  echo
+  export ZEROGRID_PAIR_CODE
+  cargo run --release -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" \
+    --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
+)
+```
+
+Der Block läuft in einer Subshell `( … )`: Der Code steht nur dort in der Variablen. Er kommt weder in die
+Befehlsliste (History) noch in die Argumentliste der Prozesse; solange die Programme laufen, steht er in
+deren Umgebung, und derselbe Benutzer kann ihn dort lesen (`ps e`, `/proc/<pid>/environ`). Wenn die
+Subshell endet, auch mit Strg-C, ist er weg; ein `unset` braucht es nicht. Jeder Aufruf mit dem Code koppelt
+neu, deshalb bekommt der zweite Aufruf ihn nicht.
+
+Ein zweiter Aufruf setzt das Unterbrochene fort:
+
+```sh
+cargo run --release -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" --send-all
+```
+
+Am Ende den Ordner löschen:
+
+```sh
+rm -rf "${ZEROGRID_TEST_PHONE_DIR:?}"
+unset ZEROGRID_TEST_PHONE_DIR
+```
+
+Statt `share-serve` lässt sich auch Base selbst nehmen
+(`OUTDOOR_DATA_DIR=$(mktemp -d)`, Freigabe einschalten, „Gerät koppeln“, mit
+`OUTDOOR_PAIR_CODE_COPY=1` auch „Code kopieren“).
+
 ## iOS
 
 Die iOS-App (`apps/trail/`, SwiftUI und MapLibre Native) zeigt die Sommer- und Winterkarte
 samt Hangneigung und Höhenlinien offline aus installierten Regionen, dazu die eigene
 Position. Routen plant sie ohne Netz, mit Valhalla in der App (valhalla-mobile) und der
 Planungslogik des Rust-Kerns. Regionen und Routen holt sie im Heimnetz vom Desktop, ohne
-Kabel. Touren zeichnet sie mit Abschnitten je Sportart und erkannten Rasten auf.
+Kabel. Touren zeichnet sie mit Abschnitten je Sportart und erkannten Rasten auf und sendet sie
+im Heimnetz an Base.
 
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
@@ -364,7 +496,10 @@ iPhone läuft die Abnahme mit der dort installierten Region:
 Die Tests der Regionsverwaltung und der Routen vom Desktop laden über echtes HTTP: `test.sh`
 startet dafür zweimal `share-serve` (die Freigabe ohne Desktop-App, aus `crates/core-share`)
 mit der Testregion `mini` und einer Route, auf Port 8766 und gedrosselt auf 8767
-(`SHARE_PORT` wählt einen anderen ersten Port). Diese Tests beginnen mit `-resetData` und
+(`SHARE_PORT` wählt einen anderen ersten Port). Für die Tests des Sendens an Base startet es je
+Test einen eigenen `share-serve --pair` mit eigenem Ordner, ab Port `SHARE_PORT + 2` (8768), und
+gibt den Kopplungscode nur an diesen Test weiter. Im Simulator geht das von selbst; mit
+`DEVICE` werden diese Tests übersprungen. Diese Tests beginnen mit `-resetData` und
 löschen damit Regionen und Routen der App. Im Simulator ist das gewollt, auf einem iPhone mit
 eigenen Daten nicht: dort nur gezielt mit `-only-testing:` laufen lassen.
 
@@ -395,6 +530,36 @@ Netzwerk und auf die Kamera.
 „Aktuell“ (kein Knopf), „Am Desktop geändert“ (ersetzt die Fassung auf dem iPhone), „Auf dem
 iPhone gelöscht“ (holt sie zurück) oder „Auf dem iPhone geändert“. Im letzten Fall kommt die
 Desktop-Fassung als Kopie „… (Desktop)“ dazu, und die eigene Fassung bleibt.
+
+**Touren an Base senden:** Einmal koppeln: In Base unter **Karten → Im Heimnetz freigeben**
+„Gerät koppeln“ wählen, in Trail unter „Regionen“ im Abschnitt „Touren an Base senden“ **„Mit Base
+koppeln“** tippen und den QR-Code scannen. Danach steht dort „Mit Base gekoppelt“ mit der
+Adresse. „Kopplung aufheben“ (nach Rückfrage, nicht während des Sendens) nimmt sie zurück.
+
+- **Einzeln:** In einer Tour sendet **„An Base senden“** (über „Tour exportieren“) diese eine Tour.
+  Ohne Kopplung öffnet der Knopf den Scanner; danach noch einmal tippen.
+- **Gesammelt:** Über der Liste „Tracks“ sendet **„Neue an Base senden (n)“** alle Touren, die
+  noch nicht gesendet sind oder seit dem Senden Neues haben. Eine Tour mit offener Rückfrage
+  nimmt es nur mit, wenn sie seit der Frage Neues hat. In Base gelöschte Touren überspringt es.
+  Danach steht eine Zusammenfassung da, etwa „3 gesendet · 1 in Base bestätigen“.
+- **Während des Sendens** zeigt Trail die Phase („Wird mit Base abgeglichen …“, „Paket wird
+  gebaut …“, „Wird gesendet … 42 %“, „Base importiert …“) und „Abbrechen“. Der Bildschirm bleibt
+  an. Im Hintergrund nutzt Trail die Zeit, die iOS gewährt, und pausiert dann. Eine
+  unterbrochene Tour (WLAN weg, App im Hintergrund, Base neu gestartet) setzt beim nächsten
+  Senden dort fort, wo sie stand. Nach dem Abschalten des WLANs dauert es etwa 10–20 s, bis
+  Trail die Unterbrechung meldet.
+- **Stand je Tour** (nur mit Kopplung, in der Liste und in der Tour): „nicht gesendet“,
+  „gesendet“, „Unvollständig gesendet“ (in der Tour mit der Zahl der Fotos oder Notizen, die
+  Base nicht übernommen hat), „Neues seit dem Senden“, „In Base bestätigen“ (Base wartet auf
+  „Ja“ oder „Nein“) und „In Base gelöscht“.
+- **Fehler** stehen unter dem Knopf, etwa wenn Base nicht erreichbar ist, das Gerät in Base
+  entfernt wurde (dann neu koppeln) oder der Zugriff aufs lokale Netzwerk verboten ist (dann in
+  den Einstellungen von iOS erlauben).
+- Die Pakete im Ausgang landen nicht im iCloud-Backup. Es geht unverschlüsselt durchs Heimnetz,
+  siehe [Touren von Trail empfangen](#touren-von-trail-empfangen).
+
+Mit einem echten iPhone und Base getestet sind Touren bis etwa 250 MB; größere Pakete (ab
+1 GB) sind noch nicht getestet.
 
 **Region per Kabel aufs iPhone bringen:** Das iPhone anschließen und im Finder unter dem Gerät →
 Dateien → Outdoor den Regionsordner (mit `manifest.json` und allen dort genannten Dateien)

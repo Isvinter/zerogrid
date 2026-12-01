@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use core_gpx::{GpxDocument, parse_gpx, write_gpx};
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
+use crate::receive::{IdLocks, ImportQueue, TransferEvent};
 
 /// Recording updates are sent to the listener at most this often.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(250);
@@ -113,6 +114,9 @@ pub trait AppListener: Send + Sync {
     /// fix changes it; `None` when it ends. Told in the order of the changes;
     /// must not start or stop the guidance or take in a fix (see `guide/app.rs`).
     fn on_guidance(&self, _status: Option<&GuideStatus>) {}
+    /// Something happened while receiving tours (see [`crate::Receiver`]).
+    /// Called without any lock held.
+    fn on_transfer(&self, _event: &TransferEvent) {}
 }
 
 /// The application. One instance per database.
@@ -140,7 +144,23 @@ pub(crate) struct Shared {
     pub(crate) guide_told: Mutex<()>,
     /// Numbers the guides started; a fix taken in by an older one is dropped.
     pub(crate) guide_generation: AtomicU64,
+    /// See `receive/uploads.rs`.
+    pub(crate) upload_locks: IdLocks,
+    /// See `receive/import.rs`.
+    pub(crate) imports: ImportQueue,
+    /// See `transfer/send.rs`.
+    pub(crate) sending: crate::transfer::Sending,
+    /// Read by whoever has `.part` files in the media folder, written while
+    /// leftover ones are deleted. Taken before `inner`, never while a lock is
+    /// held.
+    pub(crate) media_parts: RwLock<()>,
+    /// Called once, when an import has written everything but not committed it.
+    #[cfg(test)]
+    pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
 }
+
+#[cfg(test)]
+pub(crate) type BeforeCommit = Box<dyn FnOnce(&mut Storage) + Send>;
 
 pub(crate) struct Inner {
     pub(crate) storage: Storage,
@@ -227,6 +247,12 @@ fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
 impl Shared {
     pub(crate) fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Held by whoever has `.part` files in the media folder, see `media_parts`.
+    pub(crate) fn keep_media_parts(&self) -> RwLockReadGuard<'_, ()> {
+        let parts = self.media_parts.read();
+        parts.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn handle_fix(&self, fix: Fix) {
@@ -410,7 +436,7 @@ impl App {
             recording: None,
             rest_detection: None,
         };
-        Ok(Self {
+        let app = Self {
             shared: Arc::new(Shared {
                 inner: Mutex::new(inner),
                 data_dir: data_dir.to_path_buf(),
@@ -422,8 +448,16 @@ impl App {
                 guide_turn: Mutex::new(()),
                 guide_told: Mutex::new(()),
                 guide_generation: AtomicU64::new(0),
+                upload_locks: IdLocks::default(),
+                imports: ImportQueue::default(),
+                sending: crate::transfer::Sending::default(),
+                media_parts: RwLock::default(),
+                #[cfg(test)]
+                before_commit: Mutex::default(),
             }),
-        })
+        };
+        app.shared.clean_outbox();
+        Ok(app)
     }
 
     // --- location ---------------------------------------------------------
@@ -822,16 +856,22 @@ impl App {
             .rename_track(id, name, now_ms())?)
     }
 
-    /// Deletes a track with its photos and notes and their files; not the one
-    /// being recorded, which would be lost on stopping.
+    /// Deletes a track with its photos and notes and their files, and what is
+    /// stored for sending it; not the one being recorded, which would be lost
+    /// on stopping. If it is being sent, that ends by itself soon.
     pub fn delete_track(&self, id: Uuid) -> Result<(), AppError> {
         let mut inner = self.shared.inner();
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
         let media = inner.storage.list_media(id)?;
-        inner.storage.delete_track(id, now_ms())?;
+        let deleted = inner.storage.transaction(|storage| {
+            storage.delete_track(id, now_ms())?;
+            storage.delete_transfer_sent_for(id)
+        });
+        deleted.map_err(|aborted| aborted.error)?;
         remove_media_files(&self.shared.data_dir, &media);
+        self.shared.delete_package(id);
         Ok(())
     }
 

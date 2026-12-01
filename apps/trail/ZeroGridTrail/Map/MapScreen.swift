@@ -11,6 +11,7 @@ struct MapScreen: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var guide: GuideController
     @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
     let start: AppStart.Ready
     @State private var detent = PlanSheet.collapsed
 
@@ -126,7 +127,7 @@ struct MapScreen: View {
             if start.options.selftest {
                 SelfTestStatus(
                     controller: controller, plan: plan, regions: regions, guide: guide, recording: recording,
-                    tracks: tracks, media: media, start: start)
+                    tracks: tracks, media: media, transfer: transfer, start: start)
             }
         }
         // The hits and the chosen one must not end up behind a raised sheet.
@@ -138,7 +139,9 @@ struct MapScreen: View {
         }
         // Always there, like the sheet of Apple Maps; the map stays usable beside it.
         .sheet(isPresented: .constant(true)) {
-            PlanSheet(plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, detent: $detent)
+            PlanSheet(
+                plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
+                detent: $detent)
                 .presentationDetents(PlanSheet.detents, selection: $detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
@@ -233,6 +236,7 @@ private struct SelfTestStatus: View {
     @ObservedObject var recording: RecordingController
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
     let start: AppStart.Ready
 
     var body: some View {
@@ -310,6 +314,8 @@ private struct SelfTestStatus: View {
         parts.append("media_files=\(media.fileCount)")
         parts.append("library=\(media.librarySaved)")
         parts.append("voice=\(media.voiceRecording ? 1 : 0)")
+        parts.append("paired=\(transfer.base == nil ? 0 : 1)")
+        parts.append("sending=\(transfer.sending ? 1 : 0)")
         let waypoints = plan.request.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
         if let first = waypoints.first {
             parts.append("waypoint_xy=\(controller.screenPoints(of: waypoints))")

@@ -2,11 +2,38 @@ import AVFoundation
 import SwiftUI
 import VisionKit
 
-/// The camera, looking for the QR code the desktop shows beside its share.
-/// `found` gets the address of the first code that is one; other codes are
-/// passed over. Where the camera cannot be used, it says why.
+/// The camera, looking for a QR code: by default the one the desktop shows beside
+/// its share. `found` gets what `accept` makes of the first code that is one;
+/// other codes are passed over. Where the camera cannot be used, it says why.
 struct ScanSheet: View {
+    let title: String
+    let hint: String
+    let foreignHint: String
+    /// The other way when the camera cannot be used; nil where there is none.
+    let typeInstead: String?
+    let accept: (String) -> String?
     let found: (String) -> Void
+
+    /// The address of the desktop's share.
+    init(found: @escaping (String) -> Void) {
+        self.init(
+            title: "QR-Code scannen", hint: "Halte die Kamera auf den QR-Code am Desktop.",
+            foreignHint: "Das ist kein Code der Freigabe. Er steht am Desktop unter Karten → Im Heimnetz freigeben.",
+            typeInstead: "Die Adresse lässt sich stattdessen über „Adresse eingeben“ eintippen.",
+            accept: ShareAddress.accept, found: found)
+    }
+
+    init(
+        title: String, hint: String, foreignHint: String, typeInstead: String?,
+        accept: @escaping (String) -> String?, found: @escaping (String) -> Void
+    ) {
+        self.title = title
+        self.hint = hint
+        self.foreignHint = foreignHint
+        self.typeInstead = typeInstead
+        self.accept = accept
+        self.found = found
+    }
     @Environment(\.dismiss) private var dismiss
 
     private enum Camera {
@@ -27,8 +54,8 @@ struct ScanSheet: View {
                     ProgressView()
                 case .ready:
                     QRScanner { text in
-                        if let address = ShareAddress.accept(text) {
-                            found(address)
+                        if let accepted = accept(text) {
+                            found(accepted)
                             dismiss()
                         } else {
                             foreign = true
@@ -36,9 +63,7 @@ struct ScanSheet: View {
                     }
                     .ignoresSafeArea(edges: .bottom)
                     .overlay(alignment: .bottom) {
-                        Text(foreign
-                            ? "Das ist kein Code der Freigabe. Er steht am Desktop unter Karten → Im Heimnetz freigeben."
-                            : "Halte die Kamera auf den QR-Code am Desktop.")
+                        Text(foreign ? foreignHint : hint)
                             .font(.callout)
                             .padding(12)
                             .panelBackground(in: RoundedRectangle(cornerRadius: 12))
@@ -53,7 +78,7 @@ struct ScanSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("QR-Code scannen")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -62,16 +87,15 @@ struct ScanSheet: View {
                 }
             }
         }
-        .task { camera = await Self.check() }
+        .task { camera = await Self.check(typeInstead: typeInstead) }
     }
-
-    private static let typeInstead = "Die Adresse lässt sich stattdessen über „Adresse eingeben“ eintippen."
 
     /// Asks for the camera the first time and says whether the scanner can run.
     @MainActor
-    private static func check() async -> Camera {
+    private static func check(typeInstead: String?) async -> Camera {
+        let instead = typeInstead.map { " \($0)" } ?? ""
         guard DataScannerViewController.isSupported else {
-            return .unavailable("Dieses Gerät kann keine QR-Codes scannen. \(typeInstead)")
+            return .unavailable("Dieses Gerät kann keine QR-Codes scannen.\(instead)")
         }
         var status = AVCaptureDevice.authorizationStatus(for: .video)
         if status == .notDetermined {
@@ -79,10 +103,10 @@ struct ScanSheet: View {
         }
         guard status == .authorized else {
             return .unavailable(
-                "Kein Zugriff auf die Kamera – in den Einstellungen unter ZeroGrid Trail erlauben. \(typeInstead)")
+                "Kein Zugriff auf die Kamera – in den Einstellungen unter ZeroGrid Trail erlauben.\(instead)")
         }
         guard DataScannerViewController.isAvailable else {
-            return .unavailable("Die Kamera ist gerade nicht verfügbar. \(typeInstead)")
+            return .unavailable("Die Kamera ist gerade nicht verfügbar.\(instead)")
         }
         return .ready
     }
