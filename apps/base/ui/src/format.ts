@@ -21,6 +21,12 @@ export function hours(seconds: number): string {
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} h`;
 }
 
+/** The minutes of a time such as "2:05"; `null` if it is not one. */
+export function parseHours(text: string): number | null {
+  const parts = /^(\d{1,6}):([0-5]\d)$/.exec(text.trim());
+  return parts ? Number(parts[1]) * 60 + Number(parts[2]) : null;
+}
+
 export function speed(metresPerSecond: number): string {
   return `${number(metresPerSecond * 3.6, 1)} km/h`;
 }

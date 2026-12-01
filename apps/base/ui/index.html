@@ -80,9 +80,43 @@
       <div class="view" id="view-tours" hidden>
         <section id="tours">
           <div class="row">
+            <button id="flight-add" type="button" data-i18n="flights.add" disabled></button>
             <button id="track-import" class="primary" data-i18n="tours.import"></button>
           </div>
-          <ul id="transfer-questions" hidden></ul>
+          <div class="filters">
+            <select id="tour-kind" autocomplete="off"></select>
+            <select id="tour-period" autocomplete="off"></select>
+          </div>
+          <div id="tour-range" class="filters" hidden>
+            <label class="stacked">
+              <span data-i18n="tours.period.from"></span>
+              <input id="tour-from" type="date" autocomplete="off" />
+            </label>
+            <label class="stacked">
+              <span data-i18n="tours.period.to"></span>
+              <input id="tour-to" type="date" autocomplete="off" />
+            </label>
+          </div>
+          <div id="flight-total" hidden>
+            <div class="sum">
+              <span id="flight-total-text"></span>
+              <button id="flight-start-edit" type="button" data-i18n="flights.start.edit" aria-expanded="false"></button>
+            </div>
+            <small id="flight-total-before" hidden></small>
+            <form id="flight-start" novalidate hidden>
+              <label class="field">
+                <span data-i18n="flights.start.count"></span>
+                <input id="flight-start-count" type="text" inputmode="numeric" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span data-i18n="flights.start.time"></span>
+                <input id="flight-start-time" type="text" autocomplete="off" />
+              </label>
+              <button id="flight-start-save" type="submit" data-i18n="flights.start.save"></button>
+            </form>
+          </div>
+          <ul id="flight-questions" class="questions" hidden></ul>
+          <ul id="transfer-questions" class="questions" hidden></ul>
           <ul id="track-list"></ul>
         </section>
 

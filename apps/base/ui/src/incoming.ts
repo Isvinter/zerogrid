@@ -121,6 +121,7 @@ export class IncomingPanel {
     // neither be saved half-typed nor be lost to the other tour. No `await` from here to `select()`.
     if (this.tours.nameUnsaved()) return;
     this.host.showTours();
+    this.tours.reveal(id);
     await this.tours.select(id);
   }
 

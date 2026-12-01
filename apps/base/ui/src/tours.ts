@@ -1,16 +1,20 @@
 /**
- * The "Touren" section: the list of tours, import of tour packages, GPX files
- * and photos, and the tours shown on the map.
+ * The "Touren" section: the list of tours and flights with its filters and the
+ * total of the flights, import of tour packages, GPX and IGC files and photos,
+ * and the tours shown on the map.
  */
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
+  ACTIVITIES,
   api,
   isCommandError,
   type Activity,
   type ImportMode,
   type MediaDetail,
   type SectionDetail,
+  type StartValue,
   type TourImport,
+  type ToursOverview,
   type TrackDetail,
   type TrackRecord,
 } from "./api";
@@ -20,6 +24,17 @@ import type { MapView } from "./map";
 import { ListReads } from "./list-reads";
 import { RenameQueue } from "./renames";
 import { SELECTED_TOUR_COLOR, TickedColors } from "./tour-colors";
+import {
+  beginOf,
+  isFlight,
+  isUsable,
+  localDay,
+  matches,
+  totals,
+  type KindFilter,
+  type Period,
+  type TourItem,
+} from "./tour-filter";
 
 /** What the panel needs from the page around it. */
 export interface ToursHost {
@@ -45,18 +60,28 @@ export interface DeleteHandler {
   after(id: string): void;
 }
 
+/** A tour that photos can go into. `item` is `null` for a new flight, of which the import only gives the id. */
+interface PhotoTarget {
+  id: string;
+  item: TourItem | null;
+}
+
 /** What came of the files of one import, for its summary. */
 interface ImportResult {
-  /** The last tour imported. */
-  tour: TrackRecord | null;
+  /** The last tour or flight imported. */
+  tour: PhotoTarget | null;
   /** The tours that were changed. */
   changed: Set<string>;
   /** Tracks from GPX files. */
   tracks: number;
   /** The activity of GPX files that name none. */
   activity: Activity | null;
+  /** Flights from IGC files: new ones, files that were there already, and those with or behind a question. */
+  flights: { imported: number; known: number; waiting: number };
   /** Photos and notes added; `null` if none were to be. */
   media: number | null;
+  /** Files of deleted flights that are to stay deleted. */
+  skipped: string[];
   failed: string[];
   /** Why tour files failed. */
   reasons: string[];
@@ -74,7 +99,7 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const NAMES_SHOWN = 3;
 
 /** "keine Fotos", "1 Foto", "2 Fotos" */
-function amount(what: "files" | "photos" | "notes", count: number): string {
+function amount(what: "files" | "photos" | "notes" | "flights", count: number): string {
   return t(`count.${what}.${count === 0 ? "none" : count === 1 ? "one" : "many"}`, { count });
 }
 
@@ -91,28 +116,49 @@ function aboutFiles(
   });
 }
 
-/** Start time of a track for sorting and display. */
-const startOf = (track: TrackRecord) => track.started_at_ms ?? track.created_at_ms;
+const tourItem = (record: TrackRecord): TourItem => ({ record, activities: [record.activity], flight: null });
 
-export function trackTitle(track: TrackRecord): string {
-  return track.name ?? t("tracks.unnamed", { date: dateTime(startOf(track)) });
+/** A day such as "14.11.2026"; "–" if the time is damaged. */
+export function day(ms: number): string {
+  return isUsable(ms) ? new Date(ms).toLocaleDateString(currentLocale(), { dateStyle: "medium" }) : "–";
 }
 
-function day(ms: number): string {
-  return new Date(ms).toLocaleDateString(currentLocale(), { dateStyle: "medium" });
-}
-
-/** A time of day such as "10:12". */
+/** A time of day such as "10:12"; "–" if the time is damaged. */
 export function clock(ms: number): string {
-  return new Date(ms).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
+  const options = { hour: "2-digit", minute: "2-digit" } as const;
+  return isUsable(ms) ? new Date(ms).toLocaleTimeString(currentLocale(), options) : "–";
+}
+
+/** The second line of an entry: the day, the duration if it is known, and what is special about a flight. */
+function metaOf({ record, flight }: TourItem, begin: number): string {
+  const parts = [day(begin)];
+  if (isFlight(record)) {
+    if (flight && flight.duration_s !== null) parts.push(hours(flight.duration_s));
+    if (flight?.has_track === false) parts.push(t("flights.no_track"));
+    if (flight?.confirmed === false) parts.push(t("flights.no_takeoff"));
+  } else if (record.stats && record.stats.total_time_s > 0) {
+    parts.push(hours(record.stats.total_time_s));
+  }
+  return parts.join(" · ");
+}
+
+function fillSelect(id: string, label: string, options: [string, string][]): void {
+  const select = $<HTMLSelectElement>(id);
+  select.setAttribute("aria-label", label);
+  select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
 }
 
 export class ToursPanel {
   /** For the self-test only: answers questions instead of the dialog. */
   autoConfirm: ((question: string) => boolean) | null = null;
 
-  private tracks: TrackRecord[] = [];
+  private items: TourItem[] = [];
+  private start: StartValue = { flights: 0, minutes: null };
+  private kind: KindFilter = "all";
+  private period: Period = { kind: "all" };
   private selectedId: string | null = null;
+  /** The tour selected last, also if none is now. */
+  private lastSelected: string | null = null;
   private detail: TrackDetail | null = null;
   /** Tours ticked to be shown besides the selected one. */
   private readonly ticked = new Set<string>();
@@ -144,10 +190,11 @@ export class ToursPanel {
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
   );
-  private readonly reads = new ListReads<TrackRecord[]>(
-    () => api.tracksList(),
-    (list) => this.applyList(list),
+  private readonly reads = new ListReads<ToursOverview>(
+    () => api.toursOverview(),
+    (overview) => this.applyOverview(overview),
   );
+  private readonly overviewListeners: ((overview: ToursOverview) => void)[] = [];
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
   private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
@@ -162,7 +209,8 @@ export class ToursPanel {
         const picked = await open({
           multiple: true,
           filters: [
-            { name: t("dialog.tour_files"), extensions: ["zip", "gpx", ...PHOTO_EXTENSIONS] },
+            // Both, as the dialog heeds the case, and some devices write capitals.
+            { name: t("dialog.tour_files"), extensions: ["zip", "gpx", "igc", "IGC", ...PHOTO_EXTENSIONS] },
           ],
         });
         if (picked) await this.importPaths(picked);
@@ -196,6 +244,23 @@ export class ToursPanel {
       button.addEventListener("click", () => this.showTab(button.dataset.tab as TourTab));
     }
     this.showTab(this.tab);
+    fillSelect("tour-kind", t("tours.kind"), [
+      ["all", t("tours.kind.all")],
+      ["flight", t("tours.kind.flight")],
+      ...ACTIVITIES.map((activity): [string, string] => [activity, t(`activity.${activity}`)]),
+    ]);
+    fillSelect(
+      "tour-period",
+      t("tours.period"),
+      (["all", "this_year", "last_year", "range"] as const).map((kind) => [kind, t(`tours.period.${kind}`)]),
+    );
+    this.resetFilters();
+    for (const id of ["tour-kind", "tour-period", "tour-from", "tour-to"]) {
+      $(id).addEventListener("change", () => {
+        this.readFilters();
+        this.filtersChanged();
+      });
+    }
   }
 
   /** The selected tour with its sections and media, if one is selected. */
@@ -220,6 +285,11 @@ export class ToursPanel {
     this.shownListeners.push(handler);
   }
 
+  /** Calls `handler` with every overview that is taken over; `item` has its tours by then. */
+  onOverview(handler: (overview: ToursOverview) => void): void {
+    this.overviewListeners.push(handler);
+  }
+
   /** Calls `handler` when the user deletes a tour. */
   onDelete(handler: DeleteHandler): void {
     this.deleteHandlers.push(handler);
@@ -240,21 +310,85 @@ export class ToursPanel {
     // Only the drawing waits for anything but the read; it cannot hold up another read.
     if (this.selectedId && !this.knows(this.selectedId)) await this.select(null);
     this.renderList();
+    this.renderControls();
     await this.showOnMap();
   }
 
-  /** Takes over a list that was read (at once after the read, nothing waits). */
-  private applyList(list: TrackRecord[]): void {
-    this.tracks = list.filter((track) => track.state === "finished").sort((a, b) => startOf(b) - startOf(a));
-    const known = new Set(this.tracks.map((track) => track.id));
+  /** Takes over what was read (at once after the read, nothing waits). */
+  private applyOverview(overview: ToursOverview): void {
+    const flights = new Map(overview.flights.map((flight) => [flight.id, flight]));
+    this.items = overview.tracks
+      .filter((record) => record.state === "finished")
+      .map((record): TourItem => ({
+        record,
+        activities: overview.activities[record.id] ?? [record.activity],
+        flight: isFlight(record) ? (flights.get(record.id) ?? null) : null,
+      }))
+      .sort((a, b) => beginOf(b) - beginOf(a));
+    this.start = overview.start_value;
+    const known = new Set(this.items.map(({ record }) => record.id));
     for (const id of [...this.ticked]) {
-      if (!known.has(id)) {
-        this.ticked.delete(id);
-        this.colors.remove(id);
-        this.details.delete(id);
-      }
+      const item = this.item(id);
+      if (!item) this.details.delete(id);
+      if (!item || !this.hasBox(item)) this.untick(id);
     }
     this.names.keepOnly(known);
+    for (const listener of this.overviewListeners) listener(overview);
+  }
+
+  private untick(id: string): void {
+    this.ticked.delete(id);
+    this.colors.remove(id);
+  }
+
+  /** Whether the list has a box for it to be shown on the map: not for flights without a track. */
+  private hasBox({ record, flight }: TourItem): boolean {
+    return !isFlight(record) || flight?.has_track === true;
+  }
+
+  // --- filters ---------------------------------------------------------------
+
+  private readFilters(): void {
+    const value = (id: string) => $<HTMLInputElement | HTMLSelectElement>(id).value;
+    this.kind = value("tour-kind") as KindFilter;
+    const kind = value("tour-period") as Period["kind"];
+    this.period = kind === "range" ? { kind, from: value("tour-from"), to: value("tour-to") } : { kind };
+    $("tour-range").hidden = kind !== "range";
+  }
+
+  private resetFilters(): void {
+    $<HTMLSelectElement>("tour-kind").value = "all";
+    $<HTMLSelectElement>("tour-period").value = "all";
+    for (const id of ["tour-from", "tour-to"]) $<HTMLInputElement>(id).value = "";
+    this.readFilters();
+  }
+
+  private filtersChanged(): void {
+    this.renderList();
+    this.showOnMap().catch((e) => this.host.showError(e));
+  }
+
+  private fits(item: TourItem): boolean {
+    return matches(item, this.kind, this.period, localDay(Date.now()));
+  }
+
+  /**
+   * Resets both filters if they hide the tour. If it is too new for the list,
+   * that is read first.
+   */
+  reveal(id: string): void {
+    const item = this.item(id);
+    if (item) {
+      if (this.fits(item)) return;
+      this.resetFilters();
+      this.filtersChanged();
+      return;
+    }
+    this.refresh()
+      .then(() => {
+        if (this.knows(id)) this.reveal(id);
+      })
+      .catch((e) => this.host.showError(e));
   }
 
   /**
@@ -301,7 +435,7 @@ export class ToursPanel {
     this.reads.changed();
     this.replaced += 1;
     for (const record of [
-      this.tracks.find((track) => track.id === id),
+      this.item(id)?.record,
       this.detail?.record.id === id ? this.detail.record : undefined,
       this.details.get(id)?.record,
     ]) {
@@ -324,6 +458,7 @@ export class ToursPanel {
   async select(id: string | null): Promise<void> {
     const request = ++this.request;
     this.selectedId = id;
+    this.lastSelected = id ?? this.lastSelected;
     this.section = null;
     this.view.highlightSection(null);
     this.renderList();
@@ -338,6 +473,9 @@ export class ToursPanel {
       detail = await this.load(id);
     } catch (e) {
       if (request === this.request) await this.select(null);
+      // Gone by now is no error, e.g. an unconfirmed flight that an answer joined with another one.
+      await this.refresh().catch(() => undefined);
+      if (!this.knows(id)) return;
       throw e;
     }
     if (request !== this.request) return;
@@ -376,15 +514,74 @@ export class ToursPanel {
     return true;
   }
 
-  /** Whether the list has the tour. */
+  /** The tour as the list has it, whatever the filters hide. */
+  item(id: string): TourItem | null {
+    return this.items.find(({ record }) => record.id === id) ?? null;
+  }
+
+  /** Whether the list has the tour, whatever the filters hide. */
   knows(id: string): boolean {
-    return this.tracks.some((track) => track.id === id);
+    return this.item(id) !== null;
+  }
+
+  /** The title of a tour as the list shows it. */
+  titleOfItem(item: TourItem): string {
+    const { record, flight } = item;
+    if (record.name !== null) return record.name;
+    if (!isFlight(record)) return t("tracks.unnamed", { date: dateTime(beginOf(item)) });
+    return flight?.takeoff_site?.trim() || t("flights.unnamed", { date: day(beginOf(item)) });
   }
 
   /** The title of a tour as the list shows it, if the list has it. */
   titleOf(id: string): string | null {
-    const track = this.tracks.find((track) => track.id === id);
-    return track ? trackTitle(track) : null;
+    const item = this.item(id);
+    return item ? this.titleOfItem(item) : null;
+  }
+
+  /** What the list has, or would have, of this tour. */
+  private itemOf({ record, flight }: TrackDetail): TourItem {
+    const listed = this.item(record.id);
+    return {
+      record,
+      activities: listed?.activities ?? [record.activity],
+      flight: flight?.entry ?? listed?.flight ?? null,
+    };
+  }
+
+  /** The flights before the log, as far as known. */
+  startValue(): StartValue {
+    return this.start;
+  }
+
+  /** The flights before the log were stored. */
+  async startValueStored(value: StartValue): Promise<void> {
+    // A list read that began before does not know it.
+    this.reads.changed();
+    this.start = value;
+    this.renderList();
+    await this.refresh();
+  }
+
+  /** The flights that may disappear with an answer, as they turn out to be other ones. */
+  unconfirmed(): Set<string> {
+    return new Set(this.items.filter(({ flight }) => flight?.confirmed === false).map(({ record }) => record.id));
+  }
+
+  /**
+   * An answer was stored: its recording is in `flight` now, which is loaded
+   * again if it is on the map. It is selected if the selected tour is gone,
+   * that is one of those unconfirmed `before` the answer.
+   */
+  async answered(flight: string, before: Set<string>): Promise<void> {
+    this.reads.changed();
+    await this.refresh();
+    const last = this.lastSelected;
+    if (this.selectedId === null && last !== null && before.has(last) && !this.knows(last)) {
+      this.details.delete(flight);
+      await this.select(flight);
+    } else {
+      await this.loadAgain(flight);
+    }
   }
 
   /**
@@ -396,6 +593,11 @@ export class ToursPanel {
    */
   async received(id: string): Promise<void> {
     await this.refresh();
+    await this.loadAgain(id);
+  }
+
+  /** Loads a tour again if it is on the map, see `received`. */
+  private async loadAgain(id: string): Promise<void> {
     if (!this.shows(id)) {
       // Whatever was loaded of it before is out of date.
       this.details.delete(id);
@@ -430,7 +632,14 @@ export class ToursPanel {
 
   /** Whether the tour exists and is on the map. */
   private shows(id: string): boolean {
-    return this.knows(id) && (this.selectedId === id || this.ticked.has(id));
+    const item = this.item(id);
+    return item !== null && this.isOnMap(item);
+  }
+
+  /** The selected tour always is, the ticked ones only if the filters do not hide them. */
+  private isOnMap(item: TourItem): boolean {
+    const { id } = item.record;
+    return id === this.selectedId || (this.ticked.has(id) && this.fits(item));
   }
 
   /** The marked section stays if the tour still has it, marked in the tour's new line. */
@@ -450,7 +659,7 @@ export class ToursPanel {
     const { id } = detail.record;
     const photos = detail.media.filter((media) => media.record.kind === "photo").length;
     const question = t("tours.delete.confirm", {
-      name: trackTitle(detail.record),
+      name: this.titleOfItem(this.itemOf(detail)),
       photos: amount("photos", photos),
       notes: amount("notes", detail.media.length - photos),
     });
@@ -459,9 +668,8 @@ export class ToursPanel {
     await api.trackDelete(id);
     // Gone from the list at once, also if reading it again fails.
     this.reads.changed();
-    this.tracks = this.tracks.filter((track) => track.id !== id);
-    this.ticked.delete(id);
-    this.colors.remove(id);
+    this.items = this.items.filter(({ record }) => record.id !== id);
+    this.untick(id);
     this.details.delete(id);
     this.names.forget(id);
     // The handlers first: they drop what was typed for the deleted tour, which selecting nothing would save.
@@ -496,13 +704,13 @@ export class ToursPanel {
 
   /**
    * Imports files by their extension: tour packages from Trail, GPX files as
-   * new tours, photos into the tour imported with them, else into the one shown
+   * new tours, IGC files as flights, photos into the tour imported with them, else into the one shown
    * now. A file that fails does not stop the others. The button, drag and drop
    * and the self-test all come here. An import started while another one runs
    * waits for it; their summaries are shown together.
    */
   importPaths(paths: string[]): Promise<void> {
-    const shown = this.detail?.record ?? null;
+    const shown = this.detail && { id: this.detail.record.id, item: this.itemOf(this.detail) };
     if (this.importsLeft === 0) this.summary = [];
     this.importsLeft += 1;
     const run = this.imports
@@ -514,22 +722,25 @@ export class ToursPanel {
     return run;
   }
 
-  private async importNow(paths: string[], shown: TrackRecord | null): Promise<void> {
+  private async importNow(paths: string[], shown: PhotoTarget | null): Promise<void> {
     const result: ImportResult = {
       tour: null,
       changed: new Set(),
       tracks: 0,
       activity: null,
+      flights: { imported: 0, known: 0, waiting: 0 },
       media: null,
+      skipped: [],
       failed: [],
       reasons: [],
     };
-    const tourFiles = paths.filter((path) => ["zip", "gpx"].includes(extension(path)));
+    const tourFiles = paths.filter((path) => ["zip", "gpx", "igc"].includes(extension(path)));
     const photos = paths.filter((path) => PHOTO_EXTENSIONS.includes(extension(path)));
     const unsupported = paths.filter((path) => !tourFiles.includes(path) && !photos.includes(path));
     for (const path of tourFiles) {
       try {
         if (extension(path) === "zip") await this.importPackage(path, result);
+        else if (extension(path) === "igc") await this.importFlight(path, result);
         else await this.importGpx(path, result);
       } catch (e) {
         result.failed.push(path);
@@ -543,10 +754,15 @@ export class ToursPanel {
     const lines: string[] = [];
     if (result.tracks > 0) lines.push(t("tracks.imported", { count: result.tracks }));
     if (result.activity) lines.push(t("tracks.imported_as", { activity: t(`activity.${result.activity}`) }));
+    const { imported, known, waiting } = result.flights;
+    if (imported > 0) lines.push(t("flights.import.imported", { flights: amount("flights", imported) }));
+    if (known > 0) lines.push(t("flights.import.known", { flights: amount("flights", known) }));
+    if (waiting > 0) lines.push(t(`flights.import.waiting.${waiting === 1 ? "one" : "many"}`, { count: waiting }));
     if (result.media !== null) lines.push(t("tours.import.added", { count: result.media }));
     if (result.failed.length > 0) lines.push(aboutFiles("tours.import.failed", result.failed));
     // With more than one, the names have to do; the log has every reason.
     if (result.reasons.length === 1) lines.push(result.reasons[0]!);
+    if (result.skipped.length > 0) lines.push(aboutFiles("tours.import.skipped", result.skipped));
     if (!target && photos.length > 0) {
       lines.push(t(tourFiles.length > 0 ? "tours.import.no_tour" : "tours.no_selection"));
       lines.push(aboutFiles("tours.import.skipped", photos));
@@ -555,8 +771,12 @@ export class ToursPanel {
     try {
       for (const id of result.changed) this.details.delete(id);
       await this.refresh();
-      if (result.tour) await this.select(result.tour.id);
-      else if (target && target.id === this.selectedId) await this.reload();
+      if (result.tour) {
+        this.reveal(result.tour.id);
+        await this.select(result.tour.id);
+      } else if (this.selectedId && (target?.id === this.selectedId || result.changed.has(this.selectedId))) {
+        await this.reload();
+      }
     } catch (e) {
       lines.push(this.host.describeError(e));
     }
@@ -564,10 +784,11 @@ export class ToursPanel {
     this.host.showMessage(this.summary.join(" · "));
   }
 
-  private async addPhotos(photos: string[], target: TrackRecord, result: ImportResult): Promise<void> {
-    const offset = -new Date(startOf(target)).getTimezoneOffset();
+  private async addPhotos(photos: string[], target: PhotoTarget, result: ImportResult): Promise<void> {
     result.media ??= 0;
     try {
+      const item = target.item ?? this.itemOf(await this.load(target.id));
+      const offset = -new Date(beginOf(item)).getTimezoneOffset();
       const { added, failed } = await api.tourAddPhotos(target.id, photos, offset);
       result.media += added.length;
       result.failed.push(...failed);
@@ -582,7 +803,7 @@ export class ToursPanel {
   private async importPackage(path: string, result: ImportResult): Promise<void> {
     const take = (step: TourImport) => {
       if (step.kind === "deleted") return;
-      result.tour = step.track;
+      result.tour = { id: step.track.id, item: tourItem(step.track) };
       result.changed.add(step.track.id);
       result.media = (result.media ?? 0) + step.added;
     };
@@ -610,7 +831,26 @@ export class ToursPanel {
       result.activity = activity;
     }
     result.tracks += imported.length;
-    result.tour = imported[0] ?? result.tour;
+    const [first] = imported;
+    if (first) result.tour = { id: first.id, item: tourItem(first) };
+  }
+
+  /** Imports an IGC file; asks if its flight was deleted in Base. */
+  private async importFlight(path: string, result: ImportResult): Promise<void> {
+    let done = await api.flightImport(path, "default");
+    if (done.kind === "deleted") {
+      if (await this.confirm(t("flights.import.deleted", { date: day(done.start_ms) }))) {
+        done = await api.flightImport(path, "recreate");
+      }
+      if (done.kind === "deleted") {
+        result.skipped.push(path);
+        return;
+      }
+    }
+    result.flights[done.kind] += 1;
+    // Each file can change other flights, too, e.g. complete one whose original was missing.
+    for (const { record } of this.items) if (isFlight(record)) result.changed.add(record.id);
+    if (done.kind === "imported") result.tour = { id: done.flight, item: null };
   }
 
   /** Asks a yes/no question; the self-test answers through `autoConfirm`. */
@@ -637,32 +877,49 @@ export class ToursPanel {
   }
 
   /**
-   * Draws the selected and the ticked tours; loads details it does not have
-   * yet. If it is called again meanwhile, that call draws instead.
+   * Draws the selected tour and the ticked ones that fit the filters; loads
+   * details it does not have yet. If it is called again meanwhile, that call
+   * draws instead. A damaged one does not keep the others from being drawn:
+   * its tick is taken away, and the error comes at the end.
    */
   private async showOnMap(): Promise<void> {
     const request = ++this.drawing;
-    const shown = this.tracks.filter((track) => track.id === this.selectedId || this.ticked.has(track.id));
-    for (const track of shown) {
-      if (this.details.has(track.id)) continue;
-      const detail = await this.load(track.id);
+    const shown = this.items.filter((item) => this.isOnMap(item)).map(({ record }) => record.id);
+    const failures: unknown[] = [];
+    for (const id of shown) {
+      if (this.details.has(id)) continue;
+      let detail: TrackDetail | null = null;
+      try {
+        detail = await this.load(id);
+      } catch (e) {
+        if (request === this.drawing) {
+          failures.push(e);
+          this.untick(id);
+        }
+      }
       if (request !== this.drawing) return;
       // Absent still: one that was set meanwhile is not older than this one.
-      if (!this.details.has(track.id)) this.details.set(track.id, detail);
+      if (detail && !this.details.has(id)) this.details.set(id, detail);
     }
     this.view.setTours(
-      shown.flatMap(({ id }) => {
+      shown.flatMap((id) => {
         const line = this.details.get(id)?.line;
         // No colour: deselected or unticked while other tours were loaded.
         const color = this.colorOf(id);
         return line && color !== null ? [{ id, color, selected: id === this.selectedId, line }] : [];
       }),
     );
-    const details = shown.flatMap((track) => this.details.get(track.id) ?? []);
+    const details = shown.flatMap((id) => this.details.get(id) ?? []);
     for (const listener of this.shownListeners) listener(details);
+    if (failures.length > 0) {
+      this.renderList();
+      throw failures[0];
+    }
   }
 
+  /** The list and the total, with the filters as they are. */
   private renderList(): void {
+    this.renderTotal();
     const list = $("track-list");
     // A new list must not move what the user is on: the place in it and the tick that has the focus.
     const scroll = list.scrollTop;
@@ -678,60 +935,86 @@ export class ToursPanel {
   }
 
   private fillList(list: HTMLElement): void {
-    if (this.tracks.length === 0) {
+    const items = this.items.filter((item) => item.record.id === this.selectedId || this.fits(item));
+    if (items.length === 0) {
       const empty = document.createElement("li");
       empty.className = "empty";
-      empty.textContent = t("tracks.empty");
+      empty.textContent = t(this.items.length === 0 ? "tracks.empty" : "tours.none_match");
       list.replaceChildren(empty);
       return;
     }
     list.replaceChildren(
-      ...this.tracks.map((track) => {
-        const selected = track.id === this.selectedId;
-        const item = document.createElement("li");
-        item.dataset.id = track.id;
-        item.classList.toggle("selected", selected);
+      ...items.map((item) => {
+        const { id } = item.record;
+        const selected = id === this.selectedId;
+        const line = document.createElement("li");
+        line.dataset.id = id;
+        line.classList.toggle("selected", selected);
+        const title = document.createElement("span");
+        title.className = "name";
+        title.textContent = this.titleOfItem(item);
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = metaOf(item, beginOf(item));
+        const text = document.createElement("div");
+        text.className = "text";
+        text.append(title, meta);
+        line.append(text);
+        line.addEventListener("click", this.action(() => this.select(id)));
+        if (!this.hasBox(item)) {
+          line.classList.add("no-track");
+          return line;
+        }
         const tick = document.createElement("input");
         tick.type = "checkbox";
         tick.title = t("tours.show");
         tick.setAttribute("aria-label", t("tours.show"));
         // The selected tour is always on the map.
-        tick.checked = selected || this.ticked.has(track.id);
+        tick.checked = selected || this.ticked.has(id);
         tick.disabled = selected;
-        tick.style.accentColor = this.colorOf(track.id) ?? "";
+        tick.style.accentColor = this.colorOf(id) ?? "";
         tick.addEventListener("click", (e) => e.stopPropagation());
         tick.addEventListener(
           "change",
           this.action(async () => {
             if (tick.checked) {
-              this.ticked.add(track.id);
-              this.colors.add(track.id);
+              this.ticked.add(id);
+              this.colors.add(id);
             } else {
-              this.ticked.delete(track.id);
-              this.colors.remove(track.id);
+              this.untick(id);
             }
-            tick.style.accentColor = this.colorOf(track.id) ?? "";
+            tick.style.accentColor = this.colorOf(id) ?? "";
             await this.showOnMap();
           }),
         );
-        const title = document.createElement("span");
-        title.className = "name";
-        title.textContent = trackTitle(track);
-        const meta = document.createElement("span");
-        meta.className = "meta";
-        meta.textContent = day(startOf(track));
-        item.append(tick, title, meta);
-        item.addEventListener("click", this.action(() => this.select(track.id)));
-        return item;
+        line.prepend(tick);
+        return line;
       }),
     );
+  }
+
+  /** The total of the flights in the chosen period, whichever tour is open. */
+  private renderTotal(): void {
+    $("flight-total").hidden = this.kind !== "flight";
+    const { flights, seconds, atLeast, before } = totals(this.items, this.period, localDay(Date.now()), this.start);
+    $("flight-total-text").textContent = t(atLeast ? "flights.total.at_least" : "flights.total", {
+      flights: amount("flights", flights),
+      time: hours(seconds),
+    });
+    $("flight-total-before").hidden = before === null;
+    if (!before) return;
+    $("flight-total-before").textContent = t(before.minutes === null ? "flights.before.no_time" : "flights.before", {
+      flights: amount("flights", before.flights),
+      time: hours((before.minutes ?? 0) * 60),
+    });
   }
 
   private renderDetail(): void {
     const detail = this.detail;
     $("track-detail").hidden = detail === null;
+    this.renderControls();
     if (!detail) return;
-    this.showName(detail.record);
+    this.showName(this.itemOf(detail));
     const rows = detail.record.stats ? statsRows(detail.record.stats) : [];
     const dem = detail.dem_stats;
     if (dem) {
@@ -746,17 +1029,27 @@ export class ToursPanel {
     this.renderSections(detail.sections);
   }
 
+  /** Flights have no GPX export, and an unconfirmed one keeps its name; the newest list knows that best. */
+  private renderControls(): void {
+    if (!this.detail) return;
+    const { record, flight } = this.detail;
+    $("track-export").hidden = isFlight(record);
+    const entry = this.item(record.id)?.flight ?? flight?.entry;
+    $<HTMLInputElement>("track-name").disabled = entry?.confirmed === false;
+  }
+
   /**
    * Puts the name in the name field: the one asked for last if a rename is not
    * done, else the title. Text the user typed for this tour stays.
    */
-  private showName(record: TrackRecord): void {
+  private showName(item: TourItem): void {
+    const { record } = item;
     const field = $<HTMLInputElement>("track-name");
     this.names.known(record.id, record.name);
     if (this.nameOf === record.id && this.typed) return;
     this.nameOf = record.id;
     this.typed = false;
-    const title = this.names.pendingName(record.id) ?? trackTitle(record);
+    const title = this.names.pendingName(record.id) ?? this.titleOfItem(item);
     if (field.value !== title) field.value = title;
   }
 

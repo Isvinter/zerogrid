@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 use crate::DATA_DIR_ENV;
-use crate::commands::{SELFTEST_CLOSE_ENV, SELFTEST_TOURS_ENV};
+use crate::commands::{SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTS_ENV, SELFTEST_TOURS_ENV};
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
 
@@ -35,6 +35,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_CLOSE_ENV,
         SELFTEST_TOURS_ENV,
         SELFTEST_TRANSFER_ENV,
+        SELFTEST_FLIGHTS_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -269,12 +270,21 @@ mod tests {
             SELFTEST_TOURS_ENV,
             SELFTEST_CLOSE_ENV,
             SELFTEST_TRANSFER_ENV,
+            SELFTEST_FLIGHTS_ENV,
         ] {
             assert!(asks_for_folders(only(name)), "{name}");
         }
         assert!(!asks_for_folders(only("OUTDOOR_SELFTEST_SHARE")));
         assert!(!asks_for_folders(|_| false));
         assert_eq!(SELFTEST_TRANSFER_ENV, "OUTDOOR_SELFTEST_TRANSFER");
+    }
+
+    #[test]
+    fn flights_self_test_is_refused_without_folders_of_its_own() {
+        assert!(asks_for_folders(|name| name == "OUTDOOR_SELFTEST_FLIGHTS"));
+        let s = Scratch::new();
+        assert!(s.check(None, None).is_err());
+        assert!(s.check(Some("$S/test"), None).is_err());
     }
 
     #[test]

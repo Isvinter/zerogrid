@@ -1,6 +1,10 @@
 //! Tauri commands: each one unpacks its arguments, calls the core and returns
 //! the result. Commands are `async` so they run off the UI thread.
 
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+
 use core_app::{
     App, AppError, KnownPosition, PlanRequest, ProfileInfo, RecordingStatus, RegionsOverview,
     RoutePlan, RouteStart, SearchResults, TrackDetail,
@@ -337,6 +341,35 @@ pub(crate) const SELFTEST_TOURS_ENV: &str = "OUTDOOR_SELFTEST_TOURS";
 #[tauri::command]
 pub fn selftest_tours() -> Option<String> {
     std::env::var(SELFTEST_TOURS_ENV).ok()
+}
+
+/// Set to the folder `fixtures/flights` to import its flights and go through
+/// the flight log in "Touren" on start, report and exit (see README).
+pub(crate) const SELFTEST_FLIGHTS_ENV: &str = "OUTDOOR_SELFTEST_FLIGHTS";
+
+#[tauri::command]
+pub fn selftest_flights() -> Option<String> {
+    std::env::var(SELFTEST_FLIGHTS_ENV).ok()
+}
+
+/// Writes a new file into the data folder, to be imported; returns its path.
+/// Only in that self-test.
+#[tauri::command]
+pub fn selftest_flight_file(name: String, text: String) -> CommandResult<String> {
+    if std::env::var_os(SELFTEST_FLIGHTS_ENV).is_none() {
+        let reason = format!("{SELFTEST_FLIGHTS_ENV} is not set");
+        return Err(CommandError::task(&reason));
+    }
+    crate::selftest::check().map_err(|reason| CommandError::task(&reason))?;
+    if Path::new(&name).file_name() != Some(name.as_ref()) {
+        return Err(CommandError::task(&"not the name of a file"));
+    }
+    let dir = std::env::var_os(crate::DATA_DIR_ENV).unwrap_or_default();
+    let path = Path::new(&dir).join(&name);
+    File::create_new(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|e| CommandError::io(&name, &e))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Set to `<zip>;<mode>` to type into a note of the tour package on start and

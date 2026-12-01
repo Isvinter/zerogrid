@@ -30,12 +30,16 @@
  *    "Touren", check list, sections, map, photo pins, filmstrip and photo
  *    view, the notes with transcription (OUTDOOR_WHISPER: a stand-in
  *    program, or a missing one) and the speech settings, report, exit.
+ *  - OUTDOOR_SELFTEST_FLIGHTS=<folder>: import the IGC files of this folder
+ *    (`fixtures/flights`) in "Touren", check list, filters, total, starting
+ *    value and the questions about them, report, exit, see flight-selftest.ts.
  *  - OUTDOOR_SELFTEST_CLOSE=<zip>;<mode>: type into a note and close the
  *    window at once, see `closeSelfTest`.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
 import { api, events, type Bbox, type TransferEvent } from "./api";
+import { flightSelfTest } from "./flight-selftest";
 import { t } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
@@ -47,9 +51,9 @@ import type { PairingPanel } from "./pairing";
 import type { ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function until(what: string, condition: () => boolean, timeoutMs = 15_000): Promise<void> {
+export async function until(what: string, condition: () => boolean, timeoutMs = 15_000): Promise<void> {
   const start = performance.now();
   while (!condition()) {
     if (performance.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -58,7 +62,7 @@ async function until(what: string, condition: () => boolean, timeoutMs = 15_000)
 }
 
 /** Things in the sidebar that stick out of their section or lie on top of the next one. */
-function layoutProblems(): string[] {
+export function layoutProblems(): string[] {
   const problems: string[] = [];
   const blocks = [
     ...document.querySelectorAll<HTMLElement>("#sidebar > *:not(.view), #sidebar > .view:not([hidden]) > *"),
@@ -270,7 +274,7 @@ async function chooseArea(view: MapView, bbox: Bbox, report: Record<string, unkn
   report.hint_with_area = text("build-hint");
 }
 
-function text(id: string): string {
+export function text(id: string): string {
   return document.getElementById(id)?.textContent ?? "";
 }
 
@@ -435,7 +439,7 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
 }
 
 /** Clicks `el` with real mouse events at its centre, as a user would. */
-function clickElement(el: HTMLElement): void {
+export function clickElement(el: HTMLElement): void {
   el.scrollIntoView({ block: "center" });
   const box = el.getBoundingClientRect();
   const init = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, bubbles: true, cancelable: true, button: 0 };
@@ -1190,8 +1194,8 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     let listCalls = 0;
     let listActive = 0;
     let listMostActive = 0;
-    const realList = api.tracksList;
-    api.tracksList = async () => {
+    const realList = api.toursOverview;
+    api.toursOverview = async () => {
       const mode = listScript.shift() ?? "pass";
       listCalls++;
       listActive++;
@@ -1234,7 +1238,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       renameScript = modes;
       return renameCalls.length;
     };
-    const dbName = async (id: string) => (await realList()).find((r) => r.id === id)?.name ?? null;
+    const dbName = async (id: string) => (await realList()).tracks.find((r) => r.id === id)?.name ?? null;
     let lastShown: { record: { id: string }; media: unknown[] }[] = [];
     tours.onShown((details) => {
       lastShown = details;
@@ -1672,7 +1676,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     report.abandoned_load_not_cached = a && b && c;
     await selectInList(tour1);
     api.trackDetail = realDetail;
-    api.tracksList = realList;
+    api.toursOverview = realList;
     api.trackRename = realRename;
     tours.received = realReceived;
 
@@ -1842,11 +1846,11 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       el("transfer-questions").hidden;
 
     // A tour is deleted while a read of the list runs and the reads after it fail: it stays gone from the list.
-    const realList = api.tracksList;
+    const realList = api.toursOverview;
     let script: ("hold" | "fail")[] = ["hold", "fail", "fail"];
     let listHeld = 0;
     const listGate = gate();
-    api.tracksList = async () => {
+    api.toursOverview = async () => {
       const mode = script.shift();
       if (mode === "fail") throw { code: "storage", message: "refused by the self-test" };
       const list = await realList();
@@ -1869,7 +1873,7 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
     await until("reads done", () => script.length === 0, 5000).catch(() => undefined);
     await sleep(0);
     tours.autoConfirm = null;
-    api.tracksList = realList;
+    api.toursOverview = realList;
     script = [];
     report.local_changes_survive_failed_reads =
       report.local_changes_survive_failed_reads === true &&
@@ -2414,7 +2418,7 @@ function contrast(a: string, b: string): number {
 }
 
 /** Opens a section of the sidebar through its button in the rail, as a person would. */
-async function openView(view: ViewName): Promise<void> {
+export async function openView(view: ViewName): Promise<void> {
   clickElement(document.getElementById(`rail-${view}`) as HTMLElement);
   await until(`section ${view}`, () => !(document.getElementById(`view-${view}`) as HTMLElement).hidden);
 }
@@ -2686,7 +2690,7 @@ async function photosSelfTest(
 }
 
 /** Something to wait for until it is opened, to hold back an answer. */
-function gate(): { opened: Promise<void>; open: () => void } {
+export function gate(): { opened: Promise<void>; open: () => void } {
   let open = () => undefined as void;
   const opened = new Promise<void>((resolve) => {
     open = resolve;
@@ -2695,7 +2699,7 @@ function gate(): { opened: Promise<void>; open: () => void } {
 }
 
 /** Waits until an answer of the core fulfils `condition`. */
-async function untilCore(what: string, condition: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+export async function untilCore(what: string, condition: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
   const start = performance.now();
   while (!(await condition())) {
     if (performance.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -3606,7 +3610,7 @@ async function mapPixel(view: MapView, at: { lat: number; lon: number }, dx: num
 }
 
 /** Runs named checks, each `true` or what was found instead, and collects them in `results`. */
-function checksInto(results: Record<string, unknown>) {
+export function checksInto(results: Record<string, unknown>) {
   return async (name: string, run: () => Promise<unknown>) => {
     try {
       results[name] = await run();
@@ -4348,6 +4352,8 @@ export async function runDiagnostics(
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const tours = await invoke<string | null>("selftest_tours");
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
+  const flights = await invoke<string | null>("selftest_flights");
+  if (flights) return flightSelfTest(view, toursPanel, flights);
   const transfer = await invoke<string | null>("selftest_transfer");
   if (transfer) return transferSelfTest({ pairing, tours: toursPanel, notes, view, zip: transfer });
   const close = await invoke<string | null>("selftest_close");

@@ -20,6 +20,7 @@ import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
 import { PairingPanel } from "./pairing";
 import { IncomingPanel, type MessageAction } from "./incoming";
+import { FlightLog } from "./flight-log";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
@@ -126,6 +127,12 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.nothing_interrupted": true,
   "error.activity_required": true,
   "error.flight_activity": true,
+  "error.flight_invalid": true,
+  "error.flight_no_date": true,
+  "error.flight_too_few_points": true,
+  "error.flight_too_large": true,
+  "error.flight_file": true,
+  "error.flight_question_changed": true,
   "error.io": true,
   "error.no_catalog": true,
   "error.region_io": true,
@@ -325,6 +332,7 @@ const tours = new ToursPanel(view, {
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
 });
+new FlightLog(tours, { showMessage, showError, describeError });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
