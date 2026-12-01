@@ -2,7 +2,7 @@
 
 use core_storage::{
     FlightFields, FlightRow, HandTime, Launch, MediaKind, MediaSource, NewMedia, RecordingRow,
-    Storage, TrackState,
+    Storage, StorageError, TrackState,
 };
 use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
 use uuid::Uuid;
@@ -350,4 +350,64 @@ fn activities_leave_rests_out() {
     assert_eq!(activities[&mixed], [Activity::Hike, Activity::Mtb]);
     assert_eq!(activities[&empty], [Activity::Flight]);
     assert!(!activities.contains_key(&gone));
+}
+
+#[test]
+fn damaged_rows_are_errors() {
+    let dir = std::env::temp_dir().join(format!("core-storage-flights-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("test.sqlite");
+    let mut db = Storage::open(&path).unwrap();
+    let track = flight_track(&mut db, 1);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+
+    // Each case sets the columns of the flight row to bad values.
+    let flight_cases = [
+        ("launch = 'glide'", "unknown launch kind"),
+        ("launch = 'other'", "other without text"),
+        ("launch = 'hill', launch_text = 'x'", "hill with text"),
+        ("launch = 'winch', launch_text = 'x'", "winch with text"),
+        ("launch_text = 'x'", "text without launch"),
+        ("date = '2026-01-01', duration_s = -1", "negative duration"),
+        (
+            "date = '2026-01-01', duration_s = 4294967296",
+            "huge duration",
+        ),
+    ];
+    for (set, what) in flight_cases {
+        db.put_flight(&flight(track, 1)).unwrap();
+        raw.execute(&format!("UPDATE flights SET {set}"), [])
+            .unwrap();
+        assert!(
+            matches!(db.flight(track), Err(StorageError::Corrupt(_))),
+            "{what}"
+        );
+        assert!(
+            matches!(db.flights(), Err(StorageError::Corrupt(_))),
+            "{what}"
+        );
+    }
+
+    let recording_cases = [
+        ("start_ms = 5", "start without end"),
+        ("end_ms = 5", "end without start"),
+        ("sha256 = x'0102'", "short hash"),
+        ("damaged = -1", "negative damaged"),
+        ("damaged = 4294967296", "huge damaged"),
+    ];
+    for (set, what) in recording_cases {
+        raw.execute("DELETE FROM flight_recordings", []).unwrap();
+        db.add_recording(&recording(1, None)).unwrap();
+        raw.execute(&format!("UPDATE flight_recordings SET {set}"), [])
+            .unwrap();
+        assert!(
+            matches!(db.recording(id(1)), Err(StorageError::Corrupt(_))),
+            "{what}"
+        );
+        assert!(
+            matches!(db.recordings(), Err(StorageError::Corrupt(_))),
+            "{what}"
+        );
+    }
 }

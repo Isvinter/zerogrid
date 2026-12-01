@@ -117,9 +117,9 @@ fn launch_columns(launch: &Option<Launch>) -> (Option<&'static str>, Option<&str
 
 fn launch_of(kind: Option<String>, text: Option<String>) -> Result<Option<Launch>, StorageError> {
     Ok(match (kind.as_deref(), text) {
-        (None, _) => None,
-        (Some("hill"), _) => Some(Launch::Hill),
-        (Some("winch"), _) => Some(Launch::Winch),
+        (None, None) => None,
+        (Some("hill"), None) => Some(Launch::Hill),
+        (Some("winch"), None) => Some(Launch::Winch),
         (Some("other"), Some(text)) => Some(Launch::Other(text)),
         _ => return Err(corrupt("launch")),
     })
@@ -182,7 +182,11 @@ fn recording_of(row: &Row<'_>) -> Result<Result<RecordingRow, StorageError>, rus
             detected_start_ms: row.get(13)?,
             detected_end_ms: row.get(14)?,
             note: row.get(15)?,
-            corrected: start.zip(end),
+            corrected: match (start, end) {
+                (Some(start), Some(end)) => Some((start, end)),
+                (None, None) => None,
+                _ => return Err(corrupt("start_ms/end_ms")),
+            },
             seq: row.get(18)?,
         })
     })();
