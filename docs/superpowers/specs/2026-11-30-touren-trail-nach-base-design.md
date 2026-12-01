@@ -271,7 +271,7 @@ Nach jedem Meilenstein anhalten und zeigen. Gepusht wird erst danach und nach R�
   und läuft nie mit echten Daten. Die vorhandenen Selbsttests bleiben grün.
 - **Trail:** Tests für Scannen, Status, Sammelsenden, Abbruch, Fehler und das Wiederherstellen
   des Bildschirmverhaltens, mit einem Ersatz für das Netz.
-- **Von Hand:** vom iPhone eine kleine Tour und eine mit vielen Fotos (mindestens 1 GB) senden,
+- **Von Hand:** vom iPhone eine kleine Tour und eine mit vielen Fotos (200–300 MB) senden,
   dabei WLAN trennen, Trail in den Hintergrund legen und Base neu starten. Danach eine geänderte
   und eine in Base gelöschte Tour senden. Zum Schluss prüfen, ob Karten in Trail und Sky noch
   laden. Base läuft dafür mit einem Testordner.

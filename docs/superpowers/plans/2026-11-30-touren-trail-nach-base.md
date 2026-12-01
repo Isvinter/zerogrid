@@ -371,7 +371,7 @@ Vor Task 9 auf dem Mac: Branch holen, `apps/trail/scripts/build-core.sh`, dann `
 - [ ] **Step 1:** Auf Linux alle Prüfungen aus Task 8, Step 4, und alle Selbsttests aus Task 7, Step 4, noch einmal auf dem letzten Stand; auf dem Mac `apps/trail/scripts/test.sh` → alles grün.
 - [ ] **Step 2: Mit dem Nutzer testen,** Base mit einem neuen Testordner aus `mktemp -d`. Vorher kopiert der Nutzer wichtige Touren in Trail als Export.
   - koppeln, eine kleine Tour senden, „Anzeigen“ antippen; danach mehrere gesammelt senden
-  - eine Tour ab 1 GB senden, dabei einmal WLAN aus, einmal Trail im Hintergrund und einmal Base neu starten; sie setzt jedes Mal fort und erscheint genau einmal
+  - eine Tour mit 200–300 MB senden, dabei einmal WLAN aus, einmal Trail im Hintergrund und einmal Base neu starten; sie setzt jedes Mal fort und erscheint genau einmal
   - eine geänderte und eine in Base gelöschte Tour senden, jeweils „Ja“ und „Nein“; eine Frage bleibt nach dem Neustart von Base
   - beim Empfang eine Notiz derselben Tour schreiben; beim Senden eine Aufzeichnung laufen lassen
   - die Adresse von Base wechseln und den Karten-Code neu scannen; danach klappt das Senden

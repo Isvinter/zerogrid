@@ -244,9 +244,8 @@ Das iPhone holt sich von dort Regionen und Routen, siehe „iOS“ weiter unten.
 
 ### Touren von Trail empfangen
 
-Base nimmt Touren von gekoppelten Geräten an. Die Seite von Base ist fertig und mit dem
-Testprogramm `tour-send` (siehe unten) getestet. **Trail kann noch nichts senden:** Der Rust-Kern
-kann koppeln und senden, die Bedienung in Trail kommt mit Meilenstein 2 und steht noch aus.
+Base nimmt Touren von gekoppelten Geräten an: von Trail auf dem iPhone (siehe [iOS](#ios)) und
+vom Testprogramm `tour-send` (siehe unten). Sky kann noch nichts senden.
 
 **Einrichten:** Unter **Karten → Im Heimnetz freigeben** die Freigabe einschalten. „Beim Start von
 Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nach einem Neustart aus.
@@ -475,7 +474,8 @@ Die iOS-App (`apps/trail/`, SwiftUI und MapLibre Native) zeigt die Sommer- und W
 samt Hangneigung und Höhenlinien offline aus installierten Regionen, dazu die eigene
 Position. Routen plant sie ohne Netz, mit Valhalla in der App (valhalla-mobile) und der
 Planungslogik des Rust-Kerns. Regionen und Routen holt sie im Heimnetz vom Desktop, ohne
-Kabel. Touren zeichnet sie mit Abschnitten je Sportart und erkannten Rasten auf.
+Kabel. Touren zeichnet sie mit Abschnitten je Sportart und erkannten Rasten auf und sendet sie
+im Heimnetz an Base.
 
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
@@ -496,7 +496,10 @@ iPhone läuft die Abnahme mit der dort installierten Region:
 Die Tests der Regionsverwaltung und der Routen vom Desktop laden über echtes HTTP: `test.sh`
 startet dafür zweimal `share-serve` (die Freigabe ohne Desktop-App, aus `crates/core-share`)
 mit der Testregion `mini` und einer Route, auf Port 8766 und gedrosselt auf 8767
-(`SHARE_PORT` wählt einen anderen ersten Port). Diese Tests beginnen mit `-resetData` und
+(`SHARE_PORT` wählt einen anderen ersten Port). Für die Tests des Sendens an Base startet es je
+Test einen eigenen `share-serve --pair` mit eigenem Ordner, ab Port `SHARE_PORT + 2` (8768), und
+gibt den Kopplungscode nur an diesen Test weiter. Im Simulator geht das von selbst; mit
+`DEVICE` werden diese Tests übersprungen. Diese Tests beginnen mit `-resetData` und
 löschen damit Regionen und Routen der App. Im Simulator ist das gewollt, auf einem iPhone mit
 eigenen Daten nicht: dort nur gezielt mit `-only-testing:` laufen lassen.
 
@@ -528,12 +531,35 @@ Netzwerk und auf die Kamera.
 iPhone gelöscht“ (holt sie zurück) oder „Auf dem iPhone geändert“. Im letzten Fall kommt die
 Desktop-Fassung als Kopie „… (Desktop)“ dazu, und die eigene Fassung bleibt.
 
-**Touren an Base senden (mit Meilenstein 2, noch nicht in Trail):** Trail soll Touren einzeln
-oder gesammelt an Base senden, mit Fortschritt, Abbruch und dem Stand je Tour („nicht gesendet“,
-„gesendet“, „Unvollständig gesendet“, „Neues seit dem Senden“, „In Base bestätigen“, „In Base
-gelöscht“). Gekoppelt wird bei den Karten mit „Mit Base koppeln“ und dem Code aus „Gerät
-koppeln“ in Base. Diese Bedienung gibt es noch nicht; was schon da ist, ist die Schnittstelle
-im Kern (`crates/core-ffi`, `crates/core-app`) und Base, siehe oben.
+**Touren an Base senden:** Einmal koppeln: In Base unter **Karten → Im Heimnetz freigeben**
+„Gerät koppeln“ wählen, in Trail unter „Regionen“ im Abschnitt „Touren an Base senden“ **„Mit Base
+koppeln“** tippen und den QR-Code scannen. Danach steht dort „Mit Base gekoppelt“ mit der
+Adresse. „Kopplung aufheben“ (nach Rückfrage, nicht während des Sendens) nimmt sie zurück.
+
+- **Einzeln:** In einer Tour sendet **„An Base senden“** (über „Tour exportieren“) diese eine Tour.
+  Ohne Kopplung öffnet der Knopf den Scanner; danach noch einmal tippen.
+- **Gesammelt:** Über der Liste „Tracks“ sendet **„Neue an Base senden (n)“** alle Touren, die
+  noch nicht gesendet sind oder seit dem Senden Neues haben. Eine Tour mit offener Rückfrage
+  nimmt es nur mit, wenn sie seit der Frage Neues hat. In Base gelöschte Touren überspringt es.
+  Danach steht eine Zusammenfassung da, etwa „3 gesendet · 1 in Base bestätigen“.
+- **Während des Sendens** zeigt Trail die Phase („Wird mit Base abgeglichen …“, „Paket wird
+  gebaut …“, „Wird gesendet … 42 %“, „Base importiert …“) und „Abbrechen“. Der Bildschirm bleibt
+  an. Im Hintergrund nutzt Trail die Zeit, die iOS gewährt, und pausiert dann. Eine
+  unterbrochene Tour (WLAN weg, App im Hintergrund, Base neu gestartet) setzt beim nächsten
+  Senden dort fort, wo sie stand. Nach dem Abschalten des WLANs dauert es etwa 10–20 s, bis
+  Trail die Unterbrechung meldet.
+- **Stand je Tour** (nur mit Kopplung, in der Liste und in der Tour): „nicht gesendet“,
+  „gesendet“, „Unvollständig gesendet“ (in der Tour mit der Zahl der Fotos oder Notizen, die
+  Base nicht übernommen hat), „Neues seit dem Senden“, „In Base bestätigen“ (Base wartet auf
+  „Ja“ oder „Nein“) und „In Base gelöscht“.
+- **Fehler** stehen unter dem Knopf, etwa wenn Base nicht erreichbar ist, das Gerät in Base
+  entfernt wurde (dann neu koppeln) oder der Zugriff aufs lokale Netzwerk verboten ist (dann in
+  den Einstellungen von iOS erlauben).
+- Die Pakete im Ausgang landen nicht im iCloud-Backup. Es geht unverschlüsselt durchs Heimnetz,
+  siehe [Touren von Trail empfangen](#touren-von-trail-empfangen).
+
+Mit einem echten iPhone und Base getestet sind Touren bis etwa 250 MB; größere Pakete (ab
+1 GB) sind noch nicht getestet.
 
 **Region per Kabel aufs iPhone bringen:** Das iPhone anschließen und im Finder unter dem Gerät →
 Dateien → Outdoor den Regionsordner (mit `manifest.json` und allen dort genannten Dateien)

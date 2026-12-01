@@ -1,6 +1,6 @@
 # Übergabe Touren von Trail nach Base an den Mac (Task 8)
 
-Stand: 2026-11-30 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Plan
+Stand: 2026-11-30, Abnahme auf dem Mac 2026-12-01 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Plan
 `docs/superpowers/plans/2026-11-30-touren-trail-nach-base.md` · Entwurf
 `docs/superpowers/specs/2026-11-30-touren-trail-nach-base-design.md`
 
@@ -34,15 +34,40 @@ Stand: 2026-11-30 · Branch `feature/tour-transfer` (von `main`, 0cfdb6e) · Pla
   example visible and correct the codes in the handover`; der Code ist seit `Resume when Base is missing the
   end of an upload` unverändert); davor, nach 7fb493a und e0d0ec8, waren es 1350 Tests und 4 ignorierte.
 
-## Weiter (erste Schritte auf dem Mac)
+## Erledigt (Mac, Meilenstein 2)
 
-1. Den Branch holen (der Nutzer pusht ihn nach Meilenstein 1).
-2. Prüfen, ob der Kern auf dem Mac baut: `cargo test --workspace --exclude zerogrid-base
-   --exclude region-builder` (das ist der erste Lauf von `core-share` mit `rustix` auf macOS).
-3. `apps/trail/scripts/build-core.sh` (iOS-Kern und Swift-Bindings, erster Lauf von `core-app` und
-   `core-ffi` mit `ureq`, `hmac` und `getrandom` für iOS), dann `xcodegen generate` in `apps/trail`.
-   Nach jeder neuen Datei wieder `xcodegen generate`.
-4. `apps/trail/scripts/test.sh` muss vor Task 9 grün sein. Dann Task 9 bis 11 nach Plan.
+Die ersten Schritte auf dem Mac sind erledigt: Branch geholt, Kern gebaut und getestet,
+`build-core.sh` und `xcodegen generate` gelaufen, `test.sh` vor Task 9 grün.
+
+- Kern auf macOS: `cargo test --workspace --exclude zerogrid-base --exclude region-builder` war der
+  erste Lauf von `core-share` mit `rustix` auf macOS. Ein Test scheiterte, weil APFS Groß- und
+  Kleinschreibung nicht unterscheidet. Den Test korrigiert e34df63 `Keep the outbox test apart from
+  case-insensitive disks`; der Code war richtig. Das ist die einzige Änderung unter `crates/` seit b6795cc.
+  An `apps/base`, `Cargo.toml` und `Cargo.lock` hat sich nichts geändert.
+- Task 9: 9c9e692 `Pair Trail with Base and run transfers`.
+- Task 10: 2ce8ac1 `Send tours to Base from Trail's list and details`, 733b40f `Keep the send views
+  readable with large text` (nach der Prüfung von Hell, OLED-Dunkel und großer Schrift).
+- `apps/trail/scripts/test.sh` ist grün: Unit-Tests und alle 93 UI-Tests, davon 4 Tests zum Senden gegen
+  `share-serve --pair`. Das Skript startet für jeden Test, der einen Code anfordert, einen eigenen
+  `share-serve --pair` mit eigenem Ordner, ab Port `SHARE_PORT + 2` (8768), und beendet ihn am Schluss.
+
+## Abnahme mit iPhone und echter Base (Task 11)
+
+Trail lief als Release-Build von 733b40f auf einem iPhone, Base auf Linux auf dem Stand b6795cc mit
+einem neuen Testordner. Die Änderungen nach b6795cc betreffen nur Trail und einen Test des Kerns
+(siehe oben), Base im Test entsprach also dem Stand dieses Branchs.
+
+- **Bestanden:** koppeln, eine kleine Tour senden und in Base „Anzeigen“, mehrere gesammelt senden.
+  Unterbrechungen (WLAN aus, Trail im Hintergrund, Base neu gestartet): Die Tour setzt jedes Mal fort und
+  erscheint genau einmal. Rückfragen zu einer geänderten und zu einer in Base gelöschten Tour, mit „Ja“
+  und „Nein“. Die Frage bleibt nach einem Neustart von Base. Karten aus Base in Trail und Sky laden, auch
+  während des Sendens.
+- **Größte Tour etwa 250 MB.** Pakete ab 1 GB sind **nicht getestet**. Plan und Entwurf nennen für die
+  Abnahme jetzt 200–300 MB.
+- **Unterbrechung melden:** Nach „WLAN aus“ oder Flugmodus dauert es etwa 10–20 s, bis Trail die
+  Unterbrechung meldet. Das ist so akzeptiert.
+- **Adresswechsel von Base** (Karten-Code neu scannen, danach senden): **nicht getestet**. Der Nutzer sieht
+  darin keinen Grund gegen den Merge.
 
 ## Für Swift wichtig
 
@@ -323,24 +348,27 @@ unset ZEROGRID_TEST_PHONE_DIR
 
 ## Offen
 
-- **Mobile und macOS gebaut?** Nein. Lokal fehlt unter Linux das Android-NDK (`cargo check -p core-app
-  -p core-ffi --target aarch64-linux-android` scheitert beim C-Compiler für SQLite:
-  `aarch64-linux-android-clang` fehlt), also keine Prüfung von `core-app` und `core-ffi` mit `ureq`,
-  `hmac` und `getrandom` für Android oder iOS und von `core-share` mit `rustix` auf macOS. Das prüfen die
-  Jobs `android-check` und `ios-check` der CI und der erste Lauf auf dem Mac (siehe oben).
+- **Vor dem Merge, auf Linux:** Task 11, Step 1 (alle Prüfungen aus Task 8 und Selbsttests aus Task 7
+  auf dem letzten Stand) und die 20 Mutationsprüfungen aus Task 5 noch einmal. Danach das Review des
+  ganzen Branchs (Task 11, Step 4).
+- **Mobile und macOS gebaut?** Ja. Die CI des Draft-PR #21 lief auf b6795cc grün (`test`,
+  `android-check` für drei Ziele, `ios-check`). Damit bauen `core-app` und `core-ffi` mit `ureq`,
+  `hmac` und `getrandom` für Android und iOS. `core-share` mit `rustix` ist auf dem Mac gebaut und
+  getestet (siehe „Erledigt (Mac)“). Lokal unter Linux fehlt weiter das Android-NDK.
 - **CI (`.github/workflows/ci.yml`):** Sie läuft bei einem Push nur auf `main` und bei jedem Pull Request
-  (`pull_request` ohne Einschränkung: geöffnet, neuer Commit, wieder geöffnet). Ein Push dieses Branchs
-  **startet nichts**, erst ein Pull Request. Die Jobs: `test` (Ubuntu: Frontend bauen, `cargo fmt`, Clippy
+  (`pull_request` ohne Einschränkung: geöffnet, neuer Commit, wieder geöffnet). Da es den Draft-PR #21
+  gibt, startet jeder Push dieses Branchs die CI. Die Jobs: `test` (Ubuntu: Frontend bauen, `cargo fmt`, Clippy
   und `cargo test` für alles außer `vario-app` und `tauri-plugin-vario-sensors`, dann `core-routing` und
   `core-app` ohne Valhalla), `android-check` (`cargo check` für drei Android-Ziele, mit `core-app` und
   `core-ffi`, nicht mit `core-share`) und `ios-check` (macOS, `aarch64-apple-ios`, mit `core-app` und
   `core-ffi`). `core-share` baut also keine CI-Prüfung auf macOS.
 - **Pause und Abbruch am Ende eines Pakets:** Beim Schreiben des Pakets wird zum Schluss synchronisiert
   (`fsync`). Das kann auf einem iPhone bei großen Paketen länger als 1 s dauern, ein Abbruch also länger als
-  die 1 s, die der Kern für das Löschen vorsieht. Auf dem iPhone mit einem großen Paket messen (Task 11).
+  die 1 s, die der Kern für das Löschen vorsieht. Bei der Abnahme (bis etwa 250 MB) fielen Pause und
+  Abbruch nicht auf. Die Zeit wurde nicht gemessen, Pakete ab 1 GB sind nicht getestet.
 - **`Expect: 100-continue`:** Stücke werden immer so gesendet, damit eine Ablehnung bei 4 MiB nicht
-  verloren geht. Das ist nur auf einem Rechner (Loopback) getestet. Im WLAN mit dem iPhone testen, auch mit
-  einem Router oder Repeater dazwischen.
+  verloren geht. Bei der Abnahme ging das im WLAN zwischen iPhone und Base. Ob ein Repeater dazwischen
+  war, ist nicht festgehalten; das ist also nicht eigens getestet.
 - **Der Nutzer prüft:** „Code kopieren“ (`OUTDOOR_PAIR_CODE_COPY=1`) und wie die neuen Teile von Base aussehen
   und mit der Tastatur zu bedienen sind (Kopplungsdialog, Geräteliste, Meldung und Rückfragen).
 - **Vor Trails Auslieferung (M3):** `Sender::result` fragt `Importing` ohne obere Grenze ab. Dazu kann ein
