@@ -335,6 +335,7 @@ fn activity_label(activity: Activity) -> &'static str {
         Activity::Hike => "Wandern",
         Activity::SkiTour => "Skitour",
         Activity::Other => "Keine Angabe",
+        Activity::Flight => "Flug",
     }
 }
 

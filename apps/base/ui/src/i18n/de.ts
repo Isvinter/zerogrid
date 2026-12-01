@@ -5,6 +5,7 @@ export const de = {
   "activity.hike": "Wandern",
   "activity.ski_tour": "Skitour",
   "activity.other": "Keine Angabe",
+  "activity.flight": "Flug",
 
   "nav.plan": "Planen",
   "nav.tours": "Touren",
@@ -333,6 +334,7 @@ export const de = {
   "error.track": "Aktion in diesem Zustand nicht möglich",
   "error.location": "Positionsquelle kann nicht gestartet werden",
   "error.no_recording": "Es läuft keine Aufzeichnung",
+  "error.flight_activity": "Flüge entstehen nur durch den Import eines Flugs",
   "error.recording_active": "Es läuft bereits eine Aufzeichnung",
   "error.nothing_interrupted": "Keine unterbrochene Aufzeichnung vorhanden",
   "error.activity_required": "Die Datei nennt keine Aktivität",

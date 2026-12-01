@@ -125,6 +125,7 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.recording_active": true,
   "error.nothing_interrupted": true,
   "error.activity_required": true,
+  "error.flight_activity": true,
   "error.io": true,
   "error.no_catalog": true,
   "error.region_io": true,

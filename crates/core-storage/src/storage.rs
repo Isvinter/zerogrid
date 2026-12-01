@@ -196,6 +196,18 @@ impl Storage {
         })
     }
 
+    /// The activity stored for a track, also of a deleted one. `None` if there
+    /// is no such track or its activity is not known to this version.
+    pub fn stored_activity(&self, id: Uuid) -> Result<Option<Activity>, StorageError> {
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT activity FROM tracks WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(stored.and_then(|a| Activity::from_str(&a).ok()))
+    }
+
     /// Removes a track with its segments, points and media for good, leaving
     /// no tombstone. Only meant to create it anew under the same id.
     pub fn purge_track(&mut self, id: Uuid) -> Result<(), StorageError> {

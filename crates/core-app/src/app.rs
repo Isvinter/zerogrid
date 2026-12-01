@@ -221,6 +221,14 @@ impl ActiveRecording {
     }
 }
 
+/// Flights are created by importing one, never recorded or chosen for a tour.
+pub(crate) fn no_flight(activity: Activity) -> Result<(), AppError> {
+    match activity {
+        Activity::Flight => Err(AppError::FlightActivity),
+        _ => Ok(()),
+    }
+}
+
 const IDLE: RecordingStatus = RecordingStatus {
     phase: RecordingPhase::Idle,
     track_id: None,
@@ -500,6 +508,7 @@ impl App {
     // --- recording --------------------------------------------------------
 
     pub fn start_recording(&self, activity: Activity) -> Result<RecordingStatus, AppError> {
+        no_flight(activity)?;
         let status = {
             let mut inner = self.shared.inner();
             if inner.recording.is_some() {
@@ -541,6 +550,7 @@ impl App {
         &self,
         activity: Activity,
     ) -> Result<RecordingStatus, AppError> {
+        no_flight(activity)?;
         let status = {
             let mut inner = self.shared.inner();
             let rec = inner.recording.as_mut().ok_or(AppError::NoRecording)?;
@@ -799,9 +809,13 @@ impl App {
         id: Uuid,
         activity: Activity,
     ) -> Result<TrackRecord, AppError> {
+        no_flight(activity)?;
         let mut inner = self.shared.inner();
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
+        }
+        if inner.storage.track(id)?.activity == Activity::Flight {
+            return Err(AppError::FlightActivity);
         }
         let mut track = inner.storage.load_track(id)?;
         let now = now_ms();
@@ -828,10 +842,14 @@ impl App {
         index: usize,
         activity: Activity,
     ) -> Result<TrackDetail, AppError> {
+        no_flight(activity)?;
         {
             let mut inner = self.shared.inner();
             if inner.recording_track() == Some(id) {
                 return Err(AppError::RecordingActive);
+            }
+            if inner.storage.track(id)?.activity == Activity::Flight {
+                return Err(AppError::FlightActivity);
             }
             let mut track = inner.storage.load_track(id)?;
             match track.segments.get(index) {
@@ -882,7 +900,19 @@ impl App {
         xml: &str,
         activity: Option<Activity>,
     ) -> Result<Vec<TrackRecord>, AppError> {
+        if let Some(activity) = activity {
+            no_flight(activity)?;
+        }
         let doc = parse_gpx(xml)?;
+        // A section the file names as a flight, too.
+        if doc
+            .tracks
+            .iter()
+            .flat_map(|t| &t.segments)
+            .any(|s| s.activity == Some(Activity::Flight))
+        {
+            return Err(AppError::FlightActivity);
+        }
         let activities: Vec<Activity> = doc
             .tracks
             .iter()

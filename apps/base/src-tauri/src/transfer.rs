@@ -555,7 +555,7 @@ pub async fn selftest_phone_track(handle: AppHandle, tour: Uuid) -> CommandResul
             .find(|section| section.reason != core_track::SegmentReason::Rest)
             .ok_or_else(|| CommandError::task(&"no section"))?;
         // The next one in line, so that each call makes another change.
-        let all = Activity::ALL;
+        let all = Activity::TOURS;
         let at = all
             .iter()
             .position(|activity| *activity == section.activity);

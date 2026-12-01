@@ -15,10 +15,23 @@ pub enum Activity {
     SkiTour,
     /// No activity given, or several in one track.
     Other,
+    /// A paraglider flight. Only an import creates one; it is neither recorded
+    /// nor chosen for a tour.
+    Flight,
 }
 
 impl Activity {
-    pub const ALL: [Activity; 5] = [
+    pub const ALL: [Activity; 6] = [
+        Activity::Bike,
+        Activity::Mtb,
+        Activity::Hike,
+        Activity::SkiTour,
+        Activity::Other,
+        Activity::Flight,
+    ];
+
+    /// The activities of tours: all but [`Activity::Flight`].
+    pub const TOURS: [Activity; 5] = [
         Activity::Bike,
         Activity::Mtb,
         Activity::Hike,
@@ -34,6 +47,7 @@ impl Activity {
             Activity::Hike => "hike",
             Activity::SkiTour => "ski_tour",
             Activity::Other => "other",
+            Activity::Flight => "flight",
         }
     }
 
@@ -42,7 +56,7 @@ impl Activity {
     /// activity every second, since it may be anything.
     pub fn location_interval_ms(self) -> u32 {
         match self {
-            Activity::Bike | Activity::Mtb | Activity::Other => 1000,
+            Activity::Bike | Activity::Mtb | Activity::Other | Activity::Flight => 1000,
             Activity::Hike | Activity::SkiTour => 3000,
         }
     }
@@ -195,5 +209,20 @@ impl Track {
             .and_then(|s| s.activity)
             .or(self.activity)
             .unwrap_or(Activity::Other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flight_is_no_tour_activity() {
+        assert_eq!("flight".parse::<Activity>(), Ok(Activity::Flight));
+        assert_eq!(Activity::Flight.as_str(), "flight");
+        assert!(!Activity::TOURS.contains(&Activity::Flight));
+        assert!(Activity::ALL.contains(&Activity::Flight));
+        assert!(Activity::TOURS.iter().all(|a| Activity::ALL.contains(a)));
+        assert_eq!(Activity::Flight.location_interval_ms(), 1000);
     }
 }

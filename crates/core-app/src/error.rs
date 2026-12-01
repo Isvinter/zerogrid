@@ -31,6 +31,8 @@ pub enum AppError {
     NothingInterrupted,
     #[error("the file does not say which activity the track is; choose one")]
     ActivityRequired,
+    #[error("flights are only created by importing a flight")]
+    FlightActivity,
     #[error("no such section, or a rest, whose activity cannot be set")]
     InvalidSection,
     #[error("a photo or note needs a fitting kind, source, file and text")]
@@ -129,6 +131,7 @@ impl AppError {
             AppError::RecordingActive => "recording_active",
             AppError::NothingInterrupted => "nothing_interrupted",
             AppError::ActivityRequired => "activity_required",
+            AppError::FlightActivity => "flight_activity",
             AppError::InvalidSection => "invalid_section",
             AppError::InvalidMedia => "invalid_media",
             AppError::MediaFile(_) | AppError::MediaNoSpace(_) | AppError::MediaEntry(_) => {

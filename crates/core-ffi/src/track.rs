@@ -37,7 +37,7 @@ pub struct RecordingInfo {
     /// "idle", "recording" or "paused".
     pub phase: String,
     pub track_id: Option<String>,
-    /// Activity of the running section: "bike", "mtb", "hike", "ski_tour" or "other".
+    /// Activity of the running section: "bike", "mtb", "hike", "ski_tour" or "other" (a flight is refused).
     pub activity: Option<String>,
     /// Whether a rest is detected; told at once when it begins or ends.
     pub resting: bool,
