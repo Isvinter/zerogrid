@@ -50,6 +50,13 @@ export function speed(metresPerSecond: number): string {
   return `${number(metresPerSecond * 3.6, 1)} km/h`;
 }
 
+/** Climb with a plus, sink with a minus, such as "−2,1 m/s". */
+export function climb(metresPerSecond: number): string {
+  const size = number(Math.abs(metresPerSecond), 1);
+  const sign = size === number(0, 1) ? "" : metresPerSecond > 0 ? "+" : "−";
+  return `${sign}${size} m/s`;
+}
+
 export function elevation(metres: number | null): string {
   return metres === null ? "–" : `${number(metres, 0)} m`;
 }

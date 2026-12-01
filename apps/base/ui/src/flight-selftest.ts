@@ -4,11 +4,15 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
+import { LngLat, LngLatBounds } from "maplibre-gl";
 import {
   api,
   type Activity,
   type FlightChange,
+  type FlightData,
+  type FlightDetail,
   type FlightEntry,
+  type FlightProfilePoint,
   type RecordingInfo,
   type ToursOverview,
   type TrackRecord,
@@ -16,7 +20,8 @@ import {
 import { checksInto, clickElement, gate, layoutProblems, openView, sleep, text, until, untilCore } from "./diagnostics";
 import { FlightEdits } from "./flight-edits";
 import { correctedTimes, type FlightLog } from "./flight-log";
-import { localInstant, localTime } from "./format";
+import { isCollapsed, PANE_KEY } from "./flight-pane";
+import { climb, distance, elevation, hours, localInstant, localTime, speed } from "./format";
 import { t } from "./i18n";
 import type { MapView } from "./map";
 import { beginOf, dayOf, localDay, matches, totals, type KindFilter, type Period, type TourItem } from "./tour-filter";
@@ -24,6 +29,8 @@ import { clock, igcName, type ToursPanel } from "./tours";
 
 /** Where the report is kept while the page is loaded again. */
 const KEY = "zerogrid.selftest.flights";
+/** The height of the map before that, with the pane below it open. */
+const HEIGHT_KEY = "zerogrid.selftest.flights.map";
 const TODAY = "2026-12-01";
 const ALL: Period = { kind: "all" };
 const FILES = ["damaged.igc", "gaggle.igc", "second.igc", "sky.igc", "sky-no-takeoff.igc"];
@@ -342,6 +349,34 @@ function localTimeRules(): unknown {
   return Object.values(results).every((ok) => ok) || results;
 }
 
+function climbTexts(): unknown {
+  const found = [1.44, -2.06, 0, -0, 0.04, -0.04, 12].map(climb).join();
+  return found === "+1,4 m/s,−2,1 m/s,0,0 m/s,0,0 m/s,0,0 m/s,0,0 m/s,+12,0 m/s" || found;
+}
+
+/** Open unless it was collapsed, whatever is stored or not readable. */
+function collapsedRules(): unknown {
+  const stored = localStorage.getItem(PANE_KEY);
+  const found: boolean[] = [];
+  for (const value of [null, "open", "", "?", "collapsed"]) {
+    if (value === null) localStorage.removeItem(PANE_KEY);
+    else localStorage.setItem(PANE_KEY, value);
+    found.push(isCollapsed());
+  }
+  const read = Storage.prototype.getItem;
+  Storage.prototype.getItem = () => {
+    throw new Error("locked");
+  };
+  try {
+    found.push(isCollapsed());
+  } finally {
+    Storage.prototype.getItem = read;
+  }
+  if (stored === null) localStorage.removeItem(PANE_KEY);
+  else localStorage.setItem(PANE_KEY, stored);
+  return found.join() === "false,false,false,false,true,false" || found;
+}
+
 function igcNames(): unknown {
   const names = [
     igcName("Flymaster,Test", "Flug"),
@@ -452,6 +487,34 @@ export async function flightSelfTest(
     return [box.left + box.width / 2, box.top + box.height / 2];
   };
 
+  const box = (id: string) => el(id).getBoundingClientRect();
+  /** Also if it is out of view. */
+  const visible = (id: string) => el(id).getClientRects().length > 0;
+  const values = () => [...el("flight-values").children].map((one) => one.querySelector("dd")!.textContent ?? "");
+  /** The point of the profile on the map. */
+  const cursor = () => document.querySelector<HTMLElement>(".profile-cursor");
+  /** Moves the mouse over the profile or, with `null`, away from it. */
+  const pointAt = (part: number | null) => {
+    const svg = el("flight-chart").querySelector("svg")!;
+    if (part === null) {
+      svg.dispatchEvent(new PointerEvent("pointerleave"));
+      return;
+    }
+    svg.scrollIntoView({ block: "center" });
+    const { left, top, width, height } = svg.getBoundingClientRect();
+    const at = { clientX: left + width * part, clientY: top + height / 2, bubbles: true };
+    document.elementFromPoint(at.clientX, at.clientY)!.dispatchEvent(new PointerEvent("pointermove", at));
+  };
+  /** The flight open now is loaded again with these changes. */
+  const reloadWith = async (change: (flight: FlightDetail) => void) => {
+    const { id } = tours.selected()!.record;
+    api.trackDetail = async (one) => {
+      const detail = await real.trackDetail(one);
+      if (one === id) change(detail.flight!);
+      return detail;
+    };
+    await tours.received(id);
+  };
   const input = (id: string) => el<HTMLInputElement>(id);
   const flightOf = async (id: string) => (await real.trackDetail(id)).flight!;
   /** Types without leaving the field. */
@@ -519,6 +582,8 @@ export async function flightSelfTest(
       await run("edits_rules", editsRules);
       await run("local_time_rules", async () => localTimeRules());
       await run("igc_names", async () => igcNames());
+      await run("climb_texts", async () => climbTexts());
+      await run("collapsed_rules", async () => collapsedRules());
 
       await check("start_value_first", async () => {
         const before = [el("flight-total").hidden, text("track-list")].join();
@@ -660,11 +725,46 @@ export async function flightSelfTest(
         return right || { meta, unconfirmed, lines, boxes, order };
       });
 
+      await run("collapse", async () => {
+        await open(await flightAt(14, 15));
+        const before = box("map").height;
+        sessionStorage.setItem(HEIGHT_KEY, String(before));
+        clickElement(el("flight-pane-toggle"));
+        return box("map").height > before + 100 || { before, after: box("map").height };
+      });
       sessionStorage.setItem(KEY, JSON.stringify(report));
       location.reload();
       return;
     }
     sessionStorage.removeItem(KEY);
+
+    await check("collapse_is_kept", async () => {
+      const before = Number(sessionStorage.getItem(HEIGHT_KEY));
+      await open(await flightAt(14, 15));
+      const toggle = el("flight-pane-toggle");
+      const state = () =>
+        [toggle.ariaExpanded, visible("flight-pane"), visible("flight-values"), visible("flight-chart")].join();
+      const collapsed = state();
+      // Only the header line.
+      const line = box("flight-pane").height - el("flight-pane").querySelector("header")!.offsetHeight;
+      const higher = box("map").height;
+      const canvas = view.map.getCanvas().clientHeight;
+      await sleep(800); // The map glides to the flight.
+      const camera = JSON.stringify(view.camera());
+      clickElement(toggle);
+      const open2 = state();
+      const back = box("map").height;
+      const right =
+        collapsed === "false,true,false,false" &&
+        line <= 2 &&
+        higher > before + 100 &&
+        Math.abs(canvas - higher) < 2 &&
+        open2 === "true,true,true,true" &&
+        Math.abs(back - before) < 2 &&
+        JSON.stringify(view.camera()) === camera;
+      await tours.select(null);
+      return right || { before, collapsed, line, higher, canvas, open2, back };
+    });
 
     await check("question_survives_reload_and_focus", async () => {
       await until("question shown", () => questions().length === 1);
@@ -2052,6 +2152,365 @@ export async function flightSelfTest(
         !found[2]!.includes("IGC") &&
         found.every((question) => question.includes("Der Flug"));
       return (right && still) || { found, still };
+    });
+
+    await check("pane_values", async () => {
+      const gaggle = await flightAt(14, 13);
+      await open(gaggle);
+      tours.showTab("logbook");
+      const labels = [...el("flight-values").querySelectorAll("dt")].map((one) => one.textContent).join("|");
+      const both = (a: string, b: string) => `${a} / ${b}`;
+      const textsOf = (data: FlightData, about: string) => [
+        hours(data.duration_s),
+        both(clock(data.start_ms), clock(data.end_ms)),
+        both(elevation(data.start_altitude_m), elevation(data.end_altitude_m)),
+        elevation(data.max_altitude_m),
+        elevation(data.start_altitude_m! - data.end_altitude_m!),
+        distance(data.distance_m),
+        distance(data.straight_distance_m),
+        speed(data.avg_speed_mps),
+        about + climb(data.max_climb_mps!),
+        about + climb(data.min_climb_mps!),
+      ];
+      const before = await flightOf(gaggle);
+      const first = values();
+      const firstWanted = textsOf(before.data!, "ungefähr ");
+      const firstChart = text("flight-chart");
+      await click(radio(1));
+      await until("second chosen", () => radio(1).checked && !radio(1).disabled);
+      const second = values();
+      const after = await flightOf(gaggle);
+      const secondWanted = textsOf(after.data!, "");
+      const changed = !el("flight-pane").textContent!.includes("ungefähr") && first.join() !== second.join();
+      await click(radio(0));
+      await until("first chosen", () => radio(0).checked && !radio(0).disabled);
+      const right =
+        labels ===
+          "Flugzeit|Start / Landung|Höhe Start / Landung|Höchster Punkt|Höhenunterschied|Geflogene Strecke|" +
+            "Start bis Landung (Luftlinie)|Ø Geschwindigkeit|Max. Steigen|Max. Sinken" &&
+        first.length === 10 &&
+        first.join("|") === firstWanted.join("|") &&
+        !firstChart.includes("ungefähr") &&
+        second.join("|") === secondWanted.join("|") &&
+        values().join() === first.join() &&
+        before.recordings[0]!.active &&
+        after.recordings[1]!.active;
+      return (right && changed) || { labels, first, firstWanted, firstChart, second, secondWanted, changed };
+    });
+
+    await check("no_climb", async () => {
+      await open(await flightAt(14, 15));
+      const [climbs, sinks] = values().slice(8);
+      return (climbs === "kein Steigen" && sinks === "−1,0 m/s") || { climbs, sinks };
+    });
+
+    await check("pane_edges", async () => {
+      await open(await flightAt(14, 15));
+      const found: Record<string, unknown> = {};
+      const expect = (name: string, ok: boolean, what: unknown) => {
+        if (!ok) found[name] = what;
+      };
+      const odd = () => /NaN|Infinity|undefined|null|[-−]0(?![\d,])/.exec(el("flight-pane").innerHTML)?.[0] ?? null;
+      const about = () => values().map((one) => (one.includes("ungefähr") ? "x" : "-")).join("");
+      await reloadWith(({ data, profile }) => {
+        Object.assign(data!, { altitude_source: "pressure", climb_source: "pressure", start_altitude_m: -30, end_altitude_m: 20 });
+        profile[0]!.ele = -30;
+      });
+      expect("pressure", about() === "--xxx-----" && values()[2] === "ungefähr −30 m / 20 m" && values()[4] === "ungefähr −50 m", values());
+      const range = text("flight-chart");
+      pointAt(0);
+      const hover = text("flight-chart");
+      expect("pressure_profile", range.startsWith("ungefähr −30 m – ") && hover.startsWith("ungefähr −30 m · "), { range, hover });
+      await reloadWith(({ data, profile }) => {
+        Object.assign(data!, { altitude_source: "gps", start_altitude_m: -0.3, end_altitude_m: 0, max_altitude_m: -0.3 });
+        for (const point of profile) point.ele = -0.3;
+      });
+      const zeros = values().slice(2, 5).join("|");
+      const zeroRange = text("flight-chart");
+      pointAt(0.5);
+      const zeroHover = text("flight-chart");
+      expect(
+        "zero",
+        zeros === "0 m / 0 m|0 m|0 m" && zeroRange.startsWith("0 m – 0 m") && zeroHover.startsWith("0 m · ") && odd() === null,
+        { zeros, zeroRange, zeroHover, odd: odd() },
+      );
+      await reloadWith(({ data }) => Object.assign(data!, { climb_source: "gps", max_climb_mps: 0, min_climb_mps: 0 }));
+      expect("level", values().slice(8).join() === "kein Steigen,kein Sinken", values());
+      await reloadWith(({ data, profile }) => {
+        const unknown = ["duration_s", "distance_m", "straight_distance_m", "avg_speed_mps", "altitude_source", "climb_source"];
+        const heights = ["start_altitude_m", "end_altitude_m", "max_altitude_m", "max_climb_mps", "min_climb_mps"];
+        for (const key of [...unknown, ...heights]) Object.assign(data!, { [key]: null });
+        Object.assign(data!, { start_ms: 1e18, end_ms: 1e18, avg_speed_mps: Infinity });
+        for (const point of profile) point.ele = null;
+      });
+      expect("missing", values().join("|") === "–|– / –|– / –|–|–|–|–|–|–|–" && odd() === null, [values(), odd()]);
+      expect("no_altitude", text("flight-chart") === "Keine Höhe aufgezeichnet", text("flight-chart"));
+      const some = (change: (points: FlightProfilePoint[]) => void, count: number) =>
+        reloadWith((flight) => {
+          flight.profile.length = count;
+          change(flight.profile);
+        });
+      await some(() => undefined, 2);
+      pointAt(0.99);
+      expect("two_points", cursor() !== null && odd() === null, odd());
+      await some((points) => points.forEach((point) => (point.ele = 0)), 50);
+      pointAt(0.5);
+      expect("level_profile", cursor() !== null && odd() === null, odd());
+      await some((points) => points.forEach((point) => (point.time_ms = points[0]!.time_ms)), 50);
+      expect("same_time", visible("flight-pane") && cursor() === null && odd() === null, odd());
+      await some((points) => [0, 1, 10, 20, 49].forEach((i) => (points[i]!.ele = null)), 50);
+      pointAt(0.2);
+      expect("gaps", cursor() !== null && odd() === null, odd());
+      // A whole day with a point each second and more.
+      await reloadWith(({ profile }) => {
+        const [first] = profile;
+        profile.length = 0;
+        for (let i = 0; i < 130_000; i++) profile.push({ ...first!, time_ms: first!.time_ms + i * 1000, ele: i % 1000 });
+      });
+      expect("long", text("flight-chart").startsWith("0 m – 999 m"), text("flight-chart").slice(0, 60));
+      await reloadWith((flight) => (flight.data = null));
+      expect("no_data", !visible("flight-pane"), "shown");
+      await reloadWith((flight) => (flight.profile = []));
+      expect("no_points", !visible("flight-pane"), "shown");
+      const { id } = tours.selected()!.record;
+      api.trackDetail = async (one) => ({ ...(await real.trackDetail(one)), flight: null });
+      await tours.received(id);
+      expect("no_flight", !visible("flight-pane"), "shown");
+      api.trackDetail = real.trackDetail;
+      await tours.received(id);
+      expect("back", visible("flight-pane") && values().length === 10, values());
+      // An unconfirmed one with a track has it as well.
+      await open(await flightAt(14, 17));
+      expect("unconfirmed", visible("flight-pane") && visible("flight-values"), "hidden");
+      return Object.keys(found).length === 0 || found;
+    });
+
+    await check("profile_hover", async () => {
+      const [gaggle, sky] = [await flightAt(14, 13), await flightAt(14, 15)];
+      await open(gaggle);
+      await sleep(700); // The map glides to the flight.
+      const { profile } = await flightOf(gaggle);
+      const scale = text("flight-chart");
+      pointAt(0.5);
+      const half = (profile[0]!.time_ms + profile[profile.length - 1]!.time_ms) / 2;
+      const wanted = profile.reduce((a, b) => (Math.abs(b.time_ms - half) < Math.abs(a.time_ms - half) ? b : a));
+      await sleep(50);
+      const map = view.map.getCanvas().getBoundingClientRect();
+      const at = cursor()?.getBoundingClientRect();
+      const shown = at && view.map.unproject([at.left + at.width / 2 - map.left, at.top + at.height / 2 - map.top]);
+      const off = shown ? Math.round(shown.distanceTo(new LngLat(wanted.lon, wanted.lat))) : null;
+      const hover = text("flight-chart");
+      pointAt(null);
+      const gone: unknown[] = [cursor() === null && text("flight-chart") === scale];
+      const leaveBy = async (leave: () => unknown) => {
+        pointAt(0.5);
+        const there = cursor() !== null;
+        await leave();
+        gone.push(there && cursor() === null);
+      };
+      await leaveBy(() => clickElement(el("flight-pane-toggle")));
+      clickElement(el("flight-pane-toggle"));
+      await leaveBy(() => openView("plan"));
+      // Not the point of the route planner.
+      view.showProfileCursor(wanted);
+      await tours.received(gaggle);
+      const routes = cursor() !== null;
+      view.showProfileCursor(null);
+      await openView("tours");
+      await leaveBy(() => tours.received(gaggle));
+      await leaveBy(() => clickElement(row(sky).querySelector<HTMLElement>(".name")!));
+      await until("other flight", () => tours.selected()?.record.id === sky);
+      const right =
+        off !== null &&
+        off <= 100 &&
+        hover.startsWith(`${elevation(wanted.ele)} · ${clock(wanted.time_ms)}`) &&
+        scale.endsWith(hours((profile[profile.length - 1]!.time_ms - profile[0]!.time_ms) / 1000));
+      return (right && routes && gone.every((one) => one === true)) || { off, hover, scale, gone, routes };
+    });
+
+    await check("pane_visibility", async () => {
+      const gaggle = await flightAt(14, 13);
+      const before = new Set(rowIds());
+      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      const tour = rowIds().find((id) => !before.has(id))!;
+      const found: unknown[] = [];
+      /** The map fills what the pane leaves, and has taken over its size at once. */
+      const look = (pane: boolean) => {
+        const free = window.innerHeight - (pane ? box("flight-pane").height : 0);
+        const heights = [box("map").height, view.map.getCanvas().clientHeight];
+        const right = visible("flight-pane") === pane && heights.every((height) => Math.abs(height - free) < 2);
+        found.push(right || { pane, free, heights });
+      };
+      look(false);
+      await open(gaggle);
+      look(true);
+      // The flight was brought into the part of the map that is left.
+      await sleep(800);
+      const points = tours.selected()!.line.flat();
+      const bounds = points.reduce((b, p) => b.extend(p), new LngLatBounds(points[0]!, points[0]!));
+      const wanted = view.map.cameraForBounds(bounds, { padding: 60, maxZoom: 16 })!;
+      const middle = view.map.project(bounds.getCenter());
+      const fitted =
+        Math.abs(view.map.getZoom() - wanted.zoom!) < 0.01 && Math.abs(middle.y - box("map").height / 2) < 2;
+      let moves = 0;
+      view.onOtherMove(() => moves++);
+      const camera = JSON.stringify(view.camera());
+      await openView("plan");
+      look(false);
+      await sleep(200);
+      await openView("tours");
+      look(true);
+      await sleep(200);
+      // Neither the place nor what the search knows of the map changes.
+      const still = JSON.stringify(view.camera()) === camera && moves === 0;
+      await open(handId);
+      look(false);
+      await open(tour);
+      look(false);
+      await open(gaggle);
+      look(true);
+      // From one flight to the next one the map keeps its size.
+      const sizes: number[] = [];
+      const observer = new ResizeObserver(() => sizes.push(box("map").height));
+      observer.observe(el("map"));
+      await sleep(100);
+      const begin = sizes.length;
+      await open(await flightAt(14, 15));
+      await sleep(700);
+      const jumps = sizes.length - begin;
+      observer.disconnect();
+      look(true);
+      // Nothing of a flight stays while another one is loaded, or cannot be.
+      const held = gate();
+      api.trackDetail = async (id) => {
+        await held.opened;
+        return real.trackDetail(id);
+      };
+      clickElement(row(gaggle).querySelector<HTMLElement>(".name")!);
+      const empty = getComputedStyle(el("flight-values")).visibility === "hidden" && cursor() === null;
+      await sleep(600);
+      look(false);
+      held.open();
+      await until("flight shown", () => tours.selected()?.record.id === gaggle);
+      look(true);
+      api.trackDetail = real.trackDetail;
+      await open(tour);
+      await remove(tour);
+      await until("tour gone", () => tours.selected() === null);
+      look(false);
+      const all = found.every((one) => one === true);
+      return (all && fitted && still && jumps === 0 && empty) || { found, fitted, still, moves, jumps, empty };
+    });
+
+    await check("photos_tab", async () => {
+      const [gaggle, sky] = [await flightAt(14, 13), await flightAt(14, 15)];
+      const strip = el("filmstrip");
+      const photos = () => [...strip.querySelectorAll<HTMLElement>("button[data-id]")];
+      const state = () =>
+        [
+          visible("flight-tabs") ? "tabs" : "none",
+          visible("flight-photos-add") ? "add" : "",
+          el("flight-tab-data").ariaSelected === "true" ? "data" : "photos",
+          visible("flight-data") ? "data" : "",
+          visible("filmstrip") ? strip.parentElement!.id : "",
+        ].join();
+      const before = new Set(rowIds());
+      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      const tour = rowIds().find((id) => !before.has(id))!;
+      const found = [state()];
+      await open(sky);
+      found.push(state());
+      await tours.importPaths([photo]);
+      await until("photo there", () => photos().length === 1);
+      found.push(state());
+      clickElement(el("flight-tab-photos"));
+      found.push(state());
+      // The same flight again and another section change nothing.
+      await tours.received(sky);
+      found.push(state());
+      await openView("plan");
+      const elsewhere = visible("filmstrip") || visible("flight-pane");
+      await openView("tours");
+      found.push(state());
+      clickElement(photos()[0]!);
+      await tours.received(sky);
+      const viewer = !el("photo-viewer").hidden && el("map-wrap").contains(el("photo-viewer"));
+      const marked = photos()[0]!.classList.contains("selected");
+      // The tab has no say in the view.
+      clickElement(el("flight-tab-data"));
+      const stays = !el("photo-viewer").hidden;
+      clickElement(el("flight-tab-photos"));
+      clickElement(el("photo-close"));
+      await open(tour);
+      found.push(state());
+      await open(sky);
+      found.push(state());
+      await open(gaggle);
+      found.push(state());
+      await open(sky);
+      clickElement(el("flight-tab-photos"));
+      clickElement(photos()[0]!);
+      clickElement(el("photo-delete"));
+      await until("photo deleted", () => photos().length === 0);
+      found.push(state());
+      await remove(tour);
+      const wanted = [
+        "none,,data,,map-wrap",
+        "none,add,data,data,",
+        "tabs,,data,data,",
+        "tabs,,photos,,flight-photos",
+        "tabs,,photos,,flight-photos",
+        "tabs,,photos,,flight-photos",
+        "none,,data,,map-wrap",
+        "tabs,,data,data,",
+        "none,add,data,data,",
+        "none,add,data,data,",
+      ];
+      const right = found.join("|") === wanted.join("|") && !elsewhere && viewer && marked && stays;
+      return right || { found, wanted, elsewhere, viewer, marked, stays };
+    });
+
+    await check("small_window", async () => {
+      const sky = await flightAt(14, 15);
+      await open(sky);
+      // The tours before had another tab.
+      tours.showTab("logbook");
+      await tours.importPaths([photo]);
+      await until("tabs there", () => visible("flight-tabs"));
+      const page = document.body.style;
+      const found: Record<string, unknown> = {};
+      try {
+        // As large as the page would be in such a window; from here the window itself cannot be resized.
+        [page.width, page.height] = ["1000px", "600px"];
+        await sleep(200);
+        const heights = [box("map").height, box("flight-pane").height];
+        if (heights[0]! < 300 || Math.abs(heights[1]! - 226) > 1) found.heights = heights;
+        const body = el("flight-pane-body");
+        for (const one of el("flight-values").children) {
+          one.scrollIntoView({ block: "nearest" });
+          const [inner, outer] = [one.getBoundingClientRect(), body.getBoundingClientRect()];
+          const inside = inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1 && inner.right <= outer.right + 1;
+          if (!inside || one.scrollWidth > one.clientWidth + 1) found[one.textContent!] = [inner, outer];
+        }
+        if (body.scrollWidth > body.clientWidth) found.wide = body.scrollWidth;
+        clickElement(el("flight-tab-photos"));
+        clickElement(el("filmstrip").querySelector<HTMLElement>("button[data-id]")!);
+        await until("photo open", () => !el("photo-viewer").hidden);
+        await sleep(600);
+        const [inner, outer] = [box("photo-viewer"), box("map-wrap")];
+        const inside =
+          inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom;
+        if (!inside || inner.height < 100) found.viewer = [inner, outer];
+        // Never more than 40 %.
+        page.height = "500px";
+        await sleep(200);
+        if (Math.abs(box("flight-pane").height - 200) > 1) found.limit = box("flight-pane").height;
+      } finally {
+        [page.width, page.height] = ["", ""];
+      }
+      clickElement(el("photo-delete"));
+      await until("photo deleted", () => !visible("flight-tabs"));
+      return Object.keys(found).length === 0 || found;
     });
 
     await check("choose_correct_detach", async () => {

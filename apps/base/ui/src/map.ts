@@ -467,9 +467,21 @@ export class MapView {
   /** Where the rectangle was grabbed for moving, and where it was then. */
   private grab: { at: [number, number]; area: Bbox } | null = null;
   followPosition = true;
+  /** The size of the page's map the map has taken over, see `takeSize`. */
+  private size: string;
 
   constructor(container: string) {
-    this.map = new MapLibreMap({ container, style: EMPTY_STYLE, center: [11.57, 47.68], zoom: 11, maxZoom: 19 });
+    this.map = new MapLibreMap({
+      container,
+      style: EMPTY_STYLE,
+      center: [11.57, 47.68],
+      zoom: 11,
+      maxZoom: 19,
+      // Done below: MapLibre would take over the size once more after `resize`, as another move.
+      trackResize: false,
+    });
+    this.size = this.pageSize();
+    new ResizeObserver(() => this.takeSize()).observe(this.map.getContainer());
     this.map.addControl(new NavigationControl(), "top-right");
     this.map.addControl(new ScaleControl({ unit: "metric" }), "bottom-right");
 
@@ -1137,6 +1149,31 @@ export class MapView {
   /** Moves the map to a search result, close enough to see the streets around it. */
   flyToResult(at: LatLon): void {
     this.moveTo({ center: [at.lon, at.lat], zoom: Math.max(this.map.getZoom(), 15) });
+  }
+
+  /**
+   * Takes over a new size of the map in the page at once, so that what follows
+   * (e.g. `fitLine`) counts on it. Middle and zoom stay, and it is no move for
+   * `onOtherMove`.
+   */
+  resize(): void {
+    this.takeSize({ searchMove: true });
+  }
+
+  private takeSize(eventData?: { searchMove: boolean }): void {
+    const size = this.pageSize();
+    if (size === this.size) return;
+    this.size = size;
+    this.map.resize(eventData);
+    // The canvas is empty until it is drawn again.
+    this.map.redraw();
+    // WebKitGTK may not show that first picture: without another one the map stays blank.
+    requestAnimationFrame(() => this.map.triggerRepaint());
+  }
+
+  private pageSize(): string {
+    const { clientWidth, clientHeight } = this.map.getContainer();
+    return `${clientWidth}x${clientHeight}`;
   }
 
   /** Marks the place the pointer is at in the elevation profile; `null` hides the mark. */

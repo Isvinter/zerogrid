@@ -373,52 +373,73 @@
 
       <p id="message" role="status"></p>
     </aside>
-    <div id="map-wrap">
-      <main id="map"></main>
-      <div id="photo-viewer" class="floating" role="dialog" hidden>
-        <header>
-          <div>
-            <strong id="photo-title"></strong>
-            <span id="photo-date" class="meta"></span>
-          </div>
-          <button id="photo-close" type="button" class="icon"></button>
-        </header>
-        <img id="photo-image" alt="" />
-        <footer>
-          <button id="photo-prev" type="button" class="icon"></button>
-          <button id="photo-delete" type="button" class="icon danger"></button>
-          <button id="photo-next" type="button" class="icon"></button>
-        </footer>
-        <p id="photo-details" class="meta"></p>
-        <div class="photo-resize" data-edge="left"></div>
-        <div class="photo-resize" data-edge="bottom"></div>
-        <div class="photo-resize" data-edge="corner"></div>
-      </div>
-      <div id="photo-hover" class="floating" hidden></div>
-      <div id="filmstrip" class="floating" hidden></div>
-      <details id="map-menu">
-        <summary data-i18n="maps.menu"></summary>
-        <label class="field">
-          <span data-i18n="maps.style"></span>
-          <select id="map-style"></select>
-        </label>
-        <div id="slope-controls" hidden>
-          <label class="field">
-            <span data-i18n="maps.slope"></span>
-            <input id="slope-opacity" type="range" min="0" max="100" step="5" value="60" />
-          </label>
-          <ul id="slope-legend" class="legend">
-            <li><i style="background: #f7e13c"></i>30–35°</li>
-            <li><i style="background: #f59500"></i>35–40°</li>
-            <li><i style="background: #e0241c"></i>40–45°</li>
-            <li><i style="background: #8e3fa8"></i>&gt; 45°</li>
-          </ul>
+    <div id="main-column">
+      <div id="map-wrap">
+        <main id="map"></main>
+        <div id="photo-viewer" class="floating" role="dialog" hidden>
+          <header>
+            <div>
+              <strong id="photo-title"></strong>
+              <span id="photo-date" class="meta"></span>
+            </div>
+            <button id="photo-close" type="button" class="icon"></button>
+          </header>
+          <img id="photo-image" alt="" />
+          <footer>
+            <button id="photo-prev" type="button" class="icon"></button>
+            <button id="photo-delete" type="button" class="icon danger"></button>
+            <button id="photo-next" type="button" class="icon"></button>
+          </footer>
+          <p id="photo-details" class="meta"></p>
+          <div class="photo-resize" data-edge="left"></div>
+          <div class="photo-resize" data-edge="bottom"></div>
+          <div class="photo-resize" data-edge="corner"></div>
         </div>
-        <details id="legend">
-          <summary data-i18n="legend.title"></summary>
-          <ul id="legend-list" class="lines"></ul>
+        <div id="photo-hover" class="floating" hidden></div>
+        <div id="filmstrip" class="floating" hidden></div>
+        <details id="map-menu">
+          <summary data-i18n="maps.menu"></summary>
+          <label class="field">
+            <span data-i18n="maps.style"></span>
+            <select id="map-style"></select>
+          </label>
+          <div id="slope-controls" hidden>
+            <label class="field">
+              <span data-i18n="maps.slope"></span>
+              <input id="slope-opacity" type="range" min="0" max="100" step="5" value="60" />
+            </label>
+            <ul id="slope-legend" class="legend">
+              <li><i style="background: #f7e13c"></i>30–35°</li>
+              <li><i style="background: #f59500"></i>35–40°</li>
+              <li><i style="background: #e0241c"></i>40–45°</li>
+              <li><i style="background: #8e3fa8"></i>&gt; 45°</li>
+            </ul>
+          </div>
+          <details id="legend">
+            <summary data-i18n="legend.title"></summary>
+            <ul id="legend-list" class="lines"></ul>
+          </details>
         </details>
-      </details>
+      </div>
+      <div id="flight-pane" role="region" hidden>
+        <header>
+          <span id="flight-pane-title" data-i18n="pane.title"></span>
+          <div id="flight-tabs" class="tabs" role="tablist" hidden>
+            <button id="flight-tab-data" type="button" role="tab" aria-controls="flight-data" data-i18n="pane.title"></button>
+            <button id="flight-tab-photos" type="button" role="tab" aria-controls="flight-photos" data-i18n="pane.tab.photos"></button>
+          </div>
+          <button id="flight-photos-add" type="button" data-i18n="pane.add_photos"></button>
+          <button id="flight-pane-toggle" type="button" class="icon" aria-controls="flight-pane-body"></button>
+        </header>
+        <!-- Can have the focus so that the keys scroll it. -->
+        <div id="flight-pane-body" tabindex="0">
+          <div id="flight-data" role="tabpanel" aria-labelledby="flight-tab-data">
+            <div id="flight-chart"></div>
+            <dl id="flight-values" class="stats"></dl>
+          </div>
+          <div id="flight-photos" role="tabpanel" aria-labelledby="flight-tab-photos" hidden></div>
+        </div>
+      </div>
     </div>
     <dialog id="pair-dialog" aria-labelledby="pair-title">
       <h2 id="pair-title" data-i18n="pair.title"></h2>

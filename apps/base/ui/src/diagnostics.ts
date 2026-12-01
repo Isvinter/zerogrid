@@ -4071,14 +4071,14 @@ async function photoSizeSelfTest(
     try {
       resizeTo(600, 500);
       found.push(savedIs(600, 500) || saved());
-      wrap.style.flex = "0 0 600px";
+      el("main-column").style.flex = "0 0 600px";
       await until("smaller", () => Math.abs(photoViewSize().width - 348) <= 1, 3000).catch(() => undefined);
       found.push(sameSize(photoViewSize(), { width: 348, height: 500 }) || photoViewSize());
       found.push(savedIs(600, 500) || saved());
       drag(photoGrip("bottom"), 0, -50);
       found.push(savedIs(600, 450) || saved());
     } finally {
-      wrap.style.flex = "";
+      el("main-column").style.flex = "";
     }
     await until("larger again", () => Math.abs(photoViewSize().width - 600) <= 1, 3000).catch(() => undefined);
     found.push(sameSize(photoViewSize(), { width: 600, height: 450 }) || photoViewSize());
@@ -4104,7 +4104,7 @@ async function photoSizeSelfTest(
     const found: unknown[] = [];
     try {
       resizeTo(600, 500);
-      wrap.style.flex = "0 0 600px";
+      el("main-column").style.flex = "0 0 600px";
       await until("smaller", () => Math.abs(photoViewSize().width - 348) <= 1, 3000);
       // Outwards there is no room: nothing changes on the screen.
       drag(photoGrip("left"), -80, 0);
@@ -4112,7 +4112,7 @@ async function photoSizeSelfTest(
       drag(photoGrip("corner"), -80, -40);
       found.push(savedIs(600, 460) || saved());
     } finally {
-      wrap.style.flex = "";
+      el("main-column").style.flex = "";
     }
     await until("larger again", () => Math.abs(photoViewSize().width - 600) <= 1, 3000).catch(() => undefined);
     found.push(sameSize(photoViewSize(), { width: 600, height: 460 }) || photoViewSize());

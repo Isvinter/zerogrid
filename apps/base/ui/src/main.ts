@@ -21,6 +21,7 @@ import { SearchPanel } from "./search";
 import { PairingPanel } from "./pairing";
 import { IncomingPanel, type MessageAction } from "./incoming";
 import { FlightLog } from "./flight-log";
+import { FlightPane } from "./flight-pane";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
@@ -42,6 +43,7 @@ const shell = new Shell((section) => {
   photos.setActive(section === "tours");
   notes.setActive(section === "tours");
   flightLog.setActive(section === "tours");
+  flightPane.setActive(section === "tours");
   // whisper-cli may have been installed while Base runs.
   if (section === "tours" || section === "settings") speech.refresh().catch(showError);
 });
@@ -342,6 +344,7 @@ const tours = new ToursPanel(view, {
 });
 const flightLog = new FlightLog(tours, { showMessage, showNotice, clearMessage, showError, describeError });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
+const flightPane = new FlightPane(view, tours, photos);
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
 

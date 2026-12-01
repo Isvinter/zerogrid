@@ -1,16 +1,32 @@
-/** Elevation profile of a route as a small area chart. Drawing only. */
-import type { ProfilePoint } from "./api";
+/** Elevation profile of a route or flight as a small area chart. Drawing only. */
+import type { LatLon } from "./api";
 import { distance, elevation } from "./format";
 
 const SVG = "http://www.w3.org/2000/svg";
 const WIDTH = 300;
 const HEIGHT = 100;
 
+/** What a profile shows from left to right. */
+export interface ProfileAxis<P> {
+  /** Where a point is; starts at 0. */
+  at(point: P): number;
+  label(value: number): string;
+  /** The label of the point under the pointer, if it is not that of its place. */
+  pointLabel?(point: P): string;
+  /** Changes the text of heights, e.g. of approximate ones. */
+  heights?(text: string): string;
+}
+
+export const DISTANCE_AXIS: ProfileAxis<{ distance_m: number }> = {
+  at: (point) => point.distance_m,
+  label: distance,
+};
+
 /** How a route's profile is coloured and divided. */
 export interface ChartParts<P> {
   /** Colour of the area under a point. */
   colorOf(point: P): string;
-  /** Distances where a stage ends. */
+  /** Places on the axis where a stage ends. */
   stageEnds: number[];
 }
 
@@ -19,25 +35,28 @@ export interface ChartParts<P> {
  * receives the nearest point of the profile, and `null` when it leaves. With
  * `parts`, the area is coloured run by run and stage ends get a line.
  */
-export function renderProfileChart<P extends ProfilePoint>(
+export function renderProfileChart<P extends LatLon & { ele: number | null }>(
   target: HTMLElement,
   points: P[],
   onHover: (point: P | null) => void,
+  axis: ProfileAxis<P>,
   parts?: ChartParts<P>,
 ): void {
   const known = points.filter((p): p is P & { ele: number } => p.ele !== null);
   const first = known[0];
   const last = known[known.length - 1];
-  if (!first || !last || last.distance_m <= 0) {
+  const total = last ? axis.at(last) : 0;
+  if (!first || !last || total <= 0) {
     target.replaceChildren();
     return;
   }
-  const total = last.distance_m;
-  const low = Math.min(...known.map((p) => p.ele));
-  const high = Math.max(...known.map((p) => p.ele));
+  // One by one: a long flight has too many points for the arguments of one call.
+  const low = known.reduce((least, p) => Math.min(least, p.ele), Infinity);
+  const high = known.reduce((most, p) => Math.max(most, p.ele), -Infinity);
   // Flat routes should look flat: never stretch less than 50 m over the full height.
   const span = Math.max(high - low, 50);
-  const x = (p: { distance_m: number }) => (p.distance_m / total) * WIDTH;
+  const xAt = (value: number) => (value / total) * WIDTH;
+  const x = (p: P) => xAt(axis.at(p));
   const y = (ele: number) => HEIGHT - 4 - ((ele - low) / span) * (HEIGHT - 8);
 
   const svg = document.createElementNS(SVG, "svg");
@@ -73,8 +92,8 @@ export function renderProfileChart<P extends ProfilePoint>(
   const stages = (parts?.stageEnds ?? []).map((at) => {
     const line = document.createElementNS(SVG, "line");
     line.setAttribute("class", "stage");
-    line.setAttribute("x1", String(x({ distance_m: at })));
-    line.setAttribute("x2", String(x({ distance_m: at })));
+    line.setAttribute("x1", String(xAt(at)));
+    line.setAttribute("x2", String(xAt(at)));
     line.setAttribute("y1", "0");
     line.setAttribute("y2", String(HEIGHT));
     return line;
@@ -90,9 +109,10 @@ export function renderProfileChart<P extends ProfilePoint>(
   scale.className = "scale";
   const left = document.createElement("span");
   const right = document.createElement("span");
-  const range = `${elevation(low)} – ${elevation(high)}`;
+  const heights = (text: string) => axis.heights?.(text) ?? text;
+  const range = heights(`${elevation(low)} – ${elevation(high)}`);
   left.textContent = range;
-  right.textContent = distance(total);
+  right.textContent = axis.label(total);
   scale.append(left, right);
 
   svg.addEventListener("pointermove", (e) => {
@@ -100,12 +120,13 @@ export function renderProfileChart<P extends ProfilePoint>(
     const at = ((e.clientX - box.left) / box.width) * total;
     let nearest = first;
     for (const p of known) {
-      if (Math.abs(p.distance_m - at) < Math.abs(nearest.distance_m - at)) nearest = p;
+      if (Math.abs(axis.at(p) - at) < Math.abs(axis.at(nearest) - at)) nearest = p;
     }
     hair.setAttribute("x1", String(x(nearest)));
     hair.setAttribute("x2", String(x(nearest)));
     hair.setAttribute("visibility", "visible");
-    left.textContent = `${elevation(nearest.ele)} · ${distance(nearest.distance_m)}`;
+    const label = axis.pointLabel?.(nearest) ?? axis.label(axis.at(nearest));
+    left.textContent = `${heights(elevation(nearest.ele))} · ${label}`;
     onHover(nearest);
   });
   svg.addEventListener("pointerleave", () => {
