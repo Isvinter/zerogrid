@@ -3154,6 +3154,9 @@ async function notesSelfTest(
  *  - flight: the same as saved, but with a takeoff site and a name that are
  *    typed for a new flight by hand.
  *  - flight_fail: the same as fail, with only the takeoff site.
+ *  - flight_times: corrected times that were typed, but not applied, in a
+ *    flight that is not open any more hold the window open once. A new edit
+ *    does so once more, then the next try closes it; the stored times stay.
  */
 async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
   const log = (what: string, value: unknown = "") => api.log("info", `close: ${what} ${JSON.stringify(value)}`);
@@ -3171,6 +3174,31 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
       await untilCore("recorded points", async () => (await api.recordingState()).line.flat().length > 20);
     }
     await openView("tours");
+    if (mode === "flight_times") {
+      await panel.importPaths([zip.replace(/tours[\\/][^\\/]+$/, "flights/gaggle.igc")]);
+      const id = panel.selected()!.record.id;
+      const times = async () =>
+        (await api.trackDetail(id)).flight!.recordings.map(({ start_ms, end_ms }) => [start_ms, end_ms].join());
+      log("stored before", await times());
+      const start = document.getElementById("recording-start") as HTMLInputElement;
+      const heldOpen = async (value: string) => {
+        await panel.select(id);
+        start.value = value;
+        start.dispatchEvent(new Event("input"));
+        await panel.select(null);
+        document.getElementById("message")!.textContent = "";
+        await close();
+        const message = t("close.times", { names: panel.titleOf(id)! });
+        await until("the times are named", () => text("message") === message, 5000);
+        await sleep(1000);
+        log("still open", { value, message: text("message") });
+      };
+      await heldOpen("12:00:01");
+      await heldOpen("12:00:02");
+      log("closing without a new edit", await times());
+      await close();
+      return;
+    }
     if (mode === "flight" || mode === "flight_fail") {
       clickElement(document.getElementById("flight-add")!);
       clickElement(document.getElementById("flight-new-save")!);

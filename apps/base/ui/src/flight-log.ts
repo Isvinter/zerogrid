@@ -80,6 +80,22 @@ interface Group {
   /** Whether the user typed what is there (the `input` event, never a comparison) and it is not handed on. */
   typed: boolean;
   wrong: Wrong | null;
+  /**
+   * Controls whose date or time was unfinished when another flight was opened.
+   * Such a text cannot be read, so they are empty, which is no value: only a
+   * new one or going back to the stored ones ends that.
+   */
+  unfinished: Set<Control>;
+}
+
+/** What was entered wrong in a flight that is not open, per control; `null`: unfinished. */
+type Draft = (string | null)[];
+
+/** The times typed for a recording and not set yet; `null`: unfinished, see `Group.unfinished`. */
+interface TypedTimes {
+  flight: string;
+  recording: string;
+  texts: Draft;
 }
 
 /** A recording on the page. */
@@ -93,6 +109,10 @@ interface Row {
 
 const MAX_MINUTES = 24 * 60;
 
+/** Whether a date or time is typed in part only. It has no value then, and its text cannot be read. */
+const isHalf = (control: Control) => control.validity.badInput;
+/** A time field may leave out that there are no seconds. */
+const withSeconds = (time: string) => (time.length === 5 ? `${time}:00` : time);
 const isWrong = (read: object): read is Wrong => "control" in read;
 const sameTexts = (a: string[], b: string[]) => a.every((text, i) => text === b[i]);
 
@@ -102,8 +122,10 @@ function put(control: Control, text: string): void {
   if (control.value !== text) control.value = text;
 }
 
-function mark(controls: Control[], wrong: Wrong | null): void {
-  for (const control of controls) control.setAttribute("aria-invalid", String(control === wrong?.control));
+function mark(controls: Control[], wrong: Wrong | null, unfinished?: Set<Control>): void {
+  for (const control of controls) {
+    control.setAttribute("aria-invalid", String(control === wrong?.control || unfinished?.has(control) === true));
+  }
 }
 
 function textGroup(field: "pilot" | "glider" | "takeoff_site" | "landing_site", id: string): Group {
@@ -115,6 +137,7 @@ function textGroup(field: "pilot" | "glider" | "takeoff_site" | "landing_site", 
     read: () => ({ field, value: control.value.trim() }),
     typed: false,
     wrong: null,
+    unfinished: new Set(),
   };
 }
 
@@ -136,6 +159,7 @@ function launchGroup(): Group {
     },
     typed: false,
     wrong: null,
+    unfinished: new Set(),
   };
 }
 
@@ -183,6 +207,7 @@ function handGroup(): Group {
     },
     typed: false,
     wrong: null,
+    unfinished: new Set(),
   };
 }
 
@@ -197,8 +222,7 @@ export function correctedTimes(
   start: string,
   end: string,
 ): [number | null, number | null] {
-  // A time field may leave out that there are no seconds.
-  const [from, to] = [start, end].map((time) => (time.length === 5 ? `${time}:00` : time)) as [string, string];
+  const [from, to] = [withSeconds(start), withSeconds(end)];
   let takeoff: number | null = start_ms;
   if (from !== localTime(start_ms, true)) {
     const days = [start_ms, first_ms, last_ms].map((ms) => localInstant(localDay(ms), from));
@@ -249,17 +273,18 @@ export class FlightLog {
     (id) => void this.tours.flightChanged(id).catch((e) => this.host.showError(e)),
   );
   /** What was entered wrong in flights that are not open, per flight and field. */
-  private readonly drafts = new Map<string, Map<Field, string[]>>();
+  private readonly drafts = new Map<string, Map<Field, Draft>>();
   /** The last wrong entry of each field, which counts once however often it is read. */
   private readonly lastWrong = new Map<string, string>();
   private wrongEdits = 0;
   /** What runs on each flight; it never fails. */
   private readonly actions = new Map<string, Promise<void>>();
   private readonly rows = new Map<string, Row>();
-  /** The recording whose times are in the time fields. */
-  private timesOf: string | null = null;
-  /** The times typed for a recording and not set yet. */
-  private readonly typedTimes = new Map<string, string[]>();
+  /** The flight and recording whose times are in the time fields. */
+  private timesOf: { flight: string; recording: string } | null = null;
+  /** Per flight and recording: in another flight, a recording is another matter. */
+  private readonly typedTimes = new Map<string, TypedTimes>();
+  private timeEdits = 0;
   /** The flight that can be confirmed on the page. */
   private confirmable: string | null = null;
 
@@ -612,15 +637,16 @@ export class FlightLog {
     // Letters typed from now on must not go to the next flight.
     if (focused instanceof HTMLElement && $("tab-logbook").contains(focused)) focused.blur();
     this.save(true);
-    if (!this.tours.knows(id)) return;
-    const drafts = new Map<Field, string[]>();
+    this.noteTimes();
+    const name = this.tours.titleOf(id);
+    if (name === null) return;
+    const drafts = new Map<Field, Draft>();
     for (const group of this.groups) {
       if (!group.wrong) continue;
-      const before = group.texts(this.valueOf(group.field));
-      // A half-typed date or time cannot be kept.
-      const texts = group.controls.map((control, i) => (control.validity.badInput ? before[i]! : control.value));
-      if (!sameTexts(texts, before)) drafts.set(group.field, texts);
-      this.host.showNotice(t(group.wrong.message));
+      const draft = group.controls.map((control) => (this.isUnfinished(group, control) ? null : control.value));
+      drafts.set(group.field, draft);
+      if (draft.includes(null)) this.tours.notice(t("flights.incomplete", { name }));
+      else this.host.showNotice(t(group.wrong.message));
     }
     if (drafts.size > 0) this.drafts.set(id, drafts);
   }
@@ -632,11 +658,11 @@ export class FlightLog {
     for (const group of this.groups) {
       const before = this.valueOf(group.field);
       const draft = drafts?.get(group.field);
-      (draft ?? group.texts(before)).forEach((text, i) => put(group.controls[i]!, text));
+      (draft ?? group.texts(before)).forEach((text, i) => put(group.controls[i]!, text ?? ""));
+      group.unfinished = new Set(group.controls.filter((_, i) => draft?.[i] === null));
       group.typed = draft !== undefined;
-      const read = draft ? group.read(before) : null;
-      group.wrong = read && isWrong(read) ? read : null;
-      mark(group.controls, group.wrong);
+      group.wrong = draft ? this.wrongIn(group, before) : null;
+      mark(group.controls, group.wrong, group.unfinished);
     }
   }
 
@@ -644,6 +670,8 @@ export class FlightLog {
   private drop(id: string): void {
     this.edits.forget(id);
     this.drafts.delete(id);
+    for (const [key, { flight }] of [...this.typedTimes]) if (flight === id) this.typedTimes.delete(key);
+    if (this.timesOf?.flight === id) this.timesOf = null;
     if (this.open?.record.id !== id) return;
     this.open = null;
     this.enter();
@@ -680,8 +708,12 @@ export class FlightLog {
         control.addEventListener("input", () => {
           group.typed = true;
           group.wrong = null;
-          mark(group.controls, null);
+          if (control.value !== "") group.unfinished.delete(control);
+          // Each one is another, but cannot be told from the one before.
+          if (isHalf(control) && this.open) this.lastWrong.set(`${this.open.record.id} ${group.field}`, "");
+          mark(group.controls, null, group.unfinished);
           if (group.field === "launch") this.renderLaunchText();
+          if (group.field === "hand") this.renderHand();
         });
         // Not for dates and times: while one is typed, each digit is a change.
         if (control.type === "text") control.addEventListener("change", () => this.saveGroup(group, true));
@@ -697,6 +729,7 @@ export class FlightLog {
         else this.saveGroup(group, true);
       });
     }
+    $("flight-hand-reset").addEventListener("click", () => this.resetHand());
     document.querySelector("#track-detail .tabs")!.addEventListener("click", () => this.save(true));
   }
 
@@ -714,7 +747,35 @@ export class FlightLog {
 
   private isTyped(group: Group): boolean {
     // Half a date or time may come without an event.
-    return group.typed || group.controls.some((control) => control.validity.badInput);
+    return group.typed || group.controls.some(isHalf);
+  }
+
+  /** Whether the date or time is, or was before the switch, typed in part only. */
+  private isUnfinished(group: Group, control: Control): boolean {
+    return isHalf(control) || group.unfinished.has(control);
+  }
+
+  /** What is wrong in a group. While a control is unfinished, nothing of the group is sent: they are one value. */
+  private wrongIn(group: Group, before: FlightChange | null): Wrong | null {
+    const [control] = group.unfinished;
+    const read = group.read(before);
+    if (isWrong(read) && !group.unfinished.has(read.control)) return read;
+    if (!control) return isWrong(read) ? read : null;
+    const date = control instanceof HTMLInputElement && control.type === "date";
+    return { control, message: date ? "flights.date_invalid" : "flights.time_invalid" };
+  }
+
+  /** Goes back to the stored date, start time and duration. */
+  private resetHand(): void {
+    const group = this.groups.find(({ field }) => field === "hand");
+    if (!group || !this.open) return;
+    group.texts(this.valueOf("hand")).forEach((text, i) => put(group.controls[i]!, text));
+    group.unfinished.clear();
+    group.typed = false;
+    group.wrong = null;
+    mark(group.controls, null);
+    if (this.lastWrong.delete(`${this.open.record.id} hand`)) this.host.clearMessage();
+    this.render();
   }
 
   /** Hands what was typed to the saves. What is wrong stays, marked. */
@@ -733,14 +794,17 @@ export class FlightLog {
     const key = `${id} ${group.field}`;
     const before = this.valueOf(group.field);
     const read = group.read(before);
-    if (isWrong(read)) {
-      const texts = JSON.stringify(group.controls.map((control) => control.value));
+    const wrong = this.wrongIn(group, before);
+    if (wrong || isWrong(read)) {
+      const texts = JSON.stringify(
+        group.controls.map((control) => (this.isUnfinished(group, control) ? null : control.value)),
+      );
       if (texts !== this.lastWrong.get(key)) this.wrongEdits += 1;
       this.lastWrong.set(key, texts);
       group.typed = true;
-      group.wrong = read;
-      mark(group.controls, read);
-      if (notify) this.host.showNotice(t(read.message));
+      group.wrong = wrong;
+      mark(group.controls, wrong, group.unfinished);
+      if (notify && wrong) this.host.showNotice(t(wrong.message));
       return;
     }
     // What it said about a wrong entry is over.
@@ -778,8 +842,9 @@ export class FlightLog {
 
   /**
    * Saves what was typed and everything that is not saved yet, or that failed,
-   * before the window closes. Waits at most `timeoutMs`. Wrong entries count
-   * as failed, unless their flight is gone.
+   * before the window closes or another tour is shown. Waits at most
+   * `timeoutMs`. Wrong entries count as failed, unless their flight is gone.
+   * For times that are not set see `unappliedTimes`.
    */
   async flush(timeoutMs: number): Promise<FlushResult> {
     this.commit();
@@ -791,7 +856,43 @@ export class FlightLog {
 
   /** Counts what the user entered, also if it was wrong, but not further tries to save it. */
   newEdits(): number {
-    return this.edits.newEdits() + this.wrongEdits;
+    return this.edits.newEdits() + this.wrongEdits + this.timeEdits;
+  }
+
+  /**
+   * The names of the flights with typed times that are not set, for closing.
+   * Whether the recordings are still in their flights, only the core knows.
+   * What it does not say in `timeoutMs` counts.
+   */
+  async unappliedTimes(timeoutMs: number): Promise<string[]> {
+    this.noteTimes();
+    const typed = [...this.typedTimes];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<true>((resolve) => {
+      timer = setTimeout(() => resolve(true), timeoutMs);
+    });
+    const counts = await Promise.all(typed.map(([, times]) => Promise.race([this.isUnapplied(times), timeout])));
+    clearTimeout(timer);
+    const names = typed.flatMap(([, { flight }], i) => (counts[i] ? (this.tours.titleOf(flight) ?? []) : []));
+    return [...new Set(names)];
+  }
+
+  /** Asks the core. Times whose flight or recording is gone are dropped. */
+  private async isUnapplied(times: TypedTimes): Promise<boolean> {
+    try {
+      const { flight } = await api.trackDetail(times.flight);
+      const recording = flight?.recordings.find(({ id }) => id === times.recording);
+      // Damaged flight data says nothing about the recordings.
+      if (!flight || recording) return !recording || differs(times, recording);
+    } catch (e) {
+      if (!isCommandError(e) || e.code !== "not_found") {
+        this.host.describeError(e);
+        return true;
+      }
+    }
+    const key = timesKey(times);
+    if (this.typedTimes.get(key) === times) this.typedTimes.delete(key);
+    return false;
   }
 
   /** Saves everything of one flight, also what failed, and waits for it; `false` if something failed. */
@@ -818,7 +919,13 @@ export class FlightLog {
       group.controls.forEach((control, i) => put(control, texts[i]!));
     }
     this.renderLaunchText();
+    this.renderHand();
+  }
+
+  private renderHand(): void {
     const hand = this.groups.find(({ field }) => field === "hand");
+    $("flight-hand-reset").hidden = !hand || hand.unfinished.size === 0;
+    $<HTMLButtonElement>("flight-hand-reset").disabled = !this.isEditable();
     // It stays while something in it is not handed on, e.g. after an answer added a track.
     const byHand = this.open?.flight?.by_hand === true && this.entry()?.has_track === false;
     $("flight-hand").hidden = !byHand && !(hand && this.isTyped(hand));
@@ -944,8 +1051,13 @@ export class FlightLog {
     const fields = this.timeFields();
     for (const field of fields) {
       field.addEventListener("input", () => {
-        mark(fields, null);
-        if (this.timesOf !== null) this.typedTimes.set(this.timesOf, fields.map(({ value }) => value));
+        this.timeEdits += 1;
+        this.keepTimes();
+        this.renderUnapplied();
+      });
+      // Half a time may come without an event.
+      field.addEventListener("focusout", () => {
+        if (this.noteTimes()) this.renderUnapplied();
       });
     }
     const onClick = (id: string, run: () => Promise<unknown>) => {
@@ -955,6 +1067,7 @@ export class FlightLog {
     };
     onClick("flight-confirm", () => this.confirm());
     onClick("recording-save", () => this.correct());
+    onClick("recording-discard", async () => this.discardTimes());
     onClick("recording-detected", () => this.setTimes(null));
   }
 
@@ -963,12 +1076,58 @@ export class FlightLog {
     return this.open?.flight?.recordings.find(({ active }) => active);
   }
 
+  /** The times typed for the recording in the fields. */
+  private typedNow(): TypedTimes | undefined {
+    return this.timesOf ? this.typedTimes.get(timesKey(this.timesOf)) : undefined;
+  }
+
+  /** Keeps what is in the fields, unless it is what is stored. */
+  private keepTimes(): void {
+    if (!this.timesOf) return;
+    const before = this.typedNow();
+    const texts = this.timeFields().map((field, i) =>
+      // An empty field that was unfinished still is, see `Group.unfinished`.
+      isHalf(field) || (field.value === "" && before?.texts[i] === null) ? null : field.value,
+    );
+    const times = { ...this.timesOf, texts };
+    const recording = this.open?.flight?.recordings.find(({ id }) => id === times.recording);
+    if (recording && !differs(times, recording)) this.typedTimes.delete(timesKey(times));
+    else this.typedTimes.set(timesKey(times), times);
+  }
+
+  /** Keeps half a time that came without an event, as a new edit; returns whether there was one. */
+  private noteTimes(): boolean {
+    const known = this.typedNow()?.texts;
+    if (!this.timesOf || !this.timeFields().some((field, i) => isHalf(field) && known?.[i] !== null)) return false;
+    this.timeEdits += 1;
+    this.keepTimes();
+    return true;
+  }
+
+  private discardTimes(): void {
+    if (this.timesOf) this.typedTimes.delete(timesKey(this.timesOf));
+    // Filled as if it were another recording.
+    this.timesOf = null;
+    this.renderRecordings();
+  }
+
+  /** Says that the times in the fields are not set, and marks unfinished ones. */
+  private renderUnapplied(): void {
+    const recording = this.chosen();
+    const typed = this.typedNow();
+    const unapplied = recording !== undefined && typed !== undefined && differs(typed, recording);
+    $("recording-unapplied").hidden = !unapplied;
+    $("recording-discard").hidden = !unapplied;
+    const fields = this.timeFields();
+    mark(fields, null, new Set(fields.filter((_, i) => typed?.texts[i] === null)));
+  }
+
   /** Sets the times as they are in the fields. */
   private async correct(): Promise<void> {
     const recording = this.chosen();
     if (!recording) return;
     const fields = this.timeFields();
-    const [start, end] = fields.map((field) => (field.validity.badInput ? "" : field.value)) as [string, string];
+    const [start, end] = fields.map((field) => (isHalf(field) ? "" : field.value)) as [string, string];
     const [from, to] = correctedTimes(recording, start, end);
     if (from !== null && to !== null) {
       mark(fields, null);
@@ -976,7 +1135,8 @@ export class FlightLog {
       return;
     }
     const wrong: Wrong = { control: fields[from === null ? 0 : 1], message: "flights.time_invalid" };
-    mark(fields, wrong);
+    const typed = this.typedNow()?.texts;
+    mark(fields, wrong, new Set(fields.filter((_, i) => typed?.[i] === null)));
     this.host.showMessage(t(wrong.message), "error");
   }
 
@@ -987,7 +1147,8 @@ export class FlightLog {
     if (!recording || id === undefined) return;
     await this.act(id, async () => {
       await api.flightSetTimes(id, recording.id, times);
-      this.typedTimes.delete(recording.id);
+      // The detected ones are not those that were typed.
+      if (times) this.typedTimes.delete(timesKey({ flight: id, recording: recording.id }));
     });
   }
 
@@ -1007,7 +1168,9 @@ export class FlightLog {
       const known = this.rows.get(recording.id);
       const row = known ?? this.addRow(recording.id);
       row.name.textContent = recording.label;
-      row.meta.textContent = `${clock(recording.start_ms)}–${clock(recording.end_ms)}`;
+      const typed = id === null ? undefined : this.typedTimes.get(timesKey({ flight: id, recording: recording.id }));
+      const unapplied = typed && differs(typed, recording) ? ` · ${t("flights.times.unapplied_short")}` : "";
+      row.meta.textContent = `${clock(recording.start_ms)}–${clock(recording.end_ms)}${unapplied}`;
       // Until it is done, the one that was clicked is marked.
       if (!known || !busy) row.radio.checked = recording.active;
       row.radio.disabled = !editable || busy;
@@ -1028,15 +1191,26 @@ export class FlightLog {
     }
     $("recording-detected").hidden = !recording?.corrected;
     $("recording-hint").textContent = recording ? hintOf(recording) : "";
-    const other = (recording?.id ?? null) !== this.timesOf;
-    this.timesOf = recording?.id ?? null;
-    if (other) mark(fields, null);
+    const flight = this.open?.record.id;
+    const next = recording && flight !== undefined ? { flight, recording: recording.id } : null;
+    const other = (next && timesKey(next)) !== (this.timesOf && timesKey(this.timesOf));
+    if (other) {
+      this.noteTimes();
+      this.timesOf = next;
+      this.renderUnapplied();
+    }
     if (!recording) return;
-    const typed = this.typedTimes.get(recording.id);
-    // What was typed stays until the new times are there.
-    if (!other && (typed || busy || fields.some(({ validity }) => validity.badInput))) return;
+    const typed = this.typedNow()?.texts;
     const times = [recording.start_ms, recording.end_ms].map((ms) => localTime(ms, true));
-    (typed ?? times).forEach((text, i) => put(fields[i]!, text));
+    // What was typed stays until the new times are there.
+    if (other || !(typed || busy || fields.some(isHalf))) {
+      (typed ?? times).forEach((text, i) => put(fields[i]!, text ?? ""));
+    }
+    const unset = typed !== undefined && differs({ texts: typed }, recording);
+    $("recording-unapplied").hidden = !unset;
+    const discard = $<HTMLButtonElement>("recording-discard");
+    discard.hidden = !unset;
+    discard.disabled = busy;
   }
 
   private addRow(recording: string): Row {
@@ -1080,6 +1254,16 @@ export class FlightLog {
     this.rows.set(recording, row);
     return row;
   }
+}
+
+function timesKey({ flight, recording }: { flight: string; recording: string }): string {
+  return `${flight} ${recording}`;
+}
+
+/** Whether typed times are not those of the recording, as they are shown. */
+function differs({ texts }: { texts: Draft }, { start_ms, end_ms }: RecordingInfo): boolean {
+  const [start, end] = texts.map((text) => text && withSeconds(text));
+  return start !== localTime(start_ms, true) || end !== localTime(end_ms, true);
 }
 
 /** What the pilot should know about a recording. */

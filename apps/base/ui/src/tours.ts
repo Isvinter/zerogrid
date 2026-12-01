@@ -41,6 +41,8 @@ import {
 export interface ToursHost {
   showMessage(text: string): void;
   showError(e: unknown): void;
+  /** A notice that came by itself: it must not take away a message's button. */
+  showNotice(text: string): void;
   /** Clears the message line after a name was committed; a message with a button stays. */
   clearMessage(): void;
   /** Logs an error and returns its text for the user. */
@@ -676,6 +678,12 @@ export class ToursPanel {
   async received(id: string): Promise<void> {
     await this.refresh();
     await this.loadAgain(id);
+  }
+
+  /** Shows a notice. If it comes during an import, the summary, which replaces it, has it as well. */
+  notice(text: string): void {
+    if (this.importsLeft > 0) this.summary.push(text);
+    this.host.showNotice(text);
   }
 
   /** Like `loadAgain`, for this tour and the selected one. */

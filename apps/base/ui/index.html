@@ -195,6 +195,7 @@
                 <span data-i18n="flights.duration"></span>
                 <input id="flight-duration" type="text" autocomplete="off" />
               </label>
+              <button id="flight-hand-reset" type="button" data-i18n="flights.hand.reset" hidden></button>
             </div>
             <div id="flight-recordings" hidden>
               <h3 data-i18n="flights.recordings"></h3>
@@ -210,8 +211,10 @@
                   <input id="recording-end" type="time" step="1" autocomplete="off" />
                 </label>
               </div>
+              <p id="recording-unapplied" class="hint" data-i18n="flights.times.unapplied" hidden></p>
               <div class="row">
                 <button id="recording-save" type="button" data-i18n="flights.times.save"></button>
+                <button id="recording-discard" type="button" data-i18n="flights.times.discard" hidden></button>
                 <button id="recording-detected" type="button" data-i18n="flights.times.detected" hidden></button>
               </div>
             </div>

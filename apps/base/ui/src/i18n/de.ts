@@ -123,6 +123,12 @@ export const de = {
   "flights.landing": "Landung",
   "flights.times.save": "Zeiten ändern",
   "flights.times.detected": "Erkannte Zeiten",
+  "flights.times.discard": "Verwerfen",
+  "flights.times.unapplied": "Diese Zeiten gelten noch nicht. Klicke auf „Zeiten ändern“ oder „Verwerfen“.",
+  "flights.times.unapplied_short": "geänderte Zeiten nicht übernommen",
+  "flights.hand.reset": "Gespeicherte Werte",
+  "flights.incomplete":
+    "„{name}“: Ein unvollständiges Datum oder eine unvollständige Uhrzeit wurde nicht übernommen. Ergänze die Angabe im Flugbuch oder klicke dort auf „Gespeicherte Werte“.",
   "flights.detach": "Vom Flug trennen",
   "flights.detach.confirm":
     "„{label}“ ({start}–{end}) vom Flug trennen? Die Aufzeichnung wird ein eigener Flug. Fotos, Notizen und Felder bleiben hier.",
@@ -156,6 +162,8 @@ export const de = {
   "flights.question.no": "Nein, eigener Flug",
   "close.failed":
     "Nicht alle Änderungen (Notizen, Flugbuch oder Namen) konnten gespeichert werden. Noch einmal schließen verwirft sie.",
+  "close.times":
+    "Geänderte Start- oder Landezeiten gelten noch nicht: {names}. Klicke im Flugbuch auf „Zeiten ändern“ oder „Verwerfen“. Noch einmal schließen verwirft sie.",
   "photos.label": "Foto {n} · {time}",
   "photos.label_untimed": "Foto {n}",
   "photos.strip": "Fotos der Tour",

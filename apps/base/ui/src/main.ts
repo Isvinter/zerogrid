@@ -334,6 +334,7 @@ const share = new SharePanel({ showMessage, showError }, pairing);
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
+  showNotice,
   clearMessage,
   describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
@@ -388,8 +389,9 @@ function flushNames(timeoutMs: number): Promise<FlushResult> {
  * Saves notes, flights and names, all at the same time, before the window
  * closes. If that fails, the window stays open once; the next try closes it,
  * unless there was a new edit, which may fail as well, or everything was saved
- * in between. Should this page hang, close.rs closes the window without an
- * answer.
+ * in between. Times typed for a flight but not set count like a failed save,
+ * but only here: "Anzeigen" does not wait for them. Should this page hang,
+ * close.rs closes the window without an answer.
  */
 async function watchClose(): Promise<void> {
   await events.onCloseRequest((request) => void answerClose(request).catch(showError));
@@ -402,6 +404,11 @@ async function answerClose(request: number): Promise<void> {
     () => flightLog.flush(CLOSE_WAIT_MS),
     () => flushNames(CLOSE_WAIT_MS),
   ];
+  // At the same time as the saves: all have the same limit.
+  const checked = flightLog.unappliedTimes(CLOSE_WAIT_MS).catch((e) => {
+    api.log("error", `closing: ${String(e)}`);
+    return [];
+  });
   const results = await Promise.all(
     flushes.map(async (flush): Promise<FlushResult> => {
       try {
@@ -413,6 +420,9 @@ async function answerClose(request: number): Promise<void> {
       }
     }),
   );
+  const times = await checked;
+  const unsaved = worst(results) === "failed";
+  if (times.length > 0) results.push("failed");
   const result = worst(results);
   if (result === "saved") warnedAt = null;
   const keep = result === "failed" && warnedAt !== newEdits();
@@ -420,7 +430,9 @@ async function answerClose(request: number): Promise<void> {
   const answered = api.closeAnswer(request, keep);
   if (keep) {
     warnedAt = newEdits();
-    showMessage(t("close.failed"), "error");
+    const parts = unsaved ? [t("close.failed")] : [];
+    if (times.length > 0) parts.push(t("close.times", { names: times.join(", ") }));
+    showMessage(parts.join(" "), "error");
     $("message").scrollIntoView({ block: "nearest" });
   }
   await answered;

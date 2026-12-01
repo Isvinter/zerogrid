@@ -3,6 +3,7 @@
  * `flightSelfTest`. The folder is `fixtures/flights` of the repository.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import {
   api,
   type Activity,
@@ -470,6 +471,26 @@ export async function flightSelfTest(
   };
   const FIELDS = ["flight-pilot", "flight-glider", "flight-launch", "flight-takeoff-site", "flight-landing-site"];
   const HAND = ["flight-date", "flight-start-at", "flight-duration"];
+  /**
+   * As if only a part of a date or time were typed, which events from here
+   * cannot do: no value, and `badInput` until something sets one.
+   */
+  const halfType = (id: string) => {
+    const field = input(id);
+    field.focus();
+    field.value = "";
+    const end = () => ["validity", "value"].forEach((key) => Reflect.deleteProperty(field, key));
+    Object.defineProperty(field, "validity", { configurable: true, get: () => ({ badInput: true }) });
+    Object.defineProperty(field, "value", {
+      configurable: true,
+      get: () => "",
+      set: (value: string) => {
+        end();
+        field.value = value;
+      },
+    });
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
   const TIMES = ["recording-start", "recording-end"];
   const recordings = () => [...document.querySelectorAll<HTMLElement>("#recording-list li")];
   const radio = (i: number) => recordings()[i]!.querySelector<HTMLInputElement>('input[type="radio"]')!;
@@ -1530,7 +1551,8 @@ export async function flightSelfTest(
       const field = input("flight-landing-site");
       await open(handId);
       type("flight-landing-site", "Talwiese ");
-      field.setSelectionRange(2, 4);
+      // Only the cursor: WebKitGTK can drop a selected range by itself in a window without the focus.
+      field.setSelectionRange(2, 2);
       const now = () => [field.value, field.selectionStart, field.selectionEnd, document.activeElement === field].join();
       await tours.received(handId);
       const during = now();
@@ -1545,14 +1567,14 @@ export async function flightSelfTest(
       flightLog.commit();
       const sent = calls;
       type("flight-landing-site", "Talwiese Nord");
-      field.setSelectionRange(2, 4);
+      field.setSelectionRange(2, 2);
       held.open();
       await untilCore("first text stored", async () => (await flightOf(handId)).fields.landing_site === "Talwiese");
       await until("list read again", () => tours.selected()?.flight?.fields.landing_site === "Talwiese");
       await tours.received(handId);
       const after = now();
       type("flight-landing-site", "Talwiese  ");
-      field.setSelectionRange(2, 4);
+      field.setSelectionRange(2, 2);
       flightLog.commit();
       await tours.received(handId);
       const blanks = now();
@@ -1563,10 +1585,10 @@ export async function flightSelfTest(
       await untilCore("text stored", async () => (await flightOf(handId)).fields.landing_site === "Talwiese Süd");
       const clean = (await flightOf(other)).fields.landing_site;
       const right =
-        during === "Talwiese ,2,4,true" &&
+        during === "Talwiese ,2,2,true" &&
         sent === 1 &&
-        after === "Talwiese Nord,2,4,true" &&
-        blanks === "Talwiese  ,2,4,true" &&
+        after === "Talwiese Nord,2,2,true" &&
+        blanks === "Talwiese  ,2,2,true" &&
         theirs === "" &&
         clean === null;
       return right || { during, sent, after, blanks, theirs, clean };
@@ -1640,6 +1662,252 @@ export async function flightSelfTest(
         (flushed === "saved" && quiet === "" && before === "failed" && after === "saved") ||
         { flushed, quiet, before, after }
       );
+    });
+
+    await check("unfinished_entries_are_remembered", async () => {
+      const other = await flightAt(14, 15);
+      const start_ms = localInstant("2026-11-08", "10:00");
+      const id = await real.flightAdd({ date: "2026-11-08", start_ms, duration_s: 600 });
+      await tours.refresh();
+      const name = tours.titleOf(id)!;
+      const notice = t("flights.incomplete", { name });
+      const calls: string[] = [];
+      api.flightChange = async (flight, change) => {
+        calls.push(change.field);
+        return real.flightChange(flight, change);
+      };
+      const before = flightLog.newEdits();
+      const edits = () => flightLog.newEdits() - before;
+      const state = () =>
+        ["flight-date", "flight-start-at", "flight-duration"]
+          .map((one) => `${input(one).value}${input(one).ariaInvalid === "true" ? "!" : ""}`)
+          .join();
+      const stored = async () => {
+        const hand = (await flightOf(id)).hand!;
+        return [hand.date, hand.start_ms === start_ms, hand.duration_s].join();
+      };
+      const found: Record<string, unknown> = {};
+      await open(id);
+      halfType("flight-start-at");
+      fill("flight-duration", "0:20");
+      const typed = edits();
+      await open(other);
+      found.left = [name !== "", text("message") === notice, await flightLog.flush(500), edits() === typed, typed > 0];
+      found.hidden = el("flight-start-at").ariaInvalid !== "true";
+      await open(id);
+      const reset = el("flight-hand-reset");
+      found.back = [state(), reset.hidden, await flightLog.flush(500), edits() === typed, await stored(), calls.length];
+      await tours.received(id);
+      found.reloaded = state();
+      // Another value beside it is a new edit, but is not sent alone either.
+      fill("flight-duration", "0:30");
+      found.beside = [edits() > typed, state(), await flightLog.flush(500), calls.length];
+      // An import opens another flight; its summary has the notice, too.
+      const again = edits();
+      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      const summary = text("message");
+      const imported = tours.selected()!.record.id;
+      found.summary = [imported !== id, summary.includes(notice), summary.includes(t("tracks.imported", { count: 1 }))];
+      if (imported !== id) await remove(imported);
+      await open(id);
+      // A tour has no "Flugbuch", so another tab is open.
+      tours.showTab("logbook");
+      // Typed and emptied again is no value.
+      type("flight-start-at", "12:00");
+      halfType("flight-start-at");
+      type("flight-start-at", "");
+      found.live = [edits() >= again];
+      fill("flight-start-at", "11:30");
+      found.corrected = [await flightLog.flush(2000), state(), reset.hidden, calls.join()];
+      const hand = (await flightOf(id)).hand!;
+      found.stored = [hand.start_ms === localInstant("2026-11-08", "11:30"), hand.duration_s];
+
+      // Both at once: a valid value ends only its own mark.
+      calls.length = 0;
+      halfType("flight-date");
+      halfType("flight-start-at");
+      await open(other);
+      await open(id);
+      const both = state();
+      // Emptied without a value, the mark stays.
+      fill("flight-start-at", "");
+      const empty = state();
+      fill("flight-date", "2026-11-07");
+      found.both = [both, empty, state(), await flightLog.flush(500), calls.length];
+      clickElement(reset);
+      found.reset = [state(), reset.hidden, await flightLog.flush(500), calls.length];
+
+      // One that is gone does not hold the window open.
+      halfType("flight-start-at");
+      await open(other);
+      const held = await flightLog.flush(500);
+      await remove(id);
+      found.gone = [held, await flightLog.flush(500)];
+      const right = {
+        left: [true, true, "failed", true, true],
+        hidden: true,
+        back: ["2026-11-08,!,0:20", false, "failed", true, "2026-11-08,true,600", 0],
+        reloaded: "2026-11-08,!,0:20",
+        beside: [true, "2026-11-08,!,0:30", "failed", 0],
+        summary: [true, true, true],
+        live: [true],
+        corrected: ["saved", "2026-11-08,11:30,0:30", true, "hand"],
+        stored: [true, 1800],
+        both: ["!,!,0:30", "!,!,0:30", "2026-11-07,!,0:30", "failed", 0],
+        reset: ["2026-11-08,11:30,0:30", true, "saved", 0],
+        gone: ["failed", "saved"],
+      };
+      return JSON.stringify(found) === JSON.stringify(right) || found;
+    });
+
+    await check("typed_times_count_until_applied", async () => {
+      const gaggle = await flightAt(14, 13);
+      const other = await flightAt(14, 15);
+      await open(gaggle);
+      const name = tours.titleOf(gaggle)!;
+      const stored = async () =>
+        JSON.stringify((await flightOf(gaggle)).recordings.map((one) => [one.id, one.start_ms, one.end_ms, one.active]));
+      const core = await stored();
+      const all = (await flightOf(gaggle)).recordings;
+      const index = all.findIndex((one) => one.active);
+      const active = all[index]!;
+      const [start, end] = [active.start_ms, active.end_ms].map((ms) => localTime(ms, true)) as [string, string];
+      const later = localTime(active.start_ms + 30_000, true);
+      const before = flightLog.newEdits();
+      const edits = () => flightLog.newEdits() - before;
+      const shown = () => [
+        !el("recording-unapplied").hidden && text("recording-unapplied") === t("flights.times.unapplied"),
+        !el("recording-discard").hidden,
+        ...TIMES.map((id) => `${input(id).value}${input(id).ariaInvalid === "true" ? "!" : ""}`),
+      ].join();
+      const open_ = `true,true,${later},${end}`;
+      const clean = `false,false,${start},${end}`;
+      const unapplied = async () => (await flightLog.unappliedTimes(1000)).join();
+      const calls: unknown[] = [];
+      api.flightSetTimes = async (flight, recording, times) => {
+        calls.push(times);
+        return real.flightSetTimes(flight, recording, times);
+      };
+      const found: Record<string, unknown> = { start: [shown(), await unapplied()] };
+      // Untried, also after a switch and back.
+      type("recording-start", later);
+      found.untried = [shown(), edits(), await unapplied(), await flightLog.flush(500)];
+      await open(other);
+      found.away = [el("recording-unapplied").hidden, await unapplied(), edits()];
+      await open(gaggle);
+      found.back = [shown(), (await stored()) === core, edits()];
+      // "Anzeigen" opens the other flight all the same.
+      await emit("transfer:event", {
+        kind: "received", track_id: other, name: null, device: "Testtelefon", is_new: true, missing: 0,
+      });
+      await until("received", () => document.querySelector("#message button") !== null);
+      clickElement(document.querySelector<HTMLElement>("#message button")!);
+      await until("shown", () => tours.selected()?.record.id === other);
+      found.show = [await unapplied()];
+      await open(gaggle);
+      // A new edit counts; typing the stored time again ends it.
+      type("recording-start", localTime(active.start_ms + 31_000, true));
+      found.more = edits();
+      type("recording-start", start);
+      found.same = [shown(), await unapplied()];
+      // It is over for good: when the stored times change, the fields follow.
+      await real.flightSetTimes(gaggle, active.id, [active.start_ms + 10_000, active.end_ms]);
+      await tours.received(gaggle);
+      found.follows = [shown(), await unapplied()];
+      await real.flightSetTimes(gaggle, active.id, null);
+      await tours.received(gaggle);
+
+      // Refused by the core, then a switch.
+      type("recording-end", start);
+      await click(el("recording-save"));
+      await until("refused", () => text("message").startsWith(t("error.flight_invalid")));
+      await settled();
+      await open(other);
+      found.refusedAway = await unapplied();
+      await open(gaggle);
+      found.refused = [shown(), (await stored()) === core];
+      await click(el("recording-discard"));
+      found.discarded = [shown(), await unapplied(), calls.length];
+
+      // Another recording is chosen: its line says so, and it still counts.
+      type("recording-start", later);
+      await click(radio(1 - index));
+      await until("other chosen", () => radio(1 - index).checked && !radio(1 - index).disabled);
+      const line = () => recordings()[index]!.textContent!.includes(t("flights.times.unapplied_short"));
+      found.chosen = [el("recording-unapplied").hidden, line(), await unapplied()];
+      await click(radio(index));
+      await until("chosen again", () => radio(index).checked && !radio(index).disabled);
+      found.again = [shown(), line()];
+      // The stored times change meanwhile, and back with "Erkannte Zeiten".
+      await real.flightSetTimes(gaggle, active.id, [active.start_ms + 10_000, active.end_ms]);
+      await tours.received(gaggle);
+      found.changed = shown();
+      await click(el("recording-detected"));
+      await until("detected", () => el("recording-detected").hidden === true);
+      await settled();
+      found.detected = [shown(), await unapplied(), (await stored()) === core];
+
+      // A recording or flight that is gone does not count, one that cannot be read does.
+      const detail = api.trackDetail;
+      api.trackDetail = () => Promise.reject(failure);
+      const unread = await unapplied();
+      api.trackDetail = () => new Promise(() => undefined);
+      const hanging = (await flightLog.unappliedTimes(200)).join();
+      api.trackDetail = detail;
+      found.unread = [unread, hanging];
+      await open(other);
+      api.trackDetail = async (id) => {
+        const one = await real.trackDetail(id);
+        if (id === gaggle) one.flight!.recordings = one.flight!.recordings.filter((each) => each.id !== active.id);
+        return one;
+      };
+      found.gone = await unapplied();
+      api.trackDetail = detail;
+      await open(gaggle);
+      found.forgotten = shown();
+
+      // Unfinished: no time is invented, neither on the way back nor for the core.
+      calls.length = 0;
+      const count = edits();
+      type("recording-end", localTime(active.end_ms - 5000, true));
+      halfType("recording-start");
+      found.half = [edits() > count, await unapplied()];
+      await open(other);
+      await open(gaggle);
+      const half = shown();
+      await click(el("recording-save"));
+      found.halfBack = [half, text("message") === t("flights.time_invalid"), calls.length, await unapplied()];
+      type("recording-start", "");
+      found.halfEmpty = shown();
+      type("recording-start", start);
+      type("recording-end", end);
+      found.halfDone = [shown(), await unapplied(), (await stored()) === core];
+      const near = localTime(active.end_ms - 5000, true);
+      const right = {
+        start: [clean, ""],
+        untried: [open_, 1, name, "saved"],
+        away: [true, name, 1],
+        back: [open_, true, 1],
+        show: [name],
+        more: 2,
+        same: [clean, ""],
+        follows: [`false,false,${localTime(active.start_ms + 10_000, true)},${end}`, ""],
+        refusedAway: name,
+        refused: [`true,true,${start},${start}`, true],
+        discarded: [clean, "", 1],
+        chosen: [true, true, name],
+        again: [open_, true],
+        changed: open_,
+        detected: [open_, name, true],
+        unread: [name, name],
+        gone: "",
+        forgotten: clean,
+        half: [true, name],
+        halfBack: [`true,true,!,${near}`, true, 0, name],
+        halfEmpty: `true,true,!,${near}`,
+        halfDone: [clean, "", true],
+      };
+      return JSON.stringify(found) === JSON.stringify(right) || { found, right };
     });
 
     await check("delete_waits_and_forgets", async () => {
@@ -1781,7 +2049,11 @@ export async function flightSelfTest(
       await click(el("recording-detected"));
       await until("detected again", () => duration() === second && el("recording-detected").hidden === true);
       await settled();
-      const reset = TIMES.map((id) => input(id).value).join() === wanted;
+      const keeps = input("recording-end").value === localTime(corrected.start_ms, true);
+      await click(el("recording-discard"));
+      const reset = keeps && TIMES.map((id) => input(id).value).join() === wanted;
+      type("recording-start", later);
+      const pendingTimes = (await flightLog.unappliedTimes(1000)).length;
       const count = rows().length;
       // "Nein" first.
       answer(false);
@@ -1793,6 +2065,7 @@ export async function flightSelfTest(
       await click(detach(1));
       await until("detached", () => recordings().length === 1 && rows().length === count + 1);
       await settled();
+      const gone = [pendingTimes, (await flightLog.unappliedTimes(1000)).length].join();
       const left = await flightOf(gaggle);
       const single = document.querySelectorAll("#recording-list button:not([hidden])").length;
       const after = [questions().length, left.fields.landing_site, left.recordings.length, duration() === first].join();
@@ -1811,6 +2084,7 @@ export async function flightSelfTest(
         exact &&
         refused &&
         reset &&
+        gone === "1,0" &&
         declined &&
         single === 0 &&
         after === "0,Talwiese,1,true" &&
@@ -1819,7 +2093,7 @@ export async function flightSelfTest(
         calls.join() === "choose,times,times,detected,detach";
       return (
         right ||
-        { labels, locked, chosen, shown, wanted, detectedHidden, typed, second, shorter, exact, refused, reset, declined, single, after, prefilled, open2, calls }
+        { labels, locked, chosen, shown, wanted, detectedHidden, typed, second, shorter, exact, refused, reset, gone, declined, single, after, prefilled, open2, calls }
       );
     });
 

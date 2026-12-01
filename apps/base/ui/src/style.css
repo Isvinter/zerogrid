@@ -150,6 +150,9 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 #recording-list button { margin-top: 6px; }
 #recording-hint { min-height: 0; margin: 0 0 8px; }
 #recording-hint:empty { display: none; }
+#recording-unapplied { min-height: 0; margin: 0 0 8px; }
+#recording-unapplied[hidden] { display: none; }
+#flight-hand-reset { align-self: end; }
 #flight-recordings .row { margin: 0; }
 #tab-sections { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 #tab-sections li {
