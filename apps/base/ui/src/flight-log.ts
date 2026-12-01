@@ -55,7 +55,13 @@ const PAUSE_MS = 700;
 const CLICK_MS = 50;
 
 /** What has buttons that take no click during a pause. */
-const PAUSED = ["flight-questions", "flight-unconfirmed", "flight-recordings"];
+const PAUSED = ["flight-questions", "flight-unconfirmed", "flight-hand", "flight-recordings"];
+
+/** The controls that can be unfinished, and their names. Each has a button to go back to its stored value. */
+const RESTORABLE = [
+  ["flight-date", "flights.date"],
+  ["flight-start-at", "flights.start_at"],
+] as const;
 
 /** A question about another flight is another question. */
 const keyOf = (question: FlightQuestion) => `${question.recording} ${question.flight}`;
@@ -394,6 +400,12 @@ export class FlightLog {
     }, PAUSE_MS);
   }
 
+  /** What was clicked is gone: the second click of a double click must not meet what comes in its place. */
+  private clickedAway(): void {
+    this.goneUntil = performance.now() + PAUSE_MS;
+    this.pause();
+  }
+
   /**
    * Notes when the press of each click began. A press is joined with a click
    * only by the event that makes the click: letting go of the mouse or Space,
@@ -577,8 +589,7 @@ export class FlightLog {
 
   private closeNew(): void {
     $("flight-new").hidden = true;
-    this.goneUntil = performance.now() + PAUSE_MS;
-    this.pause();
+    this.clickedAway();
   }
 
   /** Adds a flight without a track. Whatever goes wrong, the fields stay as they are. */
@@ -729,7 +740,13 @@ export class FlightLog {
         else this.saveGroup(group, true);
       });
     }
-    $("flight-hand-reset").addEventListener("click", () => this.resetHand());
+    for (const [id, name] of RESTORABLE) {
+      const button = $(`${id}-restore`);
+      button.setAttribute("aria-label", t("flights.restore.label", { field: t(name) }));
+      button.addEventListener("click", () => {
+        if (this.takesClick()) this.restore($<HTMLInputElement>(id));
+      });
+    }
     document.querySelector("#track-detail .tabs")!.addEventListener("click", () => this.save(true));
   }
 
@@ -765,17 +782,18 @@ export class FlightLog {
     return { control, message: date ? "flights.date_invalid" : "flights.time_invalid" };
   }
 
-  /** Goes back to the stored date, start time and duration. */
-  private resetHand(): void {
-    const group = this.groups.find(({ field }) => field === "hand");
-    if (!group || !this.open) return;
-    group.texts(this.valueOf("hand")).forEach((text, i) => put(group.controls[i]!, text));
-    group.unfinished.clear();
-    group.typed = false;
-    group.wrong = null;
-    mark(group.controls, null);
-    if (this.lastWrong.delete(`${this.open.record.id} hand`)) this.host.clearMessage();
-    this.render();
+  /**
+   * Goes back to the stored value of one unfinished control. Other marks and
+   * what was typed beside it stay; without a mark, the group is saved.
+   */
+  private restore(control: Control): void {
+    const group = this.groups.find(({ unfinished }) => unfinished.has(control));
+    if (!group) return;
+    put(control, group.texts(this.valueOf(group.field))[group.controls.indexOf(control)]!);
+    group.unfinished.delete(control);
+    this.saveGroup(group, true);
+    this.renderFields();
+    this.clickedAway();
   }
 
   /** Hands what was typed to the saves. What is wrong stays, marked. */
@@ -924,8 +942,11 @@ export class FlightLog {
 
   private renderHand(): void {
     const hand = this.groups.find(({ field }) => field === "hand");
-    $("flight-hand-reset").hidden = !hand || hand.unfinished.size === 0;
-    $<HTMLButtonElement>("flight-hand-reset").disabled = !this.isEditable();
+    for (const [id] of RESTORABLE) {
+      const button = $<HTMLButtonElement>(`${id}-restore`);
+      button.hidden = !hand?.unfinished.has($<HTMLInputElement>(id));
+      button.disabled = !this.isEditable();
+    }
     // It stays while something in it is not handed on, e.g. after an answer added a track.
     const byHand = this.open?.flight?.by_hand === true && this.entry()?.has_track === false;
     $("flight-hand").hidden = !byHand && !(hand && this.isTyped(hand));
@@ -1109,6 +1130,7 @@ export class FlightLog {
     // Filled as if it were another recording.
     this.timesOf = null;
     this.renderRecordings();
+    this.clickedAway();
   }
 
   /** Says that the times in the fields are not set, and marks unfinished ones. */

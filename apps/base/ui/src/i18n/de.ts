@@ -126,9 +126,10 @@ export const de = {
   "flights.times.discard": "Verwerfen",
   "flights.times.unapplied": "Diese Zeiten gelten noch nicht. Klicke auf „Zeiten ändern“ oder „Verwerfen“.",
   "flights.times.unapplied_short": "geänderte Zeiten nicht übernommen",
-  "flights.hand.reset": "Gespeicherte Werte",
+  "flights.restore": "Gespeicherter Wert",
+  "flights.restore.label": "Gespeicherter Wert: {field}",
   "flights.incomplete":
-    "„{name}“: Ein unvollständiges Datum oder eine unvollständige Uhrzeit wurde nicht übernommen. Ergänze die Angabe im Flugbuch oder klicke dort auf „Gespeicherte Werte“.",
+    "„{name}“: Ein unvollständiges Datum oder eine unvollständige Uhrzeit wurde nicht übernommen. Ergänze die Angabe im Flugbuch oder klicke dort unter dem markierten Feld auf „Gespeicherter Wert“.",
   "flights.detach": "Vom Flug trennen",
   "flights.detach.confirm":
     "„{label}“ ({start}–{end}) vom Flug trennen? Die Aufzeichnung wird ein eigener Flug. Fotos, Notizen und Felder bleiben hier.",

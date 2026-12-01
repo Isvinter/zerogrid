@@ -1695,8 +1695,10 @@ export async function flightSelfTest(
       found.left = [name !== "", text("message") === notice, await flightLog.flush(500), edits() === typed, typed > 0];
       found.hidden = el("flight-start-at").ariaInvalid !== "true";
       await open(id);
-      const reset = el("flight-hand-reset");
-      found.back = [state(), reset.hidden, await flightLog.flush(500), edits() === typed, await stored(), calls.length];
+      const restore = ["flight-date-restore", "flight-start-at-restore"].map((one) => el(one));
+      const offered = () => restore.map((one) => !one.hidden).join();
+      found.names = restore.map((one) => [one.textContent, one.getAttribute("aria-label")].join(" / "));
+      found.back = [state(), offered(), await flightLog.flush(500), edits() === typed, await stored(), calls.length];
       await tours.received(id);
       found.reloaded = state();
       // Another value beside it is a new edit, but is not sent alone either.
@@ -1718,7 +1720,7 @@ export async function flightSelfTest(
       type("flight-start-at", "");
       found.live = [edits() >= again];
       fill("flight-start-at", "11:30");
-      found.corrected = [await flightLog.flush(2000), state(), reset.hidden, calls.join()];
+      found.corrected = [await flightLog.flush(2000), state(), offered(), calls.join()];
       const hand = (await flightOf(id)).hand!;
       found.stored = [hand.start_ms === localInstant("2026-11-08", "11:30"), hand.duration_s];
 
@@ -1733,9 +1735,49 @@ export async function flightSelfTest(
       fill("flight-start-at", "");
       const empty = state();
       fill("flight-date", "2026-11-07");
-      found.both = [both, empty, state(), await flightLog.flush(500), calls.length];
-      clickElement(reset);
-      found.reset = [state(), reset.hidden, await flightLog.flush(500), calls.length];
+      found.both = [both, empty, state(), await flightLog.flush(500), calls.length, offered()];
+      // Going back ends only its own mark as well: the new date beside it stays and is sent.
+      await click(restore[1]!);
+      found.restored = [await flightLog.flush(2000), state(), offered(), calls.join()];
+      const moved = (await flightOf(id)).hand!;
+      found.moved = [moved.date, moved.start_ms === localInstant("2026-11-07", "11:30"), moved.duration_s];
+      // The duration was changed beside an unfinished start.
+      calls.length = 0;
+      halfType("flight-start-at");
+      fill("flight-duration", "0:20");
+      await open(other);
+      await open(id);
+      await click(restore[1]!);
+      found.duration = [await flightLog.flush(2000), state(), calls.join()];
+      const shorter = (await flightOf(id)).hand!;
+      found.shorter = [shorter.date, shorter.start_ms === moved.start_ms, shorter.duration_s];
+      // Two marks: the first one ends, a second click at once does not end the other. Nothing new, nothing sent.
+      calls.length = 0;
+      halfType("flight-date");
+      halfType("flight-start-at");
+      await open(other);
+      await open(id);
+      await sleep(800);
+      clickPoint(...middle(restore[0]!), 1);
+      const hits = [2, 1].map((detail) => clickPoint(...middle(restore[1]!), detail) === restore[1]);
+      found.twice = [...hits, state(), offered(), await flightLog.flush(500), calls.length];
+      await click(restore[1]!);
+      found.twiceDone = [await flightLog.flush(500), state(), offered(), calls.length];
+      // Without a stored start time, going back means none.
+      const bare = await add();
+      await open(bare);
+      halfType("flight-start-at");
+      fill("flight-duration", "0:25");
+      await open(other);
+      await open(bare);
+      fill("flight-start-at", "");
+      const marked = state();
+      await click(restore[1]!);
+      found.bare = [marked, await flightLog.flush(2000), state(), offered(), calls.join()];
+      const none = (await flightOf(bare)).hand!;
+      found.bareStored = [none.date, none.start_ms, none.duration_s];
+      await remove(bare);
+      await open(id);
 
       // One that is gone does not hold the window open.
       halfType("flight-start-at");
@@ -1746,15 +1788,26 @@ export async function flightSelfTest(
       const right = {
         left: [true, true, "failed", true, true],
         hidden: true,
-        back: ["2026-11-08,!,0:20", false, "failed", true, "2026-11-08,true,600", 0],
+        names: [
+          "Gespeicherter Wert / Gespeicherter Wert: Datum",
+          "Gespeicherter Wert / Gespeicherter Wert: Startzeit",
+        ],
+        back: ["2026-11-08,!,0:20", "false,true", "failed", true, "2026-11-08,true,600", 0],
         reloaded: "2026-11-08,!,0:20",
         beside: [true, "2026-11-08,!,0:30", "failed", 0],
         summary: [true, true, true],
         live: [true],
-        corrected: ["saved", "2026-11-08,11:30,0:30", true, "hand"],
+        corrected: ["saved", "2026-11-08,11:30,0:30", "false,false", "hand"],
         stored: [true, 1800],
-        both: ["!,!,0:30", "!,!,0:30", "2026-11-07,!,0:30", "failed", 0],
-        reset: ["2026-11-08,11:30,0:30", true, "saved", 0],
+        both: ["!,!,0:30", "!,!,0:30", "2026-11-07,!,0:30", "failed", 0, "false,true"],
+        restored: ["saved", "2026-11-07,11:30,0:30", "false,false", "hand"],
+        moved: ["2026-11-07", true, 1800],
+        duration: ["saved", "2026-11-07,11:30,0:20", "hand"],
+        shorter: ["2026-11-07", true, 1200],
+        twice: [true, true, "2026-11-07,!,0:20", "false,true", "failed", 0],
+        twiceDone: ["saved", "2026-11-07,11:30,0:20", "false,false", 0],
+        bare: ["2026-11-08,!,0:25", "saved", "2026-11-08,,0:25", "false,false", "hand"],
+        bareStored: ["2026-11-08", null, 1500],
         gone: ["failed", "saved"],
       };
       return JSON.stringify(found) === JSON.stringify(right) || found;
@@ -1882,6 +1935,25 @@ export async function flightSelfTest(
       type("recording-start", start);
       type("recording-end", end);
       found.halfDone = [shown(), await unapplied(), (await stored()) === core];
+
+      // Discarding takes its button away: the next click of a double click must not delete a stored correction.
+      await real.flightSetTimes(gaggle, active.id, [active.start_ms + 10_000, active.end_ms]);
+      await tours.received(gaggle);
+      const corrected = await stored();
+      type("recording-start", later);
+      calls.length = 0;
+      await sleep(800);
+      const detected = el("recording-detected");
+      clickPoint(...middle(el("recording-discard")), 1);
+      const discarded = el("recording-discard").hidden;
+      const hits = [2, 1].map((detail) => clickPoint(...middle(detected), detail) === detected);
+      await sleep(300);
+      found.second = [discarded, ...hits, calls.length, (await stored()) === corrected];
+      // A later one is meant.
+      await click(detected);
+      await until("detected by a later click", () => detected.hidden === true);
+      await settled();
+      found.later = [JSON.stringify(calls), (await stored()) === core];
       const near = localTime(active.end_ms - 5000, true);
       const right = {
         start: [clean, ""],
@@ -1906,6 +1978,8 @@ export async function flightSelfTest(
         halfBack: [`true,true,!,${near}`, true, 0, name],
         halfEmpty: `true,true,!,${near}`,
         halfDone: [clean, "", true],
+        second: [true, true, true, 0, true],
+        later: ["[null]", true],
       };
       return JSON.stringify(found) === JSON.stringify(right) || { found, right };
     });

@@ -183,19 +183,24 @@
               </label>
             </div>
             <div id="flight-hand" class="fields" hidden>
-              <label class="stacked">
-                <span data-i18n="flights.date"></span>
-                <input id="flight-date" type="date" autocomplete="off" />
-              </label>
-              <label class="stacked">
-                <span data-i18n="flights.start_at"></span>
-                <input id="flight-start-at" type="time" autocomplete="off" />
-              </label>
+              <div class="stacked">
+                <label class="stacked">
+                  <span data-i18n="flights.date"></span>
+                  <input id="flight-date" type="date" autocomplete="off" />
+                </label>
+                <button id="flight-date-restore" type="button" data-i18n="flights.restore" hidden></button>
+              </div>
+              <div class="stacked">
+                <label class="stacked">
+                  <span data-i18n="flights.start_at"></span>
+                  <input id="flight-start-at" type="time" autocomplete="off" />
+                </label>
+                <button id="flight-start-at-restore" type="button" data-i18n="flights.restore" hidden></button>
+              </div>
               <label class="stacked">
                 <span data-i18n="flights.duration"></span>
                 <input id="flight-duration" type="text" autocomplete="off" />
               </label>
-              <button id="flight-hand-reset" type="button" data-i18n="flights.hand.reset" hidden></button>
             </div>
             <div id="flight-recordings" hidden>
               <h3 data-i18n="flights.recordings"></h3>
