@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppError;
+use crate::flights::{self, FlightDetail};
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
@@ -67,12 +68,15 @@ pub struct TrackDetail {
     /// One list of `[lon, lat]` positions per segment.
     pub line: Vec<Vec<[f64; 2]>>,
     /// Statistics with elevation from the terrain model of the installed
-    /// regions instead of the receiver; `None` unless the model covers the track.
+    /// regions instead of the receiver; `None` unless the model covers the
+    /// track, and for flights.
     pub dem_stats: Option<TrackStats>,
     /// The sections (segments) of the track, in the order of `line`.
     pub sections: Vec<SectionDetail>,
     /// Its photos and notes, by time.
     pub media: Vec<MediaDetail>,
+    /// `None` for a tour.
+    pub flight: Option<FlightDetail>,
 }
 
 /// A section of a stored track: a segment with its own activity.
@@ -221,7 +225,7 @@ impl ActiveRecording {
     }
 }
 
-/// Flights are created by importing one, never recorded or chosen for a tour.
+/// Flights are never recorded or chosen for a tour.
 pub(crate) fn no_flight(activity: Activity) -> Result<(), AppError> {
     match activity {
         Activity::Flight => Err(AppError::FlightActivity),
@@ -748,15 +752,22 @@ impl App {
     }
 
     pub fn track_detail(&self, id: Uuid) -> Result<TrackDetail, AppError> {
-        let (record, track, media) = {
+        let (record, media, flight, track) = {
             let inner = self.shared.inner();
+            let track = inner.storage.load_track(id)?;
             (
                 inner.storage.track(id)?,
-                inner.storage.load_track(id)?,
                 media_details(&inner.storage, id)?,
+                flights::flight_detail(&inner.storage, id, &track)?,
+                track,
             )
         };
-        let (dem_stats, section_stats) = match self.dem_stats(&track)? {
+        // Up in the air, the elevation of the terrain is not that of the track.
+        let terrain = match record.activity {
+            Activity::Flight => None,
+            _ => self.dem_stats(&track)?,
+        };
+        let (dem_stats, section_stats) = match terrain {
             Some((total, sections)) => (Some(total), sections),
             None => (
                 None,
@@ -769,6 +780,7 @@ impl App {
             dem_stats,
             sections: sections_of(&track, section_stats),
             media,
+            flight,
         })
     }
 
@@ -866,12 +878,14 @@ impl App {
         self.track_detail(id)
     }
 
+    /// Not for flights that are not confirmed: [`AppError::FlightInvalid`].
     pub fn rename_track(&self, id: Uuid, name: &str) -> Result<(), AppError> {
-        Ok(self
-            .shared
-            .inner()
-            .storage
-            .rename_track(id, name, now_ms())?)
+        let mut inner = self.shared.inner();
+        let renamed = inner.storage.transaction(|storage| {
+            flights::edited(storage, id)?;
+            Ok(storage.rename_track(id, name, now_ms())?)
+        });
+        renamed.map_err(|aborted| aborted.error)
     }
 
     /// Deletes a track with its photos and notes and their files, and what is
@@ -935,9 +949,13 @@ impl App {
         Ok(records)
     }
 
-    /// Serialises a stored track as GPX 1.1.
+    /// Serialises a stored track as GPX 1.1; not flights, whose original is
+    /// the IGC file: [`AppError::FlightActivity`].
     pub fn export_gpx(&self, id: Uuid) -> Result<String, AppError> {
         let track = self.shared.inner().storage.load_track(id)?;
+        if track.activity == Some(Activity::Flight) {
+            return Err(AppError::FlightActivity);
+        }
         Ok(write_gpx(&GpxDocument {
             name: track.name.clone(),
             waypoints: Vec::new(),

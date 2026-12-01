@@ -411,3 +411,76 @@ fn damaged_rows_are_errors() {
         );
     }
 }
+
+#[test]
+fn damaged_rows_hide_no_others() {
+    let dir = std::env::temp_dir().join(format!(
+        "core-storage-readable-flights-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("test.sqlite");
+    let mut db = Storage::open(&path).unwrap();
+    let [a, b] = [1, 2].map(|now_ms| flight_track(&mut db, now_ms));
+    for (n, track) in [(1, a), (2, b)] {
+        db.put_flight(&flight(track, 1)).unwrap();
+        db.add_recording(&recording(n, Some(track))).unwrap();
+    }
+    assert_eq!(db.readable_flights().unwrap(), db.flights().unwrap());
+    assert_eq!(db.readable_recordings().unwrap(), db.recordings().unwrap());
+    let (flight_b, recording_b) = (db.flight(b).unwrap(), db.recording(id(2)).unwrap());
+
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    // A wrong value, and one of which not even the type fits.
+    for set in ["launch = 'glide'", "active = x'01'"] {
+        let sql = format!("UPDATE flights SET {set} WHERE track_id = ?1");
+        raw.execute(&sql, [a]).unwrap();
+        assert!(db.flights().is_err(), "{set}");
+        let readable = db.readable_flights().unwrap();
+        assert_eq!(readable, Vec::from_iter(flight_b.clone()), "{set}");
+        db.put_flight(&flight(a, 1)).unwrap();
+    }
+    for set in ["start_ms = 5", "asked = x'01'"] {
+        let sql = format!("UPDATE flight_recordings SET {set} WHERE id = ?1");
+        raw.execute(&sql, [id(1)]).unwrap();
+        assert!(db.recordings().is_err(), "{set}");
+        let readable = db.readable_recordings().unwrap();
+        assert_eq!(readable, Vec::from_iter(recording_b.clone()), "{set}");
+        assert!(db.recordings_of(a).is_err(), "{set}");
+        let of_b = db.recordings_of(b).unwrap();
+        assert_eq!(of_b, Vec::from_iter(recording_b.clone()), "{set}");
+        db.update_recording(&recording(1, Some(a))).unwrap();
+    }
+    // Trouble with the database itself is no damaged row.
+    raw.execute_batch("ALTER TABLE flights RENAME TO gone")
+        .unwrap();
+    assert!(db.readable_flights().is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn recordings_of_one_flight_and_the_last_edit() {
+    let mut db = Storage::open_in_memory().unwrap();
+    assert_eq!(db.last_flight_edit().unwrap(), None);
+    let [a, b] = [1, 2].map(|now_ms| flight_track(&mut db, now_ms));
+    db.put_flight(&flight(a, 70)).unwrap();
+    db.put_flight(&flight(b, 60)).unwrap();
+    assert_eq!(db.last_flight_edit().unwrap(), Some(70));
+
+    for (n, track) in [(3, Some(a)), (2, Some(b)), (4, None), (1, Some(a))] {
+        db.add_recording(&recording(n, track)).unwrap();
+    }
+    db.add_recording(&RecordingRow {
+        deleted: true,
+        ..recording(5, Some(a))
+    })
+    .unwrap();
+    let ids = |db: &Storage, track| -> Vec<Uuid> {
+        let rows = db.recordings_of(track).unwrap();
+        rows.iter().map(|row| row.id).collect()
+    };
+    assert_eq!(ids(&db, a), [id(3), id(1)]);
+    assert_eq!(ids(&db, b), [id(2)]);
+    assert!(ids(&db, id(99)).is_empty());
+}

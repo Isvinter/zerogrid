@@ -684,6 +684,7 @@ dependencies = [
  "core-search",
  "core-storage",
  "core-track",
+ "flight-core",
  "getrandom 0.4.3",
  "hmac",
  "kamadak-exif",

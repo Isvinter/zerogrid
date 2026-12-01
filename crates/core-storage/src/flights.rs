@@ -193,6 +193,22 @@ fn recording_of(row: &Row<'_>) -> Result<Result<RecordingRow, StorageError>, rus
     Ok(built)
 }
 
+/// The rows that can be read. Those with values that cannot are left out;
+/// errors of the database itself are still errors.
+fn readable<T>(
+    rows: impl Iterator<Item = rusqlite::Result<Result<T, StorageError>>>,
+) -> Result<Vec<T>, StorageError> {
+    let mut found = Vec::new();
+    for row in rows {
+        match row.map_err(StorageError::from).flatten() {
+            Ok(row) => found.push(row),
+            Err(StorageError::Sqlite(e)) if e.sqlite_error().is_some() => return Err(e.into()),
+            Err(_) => {}
+        }
+    }
+    Ok(found)
+}
+
 fn recording_params(row: &RecordingRow) -> [Box<dyn rusqlite::ToSql + '_>; 18] {
     [
         Box::new(row.id),
@@ -264,6 +280,19 @@ impl Storage {
         rows.map(|row| row?).collect()
     }
 
+    /// Like [`Storage::flights`], without those whose row is damaged.
+    pub fn readable_flights(&self) -> Result<Vec<FlightRow>, StorageError> {
+        let sql = format!("SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE} ORDER BY f.track_id");
+        let mut stmt = self.conn.prepare(&sql)?;
+        readable(stmt.query_map([], flight_of)?)
+    }
+
+    /// The greatest `edited_at` of all flights, deleted ones included.
+    pub fn last_flight_edit(&self) -> Result<Option<i64>, StorageError> {
+        let sql = "SELECT MAX(edited_at) FROM flights";
+        Ok(self.conn.query_row(sql, [], |row| row.get(0))?)
+    }
+
     /// The flight edited last; of equal times the one with the greater track id.
     pub fn last_edited_flight(&self) -> Result<Option<FlightRow>, StorageError> {
         let sql = format!(
@@ -323,6 +352,26 @@ impl Storage {
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], recording_of)?;
+        rows.map(|row| row?).collect()
+    }
+
+    /// Like [`Storage::recordings`], without those whose row is damaged.
+    pub fn readable_recordings(&self) -> Result<Vec<RecordingRow>, StorageError> {
+        let sql = format!(
+            "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE deleted = 0 ORDER BY seq"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        readable(stmt.query_map([], recording_of)?)
+    }
+
+    /// The recordings of one flight that are not deleted, in the order they were added.
+    pub fn recordings_of(&self, flight: Uuid) -> Result<Vec<RecordingRow>, StorageError> {
+        let sql = format!(
+            "SELECT {RECORDING_COLUMNS} FROM flight_recordings
+             WHERE deleted = 0 AND track_id = ?1 ORDER BY seq"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([flight], recording_of)?;
         rows.map(|row| row?).collect()
     }
 
