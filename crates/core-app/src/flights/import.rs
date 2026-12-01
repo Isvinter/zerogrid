@@ -118,6 +118,15 @@ impl App {
         };
         files::load(&self.shared.data_dir, &row)
     }
+
+    /// Writes what [`App::export_igc`] returns to `target`, in place of a
+    /// file there. [`AppError::FlightExportFolder`] if that is in
+    /// the folder of the originals, however the path is written; [`AppError::Export`]
+    /// if it cannot be written, and then what was there is still there.
+    pub fn export_igc_to(&self, flight: Uuid, target: &Path) -> Result<(), AppError> {
+        let bytes = self.export_igc(flight)?;
+        files::export(&self.shared.data_dir, target, &bytes)
+    }
 }
 
 /// What [`App::import_flight_bytes`] does.

@@ -9,7 +9,7 @@ use tauri::AppHandle;
 use uuid::Uuid;
 
 use crate::commands::blocking;
-use crate::error::{CommandError, CommandResult};
+use crate::error::CommandResult;
 
 #[tauri::command]
 pub async fn tours_overview(handle: AppHandle) -> CommandResult<ToursOverview> {
@@ -41,11 +41,11 @@ pub async fn flight_import(
     blocking(handle, move |app| app.import_flight(Path::new(&path), mode)).await
 }
 
-/// Writes the original file of the chosen recording to `path`.
+/// Writes the original file of the chosen recording to `path`, never into the
+/// folder of the originals.
 #[tauri::command]
 pub async fn flight_export_igc(handle: AppHandle, id: Uuid, path: String) -> CommandResult<()> {
-    let bytes = blocking(handle, move |app| app.export_igc(id)).await?;
-    std::fs::write(&path, bytes).map_err(|e| CommandError::io(&path, &e))
+    blocking(handle, move |app| app.export_igc_to(id, Path::new(&path))).await
 }
 
 /// Returns the flight the recording is in now.

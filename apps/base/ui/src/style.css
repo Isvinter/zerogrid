@@ -59,7 +59,7 @@ section.grow { flex: 1 0 auto; min-height: 200px; display: flex; flex-direction:
 .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .check { display: flex; align-items: center; gap: 6px; }
 .hint { color: var(--muted); margin: 4px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
-button, select, textarea, input[type="text"], input[type="number"], input[type="date"] {
+button, select, textarea, input[type="text"], input[type="number"], input[type="date"], input[type="time"] {
   font: inherit; color: inherit; padding: 6px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg);
 }
@@ -69,7 +69,7 @@ select {
 }
 select option { background: var(--surface); color: var(--text); }
 input[type="checkbox"] { accent-color: var(--accent); }
-input[type="text"]:focus, input[type="number"]:focus, input[type="date"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input[type="text"]:focus, input[type="number"]:focus, input[type="date"]:focus, input[type="time"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: 0.45; cursor: default; }
@@ -110,18 +110,47 @@ input[type="text"] { width: 100%; margin-bottom: 8px; }
 #flight-total small[hidden] { display: none; }
 #flight-start { margin-top: 8px; }
 #flight-start input { width: 90px; flex: none; margin: 0; }
-#flight-start input[aria-invalid="true"] { border-color: var(--danger); }
+input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--danger); }
+#flight-new { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; }
+#flight-new .row { margin: 8px 0 0; }
+/* Two in a row, also where the second one is hidden. */
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
+.fields[hidden] { display: none; }
+.fields :is(.stacked, input, select) { min-width: 0; }
+.fields :is(input, select) { width: 100%; margin: 0; }
+.fields > input { align-self: end; }
+.fields > .first { grid-column: 1; }
+.fields span { color: var(--muted); font-size: 12px; }
+.fields :is(input, select):disabled { opacity: 0.6; }
 /* Questions about received tours and about flights: in the flow of the page, no dialog. */
 .questions { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .questions[hidden] { display: none; }
 .questions li { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
 .questions .text { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
-.questions[aria-busy="true"] button { opacity: 0.45; cursor: default; }
+:is(.questions, #flight-unconfirmed, #flight-recordings)[aria-busy="true"] button { opacity: 0.45; cursor: default; }
 .questions .row { justify-content: flex-end; margin: 0; }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
 .tabs button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }
 .tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 #track-detail .tab[hidden] { display: none; }
+#track-stats[hidden] { display: none; }
+#flight-unconfirmed {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
+  border: 1px solid var(--warn-line); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);
+}
+#flight-unconfirmed[hidden] { display: none; }
+#flight-recordings h3 { margin: 12px 0 6px; font-size: 14px; }
+#recording-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#recording-list li { padding: 6px 8px; border-radius: 8px; background: var(--bg); }
+#recording-list label { display: flex; align-items: center; gap: 8px; }
+#recording-list input { margin: 0; flex: none; accent-color: var(--accent); }
+#recording-list .text { flex: 1; min-width: 0; }
+#recording-list .text span { display: block; overflow-wrap: anywhere; }
+#recording-list .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#recording-list button { margin-top: 6px; }
+#recording-hint { min-height: 0; margin: 0 0 8px; }
+#recording-hint:empty { display: none; }
+#flight-recordings .row { margin: 0; }
 #tab-sections { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 #tab-sections li {
   padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; background: var(--bg);

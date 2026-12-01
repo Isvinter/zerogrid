@@ -55,6 +55,11 @@ function midnight(date: string): number | null {
   return isUsable(ms) && localDay(ms) === date ? ms : null;
 }
 
+/** Whether there is such a day, as `YYYY-MM-DD`. */
+export function isDay(date: string): boolean {
+  return midnight(date) !== null;
+}
+
 /** For sorting; a date without a time is local midnight. */
 export function beginOf(item: TourItem): number {
   const { record } = item;

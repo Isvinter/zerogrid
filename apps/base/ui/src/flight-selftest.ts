@@ -3,12 +3,23 @@
  * `flightSelfTest`. The folder is `fixtures/flights` of the repository.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { api, type Activity, type FlightEntry, type ToursOverview, type TrackRecord } from "./api";
+import {
+  api,
+  type Activity,
+  type FlightChange,
+  type FlightEntry,
+  type RecordingInfo,
+  type ToursOverview,
+  type TrackRecord,
+} from "./api";
 import { checksInto, clickElement, gate, layoutProblems, openView, sleep, text, until, untilCore } from "./diagnostics";
+import { FlightEdits } from "./flight-edits";
+import { correctedTimes, type FlightLog } from "./flight-log";
+import { localInstant, localTime } from "./format";
 import { t } from "./i18n";
 import type { MapView } from "./map";
-import { beginOf, dayOf, matches, totals, type KindFilter, type Period, type TourItem } from "./tour-filter";
-import { clock, type ToursPanel } from "./tours";
+import { beginOf, dayOf, localDay, matches, totals, type KindFilter, type Period, type TourItem } from "./tour-filter";
+import { clock, igcName, type ToursPanel } from "./tours";
 
 /** Where the report is kept while the page is loaded again. */
 const KEY = "zerogrid.selftest.flights";
@@ -149,6 +160,201 @@ function totalRules(): unknown {
   return Object.values(results).every((ok) => ok) || results;
 }
 
+/** The class alone, with saves that are held back, fail or hang. */
+async function editsRules(): Promise<unknown> {
+  let calls: string[] = [];
+  let changed: string[] = [];
+  let store: (id: string, change: FlightChange) => Promise<void> = () => Promise.resolve();
+  const edits = new FlightEdits(
+    (id, change) => {
+      calls.push(`${id}.${change.field}=${JSON.stringify(change.value)}`);
+      return store(id, change);
+    },
+    (id) => changed.push(id),
+  );
+  const pilot = (value: string): FlightChange => ({ field: "pilot", value });
+  const glider = (value: string): FlightChange => ({ field: "glider", value });
+  const value = (id: string, field: FlightChange["field"] = "pilot") => edits.pending(id, field)?.value;
+  const results: Record<string, unknown> = {};
+  /** Every part begins with nothing pending. */
+  const part = async (name: string, work: () => Promise<boolean>) => {
+    calls = [];
+    changed = [];
+    store = () => Promise.resolve();
+    results[name] = (await work()) || { calls, changed };
+  };
+
+  await part("newest_value_wins", async () => {
+    const held = gate();
+    store = () => held.opened;
+    const before = edits.newEdits();
+    for (const name of ["A", "B", "C"]) edits.set("f", pilot(name));
+    edits.set("f", glider("G"));
+    edits.set("other", pilot("O"));
+    const open = [value("f"), value("f", "glider"), value("other")].join();
+    const first = calls.join();
+    held.open();
+    await edits.settled("f");
+    await sleep(0);
+    return (
+      open === "C,G,O" &&
+      // Another flight does not wait.
+      first === 'f.pilot="A",other.pilot="O"' &&
+      calls.filter((call) => call.startsWith("f.")).join() === 'f.pilot="A",f.pilot="C",f.glider="G"' &&
+      value("f") === undefined &&
+      changed.includes("f") &&
+      changed.includes("other") &&
+      edits.newEdits() - before === 5 &&
+      (await edits.flush(1000)) === "saved"
+    );
+  });
+
+  await part("failed_is_kept_and_tried_again", async () => {
+    store = (_id, change) => (change.field === "pilot" ? Promise.reject(failure) : Promise.resolve());
+    const before = edits.newEdits();
+    edits.set("f", pilot("A"));
+    edits.set("f", glider("G"));
+    await edits.settled("f");
+    await sleep(0);
+    const kept = value("f") === "A" && value("f", "glider") === undefined && changed.join() === "f";
+    const failed = (await edits.flush(1000)) === "failed" && value("f") === "A";
+    // The same value again is another try, but no new edit.
+    edits.set("f", pilot("A"));
+    await edits.settled("f");
+    const same = calls.filter((call) => call.startsWith("f.pilot")).length === 3 && edits.newEdits() - before === 2;
+    store = () => Promise.resolve();
+    return kept && failed && same && (await edits.flush(1000)) === "saved" && value("f") === undefined;
+  });
+
+  await part("newer_value_wins_against_a_failed_one", async () => {
+    const held = gate();
+    store = async (_id, change) => {
+      if (change.value !== "old") return;
+      await held.opened;
+      throw failure;
+    };
+    edits.set("f", pilot("old"));
+    const flushed = edits.flush(1000);
+    edits.set("f", pilot("new"));
+    held.open();
+    const result = await flushed;
+    // Back to what is being stored just now is a new value as well.
+    const second = gate();
+    store = () => second.opened;
+    edits.set("f", pilot("x"));
+    edits.set("f", pilot("y"));
+    edits.set("f", pilot("x"));
+    second.open();
+    await edits.settled("f");
+    return result === "saved" && calls.join() === 'f.pilot="old",f.pilot="new",f.pilot="x",f.pilot="x"';
+  });
+
+  await part("hanging_is_a_timeout", async () => {
+    const held = gate();
+    store = () => held.opened;
+    edits.set("f", pilot("A"));
+    const alone = await edits.flush(50);
+    store = (id) => (id === "other" ? Promise.reject(failure) : Promise.resolve());
+    edits.set("other", pilot("O"));
+    // What failed counts more than what still runs.
+    const both = await edits.flush(50);
+    held.open();
+    store = () => Promise.resolve();
+    return alone === "timeout" && both === "failed" && (await edits.flush(1000)) === "saved";
+  });
+
+  await part("forgotten_is_never_sent", async () => {
+    const held = gate();
+    store = async () => {
+      await held.opened;
+      throw failure;
+    };
+    edits.set("gone", pilot("A"));
+    edits.set("gone", glider("G"));
+    const waiting = edits.flush(200);
+    edits.forget("gone");
+    edits.set("gone", pilot("B"));
+    const now = await edits.flush(1000);
+    held.open();
+    const during = await waiting;
+    await sleep(10);
+    return (
+      calls.join() === 'gone.pilot="A"' &&
+      changed.length === 0 &&
+      value("gone") === undefined &&
+      value("gone", "glider") === undefined &&
+      now === "saved" &&
+      during === "saved"
+    );
+  });
+  return Object.values(results).every((ok) => ok === true) || results;
+}
+
+/** Local times, also around the changes of the clock, if this time zone has any in 2026. */
+function localTimeRules(): unknown {
+  const at = (h: number, m: number, s = 0, ms = 0, day = 14) => new Date(2026, 10, day, h, m, s, ms).getTime();
+  const recording = (start: number, end: number): RecordingInfo => ({
+    id: "r",
+    label: "R",
+    active: true,
+    start_ms: start,
+    end_ms: end,
+    first_ms: start - 600_000,
+    last_ms: end + 600_000,
+    corrected: false,
+    note: "detected",
+    damaged: 0,
+  });
+  const day = recording(at(13, 0, 5, 678), at(13, 30, 0, 123));
+  const night = recording(at(23, 50, 0, 5), at(0, 20, 0, 7, 15));
+  const is = (times: unknown, start: number | null, end: number | null) =>
+    JSON.stringify(times) === JSON.stringify([start, end]);
+  const results: Record<string, boolean> = {
+    round_trip: localTime(day.start_ms, true) === "13:00:05" && localInstant("2026-11-14", "13:00:05") === at(13, 0, 5),
+    minutes_only: localTime(day.start_ms, false) === "13:00" && localInstant("2026-11-14", "13:00") === at(13, 0),
+    no_time: ["", "24:00", "13", "x"].every((time) => localInstant("2026-11-14", time) === null),
+    no_day: ["", "2026-02-30", "heute"].every((date) => localInstant(date, "13:00") === null),
+    unchanged_is_exact: is(correctedTimes(day, "13:00:05", "13:30:00"), day.start_ms, day.end_ms),
+    one_changed: is(correctedTimes(day, "13:00:35", "13:30:00"), at(13, 0, 35), day.end_ms),
+    over_midnight: is(correctedTimes(night, "23:50:00", "00:25:30"), night.start_ms, at(0, 25, 30, 0, 15)),
+    landing_of_the_next_day: is(correctedTimes(day, "13:00:05", "12:00:00"), day.start_ms, at(12, 0, 0, 0, 15)),
+    start_after_midnight: is(correctedTimes(night, "00:05:00", "00:20:00"), at(0, 5, 0, 0, 15), night.end_ms),
+    incomplete: is(correctedTimes(day, "", "13:30:00"), null, day.end_ms) && is(correctedTimes(day, "13:00:05", ""), day.start_ms, null),
+  };
+  for (let hour = Date.UTC(2026, 0, 1); hour < Date.UTC(2027, 0, 1); hour += 3_600_000) {
+    const shift = new Date(hour - 1).getTimezoneOffset() - new Date(hour).getTimezoneOffset();
+    if (Math.abs(shift) !== 60) continue;
+    if (shift > 0) {
+      // 02:30 is left out, if the clock goes from 02:00 to 03:00.
+      const missing = localTime(hour - 1_800_000, false).replace(/^\d\d/, (h) => String(Number(h) + 1).padStart(2, "0"));
+      results.missing_time = localInstant(localDay(hour), missing) === null;
+    } else {
+      const [first, second] = [hour - 1_800_000, hour + 1_800_000];
+      const shown = localTime(second, true);
+      const twice = recording(second + 5, second + 1_200_000);
+      results.time_that_exists_twice =
+        shown === localTime(first, true) &&
+        localInstant(localDay(second), shown) === first &&
+        is(correctedTimes(twice, shown, localTime(twice.end_ms, true)), second + 5, twice.end_ms);
+    }
+  }
+  return Object.values(results).every((ok) => ok) || results;
+}
+
+function igcNames(): unknown {
+  const names = [
+    igcName("Flymaster,Test", "Flug"),
+    igcName("2026-11-14.IGC", "Flug"),
+    igcName("../../etc/x", "Flug"),
+    igcName(" .igc", "Flug vom 14.11.2026"),
+    igcName(null, "Über / alles"),
+    igcName(" ", ".."),
+  ];
+  const long = new TextEncoder().encode(igcName("ä".repeat(500), "Flug")).length;
+  const right = ["Flymaster_Test", "2026-11-14", "_.._etc_x", "Flug vom 14.11.2026", "Über _ alles", "Flug"];
+  return (names.join("|") === right.map((name) => `${name}.igc`).join("|") && long < 255) || { names, long };
+}
+
 /** An invented recording of `minutes` at one place in the Atlantic on 2026-11-14, marked by Sky as without a takeoff. */
 function markedWithoutTakeoff(hour: number, minutes: number): string {
   const two = (n: number) => String(n).padStart(2, "0");
@@ -164,7 +370,12 @@ function markedWithoutTakeoff(hour: number, minutes: number): string {
  * starting value and the question whether two recordings are one flight. The
  * page is loaded again in between. `true` for every check, or what was found.
  */
-export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: string): Promise<void> {
+export async function flightSelfTest(
+  view: MapView,
+  tours: ToursPanel,
+  flightLog: FlightLog,
+  dir: string,
+): Promise<void> {
   const kept = sessionStorage.getItem(KEY);
   const report: Record<string, unknown> = kept === null ? {} : (JSON.parse(kept) as Record<string, unknown>);
   const run = checksInto(report);
@@ -240,11 +451,53 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
     return [box.left + box.width / 2, box.top + box.height / 2];
   };
 
+  const input = (id: string) => el<HTMLInputElement>(id);
+  const flightOf = async (id: string) => (await real.trackDetail(id)).flight!;
+  /** Types without leaving the field. */
+  const type = (id: string, value: string) => {
+    input(id).focus();
+    input(id).value = value;
+    input(id).dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const leave = (id: string) => {
+    input(id).blur();
+    // The blur of a window in the background may not say so.
+    input(id).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  };
+  const fill = (id: string, value: string) => {
+    type(id, value);
+    leave(id);
+  };
+  const FIELDS = ["flight-pilot", "flight-glider", "flight-launch", "flight-takeoff-site", "flight-landing-site"];
+  const HAND = ["flight-date", "flight-start-at", "flight-duration"];
+  const TIMES = ["recording-start", "recording-end"];
+  const recordings = () => [...document.querySelectorAll<HTMLElement>("#recording-list li")];
+  const radio = (i: number) => recordings()[i]!.querySelector<HTMLInputElement>('input[type="radio"]')!;
+  const detach = (i: number) => buttons(recordings()[i]!)[0]!;
+  /** Clicks count again a while after an action. */
+  const click = async (one: HTMLElement) => {
+    await sleep(800);
+    clickElement(one);
+  };
+  const settled = () => until("action done", () => !input("recording-start").disabled);
+  const add = async (date = "2026-11-08") => {
+    const id = await real.flightAdd({ date, start_ms: null, duration_s: 600 });
+    await tours.refresh();
+    return id;
+  };
+  const remove = async (id: string) => {
+    await real.trackDelete(id);
+    await tours.refresh();
+  };
+
   try {
     await openView("tours");
     if (kept === null) {
       await run("filter_rules", async () => filterRules());
       await run("total_rules", async () => totalRules());
+      await run("edits_rules", editsRules);
+      await run("local_time_rules", async () => localTimeRules());
+      await run("igc_names", async () => igcNames());
 
       await check("start_value_first", async () => {
         const before = [el("flight-total").hidden, text("track-list")].join();
@@ -261,7 +514,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
           before === `true,${t("tracks.empty")}` &&
           shown === `false,0 Flüge · 0:00 h,${t("tracks.empty")}` &&
           t("tracks.empty") === "Noch keine Touren" &&
-          el<HTMLButtonElement>("flight-add").disabled &&
+          !el<HTMLButtonElement>("flight-add").disabled &&
           form &&
           text("flight-total-before") === "davon 10 Flüge · 2:30 h vor dem Flugbuch" &&
           JSON.stringify((await real.toursOverview()).start_value) === JSON.stringify({ flights: 10, minutes: 150 });
@@ -496,7 +749,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
     const ask = async (recordings: string[], work: (recording: string) => Promise<void>) => {
       const state = { recordings, label: "Gerät", calls: [] as string[], work };
       changeOverview((overview) => {
-        const { start_ms, end_ms } = overview.questions[0]!;
+        const { start_ms, end_ms } = overview.questions[0] ?? { start_ms: 0, end_ms: 60_000 };
         overview.questions = state.recordings.map((recording) => ({
           recording, label: state.label, start_ms, end_ms, flight: gaggleId,
         }));
@@ -899,7 +1152,8 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
 
     await check("flights_have_no_tour_controls", async () => {
       const [sky, unconfirmed] = [await flightAt(14, 15), await flightAt(14, 17)];
-      const state = () => [el<HTMLInputElement>("track-name").disabled, el("track-export").hidden].join();
+      const state = () =>
+        [el<HTMLInputElement>("track-name").disabled, el("track-export").hidden, el("track-stats").hidden].join();
       await open(unconfirmed);
       const first = state();
       await open(sky);
@@ -919,11 +1173,13 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       const third = state();
       const name = el<HTMLInputElement>("track-name").value;
       return (
-        (first === "true,true" &&
-          second === "false,true" &&
-          relocked === "true,true" &&
-          released === "false,true" &&
-          third === "true,true" &&
+        (first === "true,false,true" &&
+          second === "false,false,true" &&
+          relocked === "true,false,true" &&
+          released === "false,false,true" &&
+          // Without its data, there is nothing to export either.
+          third === "true,true,true" &&
+          text("track-export") === "IGC speichern …" &&
           name === "Flug vom 14.11.2026") ||
         [first, second, relocked, released, third, name]
       );
@@ -1076,10 +1332,814 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       return (right && (await stored()) === before) || message;
     });
 
+    let handId = "";
+    await check("hand_flight", async () => {
+      const before = new Set(rowIds());
+      choose("tour-kind", "hike");
+      const opened = el("flight-new").hidden === true;
+      clickElement(el("flight-add"));
+      const form = ["flight-new-date", "flight-new-start", "flight-new-duration"];
+      const values = () => form.map((id) => input(id).value).join();
+      const first = values();
+      // "Abbrechen" drops what was typed, another click on "+ Flug" does not.
+      fill("flight-new-duration", "1:11");
+      clickElement(el("flight-add"));
+      const stays = input("flight-new-duration").value;
+      clickElement(el("flight-new-cancel"));
+      const cancelled = el("flight-new").hidden;
+      clickElement(el("flight-add"));
+      const again = values();
+      const calls: string[] = [];
+      api.flightAdd = async (hand) => {
+        calls.push(JSON.stringify(hand));
+        throw failure;
+      };
+      // Wrong values stay and are marked.
+      const refused: boolean[] = [];
+      for (const [id, value, good] of [
+        ["flight-new-date", "2999-01-01", "2026-11-08"],
+        ["flight-new-date", "", "2026-11-08"],
+        ["flight-new-duration", "9", ""],
+        ["flight-new-duration", "0:00", ""],
+        ["flight-new-duration", "24:01", ""],
+      ] as const) {
+        fill(id, value);
+        el("message").textContent = "";
+        clickElement(el("flight-new-save"));
+        refused.push(
+          calls.length === 0 && input(id).value === value && input(id).ariaInvalid === "true" && text("message") !== "",
+        );
+        fill(id, good);
+      }
+      clickElement(el("flight-new-save"));
+      await until("failure shown", () => text("message").includes("self-test"));
+      await until("form released", () => !el<HTMLButtonElement>("flight-new-save").disabled);
+      const kept = !el("flight-new").hidden && values() === "2026-11-08,,";
+      const filter = el<HTMLSelectElement>("tour-kind").value;
+      api.flightAdd = (hand) => {
+        calls.push(JSON.stringify(hand));
+        return real.flightAdd(hand);
+      };
+      calls.length = 0;
+      clickElement(el("flight-new-save"));
+      clickElement(el("flight-new-save"));
+      await until("flight open", () => tours.selected() !== null && !before.has(tours.selected()!.record.id));
+      handId = tours.selected()!.record.id;
+      const shown = [
+        el("flight-new").hidden,
+        el("tab-logbook").hidden,
+        el<HTMLSelectElement>("tour-kind").value,
+        rows().length - before.size,
+        row(handId).querySelector(".meta")!.textContent,
+        tick(handId) === null,
+        input("track-name").value,
+        el("track-export").hidden,
+        el("flight-recordings").hidden,
+        HAND.map((id) => input(id).value).join("|"),
+      ].join();
+      choose("tour-kind", "flight");
+      const total = text("flight-total-text");
+      fill("flight-duration", "0:09");
+      await until("duration counts", () => !text("flight-total-text").includes("mindestens"));
+      const meta = row(handId).querySelector(".meta")!.textContent;
+      const hand = JSON.stringify((await flightOf(handId)).hand);
+      const right =
+        opened &&
+        first === `${localDay(Date.now())},,` &&
+        stays === "1:11" &&
+        cancelled &&
+        again === first &&
+        refused.every((ok) => ok) &&
+        kept &&
+        filter === "hike" &&
+        calls.join() === '{"date":"2026-11-08","start_ms":null,"duration_s":null}' &&
+        shown === "true,false,all,1,08.11.2026 · ohne Track,true,Flug vom 08.11.2026,true,true,2026-11-08||" &&
+        total.includes("mindestens") &&
+        meta === "08.11.2026 · 0:09 h · ohne Track" &&
+        hand === '{"date":"2026-11-08","start_ms":null,"duration_s":540}';
+      return right || { opened, first, stays, cancelled, again, refused, kept, filter, calls, shown, total, meta, hand };
+    });
+
+    await check("double_click_opens_no_other_flight", async () => {
+      const other = await flightAt(14, 15);
+      const before = new Set(rowIds());
+      clickElement(el("flight-add"));
+      clickPoint(...middle(el("flight-new-save")), 1);
+      await until("flight open", () => tours.selected() !== null && !before.has(tours.selected()!.record.id));
+      const made = tours.selected()!.record.id;
+      // As if the list had moved below the pointer.
+      clickPoint(...middle(row(other).querySelector(".name")!), 2);
+      await sleep(200);
+      const stays = tours.selected()?.record.id === made;
+      await sleep(800);
+      clickPoint(...middle(row(other).querySelector(".name")!), 2);
+      await until("other flight open", () => tours.selected()?.record.id === other);
+      await remove(made);
+      return stays;
+    });
+
+    await check("hand_times_are_local", async () => {
+      await open(handId);
+      const hand = async () => JSON.stringify((await flightOf(handId)).hand);
+      const is = (date: string, start_ms: number | null) => JSON.stringify({ date, start_ms, duration_s: 540 });
+      fill("flight-start-at", "10:15");
+      const start = new Date(2026, 10, 8, 10, 15).getTime();
+      await untilCore("time stored", async () => (await hand()) === is("2026-11-08", start));
+      // Seconds that are not shown stay, until the time itself is changed.
+      const exact = start + 12_345;
+      await real.flightChange(handId, { field: "hand", value: { date: "2026-11-08", start_ms: exact, duration_s: 600 } });
+      await tours.received(handId);
+      fill("flight-duration", "0:09");
+      await untilCore("duration stored", async () => (await hand()) === is("2026-11-08", exact));
+      fill("flight-date", "2026-11-07");
+      await untilCore("date stored", async () => (await hand()).startsWith('{"date":"2026-11-07","start_ms":'));
+      const moved = (await flightOf(handId)).hand!.start_ms!;
+      fill("flight-start-at", "");
+      await untilCore("time gone", async () => (await hand()) === is("2026-11-07", null));
+      fill("flight-date", "2026-11-08");
+      await untilCore("date back", async () => (await hand()) === is("2026-11-08", null));
+      return localDay(moved) === "2026-11-07" && localTime(moved, false) === "10:15";
+    });
+
+    await check("wrong_input_stays_and_is_not_sent", async () => {
+      const other = await flightAt(14, 15);
+      await open(handId);
+      const calls: string[] = [];
+      api.flightChange = async (_id, change) => void calls.push(change.field);
+      const before = flightLog.newEdits();
+      const found: unknown[] = [];
+      const state = () => [input("flight-duration").value, input("flight-duration").ariaInvalid, calls.length].join();
+      fill("flight-duration", "0:75");
+      found.push(state(), text("message") === t("flights.duration_invalid"));
+      await tours.received(handId);
+      found.push(state(), await flightLog.flush(500), flightLog.newEdits() - before);
+      // Trying again is no new edit, another wrong value is one.
+      found.push(await flightLog.flush(500), flightLog.newEdits() - before);
+      await open(other);
+      found.push(input("flight-duration").ariaInvalid !== "true", await flightLog.flush(500));
+      await open(handId);
+      found.push(state(), flightLog.newEdits() - before);
+      fill("flight-duration", "x");
+      found.push(flightLog.newEdits() - before);
+      fill("flight-duration", "0:09");
+      found.push(input("flight-duration").ariaInvalid !== "true", await flightLog.flush(500), calls.length);
+      const right = [
+        "0:75,true,0", true, "0:75,true,0", "failed", 1, "failed", 1, true, "failed", "0:75,true,0", 1, 2, true, "saved", 0,
+      ];
+      return JSON.stringify(found) === JSON.stringify(right) || found;
+    });
+
+    await check("launch", async () => {
+      await open(handId);
+      const launch = async () => JSON.stringify((await flightOf(handId)).fields.launch);
+      const options = [...el<HTMLSelectElement>("flight-launch").options].map((option) => option.text).join();
+      choose("flight-launch", "winch");
+      await untilCore("winch stored", async () => (await launch()) === '{"kind":"winch"}');
+      const hidden = el("flight-launch-text").hidden;
+      choose("flight-launch", "other");
+      const shown = !el("flight-launch-text").hidden;
+      await tours.received(handId);
+      const stays = el<HTMLSelectElement>("flight-launch").value === "other" && !el("flight-launch-text").hidden;
+      leave("flight-launch-text");
+      const wrong = input("flight-launch-text").ariaInvalid === "true" && (await launch()) === '{"kind":"winch"}';
+      fill("flight-launch-text", " Auto ");
+      await untilCore("text stored", async () => (await launch()) === '{"kind":"other","text":"Auto"}');
+      await until("shown as stored", () => input("flight-launch-text").value === "Auto");
+      choose("flight-launch", "");
+      await untilCore("removed", async () => (await launch()) === "null");
+      const right = options === ",Hangstart,Windenschlepp,Andere" && hidden && shown && stays && wrong;
+      return (right && el("flight-launch-text").hidden) || { options, hidden, shown, stays, wrong };
+    });
+
+    await check("title_follows_site", async () => {
+      await open(handId);
+      const titles = () => [row(handId).querySelector(".name")!.textContent, input("track-name").value].join();
+      fill("flight-takeoff-site", "Lindenberg");
+      await until("site in both", () => titles() === "Lindenberg,Lindenberg");
+      type("track-name", "Mein Flug");
+      input("track-name").dispatchEvent(new Event("change", { bubbles: true }));
+      await until("own name", () => titles() === "Mein Flug,Mein Flug");
+      fill("flight-takeoff-site", "Sonnenkopf");
+      await untilCore("site stored", async () => (await flightOf(handId)).fields.takeoff_site === "Sonnenkopf");
+      await until("saved", () => tours.item(handId)?.flight?.takeoff_site === "Sonnenkopf");
+      return titles() === "Mein Flug,Mein Flug" || titles();
+    });
+
+    await check("typing_is_kept", async () => {
+      const other = await flightAt(14, 15);
+      const field = input("flight-landing-site");
+      await open(handId);
+      type("flight-landing-site", "Talwiese ");
+      field.setSelectionRange(2, 4);
+      const now = () => [field.value, field.selectionStart, field.selectionEnd, document.activeElement === field].join();
+      await tours.received(handId);
+      const during = now();
+      // The same while a save runs and its result comes, also once the text equals what is stored.
+      const held = gate();
+      let calls = 0;
+      api.flightChange = async (id, change) => {
+        calls++;
+        await held.opened;
+        return real.flightChange(id, change);
+      };
+      flightLog.commit();
+      const sent = calls;
+      type("flight-landing-site", "Talwiese Nord");
+      field.setSelectionRange(2, 4);
+      held.open();
+      await untilCore("first text stored", async () => (await flightOf(handId)).fields.landing_site === "Talwiese");
+      await until("list read again", () => tours.selected()?.flight?.fields.landing_site === "Talwiese");
+      await tours.received(handId);
+      const after = now();
+      type("flight-landing-site", "Talwiese  ");
+      field.setSelectionRange(2, 4);
+      flightLog.commit();
+      await tours.received(handId);
+      const blanks = now();
+      type("flight-landing-site", "Talwiese Süd");
+      clickElement(row(other).querySelector<HTMLElement>(".name")!);
+      await until("other flight shown", () => tours.selected()?.record.id === other);
+      const theirs = field.value;
+      await untilCore("text stored", async () => (await flightOf(handId)).fields.landing_site === "Talwiese Süd");
+      const clean = (await flightOf(other)).fields.landing_site;
+      const right =
+        during === "Talwiese ,2,4,true" &&
+        sent === 1 &&
+        after === "Talwiese Nord,2,4,true" &&
+        blanks === "Talwiese  ,2,4,true" &&
+        theirs === "" &&
+        clean === null;
+      return right || { during, sent, after, blanks, theirs, clean };
+    });
+
+    await check("leaving_saves", async () => {
+      const found: Record<string, boolean> = {};
+      const ways: Record<string, () => void | Promise<void>> = {
+        field: () => leave("flight-pilot"),
+        enter: () => void input("flight-pilot").dispatchEvent(new Event("change", { bubbles: true })),
+        tab: () => clickElement(el("tab-button-notes")),
+        section: () => openView("plan"),
+        list: () => tours.select(null),
+        flush: async () => void (await flightLog.flush(1000)),
+      };
+      for (const [name, way] of Object.entries(ways)) {
+        await openView("tours");
+        await open(handId);
+        tours.showTab("logbook");
+        type("flight-pilot", `Pilot ${name}`);
+        await way();
+        const stored = async () => (await flightOf(handId)).fields.pilot === `Pilot ${name}`;
+        found[name] = await untilCore(name, stored, 2000).then(() => true, () => false);
+      }
+      await openView("tours");
+      return Object.values(found).every((ok) => ok) || found;
+    });
+
+    await check("failed_save_is_kept", async () => {
+      const other = await flightAt(14, 15);
+      const field = input("flight-glider");
+      await open(handId);
+      let fails = true;
+      api.flightChange = (id, change) => {
+        if (!fails) return real.flightChange(id, change);
+        fails = false;
+        return Promise.reject(failure);
+      };
+      fill("flight-glider", "Testschirm");
+      await until("failure shown", () => text("message").includes("self-test"));
+      await tours.received(handId);
+      const reloaded = field.value;
+      await open(other);
+      const theirs = field.value;
+      await open(handId);
+      const back = field.value;
+      const missing = (await flightOf(handId)).fields.glider;
+      const result = await flightLog.flush(1000);
+      const stored = (await flightOf(handId)).fields.glider;
+      const right = reloaded === "Testschirm" && theirs !== "Testschirm" && back === "Testschirm" && missing !== "Testschirm";
+      return (right && result === "saved" && stored === "Testschirm") || { reloaded, theirs, back, missing, result, stored };
+    });
+
+    await check("vanished_flights_do_not_block", async () => {
+      const gone = await add();
+      await open(gone);
+      type("flight-pilot", "Weg");
+      await real.trackDelete(gone);
+      const flushed = await flightLog.flush(2000);
+      await until("not shown any more", () => tours.selected() === null && !rowIds().includes(gone));
+      const quiet = text("message");
+      // Wrong input of such a flight does not block either.
+      const second = await add();
+      await open(second);
+      fill("flight-duration", "x");
+      await open(handId);
+      const before = await flightLog.flush(500);
+      await remove(second);
+      const after = await flightLog.flush(500);
+      return (
+        (flushed === "saved" && quiet === "" && before === "failed" && after === "saved") ||
+        { flushed, quiet, before, after }
+      );
+    });
+
+    await check("delete_waits_and_forgets", async () => {
+      const gone = await add();
+      await open(gone);
+      const held = gate();
+      const order: string[] = [];
+      api.flightChange = async (id, change) => {
+        order.push(`save ${String(change.value)}`);
+        await held.opened;
+        await real.flightChange(id, change);
+        order.push("saved");
+      };
+      const deletion = gate();
+      api.trackDelete = async (id) => {
+        order.push("delete");
+        await real.trackDelete(id);
+        await deletion.opened;
+      };
+      fill("flight-pilot", "A");
+      clickElement(el("track-delete"));
+      clickElement(el("track-delete"));
+      await sleep(200);
+      const waits = order.join();
+      held.open();
+      await until("being deleted", () => order.includes("delete"));
+      // Typed while it is deleted: never sent.
+      type("flight-pilot", "B");
+      deletion.open();
+      await until("deleted", () => !rowIds().includes(gone) && tours.selected() === null);
+      leave("flight-pilot");
+      const flushed = await flightLog.flush(500);
+      const once = asked.length;
+      const quiet = text("message");
+      // A save that failed stops it, until it is saved.
+      Object.assign(api, real);
+      const kept = await add();
+      await open(kept);
+      api.flightChange = () => Promise.reject(failure);
+      fill("flight-pilot", "C");
+      await until("failure shown", () => text("message").includes("self-test"));
+      clickElement(el("track-delete"));
+      await until("refused", () => text("message") === t("flights.unsaved"));
+      const refused = rowIds().includes(kept) && tours.selected()?.record.id === kept;
+      Object.assign(api, real);
+      clickElement(el("track-delete"));
+      await until("deleted as well", () => !rowIds().includes(kept));
+      const right =
+        waits === "save A" && order.join() === "save A,saved,delete" && flushed === "saved" && once === 1 && quiet === "";
+      return (right && refused) || { waits, order, flushed, once, quiet, refused };
+    });
+
+    await check("delete_names_originals", async () => {
+      const found: string[] = [];
+      answer(false);
+      const gaggle = await flightAt(14, 13);
+      for (const id of [gaggle, await flightAt(15, 13), handId]) {
+        await open(id);
+        clickElement(el("track-delete"));
+        await until("asked", () => asked.length > found.length);
+        found.push(asked.at(-1)!);
+        await sleep(50);
+      }
+      const still = [gaggle, handId].every((id) => rowIds().includes(id));
+      const right =
+        found[0]!.includes("2 originale IGC-Dateien") &&
+        /\b1 originale IGC-Datei\b/.test(found[1]!) &&
+        !found[2]!.includes("IGC") &&
+        found.every((question) => question.includes("Der Flug"));
+      return (right && still) || { found, still };
+    });
+
+    await check("choose_correct_detach", async () => {
+      const gaggle = await flightAt(14, 13);
+      await open(gaggle);
+      fill("flight-landing-site", "Talwiese");
+      await untilCore("site stored", async () => (await flightOf(gaggle)).fields.landing_site === "Talwiese");
+      const active = async () => (await flightOf(gaggle)).recordings.findIndex((one) => one.active);
+      const duration = () => tours.item(gaggle)!.flight!.duration_s!;
+      const first = duration();
+      const labels = recordings().map((one) => one.querySelector(".name")!.textContent).join("|");
+      const calls: string[] = [];
+      const held = gate();
+      api.flightChoose = async (flight, recording) => {
+        calls.push("choose");
+        await held.opened;
+        return real.flightChoose(flight, recording);
+      };
+      api.flightDetach = async (flight, recording) => {
+        calls.push("detach");
+        return real.flightDetach(flight, recording);
+      };
+      api.flightSetTimes = async (flight, recording, times) => {
+        calls.push(times === null ? "detected" : "times");
+        return real.flightSetTimes(flight, recording, times);
+      };
+      await click(radio(1));
+      // Nothing else on this flight meanwhile.
+      const locked = [radio(0), radio(1), detach(0), el("recording-save"), ...TIMES.map(input)].every(
+        (one) => (one as HTMLInputElement).disabled,
+      );
+      clickElement(radio(0));
+      clickElement(detach(0));
+      clickElement(el("recording-save"));
+      await tours.received(gaggle);
+      held.open();
+      await until("second chosen", () => radio(1).checked && !radio(1).disabled && duration() !== first);
+      const chosen = await active();
+      const second = duration();
+      const recording = (await flightOf(gaggle)).recordings[1]!;
+      const shown = TIMES.map((id) => input(id).value).join();
+      const wanted = [recording.start_ms, recording.end_ms].map((ms) => localTime(ms, true)).join();
+      const detectedHidden = el("recording-detected").hidden;
+      // 30 s later, in the field only until the button is pressed, even if the flight is loaded again.
+      const later = localTime(recording.start_ms + 30_000, true);
+      type("recording-start", later);
+      await tours.received(gaggle);
+      const typed = input("recording-start").value;
+      const save = el("recording-save");
+      await sleep(800);
+      const point = middle(save);
+      clickPoint(...point, 1);
+      await until("corrected", () => duration() !== second && !el("recording-detected").hidden);
+      await settled();
+      clickPoint(...point, 2);
+      await sleep(100);
+      const corrected = (await flightOf(gaggle)).recordings[1]!;
+      const shorter = duration();
+      const exact =
+        Math.floor(corrected.start_ms / 1000) === Math.floor(recording.start_ms / 1000) + 30 &&
+        corrected.end_ms === recording.end_ms;
+      // Refused by the core: it stays in the field, with the error.
+      fill("recording-end", localTime(corrected.start_ms, true));
+      await click(save);
+      await until("refused", () => text("message").startsWith(t("error.flight_invalid")));
+      await settled();
+      await tours.received(gaggle);
+      const refused = input("recording-end").value === localTime(corrected.start_ms, true);
+      await click(el("recording-detected"));
+      await until("detected again", () => duration() === second && el("recording-detected").hidden === true);
+      await settled();
+      const reset = TIMES.map((id) => input(id).value).join() === wanted;
+      const count = rows().length;
+      // "Nein" first.
+      answer(false);
+      await click(detach(1));
+      await until("asked", () => asked.length === 1);
+      await settled();
+      const declined = rows().length === count && asked[0]!.includes("Flymaster,Test");
+      answer(true);
+      await click(detach(1));
+      await until("detached", () => recordings().length === 1 && rows().length === count + 1);
+      await settled();
+      const left = await flightOf(gaggle);
+      const single = document.querySelectorAll("#recording-list button:not([hidden])").length;
+      const after = [questions().length, left.fields.landing_site, left.recordings.length, duration() === first].join();
+      const own = rowIds().find((id) => tours.item(id)!.flight?.start_ms === recording.start_ms)!;
+      const prefilled = (await flightOf(own)).fields.landing_site;
+      const open2 = tours.selected()?.record.id === gaggle;
+      await remove(own);
+      const right =
+        labels.split("|").length === 2 &&
+        locked &&
+        chosen === 1 &&
+        shown === wanted &&
+        detectedHidden &&
+        typed === later &&
+        shorter === second - 30 &&
+        exact &&
+        refused &&
+        reset &&
+        declined &&
+        single === 0 &&
+        after === "0,Talwiese,1,true" &&
+        prefilled === null &&
+        open2 &&
+        calls.join() === "choose,times,times,detected,detach";
+      return (
+        right ||
+        { labels, locked, chosen, shown, wanted, detectedHidden, typed, second, shorter, exact, refused, reset, declined, single, after, prefilled, open2, calls }
+      );
+    });
+
+    await check("actions_wait_for_saves", async () => {
+      const gaggle = await flightAt(14, 13);
+      await open(gaggle);
+      const held = gate();
+      const order: string[] = [];
+      api.flightChange = async () => {
+        order.push("save");
+        await held.opened;
+        throw failure;
+      };
+      api.flightSetTimes = async (flight, recording, times) => {
+        order.push("times");
+        return real.flightSetTimes(flight, recording, times);
+      };
+      await sleep(800);
+      // Not left: the action itself saves it.
+      type("flight-glider", "Anderer Schirm");
+      clickElement(el("recording-save"));
+      await sleep(200);
+      const waits = order.join();
+      held.open();
+      await until("corrected", () => !el("recording-detected").hidden);
+      await settled();
+      const reported = text("message").includes("self-test") && input("flight-glider").value === "Anderer Schirm";
+      Object.assign(api, real);
+      const flushed = await flightLog.flush(1000);
+      const glider = (await flightOf(gaggle)).fields.glider;
+      await click(el("recording-detected"));
+      await until("detected again", () => el("recording-detected").hidden === true);
+      await settled();
+      const right = waits === "save" && order.join() === "save,times" && reported;
+      return (right && flushed === "saved" && glider === "Anderer Schirm") || { waits, order, reported, flushed, glider };
+    });
+
+    await check("failed_actions_show_what_is_stored", async () => {
+      const sky = await flightAt(14, 15);
+      await open(sky);
+      const was = [radio(0).checked, radio(1).checked].join();
+      const other = radio(0).checked ? 1 : 0;
+      api.flightChoose = () => Promise.reject(failure);
+      await click(radio(other));
+      await until("failure shown", () => text("message").includes("self-test"));
+      await settled();
+      const back = [radio(0).checked, radio(1).checked].join();
+      // A late answer for a flight that is not open any more changes nothing there.
+      const held = gate();
+      api.flightChoose = async () => {
+        await held.opened;
+        throw { code: "flight_file", message: "late" };
+      };
+      await click(radio(other));
+      await open(handId);
+      type("flight-landing-site", "Beim Warten");
+      held.open();
+      await until("late failure shown", () => text("message").includes("late"));
+      await sleep(200);
+      const stays = tours.selected()?.record.id === handId && input("flight-landing-site").value === "Beim Warten";
+      const free = !input("flight-landing-site").disabled;
+      return (was === back && stays && free) || { was, back, stays, free };
+    });
+
+    await check("hints_of_the_chosen_recording", async () => {
+      const id = await flightAt(14, 13);
+      const found: string[] = [];
+      let change: Partial<RecordingInfo> = {};
+      api.trackDetail = async (one) => {
+        const detail = await real.trackDetail(one);
+        for (const recording of detail.flight?.recordings ?? []) if (recording.active) Object.assign(recording, change);
+        return detail;
+      };
+      for (change of [
+        { note: "no_takeoff" },
+        { note: "no_takeoff", corrected: true },
+        { note: "several_takeoffs", damaged: 1 },
+        { note: "detected", damaged: 3 },
+        {},
+      ] as Partial<RecordingInfo>[]) {
+        await open(id);
+        await tours.received(id);
+        found.push(text("recording-hint"));
+      }
+      const right = [
+        "Start und Landung bitte prüfen",
+        "",
+        "Mehrere Starts erkannt. Der Flug geht vom ersten Start bis zur letzten Landung. 1 beschädigte Zeile übersprungen",
+        "3 beschädigte Zeilen übersprungen",
+        "",
+      ];
+      return found.join("|") === right.join("|") || found;
+    });
+
+    await check("without_data_everything_is_locked", async () => {
+      const id = await flightAt(14, 13);
+      const names = [...FIELDS];
+      const state = () =>
+        [names.every((one) => input(one).disabled), input("track-name").disabled, el("track-export").hidden, el("tab-logbook").hidden].join();
+      api.trackDetail = async (one) => ({ ...(await real.trackDetail(one)), flight: null });
+      await open(await flightAt(14, 15));
+      await open(id);
+      tours.showTab("logbook");
+      const damaged = state();
+      const noRecordings = el("flight-recordings").hidden;
+      api.trackDetail = real.trackDetail;
+      await tours.received(id);
+      const free = state();
+      changeOverview((overview) => {
+        overview.flights = overview.flights.filter((one) => one.id !== id);
+      });
+      await tours.refresh();
+      const unlisted = state();
+      const noTimes = TIMES.every((one) => input(one).disabled);
+      const right =
+        damaged === "true,false,true,false" && free === "false,false,false,false" && unlisted === "true,false,true,false";
+      return (right && noRecordings && noTimes) || { damaged, free, unlisted, noRecordings, noTimes };
+    });
+
+    await check("question_instead_of_confirming", async () => {
+      const before = new Set(rowIds());
+      await tours.importPaths([await write("ask.igc", markedWithoutTakeoff(15, 8))]);
+      const shell = rowIds().find((id) => !before.has(id))!;
+      tours.showTab("logbook");
+      await sleep(800);
+      const button = el("flight-confirm");
+      const offered = !button.hidden && el("flight-confirm-question").hidden;
+      let calls = 0;
+      api.flightConfirm = (id) => {
+        calls++;
+        return real.flightConfirm(id);
+      };
+      const point = middle(button);
+      clickPoint(...point, 1);
+      clickPoint(...point, 2);
+      await until("question shown", () => questions().length === 1);
+      // The second click of a double click never answers.
+      const answered: boolean[] = [];
+      api.flightAnswer = async (recording, flight, same) => {
+        answered.push(same);
+        return real.flightAnswer(recording, flight, same);
+      };
+      clickPoint(...middle(buttons(questions()[0]!)[0]!), 2);
+      await until("text instead of the button", () => button.hidden && !el("flight-confirm-question").hidden);
+      const wanted = text("flight-confirm-question") === "Bitte die Frage oben beantworten";
+      const none = answered.length;
+      await ready();
+      clickElement(buttons(questions()[0]!)[1]!);
+      await until("confirmed", () => tours.item(shell)?.flight?.confirmed === true && !input("flight-pilot").disabled);
+      const done = el("flight-unconfirmed").hidden && tours.selected()?.record.id === shell;
+      await remove(shell);
+      return (offered && calls === 1 && none === 0 && wanted && done) || { offered, calls, none, wanted, done };
+    });
+
+    await check("answer_renews_the_open_flight", async () => {
+      // An answer about one flight, while another one that it changed is open.
+      const [gaggle, sky] = [await flightAt(14, 13), await flightAt(14, 15)];
+      await open(sky);
+      const state = await ask(["a"], async () => {
+        state.recordings = [];
+        api.trackDetail = async (id) => {
+          const detail = await real.trackDetail(id);
+          if (id === sky) detail.flight!.recordings[0]!.label = "Neu geladen";
+          return detail;
+        };
+      });
+      clickPoint(...middle(yes()), 1);
+      await until("loaded again", () => text("recording-list").includes("Neu geladen"));
+      return gaggle === gaggleId && state.calls.join() === "a:true";
+    });
+
+    await check("confirm", async () => {
+      const id = await flightAt(14, 17);
+      await open(handId);
+      choose("tour-kind", "flight");
+      const count = () => Number(text("flight-total-text").split(" ")[0]);
+      const before = count();
+      await open(id);
+      tours.showTab("logbook");
+      const locked = () =>
+        ["track-name", ...FIELDS, ...TIMES, "recording-save"].map((one) => input(one).disabled).join();
+      const first = [locked(), document.querySelectorAll("#recording-list button:not([hidden])").length].join();
+      const note = el("flight-unconfirmed").textContent!.includes("Kein Start erkannt");
+      let calls = 0;
+      const held = gate();
+      api.flightConfirm = async (flight) => {
+        calls++;
+        await held.opened;
+        return real.flightConfirm(flight);
+      };
+      const button = el<HTMLButtonElement>("flight-confirm");
+      // Just appeared: a click that began before does not count.
+      clickElement(button);
+      const early = calls;
+      await click(button);
+      const busy = button.disabled;
+      clickElement(button);
+      held.open();
+      await until("confirmed", () => el("flight-unconfirmed").hidden === true);
+      await until("released", () => !input("recording-start").disabled);
+      const free = locked();
+      const after = count();
+      const all = (value: boolean) => Array.from({ length: 9 }, () => value).join();
+      const right =
+        first === `${all(true)},0` && note && early === 0 && busy && calls === 1 && free === all(false) && after === before + 1;
+      return right || { first, note, early, busy, calls, free, before, after };
+    });
+
+    await check("export_igc", async () => {
+      const id = await flightAt(14, 13);
+      await open(id);
+      const names: string[] = [];
+      let target: string | null = null;
+      tours.autoSave = (name) => {
+        names.push(name);
+        return target;
+      };
+      const calls: string[] = [];
+      api.flightExportIgc = async (flight, path) => {
+        calls.push(`${flight === id},${path}`);
+        return real.flightExportIgc(flight, path);
+      };
+      clickElement(el("track-export"));
+      await until("asked for a name", () => names.length === 1);
+      await sleep(50);
+      const none = calls.length;
+      const written = await write("export.igc", "");
+      target = written;
+      clickElement(el("track-export"));
+      await until("exported", () => text("message") === t("tracks.exported", { path: written }));
+      const recording = (await flightOf(id)).recordings[0]!;
+      // The same file again is known, so it was written as it is.
+      const known = await real.flightImport(written, "default");
+      // Never into the folder of the originals.
+      target = written.replace("export.igc", `flights/${recording.id}.igc`);
+      clickElement(el("track-export"));
+      await until("refused", () => text("message").startsWith(t("error.flight_export_folder")));
+      const still = (await real.flightImport(written, "default")).kind;
+      tours.autoSave = null;
+      const right = names[0] === igcName(recording.label, "") && none === 0 && known.kind === "known" && still === "known";
+      return (right && calls.length === 2) || { names, calls, none, known, still };
+    });
+
+    await check("notes_and_photos", async () => {
+      await open(handId);
+      tours.showTab("notes");
+      clickElement(el("note-new"));
+      await until("note open", () => !el("note-editor").hidden);
+      await tours.importPaths([photo]);
+      await until("photo there", () => tours.selected()?.media.length === 2);
+      const { media } = await real.trackDetail(handId);
+      return (tours.selected()?.record.id === handId && media.map((one) => one.record.kind).sort().join() === "photo,text") || media;
+    });
+
+    await check("tabs_fit", async () => {
+      const before = new Set(rowIds());
+      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      const tour = rowIds().find((id) => !before.has(id))!;
+      const found: string[] = [];
+      const state = () => {
+        const tabs = ["logbook", "notes", "sections"];
+        const offered = tabs.filter((tab) => !el(`tab-button-${tab}`).hidden).join("+");
+        const shown = tabs.filter((tab) => !el(`tab-${tab}`).hidden).join("+");
+        const chosen = tabs.filter((tab) => el(`tab-button-${tab}`).ariaSelected === "true").join("+");
+        found.push(`${offered} ${shown}${chosen === shown ? "" : " but " + chosen}`);
+      };
+      const visit = async (id: string, tab?: string) => {
+        await open(id);
+        if (tab) clickElement(el(`tab-button-${tab}`));
+        state();
+      };
+      await visit(handId, "logbook");
+      await visit(tour);
+      await visit(handId);
+      await visit(tour, "sections");
+      await visit(handId);
+      // Nor on request.
+      tours.showTab("sections");
+      state();
+      await visit(tour, "notes");
+      const tourControls = [el("track-stats").hidden, el("track-export").hidden, text("track-export")].join();
+      tours.showTab("logbook");
+      state();
+      await remove(tour);
+      const [flight, hike] = ["logbook+notes", "notes+sections"];
+      const right = [
+        `${flight} logbook`, `${hike} notes`, `${flight} notes`, `${hike} sections`,
+        `${flight} logbook`, `${flight} logbook`, `${hike} notes`, `${hike} notes`,
+      ];
+      const controls = tourControls === `false,false,${t("tracks.export")}`;
+      return (found.join() === right.join() && controls) || { found, tourControls };
+    });
+
+    await check("names_count_for_closing", async () => {
+      const other = await flightAt(14, 15);
+      await open(handId);
+      const before = tours.newEdits();
+      api.trackRename = () => Promise.reject(failure);
+      type("track-name", "Neuer Name");
+      const found = [await tours.saveNames(), tours.newEdits() - before];
+      found.push(await tours.saveNames(), tours.newEdits() - before);
+      type("track-name", "Anderer Name");
+      found.push(await tours.saveNames(), tours.newEdits() - before);
+      api.trackRename = real.trackRename;
+      // Typed and not left, then another flight is opened.
+      type("track-name", "Beim Wechsel");
+      clickElement(row(other).querySelector<HTMLElement>(".name")!);
+      await untilCore("name stored", async () => (await real.trackDetail(handId)).record.name === "Beim Wechsel");
+      const right = JSON.stringify(found) === JSON.stringify([false, 1, false, 1, false, 2]);
+      await remove(handId);
+      return right || found;
+    });
+
     await check("layout", async () => {
       choose("tour-kind", "flight");
       choose("tour-period", "range");
       clickElement(el("flight-start-edit"));
+      clickElement(el("flight-add"));
+      await open(await flightAt(14, 15));
+      tours.showTab("logbook");
       changeOverview((overview) => {
         const long = "Sehr-langer-Name-ohne-Leerzeichen-".repeat(5);
         overview.flights[0]!.takeoff_site = long;
@@ -1087,7 +2147,12 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       });
       await tours.refresh();
       const problems = layoutProblems();
+      for (const [first, second] of [["flight-pilot", "flight-glider"], ["flight-takeoff-site", "flight-landing-site"], TIMES]) {
+        const [a, b] = [el(first!).getBoundingClientRect(), el(second!).getBoundingClientRect()];
+        if (a.width < 80 || a.right > b.left || Math.abs(a.top - b.top) > 2) problems.push(`${first} not beside ${second}`);
+      }
       clickElement(el("flight-start-edit"));
+      clickElement(el("flight-new-cancel"));
       const box = (one: Element) => one.getBoundingClientRect();
       const [add, importing] = [box(el("flight-add")), box(el("track-import"))];
       if (Math.abs(add.top - importing.top) > 2 || add.right > importing.left) problems.push("buttons not side by side");

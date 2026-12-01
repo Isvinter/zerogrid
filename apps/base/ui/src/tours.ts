@@ -9,6 +9,7 @@ import {
   api,
   isCommandError,
   type Activity,
+  type FlightChange,
   type ImportMode,
   type MediaDetail,
   type SectionDetail,
@@ -50,12 +51,15 @@ export interface ToursHost {
   gpxActivity(): Activity;
 }
 
-export type TourTab = "notes" | "sections";
+export type TourTab = "logbook" | "notes" | "sections";
+const TABS: TourTab[] = ["logbook", "notes", "sections"];
+/** The one shown if the one before is not there. */
+const FIRST_TAB = { flight: "logbook", tour: "notes" } as const;
 
 /** What to do with the parts of a tour that are not in the core yet. */
 export interface DeleteHandler {
-  /** The tour is about to be deleted; it waits for this. */
-  before(id: string): Promise<void>;
+  /** The tour is about to be deleted; it waits for this. `false`: it must stay, and the user knows why. */
+  before(id: string): Promise<boolean>;
   /** The tour is deleted. */
   after(id: string): void;
 }
@@ -99,8 +103,20 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const NAMES_SHOWN = 3;
 
 /** "keine Fotos", "1 Foto", "2 Fotos" */
-function amount(what: "files" | "photos" | "notes" | "flights", count: number): string {
+function amount(what: "files" | "photos" | "notes" | "flights" | "originals", count: number): string {
   return t(`count.${what}.${count === 0 ? "none" : count === 1 ? "one" : "many"}`, { count });
+}
+
+/** More than enough, and at most 240 bytes. */
+const MAX_NAME = 60;
+
+/** A safe name for the IGC file of a recording, else of its flight; neither hidden nor a path. */
+export function igcName(recording: string | null, title: string): string {
+  const safe = (name: string) => {
+    const letters = [...name.replace(/\.igc$/i, "").replace(/[^\p{L}\p{N} ._-]/gu, "_").replace(/^[ .]+/, "")];
+    return letters.slice(0, MAX_NAME).join("").trim();
+  };
+  return `${safe(recording ?? "") || safe(title) || t("activity.flight")}.igc`;
 }
 
 /** A message about files: how many, and their names, shortened if there are many. */
@@ -151,6 +167,8 @@ function fillSelect(id: string, label: string, options: [string, string][]): voi
 export class ToursPanel {
   /** For the self-test only: answers questions instead of the dialog. */
   autoConfirm: ((question: string) => boolean) | null = null;
+  /** For the self-test only: where to save a file of this name, instead of the dialog. */
+  autoSave: ((name: string) => string | null) | null = null;
 
   private items: TourItem[] = [];
   private start: StartValue = { flights: 0, minutes: null };
@@ -166,7 +184,7 @@ export class ToursPanel {
   /** Details (line, sections, media) of the shown tours, loaded once. */
   private readonly details = new Map<string, TrackDetail>();
   private section: number | null = null;
-  private tab: TourTab = "notes";
+  private tab: TourTab = "logbook";
   /** Counts selections so that a slow, older one does not overwrite a newer one. */
   private request = 0;
   /** Counts `showOnMap` calls, for the same reason. */
@@ -186,6 +204,11 @@ export class ToursPanel {
   private nameOf: string | null = null;
   /** Whether the user typed what is in the name field (the `input` event, never a comparison). */
   private typed = false;
+  /** The name typed last, which counts once however often it is sent. */
+  private lastName = "";
+  private nameEdits = 0;
+  /** The tours being deleted, also while the user is asked. */
+  private readonly deleting = new Set<string>();
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -220,8 +243,13 @@ export class ToursPanel {
       "click",
       this.action(async () => {
         // The tour shown now, whichever is shown after the dialog. The same below.
-        const id = this.detail?.record.id;
-        if (id === undefined) return;
+        const shown = this.detail;
+        if (!shown) return;
+        if (isFlight(shown.record)) {
+          await this.exportIgc(shown);
+          return;
+        }
+        const { id } = shown.record;
         const name = $<HTMLInputElement>("track-name").value.replace(/[^\p{L}\p{N} ._-]/gu, "_");
         const path = await save({ defaultPath: `${name}.gpx`, filters: [{ name: t("dialog.gpx"), extensions: ["gpx"] }] });
         if (!path) return;
@@ -405,10 +433,26 @@ export class ToursPanel {
       // An emptied name is not sent.
       if (name !== "") {
         this.typed = false;
-        if (name !== this.names.baseline(id)) void this.names.request(id, name);
+        if (name !== this.names.baseline(id)) {
+          const typed = `${id} ${name}`;
+          if (typed !== this.lastName) this.nameEdits += 1;
+          this.lastName = typed;
+          void this.names.request(id, name);
+        }
       }
     }
     return this.names.settled(id);
+  }
+
+  /** Like `commitName`, but also waits for the renames of all other tours. */
+  saveNames(): Promise<boolean> {
+    void this.commitName();
+    return this.names.allSettled();
+  }
+
+  /** Counts the names typed, but not further tries to save one. */
+  newEdits(): number {
+    return this.nameEdits;
   }
 
   /**
@@ -456,6 +500,9 @@ export class ToursPanel {
    * the tour shown before.
    */
   async select(id: string | null): Promise<void> {
+    const shown = this.detail?.record.id;
+    // A name typed and not left yet belongs to the tour shown until now, unless that is gone.
+    if (shown !== undefined && shown !== id && this.knows(shown)) void this.commitName();
     const request = ++this.request;
     this.selectedId = id;
     this.lastSelected = id ?? this.lastSelected;
@@ -580,8 +627,43 @@ export class ToursPanel {
       this.details.delete(flight);
       await this.select(flight);
     } else {
-      await this.loadAgain(flight);
+      await this.loadAllAgain(flight);
     }
+  }
+
+  /**
+   * A flight was changed in the core, and maybe others with it: the list, the
+   * flight and the one open are read again, whatever goes wrong with one of them.
+   */
+  async flightChanged(id: string): Promise<void> {
+    this.reads.changed();
+    const [list] = await Promise.allSettled([this.refresh()]);
+    await this.loadAllAgain(id);
+    if (list.status === "rejected") throw list.reason;
+  }
+
+  /** A change of a flight was stored; what the page knows of it is patched, as older loads do not know it. */
+  flightStored(id: string, change: FlightChange): void {
+    this.reads.changed();
+    this.replaced += 1;
+    // Usually the same, see `replaceMedia`.
+    for (const detail of [this.details.get(id), this.detail?.record.id === id ? this.detail : null]) {
+      const flight = detail?.flight;
+      if (!flight) continue;
+      if (change.field === "hand") flight.hand = change.value;
+      else if (change.field === "launch") flight.fields.launch = change.value;
+      else flight.fields[change.field] = change.value === "" ? null : change.value;
+    }
+  }
+
+  /** A flight was added: it is shown and selected, whatever the filters hide. */
+  async flightAdded(id: string): Promise<void> {
+    this.reads.changed();
+    const [list] = await Promise.allSettled([this.refresh()]);
+    if (this.knows(id)) this.reveal(id);
+    await this.select(id);
+    if (this.selectedId === id) this.showTab("logbook");
+    if (list.status === "rejected") throw list.reason;
   }
 
   /**
@@ -594,6 +676,13 @@ export class ToursPanel {
   async received(id: string): Promise<void> {
     await this.refresh();
     await this.loadAgain(id);
+  }
+
+  /** Like `loadAgain`, for this tour and the selected one. */
+  private async loadAllAgain(id: string): Promise<void> {
+    const ids = new Set([id, this.selectedId ?? id]);
+    const loads = await Promise.allSettled([...ids].map((one) => this.loadAgain(one)));
+    for (const load of loads) if (load.status === "rejected") throw load.reason;
   }
 
   /** Loads a tour again if it is on the map, see `received`. */
@@ -652,19 +741,53 @@ export class ToursPanel {
     this.view.highlightSection(line ?? null);
   }
 
-  /** Deletes the tour shown now, after asking. */
+  /** Asks for a file name and saves the original of the chosen recording. */
+  private async exportIgc({ record: { id }, flight }: TrackDetail): Promise<void> {
+    const recording = flight?.recordings.find(({ active }) => active);
+    const defaultPath = igcName(recording?.label ?? null, this.titleOf(id) ?? "");
+    const path = this.autoSave
+      ? this.autoSave(defaultPath)
+      : await save({ defaultPath, filters: [{ name: t("dialog.igc"), extensions: ["igc"] }] });
+    if (!path) return;
+    await api.flightExportIgc(id, path);
+    this.host.showMessage(t("tracks.exported", { path }));
+  }
+
+  /** Whether the tour is being deleted, also while the user is asked. */
+  isDeleting(id: string): boolean {
+    return this.deleting.has(id);
+  }
+
+  /** Deletes the tour shown now, after asking; only once at a time. */
   private async deleteShown(): Promise<void> {
-    const detail = this.detail;
-    if (!detail) return;
+    const shown = this.detail;
+    if (!shown || this.deleting.has(shown.record.id)) return;
+    const { id } = shown.record;
+    this.deleting.add(id);
+    try {
+      // A flight may have more recordings by now.
+      await this.deleteTour(isFlight(shown.record) ? await this.load(id) : shown);
+    } catch (e) {
+      // Gone already, e.g. joined with another flight, is no error.
+      if (!isCommandError(e) || e.code !== "not_found") throw e;
+      await this.refresh();
+    } finally {
+      this.deleting.delete(id);
+    }
+  }
+
+  private async deleteTour(detail: TrackDetail): Promise<void> {
     const { id } = detail.record;
     const photos = detail.media.filter((media) => media.record.kind === "photo").length;
-    const question = t("tours.delete.confirm", {
+    const originals = detail.flight?.recordings.length ?? 0;
+    const question = t(isFlight(detail.record) ? "flights.delete.confirm" : "tours.delete.confirm", {
       name: this.titleOfItem(this.itemOf(detail)),
       photos: amount("photos", photos),
       notes: amount("notes", detail.media.length - photos),
     });
-    if (!(await this.confirm(question))) return;
-    for (const handler of this.deleteHandlers) await handler.before(id);
+    const more = originals > 0 ? ` ${t("flights.delete.originals", { originals: amount("originals", originals) })}` : "";
+    if (!(await this.confirm(question + more))) return;
+    for (const handler of this.deleteHandlers) if (!(await handler.before(id))) return;
     await api.trackDelete(id);
     // Gone from the list at once, also if reading it again fails.
     this.reads.changed();
@@ -672,6 +795,7 @@ export class ToursPanel {
     this.untick(id);
     this.details.delete(id);
     this.names.forget(id);
+    if (this.nameOf === id) this.typed = false;
     // The handlers first: they drop what was typed for the deleted tour, which selecting nothing would save.
     for (const handler of this.deleteHandlers) handler.after(id);
     if (this.selectedId === id) await this.select(null);
@@ -1015,6 +1139,10 @@ export class ToursPanel {
     this.renderControls();
     if (!detail) return;
     this.showName(this.itemOf(detail));
+    this.showTab(this.tab);
+    const flight = isFlight(detail.record);
+    $("track-stats").hidden = flight;
+    $("track-dem-hint").hidden = flight;
     const rows = detail.record.stats ? statsRows(detail.record.stats) : [];
     const dem = detail.dem_stats;
     if (dem) {
@@ -1029,12 +1157,16 @@ export class ToursPanel {
     this.renderSections(detail.sections);
   }
 
-  /** Flights have no GPX export, and an unconfirmed one keeps its name; the newest list knows that best. */
+  /**
+   * Flights are exported as the original of their recording, if there is one,
+   * and an unconfirmed one keeps its name; only the newest list knows that.
+   */
   private renderControls(): void {
     if (!this.detail) return;
     const { record, flight } = this.detail;
-    $("track-export").hidden = isFlight(record);
-    const entry = this.item(record.id)?.flight ?? flight?.entry;
+    const entry = this.item(record.id)?.flight;
+    $("track-export").hidden = isFlight(record) && !(flight && entry?.has_track);
+    $("track-export").textContent = t(isFlight(record) ? "flights.export" : "tracks.export");
     $<HTMLInputElement>("track-name").disabled = entry?.confirmed === false;
   }
 
@@ -1087,13 +1219,15 @@ export class ToursPanel {
     }
   }
 
-  /** Shows the notes or the sections of the selected tour. */
+  /** Shows this part of the selected tour; one that it has, if it does not have this one. */
   showTab(tab: TourTab): void {
-    this.tab = tab;
+    const kind = this.detail && (isFlight(this.detail.record) ? "flight" : "tour");
+    const missing = { flight: "sections", tour: "logbook" } as const;
+    this.tab = kind && tab === missing[kind] ? FIRST_TAB[kind] : tab;
     for (const button of document.querySelectorAll<HTMLButtonElement>("#track-detail .tabs [data-tab]")) {
-      button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+      button.setAttribute("aria-selected", String(button.dataset.tab === this.tab));
+      button.hidden = kind !== null && button.dataset.tab === missing[kind];
     }
-    $("tab-notes").hidden = tab !== "notes";
-    $("tab-sections").hidden = tab !== "sections";
+    for (const other of TABS) $(`tab-${other}`).hidden = other !== this.tab;
   }
 }

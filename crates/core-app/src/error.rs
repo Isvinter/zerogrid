@@ -45,6 +45,8 @@ pub enum AppError {
     /// It cannot be read or written, or is not the one that was imported.
     #[error("flight file: {0}")]
     FlightFile(String),
+    #[error("exports cannot go into the folder of the original flight files")]
+    FlightExportFolder,
     #[error("no such section, or a rest, whose activity cannot be set")]
     InvalidSection,
     #[error("a photo or note needs a fitting kind, source, file and text")]
@@ -59,7 +61,7 @@ pub enum AppError {
     MediaEntry(String),
     #[error("not enough free space for the package")]
     ExportNoSpace,
-    #[error("the package cannot be written: {0}")]
+    #[error("the export cannot be written: {0}")]
     Export(String),
     #[error("not a tour package: {0}")]
     TourPackage(String),
@@ -150,6 +152,7 @@ impl AppError {
             AppError::FlightTooLarge => "flight_too_large",
             AppError::FlightQuestionChanged => "flight_question_changed",
             AppError::FlightFile(_) => "flight_file",
+            AppError::FlightExportFolder => "flight_export_folder",
             AppError::InvalidSection => "invalid_section",
             AppError::InvalidMedia => "invalid_media",
             AppError::MediaFile(_) | AppError::MediaNoSpace(_) | AppError::MediaEntry(_) => {

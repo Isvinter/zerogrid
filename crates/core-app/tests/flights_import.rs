@@ -644,6 +644,113 @@ fn deleting_takes_the_originals() {
 }
 
 #[test]
+#[cfg(unix)]
+fn exports_never_touch_the_originals() {
+    use std::os::unix::fs::symlink;
+
+    let dir = temp_dir("igc-export");
+    let app = open(&dir);
+    let id = imported(&app, "gaggle.igc");
+    let other = imported(&app, "sky.igc");
+    let bytes = fs::read(fixture("gaggle.igc")).unwrap();
+    let folder = dir.join(FLIGHTS_DIR);
+    let kept = original(&dir, &fs::read(fixture("sky.igc")).unwrap());
+    let out = dir.join("out");
+    fs::create_dir_all(out.join("deep")).unwrap();
+    fs::create_dir_all(folder.join("sub")).unwrap();
+    symlink(&folder, out.join("folder")).unwrap();
+    symlink(out.join("folder"), out.join("twice")).unwrap();
+    symlink(&kept, out.join("file.igc")).unwrap();
+    symlink(folder.join("new.igc"), out.join("dangling.igc")).unwrap();
+    symlink("loop.igc", out.join("loop.igc")).unwrap();
+    let name = kept.file_name().unwrap();
+    let before = files(&dir);
+    let refused = [
+        kept.clone(),
+        folder.join("new.igc"),
+        folder.join("sub/new.igc"),
+        out.join("../flights").join(name),
+        out.join("deep/../..//flights/./new.igc"),
+        out.join("folder").join(name),
+        out.join("twice/new.igc"),
+        out.join("twice/sub/new.igc"),
+        out.join("file.igc"),
+    ];
+    for path in refused {
+        let error = app.export_igc_to(id, &path).unwrap_err();
+        assert_eq!(error.code(), "flight_export_folder", "{}", path.display());
+    }
+    // Where they lead cannot be told, or there is nothing to write to.
+    for path in [
+        "dangling.igc",
+        "loop.igc",
+        "missing/new.igc",
+        "deep",
+        "deep/..",
+    ] {
+        let error = app.export_igc_to(id, &out.join(path)).unwrap_err();
+        assert_eq!(error.code(), "export_failed", "{path}");
+    }
+    assert_eq!(files(&dir), before);
+    assert!(app.export_igc(other).is_ok());
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 6);
+    assert_eq!(fs::read_dir(out.join("deep")).unwrap().count(), 0);
+
+    // Names that only begin alike, and links to elsewhere, are fine.
+    fs::create_dir(dir.join("flights-export")).unwrap();
+    symlink(out.join("deep"), folder.join("elsewhere")).unwrap();
+    for path in [
+        dir.join("flights-export/a.igc"),
+        out.join("b.igc"),
+        folder.join("elsewhere/c.igc"),
+    ] {
+        app.export_igc_to(id, &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_export_leaves_what_is_there() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("igc-export-fails");
+    let app = open(&dir);
+    let id = imported(&app, "gaggle.igc");
+    let bytes = fs::read(fixture("gaggle.igc")).unwrap();
+    let out = dir.join("out");
+    fs::create_dir(&out).unwrap();
+    let target = out.join("flight.igc");
+    fs::write(&target, "before").unwrap();
+    let names = || fs::read_dir(&out).unwrap().count();
+
+    // Without its original there is nothing to write.
+    let path = original(&dir, &bytes);
+    fs::rename(&path, dir.join("aside")).unwrap();
+    let error = app.export_igc_to(id, &target).unwrap_err();
+    assert_eq!(error.code(), "flight_file");
+    fs::rename(dir.join("aside"), &path).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"before");
+
+    let mode = |mode| fs::set_permissions(&out, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    // Root may write there all the same.
+    if fs::write(out.join("probe"), "").is_err() {
+        let error = app.export_igc_to(id, &target).unwrap_err();
+        assert_eq!(error.code(), "export_failed");
+        assert_eq!(fs::read(&target).unwrap(), b"before");
+    }
+    mode(0o755);
+    let _ = fs::remove_file(out.join("probe"));
+    assert_eq!(names(), 1);
+
+    app.export_igc_to(id, &target).unwrap();
+    assert_eq!((fs::read(&target).unwrap(), names()), (bytes, 1));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_missing_original_comes_back() {
     let dir = temp_dir("igc-missing");
     let app = open(&dir);

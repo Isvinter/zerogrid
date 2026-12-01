@@ -80,9 +80,29 @@
       <div class="view" id="view-tours" hidden>
         <section id="tours">
           <div class="row">
-            <button id="flight-add" type="button" data-i18n="flights.add" disabled></button>
+            <button id="flight-add" type="button" data-i18n="flights.add"></button>
             <button id="track-import" class="primary" data-i18n="tours.import"></button>
           </div>
+          <form id="flight-new" novalidate hidden>
+            <div class="fields">
+              <label class="stacked">
+                <span data-i18n="flights.date"></span>
+                <input id="flight-new-date" type="date" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.start_at"></span>
+                <input id="flight-new-start" type="time" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.duration"></span>
+                <input id="flight-new-duration" type="text" autocomplete="off" />
+              </label>
+            </div>
+            <div class="row">
+              <button id="flight-new-cancel" type="button" data-i18n="flights.new.cancel"></button>
+              <button id="flight-new-save" type="submit" class="primary" data-i18n="flights.new.save"></button>
+            </div>
+          </form>
           <div class="filters">
             <select id="tour-kind" autocomplete="off"></select>
             <select id="tour-period" autocomplete="off"></select>
@@ -129,8 +149,72 @@
             <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
           </div>
           <div class="tabs" role="tablist">
+            <button id="tab-button-logbook" type="button" role="tab" data-tab="logbook" data-i18n="tours.tab.logbook"></button>
             <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
             <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
+          </div>
+          <div id="tab-logbook" class="tab" role="tabpanel" hidden>
+            <div id="flight-unconfirmed" hidden>
+              <span data-i18n="flights.no_takeoff"></span>
+              <button id="flight-confirm" type="button" data-i18n="flights.confirm"></button>
+              <small id="flight-confirm-question" data-i18n="flights.confirm.question" hidden></small>
+            </div>
+            <div class="fields">
+              <label class="stacked">
+                <span data-i18n="flights.pilot"></span>
+                <input id="flight-pilot" type="text" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.glider"></span>
+                <input id="flight-glider" type="text" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.launch"></span>
+                <select id="flight-launch" autocomplete="off"></select>
+              </label>
+              <input id="flight-launch-text" type="text" autocomplete="off" hidden />
+              <label class="stacked first">
+                <span data-i18n="flights.takeoff_site"></span>
+                <input id="flight-takeoff-site" type="text" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.landing_site"></span>
+                <input id="flight-landing-site" type="text" autocomplete="off" />
+              </label>
+            </div>
+            <div id="flight-hand" class="fields" hidden>
+              <label class="stacked">
+                <span data-i18n="flights.date"></span>
+                <input id="flight-date" type="date" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.start_at"></span>
+                <input id="flight-start-at" type="time" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.duration"></span>
+                <input id="flight-duration" type="text" autocomplete="off" />
+              </label>
+            </div>
+            <div id="flight-recordings" hidden>
+              <h3 data-i18n="flights.recordings"></h3>
+              <ul id="recording-list"></ul>
+              <p id="recording-hint" class="hint"></p>
+              <div class="fields">
+                <label class="stacked">
+                  <span data-i18n="flights.takeoff"></span>
+                  <input id="recording-start" type="time" step="1" autocomplete="off" />
+                </label>
+                <label class="stacked">
+                  <span data-i18n="flights.landing"></span>
+                  <input id="recording-end" type="time" step="1" autocomplete="off" />
+                </label>
+              </div>
+              <div class="row">
+                <button id="recording-save" type="button" data-i18n="flights.times.save"></button>
+                <button id="recording-detected" type="button" data-i18n="flights.times.detected" hidden></button>
+              </div>
+            </div>
           </div>
           <div id="tab-notes" class="tab" role="tabpanel">
             <ul id="note-list"></ul>

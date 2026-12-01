@@ -76,4 +76,10 @@ export class RenameQueue {
   settled(id: string): Promise<boolean> {
     return this.pending.get(id)?.tail ?? Promise.resolve(true);
   }
+
+  /** Like `settled`, for the renames of all tours. */
+  async allSettled(): Promise<boolean> {
+    const done = await Promise.all([...this.pending.values()].map(({ tail }) => tail));
+    return done.every((stored) => stored);
+  }
 }

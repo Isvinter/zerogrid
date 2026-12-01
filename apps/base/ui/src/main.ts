@@ -25,7 +25,7 @@ import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
-import { NotesTab } from "./notes";
+import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { ToursPanel } from "./tours";
@@ -41,6 +41,7 @@ const shell = new Shell((section) => {
   view.setTrackVisible(section === "tours");
   photos.setActive(section === "tours");
   notes.setActive(section === "tours");
+  flightLog.setActive(section === "tours");
   // whisper-cli may have been installed while Base runs.
   if (section === "tours" || section === "settings") speech.refresh().catch(showError);
 });
@@ -95,6 +96,11 @@ function showNotice(text: string): void {
   el.append(notice);
 }
 
+/** Clears the message line; a message with a button stays. */
+function clearMessage(): void {
+  if ($("message").querySelector("button") === null) showMessage("");
+}
+
 function showError(e: unknown): void {
   showMessage(describeError(e), "error");
 }
@@ -133,6 +139,9 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.flight_too_large": true,
   "error.flight_file": true,
   "error.flight_question_changed": true,
+  "error.flight_export_folder": true,
+  "error.export_failed": true,
+  "error.not_found": true,
   "error.io": true,
   "error.no_catalog": true,
   "error.region_io": true,
@@ -325,14 +334,12 @@ const share = new SharePanel({ showMessage, showError }, pairing);
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
-  clearMessage: () => {
-    if ($("message").querySelector("button") === null) showMessage("");
-  },
+  clearMessage,
   describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
 });
-new FlightLog(tours, { showMessage, showError, describeError });
+const flightLog = new FlightLog(tours, { showMessage, showNotice, clearMessage, showError, describeError });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
@@ -346,24 +353,43 @@ const incoming = new IncomingPanel(tours, {
   saveNote: async () => {
     // Its error is shown by then.
     if (!(await tours.commitName())) return "refused";
-    return notes.flush(NOTE_SAVE_WAIT_MS);
+    return worst(await Promise.all([notes.flush(NOTE_SAVE_WAIT_MS), flightLog.flush(NOTE_SAVE_WAIT_MS)]));
   },
 });
 
 // --- closing ----------------------------------------------------------------
 
-/** How long closing waits for notes being saved; shorter than the limit for the answer in close.rs. */
+/** How long closing waits for everything being saved; shorter than the limit for the answer in close.rs. */
 const CLOSE_WAIT_MS = 3000;
-/** How long "Anzeigen" waits for an open note to be saved; the same as closing. */
+/** How long "Anzeigen" waits for open notes and flights to be saved; the same as closing. */
 const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
-/** `notes.newEdits()` when the window stayed open because of a failed save. */
+/** `newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
+/** All edits of notes, flights and names. */
+const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits();
+
+/** What failed counts most: it will not save itself. */
+function worst(results: FlushResult[]): FlushResult {
+  return (["failed", "timeout"] as const).find((result) => results.includes(result)) ?? "saved";
+}
+
+/** Like `NotesTab.flush`, for the names. */
+function flushNames(timeoutMs: number): Promise<FlushResult> {
+  let timer: number | undefined;
+  const timeout = new Promise<FlushResult>((resolve) => {
+    timer = window.setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  const done = tours.saveNames().then((saved): FlushResult => (saved ? "saved" : "failed"));
+  return Promise.race([done, timeout]).finally(() => window.clearTimeout(timer));
+}
+
 /**
- * Saves the notes before the window closes. If that fails, the window stays
- * open once; the next try closes it, unless there was a new edit, which may
- * fail as well, or everything was saved in between. Should this page hang,
- * close.rs closes the window without an answer.
+ * Saves notes, flights and names, all at the same time, before the window
+ * closes. If that fails, the window stays open once; the next try closes it,
+ * unless there was a new edit, which may fail as well, or everything was saved
+ * in between. Should this page hang, close.rs closes the window without an
+ * answer.
  */
 async function watchClose(): Promise<void> {
   await events.onCloseRequest((request) => void answerClose(request).catch(showError));
@@ -371,20 +397,30 @@ async function watchClose(): Promise<void> {
 }
 
 async function answerClose(request: number): Promise<void> {
-  let keep = false;
-  try {
-    const result = await notes.flush(CLOSE_WAIT_MS);
-    if (result === "saved") warnedAt = null;
-    keep = result === "failed" && warnedAt !== notes.newEdits();
-  } catch (e) {
-    // An error here must not keep the window open.
-    api.log("error", `closing: ${String(e)}`);
-  }
+  const flushes = [
+    () => notes.flush(CLOSE_WAIT_MS),
+    () => flightLog.flush(CLOSE_WAIT_MS),
+    () => flushNames(CLOSE_WAIT_MS),
+  ];
+  const results = await Promise.all(
+    flushes.map(async (flush): Promise<FlushResult> => {
+      try {
+        return await flush();
+      } catch (e) {
+        // An error here must not keep the window open, nor keep the others from being saved.
+        api.log("error", `closing: ${String(e)}`);
+        return "timeout";
+      }
+    }),
+  );
+  const result = worst(results);
+  if (result === "saved") warnedAt = null;
+  const keep = result === "failed" && warnedAt !== newEdits();
   // The answer comes first: however long the message is read, the page does not count as hung.
   const answered = api.closeAnswer(request, keep);
   if (keep) {
-    warnedAt = notes.newEdits();
-    showMessage(t("notes.close_failed"), "error");
+    warnedAt = newEdits();
+    showMessage(t("close.failed"), "error");
     $("message").scrollIntoView({ block: "nearest" });
   }
   await answered;
@@ -536,7 +572,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog);
 }
 
 start().catch(showError);

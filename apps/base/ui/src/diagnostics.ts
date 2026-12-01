@@ -39,6 +39,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
 import { api, events, type Bbox, type TransferEvent } from "./api";
+import type { FlightLog } from "./flight-log";
 import { flightSelfTest } from "./flight-selftest";
 import { t } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
@@ -3150,6 +3151,9 @@ async function notesSelfTest(
  *    meanwhile, to see it cleaned up; it needs OUTDOOR_BUILD_SCRIPT set to
  *    fake-build.sh.
  *  - wait: goes on typing until the window is closed from outside.
+ *  - flight: the same as saved, but with a takeoff site and a name that are
+ *    typed for a new flight by hand.
+ *  - flight_fail: the same as fail, with only the takeoff site.
  */
 async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
   const log = (what: string, value: unknown = "") => api.log("info", `close: ${what} ${JSON.stringify(value)}`);
@@ -3167,6 +3171,30 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
       await untilCore("recorded points", async () => (await api.recordingState()).line.flat().length > 20);
     }
     await openView("tours");
+    if (mode === "flight" || mode === "flight_fail") {
+      clickElement(document.getElementById("flight-add")!);
+      clickElement(document.getElementById("flight-new-save")!);
+      await until("flight open", () => panel.selected()?.flight?.by_hand === true);
+      if (mode === "flight_fail") api.flightChange = () => Promise.reject({ code: "storage", message: "self-test" });
+      const site = document.getElementById("flight-takeoff-site") as HTMLInputElement;
+      site.focus();
+      site.value = "Beim Schließen getippt";
+      site.dispatchEvent(new Event("input"));
+      if (mode === "flight") {
+        const name = document.getElementById("track-name") as HTMLInputElement;
+        name.focus();
+        name.value = "Beim Schließen benannt";
+        name.dispatchEvent(new Event("input"));
+      }
+      log("first attempt");
+      await close();
+      if (mode === "flight") return;
+      await until("the failure is shown", () => text("message") === t("close.failed"), 5000);
+      await sleep(7000);
+      log("still open 7 s after the failure was shown", { message: text("message"), text: site.value });
+      await close();
+      return;
+    }
     await panel.importPaths([zip]);
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     if (mode === "hang") api.mediaSetText = () => new Promise(() => undefined);
@@ -3194,7 +3222,7 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
         document.getElementById("message")!.textContent = "";
         type(value);
         await close();
-        await until("the failure is shown", () => text("message") === t("notes.close_failed"), 5000);
+        await until("the failure is shown", () => text("message") === t("close.failed"), 5000);
         await sleep(1000);
         log("still open", value);
       };
@@ -3214,7 +3242,7 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
     log("first attempt");
     await close();
     if (mode !== "fail") return;
-    await until("the failure is shown", () => text("message") === t("notes.close_failed"), 5000);
+    await until("the failure is shown", () => text("message") === t("close.failed"), 5000);
     await sleep(7000);
     log("still open 7 s after the failure was shown", { message: text("message"), text: area.value });
     await close();
@@ -4347,13 +4375,14 @@ export async function runDiagnostics(
   toursPanel: ToursPanel,
   notes: NotesTab,
   pairing: PairingPanel,
+  flightLog: FlightLog,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const tours = await invoke<string | null>("selftest_tours");
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
   const flights = await invoke<string | null>("selftest_flights");
-  if (flights) return flightSelfTest(view, toursPanel, flights);
+  if (flights) return flightSelfTest(view, toursPanel, flightLog, flights);
   const transfer = await invoke<string | null>("selftest_transfer");
   if (transfer) return transferSelfTest({ pairing, tours: toursPanel, notes, view, zip: transfer });
   const close = await invoke<string | null>("selftest_close");

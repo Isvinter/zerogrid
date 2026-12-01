@@ -82,6 +82,43 @@ pub(crate) fn load(data_dir: &Path, row: &RecordingRow) -> Result<Vec<u8>, AppEr
     Ok(bytes)
 }
 
+/// Writes a copy of an original to `target`, in place of a file there, but
+/// never into the folder of the originals, whatever links lead there. After
+/// an error what was there before is still there, and nothing else.
+pub(super) fn export(data_dir: &Path, target: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let failed = |e: io::Error| AppError::Export(format!("{}: {e}", target.display()));
+    let name = target.file_name();
+    let name = name.ok_or_else(|| failed(io::ErrorKind::InvalidInput.into()))?;
+    // An empty path is the current folder.
+    let parent = target.parent().filter(|dir| !dir.as_os_str().is_empty());
+    let parent = parent.unwrap_or(Path::new(".")).canonicalize();
+    let parent = parent.map_err(failed)?;
+    let target = parent.join(name);
+    // A link that leads nowhere is refused, as it could lead there.
+    let existing = match target.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        found => Some(found.and_then(|_| target.canonicalize()).map_err(failed)?),
+    };
+    let originals = data_dir.join(FLIGHTS_DIR).canonicalize().map_err(failed)?;
+    let is_original = |path: &Path| path.starts_with(&originals);
+    if is_original(&target) || existing.as_deref().is_some_and(is_original) {
+        return Err(AppError::FlightExportFolder);
+    }
+    // A name of its own, as a long one may have no room for an addition.
+    let temp = parent.join(format!("{}.part", Uuid::now_v7().simple()));
+    let write = || {
+        let mut out = File::create_new(&temp)?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        drop(out);
+        fs::rename(&temp, &target)
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        failed(e)
+    })
+}
+
 /// Whether anything is there under the name of an original.
 pub(super) fn exists(data_dir: &Path, id: Uuid) -> bool {
     path(data_dir, id).symlink_metadata().is_ok()
