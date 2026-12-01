@@ -69,6 +69,8 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   Papierkorb löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
   und bearbeiten (siehe [Touren](#touren)). Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
   Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
+  Auch die Flüge stehen hier: IGC-Dateien importieren, Flüge von Hand eintragen, nach „Flüge“ und
+  Zeitraum filtern, Summe ansehen (siehe [Flugbuch](#flugbuch)).
 - **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
   herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen und
   Routen im Heimnetz freigeben (siehe [Im Heimnetz freigeben](#im-heimnetz-freigeben)).
@@ -87,7 +89,16 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
 Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `outdoor.sqlite`,
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 `region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
-Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
+Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
+Sprachmodell in `models/`.
+
+**Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
+`flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base nur Originale,
+deren Flug in der Datenbank als gelöscht steht. Originale, die die Datenbank nicht kennt, bleiben;
+importiert man eine solche Datei noch einmal, kommt ihr Flug zurück. Eine Ausnahme: Wird nur eine
+ältere Datenbank zurückgespielt, in der ein Flug noch als gelöscht steht, den man später durch
+einen neuen Import wieder angelegt hat, entfernt Base beim Öffnen sein Original. Ab Schema 8 kann
+eine ältere Version von Base die Datenbank nicht mehr öffnen.
 
 | Umgebungsvariable | Wirkung |
 |---|---|
@@ -97,7 +108,8 @@ Fotos und Sprachnotizen in `media/`, das Sprachmodell in `models/`.
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst (Simulation, Start, Pause, Fortsetzen, Stopp), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
 | `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, Farben und Rand der Touren und die Legende, die Größe der Fotoansicht (auch nach dem Neuladen der Seite), löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz), aber nur, wenn `OUTDOOR_WHISPER_MODEL_URL` auf einen (langsamen) Testserver auf diesem Rechner zeigt (`127.0.0.1`, `[::1]` oder `localhost`). Sonst lädt er nichts, meldet `skipped` und prüft, dass „Transkribieren“ ausgegraut ist. **Dieser Test ändert und löscht Touren.** Er läuft deshalb nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört (auch nicht über Links). Sonst meldet die App `ok: false` mit dem Grund und beendet sich mit Code 1, bevor sie Daten öffnet, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" …` |
-| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
+| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Dazu kommen drei Modi für das Flugbuch, die die ZIP nur für den Pfad brauchen (sie muss in `fixtures/tours/` liegen): `flight` (trägt einen Flug von Hand ein, tippt Startplatz und Namen und schließt sofort; beides steht danach in der Datenbank), `flight_fail` (dasselbe mit nur dem Startplatz, aber das Speichern scheitert: das Fenster bleibt einmal offen und sagt es, der zweite Versuch nach über 5 s schließt) und `flight_times` (importiert `fixtures/flights/gaggle.igc`, tippt neue Zeiten für Start und Landung der Aufzeichnung, ohne „Zeiten ändern“ zu drücken, und verlässt den Flug: das Fenster bleibt einmal offen und nennt den Flug; nach einer neuen Eingabe noch einmal, dann schließt der nächste Versuch; gespeichert bleiben die alten Zeiten). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
+| `OUTDOOR_SELFTEST_FLIGHTS=<ordner>` | `fixtures/flights`: importiert die IGC-Dateien des Ordners in „Touren“, geht durch Liste, Filter, Summe, Startwert, Rückfragen nach demselben Flug, Aufzeichnungen eines Flugs (wählen, trennen, Zeiten ändern), Flüge von Hand, unbestätigte Flüge, den Bereich unter der Karte, „IGC speichern …“ und das Löschen samt Neuanlegen durch erneuten Import, lädt dabei die Seite neu, gibt das Ergebnis als JSON aus, beendet die App. Das Foto `fixtures/tours/src/a.jpg` gehört dazu. **Dieser Test ändert und löscht Flüge und Touren und legt Dateien im Datenordner an.** Er braucht deshalb eigene Datenordner: Er läuft nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört, sonst wie bei `OUTDOOR_SELFTEST_TOURS` mit `ok: false` und Code 1, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_FLIGHTS=fixtures/flights …` |
 | `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
 | `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
 | `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
@@ -165,6 +177,56 @@ Danach `build/bin/whisper-cli` in den PATH legen (am besten als Link, damit das 
 Bibliotheken im Ordner `build` findet) oder `OUTDOOR_WHISPER` auf das Programm setzen. Das
 Sprachmodell (1,6 GB) lädt Base einmalig unter **Einstellungen → Spracherkennung**; danach geht
 alles offline. Dort steht auch die Sprache: Deutsch oder automatisch erkennen.
+
+## Flugbuch
+
+Flüge stehen in „Touren“ neben den Touren. Das Flugbuch ist **kein amtlicher Nachweis**; Base
+behauptet das nirgends.
+
+- **Import:** „Importieren …“ oder Dateien auf das Fenster ziehen, wie bei Touren; IGC-Dateien werden
+  Flüge (höchstens 16 MiB je Datei). Base erkennt Start und Landung selbst, dabei hilft das Gelände
+  einer installierten Region; steht im Dateikopf, dass die GPS-Höhe über dem Ellipsoid gemessen
+  ist, nutzt es kein Gelände. Pilot und Schirm kommen aus der Datei, sonst vom zuletzt bearbeiteten
+  Flug. Dieselbe Datei ein zweites Mal ändert nichts („schon vorhanden“). Eine Datei ohne gültiges
+  Datum oder mit weniger als zwei gültigen Punkten lehnt Base ab, beschädigte Zeilen überspringt es
+  und nennt ihre Zahl.
+- **Originale:** Base legt die Datei unverändert in `flights/` ab. „IGC speichern …“ schreibt eine
+  Kopie an einen Ort nach Wahl, aber nie in `flights/` selbst.
+- **Von Hand:** „+ Flug“ trägt einen Flug ohne Track ein: Datum, dazu optional Startzeit und Dauer
+  (bis 24 Stunden). Er zählt und wird im Reiter „Flugbuch“ ergänzt. Bei Flügen von Hand
+  fragt Base nie nach demselben Flug, auch wenn zur selben Zeit schon ein anderer eingetragen ist.
+- **Reiter „Flugbuch“:** Pilot, Schirm, Startart (Hangstart, Windenschlepp oder eigener Text), Startplatz
+  und Landeplatz. Änderungen speichert Base beim Verlassen des Felds, auch beim Schließen des
+  Fensters; ein unvollständiges Datum oder eine unvollständige Uhrzeit nimmt es nicht an, und
+  „Gespeicherter Wert“ geht zum gespeicherten zurück.
+- **Filter und Summe:** Über der Liste wählt „Tourart“ Alle, Flüge oder eine Aktivität, „Zeitraum“ den
+  gesamten Zeitraum, dieses oder das letzte Jahr oder „Von – bis“. Bei „Flüge“ steht darunter die
+  Summe aus Zahl und Flugzeit der bestätigten Flüge im Zeitraum; fehlt bei einem die Dauer, steht
+  „mindestens“. **Ändern** setzt den **Startwert**: Flüge und, wenn bekannt, Flugzeit vor dem
+  Flugbuch. Er zählt nur im gesamten Zeitraum und steht dort als „davon … vor dem Flugbuch“. Er sagt
+  nichts darüber, wie viele Flüge in den letzten 24 Monaten dabei waren.
+- **Derselbe Flug?** Überschneidet sich eine neue Aufzeichnung mit einem bestätigten Flug um mindestens
+  die Hälfte der kürzeren, fragt Base über der Liste: „Ja, derselbe Flug“ legt sie zu seinen
+  Aufzeichnungen, „Nein, eigener Flug“ macht einen eigenen Flug. Bis dahin ist sie importiert, aber
+  noch kein Flug und zählt nicht. Die Fragen bleiben auch nach einem Neustart.
+- **Mehrere Aufzeichnungen:** Im Reiter „Flugbuch“ listet „Aufzeichnungen“ die zu einem Flug. Der
+  Punkt wählt, welche seinen Track und seine Daten liefert; „Vom Flug trennen“ macht eine Aufzeichnung
+  nach Rückfrage zu einem eigenen Flug (Fotos, Notizen und Felder bleiben beim alten). Start und
+  Landung der gewählten lassen sich ändern („Zeiten ändern“, „Verwerfen“, „Erkannte Zeiten“ zurück);
+  Base weist Zeiten außerhalb der Aufzeichnung ab. Getippte, aber nicht übernommene Zeiten
+  hält Base beim Schließen des Fensters einmal auf, statt sie zu verlieren.
+- **Unbestätigte Flüge:** Hat Sky eine Datei als Sitzung ohne Start markiert, wird sie ein Flug
+  „Kein Start erkannt“. Er zählt erst nach „Als Flug bestätigen“. Bis dahin sind Name, Felder und
+  Zeiten gesperrt; Fotos und Notizen gehen und ziehen mit um, wenn sich beim Bestätigen
+  herausstellt, dass es derselbe Flug wie ein anderer ist.
+- **Unter der Karte** zeigt ein Flug mit Track das Höhenprofil und seine Daten (Flugzeit, Start und
+  Landung, Höhen, höchster Punkt, Strecke, Geschwindigkeit, größtes Steigen und Sinken) und in einem
+  zweiten Reiter die Fotos. Der Bereich lässt sich einklappen; Base merkt es sich.
+- **Löschen:** fragt vorher und nennt Fotos, Notizen und die originalen IGC-Dateien, die mit dem Flug
+  verschwinden. Importiert man danach eine dieser Dateien noch einmal, fragt Base, ob es den Flug neu
+  anlegen soll; er kommt dann ohne etwas vom gelöschten Flug zurück, auch ohne seine Fotos und Notizen.
+
+Die Sicherung der Flüge steht bei den Daten oben.
 
 ## Offline-Karten
 
