@@ -225,7 +225,7 @@ impl ActiveRecording {
     }
 }
 
-/// Flights are never recorded or chosen for a tour.
+/// Flights are never recorded, chosen for a tour or put into a package.
 pub(crate) fn no_flight(activity: Activity) -> Result<(), AppError> {
     match activity {
         Activity::Flight => Err(AppError::FlightActivity),

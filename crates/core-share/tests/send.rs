@@ -3498,3 +3498,34 @@ fn part_file(dir: &Path) -> Option<PathBuf> {
     }
     None
 }
+
+/// Flights are refused before Base hears of them, also if it has them already.
+#[test]
+fn flights_are_not_sent() {
+    let world = World::paired("flight");
+    let [known, new, tour] = [0; 3].map(|_| world.tour(MIB));
+    assert_eq!(world.send(known).error, None);
+    let path = world.dir.join("phone/app.sqlite");
+    let raw = rusqlite::Connection::open(path).unwrap();
+    for id in [known, new] {
+        let sql = "UPDATE tracks SET activity = 'flight' WHERE id = ?1";
+        assert_eq!(raw.execute(sql, [id]).unwrap(), 1);
+    }
+    for id in [known, new] {
+        world.proxy.seen();
+        for batch in [false, true] {
+            let summary = world.send_with(&[id], batch, &SendControl::new(), &mut |_| {});
+            let error = summary.tours[0].error.as_deref();
+            assert_eq!(error, Some("flight_activity"), "batch: {batch}");
+        }
+        assert!(world.proxy.seen().is_empty());
+    }
+    assert!(world.outbox_is_empty());
+
+    // The others are still sent.
+    let summary = batch(world.phone(), &[new, tour]);
+    assert_eq!(summary.stopped, None);
+    let errors: Vec<_> = summary.tours.iter().map(|sent| &sent.error).collect();
+    assert_eq!(errors, [&Some("flight_activity".to_owned()), &None]);
+    assert!(world.same(tour));
+}

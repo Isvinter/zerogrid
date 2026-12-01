@@ -117,7 +117,7 @@ pub(crate) fn start_value(storage: &Storage) -> Result<StartValue, StorageError>
 }
 
 /// Fields of a new flight: from the file, else (always for the launch) from
-/// the last edited flight.
+/// the last edited flight that can be read.
 pub(crate) fn prefilled(
     storage: &Storage,
     pilot: Option<&str>,

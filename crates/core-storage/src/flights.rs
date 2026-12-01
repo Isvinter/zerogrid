@@ -197,16 +197,9 @@ fn recording_of(row: &Row<'_>) -> Result<Result<RecordingRow, StorageError>, rus
 /// errors of the database itself are still errors.
 fn readable<T>(
     rows: impl Iterator<Item = rusqlite::Result<Result<T, StorageError>>>,
-) -> Result<Vec<T>, StorageError> {
-    let mut found = Vec::new();
-    for row in rows {
-        match row.map_err(StorageError::from).flatten() {
-            Ok(row) => found.push(row),
-            Err(StorageError::Sqlite(e)) if e.sqlite_error().is_some() => return Err(e.into()),
-            Err(_) => {}
-        }
-    }
-    Ok(found)
+) -> impl Iterator<Item = Result<T, StorageError>> {
+    rows.map(|row| row.map_err(StorageError::from).flatten())
+        .filter(|row| !row.as_ref().is_err_and(StorageError::is_damage))
 }
 
 fn recording_params(row: &RecordingRow) -> [Box<dyn rusqlite::ToSql + '_>; 18] {
@@ -284,25 +277,26 @@ impl Storage {
     pub fn readable_flights(&self) -> Result<Vec<FlightRow>, StorageError> {
         let sql = format!("SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE} ORDER BY f.track_id");
         let mut stmt = self.conn.prepare(&sql)?;
-        readable(stmt.query_map([], flight_of)?)
+        readable(stmt.query_map([], flight_of)?).collect()
     }
 
-    /// The greatest `edited_at` of all flights, deleted ones included.
+    /// The greatest `edited_at` of all flights, deleted and damaged ones
+    /// included, as far as it can be read.
     pub fn last_flight_edit(&self) -> Result<Option<i64>, StorageError> {
-        let sql = "SELECT MAX(edited_at) FROM flights";
+        let sql = "SELECT MAX(edited_at) FROM flights WHERE typeof(edited_at) = 'integer'";
         Ok(self.conn.query_row(sql, [], |row| row.get(0))?)
     }
 
-    /// The flight edited last; of equal times the one with the greater track id.
+    /// The flight edited last of those whose row can be read; of equal times
+    /// the one with the greater track id.
     pub fn last_edited_flight(&self) -> Result<Option<FlightRow>, StorageError> {
         let sql = format!(
             "SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE}
-             ORDER BY f.edited_at DESC, f.track_id DESC LIMIT 1"
+             ORDER BY f.edited_at DESC, f.track_id DESC"
         );
-        self.conn
-            .query_row(&sql, [], flight_of)
-            .optional()?
-            .transpose()
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = readable(stmt.query_map([], flight_of)?);
+        rows.next().transpose()
     }
 
     /// Stores a recording at the end of the order; `row.seq` is ignored.
@@ -361,7 +355,7 @@ impl Storage {
             "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE deleted = 0 ORDER BY seq"
         );
         let mut stmt = self.conn.prepare(&sql)?;
-        readable(stmt.query_map([], recording_of)?)
+        readable(stmt.query_map([], recording_of)?).collect()
     }
 
     /// The recordings of one flight that are not deleted, in the order they were added.

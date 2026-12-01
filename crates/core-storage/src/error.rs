@@ -32,6 +32,22 @@ impl StorageError {
         matches!(self, StorageError::Invalid(_)) || self.has_code(ErrorCode::ConstraintViolation)
     }
 
+    /// Whether a stored value cannot be read, not the database itself.
+    pub fn is_damage(&self) -> bool {
+        use rusqlite::Error;
+        match self {
+            StorageError::Corrupt(_) => true,
+            StorageError::Sqlite(e) => matches!(
+                e,
+                Error::FromSqlConversionFailure(..)
+                    | Error::IntegralValueOutOfRange(..)
+                    | Error::InvalidColumnType(..)
+                    | Error::Utf8Error(..)
+            ),
+            _ => false,
+        }
+    }
+
     fn has_code(&self, code: ErrorCode) -> bool {
         matches!(self, StorageError::Sqlite(e) if e.sqlite_error_code() == Some(code))
     }

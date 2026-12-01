@@ -484,3 +484,47 @@ fn recordings_of_one_flight_and_the_last_edit() {
     assert_eq!(ids(&db, b), [id(2)]);
     assert!(ids(&db, id(99)).is_empty());
 }
+
+#[test]
+fn damaged_rows_do_not_hide_the_last_edit() {
+    let dir = std::env::temp_dir().join(format!("core-storage-last-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("test.sqlite");
+    let mut db = Storage::open(&path).unwrap();
+    let [a, b, c] = [1, 2, 3].map(|now_ms| flight_track(&mut db, now_ms));
+    for (track, edited_at) in [(a, 10), (b, 20), (c, 30)] {
+        db.put_flight(&flight(track, edited_at)).unwrap();
+    }
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let damage = |set: &str, track: Uuid| {
+        let sql = format!("UPDATE flights SET {set} WHERE track_id = ?1");
+        assert_eq!(raw.execute(&sql, [track]).unwrap(), 1);
+    };
+    let last = |db: &Storage| db.last_edited_flight().unwrap().map(|row| row.track_id);
+
+    damage("launch = 'glide'", c);
+    assert_eq!(last(&db), Some(b));
+    assert_eq!(db.last_flight_edit().unwrap(), Some(30));
+
+    // Only a table that is not strict can have such a time.
+    raw.execute_batch(
+        "CREATE TABLE loose AS SELECT * FROM flights; DROP TABLE flights;
+         ALTER TABLE loose RENAME TO flights;",
+    )
+    .unwrap();
+    damage("launch = NULL, edited_at = 'later'", c);
+    assert_eq!(last(&db), Some(b));
+    assert_eq!(db.last_flight_edit().unwrap(), Some(20));
+    for track in [a, b] {
+        damage("edited_at = x'01'", track);
+    }
+    assert_eq!(last(&db), None);
+    assert_eq!(db.last_flight_edit().unwrap(), None);
+
+    raw.execute_batch("ALTER TABLE flights RENAME TO gone")
+        .unwrap();
+    assert!(db.last_edited_flight().is_err());
+    assert!(db.last_flight_edit().is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

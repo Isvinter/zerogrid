@@ -100,8 +100,8 @@ pub struct FlightDetail {
 }
 
 impl App {
-    /// The tours and flights with all that the list shows. Fails on damaged
-    /// data, except that of flights: these show what can be read of them.
+    /// The tours and flights with all that the list shows. Damaged flights
+    /// show what can be read of them, a damaged starting value is the default.
     pub fn tours_overview(&self) -> Result<ToursOverview, AppError> {
         let inner = self.shared.inner();
         let storage = &inner.storage;
@@ -118,11 +118,15 @@ impl App {
                     .unwrap_or_else(|| damaged_entry(track, row))
             })
             .collect();
+        let start_value = match start_value(storage) {
+            Err(e) if e.is_damage() => StartValue::default(),
+            read => read?,
+        };
         Ok(ToursOverview {
             activities: storage.track_activities()?,
             flights,
             questions: recordings.iter().filter_map(question).collect(),
-            start_value: start_value(storage)?,
+            start_value,
             tracks,
         })
     }
@@ -628,23 +632,106 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_starting_value_is_an_error_until_set() {
+    fn a_damaged_starting_value_leaves_the_list_usable() {
         let (app, dir) = open("start-value");
-        for bad in ["", "{", r#"{"flights":-1,"minutes":null}"#] {
-            let stored = app.shared.inner().storage.set_setting(
-                "flight_start_value",
-                bad,
-                crate::app::now_ms(),
-            );
-            stored.unwrap();
-            assert_corrupt(app.tours_overview(), bad);
-        }
+        let id = app.add_flight(hand()).unwrap();
         let value = StartValue {
             flights: 3,
             minutes: None,
         };
-        app.set_start_value(value).unwrap();
-        assert_eq!(app.tours_overview().unwrap().start_value, value);
+        let raw = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+        for bad in [
+            "''",
+            "'{'",
+            r#"'{"flights":-1,"minutes":null}'"#,
+            "CAST(x'ff' AS TEXT)",
+        ] {
+            app.set_start_value(value).unwrap();
+            let sql = format!("UPDATE settings SET value = {bad} WHERE key = 'flight_start_value'");
+            assert_eq!(raw.execute(&sql, []).unwrap(), 1);
+            let overview = app.tours_overview().unwrap();
+            assert_eq!(overview.start_value, StartValue::default(), "{bad}");
+            assert_eq!(overview.flights, [flight(&app, id).entry], "{bad}");
+            app.set_start_value(value).unwrap();
+            assert_eq!(app.tours_overview().unwrap().start_value, value, "{bad}");
+        }
+        // Trouble with the database itself is no damaged value.
+        raw.execute_batch("ALTER TABLE settings RENAME TO gone")
+            .unwrap();
+        assert_eq!(app.tours_overview().unwrap_err().code(), "storage");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_flights_do_not_block_new_ones() {
+        let (app, dir) = open("new-flights");
+        let pilot = |name: &'static str, edited_at| {
+            move |row: &mut FlightRow| {
+                row.fields.pilot = Some(name.into());
+                row.edited_at = edited_at;
+            }
+        };
+        let future = crate::app::now_ms() + 86_400_000;
+        let good = recorded(&app, 1, pilot("A", 1));
+        let bad = recorded(&app, 2, pilot("B", future));
+        let set = "UPDATE flights SET launch = 'glide' WHERE track_id = ?1";
+        damage(&dir, set, bad);
+        let first = app.add_flight(hand()).unwrap();
+        assert_eq!(flight(&app, first).fields.pilot.as_deref(), Some("A"));
+
+        // Without any that can be read, only what the file says is left.
+        damage(&dir, set, good);
+        damage(&dir, set, first);
+        let prefilled = |pilot| {
+            let storage = &app.shared.inner().storage;
+            logbook::prefilled(storage, pilot, None)
+        };
+        let expected = FlightFields {
+            pilot: Some("Pia".into()),
+            ..FlightFields::default()
+        };
+        assert_eq!(prefilled(Some("Pia")).unwrap(), expected);
+        let second = app.add_flight(hand()).unwrap();
+        assert_eq!(flight(&app, second).fields, FlightFields::default());
+
+        // Only a table that is not strict can have such a time.
+        let raw = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE loose AS SELECT * FROM flights; DROP TABLE flights;
+             ALTER TABLE loose RENAME TO flights;",
+        )
+        .unwrap();
+        let set = "UPDATE flights SET edited_at = 'later' WHERE track_id = ?1";
+        damage(&dir, set, bad);
+        let third = app.add_flight(hand()).unwrap();
+        assert_eq!(flight(&app, third).fields, FlightFields::default());
+
+        // Trouble with the database itself is no damaged row.
+        raw.execute_batch("ALTER TABLE flights RENAME TO gone")
+            .unwrap();
+        assert!(prefilled(None).is_err());
+        let tracks = app.list_tracks().unwrap().len();
+        assert_eq!(app.add_flight(hand()).unwrap_err().code(), "storage");
+        assert_eq!(app.list_tracks().unwrap().len(), tracks);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Also if its row cannot be read.
+    #[test]
+    fn flights_have_no_package() {
+        let (app, dir) = open("package");
+        let ids = [1, 2].map(|n| recorded(&app, n, |_| {}));
+        let set = "UPDATE flights SET launch = 'glide' WHERE track_id = ?1";
+        damage(&dir, set, ids[1]);
+        for id in ids {
+            let error = app.export_tour(id, &dir.join("tour.zip"), 0).unwrap_err();
+            assert_eq!(error.code(), "flight_activity");
+        }
+        let packages = std::fs::read_dir(&dir).unwrap().filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("tour.zip")
+        });
+        assert_eq!(packages.count(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
