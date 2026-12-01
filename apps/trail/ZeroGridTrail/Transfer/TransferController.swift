@@ -107,7 +107,7 @@ final class TransferController: ObservableObject {
             await refreshNow()
         case .failure(let error):
             log.error("pairing failed: \(describe(error), privacy: .public)")
-            await show(TransferMessages.code(error), address: Self.address(inPairCode: code))
+            await show(TransferMessages.code(error), address: Self.address(inPairCode: code), sending: false)
         }
     }
 
@@ -191,9 +191,10 @@ final class TransferController: ObservableObject {
         progress.map { TransferMessages.progress($0, batch: sendingBatch) }
     }
 
-    /// "Neue an Base senden": the core sends those of `tracks` that count (`inBatch`).
+    /// "Neue an Base senden": only those of `tracks` that count (`inBatch`) go to
+    /// the core. It would leave the others as they are, but name them in its summary.
     func sendNew(_ tracks: [TrackSummary]) async {
-        await run(tracks, batch: true)
+        await run(tracks.filter { states[$0.id]?.inBatch == true }, batch: true)
     }
 
     /// "Abbrechen" while sending.
@@ -248,29 +249,35 @@ final class TransferController: ObservableObject {
         case .success(let done) where batch:
             summary = done
             var reason: String?
-            if let stopped = done.stopped { reason = await text(stopped, address: base?.address) }
+            if let stopped = done.stopped { reason = await text(stopped, address: base?.address, sending: true) }
             summaryText = TransferMessages.summary(done, reason: reason)
         case .success(let done):
             summary = done
             if let code = done.stopped ?? done.tours.first?.error {
-                await show(code, address: base?.address)
+                await show(code, address: base?.address, sending: true)
             }
         case .failure(let error):
             log.error("sending failed: \(describe(error), privacy: .public)")
-            await show(TransferMessages.code(error), address: base?.address)
+            await show(TransferMessages.code(error), address: base?.address, sending: true)
+            // The batch was started from the list: its reason stands there as well.
+            if batch { summaryText = message }
         }
         // Tours may have been sent even when the call failed.
         await refreshNow()
     }
 
     /// The text for `code`; after `transfer_unreachable`, first whether iOS keeps Trail off the network.
-    private func show(_ code: String, address: String?) async {
-        message = await text(code, address: address)
+    private func show(_ code: String, address: String?, sending: Bool) async {
+        message = await text(code, address: address, sending: sending)
     }
 
-    private func text(_ code: String, address: String?) async -> String? {
+    private func text(_ code: String, address: String?, sending: Bool) async -> String? {
         if code == "transfer_unreachable", let address, await network.denied(address) {
             return TransferMessages.localNetworkDenied
+        }
+        // When sending, a used or expired code means that Base does not know this iPhone: pair anew.
+        if sending, ["transfer_pair_expired", "transfer_pair_used"].contains(code) {
+            return TransferMessages.text("transfer_not_paired")
         }
         return TransferMessages.text(code)
     }

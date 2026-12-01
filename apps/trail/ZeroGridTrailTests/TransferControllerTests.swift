@@ -175,6 +175,10 @@ final class TransferControllerTests: XCTestCase {
 
     private func failure(_ code: String) -> CoreError { CoreError.Failed(code: code, message: "test") }
 
+    private func state(_ id: String, _ status: String = "not_sent", inBatch: Bool = true) -> TourTransferInfo {
+        TourTransferInfo(trackId: id, status: status, missing: 0, inBatch: inBatch)
+    }
+
     // MARK: Pairing
 
     func testPairUsesDeviceName() async {
@@ -323,6 +327,8 @@ final class TransferControllerTests: XCTestCase {
     func testOnlyOneSendAtATime() async {
         let core = paired()
         core.hold = true
+        // Without the running send, `sendNew` would send this one.
+        core.transfers = [state(track().id)]
         let transfer = controller(core)
         await transfer.refreshNow()
         let first = Task { await transfer.send(track()) }
@@ -372,6 +378,8 @@ final class TransferControllerTests: XCTestCase {
         // 2026-07-01 and 2026-01-15, at noon UTC.
         let summer = track("01900000-0000-7000-8000-00000000000a", started: 1_782_907_200_000)
         let winter = track("01900000-0000-7000-8000-00000000000b", started: 1_768_478_400_000)
+        core.transfers = [state(summer.id), state(winter.id)]
+        await transfer.refreshNow()
         await transfer.send(summer)
         await transfer.sendNew([summer, winter])
         XCTAssertEqual(core.sent.count, 2)
@@ -429,11 +437,92 @@ final class TransferControllerTests: XCTestCase {
         let core = paired()
         core.sendResult = .success(SendSummaryInfo(
             tours: [SentTourInfo(trackId: track().id, status: "sent", missing: 0, error: nil)], stopped: "cancelled"))
+        core.transfers = [state(track().id)]
         let transfer = controller(core)
         await transfer.refreshNow()
         await transfer.sendNew([track()])
         XCTAssertEqual(transfer.summaryText, "1 gesendet")
         XCTAssertNil(transfer.message)
+    }
+
+    /// Only the tours that count go to the core: 10 sent and 3 new is "3 gesendet", not "13 gesendet".
+    func testBatchSendsOnlyToursInBatch() async {
+        let core = paired()
+        let sent = (0..<10).map { track(String(format: "01900000-0000-7000-8000-0000000001%02d", $0)) }
+        let new = (0..<3).map { track(String(format: "01900000-0000-7000-8000-0000000002%02d", $0)) }
+        core.transfers = sent.map { state($0.id, "sent", inBatch: false) } + new.map { state($0.id) }
+            + [state("01900000-0000-7000-8000-000000000300", "waiting", inBatch: false)]
+        let transfer = controller(core)
+        await transfer.refreshNow()
+        // A track without a state is left out as well.
+        let unknown = track("01900000-0000-7000-8000-000000000400")
+        await transfer.sendNew(sent + new + [unknown])
+        XCTAssertEqual(core.sent.count, 1)
+        XCTAssertEqual(core.sent.first?.0.map(\.trackId), new.map(\.id))
+        XCTAssertEqual(core.sent.first?.1, true)
+
+        // Nothing that counts: nothing is sent.
+        core.transfers = sent.map { state($0.id, "sent", inBatch: false) }
+        await transfer.refreshNow()
+        await transfer.sendNew(sent)
+        XCTAssertEqual(core.count("send"), 1)
+        XCTAssertFalse(transfer.sending)
+    }
+
+    /// When the batch fails as a whole, the reason stands in the list, where the batch was started.
+    func testBatchFailureShowsInList() async {
+        for (code, text) in [
+            ("export_no_space", "Nicht genug freier Speicher für das Paket."),
+            ("storage", "Senden ist fehlgeschlagen."),
+        ] {
+            let core = paired()
+            core.transfers = [state(track().id)]
+            core.sendResult = .failure(failure(code))
+            let transfer = controller(core)
+            await transfer.refreshNow()
+            await transfer.sendNew([track()])
+            XCTAssertEqual(transfer.summaryText, text, code)
+        }
+    }
+
+    /// A pairing code that is used or expired means, when sending, that Base does not
+    /// know this iPhone (any more): pair anew. When pairing, the texts of the code stay.
+    func testPairCodeErrorsWhileSendingAskToPairAgain() async {
+        let again = TransferMessages.text("transfer_not_paired")
+        for code in ["transfer_pair_expired", "transfer_pair_used"] {
+            // Pairing.
+            let fresh = FakeTransferCore()
+            fresh.pairResult = .failure(failure(code))
+            let pairing = controller(fresh)
+            await pairing.pair("zerogrid://pair?v=1&a=x")
+            XCTAssertEqual(pairing.message, TransferMessages.text(code), code)
+
+            // A single tour: thrown, in `stopped` and as the tour's error.
+            let core = paired()
+            core.transfers = [state(track().id)]
+            let transfer = controller(core)
+            await transfer.refreshNow()
+            core.sendResult = .failure(failure(code))
+            await transfer.send(track())
+            XCTAssertEqual(transfer.message, again, "thrown \(code)")
+            core.sendResult = .success(SendSummaryInfo(
+                tours: [SentTourInfo(trackId: track().id, status: "not_sent", missing: 0, error: code)], stopped: code))
+            await transfer.send(track())
+            XCTAssertEqual(transfer.message, again, "stopped \(code)")
+            core.sendResult = .success(SendSummaryInfo(
+                tours: [SentTourInfo(trackId: track().id, status: "not_sent", missing: 0, error: code)], stopped: nil))
+            await transfer.send(track())
+            XCTAssertEqual(transfer.message, again, "tour error \(code)")
+
+            // The batch: in `stopped` and thrown.
+            core.sendResult = .success(SendSummaryInfo(
+                tours: [SentTourInfo(trackId: track().id, status: "not_sent", missing: 0, error: code)], stopped: code))
+            await transfer.sendNew([track()])
+            XCTAssertEqual(transfer.summaryText, "1 fehlgeschlagen. \(again ?? "")", "batch stopped \(code)")
+            core.sendResult = .failure(failure(code))
+            await transfer.sendNew([track()])
+            XCTAssertEqual(transfer.summaryText, again, "batch thrown \(code)")
+        }
     }
 
     func testStatusTexts() {

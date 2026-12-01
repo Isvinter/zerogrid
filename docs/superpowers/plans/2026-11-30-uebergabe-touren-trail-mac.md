@@ -71,11 +71,20 @@ einem neuen Testordner. Die Änderungen nach b6795cc betreffen nur Trail und ein
 - **Adresswechsel von Base** (anderer Port und andere IP, Karten-Code neu scannen, danach senden): **nicht
   getestet**. Der Nutzer holt das bei Gelegenheit nach und sieht darin keinen Grund gegen den Merge.
 
-## Als Nächstes auf dem Mac: drei Korrekturen in Trail
+## Drei Korrekturen in Trail (erledigt auf dem Mac, 2026-12-01)
 
 Gefunden beim Lesen des Trail-Teils (b6795cc bis 7ad8530) auf Linux; dort lässt sich Trail nicht
 ausführen. Jede Korrektur beginnt mit einem Test, der zuerst scheitert. Der Kern ändert sich dafür
 nicht. Danach `apps/trail/scripts/test.sh`.
+
+**Erledigt** im Commit `Send only the tours that count and ask to pair again`. Die neuen Tests scheiterten
+vorher alle, aus dem erwarteten Grund (der UI-Test zeigte „2 gesendet“ statt „1 gesendet“):
+`testBatchSendsOnlyToursInBatch`, `testBatchFailureShowsInList`,
+`testPairCodeErrorsWhileSendingAskToPairAgain` (Koppeln, einzeln geworfen, in `stopped`, als Fehler der
+Tour, gesammelt in `stopped` und geworfen) und der UI-Test `testBatchSkipsSentTours`. Die drei genannten
+Tests haben jetzt Einträge mit `inBatch: true`. Eine Tour ohne Eintrag in `states` zählt beim Sammelsenden
+nicht. Scheitert das Sammelsenden als Ganzes, steht derselbe Text in `message` und in `summaryText`.
+Danach `apps/trail/scripts/test.sh` grün: 19 Tests in `TransferControllerTests`, 94 UI-Tests.
 
 1. **Sammelsenden zählt übersprungene Touren mit (vor dem Merge).** `TracksList` gibt `sendNew` alle Tracks.
    Mit `batch: true` lässt der Kern die anderen zwar, wie sie sind, nennt sie aber mit ihrem bisherigen Status
@@ -377,8 +386,8 @@ unset ZEROGRID_TEST_PHONE_DIR
 
 ## Offen
 
-- **Vor dem Merge:** Korrektur 1 oben, auf dem Mac. Danach ein Review der Korrekturen und der Abschluss des
-  Reviews des ganzen Branchs (Task 11, Step 4). Den Trail-Teil hat Claude auf Linux gelesen, ohne eigenen
+- **Vor dem Merge:** Die Korrekturen 1 bis 3 sind auf dem Mac erledigt (siehe oben). Es fehlen noch ein
+  Review der Korrekturen und der Abschluss des Reviews des ganzen Branchs (Task 11, Step 4). Den Trail-Teil hat Claude auf Linux gelesen, ohne eigenen
   Reviewer.
 - **Erledigt auf Linux (2026-12-01, auf 7ad8530):** Task 11, Step 1: `cargo test --workspace` mit 1358
   bestandenen Tests, 0 Fehlern und 4 ignorierten, dazu Clippy, `cargo fmt` und der UI-Build. Alle Selbsttests

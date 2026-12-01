@@ -81,11 +81,8 @@ final class TransferUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tour-send"].exists, "sending again stays possible")
     }
 
-    func testSendNewToursAndCountDisappears() throws {
-        let first = try pairedApp()
-        first.recordWalk()
-        first.terminate()
-        // The replay runs once per start: the second walk in a new start, keeping data and pairing.
+    /// The replay runs once per start: a second walk in a new start, keeping data and pairing.
+    private func secondWalk() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-selftest"]
         if let track = Bundle(for: TransferUITests.self).url(
@@ -97,6 +94,14 @@ final class TransferUITests: XCTestCase {
         app.waitForStatus("map rendered") { $0.rendered }
         app.waitForStatus("still paired") { $0.int("paired") == 1 }
         app.recordWalk()
+        return app
+    }
+
+    func testSendNewToursAndCountDisappears() throws {
+        let first = try pairedApp()
+        first.recordWalk()
+        first.terminate()
+        let app = secondWalk()
         openTracks(app)
         let batch = app.buttons["tours-send-new"]
         XCTAssertTrue(batch.waitForExistence(timeout: 10))
@@ -107,6 +112,24 @@ final class TransferUITests: XCTestCase {
         XCTAssertEqual(summary.label, "2 gesendet")
         XCTAssertFalse(batch.exists)
         XCTAssertEqual(status(app).label, "gesendet")
+    }
+
+    /// A tour sent before is not counted again: one sent and one new is "1 gesendet".
+    func testBatchSkipsSentTours() throws {
+        let first = try pairedApp()
+        first.recordWalk()
+        sendFirstTour(first)
+        first.terminate()
+        let app = secondWalk()
+        openTracks(app)
+        let batch = app.buttons["tours-send-new"]
+        XCTAssertTrue(batch.waitForExistence(timeout: 10))
+        XCTAssertTrue(batch.label.contains("(1)"), batch.label)
+        batch.tap()
+        let summary = app.staticTexts["send-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 90))
+        XCTAssertEqual(summary.label, "1 gesendet")
+        XCTAssertFalse(batch.exists)
     }
 
     /// A tour with a large photo, slowed down so that "Abbrechen" comes while it uploads.
