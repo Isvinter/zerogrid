@@ -19,7 +19,7 @@ pub enum AltitudeSource {
 }
 
 impl AltitudeSource {
-    pub(crate) fn altitude_m(self, point: &FlightPoint) -> i32 {
+    pub fn altitude_m(self, point: &FlightPoint) -> i32 {
         match self {
             AltitudeSource::Gps => point.gps_altitude_m,
             AltitudeSource::Pressure => point.pressure_altitude_m,

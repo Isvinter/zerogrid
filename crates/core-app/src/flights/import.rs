@@ -1,0 +1,343 @@
+//! Taking in IGC files. Each file is one recording, whose id comes from its
+//! content, and a file that is known changes nothing.
+
+use std::path::Path;
+
+use core_maps::RegionStore;
+use core_storage::{Aborted, FlightRow, RecordingRow, Storage, StorageError};
+use core_track::{Activity, Segment, Track, TrackPoint, TrackStats};
+use flight_core::flight_data::{altitude_source, flight_data};
+use flight_core::flight_recording::FlightRecording;
+use flight_core::flight_times::{DetectedTimes, TimesNote, detect};
+use flight_core::terrain::Terrain;
+use serde::{Deserialize, Serialize};
+use uuid::{Builder, Uuid};
+
+use super::files::{self, MAX_IGC_BYTES};
+use super::logbook::{next_edit, prefilled};
+use crate::app::{Shared, now_ms};
+use crate::transfer::wire::sha256;
+use crate::{App, AppError};
+
+/// The name of a file is only shown; more of it than this is not kept.
+const MAX_NAME_CHARS: usize = 200;
+
+/// What to do with a file whose flight was deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlightMode {
+    /// Report it.
+    Default,
+    /// Make a new flight from it, with nothing of the deleted one.
+    Recreate,
+}
+
+/// Outcome of [`App::import_flight`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FlightImport {
+    Imported {
+        flight: Uuid,
+    },
+    /// It is stored, but may be of a flight that is there already.
+    Waiting {
+        recording: Uuid,
+    },
+    /// The same file is there already; nothing changed. `None` while it waits.
+    Known {
+        flight: Option<Uuid>,
+    },
+    /// Its flight, which began at `start_ms`, was deleted; nothing was stored.
+    Deleted {
+        recording: Uuid,
+        start_ms: i64,
+    },
+}
+
+/// The id of the recording in a file with this hash, the same everywhere:
+/// UUID version 8 (RFC 9562) from the first 16 bytes of the SHA-256.
+pub fn recording_id(sha256: &[u8; 32]) -> Uuid {
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&sha256[..16]);
+    Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+/// The terrain of the installed regions; unknown where it cannot be read.
+struct RegionTerrain<'a>(&'a RegionStore);
+
+impl Terrain for RegionTerrain<'_> {
+    fn elevation_m(&self, lat_deg: f64, lon_deg: f64) -> Option<f64> {
+        let elevation = self.0.elevation(lat_deg, lon_deg).ok()?;
+        elevation.map(f64::from)
+    }
+}
+
+impl App {
+    /// Imports an IGC file as a flight and keeps it unchanged. Files that
+    /// cannot be flights are refused and leave nothing behind:
+    /// [`AppError::FlightRecording`], [`AppError::FlightTooLarge`].
+    /// [`AppError::FlightFile`] if it cannot be read or kept. A missing or
+    /// changed original is replaced when its file is imported again.
+    pub fn import_flight(&self, path: &Path, mode: FlightMode) -> Result<FlightImport, AppError> {
+        let bytes = files::read(path).map_err(|e| files::file_error(path.display(), &e))?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.import_flight_bytes(&bytes, &name, mode)
+    }
+
+    /// Like [`App::import_flight`]. `file_name` is only shown, never used as
+    /// a path.
+    pub fn import_flight_bytes(
+        &self,
+        bytes: &[u8],
+        file_name: &str,
+        mode: FlightMode,
+    ) -> Result<FlightImport, AppError> {
+        import_flight_in(&self.shared, bytes, file_name, mode)
+    }
+
+    /// The original file of the recording that gives a flight its track.
+    /// [`AppError::FlightInvalid`] if there is none, and for tours;
+    /// [`AppError::FlightFile`] if it is missing or was changed.
+    pub fn export_igc(&self, flight: Uuid) -> Result<Vec<u8>, AppError> {
+        let _files = self.shared.flight_files();
+        let row = {
+            let inner = self.shared.inner();
+            let storage = &inner.storage;
+            storage.track(flight)?;
+            let active = storage.flight(flight)?.and_then(|row| row.active);
+            let active = active.ok_or(AppError::FlightInvalid("it has no recording"))?;
+            storage
+                .recording(active)?
+                .filter(|row| row.flight == Some(flight) && !row.deleted)
+                .ok_or_else(|| {
+                    StorageError::Corrupt(format!("flight {flight} lacks its recording"))
+                })?
+        };
+        files::load(&self.shared.data_dir, &row)
+    }
+}
+
+/// What [`App::import_flight_bytes`] does.
+pub(crate) fn import_flight_in(
+    shared: &Shared,
+    bytes: &[u8],
+    file_name: &str,
+    mode: FlightMode,
+) -> Result<FlightImport, AppError> {
+    if bytes.len() as u64 > MAX_IGC_BYTES {
+        return Err(AppError::FlightTooLarge);
+    }
+    // May take long; without any lock.
+    let recording = FlightRecording::read(bytes)?;
+    let times = detect(&recording, &RegionTerrain(shared.maps.store()));
+    let row = new_row(bytes, file_name, &recording, times)?;
+    let confirmed = times.note != TimesNote::MarkedNoTakeoff;
+    let id = row.id;
+    let data_dir = &shared.data_dir;
+
+    let _files = shared.flight_files();
+    let known = shared.inner().storage.recording(id)?;
+    if let Some(known) = &known {
+        if known.sha256 != row.sha256 {
+            let error = format!("{id} is the id of another file");
+            return Err(AppError::FlightFile(error));
+        }
+        if !known.deleted {
+            if files::load(data_dir, known).is_err() {
+                files::store(data_dir, id, bytes)?;
+            }
+            let flight = known.flight;
+            return Ok(FlightImport::Known { flight });
+        }
+        if mode != FlightMode::Recreate {
+            let (start_ms, _) = known.times();
+            return Ok(FlightImport::Deleted {
+                recording: id,
+                start_ms,
+            });
+        }
+    }
+
+    // One that is there already may belong to an import that failed but was
+    // stored after all.
+    let is_new_file = !files::exists(data_dir, id);
+    let stored = files::store(data_dir, id, bytes).map_err(|error| Aborted {
+        error,
+        rolled_back: true,
+    });
+    let stored =
+        stored.and_then(|()| store_row(shared, &row, &recording, confirmed, known.is_some()));
+    if is_new_file && stored.as_ref().is_err_and(|aborted| aborted.rolled_back) {
+        files::remove_unused(data_dir, &mut shared.inner().storage, &[id]);
+    }
+    match stored {
+        Ok(flight) => Ok(FlightImport::Imported { flight }),
+        Err(aborted) => Err(aborted.error),
+    }
+}
+
+/// The row of a file, not yet of any flight.
+fn new_row(
+    bytes: &[u8],
+    file_name: &str,
+    recording: &FlightRecording,
+    times: DetectedTimes,
+) -> Result<RecordingRow, AppError> {
+    let sha256 = sha256(bytes);
+    let note = match serde_json::to_value(times.note) {
+        Ok(serde_json::Value::String(note)) => note,
+        other => return Err(StorageError::Invalid(format!("note {other:?}")).into()),
+    };
+    // Windows separates folders by a backslash.
+    let name = file_name.rsplit(['/', '\\']).next().unwrap_or_default();
+    Ok(RecordingRow {
+        id: recording_id(&sha256),
+        sha256,
+        flight: None,
+        waiting: false,
+        asked: None,
+        deleted: false,
+        file_name: name.chars().take(MAX_NAME_CHARS).collect(),
+        device: recording.device.clone(),
+        pilot: recording.pilot.clone(),
+        glider: recording.glider.clone(),
+        damaged: recording.damaged,
+        first_ms: recording.points[0].time_ms,
+        last_ms: recording.points[recording.points.len() - 1].time_ms,
+        detected_start_ms: times.start_ms,
+        detected_end_ms: times.end_ms,
+        note,
+        corrected: None,
+        seq: 0,
+    })
+}
+
+/// Stores a recording, whose file is written, with a flight of its own. It
+/// takes the place of the deleted one if it is `known`. Everything lasts
+/// through a power failure, or nothing is stored. Returns the flight.
+fn store_row(
+    shared: &Shared,
+    row: &RecordingRow,
+    recording: &FlightRecording,
+    confirmed: bool,
+    known: bool,
+) -> Result<Uuid, Aborted<AppError>> {
+    let mut inner = shared.inner();
+    let store = |storage: &mut Storage| {
+        if known {
+            storage.clear_apart(row.id)?;
+            storage.update_recording(row)?;
+        } else {
+            storage.add_recording(row)?;
+        }
+        let flight = create_flight(storage, row, recording, confirmed, now_ms())?;
+        #[cfg(test)]
+        {
+            let hook = shared.before_commit.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook(storage);
+            }
+        }
+        if !files::exists(&shared.data_dir, row.id) {
+            return Err(AppError::FlightFile(format!("{} is gone", row.id)));
+        }
+        Ok(flight)
+    };
+    let stored = inner
+        .storage
+        .lasting(|storage| Ok::<_, AppError>(storage.transaction(store)));
+    // Otherwise it did not even begin.
+    stored.unwrap_or_else(|error| {
+        Err(Aborted {
+            error,
+            rolled_back: true,
+        })
+    })
+}
+
+/// Makes a flight of its own for a stored recording. Runs inside a
+/// transaction.
+pub(crate) fn create_flight(
+    storage: &mut Storage,
+    row: &RecordingRow,
+    recording: &FlightRecording,
+    confirmed: bool,
+    now_ms: i64,
+) -> Result<Uuid, AppError> {
+    let fields = prefilled(storage, row.pilot.as_deref(), row.glider.as_deref())?;
+    let (track, stats) = (Track::default(), TrackStats::default());
+    let flight = storage.import_track(&track, Activity::Flight, &stats, now_ms)?;
+    let edited_at = next_edit(storage)?;
+    storage.put_flight(&FlightRow {
+        track_id: flight,
+        by_hand: false,
+        confirmed,
+        hand: None,
+        fields,
+        active: None,
+        data_json: None,
+        edited_at,
+    })?;
+    let row = RecordingRow {
+        flight: Some(flight),
+        waiting: false,
+        asked: None,
+        ..row.clone()
+    };
+    storage.update_recording(&row)?;
+    apply_recording(storage, flight, Some((&row, recording)), now_ms)?;
+    Ok(flight)
+}
+
+/// Gives a flight its track and data from the recording `chosen`, which must
+/// be one of its own, between its takeoff and landing. `None` leaves it
+/// without a track. Everything else stays. Runs inside a transaction.
+pub(crate) fn apply_recording(
+    storage: &mut Storage,
+    flight: Uuid,
+    chosen: Option<(&RecordingRow, &FlightRecording)>,
+    now_ms: i64,
+) -> Result<(), AppError> {
+    let mut row = storage
+        .flight(flight)?
+        .ok_or(AppError::FlightInvalid("not a flight"))?;
+    let mut track = Track::default();
+    let mut sections = Vec::new();
+    row.active = None;
+    row.data_json = None;
+    if let Some((chosen, recording)) = chosen {
+        let (start_ms, end_ms) = chosen.times();
+        let data = flight_data(recording, start_ms, end_ms).ok_or(AppError::FlightInvalid(
+            "there are not two points between takeoff and landing",
+        ))?;
+        let json = serde_json::to_string(&data)
+            .map_err(|e| StorageError::Invalid(format!("data of flight {flight}: {e}")))?;
+        row.active = Some(chosen.id);
+        row.data_json = Some(json);
+        track.segments.push(Segment {
+            points: points(recording, start_ms, end_ms),
+            ..Segment::default()
+        });
+        // Photos and notes of the section stay with it.
+        let section = storage.segment_ids(flight)?.first().copied();
+        sections.push(section.unwrap_or_else(Uuid::now_v7));
+    }
+    storage.replace_segments(flight, &sections, &track, &TrackStats::default(), now_ms)?;
+    storage.put_flight(&row)?;
+    Ok(())
+}
+
+fn points(recording: &FlightRecording, start_ms: i64, end_ms: i64) -> Vec<TrackPoint> {
+    let source = altitude_source(recording);
+    let flown = recording
+        .points
+        .iter()
+        .filter(|point| (start_ms..=end_ms).contains(&point.time_ms));
+    flown
+        .map(|point| TrackPoint {
+            ele: source.map(|source| source.altitude_m(point).into()),
+            time_ms: Some(point.time_ms),
+            ..TrackPoint::new(point.latitude_deg, point.longitude_deg)
+        })
+        .collect()
+}

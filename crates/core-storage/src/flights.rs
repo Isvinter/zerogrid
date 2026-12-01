@@ -2,7 +2,7 @@
 //! them. A flight is a track of the activity `flight` plus a row here; this
 //! module only stores rows and knows no rules about them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use core_track::Activity;
@@ -367,6 +367,36 @@ impl Storage {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([flight], recording_of)?;
         rows.map(|row| row?).collect()
+    }
+
+    /// The ids of the recordings that are not deleted, whatever else is wrong
+    /// with their rows. If any id, or whether it is deleted, cannot be read,
+    /// this is an error, so an id that is missing here is certain to be.
+    pub fn live_recording_ids(&self) -> Result<HashSet<Uuid>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, deleted FROM flight_recordings")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut live = HashSet::new();
+        for row in rows {
+            match row? {
+                (id, 0) => {
+                    live.insert(id);
+                }
+                (_, 1) => {}
+                (_, _) => return Err(corrupt("deleted")),
+            }
+        }
+        Ok(live)
+    }
+
+    /// The ids of all recordings of a flight that can be read, also of damaged
+    /// and deleted ones, in the order they were added.
+    pub fn recording_ids_of(&self, flight: Uuid) -> Result<Vec<Uuid>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM flight_recordings WHERE track_id = ?1 ORDER BY seq")?;
+        readable(stmt.query_map([flight], |row| Ok(row.get(0).map_err(Into::into)))?).collect()
     }
 
     /// Remembers that the pilot said a recording is not of this flight.

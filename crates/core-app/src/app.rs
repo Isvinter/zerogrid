@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppError;
-use crate::flights::{self, FlightDetail};
+use crate::flights::{self, FlightDetail, files};
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
@@ -158,6 +158,8 @@ pub(crate) struct Shared {
     /// leftover ones are deleted. Taken before `inner`, never while a lock is
     /// held.
     pub(crate) media_parts: RwLock<()>,
+    /// See `flights/files.rs`. Taken before `inner`, never while it is held.
+    flight_files: Mutex<()>,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
@@ -259,6 +261,14 @@ fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
 impl Shared {
     pub(crate) fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Held by whoever reads or changes the files of flights or the rows of
+    /// their recordings, see `flights/files.rs`. A panic leaves no more behind
+    /// than a crash.
+    pub(crate) fn flight_files(&self) -> MutexGuard<'_, ()> {
+        let files = self.flight_files.lock();
+        files.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Held by whoever has `.part` files in the media folder, see `media_parts`.
@@ -464,11 +474,13 @@ impl App {
                 imports: ImportQueue::default(),
                 sending: crate::transfer::Sending::default(),
                 media_parts: RwLock::default(),
+                flight_files: Mutex::default(),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
             }),
         };
         app.shared.clean_outbox();
+        app.shared.sweep_flight_files();
         Ok(app)
     }
 
@@ -888,21 +900,29 @@ impl App {
         renamed.map_err(|aborted| aborted.error)
     }
 
-    /// Deletes a track with its photos and notes and their files, and what is
-    /// stored for sending it; not the one being recorded, which would be lost
-    /// on stopping. If it is being sent, that ends by itself soon.
+    /// Deletes a track with its photos and notes and their files, the original
+    /// files of a flight, and what is stored for sending it; not the one being
+    /// recorded, which would be lost on stopping. If it is being sent, that
+    /// ends by itself soon.
     pub fn delete_track(&self, id: Uuid) -> Result<(), AppError> {
+        let _files = self.shared.flight_files();
         let mut inner = self.shared.inner();
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
         let media = inner.storage.list_media(id)?;
-        let deleted = inner.storage.transaction(|storage| {
-            storage.delete_track(id, now_ms())?;
-            storage.delete_transfer_sent_for(id)
-        });
-        deleted.map_err(|aborted| aborted.error)?;
+        let recordings = inner.storage.recording_ids_of(id)?;
+        // Lasting: the files must not be gone if the track comes back after a
+        // power failure.
+        inner.storage.lasting(|storage| {
+            let deleted = storage.transaction(|storage| {
+                storage.delete_track(id, now_ms())?;
+                storage.delete_transfer_sent_for(id)
+            });
+            deleted.map_err(|aborted| aborted.error)
+        })?;
         remove_media_files(&self.shared.data_dir, &media);
+        files::remove_unused(&self.shared.data_dir, &mut inner.storage, &recordings);
         self.shared.delete_package(id);
         Ok(())
     }

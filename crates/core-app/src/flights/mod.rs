@@ -2,6 +2,10 @@
 //! of its own; its recordings (IGC files) give it its line, or it has none
 //! and only what was entered by hand.
 
+pub(crate) mod files;
+mod import;
+#[cfg(test)]
+mod import_tests;
 mod logbook;
 
 use std::collections::HashMap;
@@ -17,6 +21,8 @@ use uuid::Uuid;
 
 use crate::{App, AppError};
 
+pub use files::{FLIGHTS_DIR, MAX_IGC_BYTES};
+pub use import::{FlightImport, FlightMode, recording_id};
 pub use logbook::{FlightChange, StartValue};
 pub(crate) use logbook::{edited, start_value};
 

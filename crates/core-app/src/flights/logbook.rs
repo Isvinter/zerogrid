@@ -158,7 +158,7 @@ fn put_edited(storage: &mut Storage, flight: FlightRow) -> Result<(), AppError> 
 }
 
 /// Now, but always after every earlier edit, whatever the clock says.
-fn next_edit(storage: &Storage) -> Result<i64, StorageError> {
+pub(super) fn next_edit(storage: &Storage) -> Result<i64, StorageError> {
     let after_last = storage.last_flight_edit()?.map(|t| t.saturating_add(1));
     Ok(now_ms().max(after_last.unwrap_or(i64::MIN)))
 }

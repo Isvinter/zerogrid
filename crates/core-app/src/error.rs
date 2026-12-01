@@ -1,3 +1,4 @@
+use flight_core::flight_recording::RecordingError;
 use thiserror::Error;
 
 /// Errors of application services.
@@ -35,6 +36,13 @@ pub enum AppError {
     FlightActivity,
     #[error("the flight cannot be stored or changed like this: {0}")]
     FlightInvalid(&'static str),
+    #[error(transparent)]
+    FlightRecording(#[from] RecordingError),
+    #[error("the file is too large for a flight")]
+    FlightTooLarge,
+    /// It cannot be read or written, or is not the one that was imported.
+    #[error("flight file: {0}")]
+    FlightFile(String),
     #[error("no such section, or a rest, whose activity cannot be set")]
     InvalidSection,
     #[error("a photo or note needs a fitting kind, source, file and text")]
@@ -135,6 +143,10 @@ impl AppError {
             AppError::ActivityRequired => "activity_required",
             AppError::FlightActivity => "flight_activity",
             AppError::FlightInvalid(_) => "flight_invalid",
+            AppError::FlightRecording(RecordingError::NoDate) => "flight_no_date",
+            AppError::FlightRecording(RecordingError::TooFewPoints) => "flight_too_few_points",
+            AppError::FlightTooLarge => "flight_too_large",
+            AppError::FlightFile(_) => "flight_file",
             AppError::InvalidSection => "invalid_section",
             AppError::InvalidMedia => "invalid_media",
             AppError::MediaFile(_) | AppError::MediaNoSpace(_) | AppError::MediaEntry(_) => {

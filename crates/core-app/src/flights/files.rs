@@ -1,0 +1,160 @@
+//! The original IGC files of the recordings. They are never changed, and only
+//! deleted once their recording is.
+//!
+//! A file comes before the row of its recording and goes after it, so one
+//! without a row that is not deleted is left over. Whoever adds a row checks
+//! in the same transaction that its file is there. Whoever deletes files does
+//! so in a transaction, too ([`remove_unused`], [`sweep`]). So neither can
+//! come between the steps of the other, not even from another app with the
+//! same folder.
+//!
+//! `Shared::flight_files` is held by whoever reads or changes the files or
+//! the rows of recordings. It is taken before `Shared::inner`, never after it.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use core_storage::{RecordingRow, Storage};
+use uuid::Uuid;
+
+use crate::AppError;
+use crate::app::Shared;
+use crate::receive::sync_dir;
+use crate::transfer::wire::{parse_id, sha256};
+
+/// Folder of the original files, next to the database: `<recording>.igc`, and
+/// `<recording>.igc.<unique>.part` while one is written.
+pub const FLIGHTS_DIR: &str = "flights";
+/// 24 hours with a point per second and long lines take about 7 MB.
+pub const MAX_IGC_BYTES: u64 = 16 * 1024 * 1024;
+
+fn path(data_dir: &Path, id: Uuid) -> PathBuf {
+    data_dir.join(FLIGHTS_DIR).join(format!("{id}.igc"))
+}
+
+pub(super) fn file_error(what: impl std::fmt::Display, error: &io::Error) -> AppError {
+    AppError::FlightFile(format!("{what}: {error}"))
+}
+
+/// Reads at most one byte more than a file may have.
+pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = File::open(path)?;
+    file.take(MAX_IGC_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Writes an original, in place of what is there under its name. It lasts
+/// through a power failure once this returns. After an error either the old
+/// or the new file is there.
+pub(crate) fn store(data_dir: &Path, id: Uuid, bytes: &[u8]) -> Result<(), AppError> {
+    let dir = data_dir.join(FLIGHTS_DIR);
+    let path = path(data_dir, id);
+    let temp = dir.join(format!("{id}.igc.{}.part", Uuid::now_v7().simple()));
+    let write = || {
+        fs::create_dir_all(&dir)?;
+        let mut out = File::create_new(&temp)?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        drop(out);
+        fs::rename(&temp, &path)?;
+        sync_dir(&dir)?;
+        // The folder itself may be new. An empty path is the current folder.
+        let parent = Some(data_dir).filter(|dir| !dir.as_os_str().is_empty());
+        sync_dir(parent.unwrap_or(Path::new(".")))
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        file_error(id, &e)
+    })
+}
+
+/// The original of a recording, exactly as it was imported.
+pub(crate) fn load(data_dir: &Path, row: &RecordingRow) -> Result<Vec<u8>, AppError> {
+    let bytes = read(&path(data_dir, row.id)).map_err(|e| file_error(row.id, &e))?;
+    if sha256(&bytes) != row.sha256 {
+        return Err(AppError::FlightFile(format!("{} was changed", row.id)));
+    }
+    Ok(bytes)
+}
+
+/// Whether anything is there under the name of an original.
+pub(super) fn exists(data_dir: &Path, id: Uuid) -> bool {
+    path(data_dir, id).symlink_metadata().is_ok()
+}
+
+/// Deletes those of the originals whose recordings are not there or deleted.
+/// Not inside a transaction. What remains on an error is swept later.
+pub(crate) fn remove_unused(data_dir: &Path, storage: &mut Storage, ids: &[Uuid]) {
+    if ids.is_empty() {
+        return;
+    }
+    let _ = storage.transaction(|storage| {
+        let live = storage.live_recording_ids()?;
+        for id in ids.iter().filter(|id| !live.contains(id)) {
+            let _ = fs::remove_file(path(data_dir, *id));
+        }
+        Ok::<_, AppError>(())
+    });
+}
+
+/// Deletes the originals without a recording and the unfinished ones, but
+/// nothing unless it is certain which recordings there are. To be called
+/// inside a transaction. Goes on after an error with one file.
+pub(crate) fn sweep(data_dir: &Path, storage: &Storage) -> Result<(), AppError> {
+    let files = match fs::read_dir(data_dir.join(FLIGHTS_DIR)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        files => files.map_err(|e| file_error(FLIGHTS_DIR, &e))?,
+    };
+    let live = storage.live_recording_ids()?;
+    let mut result = Ok(());
+    for file in files {
+        let swept = file.and_then(|file| {
+            let name = file.file_name();
+            let name = name.to_str().unwrap_or_default();
+            let unused = original_of(name).is_some_and(|id| !live.contains(&id));
+            // Not a folder, nor what a link points to.
+            if (unused || is_part(name)) && file.file_type()?.is_file() {
+                fs::remove_file(file.path())?;
+            }
+            Ok(())
+        });
+        if let Err(e) = swept {
+            result = Err(file_error(FLIGHTS_DIR, &e));
+        }
+    }
+    result
+}
+
+fn original_of(name: &str) -> Option<Uuid> {
+    parse_id(name.strip_suffix(".igc")?)
+}
+
+fn is_part(name: &str) -> bool {
+    let parts = name
+        .strip_suffix(".part")
+        .and_then(|name| name.rsplit_once('.'));
+    parts.is_some_and(|(original, unique)| {
+        original_of(original).is_some()
+            && Uuid::try_parse(unique).is_ok_and(|id| id.simple().to_string() == unique)
+    })
+}
+
+impl Shared {
+    /// Sweeps when the app is opened; what goes wrong is only reported.
+    pub(crate) fn sweep_flight_files(&self) {
+        let _files = self.flight_files();
+        if !self.data_dir.join(FLIGHTS_DIR).exists() {
+            return;
+        }
+        let swept = self
+            .inner()
+            .storage
+            .transaction(|storage| sweep(&self.data_dir, storage));
+        if let Err(aborted) = swept {
+            let message = format!("could not clean up the flight files: {}", aborted.error);
+            self.listener.on_error(&message);
+        }
+    }
+}

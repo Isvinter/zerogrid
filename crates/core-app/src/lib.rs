@@ -24,8 +24,9 @@ pub use app::{
 };
 pub use error::{AppError, TransferError};
 pub use flights::{
-    FlightChange, FlightDetail, FlightEntry, FlightProfilePoint, FlightQuestion, RecordingInfo,
-    StartValue, ToursOverview,
+    FLIGHTS_DIR, FlightChange, FlightDetail, FlightEntry, FlightImport, FlightMode,
+    FlightProfilePoint, FlightQuestion, MAX_IGC_BYTES, RecordingInfo, StartValue, ToursOverview,
+    recording_id,
 };
 pub use guide::{
     Guide, GuideParams, GuidePhase, GuideStatus, HintParams, HintStage, LegKind, LegSpan, LineTurn,

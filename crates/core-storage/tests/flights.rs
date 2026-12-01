@@ -604,3 +604,43 @@ fn damaged_tracks_hide_no_others() {
     assert!(db.readable_tracks().is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn live_recordings_are_certain() {
+    let dir = std::env::temp_dir().join(format!("core-storage-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("test.sqlite");
+    let mut db = Storage::open(&path).unwrap();
+    assert!(db.live_recording_ids().unwrap().is_empty());
+    let [a, b] = [1, 2].map(|now_ms| flight_track(&mut db, now_ms));
+    for (n, track) in [(1, Some(a)), (2, Some(b)), (3, None), (4, Some(a))] {
+        db.add_recording(&recording(n, track)).unwrap();
+    }
+    db.delete_track(b, 5).unwrap();
+    let live = [1, 3, 4].map(id).into();
+    assert_eq!(db.live_recording_ids().unwrap(), live);
+    assert_eq!(db.recording_ids_of(a).unwrap(), [id(1), id(4)]);
+    assert_eq!(db.recording_ids_of(b).unwrap(), [id(2)]);
+
+    // Whatever else is wrong with a row, its id counts.
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let damage = |set: &str, n| {
+        let sql = format!("UPDATE flight_recordings SET {set} WHERE id = ?1");
+        assert_eq!(raw.execute(&sql, [id(n)]).unwrap(), 1, "{set}");
+    };
+    damage("start_ms = 5, sha256 = x'01', note = ''", 1);
+    assert!(db.recording(id(1)).is_err());
+    assert_eq!(db.live_recording_ids().unwrap(), live);
+    assert_eq!(db.recording_ids_of(a).unwrap(), [id(1), id(4)]);
+
+    // Without knowing all ids and which are deleted, none is certain.
+    damage("deleted = 2", 4);
+    assert!(db.live_recording_ids().is_err());
+    damage("deleted = 0", 4);
+    assert_eq!(db.live_recording_ids().unwrap(), live);
+    damage("id = x'01'", 4);
+    assert!(db.live_recording_ids().is_err());
+    assert_eq!(db.recording_ids_of(a).unwrap(), [id(1)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
