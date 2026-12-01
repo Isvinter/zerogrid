@@ -2,7 +2,7 @@
 //! them. A flight is a track of the activity `flight` plus a row here; this
 //! module only stores rows and knows no rules about them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use core_track::Activity;
@@ -369,25 +369,20 @@ impl Storage {
         rows.map(|row| row?).collect()
     }
 
-    /// The ids of the recordings that are not deleted, whatever else is wrong
-    /// with their rows. If any id, or whether it is deleted, cannot be read,
-    /// this is an error, so an id that is missing here is certain to be.
-    pub fn live_recording_ids(&self) -> Result<HashSet<Uuid>, StorageError> {
+    /// Every recording and whether it is deleted, whatever else is wrong with
+    /// its row. If one of these cannot be read, this is an error, so a
+    /// recording that is missing here is certain to have no row.
+    pub fn recording_states(&self) -> Result<HashMap<Uuid, bool>, StorageError> {
         let mut stmt = self
             .conn
             .prepare("SELECT id, deleted FROM flight_recordings")?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        let mut live = HashSet::new();
-        for row in rows {
-            match row? {
-                (id, 0) => {
-                    live.insert(id);
-                }
-                (_, 1) => {}
-                (_, _) => return Err(corrupt("deleted")),
-            }
-        }
-        Ok(live)
+        rows.map(|row| match row? {
+            (id, 0) => Ok((id, false)),
+            (id, 1) => Ok((id, true)),
+            _ => Err(corrupt("deleted")),
+        })
+        .collect()
     }
 
     /// The ids of all recordings of a flight that can be read, also of damaged

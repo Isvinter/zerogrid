@@ -163,6 +163,10 @@ pub(crate) struct Shared {
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
+    /// Called once, when the import of a flight has looked for its recording
+    /// and written its file, but not begun its transaction.
+    #[cfg(test)]
+    pub(crate) before_flight: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[cfg(test)]
@@ -477,6 +481,8 @@ impl App {
                 flight_files: Mutex::default(),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
+                #[cfg(test)]
+                before_flight: Mutex::default(),
             }),
         };
         app.shared.clean_outbox();

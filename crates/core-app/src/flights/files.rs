@@ -1,12 +1,15 @@
 //! The original IGC files of the recordings. They are never changed, and only
 //! deleted once their recording is.
 //!
-//! A file comes before the row of its recording and goes after it, so one
-//! without a row that is not deleted is left over. Whoever adds a row checks
-//! in the same transaction that its file is there. Whoever deletes files does
-//! so in a transaction, too ([`remove_unused`], [`sweep`]). So neither can
-//! come between the steps of the other, not even from another app with the
-//! same folder.
+//! A file comes before the row of its recording and goes after that is
+//! deleted. One without a row stays: the database may have been lost, or be
+//! an older one. A later import of the same file, or the newer database,
+//! finds it again. Only the import that added a file removes it if it fails.
+//!
+//! Whoever makes a recording live checks in the same transaction that its
+//! file is there. Whoever deletes originals does so in a transaction, too
+//! ([`remove_unused`], [`sweep`]). So neither can come between the steps of
+//! the other, not even from another app with the same folder.
 //!
 //! `Shared::flight_files` is held by whoever reads or changes the files or
 //! the rows of recordings. It is taken before `Shared::inner`, never after it.
@@ -84,38 +87,40 @@ pub(super) fn exists(data_dir: &Path, id: Uuid) -> bool {
     path(data_dir, id).symlink_metadata().is_ok()
 }
 
-/// Deletes those of the originals whose recordings are not there or deleted.
-/// Not inside a transaction. What remains on an error is swept later.
+/// Deletes those of the originals whose recordings are deleted or have no row,
+/// so only for a flight that was deleted or a file that a failed import added.
+/// Not inside a transaction. After an error the files stay.
 pub(crate) fn remove_unused(data_dir: &Path, storage: &mut Storage, ids: &[Uuid]) {
     if ids.is_empty() {
         return;
     }
     let _ = storage.transaction(|storage| {
-        let live = storage.live_recording_ids()?;
-        for id in ids.iter().filter(|id| !live.contains(id)) {
+        let states = storage.recording_states()?;
+        for id in ids.iter().filter(|id| states.get(id) != Some(&false)) {
             let _ = fs::remove_file(path(data_dir, *id));
         }
         Ok::<_, AppError>(())
     });
 }
 
-/// Deletes the originals without a recording and the unfinished ones, but
-/// nothing unless it is certain which recordings there are. To be called
-/// inside a transaction. Goes on after an error with one file.
+/// Deletes the originals whose recordings are deleted and the unfinished
+/// files, but none without a row, and nothing at all unless the states of all
+/// recordings can be read. To be called inside a transaction. Goes on after
+/// an error with one file.
 pub(crate) fn sweep(data_dir: &Path, storage: &Storage) -> Result<(), AppError> {
     let files = match fs::read_dir(data_dir.join(FLIGHTS_DIR)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         files => files.map_err(|e| file_error(FLIGHTS_DIR, &e))?,
     };
-    let live = storage.live_recording_ids()?;
+    let states = storage.recording_states()?;
     let mut result = Ok(());
     for file in files {
         let swept = file.and_then(|file| {
             let name = file.file_name();
             let name = name.to_str().unwrap_or_default();
-            let unused = original_of(name).is_some_and(|id| !live.contains(&id));
+            let deleted = original_of(name).is_some_and(|id| states.get(&id) == Some(&true));
             // Not a folder, nor what a link points to.
-            if (unused || is_part(name)) && file.file_type()?.is_file() {
+            if (deleted || is_part(name)) && file.file_type()?.is_file() {
                 fs::remove_file(file.path())?;
             }
             Ok(())

@@ -137,29 +137,17 @@ pub(crate) fn import_flight_in(
 
     let _files = shared.flight_files();
     let known = shared.inner().storage.recording(id)?;
-    if let Some(known) = &known {
-        if known.sha256 != row.sha256 {
-            let error = format!("{id} is the id of another file");
-            return Err(AppError::FlightFile(error));
+    if let Some(known) = &known
+        && let Some(import) = without_change(known, &row, mode)?
+    {
+        if !known.deleted && files::load(data_dir, known).is_err() {
+            files::store(data_dir, id, bytes)?;
         }
-        if !known.deleted {
-            if files::load(data_dir, known).is_err() {
-                files::store(data_dir, id, bytes)?;
-            }
-            let flight = known.flight;
-            return Ok(FlightImport::Known { flight });
-        }
-        if mode != FlightMode::Recreate {
-            let (start_ms, _) = known.times();
-            return Ok(FlightImport::Deleted {
-                recording: id,
-                start_ms,
-            });
-        }
+        return Ok(import);
     }
 
-    // One that is there already may belong to an import that failed but was
-    // stored after all.
+    // One that is there already may belong to a flight of another database,
+    // or to an import that failed but was stored after all.
     let is_new_file = !files::exists(data_dir, id);
     let stored = files::store(data_dir, id, bytes).map_err(|error| Aborted {
         error,
@@ -167,13 +155,37 @@ pub(crate) fn import_flight_in(
     });
     let stored =
         stored.and_then(|()| store_row(shared, &row, &recording, confirmed, known.is_some()));
-    if is_new_file && stored.as_ref().is_err_and(|aborted| aborted.rolled_back) {
+    let unused = match &stored {
+        Ok(import) => matches!(import, FlightImport::Deleted { .. }),
+        Err(aborted) => is_new_file && aborted.rolled_back,
+    };
+    if unused {
         files::remove_unused(data_dir, &mut shared.inner().storage, &[id]);
     }
-    match stored {
-        Ok(flight) => Ok(FlightImport::Imported { flight }),
-        Err(aborted) => Err(aborted.error),
+    stored.map_err(|aborted| aborted.error)
+}
+
+/// The outcome for the file of `row` if its recording, `known`, stays as it
+/// is. `None` if it is to be made anew.
+fn without_change(
+    known: &RecordingRow,
+    row: &RecordingRow,
+    mode: FlightMode,
+) -> Result<Option<FlightImport>, AppError> {
+    if known.sha256 != row.sha256 {
+        let error = format!("{} is the id of another file", row.id);
+        return Err(AppError::FlightFile(error));
     }
+    Ok(match mode {
+        _ if !known.deleted => Some(FlightImport::Known {
+            flight: known.flight,
+        }),
+        FlightMode::Default => Some(FlightImport::Deleted {
+            recording: known.id,
+            start_ms: known.times().0,
+        }),
+        FlightMode::Recreate => None,
+    })
 }
 
 /// The row of a file, not yet of any flight.
@@ -213,18 +225,35 @@ fn new_row(
 }
 
 /// Stores a recording, whose file is written, with a flight of its own. It
-/// takes the place of the deleted one if it is `known`. Everything lasts
-/// through a power failure, or nothing is stored. Returns the flight.
+/// takes the place of the deleted one if `recreate`. Another app may have
+/// changed the recording since it was looked for: nothing is stored if it is
+/// live now, or deleted unless `recreate`. Everything lasts through a power
+/// failure, or nothing is stored.
 fn store_row(
     shared: &Shared,
     row: &RecordingRow,
     recording: &FlightRecording,
     confirmed: bool,
-    known: bool,
-) -> Result<Uuid, Aborted<AppError>> {
+    recreate: bool,
+) -> Result<FlightImport, Aborted<AppError>> {
+    let mode = if recreate {
+        FlightMode::Recreate
+    } else {
+        FlightMode::Default
+    };
+    #[cfg(test)]
+    {
+        let hook = shared.before_flight.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
     let mut inner = shared.inner();
     let store = |storage: &mut Storage| {
-        if known {
+        if let Some(known) = storage.recording(row.id)? {
+            if let Some(import) = without_change(&known, row, mode)? {
+                return Ok(import);
+            }
             storage.clear_apart(row.id)?;
             storage.update_recording(row)?;
         } else {
@@ -241,7 +270,7 @@ fn store_row(
         if !files::exists(&shared.data_dir, row.id) {
             return Err(AppError::FlightFile(format!("{} is gone", row.id)));
         }
-        Ok(flight)
+        Ok(FlightImport::Imported { flight })
     };
     let stored = inner
         .storage

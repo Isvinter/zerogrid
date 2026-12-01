@@ -375,22 +375,26 @@ fn only_a_flight_with_a_recording_has_an_original() {
 }
 
 #[test]
-fn a_file_without_a_row_is_swept() {
+fn only_originals_of_deleted_recordings_are_swept() {
     let dir = temp_dir("igc-sweep");
     let app = open(&dir);
     imported(&app, "gaggle.igc");
-    drop(app);
     let folder = dir.join(FLIGHTS_DIR);
     let valid = files(&dir).remove(0);
+    let deleted = imported(&app, "sky.igc");
+    app.delete_track(deleted).unwrap();
+    drop(app);
+    let deleted = id_of(&fs::read(fixture("sky.igc")).unwrap());
     let (stray, unique) = (Uuid::from_u128(7), Uuid::from_u128(8).simple());
     let swept = [
-        format!("{stray}.igc"),
+        format!("{deleted}.igc"),
         format!("{stray}.igc.{unique}.part"),
         format!("{valid}.{unique}.part"),
     ];
     let upper = Uuid::from_u128(0xabc).to_string().to_uppercase();
     let mut kept = vec![
         valid.clone(),
+        format!("{stray}.igc"),
         "notes.txt".to_owned(),
         "flight.igc".to_owned(),
         "flight.igc.part".to_owned(),
@@ -414,8 +418,19 @@ fn a_file_without_a_row_is_swept() {
     }
     kept.sort();
 
-    // Unless it is certain which recordings there are.
+    // Their recordings are deleted, too.
     let raw = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+    for n in [9, 10] {
+        let copy = "INSERT INTO flight_recordings (id, sha256, waiting, deleted, file_name,
+                 damaged, first_ms, last_ms, detected_start_ms, detected_end_ms, note)
+             SELECT ?1, sha256, waiting, deleted, file_name, damaged, first_ms, last_ms,
+                 detected_start_ms, detected_end_ms, note
+             FROM flight_recordings WHERE id = ?2 AND deleted = 1";
+        let added = raw.execute(copy, [Uuid::from_u128(n), deleted]);
+        assert_eq!(added.unwrap(), 1);
+    }
+
+    // Unless it is certain which recordings there are.
     let mut all: Vec<String> = kept.iter().chain(&swept).cloned().collect();
     all.sort();
     let id = Uuid::parse_str(valid.trim_end_matches(".igc")).unwrap();
@@ -424,7 +439,7 @@ fn a_file_without_a_row_is_swept() {
         ("id = x'01'", "id = ?1"),
         ("id = zeroblob(17)", "id = ?1"),
     ] {
-        let update = |set| format!("UPDATE flight_recordings SET {set}");
+        let update = |set| format!("UPDATE flight_recordings SET {set} WHERE seq = 1");
         raw.execute(&update(damage), []).unwrap();
         drop(open(&dir));
         assert_eq!(files(&dir), all, "{damage}");
@@ -455,6 +470,77 @@ fn a_file_without_a_row_is_swept() {
     }
     let bytes = fs::read(fixture("gaggle.igc")).unwrap();
     assert_eq!(fs::read(folder.join(&valid)).unwrap(), bytes);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Replaces the database of an app that is closed; `None` removes it.
+fn replace_database(dir: &Path, with: Option<&Path>) {
+    for name in ["app.sqlite-wal", "app.sqlite-shm", "app.sqlite"] {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    if let Some(with) = with {
+        fs::copy(with, dir.join("app.sqlite")).unwrap();
+    }
+}
+
+#[test]
+fn a_lost_or_older_database_costs_no_original() {
+    let names = ["gaggle.igc", "second.igc", "sky.igc"];
+    for older in [false, true] {
+        let dir = temp_dir("igc-database");
+        let app = open(&dir);
+        imported(&app, names[0]);
+        drop(app);
+        let backup = dir.join("backup.sqlite");
+        fs::copy(dir.join("app.sqlite"), &backup).unwrap();
+        let app = open(&dir);
+        for name in &names[1..] {
+            imported(&app, name);
+        }
+        drop(app);
+        let newer = dir.join("newer.sqlite");
+        fs::copy(dir.join("app.sqlite"), &newer).unwrap();
+        let originals = files(&dir);
+        assert_eq!(originals.len(), 3);
+
+        replace_database(&dir, older.then_some(backup.as_path()));
+        let known = usize::from(older);
+        for _ in 0..2 {
+            let app = open(&dir);
+            assert_eq!(app.list_tracks().unwrap().len(), known);
+            assert_eq!(files(&dir), originals, "older: {older}");
+        }
+        let app = open(&dir);
+        for name in &names[known..] {
+            let bytes = fs::read(fixture(name)).unwrap();
+            assert_eq!(fs::read(original(&dir, &bytes)).unwrap(), bytes);
+            let flight = imported(&app, name);
+            assert_eq!(app.export_igc(flight).unwrap(), bytes);
+        }
+        assert_eq!(app.list_tracks().unwrap().len(), 3);
+        assert_eq!(files(&dir), originals);
+        drop(app);
+
+        // The newer database finds everything again.
+        replace_database(&dir, Some(&newer));
+        let app = open(&dir);
+        for track in app.list_tracks().unwrap() {
+            app.export_igc(track.id).unwrap();
+        }
+        assert_eq!(app.list_tracks().unwrap().len(), 3);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn other_bytes_without_a_row_make_room_for_the_original() {
+    let dir = temp_dir("igc-other-bytes");
+    let app = open(&dir);
+    let bytes = fs::read(fixture("gaggle.igc")).unwrap();
+    fs::create_dir(dir.join(FLIGHTS_DIR)).unwrap();
+    fs::write(original(&dir, &bytes), b"other").unwrap();
+    let flight = imported(&app, "gaggle.igc");
+    assert_eq!(app.export_igc(flight).unwrap(), bytes);
     fs::remove_dir_all(&dir).unwrap();
 }
 

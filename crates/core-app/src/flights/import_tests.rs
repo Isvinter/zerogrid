@@ -133,6 +133,41 @@ fn nothing_is_left_after_a_failed_commit() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Its flight may be in a database that is restored later.
+#[test]
+fn an_original_without_a_row_outlives_failed_imports() {
+    let (app, dir) = new("kept");
+    let folder = dir.join(FLIGHTS_DIR);
+    fs::create_dir(&folder).unwrap();
+    fs::write(original(&dir), GAGGLE).unwrap();
+    let assert_kept = || {
+        assert_nothing_stored(&app);
+        assert_eq!(count_files(&dir), 1);
+        assert_eq!(fs::read(original(&dir)).unwrap(), GAGGLE);
+    };
+    for mode in [FlightMode::Default, FlightMode::Recreate] {
+        fail_commit(&app, &dir);
+        assert_eq!(import(&app, mode).unwrap_err().code(), "storage");
+        assert_kept();
+    }
+    #[cfg(unix)]
+    if !for_all(&folder) {
+        // Neither can be written: the new file, or its name for certain.
+        for mode in [0o500, 0o300] {
+            allow(&folder, mode);
+            let failed = import(&app, FlightMode::Default);
+            allow(&folder, 0o700);
+            assert_eq!(failed.unwrap_err().code(), "flight_file");
+            assert_kept();
+        }
+    }
+    drop(open(&dir));
+    assert_kept();
+    let flight = imported(&app);
+    assert_eq!(app.export_igc(flight).unwrap(), GAGGLE);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Like a full disk.
 #[test]
 fn nothing_is_stored_without_the_file() {
@@ -227,7 +262,7 @@ fn the_file_stays_if_the_outcome_is_unclear() {
     assert_nothing_stored(&app);
     assert_eq!(fs::read(original(&dir)).unwrap(), GAGGLE);
 
-    // It is in nobody's way, and is deleted once it is clear.
+    // It is in nobody's way.
     let flight = imported(&app);
     assert_eq!(app.export_igc(flight).unwrap(), GAGGLE);
     fs::remove_dir_all(&dir).unwrap();
@@ -241,9 +276,10 @@ fn a_panic_stores_nothing_and_blocks_nothing() {
     assert!(panicked.is_err());
     assert_nothing_stored(&app);
     assert_eq!(count_files(&dir), 1);
+    // Nothing says that it was deleted.
     drop(app);
     let app = open(&dir);
-    assert_eq!(count_files(&dir), 0);
+    assert_eq!(fs::read(original(&dir)).unwrap(), GAGGLE);
 
     before_commit(&app, |_| panic!("expected in this test"));
     let panicked = catch_unwind(AssertUnwindSafe(|| import(&app, FlightMode::Default)));
@@ -259,6 +295,9 @@ fn a_panic_stores_nothing_and_blocks_nothing() {
 #[test]
 fn another_app_spares_what_is_being_imported() {
     let (app, dir) = new("two-apps");
+    // While it is made anew, its row still says that it was deleted.
+    let deleted = imported(&app);
+    app.delete_track(deleted).unwrap();
     let (send, receive) = mpsc::channel();
     let folder = dir.clone();
     before_commit(&app, move |_| {
@@ -267,10 +306,116 @@ fn another_app_spares_what_is_being_imported() {
         std::thread::sleep(Duration::from_millis(500));
         send.send(opening).unwrap();
     });
-    let flight = imported(&app);
+    let FlightImport::Imported { flight } = import(&app, FlightMode::Recreate).unwrap() else {
+        panic!("not recreated");
+    };
     receive.recv().unwrap().join().unwrap();
     assert_eq!(app.export_igc(flight).unwrap(), GAGGLE);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Lets another app with the same folder do something after `app` has looked
+/// for the recording, but before its transaction. Both then import the file.
+fn import_after(
+    app: &App,
+    dir: &Path,
+    mode: FlightMode,
+    other: impl FnOnce(&App) + Send + 'static,
+) -> Result<FlightImport, AppError> {
+    let dir = dir.to_path_buf();
+    *app.shared.before_flight.lock().unwrap() = Some(Box::new(move || other(&open(&dir))));
+    let import = app.import_flight_bytes(GAGGLE, "late.igc", mode);
+    assert!(app.shared.before_flight.lock().unwrap().is_none());
+    import
+}
+
+#[test]
+fn another_app_that_is_faster_makes_the_only_flight() {
+    for (mode, was_deleted) in [
+        (FlightMode::Recreate, true),
+        (FlightMode::Recreate, false),
+        (FlightMode::Default, false),
+    ] {
+        let (app, dir) = new("faster");
+        if was_deleted {
+            app.delete_track(imported(&app)).unwrap();
+        }
+        let (send, receive) = mpsc::channel();
+        let late = import_after(&app, &dir, mode, move |other| {
+            let first = import(other, mode).unwrap();
+            let FlightImport::Imported { flight } = first else {
+                panic!("{first:?}");
+            };
+            let recording = other.shared.inner().storage.recording(id()).unwrap();
+            let before = (other.track_detail(flight).unwrap(), recording);
+            send.send((flight, before)).unwrap();
+        });
+        let (flight, before) = receive.recv().unwrap();
+        let what = format!("{mode:?} {was_deleted}");
+        let known = FlightImport::Known {
+            flight: Some(flight),
+        };
+        assert_eq!(late.expect(&what), known, "{what}");
+        assert_eq!(app.list_tracks().unwrap().len(), 1, "{what}");
+        let recording = app.shared.inner().storage.recording(id()).unwrap();
+        let after = (app.track_detail(flight).unwrap(), recording);
+        assert_eq!(after, before, "{what}");
+        assert_eq!(app.export_igc(flight).unwrap(), GAGGLE, "{what}");
+        assert_eq!(count_files(&dir), 1, "{what}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_flight_another_app_just_deleted_stays_deleted() {
+    for mode in [FlightMode::Default, FlightMode::Recreate] {
+        let (app, dir) = new("just-deleted");
+        let late = import_after(&app, &dir, mode, |other| {
+            other.delete_track(imported(other)).unwrap();
+            // As if the late one had written its file only now.
+            files::store(&other.shared.data_dir, id(), GAGGLE).unwrap();
+        });
+        let recording = app.shared.inner().storage.recording(id()).unwrap();
+        let recording = recording.unwrap();
+        let deleted = FlightImport::Deleted {
+            recording: id(),
+            start_ms: recording.times().0,
+        };
+        assert_eq!(late.unwrap(), deleted, "{mode:?}");
+        assert!(recording.deleted && recording.file_name == "gaggle.igc");
+        assert!(app.list_tracks().unwrap().is_empty());
+        assert_eq!(count_files(&dir), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn another_hash_by_then_is_refused() {
+    for (mode, live) in [(FlightMode::Recreate, false), (FlightMode::Default, true)] {
+        let (app, dir) = new("late-hash");
+        if !live {
+            app.delete_track(imported(&app)).unwrap();
+        }
+        let folder = dir.clone();
+        let late = import_after(&app, &dir, mode, move |other| {
+            if live {
+                imported(other);
+            }
+            let sql = "UPDATE flight_recordings SET sha256 = zeroblob(32)";
+            assert_eq!(raw(&folder).execute(sql, []).unwrap(), 1);
+            // Opening the other app may have swept it.
+            files::store(&folder, id(), GAGGLE).unwrap();
+        });
+        assert_eq!(late.unwrap_err().code(), "flight_file");
+        let recording = app.shared.inner().storage.recording(id()).unwrap();
+        let recording = recording.unwrap();
+        assert_eq!((recording.deleted, recording.sha256), (!live, [0; 32]));
+        // The file of a live recording stays, whoever wrote it.
+        let left = usize::from(live);
+        assert_eq!(app.list_tracks().unwrap().len(), left);
+        assert_eq!(count_files(&dir), left);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[test]
