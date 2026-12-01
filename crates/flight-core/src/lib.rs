@@ -8,6 +8,7 @@ pub mod airspace;
 pub mod airspace_warning;
 pub mod atmosphere;
 pub mod flight_phase;
+pub mod flight_recording;
 pub mod flightlog;
 pub mod geo;
 pub mod glide;
