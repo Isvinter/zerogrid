@@ -1103,6 +1103,41 @@ fn an_unreadable_file_without_a_question_blocks_no_other() {
     }
 }
 
+/// Several files are freed at once, but the first new flight gives the oldest
+/// one a question, which the others have to wait for.
+#[test]
+fn each_new_flight_decides_anew() {
+    let dir = temp_dir("same-each-new");
+    let app = open(&dir);
+    let a = imported(&app, &still(0, 1000));
+    let oldest = still(0, 990);
+    let b = waiting(&app, &oldest);
+    let c = waiting(&app, &still(0, 400));
+    let d = waiting(&app, &still(500, 900));
+    assert_eq!(asked(&app), [(b, a)]);
+    fs::remove_file(original(&dir, &oldest)).unwrap();
+    app.delete_track(a).unwrap();
+    assert_eq!(count_flights(&app), 1);
+    let of_c = flight_of(&app, c);
+    assert_eq!(asked(&app), [(b, of_c)]);
+
+    let known = FlightImport::Known { flight: None };
+    assert_eq!(import(&app, &oldest), known);
+    let of_b = app.answer_flight_question(b, of_c, false).unwrap();
+    let check = |app: &App| {
+        assert_eq!((count_flights(app), asked(app)), (2, vec![(d, of_b)]));
+    };
+    check(&app);
+    let stored = rows(&dir);
+    drop(app);
+    let app = open(&dir);
+    check(&app);
+    assert_eq!(rows(&dir), stored);
+    app.answer_flight_question(d, of_b, true).unwrap();
+    assert_eq!((count_flights(&app), asked(&app)), (2, vec![]));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn waiting_for_one_that_waits() {
     let dir = temp_dir("same-chain");
@@ -1286,7 +1321,8 @@ fn no_still_works_if_the_asked_flight_is_damaged() {
 #[test]
 fn a_damaged_waiting_recording_is_left_alone() {
     for set in [
-        "note = note, damaged = -1",
+        "damaged = -1",
+        "note = 'nonsense'",
         "start_ms = 5",
         "asked = x'01'",
         "start_ms = -9223372036854775807, end_ms = 9223372036854775807",
@@ -1328,6 +1364,141 @@ fn a_damaged_shell_without_a_question_blocks_no_other() {
     assert_eq!(asked(&app), []);
     let own = imported(&app, &still(4 * 3600 + 10, 4 * 3600 + 290));
     assert_eq!(asked(&app), [(id_of(&marked()), own)]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Its values can be read, but a flight with it could not be opened.
+#[test]
+fn an_unusable_waiting_recording_is_not_applied() {
+    let wide = "start_ms = -9223372036854775807, end_ms = 9223372036854775807";
+    for set in ["note = 'nonsense'", wide] {
+        for answer in [Some(true), Some(false), None] {
+            let what = format!("{set} {answer:?}");
+            let dir = temp_dir("same-unusable");
+            let app = open(&dir);
+            let a = imported(&app, &gaggle());
+            let b = waiting(&app, &second());
+            assert_eq!(asked(&app), [(b, a)]);
+            let update = |set: &str| {
+                let sql = format!("UPDATE flight_recordings SET {set} WHERE id = ?1");
+                assert_eq!(raw(&dir).execute(&sql, [b]).unwrap(), 1);
+            };
+            update(set);
+            let (stored, before) = (rows(&dir), detail(&app, a));
+            if let Some(same) = answer {
+                let late = app.answer_flight_question(b, a, same);
+                assert_code(late, "flight_question_changed");
+                assert_eq!(asked(&app), [], "{what}");
+                assert_eq!(detail(&app, a), before, "{what}");
+                // Only the question is gone.
+                let sql = "UPDATE flight_recordings SET asked = ?2 WHERE id = ?1";
+                raw(&dir).execute(sql, [b, a]).unwrap();
+                assert_eq!(rows(&dir), stored, "{what}");
+            } else {
+                app.delete_track(a).unwrap();
+                assert_eq!((count_flights(&app), asked(&app)), (0, vec![]), "{what}");
+                let sql = "SELECT waiting = 1 AND track_id IS NULL AND asked IS NULL
+                     FROM flight_recordings WHERE id = ?1";
+                let waits = raw(&dir).query_row(sql, [b], |row| row.get(0));
+                assert_eq!(waits, Ok(true), "{what}");
+            }
+            drop(app);
+            let app = open(&dir);
+            assert_eq!(asked(&app), [], "{what}");
+
+            // It blocks no other, and nothing counts twice without a question.
+            let third = later(&second(), 4);
+            let flight_now = if answer.is_some() {
+                let c = waiting(&app, &third);
+                assert_eq!(asked(&app), [(c, a)], "{what}");
+                a
+            } else {
+                imported(&app, &third)
+            };
+            assert_eq!(count_flights(&app), 1, "{what}");
+            detail(&app, flight_now);
+
+            // Once it can be used, it is asked about, whatever was answered.
+            update("note = 'detected', start_ms = NULL, end_ms = NULL");
+            drop(app);
+            let app = open(&dir);
+            assert_eq!(asked(&app), [(b, flight_now)], "{what}");
+            app.answer_flight_question(b, flight_now, true).unwrap();
+            assert_eq!(count_flights(&app), 1, "{what}");
+            detail(&app, flight_now);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_unusable_recording_does_not_confirm_its_flight() {
+    let dir = temp_dir("same-unusable-shell");
+    let app = open(&dir);
+    let alone = imported(&app, &still(4 * 3600, 4 * 3600 + 300));
+    let shell = imported(&app, &marked());
+    let id = id_of(&marked());
+    let set = |note: &str| {
+        let sql = "UPDATE flight_recordings SET note = ?2 WHERE id = ?1";
+        let changed = raw(&dir).execute(sql, rusqlite::params![id, note]);
+        assert_eq!(changed, Ok(1));
+    };
+    let confirmed = |app: &App| {
+        let flights = app.tours_overview().unwrap().flights;
+        flights.iter().find(|f| f.id == shell).unwrap().confirmed
+    };
+    app.confirm_flight(shell).unwrap();
+    for same in [true, false] {
+        set("nonsense");
+        let late = app.answer_flight_question(id, alone, same);
+        assert_code(late, "flight_question_changed");
+        assert_eq!((count_flights(&app), asked(&app)), (2, vec![]));
+        assert!(!confirmed(&app));
+        set("marked_no_takeoff");
+        // Anything that settles.
+        let other = app.add_flight(hand(0, 60)).unwrap();
+        app.delete_track(other).unwrap();
+        assert_eq!(asked(&app), [(id, alone)]);
+    }
+    set("nonsense");
+    app.delete_track(alone).unwrap();
+    assert!(!confirmed(&app));
+    set("marked_no_takeoff");
+    drop(app);
+    let app = open(&dir);
+    assert!(confirmed(&app));
+    detail(&app, shell);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// They would make it impossible to open or delete a flight that is fine.
+#[test]
+fn damaged_media_are_not_moved_to_another_flight() {
+    let dir = temp_dir("same-damaged-media");
+    let app = open(&dir);
+    let alone = imported(&app, &still(4 * 3600, 4 * 3600 + 300));
+    add_media(&app, alone, Some(0), "a.jpg");
+    let shell = imported(&app, &marked());
+    let id = id_of(&marked());
+    add_media(&app, shell, Some(0), "b.jpg");
+    app.confirm_flight(shell).unwrap();
+    let sql = "UPDATE track_media SET kind = 'film' WHERE track_id = ?1 AND kind = 'text'";
+    assert_eq!(raw(&dir).execute(sql, [shell]).unwrap(), 1);
+    let (stored, before) = (rows(&dir), detail(&app, alone));
+    assert_code(app.answer_flight_question(id, alone, true), "storage");
+    assert_eq!(rows(&dir), stored);
+    assert_eq!(detail(&app, alone), before);
+    assert_eq!(asked(&app), [(id, alone)]);
+    assert!(app.media_dir().join("b.jpg").exists());
+    assert_eq!(fs::read(original(&dir, &marked())).unwrap(), marked());
+
+    let own = app.answer_flight_question(id, alone, false).unwrap();
+    assert_eq!((own, count_flights(&app), asked(&app)), (shell, 2, vec![]));
+    let flights = app.tours_overview().unwrap().flights;
+    assert!(flights.iter().all(|flight| flight.confirmed));
+    assert_eq!(detail(&app, alone), before);
+    app.delete_track(alone).unwrap();
+    assert_eq!(app.export_igc(shell).unwrap(), marked());
     fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -8,12 +8,12 @@
 use std::cmp::Reverse;
 use std::path::Path;
 
-use core_storage::{FlightRow, RecordingRow, Storage, TrackState};
+use core_storage::{FlightRow, RecordingRow, Storage, StorageError, TrackState};
 use uuid::Uuid;
 
 use super::import::{apply_recording, create_flight, data_of, read_original};
 use super::logbook::{edited, next_edit};
-use super::{duration_s, flight_detail, flight_span};
+use super::{duration_s, flight_detail, flight_span, recording_info};
 use crate::app::{Shared, now_ms};
 use crate::media::media_details;
 use crate::{App, AppError};
@@ -35,15 +35,23 @@ impl App {
                 .recording(recording)?
                 .filter(|row| row.waiting && row.asked == Some(flight))
                 .ok_or(AppError::FlightQuestionChanged)?;
+            if !is_usable(&row) {
+                // Damaged since. Settling takes the question back.
+                return Ok(None);
+            }
             if !same {
                 storage.set_apart(recording, flight)?;
                 return own_flight(storage, data_dir, &row).map(Some);
             }
             if !can_be_opened(storage, flight)? {
-                // It was damaged since. Settling takes the question back.
                 return Ok(None);
             }
             join(storage, data_dir, row, flight)?;
+            // Photos and notes that moved along may be damaged.
+            if !can_be_opened(storage, flight)? {
+                let error = format!("flight {flight} with recording {recording}");
+                return Err(StorageError::Corrupt(error).into());
+            }
             Ok(Some(flight))
         });
         answered?.ok_or(AppError::FlightQuestionChanged)
@@ -199,28 +207,28 @@ pub(crate) fn settled<T>(
 /// long as that has a question, or waits for such a one itself. If there is no
 /// flight to ask about, it becomes one of its own. If that is impossible, as
 /// its original cannot be read, it waits without a question and blocks no
-/// other. Rows that are damaged count for nothing.
+/// other, just like one that is not usable. Rows that cannot be read count
+/// for nothing.
 pub(crate) fn settle(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<(), AppError> {
-    // An older one that could not become a flight may be of a new one.
+    // Ends, as each new flight leaves one fewer that waits.
     while settle_once(storage, data_dir, now_ms)? {}
     Ok(())
 }
 
-/// Returns whether there are more flights now.
+/// Ends with the first new flight, as older ones may be of it and block the
+/// others then. Returns whether there is one.
 fn settle_once(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<bool, AppError> {
-    let mut has_new = false;
     let mut blocking: Vec<(i64, i64)> = Vec::new();
     let recordings = storage.readable_recordings()?;
     for row in recordings.into_iter().filter(|row| row.waiting) {
         let span = row.times();
-        let is_known = duration_s(span.0, span.1).is_some();
-        let is_blocked = is_known && blocking.iter().any(|b| overlaps_enough(*b, span));
+        let is_usable = is_usable(&row);
+        let is_blocked = is_usable && blocking.iter().any(|b| overlaps_enough(*b, span));
         let mut asked = None;
-        if is_known && !is_blocked {
+        if is_usable && !is_blocked {
             asked = candidate(storage, &row)?;
             if asked.is_none() && become_flight(storage, data_dir, &row, now_ms)? {
-                has_new = true;
-                continue;
+                return Ok(true);
             }
         }
         if asked != row.asked {
@@ -230,7 +238,7 @@ fn settle_once(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<bo
             blocking.push(span);
         }
     }
-    Ok(has_new)
+    Ok(false)
 }
 
 /// At least half of the shorter one; spans are (start_ms, end_ms).
@@ -244,6 +252,13 @@ pub(crate) fn overlaps_enough(a: (i64, i64), b: (i64, i64)) -> bool {
 /// Not positive if they only touch or lie apart.
 fn overlap_ms(a: (i64, i64), b: (i64, i64)) -> i64 {
     a.1.min(b.1).saturating_sub(a.0.max(b.0))
+}
+
+/// Whether a flight with this recording could be opened; its values can be
+/// read, but may make no sense.
+fn is_usable(row: &RecordingRow) -> bool {
+    let (start_ms, end_ms) = row.times();
+    duration_s(start_ms, end_ms).is_some() && recording_info(row, None).is_ok()
 }
 
 /// The flight to ask about: of those that overlap enough the one that does
