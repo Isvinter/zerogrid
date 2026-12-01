@@ -528,3 +528,79 @@ fn damaged_rows_do_not_hide_the_last_edit() {
     assert!(db.last_flight_edit().is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn damaged_tracks_hide_no_others() {
+    let dir = std::env::temp_dir().join(format!(
+        "core-storage-readable-tracks-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("test.sqlite");
+    let mut db = Storage::open(&path).unwrap();
+    let stats = TrackStats::default();
+    let named = Track {
+        name: Some("Name".into()),
+        ..two_sections()
+    };
+    let [damaged, good, tour] = [Activity::Flight, Activity::Flight, Activity::Hike]
+        .map(|activity| db.import_track(&named, activity, &stats, 1).unwrap());
+    db.create_track(None, Activity::Hike, TrackState::Recording, 2)
+        .unwrap();
+    let all = db.list_tracks().unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(db.readable_tracks().unwrap(), all);
+
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let set = |table: &str, column: &str, value: &str| {
+        let key = if table == "tracks" { "id" } else { "track_id" };
+        let sql = format!("UPDATE {table} SET {column} = {value} WHERE {key} = ?1");
+        assert!(raw.execute(&sql, [damaged]).unwrap() > 0, "{sql}");
+    };
+    let text = "CAST(x'ff' AS TEXT)";
+    let expect = |change: &dyn Fn(&mut core_storage::TrackRecord)| {
+        let mut expected = all.clone();
+        change(expected.iter_mut().find(|t| t.id == damaged).unwrap());
+        expected
+    };
+
+    for bad in ["'{'", text] {
+        set("tracks", "stats_json", bad);
+        assert!(db.list_tracks().unwrap_err().is_damage(), "{bad}");
+        let expected = expect(&|track| track.stats = None);
+        assert_eq!(db.readable_tracks().unwrap(), expected, "{bad}");
+    }
+    set("tracks", "stats_json", "NULL");
+    set("tracks", "name", text);
+    let expected = expect(&|track| (track.name, track.stats) = (None, None));
+    assert_eq!(db.readable_tracks().unwrap(), expected);
+
+    let rest = expect(&|_| {});
+    let rest: Vec<_> = rest.into_iter().filter(|t| t.id != damaged).collect();
+    set("tracks", "name", "NULL");
+    for bad in ["'glide'", text] {
+        set("tracks", "activity", bad);
+        assert!(db.list_tracks().unwrap_err().is_damage(), "{bad}");
+        assert_eq!(db.readable_tracks().unwrap(), rest, "{bad}");
+        let activities = db.track_activities().unwrap();
+        assert!(!activities.contains_key(&damaged), "{bad}");
+        assert_eq!(activities[&good], [Activity::Flight], "{bad}");
+        assert_eq!(activities[&tour], [Activity::Hike], "{bad}");
+    }
+    // A section without a readable one has that of its track.
+    set("tracks", "activity", "'flight'");
+    set("track_segments", "activity", text);
+    let activities = db.track_activities().unwrap();
+    assert_eq!(activities[&damaged], [Activity::Flight]);
+    assert_eq!(activities.len(), 4);
+
+    // Trouble with the database itself is no damaged row.
+    raw.execute_batch("ALTER TABLE track_segments RENAME TO gone")
+        .unwrap();
+    assert!(db.track_activities().is_err());
+    raw.execute_batch("ALTER TABLE tracks RENAME TO gone_too")
+        .unwrap();
+    assert!(db.readable_tracks().is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

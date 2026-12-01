@@ -195,7 +195,7 @@ fn recording_of(row: &Row<'_>) -> Result<Result<RecordingRow, StorageError>, rus
 
 /// The rows that can be read. Those with values that cannot are left out;
 /// errors of the database itself are still errors.
-fn readable<T>(
+pub(crate) fn readable<T>(
     rows: impl Iterator<Item = rusqlite::Result<Result<T, StorageError>>>,
 ) -> impl Iterator<Item = Result<T, StorageError>> {
     rows.map(|row| row.map_err(StorageError::from).flatten())
@@ -401,14 +401,14 @@ impl Storage {
 
     /// The activities of each live track, rests left out; the track's own one
     /// if no section is left. In the order of the sections, each only once.
+    /// Tracks whose own activity cannot be read are left out.
     pub fn track_activities(&self) -> Result<HashMap<Uuid, Vec<Activity>>, StorageError> {
         let mut result = HashMap::new();
         let mut tracks = self
             .conn
             .prepare("SELECT id, activity FROM tracks WHERE deleted_at IS NULL")?;
-        let own: Vec<(Uuid, String)> = tracks
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<_, _>>()?;
+        let own = tracks.query_map([], |row| Ok(Ok((row.get(0)?, row.get(1)?))))?;
+        let own: Vec<(Uuid, String)> = readable(own).collect::<Result<_, _>>()?;
         let mut sections = self.conn.prepare(
             "SELECT activity FROM track_segments
              WHERE track_id = ?1 AND COALESCE(reason, '') <> 'rest' ORDER BY seq",
@@ -418,11 +418,11 @@ impl Storage {
                 continue;
             };
             let stored: Vec<Option<String>> = sections
-                .query_map([id], |row| row.get(0))?
+                .query_map([id], |row| Ok(row.get(0).unwrap_or_default()))?
                 .collect::<Result<_, _>>()?;
             let mut found = Vec::new();
             for activity in stored {
-                // An unknown value reads like NULL, as in `load_track`.
+                // An unknown or unreadable value reads like NULL.
                 let activity = activity
                     .and_then(|a| Activity::from_str(&a).ok())
                     .unwrap_or(track_activity);

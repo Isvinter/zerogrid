@@ -47,7 +47,8 @@ pub struct FlightQuestion {
 /// Everything the list of tours and flights shows, read at the same moment.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToursOverview {
-    /// As from [`App::list_tracks`], flights included.
+    /// As from [`App::list_tracks`], flights included; see
+    /// [`App::tours_overview`] for damaged ones.
     pub tracks: Vec<TrackRecord>,
     /// The activities of the sections of each track, rests left out.
     pub activities: HashMap<Uuid, Vec<Activity>>,
@@ -100,12 +101,13 @@ pub struct FlightDetail {
 }
 
 impl App {
-    /// The tours and flights with all that the list shows. Damaged flights
-    /// show what can be read of them, a damaged starting value is the default.
+    /// The tours and flights with all that the list shows. Damaged ones show
+    /// what can be read of them; they and questions about them are only left
+    /// out if too little can. A damaged starting value is the default.
     pub fn tours_overview(&self) -> Result<ToursOverview, AppError> {
         let inner = self.shared.inner();
         let storage = &inner.storage;
-        let tracks = storage.list_tracks()?;
+        let tracks = storage.readable_tracks()?;
         let recordings = storage.readable_recordings()?;
         let rows = storage.readable_flights()?;
         let rows: HashMap<Uuid, &FlightRow> = rows.iter().map(|f| (f.track_id, f)).collect();
@@ -118,6 +120,11 @@ impl App {
                     .unwrap_or_else(|| damaged_entry(track, row))
             })
             .collect();
+        let questions = recordings
+            .iter()
+            .filter_map(question)
+            .filter(|question| tracks.iter().any(|track| track.id == question.flight))
+            .collect();
         let start_value = match start_value(storage) {
             Err(e) if e.is_damage() => StartValue::default(),
             read => read?,
@@ -125,7 +132,7 @@ impl App {
         Ok(ToursOverview {
             activities: storage.track_activities()?,
             flights,
-            questions: recordings.iter().filter_map(question).collect(),
+            questions,
             start_value,
             tracks,
         })
@@ -628,6 +635,59 @@ mod tests {
             takeoff_site: None,
         };
         assert!(app.tours_overview().unwrap().flights.contains(&expected));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_track_of_a_flight_spares_the_others() {
+        const TOUR: &str = r#"<gpx><trk><type>hike</type><trkseg><trkpt lat="45.5" lon="-20"/></trkseg></trk></gpx>"#;
+        let (app, dir) = open("damaged-track");
+        let tour = app.import_gpx(TOUR, None).unwrap().remove(0).id;
+        let good = recorded(&app, 1, |_| {});
+        let bad = recorded(&app, 2, |_| {});
+        for (n, flight) in [(3, good), (4, bad)] {
+            let asking = RecordingRow {
+                waiting: true,
+                asked: Some(flight),
+                ..recording(n, None)
+            };
+            app.shared.inner().storage.add_recording(&asking).unwrap();
+        }
+        let before = app.tours_overview().unwrap();
+        assert_eq!(before.tracks, app.list_tracks().unwrap());
+        assert_eq!((before.tracks.len(), before.flights.len()), (3, 2));
+        assert_eq!(before.questions.len(), 2);
+
+        // Without its statistics, the flight is still there.
+        for value in ["'{'", "CAST(x'ff' AS TEXT)"] {
+            let sql = format!("UPDATE tracks SET stats_json = {value} WHERE id = ?1");
+            damage(&dir, &sql, bad);
+            let mut expected = before.clone();
+            for track in expected.tracks.iter_mut().filter(|t| t.id == bad) {
+                track.stats = None;
+            }
+            assert_eq!(app.tours_overview().unwrap(), expected, "{value}");
+            assert!(app.list_tracks().is_err(), "{value}");
+        }
+        let section = "UPDATE track_segments SET activity = CAST(x'ff' AS TEXT)
+             WHERE track_id = ?1";
+        damage(&dir, section, bad);
+        let activities = app.tours_overview().unwrap().activities;
+        assert_eq!(activities, before.activities);
+
+        // Without its activity, only it is left out, and the question about it.
+        for value in ["'glide'", "CAST(x'ff' AS TEXT)"] {
+            let sql = format!("UPDATE tracks SET activity = {value} WHERE id = ?1");
+            damage(&dir, &sql, bad);
+            let mut expected = before.clone();
+            expected.tracks.retain(|track| track.id != bad);
+            expected.activities.remove(&bad);
+            expected.flights.retain(|flight| flight.id != bad);
+            expected.questions.retain(|question| question.flight != bad);
+            assert_eq!(app.tours_overview().unwrap(), expected, "{value}");
+            assert!(expected.activities.contains_key(&tour));
+            assert_eq!(expected.flights[0].id, good);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
