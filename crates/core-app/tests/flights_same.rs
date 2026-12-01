@@ -1056,6 +1056,110 @@ fn an_unreadable_waiting_file_blocks_nothing() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// It has no question to wait for. It is asked itself once there is a flight
+/// it may be of, so that nothing counts twice.
+#[test]
+fn an_unreadable_file_without_a_question_blocks_no_other() {
+    for reopen in [true, false] {
+        let dir = temp_dir("same-no-block");
+        let app = open(&dir);
+        let a = imported(&app, &gaggle());
+        let b = waiting(&app, &second());
+        fs::remove_file(original(&dir, &second())).unwrap();
+        app.delete_track(a).unwrap();
+        assert_eq!((count_flights(&app), asked(&app)), (0, vec![]));
+
+        let third = later(&gaggle(), 4);
+        let own = imported(&app, &third);
+        assert_eq!(app.export_igc(own).unwrap(), third);
+        let check = |app: &App| {
+            assert_eq!((count_flights(app), asked(app)), (1, vec![(b, own)]));
+            assert_eq!(
+                recordings(app, own),
+                (vec![id_of(&third)], Some(id_of(&third)))
+            );
+        };
+        // Nothing is left for a later change to decide.
+        check(&app);
+        let stored = rows(&dir);
+        drop(app);
+        let mut app = open(&dir);
+        assert_eq!(rows(&dir), stored);
+
+        if reopen {
+            drop(app);
+            fs::write(original(&dir, &second()), second()).unwrap();
+            app = open(&dir);
+        } else {
+            let known = FlightImport::Known { flight: None };
+            assert_eq!(import(&app, &second()), known);
+        }
+        check(&app);
+        assert_eq!(fs::read(original(&dir, &second())).unwrap(), second());
+        app.answer_flight_question(b, own, true).unwrap();
+        assert_eq!((count_flights(&app), asked(&app)), (1, vec![]));
+        assert_eq!(recordings(&app, own).0.len(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn waiting_for_one_that_waits() {
+    let dir = temp_dir("same-chain");
+    let app = open(&dir);
+    let by_hand = app.add_flight(hand(0, 600)).unwrap();
+    let a = waiting(&app, &still(0, 600));
+    let b = waiting(&app, &still(300, 1400));
+    // It overlaps only the second one, and no flight.
+    let c = waiting(&app, &still(1000, 1400));
+    assert_eq!((count_flights(&app), asked(&app)), (1, vec![(a, by_hand)]));
+    app.answer_flight_question(a, by_hand, true).unwrap();
+    assert_eq!((count_flights(&app), asked(&app)), (1, vec![(b, by_hand)]));
+    let own = app.answer_flight_question(b, by_hand, false).unwrap();
+    assert_eq!((count_flights(&app), asked(&app)), (2, vec![(c, own)]));
+    app.answer_flight_question(c, own, true).unwrap();
+    assert_eq!((count_flights(&app), asked(&app)), (2, vec![]));
+    assert_eq!(recordings(&app, by_hand), (vec![a], Some(a)));
+    assert_eq!(recordings(&app, own), (vec![b, c], Some(b)));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The pilot can answer it.
+#[test]
+fn an_unreadable_file_with_a_question_still_blocks() {
+    for has_track in [true, false] {
+        let dir = temp_dir("same-block");
+        let app = open(&dir);
+        let flight = if has_track {
+            imported(&app, &still(0, 600))
+        } else {
+            app.add_flight(hand(0, 600)).unwrap()
+        };
+        let igc = still(10, 590);
+        let a = waiting(&app, &igc);
+        fs::write(original(&dir, &igc), b"changed").unwrap();
+        let b = waiting(&app, &still(20, 580));
+        drop(app);
+        let app = open(&dir);
+        let stored = rows(&dir);
+        let failed = |same| {
+            let answer = app.answer_flight_question(a, flight, same);
+            assert_code(answer, "flight_file");
+            assert_eq!(rows(&dir), stored);
+            assert_eq!((count_flights(&app), asked(&app)), (1, vec![(a, flight)]));
+        };
+        failed(false);
+        if !has_track {
+            failed(true);
+            fs::write(original(&dir, &igc), &igc).unwrap();
+        }
+        app.answer_flight_question(a, flight, true).unwrap();
+        assert_eq!((count_flights(&app), asked(&app)), (1, vec![(b, flight)]));
+        assert_eq!(recordings(&app, flight).0.last(), Some(&a));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[test]
 fn without_an_original_nothing_changes() {
     let dir = temp_dir("same-no-original");
@@ -1209,6 +1313,22 @@ fn a_damaged_waiting_recording_is_left_alone() {
         assert_eq!(waits, 1, "{set}");
         fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+#[test]
+fn a_damaged_shell_without_a_question_blocks_no_other() {
+    let dir = temp_dir("same-shell-no-block");
+    let app = open(&dir);
+    let alone = imported(&app, &still(4 * 3600, 4 * 3600 + 300));
+    let shell = imported(&app, &marked());
+    app.confirm_flight(shell).unwrap();
+    let sql = "UPDATE flights SET launch = 'glide' WHERE track_id = ?1";
+    assert_eq!(raw(&dir).execute(sql, [shell]).unwrap(), 1);
+    app.delete_track(alone).unwrap();
+    assert_eq!(asked(&app), []);
+    let own = imported(&app, &still(4 * 3600 + 10, 4 * 3600 + 290));
+    assert_eq!(asked(&app), [(id_of(&marked()), own)]);
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Its own unconfirmed flight can be damaged, too.

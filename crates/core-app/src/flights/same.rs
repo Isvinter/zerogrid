@@ -195,34 +195,42 @@ pub(crate) fn settled<T>(
 }
 
 /// Decides every waiting recording anew, oldest first. Runs inside the
-/// caller's transaction. One that overlaps an older one which still waits is
-/// not asked about yet. If there is no flight to ask about, it becomes one of
-/// its own; if its original cannot be read, it waits without a question. Rows
-/// that are damaged count for nothing.
+/// caller's transaction. One that overlaps an older one is not asked about as
+/// long as that has a question, or waits for such a one itself. If there is no
+/// flight to ask about, it becomes one of its own. If that is impossible, as
+/// its original cannot be read, it waits without a question and blocks no
+/// other. Rows that are damaged count for nothing.
 pub(crate) fn settle(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<(), AppError> {
-    let mut still_waiting: Vec<(i64, i64)> = Vec::new();
+    // An older one that could not become a flight may be of a new one.
+    while settle_once(storage, data_dir, now_ms)? {}
+    Ok(())
+}
+
+/// Returns whether there are more flights now.
+fn settle_once(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<bool, AppError> {
+    let mut has_new = false;
+    let mut blocking: Vec<(i64, i64)> = Vec::new();
     let recordings = storage.readable_recordings()?;
     for row in recordings.into_iter().filter(|row| row.waiting) {
         let span = row.times();
         let is_known = duration_s(span.0, span.1).is_some();
-        let waits_for_older = still_waiting
-            .iter()
-            .any(|older| overlaps_enough(*older, span));
+        let is_blocked = is_known && blocking.iter().any(|b| overlaps_enough(*b, span));
         let mut asked = None;
-        if is_known && !waits_for_older {
+        if is_known && !is_blocked {
             asked = candidate(storage, &row)?;
             if asked.is_none() && become_flight(storage, data_dir, &row, now_ms)? {
+                has_new = true;
                 continue;
             }
         }
         if asked != row.asked {
             storage.update_recording(&RecordingRow { asked, ..row })?;
         }
-        if is_known {
-            still_waiting.push(span);
+        if asked.is_some() || is_blocked {
+            blocking.push(span);
         }
     }
-    Ok(())
+    Ok(has_new)
 }
 
 /// At least half of the shorter one; spans are (start_ms, end_ms).
