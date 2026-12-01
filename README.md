@@ -94,8 +94,10 @@ Sprachmodell in `models/`.
 
 **Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
 `flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base nur Originale,
-deren Flug in der Datenbank als gelöscht steht. Originale, die die Datenbank nicht kennt, bleiben;
-importiert man eine solche Datei noch einmal, kommt ihr Flug zurück. Eine Ausnahme: Wird nur eine
+deren Flug in der Datenbank als gelöscht steht. Unfertige Zwischendateien in `flights/` entfernt es ebenfalls. Originale, die die Datenbank nicht kennt, bleiben;
+importiert man eine solche Datei noch einmal, kommt ihre Aufzeichnung als neuer Flug zurück,
+ohne die früheren Einträge, Fotos und Notizen (überschneidet er sich mit einem anderen Flug, fragt Base
+vorher, ob es derselbe ist). Eine Ausnahme: Wird nur eine
 ältere Datenbank zurückgespielt, in der ein Flug noch als gelöscht steht, den man später durch
 einen neuen Import wieder angelegt hat, entfernt Base beim Öffnen sein Original. Ab Schema 8 kann
 eine ältere Version von Base die Datenbank nicht mehr öffnen.
@@ -108,7 +110,7 @@ eine ältere Version von Base die Datenbank nicht mehr öffnen.
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst (Simulation, Start, Pause, Fortsetzen, Stopp), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
 | `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, Farben und Rand der Touren und die Legende, die Größe der Fotoansicht (auch nach dem Neuladen der Seite), löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz), aber nur, wenn `OUTDOOR_WHISPER_MODEL_URL` auf einen (langsamen) Testserver auf diesem Rechner zeigt (`127.0.0.1`, `[::1]` oder `localhost`). Sonst lädt er nichts, meldet `skipped` und prüft, dass „Transkribieren“ ausgegraut ist. **Dieser Test ändert und löscht Touren.** Er läuft deshalb nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört (auch nicht über Links). Sonst meldet die App `ok: false` mit dem Grund und beendet sich mit Code 1, bevor sie Daten öffnet, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" …` |
-| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Dazu kommen drei Modi für das Flugbuch, die die ZIP nur für den Pfad brauchen (sie muss in `fixtures/tours/` liegen): `flight` (trägt einen Flug von Hand ein, tippt Startplatz und Namen und schließt sofort; beides steht danach in der Datenbank), `flight_fail` (dasselbe mit nur dem Startplatz, aber das Speichern scheitert: das Fenster bleibt einmal offen und sagt es, der zweite Versuch nach über 5 s schließt) und `flight_times` (importiert `fixtures/flights/gaggle.igc`, tippt neue Zeiten für Start und Landung der Aufzeichnung, ohne „Zeiten ändern“ zu drücken, und verlässt den Flug: das Fenster bleibt einmal offen und nennt den Flug; nach einer neuen Eingabe noch einmal, dann schließt der nächste Versuch; gespeichert bleiben die alten Zeiten). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
+| `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Dazu kommen drei Modi für das Flugbuch; `flight` und `flight_fail` lesen die ZIP nicht, `flight_times` nimmt nur ihren Pfad, um `fixtures/flights/` zu finden (sie muss in `fixtures/tours/` liegen): `flight` (trägt einen Flug von Hand ein, tippt Startplatz und Namen und schließt sofort; beides steht danach in der Datenbank), `flight_fail` (dasselbe mit nur dem Startplatz, aber das Speichern scheitert: das Fenster bleibt einmal offen und sagt es, der zweite Versuch nach über 5 s schließt) und `flight_times` (importiert `fixtures/flights/gaggle.igc`, tippt neue Zeiten für Start und Landung der Aufzeichnung, ohne „Zeiten ändern“ zu drücken, und verlässt den Flug: das Fenster bleibt einmal offen und nennt den Flug; nach einer neuen Eingabe noch einmal, dann schließt der nächste Versuch; gespeichert bleiben die alten Zeiten). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
 | `OUTDOOR_SELFTEST_FLIGHTS=<ordner>` | `fixtures/flights`: importiert die IGC-Dateien des Ordners in „Touren“, geht durch Liste, Filter, Summe, Startwert, Rückfragen nach demselben Flug, Aufzeichnungen eines Flugs (wählen, trennen, Zeiten ändern), Flüge von Hand, unbestätigte Flüge, den Bereich unter der Karte, „IGC speichern …“ und das Löschen samt Neuanlegen durch erneuten Import, lädt dabei die Seite neu, gibt das Ergebnis als JSON aus, beendet die App. Das Foto `fixtures/tours/src/a.jpg` gehört dazu. **Dieser Test ändert und löscht Flüge und Touren und legt Dateien im Datenordner an.** Er braucht deshalb eigene Datenordner: Er läuft nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört, sonst wie bei `OUTDOOR_SELFTEST_TOURS` mit `ok: false` und Code 1, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_FLIGHTS=fixtures/flights …` |
 | `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
 | `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
@@ -193,8 +195,10 @@ behauptet das nirgends.
 - **Originale:** Base legt die Datei unverändert in `flights/` ab. „IGC speichern …“ schreibt eine
   Kopie an einen Ort nach Wahl, aber nie in `flights/` selbst.
 - **Von Hand:** „+ Flug“ trägt einen Flug ohne Track ein: Datum, dazu optional Startzeit und Dauer
-  (bis 24 Stunden). Er zählt und wird im Reiter „Flugbuch“ ergänzt. Bei Flügen von Hand
-  fragt Base nie nach demselben Flug, auch wenn zur selben Zeit schon ein anderer eingetragen ist.
+  (bis 24 Stunden). Er zählt und wird im Reiter „Flugbuch“ ergänzt. Trägt man einen Flug von Hand
+  ein, fragt Base dabei nicht, auch wenn zur selben Zeit schon ein anderer eingetragen ist. Eine
+  später importierte Aufzeichnung fragt nach ihm, wenn er Startzeit und Dauer hat und beide sich
+  genug überschneiden (siehe „Derselbe Flug?“).
 - **Reiter „Flugbuch“:** Pilot, Schirm, Startart (Hangstart, Windenschlepp oder eigener Text), Startplatz
   und Landeplatz. Änderungen speichert Base beim Verlassen des Felds, auch beim Schließen des
   Fensters; ein unvollständiges Datum oder eine unvollständige Uhrzeit nimmt es nicht an, und
@@ -209,6 +213,12 @@ behauptet das nirgends.
   die Hälfte der kürzeren, fragt Base über der Liste: „Ja, derselbe Flug“ legt sie zu seinen
   Aufzeichnungen, „Nein, eigener Flug“ macht einen eigenen Flug. Bis dahin ist sie importiert, aber
   noch kein Flug und zählt nicht. Die Fragen bleiben auch nach einem Neustart.
+  **Zurück:** Ein falsches „Ja“ macht „Vom Flug trennen“ rückgängig (Fotos und Notizen bleiben beim
+  alten Flug). Bei einem falschen „Nein“ oder einem doppelten Eintrag den überzähligen Flug löschen
+  und seine IGC-Datei noch einmal importieren („Neu anlegen“); dann fragt Base wieder. **Das Löschen
+  entfernt auch die Eingaben, Fotos und Notizen dieses Flugs und das Original in Base.** Die
+  IGC-Datei vorher sichern, etwa mit „IGC speichern …“; die gespeicherte Datei ist das Original,
+  Byte für Byte, und gilt beim Importieren als dieselbe Aufzeichnung.
 - **Mehrere Aufzeichnungen:** Im Reiter „Flugbuch“ listet „Aufzeichnungen“ die zu einem Flug. Der
   Punkt wählt, welche seinen Track und seine Daten liefert; „Vom Flug trennen“ macht eine Aufzeichnung
   nach Rückfrage zu einem eigenen Flug (Fotos, Notizen und Felder bleiben beim alten). Start und
@@ -224,7 +234,9 @@ behauptet das nirgends.
   zweiten Reiter die Fotos. Der Bereich lässt sich einklappen; Base merkt es sich.
 - **Löschen:** fragt vorher und nennt Fotos, Notizen und die originalen IGC-Dateien, die mit dem Flug
   verschwinden. Importiert man danach eine dieser Dateien noch einmal, fragt Base, ob es den Flug neu
-  anlegen soll; er kommt dann ohne etwas vom gelöschten Flug zurück, auch ohne seine Fotos und Notizen.
+  anlegen soll; nur diese Aufzeichnung kommt zurück, als neuer Flug ohne die früheren Einträge, Fotos und Notizen,
+  nicht die anderen Aufzeichnungen des Flugs (jede kommt mit ihrer eigenen Datei zurück; dann kann
+  Base fragen, ob es derselbe Flug ist).
 
 Die Sicherung der Flüge steht bei den Daten oben.
 
