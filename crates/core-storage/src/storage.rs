@@ -423,7 +423,7 @@ impl Storage {
     }
 
     /// Marks a track as deleted. The row stays as a tombstone for synchronisation.
-    /// Its photos and notes are marked deleted with it.
+    /// Its photos and notes and the recordings of a flight are marked deleted with it.
     pub fn delete_track(&mut self, track: Uuid, now_ms: i64) -> Result<(), StorageError> {
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
@@ -438,6 +438,11 @@ impl Storage {
             "UPDATE track_media SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
              WHERE track_id = ?1 AND deleted_at IS NULL",
             params![track, now_ms],
+        )?;
+        tx.execute(
+            "UPDATE flight_recordings SET deleted = 1, waiting = 0, asked = NULL
+             WHERE track_id = ?1",
+            [track],
         )?;
         tx.commit()?;
         Ok(())

@@ -226,6 +226,18 @@ impl Storage {
         )
     }
 
+    /// Moves the media of a track that are not deleted to the whole of another one.
+    pub fn move_media(&mut self, from: Uuid, to: Uuid, now_ms: i64) -> Result<(), StorageError> {
+        self.require_track(to)?;
+        self.conn.execute(
+            "UPDATE track_media SET track_id = ?2, segment_id = NULL, updated_at = ?3,
+                 rev = rev + 1
+             WHERE track_id = ?1 AND deleted_at IS NULL",
+            params![from, to, now_ms],
+        )?;
+        Ok(())
+    }
+
     /// Forgets the file of a medium; the record and its text stay.
     pub fn clear_media_file(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
         self.update_track(

@@ -60,15 +60,18 @@ fn migration_7_keeps_existing_data() {
          DROP TABLE transfer_uploads;
          DROP TABLE transfer_declined;
          DROP TABLE transfer_base;
-         DROP TABLE transfer_sent;",
+         DROP TABLE transfer_sent;
+         DROP TABLE flights;
+         DROP TABLE flight_recordings;
+         DROP TABLE flight_apart;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 6).unwrap();
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 7);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 7);
+    assert_eq!(db.schema_version().unwrap(), 8);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 8);
     let loaded = db.load_track(track).unwrap();
     assert_eq!(loaded.name.as_deref(), Some("Ride"));
     assert_eq!(loaded.segments[0].points, [TrackPoint::new(47.0, 11.0)]);

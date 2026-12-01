@@ -1,0 +1,353 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use core_storage::{
+    FlightFields, FlightRow, HandTime, Launch, MediaKind, MediaSource, NewMedia, RecordingRow,
+    Storage, TrackState,
+};
+use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use uuid::Uuid;
+
+fn id(n: u128) -> Uuid {
+    Uuid::from_u128(n)
+}
+
+fn flight_track(db: &mut Storage, now_ms: i64) -> Uuid {
+    db.create_track(None, Activity::Flight, TrackState::Finished, now_ms)
+        .unwrap()
+}
+
+fn flight(track: Uuid, edited_at: i64) -> FlightRow {
+    FlightRow {
+        track_id: track,
+        by_hand: false,
+        confirmed: false,
+        hand: None,
+        fields: FlightFields::default(),
+        active: None,
+        data_json: None,
+        edited_at,
+    }
+}
+
+fn recording(n: u128, track: Option<Uuid>) -> RecordingRow {
+    RecordingRow {
+        id: id(n),
+        sha256: [n as u8; 32],
+        flight: track,
+        waiting: false,
+        asked: None,
+        deleted: false,
+        file_name: format!("{n}.igc"),
+        device: None,
+        pilot: None,
+        glider: None,
+        damaged: 0,
+        first_ms: 1_000,
+        last_ms: 9_000,
+        detected_start_ms: 2_000,
+        detected_end_ms: 8_000,
+        note: String::new(),
+        corrected: None,
+        seq: 0,
+    }
+}
+
+fn medium(track: Uuid, segment: Option<Uuid>) -> NewMedia<'static> {
+    NewMedia {
+        track_id: track,
+        segment_id: segment,
+        kind: MediaKind::Photo,
+        source: MediaSource::Camera,
+        time_ms: Some(5),
+        lat: Some(45.5),
+        lon: Some(-20.0),
+        file: Some("media/a.jpg"),
+        text: Some("Gipfel"),
+    }
+}
+
+#[test]
+fn flights_and_recordings_come_back() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let (a, b, c) = (
+        flight_track(&mut db, 1),
+        flight_track(&mut db, 2),
+        flight_track(&mut db, 3),
+    );
+
+    let full = FlightRow {
+        track_id: a,
+        by_hand: true,
+        confirmed: true,
+        hand: Some(HandTime {
+            date: "2026-11-29".into(),
+            start_ms: Some(1_000),
+            duration_s: Some(3_600),
+        }),
+        fields: FlightFields {
+            pilot: Some("Pia".into()),
+            glider: Some("Sky 3".into()),
+            launch: Some(Launch::Other("Motor".into())),
+            takeoff_site: Some("Berg".into()),
+            landing_site: Some("Tal".into()),
+        },
+        active: Some(id(77)),
+        data_json: Some("{\"a\":1}".into()),
+        edited_at: 55,
+    };
+    db.put_flight(&full).unwrap();
+    assert_eq!(db.flight(a).unwrap(), Some(full.clone()));
+
+    let date_only = FlightRow {
+        track_id: b,
+        hand: Some(HandTime {
+            date: "2026-11-30".into(),
+            start_ms: None,
+            duration_s: None,
+        }),
+        fields: FlightFields {
+            launch: Some(Launch::Winch),
+            ..FlightFields::default()
+        },
+        ..flight(b, 7)
+    };
+    db.put_flight(&date_only).unwrap();
+    assert_eq!(db.flight(b).unwrap(), Some(date_only));
+
+    let empty = flight(c, 8);
+    db.put_flight(&empty).unwrap();
+    assert_eq!(db.flight(c).unwrap(), Some(empty));
+    assert_eq!(db.flights().unwrap().len(), 3);
+    // Replaced by track id.
+    db.put_flight(&FlightRow {
+        fields: FlightFields {
+            launch: Some(Launch::Hill),
+            ..FlightFields::default()
+        },
+        ..flight(c, 9)
+    })
+    .unwrap();
+    assert_eq!(db.flights().unwrap().len(), 3);
+    assert_eq!(
+        db.flight(c).unwrap().unwrap().fields.launch,
+        Some(Launch::Hill)
+    );
+    assert_eq!(db.flight(id(1)).unwrap(), None);
+
+    let mut full_rec = recording(1, Some(a));
+    full_rec.waiting = true;
+    full_rec.asked = Some(id(9));
+    full_rec.device = Some("Sky".into());
+    full_rec.pilot = Some("Pia".into());
+    full_rec.glider = Some("Sky 3".into());
+    full_rec.damaged = 3;
+    full_rec.note = "windy".into();
+    full_rec.corrected = Some((3_000, 7_000));
+    db.add_recording(&full_rec).unwrap();
+    let plain = recording(2, None);
+    db.add_recording(&plain).unwrap();
+
+    let got = db.recording(id(1)).unwrap().unwrap();
+    assert_ne!(got.seq, 0);
+    assert_eq!(
+        RecordingRow {
+            seq: 0,
+            ..got.clone()
+        },
+        full_rec
+    );
+    assert_eq!(got.times(), (3_000, 7_000));
+    let got = db.recording(id(2)).unwrap().unwrap();
+    assert_eq!(
+        RecordingRow {
+            seq: 0,
+            ..got.clone()
+        },
+        plain
+    );
+    assert_eq!(got.times(), (2_000, 8_000));
+    assert_eq!(db.recording(id(3)).unwrap(), None);
+}
+
+#[test]
+fn recordings_keep_their_order() {
+    let mut db = Storage::open_in_memory().unwrap();
+    db.add_recording(&recording(9, None)).unwrap();
+    db.add_recording(&recording(1, None)).unwrap();
+    let ids =
+        |db: &Storage| -> Vec<Uuid> { db.recordings().unwrap().iter().map(|r| r.id).collect() };
+    assert_eq!(ids(&db), [id(9), id(1)]);
+    let mut first = db.recording(id(9)).unwrap().unwrap();
+    let seq = first.seq;
+    first.note = "changed".into();
+    first.seq = 12345;
+    db.update_recording(&first).unwrap();
+    assert_eq!(ids(&db), [id(9), id(1)]);
+    let after = db.recording(id(9)).unwrap().unwrap();
+    assert_eq!(after.seq, seq);
+    assert_eq!(after.note, "changed");
+}
+
+#[test]
+fn apart_pairs() {
+    let mut db = Storage::open_in_memory().unwrap();
+    assert!(!db.is_apart(id(1), id(2)).unwrap());
+    db.set_apart(id(1), id(2)).unwrap();
+    db.set_apart(id(1), id(2)).unwrap();
+    db.set_apart(id(1), id(3)).unwrap();
+    assert!(db.is_apart(id(1), id(2)).unwrap());
+    assert!(!db.is_apart(id(2), id(1)).unwrap());
+    db.clear_apart(id(1)).unwrap();
+    assert!(!db.is_apart(id(1), id(2)).unwrap());
+    assert!(!db.is_apart(id(1), id(3)).unwrap());
+}
+
+#[test]
+fn deleting_marks_recordings() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let (a, b) = (flight_track(&mut db, 1), flight_track(&mut db, 2));
+    db.put_flight(&flight(a, 1)).unwrap();
+    db.put_flight(&flight(b, 1)).unwrap();
+    let mut waiting = recording(1, Some(a));
+    waiting.waiting = true;
+    waiting.asked = Some(id(5));
+    db.add_recording(&waiting).unwrap();
+    db.add_recording(&recording(2, Some(b))).unwrap();
+
+    db.delete_track(a, 10).unwrap();
+    assert_eq!(db.flight(a).unwrap(), None);
+    assert!(db.flight(b).unwrap().is_some());
+    let ids: Vec<Uuid> = db.recordings().unwrap().iter().map(|r| r.id).collect();
+    assert_eq!(ids, [id(2)]);
+    let gone = db.recording(id(1)).unwrap().unwrap();
+    assert!(gone.deleted);
+    assert!(!gone.waiting);
+    assert_eq!(gone.asked, None);
+    assert!(!db.recording(id(2)).unwrap().unwrap().deleted);
+}
+
+#[test]
+fn last_edited_skips_deleted() {
+    let mut db = Storage::open_in_memory().unwrap();
+    assert_eq!(db.last_edited_flight().unwrap(), None);
+    let (a, b, c) = (
+        flight_track(&mut db, 1),
+        flight_track(&mut db, 2),
+        flight_track(&mut db, 3),
+    );
+    db.put_flight(&flight(a, 10)).unwrap();
+    db.put_flight(&flight(b, 20)).unwrap();
+    db.put_flight(&flight(c, 20)).unwrap();
+    let want = if b > c { b } else { c };
+    assert_eq!(db.last_edited_flight().unwrap().unwrap().track_id, want);
+    db.delete_track(b, 30).unwrap();
+    db.delete_track(c, 30).unwrap();
+    assert_eq!(db.last_edited_flight().unwrap().unwrap().track_id, a);
+}
+
+fn two_sections() -> Track {
+    let section = |lat| Segment {
+        points: vec![TrackPoint::new(lat, 11.0)],
+        activity: None,
+        reason: SegmentReason::Start,
+    };
+    Track {
+        segments: vec![section(47.0), section(47.1)],
+        ..Track::default()
+    }
+}
+
+#[test]
+fn media_move_and_empty_tracks() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_sections();
+    let (from, to) = (id(1), id(2));
+    for t in [from, to] {
+        let sections = [Uuid::now_v7(), Uuid::now_v7()];
+        db.import_track_with_ids(
+            t,
+            &sections,
+            &track,
+            Activity::Hike,
+            &TrackStats::default(),
+            1,
+        )
+        .unwrap();
+    }
+    let section = db.segment_ids(from).unwrap()[0];
+    let m = db.add_media(&medium(from, Some(section)), 5).unwrap();
+    db.move_media(from, to, 9).unwrap();
+    let moved = db.media(m).unwrap();
+    assert_eq!(moved.track_id, to);
+    assert_eq!(moved.segment_id, None);
+    assert_eq!(moved.text.as_deref(), Some("Gipfel"));
+    assert_eq!((moved.lat, moved.lon), (Some(45.5), Some(-20.0)));
+    assert_eq!(moved.updated_at_ms, 9);
+    assert!(db.list_media(from).unwrap().is_empty());
+    db.delete_track(from, 10).unwrap();
+    assert_eq!(db.media(m).unwrap().track_id, to);
+
+    // A track without any section keeps its media on the whole track.
+    let n = db
+        .add_media(&medium(to, Some(db.segment_ids(to).unwrap()[0])), 11)
+        .unwrap();
+    db.replace_segments(to, &[], &Track::default(), &TrackStats::default(), 12)
+        .unwrap();
+    assert_eq!(db.media(n).unwrap().segment_id, None);
+    assert!(db.load_track(to).unwrap().segments.is_empty());
+}
+
+#[test]
+fn activities_leave_rests_out() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let section = |activity, reason| Segment {
+        points: vec![TrackPoint::new(47.0, 11.0)],
+        activity: Some(activity),
+        reason,
+    };
+    let track = Track {
+        segments: vec![
+            section(Activity::Hike, SegmentReason::Start),
+            section(Activity::Other, SegmentReason::Rest),
+            section(Activity::Mtb, SegmentReason::ActivityChange),
+        ],
+        ..Track::default()
+    };
+    let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
+    let mixed = Uuid::now_v7();
+    db.import_track_with_ids(
+        mixed,
+        &ids,
+        &track,
+        Activity::Other,
+        &TrackStats::default(),
+        1,
+    )
+    .unwrap();
+    let empty = Uuid::now_v7();
+    db.import_track_with_ids(
+        empty,
+        &[],
+        &Track::default(),
+        Activity::Flight,
+        &TrackStats::default(),
+        1,
+    )
+    .unwrap();
+    let gone = Uuid::now_v7();
+    db.import_track_with_ids(
+        gone,
+        &[],
+        &Track::default(),
+        Activity::Bike,
+        &TrackStats::default(),
+        1,
+    )
+    .unwrap();
+    db.delete_track(gone, 2).unwrap();
+
+    let activities = db.track_activities().unwrap();
+    assert_eq!(activities[&mixed], [Activity::Hike, Activity::Mtb]);
+    assert_eq!(activities[&empty], [Activity::Flight]);
+    assert!(!activities.contains_key(&gone));
+}
