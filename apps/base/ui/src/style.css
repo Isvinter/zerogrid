@@ -116,6 +116,7 @@ input[type="text"] { width: 100%; margin-bottom: 8px; }
 .questions[hidden] { display: none; }
 .questions li { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
 .questions .text { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
+.questions[aria-busy="true"] button { opacity: 0.45; cursor: default; }
 .questions .row { justify-content: flex-end; margin: 0; }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
 .tabs button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }

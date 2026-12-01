@@ -221,6 +221,25 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
     };
   };
 
+  /** Questions take answers again a while after they changed. */
+  const ready = () => until("questions ready", () => el("flight-questions").getAttribute("aria-busy") !== "true");
+  const pressAt = (x: number, y: number, detail: number, type: "mousedown" | "mouseup" | "click") => {
+    const target = document.elementFromPoint(x, y);
+    target?.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, detail }));
+    return target;
+  };
+  /** Clicks whatever is at this point now; returns it. */
+  const clickPoint = (x: number, y: number, detail: number) => {
+    pressAt(x, y, detail, "mousedown");
+    pressAt(x, y, detail, "mouseup");
+    return pressAt(x, y, detail, "click");
+  };
+  const middle = (one: Element): [number, number] => {
+    one.scrollIntoView({ block: "center" });
+    const box = one.getBoundingClientRect();
+    return [box.left + box.width / 2, box.top + box.height / 2];
+  };
+
   try {
     await openView("tours");
     if (kept === null) {
@@ -415,6 +434,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
     });
 
     await check("failed_answer_can_be_given_again", async () => {
+      await ready();
       const item = questions()[0]!;
       const held = gate();
       let calls = 0;
@@ -437,6 +457,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       // The same for "Nein", and for an original that is missing.
       api.toursOverview = real.toursOverview;
       api.flightAnswer = () => Promise.reject({ code: "flight_file", message: "missing" });
+      await ready();
       clickElement(buttons(item)[1]!);
       await until("missing file shown", () => text("message").startsWith(t("error.flight_file")));
       await until("buttons released again", () => buttons(item).every((button) => !button.disabled));
@@ -444,6 +465,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
     });
 
     await check("changed_question_is_shown", async () => {
+      await ready();
       const item = questions()[0]!;
       const sky = await flightAt(14, 15);
       api.flightAnswer = () => Promise.reject({ code: "flight_question_changed", message: "changed" });
@@ -466,6 +488,187 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       await tours.refresh();
       const renamed = questions()[0] === now && now.textContent!.includes("„Neuer Platz“");
       return (right && renamed) || { text: now.textContent, message: text("message") };
+    });
+
+    // Below, all waits are fixed times: what counts is when a click comes.
+    const gaggleId = await flightAt(14, 13);
+    /** The questions with these recordings, and what is answered; `work` is what an answer does. */
+    const ask = async (recordings: string[], work: (recording: string) => Promise<void>) => {
+      const state = { recordings, label: "Gerät", calls: [] as string[], work };
+      changeOverview((overview) => {
+        const { start_ms, end_ms } = overview.questions[0]!;
+        overview.questions = state.recordings.map((recording) => ({
+          recording, label: state.label, start_ms, end_ms, flight: gaggleId,
+        }));
+      });
+      api.flightAnswer = async (recording, _flight, same) => {
+        state.calls.push(`${recording}:${same}`);
+        await state.work(recording);
+        return gaggleId;
+      };
+      await tours.refresh();
+      await sleep(1200);
+      return state;
+    };
+    const yes = (i = 0) => buttons(questions()[i]!)[0]!;
+
+    await check("double_click_leaves_the_next_question", async () => {
+      const state = await ask(["a", "b"], async (recording) => {
+        state.recordings = state.recordings.filter((one) => one !== recording);
+      });
+      const point = middle(yes());
+      const next = yes(1);
+      clickPoint(...point, 1);
+      await until("first gone", () => questions().length === 1);
+      await sleep(250);
+      const same = clickPoint(...point, 2) === next;
+      await sleep(100);
+      const open = questions().length === 1 && yes() === next && !next.disabled;
+      const once = state.calls.join();
+      await sleep(1200);
+      clickPoint(...middle(next), 1);
+      await until("second gone", () => questions().length === 0);
+      return (same && open && once === "a:true" && state.calls.join() === "a:true,b:true") || { same, open, once, calls: state.calls };
+    });
+
+    await check("double_click_leaves_a_new_question", async () => {
+      // It comes only with the list read after the answer, later than any lock from the answer.
+      const state = await ask(["a"], async () => {
+        state.recordings = ["c"];
+        const read = api.toursOverview;
+        api.toursOverview = async () => {
+          await sleep(1200);
+          return read();
+        };
+      });
+      const point = middle(yes());
+      clickPoint(...point, 1);
+      await until("first gone", () => questions().length === 0);
+      await until("new question", () => questions().length === 1);
+      await sleep(250);
+      const same = clickPoint(...point, 2) === yes();
+      await sleep(100);
+      const once = state.calls.join();
+      if (once !== "a:true") return { same, once };
+      await sleep(1200);
+      clickPoint(...middle(yes()), 1);
+      return (same && state.calls.join() === "a:true,c:true") || { same, once, calls: state.calls };
+    });
+
+    await check("double_click_leaves_changed_and_released_questions", async () => {
+      const found: Record<string, string> = {};
+      // Released after a slow failure, with and without another question in its place.
+      for (const code of ["flight_question_changed", "flight_file"]) {
+        const state = await ask(["a"], async () => {
+          if (code === "flight_question_changed") state.recordings = ["d"];
+          await sleep(1200);
+          throw { code, message: "self-test" };
+        });
+        clickPoint(...middle(yes()), 1);
+        await until("answer failed", () => text("message") !== "" && questions().length === 1 && !yes().disabled);
+        await sleep(250);
+        clickPoint(...middle(yes()), 2);
+        await sleep(100);
+        found[code] = String(state.calls.length);
+        await sleep(1200);
+        clickPoint(...middle(yes()), 1);
+        found[code] += state.calls.length;
+        await until("failed again", () => !yes().disabled);
+      }
+      // Changed in place by a new list.
+      const state = await ask(["a"], () => Promise.resolve());
+      state.label = "Gerat";
+      await tours.refresh();
+      await sleep(250);
+      clickPoint(...middle(yes()), 2);
+      found.in_place = String(state.calls.length);
+      // Moved: the one above went with a new list.
+      state.recordings = ["a", "b"];
+      await tours.refresh();
+      await sleep(1200);
+      state.recordings = ["b"];
+      await tours.refresh();
+      await sleep(250);
+      clickPoint(...middle(yes()), 2);
+      found.moved = String(state.calls.length);
+      // Lists without a change lock nothing.
+      await sleep(1200);
+      await tours.refresh();
+      clickPoint(...middle(yes()), 1);
+      found.unchanged = String(state.calls.length);
+      const right = JSON.stringify(found) ===
+        JSON.stringify({ flight_question_changed: "12", flight_file: "12", in_place: "0", moved: "0", unchanged: "1" });
+      return right || found;
+    });
+
+    await check("one_answer_at_a_time", async () => {
+      const held = gate();
+      const state = await ask(["a", "b"], async (recording) => {
+        await held.opened;
+        state.recordings = state.recordings.filter((one) => one !== recording);
+      });
+      const other = yes(1);
+      other.focus();
+      clickPoint(...middle(yes()), 1);
+      await sleep(1200);
+      clickPoint(...middle(other), 1);
+      const calls = state.calls.join();
+      const focus = document.activeElement === other;
+      held.open();
+      await until("first gone", () => questions().length === 1);
+      return (calls === "a:true" && focus && document.activeElement === other) || { calls, focus };
+    });
+
+    await check("long_presses_and_held_keys_answer_once", async () => {
+      const found: Record<string, number | boolean> = {};
+      const state = await ask(["a", "b"], async () => {
+        throw { code: "flight_file", message: "self-test" };
+      });
+      // Pressed before the question changes, let go long after.
+      const point = middle(yes());
+      pressAt(...point, 1, "mousedown");
+      state.label = "Gerat";
+      await tours.refresh();
+      await sleep(1200);
+      pressAt(...point, 1, "mouseup");
+      pressAt(...point, 1, "click");
+      found.long_press = state.calls.length;
+      // Keys of a script do not click by themselves. Not every event of a held key may say that it is one.
+      const key = (type: string, repeat = false) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key: "Enter", repeat, bubbles: true, cancelable: true }));
+      const enter = (repeat = false) => {
+        if (key("keydown", repeat)) (document.activeElement as HTMLElement).click();
+      };
+      yes().focus();
+      enter();
+      found.enter = state.calls.length;
+      await until("released", () => !yes().disabled && text("message") !== "");
+      await sleep(1200);
+      yes().focus();
+      enter();
+      enter(true);
+      yes(1).focus();
+      enter();
+      found.held = state.calls.length;
+      key("keyup");
+      enter();
+      key("keyup");
+      found.again = state.calls.length;
+      await until("released again", () => !yes(1).disabled);
+      // Once answered, no other answer button gets the focus.
+      state.work = async (recording) => {
+        state.recordings = state.recordings.filter((one) => one !== recording);
+      };
+      await sleep(1200);
+      yes().focus();
+      enter();
+      key("keyup");
+      await until("first gone", () => questions().length === 1);
+      await sleep(1200);
+      found.focus_stays_out = !el("flight-questions").contains(document.activeElement);
+      const right = JSON.stringify(found) ===
+        JSON.stringify({ long_press: 0, enter: 1, held: 1, again: 2, focus_stays_out: true });
+      return right || found;
     });
 
     await check("texts_are_no_markup", async () => {
@@ -559,6 +762,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
     await check("answers", async () => {
       const gaggle = await flightAt(14, 13);
       await open(gaggle);
+      await ready();
       const item = questions()[0]!;
       const [yes, no] = buttons(item);
       const calls: string[] = [];
@@ -600,6 +804,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       };
       clickElement(row(shell));
       await until("shell being loaded", () => waiting);
+      await ready();
       clickElement(buttons(item)[0]!);
       await until("flight shown", () => tours.selected()?.record.id === sky);
       held.open();
@@ -623,6 +828,7 @@ export async function flightSelfTest(view: MapView, tours: ToursPanel, dir: stri
       await tours.refresh();
       const name = el<HTMLInputElement>("track-name");
       const locked = name.disabled;
+      await ready();
       clickElement(buttons(questions()[0]!)[1]!);
       await until("question answered", () => questions().length === 0 && !name.disabled);
       const confirmed = tours.item(shell)?.flight?.confirmed === true && tours.selected()?.record.id === shell;
