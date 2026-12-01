@@ -831,6 +831,42 @@ mod tests {
         assert!(listener.accept().is_err());
     }
 
+    /// Not only does the call return: the connection ends, too.
+    #[test]
+    fn stopping_ends_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let control = SendControl::new();
+        std::thread::scope(|scope| {
+            let request = Request {
+                method: "GET",
+                headers: Vec::new(),
+                ..piece(url)
+            };
+            let patience = Patience::new(&control);
+            let asking = scope.spawn(move || exchange(request, &patience));
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            // It waits for the answer, which never comes.
+            control.pause();
+            let stopped = asking.join().unwrap();
+            assert!(matches!(stopped, Err(Unanswered::Stopped(Stop::Paused))));
+            // Far less than the time limit of a request.
+            let limit = Duration::from_secs(10);
+            stream.set_read_timeout(Some(limit)).unwrap();
+            let kind = stream.read(&mut [0]).map_err(|e| e.kind());
+            assert!(matches!(
+                kind,
+                Ok(0) | Err(io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted)
+            ));
+        });
+    }
+
     #[test]
     fn patience_ends_at_once() {
         let long = Duration::from_secs(60);
