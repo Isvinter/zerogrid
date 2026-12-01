@@ -7,6 +7,7 @@ mod import;
 #[cfg(test)]
 mod import_tests;
 mod logbook;
+mod same;
 
 use std::collections::HashMap;
 
@@ -25,6 +26,7 @@ pub use files::{FLIGHTS_DIR, MAX_IGC_BYTES};
 pub use import::{FlightImport, FlightMode, recording_id};
 pub use logbook::{FlightChange, StartValue};
 pub(crate) use logbook::{edited, start_value};
+pub(crate) use same::settled;
 
 /// A flight in the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,17 +193,8 @@ pub(crate) fn flight_detail(
 fn entry(flight: &FlightRow, recordings: &[RecordingRow]) -> Result<FlightEntry, StorageError> {
     let id = flight.track_id;
     let hand = flight.hand.as_ref();
-    let (start_ms, duration_s, date) = match flight.active {
-        Some(active) => {
-            let (start_ms, end_ms) = recordings
-                .iter()
-                .find(|r| r.id == active && r.flight == Some(id))
-                .ok_or_else(|| StorageError::Corrupt(format!("flight {id} lacks its recording")))?
-                .times();
-            let duration_s = duration_s(start_ms, end_ms)
-                .ok_or_else(|| StorageError::Corrupt(format!("times of recording {active}")))?;
-            (Some(start_ms), Some(duration_s), None)
-        }
+    let (start_ms, duration_s, date) = match recorded_span(flight, recordings)? {
+        Some((start_ms, end_ms)) => (Some(start_ms), duration_s(start_ms, end_ms), None),
         None => (
             hand.and_then(|h| h.start_ms),
             hand.and_then(|h| h.duration_s),
@@ -216,6 +209,35 @@ fn entry(flight: &FlightRow, recordings: &[RecordingRow]) -> Result<FlightEntry,
         date,
         duration_s,
         takeoff_site: flight.fields.takeoff_site.clone(),
+    })
+}
+
+/// Takeoff and landing from the active recording, if there is one.
+fn recorded_span(
+    flight: &FlightRow,
+    recordings: &[RecordingRow],
+) -> Result<Option<(i64, i64)>, StorageError> {
+    let (id, Some(active)) = (flight.track_id, flight.active) else {
+        return Ok(None);
+    };
+    let (start_ms, end_ms) = recordings
+        .iter()
+        .find(|r| r.id == active && r.flight == Some(id))
+        .ok_or_else(|| StorageError::Corrupt(format!("flight {id} lacks its recording")))?
+        .times();
+    duration_s(start_ms, end_ms)
+        .ok_or_else(|| StorageError::Corrupt(format!("times of recording {active}")))?;
+    Ok(Some((start_ms, end_ms)))
+}
+
+/// Begin and end as in [`entry`], to the millisecond, if both are known.
+fn flight_span(flight: &FlightRow, recordings: &[RecordingRow]) -> Option<(i64, i64)> {
+    let recorded = recorded_span(flight, recordings).ok()?;
+    recorded.or_else(|| {
+        let hand = flight.hand.as_ref()?;
+        let (start_ms, duration_s) = (hand.start_ms?, hand.duration_s?);
+        let end_ms = start_ms.checked_add(i64::from(duration_s) * 1000)?;
+        Some((start_ms, end_ms))
     })
 }
 

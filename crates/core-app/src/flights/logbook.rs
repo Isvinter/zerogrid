@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, Month};
 use uuid::Uuid;
 
+use super::same::settled;
 use crate::app::now_ms;
 use crate::{App, AppError};
 
@@ -41,8 +42,9 @@ impl App {
     /// Adds a flight without a track.
     pub fn add_flight(&self, hand: HandTime) -> Result<Uuid, AppError> {
         check_hand(&hand)?;
+        let _files = self.shared.flight_files();
         let mut inner = self.shared.inner();
-        let added = inner.storage.transaction(|storage| {
+        settled(&self.shared.data_dir, &mut inner.storage, |storage| {
             let fields = prefilled(storage, None, None)?;
             let (track, stats) = (Track::default(), TrackStats::default());
             let id = storage.import_track(&track, Activity::Flight, &stats, now_ms())?;
@@ -58,40 +60,23 @@ impl App {
                 edited_at,
             })?;
             Ok(id)
-        });
-        added.map_err(|aborted| aborted.error)
+        })
     }
 
     /// Changes one field of a confirmed flight and leaves the others.
     pub fn change_flight(&self, id: Uuid, change: FlightChange) -> Result<(), AppError> {
+        // Only these can matter for the questions.
+        if matches!(change, FlightChange::Hand(_)) {
+            let _files = self.shared.flight_files();
+            let mut inner = self.shared.inner();
+            return settled(&self.shared.data_dir, &mut inner.storage, |storage| {
+                change_row(storage, id, change)
+            });
+        }
         let mut inner = self.shared.inner();
-        let changed = inner.storage.transaction(|storage| {
-            storage.track(id)?;
-            let mut flight = storage
-                .flight(id)?
-                .ok_or(AppError::FlightInvalid("not a flight"))?;
-            let fields = &mut flight.fields;
-            match change {
-                FlightChange::Pilot(text) => fields.pilot = filled(&text),
-                FlightChange::Glider(text) => fields.glider = filled(&text),
-                FlightChange::Launch(Some(Launch::Other(text))) => {
-                    fields.launch = filled(&text).map(Launch::Other);
-                }
-                FlightChange::Launch(launch) => fields.launch = launch,
-                FlightChange::TakeoffSite(text) => fields.takeoff_site = filled(&text),
-                FlightChange::LandingSite(text) => fields.landing_site = filled(&text),
-                FlightChange::Hand(hand) => {
-                    check_hand(&hand)?;
-                    if !flight.by_hand {
-                        return Err(AppError::FlightInvalid(
-                            "its times come from its recordings",
-                        ));
-                    }
-                    flight.hand = Some(hand);
-                }
-            }
-            put_edited(storage, flight)
-        });
+        let changed = inner
+            .storage
+            .transaction(|storage| change_row(storage, id, change));
         changed.map_err(|aborted| aborted.error)
     }
 
@@ -106,6 +91,34 @@ impl App {
             .storage
             .set_setting(START_VALUE_KEY, &json, now_ms())?)
     }
+}
+
+fn change_row(storage: &mut Storage, id: Uuid, change: FlightChange) -> Result<(), AppError> {
+    storage.track(id)?;
+    let mut flight = storage
+        .flight(id)?
+        .ok_or(AppError::FlightInvalid("not a flight"))?;
+    let fields = &mut flight.fields;
+    match change {
+        FlightChange::Pilot(text) => fields.pilot = filled(&text),
+        FlightChange::Glider(text) => fields.glider = filled(&text),
+        FlightChange::Launch(Some(Launch::Other(text))) => {
+            fields.launch = filled(&text).map(Launch::Other);
+        }
+        FlightChange::Launch(launch) => fields.launch = launch,
+        FlightChange::TakeoffSite(text) => fields.takeoff_site = filled(&text),
+        FlightChange::LandingSite(text) => fields.landing_site = filled(&text),
+        FlightChange::Hand(hand) => {
+            check_hand(&hand)?;
+            if !flight.by_hand {
+                return Err(AppError::FlightInvalid(
+                    "its times come from its recordings",
+                ));
+            }
+            flight.hand = Some(hand);
+        }
+    }
+    put_edited(storage, flight)
 }
 
 pub(crate) fn start_value(storage: &Storage) -> Result<StartValue, StorageError> {

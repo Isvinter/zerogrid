@@ -487,6 +487,7 @@ impl App {
         };
         app.shared.clean_outbox();
         app.shared.sweep_flight_files();
+        app.shared.settle_flights();
         Ok(app)
     }
 
@@ -916,16 +917,14 @@ impl App {
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
-        let media = inner.storage.list_media(id)?;
-        let recordings = inner.storage.recording_ids_of(id)?;
         // Lasting: the files must not be gone if the track comes back after a
         // power failure.
-        inner.storage.lasting(|storage| {
-            let deleted = storage.transaction(|storage| {
-                storage.delete_track(id, now_ms())?;
-                storage.delete_transfer_sent_for(id)
-            });
-            deleted.map_err(|aborted| aborted.error)
+        let data_dir = &self.shared.data_dir;
+        let (media, recordings) = flights::settled(data_dir, &mut inner.storage, |storage| {
+            let files = (storage.list_media(id)?, storage.recording_ids_of(id)?);
+            storage.delete_track(id, now_ms())?;
+            storage.delete_transfer_sent_for(id)?;
+            Ok(files)
         })?;
         remove_media_files(&self.shared.data_dir, &media);
         files::remove_unused(&self.shared.data_dir, &mut inner.storage, &recordings);

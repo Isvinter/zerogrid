@@ -309,8 +309,8 @@ fn the_name_of_the_file_is_only_shown() {
     let mut originals = Vec::new();
     for (n, (name, shown)) in names.into_iter().enumerate() {
         let igc = format!(
-            "HFDTE141126\r\nB13000{n}4530000N02000000WA0000001480\r\n\
-             B13001{n}4530000N02000000WA0000001480\r\n"
+            "HFDTE141126\r\nB130{n}004530000N02000000WA0000001480\r\n\
+             B130{n}104530000N02000000WA0000001480\r\n"
         );
         let import = app.import_flight_bytes(igc.as_bytes(), name, FlightMode::Default);
         let FlightImport::Imported { flight } = import.unwrap() else {
@@ -485,7 +485,7 @@ fn replace_database(dir: &Path, with: Option<&Path>) {
 
 #[test]
 fn a_lost_or_older_database_costs_no_original() {
-    let names = ["gaggle.igc", "second.igc", "sky.igc"];
+    let names = ["gaggle.igc", "damaged.igc", "sky.igc"];
     for older in [false, true] {
         let dir = temp_dir("igc-database");
         let app = open(&dir);

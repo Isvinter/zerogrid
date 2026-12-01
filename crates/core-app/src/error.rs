@@ -40,6 +40,8 @@ pub enum AppError {
     FlightRecording(#[from] RecordingError),
     #[error("the file is too large for a flight")]
     FlightTooLarge,
+    #[error("the question whether it is the same flight has changed")]
+    FlightQuestionChanged,
     /// It cannot be read or written, or is not the one that was imported.
     #[error("flight file: {0}")]
     FlightFile(String),
@@ -146,6 +148,7 @@ impl AppError {
             AppError::FlightRecording(RecordingError::NoDate) => "flight_no_date",
             AppError::FlightRecording(RecordingError::TooFewPoints) => "flight_too_few_points",
             AppError::FlightTooLarge => "flight_too_large",
+            AppError::FlightQuestionChanged => "flight_question_changed",
             AppError::FlightFile(_) => "flight_file",
             AppError::InvalidSection => "invalid_section",
             AppError::InvalidMedia => "invalid_media",

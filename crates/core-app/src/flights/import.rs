@@ -6,15 +6,17 @@ use std::path::Path;
 use core_maps::RegionStore;
 use core_storage::{Aborted, FlightRow, RecordingRow, Storage, StorageError};
 use core_track::{Activity, Segment, Track, TrackPoint, TrackStats};
-use flight_core::flight_data::{altitude_source, flight_data};
+use flight_core::flight_data::{FlightData, altitude_source, flight_data};
 use flight_core::flight_recording::FlightRecording;
 use flight_core::flight_times::{DetectedTimes, TimesNote, detect};
 use flight_core::terrain::Terrain;
 use serde::{Deserialize, Serialize};
 use uuid::{Builder, Uuid};
 
+use super::duration_s;
 use super::files::{self, MAX_IGC_BYTES};
 use super::logbook::{next_edit, prefilled};
+use super::same::{settle, settled};
 use crate::app::{Shared, now_ms};
 use crate::transfer::wire::sha256;
 use crate::{App, AppError};
@@ -43,7 +45,8 @@ pub enum FlightImport {
     Waiting {
         recording: Uuid,
     },
-    /// The same file is there already; nothing changed. `None` while it waits.
+    /// The same file is there already; nothing changed, but if its original
+    /// was missing, it may be in a flight now. `None` while it has none.
     Known {
         flight: Option<Uuid>,
     },
@@ -131,7 +134,6 @@ pub(crate) fn import_flight_in(
     let recording = FlightRecording::read(bytes)?;
     let times = detect(&recording, &RegionTerrain(shared.maps.store()));
     let row = new_row(bytes, file_name, &recording, times)?;
-    let confirmed = times.note != TimesNote::MarkedNoTakeoff;
     let id = row.id;
     let data_dir = &shared.data_dir;
 
@@ -142,6 +144,12 @@ pub(crate) fn import_flight_in(
     {
         if !known.deleted && files::load(data_dir, known).is_err() {
             files::store(data_dir, id, bytes)?;
+            // It may have waited for its original.
+            let storage = &mut shared.inner().storage;
+            settled(data_dir, storage, |_| Ok(()))?;
+            let now = storage.recording(id)?.filter(|now| !now.deleted);
+            let flight = now.and_then(|now| now.flight);
+            return Ok(FlightImport::Known { flight });
         }
         return Ok(import);
     }
@@ -153,8 +161,7 @@ pub(crate) fn import_flight_in(
         error,
         rolled_back: true,
     });
-    let stored =
-        stored.and_then(|()| store_row(shared, &row, &recording, confirmed, known.is_some()));
+    let stored = stored.and_then(|()| store_row(shared, &row, &recording, known.is_some()));
     let unused = match &stored {
         Ok(import) => matches!(import, FlightImport::Deleted { .. }),
         Err(aborted) => is_new_file && aborted.rolled_back,
@@ -188,7 +195,8 @@ fn without_change(
     })
 }
 
-/// The row of a file, not yet of any flight.
+/// The row of a file, not yet of any flight. It waits to be settled, unless
+/// it may be no flight at all.
 fn new_row(
     bytes: &[u8],
     file_name: &str,
@@ -206,7 +214,7 @@ fn new_row(
         id: recording_id(&sha256),
         sha256,
         flight: None,
-        waiting: false,
+        waiting: times.note != TimesNote::MarkedNoTakeoff,
         asked: None,
         deleted: false,
         file_name: name.chars().take(MAX_NAME_CHARS).collect(),
@@ -224,16 +232,15 @@ fn new_row(
     })
 }
 
-/// Stores a recording, whose file is written, with a flight of its own. It
-/// takes the place of the deleted one if `recreate`. Another app may have
-/// changed the recording since it was looked for: nothing is stored if it is
-/// live now, or deleted unless `recreate`. Everything lasts through a power
-/// failure, or nothing is stored.
+/// Stores a recording, whose file is written, and settles it if it waits;
+/// otherwise it gets an unconfirmed flight. It takes the place of the deleted
+/// one if `recreate`. Another app may have changed the recording since it was
+/// looked for: nothing is stored if it is live now, or deleted unless
+/// `recreate`. Everything lasts through a power failure, or nothing is stored.
 fn store_row(
     shared: &Shared,
     row: &RecordingRow,
     recording: &FlightRecording,
-    confirmed: bool,
     recreate: bool,
 ) -> Result<FlightImport, Aborted<AppError>> {
     let mode = if recreate {
@@ -259,7 +266,10 @@ fn store_row(
         } else {
             storage.add_recording(row)?;
         }
-        let flight = create_flight(storage, row, recording, confirmed, now_ms())?;
+        if !row.waiting {
+            create_flight(storage, row, recording, false, now_ms())?;
+        }
+        settle(storage, &shared.data_dir, now_ms())?;
         #[cfg(test)]
         {
             let hook = shared.before_commit.lock().unwrap().take();
@@ -270,7 +280,11 @@ fn store_row(
         if !files::exists(&shared.data_dir, row.id) {
             return Err(AppError::FlightFile(format!("{} is gone", row.id)));
         }
-        Ok(FlightImport::Imported { flight })
+        let stored = storage.recording(row.id)?;
+        Ok(match stored.and_then(|stored| stored.flight) {
+            Some(flight) => FlightImport::Imported { flight },
+            None => FlightImport::Waiting { recording: row.id },
+        })
     };
     let stored = inner
         .storage
@@ -336,9 +350,7 @@ pub(crate) fn apply_recording(
     row.data_json = None;
     if let Some((chosen, recording)) = chosen {
         let (start_ms, end_ms) = chosen.times();
-        let data = flight_data(recording, start_ms, end_ms).ok_or(AppError::FlightInvalid(
-            "there are not two points between takeoff and landing",
-        ))?;
+        let data = data_of(chosen, recording)?;
         let json = serde_json::to_string(&data)
             .map_err(|e| StorageError::Invalid(format!("data of flight {flight}: {e}")))?;
         row.active = Some(chosen.id);
@@ -354,6 +366,29 @@ pub(crate) fn apply_recording(
     storage.replace_segments(flight, &sections, &track, &TrackStats::default(), now_ms)?;
     storage.put_flight(&row)?;
     Ok(())
+}
+
+/// What the original of a recording says. [`AppError::FlightFile`] if it
+/// cannot be read.
+pub(super) fn read_original(
+    data_dir: &Path,
+    row: &RecordingRow,
+) -> Result<FlightRecording, AppError> {
+    let bytes = files::load(data_dir, row)?;
+    FlightRecording::read(&bytes).map_err(|e| AppError::FlightFile(format!("{}: {e}", row.id)))
+}
+
+/// The data of the flight between takeoff and landing of its recording.
+pub(super) fn data_of(
+    row: &RecordingRow,
+    recording: &FlightRecording,
+) -> Result<FlightData, AppError> {
+    let (start_ms, end_ms) = row.times();
+    duration_s(start_ms, end_ms)
+        .and_then(|_| flight_data(recording, start_ms, end_ms))
+        .ok_or(AppError::FlightInvalid(
+            "there are not two points between takeoff and landing",
+        ))
 }
 
 fn points(recording: &FlightRecording, start_ms: i64, end_ms: i64) -> Vec<TrackPoint> {

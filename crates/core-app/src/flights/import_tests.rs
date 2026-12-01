@@ -553,3 +553,44 @@ fn another_recording_replaces_only_the_track() {
     assert_eq!(app.track_detail(flight).unwrap().line, before.line);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Otherwise it could wait for a lock that waits for it.
+#[test]
+fn what_may_settle_takes_the_files_first() {
+    let (app, dir) = new("locks");
+    let (a, b) = (imported(&app), recording_id(&crate::wire::sha256(SECOND)));
+    let hand = || core_storage::HandTime {
+        date: "2026-11-08".into(),
+        start_ms: None,
+        duration_s: None,
+    };
+    let by_hand = app.add_flight(hand()).unwrap();
+    let change = || crate::FlightChange::Hand(hand());
+    let nothing = |_| ();
+    let calls: [&(dyn Fn() + Sync); 9] = [
+        &|| nothing(app.add_flight(hand()).is_ok()),
+        &|| nothing(app.change_flight(by_hand, change()).is_ok()),
+        &|| nothing(app.delete_track(by_hand).is_ok()),
+        &|| nothing(app.answer_flight_question(b, a, true).is_ok()),
+        &|| nothing(app.choose_recording(a, b).is_ok()),
+        &|| nothing(app.detach_recording(a, b).is_ok()),
+        &|| nothing(app.set_recording_times(a, b, None).is_ok()),
+        &|| nothing(app.confirm_flight(a).is_ok()),
+        &|| app.shared.settle_flights(),
+    ];
+    for (n, call) in calls.into_iter().enumerate() {
+        std::thread::scope(|scope| {
+            let files = app.shared.flight_files();
+            let running = scope.spawn(call);
+            std::thread::sleep(Duration::from_millis(50));
+            let waits = !running.is_finished();
+            // It must not hold the other lock yet.
+            let other = scope.spawn(|| drop(app.shared.inner()));
+            std::thread::sleep(Duration::from_millis(50));
+            let is_free = other.is_finished();
+            drop(files);
+            assert!(waits && is_free, "{n}");
+        });
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
