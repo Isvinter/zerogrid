@@ -42,8 +42,8 @@ Die ersten Schritte auf dem Mac sind erledigt: Branch geholt, Kern gebaut und ge
 - Kern auf macOS: `cargo test --workspace --exclude zerogrid-base --exclude region-builder` war der
   erste Lauf von `core-share` mit `rustix` auf macOS. Ein Test scheiterte, weil APFS Groß- und
   Kleinschreibung nicht unterscheidet. Den Test korrigiert e34df63 `Keep the outbox test apart from
-  case-insensitive disks`; der Code war richtig. Das ist die einzige Änderung unter `crates/` seit b6795cc.
-  An `apps/base`, `Cargo.toml` und `Cargo.lock` hat sich nichts geändert.
+  case-insensitive disks`; der Code war richtig. Unter `crates/` kam
+  seit b6795cc sonst nur der Test `stopping_ends_the_connection` dazu (siehe „Offen“). An `apps/base`, `Cargo.toml` und `Cargo.lock` hat sich nichts geändert.
 - Task 9: 9c9e692 `Pair Trail with Base and run transfers`.
 - Task 10: 2ce8ac1 `Send tours to Base from Trail's list and details`, 733b40f `Keep the send views
   readable with large text` (nach der Prüfung von Hell, OLED-Dunkel und großer Schrift).
@@ -61,13 +61,42 @@ einem neuen Testordner. Die Änderungen nach b6795cc betreffen nur Trail und ein
   Unterbrechungen (WLAN aus, Trail im Hintergrund, Base neu gestartet): Die Tour setzt jedes Mal fort und
   erscheint genau einmal. Rückfragen zu einer geänderten und zu einer in Base gelöschten Tour, mit „Ja“
   und „Nein“. Die Frage bleibt nach einem Neustart von Base. Karten aus Base in Trail und Sky laden, auch
-  während des Sendens.
+  während des Sendens. Beim Empfang eine Notiz derselben Tour schreiben, beim Senden eine Aufzeichnung laufen
+  lassen, das Gerät in Base entfernen, den Zugriff aufs lokale Netz verbieten und wieder erlauben, Export und
+  Import als Datei (diese Punkte hat der Nutzer am 2026-12-01 nachträglich bestätigt).
 - **Größte Tour etwa 250 MB.** Pakete ab 1 GB sind **nicht getestet**. Plan und Entwurf nennen für die
   Abnahme jetzt 200–300 MB.
 - **Unterbrechung melden:** Nach „WLAN aus“ oder Flugmodus dauert es etwa 10–20 s, bis Trail die
   Unterbrechung meldet. Das ist so akzeptiert.
-- **Adresswechsel von Base** (Karten-Code neu scannen, danach senden): **nicht getestet**. Der Nutzer sieht
-  darin keinen Grund gegen den Merge.
+- **Adresswechsel von Base** (anderer Port und andere IP, Karten-Code neu scannen, danach senden): **nicht
+  getestet**. Der Nutzer holt das bei Gelegenheit nach und sieht darin keinen Grund gegen den Merge.
+
+## Als Nächstes auf dem Mac: drei Korrekturen in Trail
+
+Gefunden beim Lesen des Trail-Teils (b6795cc bis 7ad8530) auf Linux; dort lässt sich Trail nicht
+ausführen. Jede Korrektur beginnt mit einem Test, der zuerst scheitert. Der Kern ändert sich dafür
+nicht. Danach `apps/trail/scripts/test.sh`.
+
+1. **Sammelsenden zählt übersprungene Touren mit (vor dem Merge).** `TracksList` gibt `sendNew` alle Tracks.
+   Mit `batch: true` lässt der Kern die anderen zwar, wie sie sind, nennt sie aber mit ihrem bisherigen Status
+   in `SendSummaryInfo.tours` (siehe „In a batch nothing happens without news“ in
+   `crates/core-share/tests/send.rs`). Bei 10 schon gesendeten und 3 neuen Touren steht deshalb „13 gesendet“
+   statt „3 gesendet“ da, und „Tour i von n“ zählt alle 13.
+   - Korrektur: `sendNew` gibt nur Touren mit `states[id]?.inBatch == true` weiter. Gibt es keine, sendet es
+     nichts.
+   - Tests: ein Unit-Test mit Touren mit und ohne `inBatch`, der die an den Kern übergebenen Touren prüft.
+     Dazu ein UI-Test mit einer schon gesendeten und einer neuen Tour: „1 gesendet“.
+   - `testSendUsesOffsetAtTourStart` und `testBatchEndsWithSummary` rufen `sendNew` ohne Status auf. Sie
+     brauchen dann Einträge mit `inBatch: true`. Auch `testOnlyOneSendAtATime` braucht sie: Es bliebe sonst
+     grün, ohne `sendNew` noch zu prüfen.
+2. **Scheitert das Sammelsenden als Ganzes, steht in der Liste nichts.** Wirft `sendTours` (z. B.
+   `export_no_space` oder `storage`), setzt `run` nur `message`. `SendNewToursButton` zeigt aber nur
+   `summaryText`. Der Grund muss auch in der Liste stehen. Test: `sendNew` mit einem Fehler, dessen Text dort
+   ankommt.
+3. **`transfer_pair_expired` und `transfer_pair_used` beim Senden.** Trail zeigt dort die Texte der
+   Kopplung. Beim Senden (auch in `stopped`) soll es wie bei `transfer_not_paired` zum neuen Koppeln raten
+   (siehe „Fehlercodes“). Beim Koppeln bleiben die Texte, wie sie sind. Test: beide Codes beim Koppeln, beim
+   einzelnen Senden und beim Sammelsenden.
 
 ## Für Swift wichtig
 
@@ -348,9 +377,19 @@ unset ZEROGRID_TEST_PHONE_DIR
 
 ## Offen
 
-- **Vor dem Merge, auf Linux:** Task 11, Step 1 (alle Prüfungen aus Task 8 und Selbsttests aus Task 7
-  auf dem letzten Stand) und die 20 Mutationsprüfungen aus Task 5 noch einmal. Danach das Review des
-  ganzen Branchs (Task 11, Step 4).
+- **Vor dem Merge:** Korrektur 1 oben, auf dem Mac. Danach ein Review der Korrekturen und der Abschluss des
+  Reviews des ganzen Branchs (Task 11, Step 4). Den Trail-Teil hat Claude auf Linux gelesen, ohne eigenen
+  Reviewer.
+- **Erledigt auf Linux (2026-12-01, auf 7ad8530):** Task 11, Step 1: `cargo test --workspace` mit 1358
+  bestandenen Tests, 0 Fehlern und 4 ignorierten, dazu Clippy, `cargo fmt` und der UI-Build. Alle Selbsttests
+  aus Task 7 und `OUTDOOR_SELFTEST_SHARE` sind grün. Bei `CLOSE` (`saved`) steht der Text in der Datenbank.
+- **Die 20 Mutationsprüfungen aus Task 5, erste Runde (2026-12-01):** Das alte Skript gab es nicht mehr, die
+  Mutationen sind nach der Liste neu geschrieben. 17 fängt ein fehlschlagender Test. „setbacks not
+  bounded“ fällt nur durch das Zeitlimit auf (`impossible_answers_end_the_sending` endet dann nicht).
+  „current marks stored“ überlebte beim Bau des Pakets, wo beide Werte gleich sind. Beim Speichern des
+  Ergebnisses fangen es zwei Tests. „no shutdown on stop“ überlebte: Kein Test prüfte, dass beim Stoppen
+  auch die Verbindung endet. Das prüft jetzt `stopping_ends_the_connection`, der ohne `agent.shutdown()`
+  scheitert.
 - **Mobile und macOS gebaut?** Ja. Die CI des Draft-PR #21 lief auf b6795cc grün (`test`,
   `android-check` für drei Ziele, `ios-check`). Damit bauen `core-app` und `core-ffi` mit `ureq`,
   `hmac` und `getrandom` für Android und iOS. `core-share` mit `rustix` ist auf dem Mac gebaut und
