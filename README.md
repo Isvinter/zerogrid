@@ -474,6 +474,11 @@ Beide arbeiten nur in einem Ordner, den man angibt; nimm dafür immer einen neue
   `--stop-after <bytes>` hält an, sobald Base so viele Bytes bestätigt hat. Ein zweiter Aufruf setzt
   das Unterbrochene fort. Ein leerer `--data`-Wert wird bei beiden Programmen abgelehnt, bevor etwas
   angelegt wird.
+- `tour-send --data <ordner> --sky` ist stattdessen ein „Sky“ und sendet IGC-Dateien; sein Ordner ist
+  `<ordner>/sky`. `--flight <datei.igc>` (mehrmals möglich) sendet die Dateien einzeln, mit
+  `--send-all` alle zusammen als Sammelsenden; `--pair`, der Code in `ZEROGRID_PAIR_CODE` und
+  `--stop-after` gelten wie oben, `--import` nicht. Je Datei steht `<name>: <status>` da, bei einem
+  Fehler mit seinem Code in Klammern. Nimm nur erfundene IGC-Dateien.
 
 Beide Terminals starten im Projektordner (der Pfad der ZIP ist relativ). Jedes legt seinen eigenen
 Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, bevor ein Programm
