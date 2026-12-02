@@ -104,8 +104,9 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, dir }:
     });
 
     await run("planning_wins", async () => {
-      document.querySelector(".airspace-popup")?.remove();
       await openView("plan");
+      // Switching the section closed the popup of the step before.
+      const closedBySection = document.querySelector(".airspace-popup") === null;
       const markers = () => document.querySelectorAll(".waypoint-marker").length;
       const before = markers();
       clickElement(el("route-edit"));
@@ -116,7 +117,7 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, dir }:
       const popup = document.querySelector(".airspace-popup") !== null;
       clickElement(el("route-edit"));
       clickElement(el("route-clear"));
-      return !popup;
+      return !popup && closedBySection;
     });
 
     const savedStyle = localStorage.getItem(STYLE_KEY);

@@ -44,6 +44,7 @@ const shell = new Shell((section) => {
   search.setActive(section === "plan");
   regions.setActive(section === "maps");
   view.setTrackVisible(section === "tours");
+  airspacePopup.hide();
   applyAutoStyle();
   photos.setActive(section === "tours");
   notes.setActive(section === "tours");
@@ -287,7 +288,10 @@ function applyAirspaceToggle(): void {
 
 const airspacePanel = new AirspacePanel((overview) => {
   airspaceData = overview.geojson;
-  airspaceCount = overview.count;
+  // Airspaces of the category `other` are never drawn, so they do not count here.
+  airspaceCount = overview.geojson.features.filter(
+    (feature) => (feature as { properties?: { category?: string } }).properties?.category !== "other",
+  ).length;
   applyAirspaceToggle();
 }, showError);
 const airspacePopup = new AirspacePopup($("map-wrap"));
@@ -430,6 +434,8 @@ const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), sh
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
 view.onEmptyClick((at, point) => void explainAirspaces(at, point).catch(showError));
 view.onStyleChange(() => airspacePopup.hide());
+// The window is placed in pixels, so it must not stay when the map moves.
+view.onOtherMove(() => airspacePopup.hide());
 
 const incoming = new IncomingPanel(tours, {
   showMessage,
