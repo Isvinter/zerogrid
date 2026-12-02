@@ -74,3 +74,23 @@ Trail in Base.
 
 Auf Linux mit Tests und dem Desktop-Selbsttest gegen `share-serve --pair` geprüft, auch ohne
 laufenden Server (zwei weitere Versuche, Grund im Log). Auf dem iPhone noch nicht geprüft.
+
+## Zweiter Gerätetest (Stand `275b1aa`)
+
+Sky und Trail neu gebaut (`cargo test -p vario-app`: 67 bestanden) und auf dem iPhone gegen Base
+auf Linux geprüft:
+
+- **Fund 5:** Bei offener Flugseite wechselt ein in Base neu angelegter Flug von selbst zu
+  „gesendet“.
+- **Fund 1:** Nach dem Aufheben der Kopplung koppelte Sky beim ersten Scan neu.
+- **Fund 2:** `transfer.log` enthält Senden und Koppeln mit Ergebnis (`send ended after 1 flights:
+  done`, `paired with http://…:8765/`), ohne Fehlversuch. Ein Fehlschlag auf dem Gerät kam in
+  diesem Test nicht vor.
+- **Trail:** Eine Tour mit dem neuen Build kam einmal in Base an.
+- **Neuer Fund, auf dem Mac behoben:** „Kopplung aufheben“ tat auf dem iPhone nichts. Es fragte mit
+  `window.confirm()`, und die Web-Ansicht von iOS zeigt den Dialog nicht und antwortet „Abbrechen“.
+  Jetzt bestätigt ein zweites Tippen innerhalb von 3 s („Wirklich aufheben?“), wie beim Löschen
+  eines Flugs. Auf dem iPhone geprüft. „Thermik-Speicher leeren“ hatte denselben Fehler (älter
+  als dieser Branch) und ist genauso umgestellt („Wirklich löschen?“); nur mit dem
+  Desktop-Selbsttest geprüft (keine Skriptfehler), auf dem iPhone installiert, aber noch nicht
+  ausprobiert.

@@ -865,10 +865,20 @@ $("pair-base").addEventListener("click", async () => {
   }
 });
 
+// A second tap within 3 s confirms: `confirm()` shows nothing in the iOS web view and
+// always answers "cancel".
+let unpairArmed = null;
 $("unpair-base").addEventListener("click", async () => {
-  if (!confirm("Kopplung mit Base aufheben? Danach kann Sky erst nach neuem Koppeln Flüge senden.")) {
+  const button = $("unpair-base");
+  if (!unpairArmed) {
+    button.textContent = "Wirklich aufheben?";
+    button.classList.add("on");
+    $("pairing-message").textContent =
+      "Danach kann Sky erst nach neuem Koppeln Flüge senden.";
+    unpairArmed = setTimeout(disarmUnpair, 3000);
     return;
   }
+  disarmUnpair();
   try {
     await invoke("unpair_base");
   } catch (error) {
@@ -878,6 +888,14 @@ $("unpair-base").addEventListener("click", async () => {
   await loadTransfers();
   showSendState();
 });
+
+function disarmUnpair() {
+  clearTimeout(unpairArmed);
+  unpairArmed = null;
+  $("unpair-base").textContent = "Kopplung aufheben";
+  $("unpair-base").classList.remove("on");
+  $("pairing-message").textContent = "";
+}
 
 // ---- Settings ----
 
@@ -1068,8 +1086,22 @@ $("set-thermal-opacity").addEventListener("input", (event) => {
   showThermalOpacity();
 });
 $("set-thermal-opacity").addEventListener("change", () => saveThermalSettings());
+// A second tap within 3 s confirms (`confirm()` shows nothing on iOS, see unpairing).
+let clearThermalArmed = null;
+function disarmClearThermal() {
+  clearTimeout(clearThermalArmed);
+  clearThermalArmed = null;
+  $("clear-thermal").textContent = "Thermik-Speicher leeren";
+  $("clear-thermal").classList.remove("on");
+}
 $("clear-thermal").addEventListener("click", async () => {
-  if (!confirm("Gespeicherte Thermikkarte vom Gerät löschen?")) return;
+  if (!clearThermalArmed) {
+    $("clear-thermal").textContent = "Wirklich löschen?";
+    $("clear-thermal").classList.add("on");
+    clearThermalArmed = setTimeout(disarmClearThermal, 3000);
+    return;
+  }
+  disarmClearThermal();
   try {
     await invoke("clear_thermal_cache");
   } catch (error) {
