@@ -22,9 +22,7 @@ pub struct FlightEntry {
     pub takeoff_detected: bool,
 }
 
-/// IGC comment record (`L`, then a three-letter code; `XZG` because ZeroGrid has no
-/// manufacturer code of its own) marking a session saved without a detected takeoff.
-pub const NO_TAKEOFF_MARK: &str = "LXZG NO TAKEOFF DETECTED";
+pub use flight_core::igc::NO_TAKEOFF_MARK;
 /// Start of the names of the hidden files that hold a whole session. They start with a
 /// dot, so the flight list and the iOS "Files" app leave them out.
 const SESSION_PREFIX: &str = ".session-";

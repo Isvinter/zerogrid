@@ -80,9 +80,63 @@
       <div class="view" id="view-tours" hidden>
         <section id="tours">
           <div class="row">
+            <button id="flight-add" type="button" data-i18n="flights.add"></button>
             <button id="track-import" class="primary" data-i18n="tours.import"></button>
           </div>
-          <ul id="transfer-questions" hidden></ul>
+          <form id="flight-new" novalidate hidden>
+            <div class="fields">
+              <label class="stacked">
+                <span data-i18n="flights.date"></span>
+                <input id="flight-new-date" type="date" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.start_at"></span>
+                <input id="flight-new-start" type="time" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.duration"></span>
+                <input id="flight-new-duration" type="text" autocomplete="off" />
+              </label>
+            </div>
+            <div class="row">
+              <button id="flight-new-cancel" type="button" data-i18n="flights.new.cancel"></button>
+              <button id="flight-new-save" type="submit" class="primary" data-i18n="flights.new.save"></button>
+            </div>
+          </form>
+          <div class="filters">
+            <select id="tour-kind" autocomplete="off"></select>
+            <select id="tour-period" autocomplete="off"></select>
+          </div>
+          <div id="tour-range" class="filters" hidden>
+            <label class="stacked">
+              <span data-i18n="tours.period.from"></span>
+              <input id="tour-from" type="date" autocomplete="off" />
+            </label>
+            <label class="stacked">
+              <span data-i18n="tours.period.to"></span>
+              <input id="tour-to" type="date" autocomplete="off" />
+            </label>
+          </div>
+          <div id="flight-total" hidden>
+            <div class="sum">
+              <span id="flight-total-text"></span>
+              <button id="flight-start-edit" type="button" data-i18n="flights.start.edit" aria-expanded="false"></button>
+            </div>
+            <small id="flight-total-before" hidden></small>
+            <form id="flight-start" novalidate hidden>
+              <label class="field">
+                <span data-i18n="flights.start.count"></span>
+                <input id="flight-start-count" type="text" inputmode="numeric" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span data-i18n="flights.start.time"></span>
+                <input id="flight-start-time" type="text" autocomplete="off" />
+              </label>
+              <button id="flight-start-save" type="submit" data-i18n="flights.start.save"></button>
+            </form>
+          </div>
+          <ul id="flight-questions" class="questions" hidden></ul>
+          <ul id="transfer-questions" class="questions" hidden></ul>
           <ul id="track-list"></ul>
         </section>
 
@@ -95,8 +149,80 @@
             <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
           </div>
           <div class="tabs" role="tablist">
+            <button id="tab-button-logbook" type="button" role="tab" data-tab="logbook" data-i18n="tours.tab.logbook"></button>
             <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
             <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
+          </div>
+          <div id="tab-logbook" class="tab" role="tabpanel" hidden>
+            <div id="flight-unconfirmed" hidden>
+              <span data-i18n="flights.no_takeoff"></span>
+              <button id="flight-confirm" type="button" data-i18n="flights.confirm"></button>
+              <small id="flight-confirm-question" data-i18n="flights.confirm.question" hidden></small>
+            </div>
+            <div class="fields">
+              <label class="stacked">
+                <span data-i18n="flights.pilot"></span>
+                <input id="flight-pilot" type="text" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.glider"></span>
+                <input id="flight-glider" type="text" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.launch"></span>
+                <select id="flight-launch" autocomplete="off"></select>
+              </label>
+              <input id="flight-launch-text" type="text" autocomplete="off" hidden />
+              <label class="stacked first">
+                <span data-i18n="flights.takeoff_site"></span>
+                <input id="flight-takeoff-site" type="text" autocomplete="off" />
+              </label>
+              <label class="stacked">
+                <span data-i18n="flights.landing_site"></span>
+                <input id="flight-landing-site" type="text" autocomplete="off" />
+              </label>
+            </div>
+            <div id="flight-hand" class="fields" hidden>
+              <div class="stacked">
+                <label class="stacked">
+                  <span data-i18n="flights.date"></span>
+                  <input id="flight-date" type="date" autocomplete="off" />
+                </label>
+                <button id="flight-date-restore" type="button" data-i18n="flights.restore" hidden></button>
+              </div>
+              <div class="stacked">
+                <label class="stacked">
+                  <span data-i18n="flights.start_at"></span>
+                  <input id="flight-start-at" type="time" autocomplete="off" />
+                </label>
+                <button id="flight-start-at-restore" type="button" data-i18n="flights.restore" hidden></button>
+              </div>
+              <label class="stacked">
+                <span data-i18n="flights.duration"></span>
+                <input id="flight-duration" type="text" autocomplete="off" />
+              </label>
+            </div>
+            <div id="flight-recordings" hidden>
+              <h3 data-i18n="flights.recordings"></h3>
+              <ul id="recording-list"></ul>
+              <p id="recording-hint" class="hint"></p>
+              <div class="fields">
+                <label class="stacked">
+                  <span data-i18n="flights.takeoff"></span>
+                  <input id="recording-start" type="time" step="1" autocomplete="off" />
+                </label>
+                <label class="stacked">
+                  <span data-i18n="flights.landing"></span>
+                  <input id="recording-end" type="time" step="1" autocomplete="off" />
+                </label>
+              </div>
+              <p id="recording-unapplied" class="hint" data-i18n="flights.times.unapplied" hidden></p>
+              <div class="row">
+                <button id="recording-save" type="button" data-i18n="flights.times.save"></button>
+                <button id="recording-discard" type="button" data-i18n="flights.times.discard" hidden></button>
+                <button id="recording-detected" type="button" data-i18n="flights.times.detected" hidden></button>
+              </div>
+            </div>
           </div>
           <div id="tab-notes" class="tab" role="tabpanel">
             <ul id="note-list"></ul>
@@ -247,52 +373,73 @@
 
       <p id="message" role="status"></p>
     </aside>
-    <div id="map-wrap">
-      <main id="map"></main>
-      <div id="photo-viewer" class="floating" role="dialog" hidden>
-        <header>
-          <div>
-            <strong id="photo-title"></strong>
-            <span id="photo-date" class="meta"></span>
-          </div>
-          <button id="photo-close" type="button" class="icon"></button>
-        </header>
-        <img id="photo-image" alt="" />
-        <footer>
-          <button id="photo-prev" type="button" class="icon"></button>
-          <button id="photo-delete" type="button" class="icon danger"></button>
-          <button id="photo-next" type="button" class="icon"></button>
-        </footer>
-        <p id="photo-details" class="meta"></p>
-        <div class="photo-resize" data-edge="left"></div>
-        <div class="photo-resize" data-edge="bottom"></div>
-        <div class="photo-resize" data-edge="corner"></div>
-      </div>
-      <div id="photo-hover" class="floating" hidden></div>
-      <div id="filmstrip" class="floating" hidden></div>
-      <details id="map-menu">
-        <summary data-i18n="maps.menu"></summary>
-        <label class="field">
-          <span data-i18n="maps.style"></span>
-          <select id="map-style"></select>
-        </label>
-        <div id="slope-controls" hidden>
-          <label class="field">
-            <span data-i18n="maps.slope"></span>
-            <input id="slope-opacity" type="range" min="0" max="100" step="5" value="60" />
-          </label>
-          <ul id="slope-legend" class="legend">
-            <li><i style="background: #f7e13c"></i>30–35°</li>
-            <li><i style="background: #f59500"></i>35–40°</li>
-            <li><i style="background: #e0241c"></i>40–45°</li>
-            <li><i style="background: #8e3fa8"></i>&gt; 45°</li>
-          </ul>
+    <div id="main-column">
+      <div id="map-wrap">
+        <main id="map"></main>
+        <div id="photo-viewer" class="floating" role="dialog" hidden>
+          <header>
+            <div>
+              <strong id="photo-title"></strong>
+              <span id="photo-date" class="meta"></span>
+            </div>
+            <button id="photo-close" type="button" class="icon"></button>
+          </header>
+          <img id="photo-image" alt="" />
+          <footer>
+            <button id="photo-prev" type="button" class="icon"></button>
+            <button id="photo-delete" type="button" class="icon danger"></button>
+            <button id="photo-next" type="button" class="icon"></button>
+          </footer>
+          <p id="photo-details" class="meta"></p>
+          <div class="photo-resize" data-edge="left"></div>
+          <div class="photo-resize" data-edge="bottom"></div>
+          <div class="photo-resize" data-edge="corner"></div>
         </div>
-        <details id="legend">
-          <summary data-i18n="legend.title"></summary>
-          <ul id="legend-list" class="lines"></ul>
+        <div id="photo-hover" class="floating" hidden></div>
+        <div id="filmstrip" class="floating" hidden></div>
+        <details id="map-menu">
+          <summary data-i18n="maps.menu"></summary>
+          <label class="field">
+            <span data-i18n="maps.style"></span>
+            <select id="map-style"></select>
+          </label>
+          <div id="slope-controls" hidden>
+            <label class="field">
+              <span data-i18n="maps.slope"></span>
+              <input id="slope-opacity" type="range" min="0" max="100" step="5" value="60" />
+            </label>
+            <ul id="slope-legend" class="legend">
+              <li><i style="background: #f7e13c"></i>30–35°</li>
+              <li><i style="background: #f59500"></i>35–40°</li>
+              <li><i style="background: #e0241c"></i>40–45°</li>
+              <li><i style="background: #8e3fa8"></i>&gt; 45°</li>
+            </ul>
+          </div>
+          <details id="legend">
+            <summary data-i18n="legend.title"></summary>
+            <ul id="legend-list" class="lines"></ul>
+          </details>
         </details>
-      </details>
+      </div>
+      <div id="flight-pane" role="region" hidden>
+        <header>
+          <span id="flight-pane-title" data-i18n="pane.title"></span>
+          <div id="flight-tabs" class="tabs" role="tablist" hidden>
+            <button id="flight-tab-data" type="button" role="tab" aria-controls="flight-data" data-i18n="pane.title"></button>
+            <button id="flight-tab-photos" type="button" role="tab" aria-controls="flight-photos" data-i18n="pane.tab.photos"></button>
+          </div>
+          <button id="flight-photos-add" type="button" data-i18n="pane.add_photos"></button>
+          <button id="flight-pane-toggle" type="button" class="icon" aria-controls="flight-pane-body"></button>
+        </header>
+        <!-- Can have the focus so that the keys scroll it. -->
+        <div id="flight-pane-body" tabindex="0">
+          <div id="flight-data" role="tabpanel" aria-labelledby="flight-tab-data">
+            <div id="flight-chart"></div>
+            <dl id="flight-values" class="stats"></dl>
+          </div>
+          <div id="flight-photos" role="tabpanel" aria-labelledby="flight-tab-photos" hidden></div>
+        </div>
+      </div>
     </div>
     <dialog id="pair-dialog" aria-labelledby="pair-title">
       <h2 id="pair-title" data-i18n="pair.title"></h2>

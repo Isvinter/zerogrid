@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::StorageError;
+use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
 use crate::transaction::atomic;
 
@@ -77,6 +78,13 @@ const TRACK_COLUMNS: &str = "
     t.id, t.name, t.activity, t.state, t.ended_at, t.stats_json, t.created_at, t.updated_at, t.rev,
     (SELECT MIN(p.time_ms) FROM track_points p
        JOIN track_segments s ON s.id = p.segment_id WHERE s.track_id = t.id)";
+
+fn finished_tracks() -> String {
+    format!(
+        "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.deleted_at IS NULL AND t.state = 'finished'
+         ORDER BY t.created_at DESC, t.id DESC"
+    )
+}
 
 impl Storage {
     /// Schema version this build reads and writes.
@@ -194,6 +202,18 @@ impl Storage {
             Some(false) => Presence::Live,
             Some(true) => Presence::Deleted,
         })
+    }
+
+    /// The activity stored for a track, also of a deleted one. `None` if there
+    /// is no such track or its activity is not known to this version.
+    pub fn stored_activity(&self, id: Uuid) -> Result<Option<Activity>, StorageError> {
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT activity FROM tracks WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(stored.and_then(|a| Activity::from_str(&a).ok()))
     }
 
     /// Removes a track with its segments, points and media for good, leaving
@@ -411,7 +431,7 @@ impl Storage {
     }
 
     /// Marks a track as deleted. The row stays as a tombstone for synchronisation.
-    /// Its photos and notes are marked deleted with it.
+    /// Its photos and notes and the recordings of a flight are marked deleted with it.
     pub fn delete_track(&mut self, track: Uuid, now_ms: i64) -> Result<(), StorageError> {
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
@@ -426,6 +446,11 @@ impl Storage {
             "UPDATE track_media SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
              WHERE track_id = ?1 AND deleted_at IS NULL",
             params![track, now_ms],
+        )?;
+        tx.execute(
+            "UPDATE flight_recordings SET deleted = 1, waiting = 0, asked = NULL
+             WHERE track_id = ?1",
+            [track],
         )?;
         tx.commit()?;
         Ok(())
@@ -450,13 +475,19 @@ impl Storage {
 
     /// All tracks that are not deleted, newest first.
     pub fn list_tracks(&self) -> Result<Vec<TrackRecord>, StorageError> {
-        let sql = format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.deleted_at IS NULL AND t.state = 'finished'
-             ORDER BY t.created_at DESC, t.id DESC"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare(&finished_tracks())?;
         let rows = stmt.query_map([], RawTrack::read)?;
         rows.map(|raw| raw?.into_record()).collect()
+    }
+
+    /// Like [`Storage::list_tracks`], but names and statistics that cannot be
+    /// read are `None`, and tracks with other such values are left out.
+    pub fn readable_tracks(&self) -> Result<Vec<TrackRecord>, StorageError> {
+        let mut stmt = self.conn.prepare(&finished_tracks())?;
+        let rows = stmt.query_map([], |row| {
+            Ok(RawTrack::read_required(row)?.into_readable(row))
+        })?;
+        readable(rows).collect()
     }
 
     /// The track that was being recorded when the app last stopped, if any.
@@ -805,16 +836,35 @@ struct RawTrack {
 impl RawTrack {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get(0)?,
             name: row.get(1)?,
+            stats_json: row.get(5)?,
+            ..Self::read_required(row)?
+        })
+    }
+
+    /// Without name and statistics.
+    fn read_required(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            name: None,
             activity: row.get(2)?,
             state: row.get(3)?,
             ended_at: row.get(4)?,
-            stats_json: row.get(5)?,
+            stats_json: None,
             created_at: row.get(6)?,
             updated_at: row.get(7)?,
             rev: row.get(8)?,
             started_at: row.get(9)?,
+        })
+    }
+
+    /// The record with name and statistics from `row`, as far as they can be read.
+    fn into_readable(self, row: &Row<'_>) -> Result<TrackRecord, StorageError> {
+        let stats: Option<String> = row.get(5).unwrap_or_default();
+        Ok(TrackRecord {
+            name: row.get(1).unwrap_or_default(),
+            stats: stats.and_then(|json| serde_json::from_str(&json).ok()),
+            ..self.into_record()?
         })
     }
 

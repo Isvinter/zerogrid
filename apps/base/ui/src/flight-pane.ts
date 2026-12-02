@@ -1,0 +1,228 @@
+/**
+ * The area below the map for a flight with a track: its altitude profile and
+ * data, and its photos. It can be collapsed to its header line.
+ */
+import type { FlightData, FlightProfilePoint, LatLon, TrackDetail } from "./api";
+import { climb, distance, elevation, hours, renderRows, speed } from "./format";
+import { t, type MessageKey } from "./i18n";
+import { PHOTO_ICONS } from "./icons";
+import type { MapView } from "./map";
+import type { PhotoStrip } from "./photos";
+import { renderProfileChart } from "./profile-chart";
+import { SELECTED_TOUR_COLOR } from "./tour-colors";
+import { isFlight } from "./tour-filter";
+import { clock, type ToursPanel } from "./tours";
+
+export const PANE_KEY = "outdoor.flight-pane";
+/**
+ * How long the area stays, empty, while the next flight is loaded, as the map
+ * would otherwise change its size twice.
+ */
+const STAY_MS = 400;
+
+type PaneTab = "data" | "photos";
+const TABS: PaneTab[] = ["data", "photos"];
+
+interface Content {
+  data: FlightData;
+  profile: FlightProfilePoint[];
+  hasPhotos: boolean;
+}
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+/** Whether the user collapsed the area. */
+export function isCollapsed(): boolean {
+  try {
+    return localStorage.getItem(PANE_KEY) === "collapsed";
+  } catch {
+    return false;
+  }
+}
+
+function storeCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(PANE_KEY, collapsed ? "collapsed" : "open");
+  } catch {
+    // Not remembered then.
+  }
+}
+
+/** `text` with the real minus sign, but none before a rounded 0, and as an approximate value if `about`. */
+function shown(text: string, about: boolean): string {
+  const signed = text.replace(/-(?=0 m)/g, "").replaceAll("-", "−");
+  return about ? t("pane.about", { value: signed }) : signed;
+}
+
+function known(value: number | null, format: (value: number) => string): string {
+  return value !== null && Number.isFinite(value) ? format(value) : "–";
+}
+
+function climbs(value: number | null, none: MessageKey | false, about: boolean): string {
+  return known(value, (mps) => (none ? t(none) : shown(climb(mps), about)));
+}
+
+function dataRows(data: FlightData): [MessageKey, string][] {
+  const { start_altitude_m: start, end_altitude_m: end, max_climb_mps: max, min_climb_mps: min } = data;
+  const heights = (text: string) => shown(text, data.altitude_source === "pressure");
+  const about = data.climb_source === "gps";
+  return [
+    ["pane.duration", known(data.duration_s, hours)],
+    ["pane.times", `${clock(data.start_ms)} / ${clock(data.end_ms)}`],
+    ["pane.heights", heights(`${elevation(start)} / ${elevation(end)}`)],
+    ["pane.highest", heights(elevation(data.max_altitude_m))],
+    ["pane.difference", heights(elevation(start === null || end === null ? null : start - end))],
+    ["pane.distance", known(data.distance_m, distance)],
+    ["pane.straight", known(data.straight_distance_m, distance)],
+    ["pane.speed", known(data.avg_speed_mps, speed)],
+    ["pane.climb", climbs(max, max !== null && max <= 0 && "pane.no_climb", about)],
+    ["pane.sink", climbs(min, min !== null && min >= 0 && "pane.no_sink", about)],
+  ];
+}
+
+export class FlightPane {
+  /** What is shown of the open flight; `null` if it is none with a track. */
+  private content: Content | null = null;
+  private id: string | null = null;
+  private active = false;
+  private collapsed = isCollapsed();
+  private tab: PaneTab = "data";
+  /** Set while the area only keeps its place, see `STAY_MS`. */
+  private staying: number | undefined;
+  /** Whether the point on the map belongs to this profile. */
+  private pointing = false;
+
+  constructor(
+    private readonly view: MapView,
+    private readonly tours: ToursPanel,
+    private readonly photos: PhotoStrip,
+  ) {
+    $("flight-pane").setAttribute("aria-label", t("pane.label"));
+    $("flight-tabs").setAttribute("aria-label", t("pane.label"));
+    const toggle = $("flight-pane-toggle");
+    toggle.innerHTML = PHOTO_ICONS.prev;
+    // Whether it is open is in `aria-expanded`.
+    toggle.setAttribute("aria-label", t("pane.label"));
+    toggle.addEventListener("click", () => this.collapse(!this.collapsed));
+    $("flight-photos-add").addEventListener("click", () => photos.add());
+    for (const tab of TABS) {
+      $(`flight-tab-${tab}`).addEventListener("click", () => {
+        this.tab = tab;
+        this.collapse(false);
+        if (tab === "photos") photos.showSelected();
+      });
+    }
+    tours.onSelect((detail) => this.update(detail));
+    this.render();
+  }
+
+  /** Shows the area only in the "Touren" section. */
+  setActive(active: boolean): void {
+    this.active = active;
+    this.stopStaying();
+    this.render();
+  }
+
+  /** The selected tour or its details changed. */
+  private update(detail: TrackDetail | null): void {
+    const stay = detail === null && (this.content !== null || this.staying !== undefined);
+    this.stopStaying();
+    const id = detail?.record.id ?? null;
+    if (id !== this.id) this.tab = "data";
+    this.id = id;
+    this.content = this.contentOf(detail);
+    if (stay && this.active) {
+      this.staying = window.setTimeout(() => {
+        this.stopStaying();
+        this.render();
+      }, STAY_MS);
+    }
+    this.point(null);
+    if (this.content) this.renderData(this.content);
+    this.render();
+  }
+
+  private contentOf(detail: TrackDetail | null): Content | null {
+    if (!detail?.flight?.data || detail.flight.profile.length === 0) return null;
+    if (!isFlight(this.tours.item(detail.record.id)?.record ?? detail.record)) return null;
+    const { data, profile } = detail.flight;
+    return { data, profile, hasPhotos: detail.media.some(({ record }) => record.kind === "photo") };
+  }
+
+  private stopStaying(): void {
+    window.clearTimeout(this.staying);
+    this.staying = undefined;
+  }
+
+  private collapse(collapsed: boolean): void {
+    if (collapsed !== this.collapsed) storeCollapsed(collapsed);
+    this.collapsed = collapsed;
+    this.render();
+  }
+
+  /** Marks a place of the profile on the map. Only its own mark is taken away: routes use the same one. */
+  private point(at: LatLon | null): void {
+    if (at === null && !this.pointing) return;
+    this.pointing = at !== null;
+    this.view.showProfileCursor(at);
+  }
+
+  private renderData({ data, profile }: Content): void {
+    renderRows($("flight-values"), dataRows(data));
+    const chart = $("flight-chart");
+    if (profile.every(({ ele }) => ele === null)) {
+      const none = document.createElement("p");
+      none.className = "hint";
+      none.textContent = t("pane.no_altitude");
+      chart.replaceChildren(none);
+      return;
+    }
+    const start = profile[0]!.time_ms;
+    renderProfileChart(
+      chart,
+      profile,
+      (point) => this.point(point),
+      {
+        at: (point) => (point.time_ms - start) / 1000,
+        label: hours,
+        pointLabel: (point) => clock(point.time_ms),
+        heights: (text) => shown(text, data.altitude_source === "pressure"),
+      },
+      { colorOf: () => SELECTED_TOUR_COLOR, stageEnds: [] },
+    );
+  }
+
+  /** Shows what there is to show now, and gives the map the rest. */
+  private render(): void {
+    const { content, collapsed } = this;
+    const staying = content === null && this.staying !== undefined;
+    const tabs = content?.hasPhotos === true;
+    if (!tabs) this.tab = "data";
+    const pane = $("flight-pane");
+    pane.hidden = !this.active || (content === null && !staying);
+    pane.classList.toggle("staying", staying);
+    pane.classList.toggle("collapsed", collapsed);
+    if (!staying) this.photos.dock(content ? $("flight-photos") : null);
+
+    // The focus goes to what comes instead of the button that has it.
+    const add = $("flight-photos-add");
+    const list = $("flight-tabs");
+    const [old, next] = tabs ? [add, $("flight-tab-data")] : [list, add];
+    const focused = old.contains(document.activeElement);
+    list.hidden = !tabs;
+    add.hidden = tabs;
+    $("flight-pane-title").hidden = tabs;
+    if (focused) next.focus({ preventScroll: true });
+
+    $("flight-pane-body").hidden = collapsed;
+    for (const tab of TABS) {
+      $(`flight-tab-${tab}`).setAttribute("aria-selected", String(tab === this.tab));
+      $(`flight-${tab}`).hidden = tab !== this.tab;
+    }
+    const toggle = $("flight-pane-toggle");
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.title = t(collapsed ? "pane.expand" : "pane.collapse");
+    if (pane.hidden || staying || collapsed || this.tab !== "data") this.point(null);
+    this.view.resize();
+  }
+}

@@ -951,3 +951,51 @@ fn turning_rest_detection_off_during_a_rest_ends_it() {
     let detail = app.track_detail(record.id).unwrap();
     assert!(detail.sections[2].stats.distance_m > 90.0, "{detail:?}");
 }
+
+#[test]
+fn flights_cannot_be_recorded_or_chosen() {
+    let (app, _listener, _) = open("no-flight-choice");
+    let untyped = r#"<gpx><trk><trkseg><trkpt lat="47" lon="11"><time>2026-01-01T00:00:00Z</time></trkpt></trkseg></trk></gpx>"#;
+    let code = |e: AppError| e.code();
+
+    assert_eq!(
+        code(app.start_recording(Activity::Flight).unwrap_err()),
+        "flight_activity"
+    );
+    assert!(app.recording_status().phase == RecordingPhase::Idle);
+    assert_eq!(
+        code(app.import_gpx(untyped, Some(Activity::Flight)).unwrap_err()),
+        "flight_activity"
+    );
+    // A section named `flight` in the file is no different.
+    let flown = r#"<gpx xmlns:zg="urn:zerogrid:gpx:1"><trk><type>hike</type><trkseg><trkpt lat="47" lon="11"><time>2026-01-01T00:00:00Z</time></trkpt><extensions><zg:section activity="flight" reason="start"/></extensions></trkseg></trk></gpx>"#;
+    assert_eq!(
+        code(app.import_gpx(flown, None).unwrap_err()),
+        "flight_activity"
+    );
+    assert!(app.list_tracks().unwrap().is_empty());
+
+    let tour = app.import_gpx(untyped, Some(Activity::Hike)).unwrap()[0].id;
+    assert_eq!(
+        code(app.set_track_activity(tour, Activity::Flight).unwrap_err()),
+        "flight_activity"
+    );
+    assert_eq!(
+        code(
+            app.set_section_activity(tour, 0, Activity::Flight)
+                .unwrap_err()
+        ),
+        "flight_activity"
+    );
+    let detail = app.track_detail(tour).unwrap();
+    assert_eq!(detail.record.activity, Activity::Hike);
+    assert_eq!(detail.sections[0].activity, Activity::Hike);
+
+    // The running recording cannot switch to one either.
+    app.start_recording(Activity::Bike).unwrap();
+    assert_eq!(
+        code(app.switch_recording_activity(Activity::Flight).unwrap_err()),
+        "flight_activity"
+    );
+    assert_eq!(app.recording_status().activity, Some(Activity::Bike));
+}

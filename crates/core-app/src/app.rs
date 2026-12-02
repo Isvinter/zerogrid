@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppError;
+use crate::flights::{self, FlightDetail, files};
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
@@ -67,12 +68,15 @@ pub struct TrackDetail {
     /// One list of `[lon, lat]` positions per segment.
     pub line: Vec<Vec<[f64; 2]>>,
     /// Statistics with elevation from the terrain model of the installed
-    /// regions instead of the receiver; `None` unless the model covers the track.
+    /// regions instead of the receiver; `None` unless the model covers the
+    /// track, and for flights.
     pub dem_stats: Option<TrackStats>,
     /// The sections (segments) of the track, in the order of `line`.
     pub sections: Vec<SectionDetail>,
     /// Its photos and notes, by time.
     pub media: Vec<MediaDetail>,
+    /// `None` for a tour.
+    pub flight: Option<FlightDetail>,
 }
 
 /// A section of a stored track: a segment with its own activity.
@@ -154,9 +158,15 @@ pub(crate) struct Shared {
     /// leftover ones are deleted. Taken before `inner`, never while a lock is
     /// held.
     pub(crate) media_parts: RwLock<()>,
+    /// See `flights/files.rs`. Taken before `inner`, never while it is held.
+    flight_files: Mutex<()>,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
+    /// Called once, when the import of a flight has looked for its recording
+    /// and written its file, but not begun its transaction.
+    #[cfg(test)]
+    pub(crate) before_flight: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[cfg(test)]
@@ -221,6 +231,14 @@ impl ActiveRecording {
     }
 }
 
+/// Flights are never recorded, chosen for a tour or put into a package.
+pub(crate) fn no_flight(activity: Activity) -> Result<(), AppError> {
+    match activity {
+        Activity::Flight => Err(AppError::FlightActivity),
+        _ => Ok(()),
+    }
+}
+
 const IDLE: RecordingStatus = RecordingStatus {
     phase: RecordingPhase::Idle,
     track_id: None,
@@ -247,6 +265,14 @@ fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
 impl Shared {
     pub(crate) fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Held by whoever reads or changes the files of flights or the rows of
+    /// their recordings, see `flights/files.rs`. A panic leaves no more behind
+    /// than a crash.
+    pub(crate) fn flight_files(&self) -> MutexGuard<'_, ()> {
+        let files = self.flight_files.lock();
+        files.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Held by whoever has `.part` files in the media folder, see `media_parts`.
@@ -452,11 +478,16 @@ impl App {
                 imports: ImportQueue::default(),
                 sending: crate::transfer::Sending::default(),
                 media_parts: RwLock::default(),
+                flight_files: Mutex::default(),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
+                #[cfg(test)]
+                before_flight: Mutex::default(),
             }),
         };
         app.shared.clean_outbox();
+        app.shared.sweep_flight_files();
+        app.shared.settle_flights();
         Ok(app)
     }
 
@@ -500,6 +531,7 @@ impl App {
     // --- recording --------------------------------------------------------
 
     pub fn start_recording(&self, activity: Activity) -> Result<RecordingStatus, AppError> {
+        no_flight(activity)?;
         let status = {
             let mut inner = self.shared.inner();
             if inner.recording.is_some() {
@@ -541,6 +573,7 @@ impl App {
         &self,
         activity: Activity,
     ) -> Result<RecordingStatus, AppError> {
+        no_flight(activity)?;
         let status = {
             let mut inner = self.shared.inner();
             let rec = inner.recording.as_mut().ok_or(AppError::NoRecording)?;
@@ -738,15 +771,22 @@ impl App {
     }
 
     pub fn track_detail(&self, id: Uuid) -> Result<TrackDetail, AppError> {
-        let (record, track, media) = {
+        let (record, media, flight, track) = {
             let inner = self.shared.inner();
+            let track = inner.storage.load_track(id)?;
             (
                 inner.storage.track(id)?,
-                inner.storage.load_track(id)?,
                 media_details(&inner.storage, id)?,
+                flights::flight_detail(&inner.storage, id, &track)?,
+                track,
             )
         };
-        let (dem_stats, section_stats) = match self.dem_stats(&track)? {
+        // Up in the air, the elevation of the terrain is not that of the track.
+        let terrain = match record.activity {
+            Activity::Flight => None,
+            _ => self.dem_stats(&track)?,
+        };
+        let (dem_stats, section_stats) = match terrain {
             Some((total, sections)) => (Some(total), sections),
             None => (
                 None,
@@ -759,6 +799,7 @@ impl App {
             dem_stats,
             sections: sections_of(&track, section_stats),
             media,
+            flight,
         })
     }
 
@@ -799,9 +840,13 @@ impl App {
         id: Uuid,
         activity: Activity,
     ) -> Result<TrackRecord, AppError> {
+        no_flight(activity)?;
         let mut inner = self.shared.inner();
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
+        }
+        if inner.storage.track(id)?.activity == Activity::Flight {
+            return Err(AppError::FlightActivity);
         }
         let mut track = inner.storage.load_track(id)?;
         let now = now_ms();
@@ -828,10 +873,14 @@ impl App {
         index: usize,
         activity: Activity,
     ) -> Result<TrackDetail, AppError> {
+        no_flight(activity)?;
         {
             let mut inner = self.shared.inner();
             if inner.recording_track() == Some(id) {
                 return Err(AppError::RecordingActive);
+            }
+            if inner.storage.track(id)?.activity == Activity::Flight {
+                return Err(AppError::FlightActivity);
             }
             let mut track = inner.storage.load_track(id)?;
             match track.segments.get(index) {
@@ -848,29 +897,37 @@ impl App {
         self.track_detail(id)
     }
 
+    /// Not for flights that are not confirmed: [`AppError::FlightInvalid`].
     pub fn rename_track(&self, id: Uuid, name: &str) -> Result<(), AppError> {
-        Ok(self
-            .shared
-            .inner()
-            .storage
-            .rename_track(id, name, now_ms())?)
+        let mut inner = self.shared.inner();
+        let renamed = inner.storage.transaction(|storage| {
+            flights::edited(storage, id)?;
+            Ok(storage.rename_track(id, name, now_ms())?)
+        });
+        renamed.map_err(|aborted| aborted.error)
     }
 
-    /// Deletes a track with its photos and notes and their files, and what is
-    /// stored for sending it; not the one being recorded, which would be lost
-    /// on stopping. If it is being sent, that ends by itself soon.
+    /// Deletes a track with its photos and notes and their files, the original
+    /// files of a flight, and what is stored for sending it; not the one being
+    /// recorded, which would be lost on stopping. If it is being sent, that
+    /// ends by itself soon.
     pub fn delete_track(&self, id: Uuid) -> Result<(), AppError> {
+        let _files = self.shared.flight_files();
         let mut inner = self.shared.inner();
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
-        let media = inner.storage.list_media(id)?;
-        let deleted = inner.storage.transaction(|storage| {
+        // Lasting: the files must not be gone if the track comes back after a
+        // power failure.
+        let data_dir = &self.shared.data_dir;
+        let (media, recordings) = flights::settled(data_dir, &mut inner.storage, |storage| {
+            let files = (storage.list_media(id)?, storage.recording_ids_of(id)?);
             storage.delete_track(id, now_ms())?;
-            storage.delete_transfer_sent_for(id)
-        });
-        deleted.map_err(|aborted| aborted.error)?;
+            storage.delete_transfer_sent_for(id)?;
+            Ok(files)
+        })?;
         remove_media_files(&self.shared.data_dir, &media);
+        files::remove_unused(&self.shared.data_dir, &mut inner.storage, &recordings);
         self.shared.delete_package(id);
         Ok(())
     }
@@ -882,7 +939,19 @@ impl App {
         xml: &str,
         activity: Option<Activity>,
     ) -> Result<Vec<TrackRecord>, AppError> {
+        if let Some(activity) = activity {
+            no_flight(activity)?;
+        }
         let doc = parse_gpx(xml)?;
+        // A section the file names as a flight, too.
+        if doc
+            .tracks
+            .iter()
+            .flat_map(|t| &t.segments)
+            .any(|s| s.activity == Some(Activity::Flight))
+        {
+            return Err(AppError::FlightActivity);
+        }
         let activities: Vec<Activity> = doc
             .tracks
             .iter()
@@ -905,9 +974,13 @@ impl App {
         Ok(records)
     }
 
-    /// Serialises a stored track as GPX 1.1.
+    /// Serialises a stored track as GPX 1.1; not flights, whose original is
+    /// the IGC file: [`AppError::FlightActivity`].
     pub fn export_gpx(&self, id: Uuid) -> Result<String, AppError> {
         let track = self.shared.inner().storage.load_track(id)?;
+        if track.activity == Some(Activity::Flight) {
+            return Err(AppError::FlightActivity);
+        }
         Ok(write_gpx(&GpxDocument {
             name: track.name.clone(),
             waypoints: Vec::new(),

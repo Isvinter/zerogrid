@@ -1,4 +1,5 @@
 use core_app::AppError;
+use core_storage::StorageError;
 use serde::Serialize;
 
 /// Error as the frontend sees it: a stable code for translation plus details.
@@ -10,8 +11,13 @@ pub struct CommandError {
 
 impl From<AppError> for CommandError {
     fn from(e: AppError) -> Self {
+        let code = match e {
+            // Not trouble with the database: the page reads its list again.
+            AppError::Storage(StorageError::NotFound(_)) => "not_found",
+            _ => e.code(),
+        };
         Self {
-            code: e.code(),
+            code,
             message: e.to_string(),
         }
     }
@@ -76,3 +82,15 @@ impl CommandError {
 }
 
 pub type CommandResult<T> = Result<T, CommandError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_gone_can_be_told_from_other_trouble() {
+        let code = |e: StorageError| CommandError::from(AppError::from(e)).code;
+        assert_eq!(code(StorageError::NotFound(uuid::Uuid::nil())), "not_found");
+        assert_eq!(code(StorageError::Corrupt(String::new())), "storage");
+    }
+}

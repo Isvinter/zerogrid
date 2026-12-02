@@ -2,7 +2,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Activity = "bike" | "mtb" | "hike" | "ski_tour" | "other";
+export type Activity = "bike" | "mtb" | "hike" | "ski_tour" | "other" | "flight";
 export const ACTIVITIES: Activity[] = ["bike", "mtb", "hike", "ski_tour", "other"];
 
 export interface Fix {
@@ -128,6 +128,137 @@ export type TourImport =
   | { kind: "merged"; track: TrackRecord; added: number; track_changed: boolean }
   | { kind: "deleted"; track_id: string; name: string | null };
 
+/** A flight in the list. */
+export interface FlightEntry {
+  id: string;
+  /** Whether it counts. */
+  confirmed: boolean;
+  has_track: boolean;
+  start_ms: number | null;
+  /** `YYYY-MM-DD` as entered by hand; `null` with a track. */
+  date: string | null;
+  duration_s: number | null;
+  takeoff_site: string | null;
+}
+
+/** Asks whether a recording is of a flight that is there already. */
+export interface FlightQuestion {
+  recording: string;
+  label: string;
+  start_ms: number;
+  end_ms: number;
+  flight: string;
+}
+
+/** Flights before the log began; they count in the total. */
+export interface StartValue {
+  flights: number;
+  /** Their time in the air, if known. */
+  minutes: number | null;
+}
+
+/** Everything the list of tours and flights shows, read at the same moment. */
+export interface ToursOverview {
+  tracks: TrackRecord[];
+  /** The activities of the sections of each track, rests left out. */
+  activities: Record<string, Activity[]>;
+  flights: FlightEntry[];
+  questions: FlightQuestion[];
+  start_value: StartValue;
+}
+
+/** When a flight happened, as entered by hand. */
+export interface HandTime {
+  /** `YYYY-MM-DD` */
+  date: string;
+  start_ms: number | null;
+  duration_s: number | null;
+}
+
+export type Launch = { kind: "hill" | "winch" } | { kind: "other"; text: string };
+
+export interface FlightFields {
+  pilot: string | null;
+  glider: string | null;
+  launch: Launch | null;
+  takeoff_site: string | null;
+  landing_site: string | null;
+}
+
+/** A new value of one field of a flight. A blank text removes the value. */
+export type FlightChange =
+  | { field: "pilot" | "glider" | "takeoff_site" | "landing_site"; value: string }
+  | { field: "launch"; value: Launch | null }
+  | { field: "hand"; value: HandTime };
+
+export type FlightMode = "default" | "recreate";
+
+export type FlightImport =
+  | { kind: "imported"; flight: string }
+  /** Stored, but it may be of a flight that is there already. */
+  | { kind: "waiting"; recording: string }
+  /** `flight` is `null` while the recording has none. */
+  | { kind: "known"; flight: string | null }
+  /** Its flight, which began at `start_ms`, was deleted; nothing was stored. */
+  | { kind: "deleted"; recording: string; start_ms: number };
+
+export interface RecordingInfo {
+  id: string;
+  /** The device, else the name of the file. */
+  label: string;
+  /** Whether the flight has its track from it. */
+  active: boolean;
+  /** Takeoff and landing. */
+  start_ms: number;
+  end_ms: number;
+  /** First and last point of the file. */
+  first_ms: number;
+  last_ms: number;
+  /** Whether the pilot set takeoff and landing. */
+  corrected: boolean;
+  note: "detected" | "no_takeoff" | "several_takeoffs" | "marked_no_takeoff";
+  /** Damaged lines of the file. */
+  damaged: number;
+}
+
+export type AltitudeSource = "gps" | "pressure";
+
+export interface FlightData {
+  start_ms: number;
+  end_ms: number;
+  duration_s: number;
+  altitude_source: AltitudeSource | null;
+  start_altitude_m: number | null;
+  end_altitude_m: number | null;
+  max_altitude_m: number | null;
+  distance_m: number;
+  straight_distance_m: number;
+  avg_speed_mps: number;
+  climb_source: AltitudeSource | null;
+  /** Negative if the flight only sinks. */
+  max_climb_mps: number | null;
+  /** The strongest sink. */
+  min_climb_mps: number | null;
+}
+
+export interface FlightProfilePoint {
+  time_ms: number;
+  lat: number;
+  lon: number;
+  ele: number | null;
+}
+
+export interface FlightDetail {
+  entry: FlightEntry;
+  by_hand: boolean;
+  /** As entered; with a track it counts only once that is gone. */
+  hand: HandTime | null;
+  fields: FlightFields;
+  recordings: RecordingInfo[];
+  data: FlightData | null;
+  profile: FlightProfilePoint[];
+}
+
 export interface TrackDetail {
   record: TrackRecord;
   line: Line;
@@ -136,6 +267,8 @@ export interface TrackDetail {
   sections: SectionDetail[];
   /** Photos and notes, by time. */
   media: MediaDetail[];
+  /** `null` for a tour, and for a flight without any data. */
+  flight: FlightDetail | null;
 }
 
 export type SourceStatus =
@@ -483,6 +616,25 @@ export const api = {
   whisperSetLanguage: (language: SpeechLanguage) => invoke<void>("whisper_set_language", { language }),
   mediaTranscribe: (id: string) => invoke<MediaDetail>("media_transcribe", { id }),
   trackExportGpx: (id: string, path: string) => invoke<void>("track_export_gpx", { id, path }),
+
+  toursOverview: () => invoke<ToursOverview>("tours_overview"),
+  /** Adds a flight without a track; resolves with its id. */
+  flightAdd: (hand: HandTime) => invoke<string>("flight_add", { hand }),
+  flightChange: (id: string, change: FlightChange) => invoke<void>("flight_change", { id, change }),
+  flightSetStartValue: (value: StartValue) => invoke<void>("flight_set_start_value", { value }),
+  flightImport: (path: string, mode: FlightMode) => invoke<FlightImport>("flight_import", { path, mode }),
+  /** Saves the original file of the chosen recording. */
+  flightExportIgc: (id: string, path: string) => invoke<void>("flight_export_igc", { id, path }),
+  /** Resolves with the flight the recording is in now. */
+  flightAnswer: (recording: string, flight: string, same: boolean) =>
+    invoke<string>("flight_answer", { recording, flight, same }),
+  flightChoose: (flight: string, recording: string) => invoke<void>("flight_choose", { flight, recording }),
+  /** Resolves with the new flight. */
+  flightDetach: (flight: string, recording: string) => invoke<string>("flight_detach", { flight, recording }),
+  /** `times`: takeoff and landing; `null` goes back to the detected ones. */
+  flightSetTimes: (flight: string, recording: string, times: [number, number] | null) =>
+    invoke<void>("flight_set_times", { flight, recording, times }),
+  flightConfirm: (flight: string) => invoke<void>("flight_confirm", { flight }),
 
   locationStartReplay: (path: string, speed: number) => invoke<void>("location_start_replay", { path, speed }),
   locationStartGpsd: () => invoke<void>("location_start_gpsd", { address: null }),

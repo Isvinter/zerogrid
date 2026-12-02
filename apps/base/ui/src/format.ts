@@ -1,6 +1,7 @@
 /** Presentation of numbers and dates. Values come from the core as SI units. */
 import type { TrackStats } from "./api";
 import { currentLocale, t, type MessageKey } from "./i18n";
+import { localDay } from "./tour-filter";
 
 const number = (value: number, digits: number): string =>
   value.toLocaleString(currentLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -21,8 +22,39 @@ export function hours(seconds: number): string {
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} h`;
 }
 
+/** The minutes of a time such as "2:05"; `null` if it is not one. */
+export function parseHours(text: string): number | null {
+  const parts = /^(\d{1,6}):([0-5]\d)$/.exec(text.trim());
+  return parts ? Number(parts[1]) * 60 + Number(parts[2]) : null;
+}
+
+/** The local time of day as a time field has it, such as "13:05" or "13:05:09". */
+export function localTime(ms: number, seconds: boolean): string {
+  const date = new Date(ms);
+  const parts = [date.getHours(), date.getMinutes(), ...(seconds ? [date.getSeconds()] : [])];
+  return parts.map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+/**
+ * When it is this local time, as from `localTime`, on the day `YYYY-MM-DD`: the
+ * first time, if the clock goes back there; `null` if it never is.
+ */
+export function localInstant(date: string, time: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}(:\d{2})?$/.test(time)) return null;
+  const ms = new Date(`${date}T${time}`).getTime();
+  // Days such as 02-31 may become others, and times that are left out later ones.
+  return !Number.isNaN(ms) && localDay(ms) === date && localTime(ms, time.length > 5) === time ? ms : null;
+}
+
 export function speed(metresPerSecond: number): string {
   return `${number(metresPerSecond * 3.6, 1)} km/h`;
+}
+
+/** Climb with a plus, sink with a minus, such as "−2,1 m/s". */
+export function climb(metresPerSecond: number): string {
+  const size = number(Math.abs(metresPerSecond), 1);
+  const sign = size === number(0, 1) ? "" : metresPerSecond > 0 ? "+" : "−";
+  return `${sign}${size} m/s`;
 }
 
 export function elevation(metres: number | null): string {

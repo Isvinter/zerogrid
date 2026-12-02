@@ -185,9 +185,10 @@ export class NotesTab {
   }
 
   /** Finishes the saves of a tour about to be deleted. */
-  private async saveTour(id: string): Promise<void> {
+  private async saveTour(id: string): Promise<boolean> {
     if (this.detail?.record.id === id) this.save(true);
     await this.saves;
+    return true;
   }
 
   /** Drops what is left of a deleted tour, also what was typed while it was deleted. */

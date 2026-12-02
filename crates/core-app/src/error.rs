@@ -1,3 +1,4 @@
+use flight_core::flight_recording::RecordingError;
 use thiserror::Error;
 
 /// Errors of application services.
@@ -31,6 +32,21 @@ pub enum AppError {
     NothingInterrupted,
     #[error("the file does not say which activity the track is; choose one")]
     ActivityRequired,
+    #[error("this is only possible with tours, not with flights")]
+    FlightActivity,
+    #[error("the flight cannot be stored or changed like this: {0}")]
+    FlightInvalid(&'static str),
+    #[error(transparent)]
+    FlightRecording(#[from] RecordingError),
+    #[error("the file is too large for a flight")]
+    FlightTooLarge,
+    #[error("the question whether it is the same flight has changed")]
+    FlightQuestionChanged,
+    /// It cannot be read or written, or is not the one that was imported.
+    #[error("flight file: {0}")]
+    FlightFile(String),
+    #[error("exports cannot go into the folder of the original flight files")]
+    FlightExportFolder,
     #[error("no such section, or a rest, whose activity cannot be set")]
     InvalidSection,
     #[error("a photo or note needs a fitting kind, source, file and text")]
@@ -45,7 +61,7 @@ pub enum AppError {
     MediaEntry(String),
     #[error("not enough free space for the package")]
     ExportNoSpace,
-    #[error("the package cannot be written: {0}")]
+    #[error("the export cannot be written: {0}")]
     Export(String),
     #[error("not a tour package: {0}")]
     TourPackage(String),
@@ -129,6 +145,14 @@ impl AppError {
             AppError::RecordingActive => "recording_active",
             AppError::NothingInterrupted => "nothing_interrupted",
             AppError::ActivityRequired => "activity_required",
+            AppError::FlightActivity => "flight_activity",
+            AppError::FlightInvalid(_) => "flight_invalid",
+            AppError::FlightRecording(RecordingError::NoDate) => "flight_no_date",
+            AppError::FlightRecording(RecordingError::TooFewPoints) => "flight_too_few_points",
+            AppError::FlightTooLarge => "flight_too_large",
+            AppError::FlightQuestionChanged => "flight_question_changed",
+            AppError::FlightFile(_) => "flight_file",
+            AppError::FlightExportFolder => "flight_export_folder",
             AppError::InvalidSection => "invalid_section",
             AppError::InvalidMedia => "invalid_media",
             AppError::MediaFile(_) | AppError::MediaNoSpace(_) | AppError::MediaEntry(_) => {

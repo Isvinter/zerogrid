@@ -6,6 +6,7 @@ mod commands;
 mod data_adoption;
 mod error;
 mod events;
+mod flights;
 mod heif;
 mod media;
 mod selftest;
@@ -130,6 +131,17 @@ fn main() -> ExitCode {
             tours::media_set_text,
             tours::media_delete,
             tours::media_delete_audio,
+            flights::tours_overview,
+            flights::flight_add,
+            flights::flight_change,
+            flights::flight_set_start_value,
+            flights::flight_import,
+            flights::flight_export_igc,
+            flights::flight_answer,
+            flights::flight_choose,
+            flights::flight_detach,
+            flights::flight_set_times,
+            flights::flight_confirm,
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,
@@ -141,6 +153,8 @@ fn main() -> ExitCode {
             commands::location_stop,
             commands::selftest_shell,
             commands::selftest_tours,
+            commands::selftest_flights,
+            commands::selftest_flight_file,
             close::close_watched,
             close::close_answer,
             commands::selftest_close,

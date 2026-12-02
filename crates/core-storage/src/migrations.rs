@@ -156,6 +156,57 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (base_id, tour_id)
     ) STRICT;
     ",
+    // 8: the flight log. A flight is a track of the activity `flight` plus a row
+    // here. Recordings and answered pairs carry no foreign key to a track, so a
+    // purged track leaves nothing that blocks it.
+    "
+    CREATE TABLE flights (
+        track_id    BLOB PRIMARY KEY NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+        by_hand     INTEGER NOT NULL,
+        confirmed   INTEGER NOT NULL,
+        date        TEXT,
+        start_ms    INTEGER,
+        duration_s  INTEGER,
+        pilot       TEXT,
+        glider      TEXT,
+        launch      TEXT,
+        launch_text TEXT,
+        takeoff_site TEXT,
+        landing_site TEXT,
+        active      BLOB,
+        data_json   TEXT,
+        edited_at   INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE TABLE flight_recordings (
+        seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+        id          BLOB UNIQUE NOT NULL,
+        sha256      BLOB NOT NULL,
+        track_id    BLOB,
+        waiting     INTEGER NOT NULL,
+        asked       BLOB,
+        deleted     INTEGER NOT NULL,
+        file_name   TEXT NOT NULL,
+        device      TEXT,
+        pilot       TEXT,
+        glider      TEXT,
+        damaged     INTEGER NOT NULL,
+        first_ms    INTEGER NOT NULL,
+        last_ms     INTEGER NOT NULL,
+        detected_start_ms INTEGER NOT NULL,
+        detected_end_ms   INTEGER NOT NULL,
+        note        TEXT NOT NULL,
+        start_ms    INTEGER,
+        end_ms      INTEGER
+    ) STRICT;
+    CREATE INDEX flight_recordings_track ON flight_recordings (track_id);
+
+    CREATE TABLE flight_apart (
+        recording_id BLOB NOT NULL,
+        track_id     BLOB NOT NULL,
+        PRIMARY KEY (recording_id, track_id)
+    ) STRICT;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -175,4 +226,101 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::*;
+
+    /// Every table and index of `sqlite_master` and every row of every table.
+    fn snapshot(conn: &Connection) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stmt = conn
+            .prepare(
+                "SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master
+                 WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .unwrap();
+        let masters: Vec<(String, String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (kind, name, table, sql) in masters {
+            out.push(format!("{kind}|{name}|{table}|{sql}"));
+            if kind != "table" {
+                continue;
+            }
+            let mut rows = conn
+                .prepare(&format!("SELECT * FROM \"{name}\" ORDER BY 1, 2"))
+                .unwrap();
+            let columns = rows.column_count();
+            let dump: Vec<String> = rows
+                .query_map([], |r| {
+                    let mut cells = Vec::new();
+                    for i in 0..columns {
+                        let value: rusqlite::types::Value = r.get(i)?;
+                        cells.push(format!("{value:?}"));
+                    }
+                    Ok(cells.join(","))
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            out.extend(dump.into_iter().map(|row| format!("{name}: {row}")));
+        }
+        out
+    }
+
+    #[test]
+    fn migration_8_only_adds() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (index, sql) in MIGRATIONS.iter().take(7).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", index as u32 + 1)
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO tracks (id, name, activity, state, created_at, updated_at)
+                 VALUES (x'01', 'Ride', 'bike', 'finished', 5, 6);
+             INSERT INTO track_segments (id, track_id, seq, created_at, activity, reason)
+                 VALUES (x'02', x'01', 0, 5, 'bike', 'start');
+             INSERT INTO track_points (segment_id, seq, lat, lon, time_ms)
+                 VALUES (x'02', 0, 47.0, 11.0, 100);
+             INSERT INTO track_media (id, track_id, kind, source, file, created_at, updated_at)
+                 VALUES (x'03', x'01', 'photo', 'camera', 'media/a.jpg', 5, 6);
+             INSERT INTO settings (key, value, updated_at) VALUES ('unit', 'metric', 5);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+        for table in [
+            "tracks",
+            "track_segments",
+            "track_points",
+            "track_media",
+            "settings",
+        ] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 8);
+        let after = snapshot(&conn);
+        for row in &before {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+        let added: Vec<&String> = after.iter().filter(|r| !before.contains(r)).collect();
+        for table in ["flights", "flight_recordings", "flight_apart"] {
+            assert!(
+                added
+                    .iter()
+                    .any(|r| r.starts_with(&format!("table|{table}|"))),
+                "{table} missing"
+            );
+        }
+        // Only new tables and what SQLite makes for them: no row of an old table.
+        assert!(added.iter().all(|r| !r.contains(": ")), "{added:?}");
+    }
 }

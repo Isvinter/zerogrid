@@ -16,7 +16,7 @@ use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::app::now_ms;
+use crate::app::{no_flight, now_ms};
 use crate::{App, AppError, SectionDetail, TrackDetail};
 
 /// `format` of every `tour.json`.
@@ -335,6 +335,7 @@ fn activity_label(activity: Activity) -> &'static str {
         Activity::Hike => "Wandern",
         Activity::SkiTour => "Skitour",
         Activity::Other => "Keine Angabe",
+        Activity::Flight => "Flug",
     }
 }
 
@@ -421,15 +422,20 @@ impl TourContent {
 
 impl App {
     /// Reads what goes into the package of a tour. Not for the track being
-    /// recorded. Each step holds the app's lock only while it reads, so the
+    /// recorded, nor for flights: [`AppError::FlightActivity`]. Each step holds the app's lock only while it reads, so the
     /// tour may change in between.
     pub(crate) fn tour_content(
         &self,
         id: Uuid,
         utc_offset_min: i32,
     ) -> Result<TourContent, AppError> {
-        if self.shared.inner().recording_track() == Some(id) {
-            return Err(AppError::RecordingActive);
+        {
+            let inner = self.shared.inner();
+            if inner.recording_track() == Some(id) {
+                return Err(AppError::RecordingActive);
+            }
+            // First, as the rest cannot be read of a damaged flight.
+            no_flight(inner.storage.track(id)?.activity)?;
         }
         let detail = self.track_detail(id)?;
         let segment_ids = self.section_ids(id)?;
@@ -463,7 +469,8 @@ impl App {
 
     /// Writes a tour as a ZIP package to `dest`, replacing a file there; see
     /// [`tour_manifest`] and [`notes_markdown`]. `utc_offset_min` is the offset
-    /// of local time for the readable notes. Not for the track being recorded.
+    /// of local time for the readable notes. Not for the track being recorded,
+    /// nor for flights: [`AppError::FlightActivity`].
     pub fn export_tour(&self, id: Uuid, dest: &Path, utc_offset_min: i32) -> Result<(), AppError> {
         // Writing a package of gigabytes must not hold up a recording, so it
         // happens without the app's lock.

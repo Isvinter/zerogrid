@@ -1,6 +1,6 @@
 /**
- * The photos of the selected tour: pins on the map, the filmstrip under the
- * map, the large view floating on the right and the hover window of a pin.
+ * The photos of the selected tour: pins on the map, the filmstrip over or
+ * below the map, the large view floating on the right and the hover window of a pin.
  */
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
@@ -164,6 +164,29 @@ export class PhotoStrip {
     this.renderStrip();
   }
 
+  /** Puts the filmstrip into `target`, or with `null` over the map. */
+  dock(target: HTMLElement | null): void {
+    const strip = $("filmstrip");
+    if (strip.parentElement === (target ?? $("map-wrap"))) return;
+    // Both are lost with the move.
+    const scroll = strip.scrollLeft;
+    const focus = document.activeElement;
+    if (target) target.append(strip);
+    else $("photo-hover").after(strip);
+    strip.scrollLeft = scroll;
+    if (focus instanceof HTMLElement && strip.contains(focus)) focus.focus({ preventScroll: true });
+  }
+
+  /** Scrolls the filmstrip to the photo shown large, which may have been opened while the strip was hidden. */
+  showSelected(): void {
+    document.querySelector("#filmstrip button.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** Lets the user choose photos and adds them to the selected tour. */
+  add(): void {
+    this.action(() => this.addPhotos())();
+  }
+
   /** The selected tour or its photos changed. */
   private update(detail: TrackDetail | null): void {
     const sameTour = detail !== null && detail.record.id === this.detail?.record.id;
@@ -218,7 +241,7 @@ export class PhotoStrip {
     add.textContent = "＋";
     add.title = t("photos.add");
     add.setAttribute("aria-label", t("photos.add"));
-    add.addEventListener("click", this.action(() => this.addPhotos()));
+    add.addEventListener("click", () => this.add());
     strip.replaceChildren(
       ...this.photos.map((media) => {
         const id = media.record.id;
@@ -262,7 +285,9 @@ export class PhotoStrip {
 
   private visibleMiddleOffset(): [number, number] {
     const [map, viewer, strip] = ["map", "photo-viewer", "filmstrip"].map((id) => $(id).getBoundingClientRect());
-    return freeMiddleOffset(map!, viewer!, strip!);
+    // Below the map the filmstrip covers nothing of it.
+    const below = new DOMRect(map!.left, map!.bottom, map!.width, 0);
+    return freeMiddleOffset(map!, viewer!, $("map-wrap").contains($("filmstrip")) ? strip! : below);
   }
 
   private renderViewer(): void {

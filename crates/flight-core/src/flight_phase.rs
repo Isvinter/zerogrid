@@ -62,7 +62,7 @@ pub struct PhaseSample {
 impl PhaseSample {
     /// Calm enough to be standing in a landing field. Unknown speed is not calm (no
     /// landing from missing data); unknown climb or height do not object.
-    fn is_calm(&self) -> bool {
+    pub fn is_calm(&self) -> bool {
         self.ground_speed_mps
             .is_some_and(|speed| speed < LANDING_SPEED_MPS)
             && self

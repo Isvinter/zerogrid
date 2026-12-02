@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use core_storage::{Aborted, PairedBaseRow, Presence, SentRow, Storage, StorageError, TrackState};
+use core_storage::{Aborted, PairedBaseRow, Presence, SentRow, Storage, StorageError, TrackRecord};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -620,10 +620,10 @@ impl Outbox {
         Ok(Entry::read(row.as_ref()))
     }
 
-    pub(super) fn track_state(&self, tour: Uuid) -> Result<TrackState, OutboxError> {
+    pub(super) fn track(&self, tour: Uuid) -> Result<TrackRecord, OutboxError> {
         let inner = self.shared.inner();
         self.read(&inner.storage, tour)?;
-        Ok(inner.storage.track(tour)?.state)
+        Ok(inner.storage.track(tour)?)
     }
 
     pub(super) fn entry(&self, tour: Uuid) -> Result<Entry, OutboxError> {

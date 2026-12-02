@@ -27,7 +27,7 @@ use core_app::{
 use core_gpx::{GpxDocument, parse_gpx, write_gpx};
 use core_location::{Fix, SourceStatus};
 use core_storage::{MediaKind, MediaSource};
-use core_track::SegmentReason;
+use core_track::{Activity, SegmentReason};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
@@ -690,7 +690,7 @@ fn unchanged_tours_never_count_as_changed() {
             9,
         ),
     ];
-    for activity in Activity::ALL {
+    for activity in Activity::TOURS {
         for reason in SegmentReason::ALL {
             let section = format!(
                 "<extensions><zg:section activity=\"{}\" reason=\"{}\"/></extensions>",
@@ -707,7 +707,7 @@ fn unchanged_tours_never_count_as_changed() {
          <trk><name>T</name>{}</trk></gpx>",
         parts.concat()
     );
-    for activity in Activity::ALL {
+    for activity in Activity::TOURS {
         let p = pair(&format!("unchanged-{}", activity.as_str()));
         let id = p.a.import_gpx(&gpx, Some(activity)).unwrap()[0].id;
         let zip = p.dir.join("out/tour.zip");
@@ -844,6 +844,37 @@ fn not_a_package_is_refused_and_leaves_nothing() {
     let not_zip = p.dir.join("out/not.zip");
     std::fs::write(&not_zip, "just text").unwrap();
     assert_refused(&p, &not_zip);
+}
+
+#[test]
+fn package_with_flight_is_refused() {
+    let p = pair("flight-package");
+    let tour = build_tour(&p.a);
+    let zip = export(&p, &tour, "tour.zip");
+
+    type Edit = fn(&mut TourManifest, &mut GpxDocument);
+    let edits: [(&str, Edit); 4] = [
+        ("tour", |m, _| m.tour.activity = Activity::Flight),
+        ("list", |m, _| m.tour.activities.push(Activity::Flight)),
+        ("section", |m, _| m.sections[0].activity = "flight".into()),
+        ("gpx", |_, gpx| {
+            gpx.tracks[0].segments[0].activity = Some(Activity::Flight)
+        }),
+    ];
+    for (name, edit) in edits {
+        let bad = p.dir.join(format!("out/flight-{name}.zip"));
+        std::fs::copy(&zip, &bad).unwrap();
+        rewrite(&bad, |manifest, gpx, _| edit(manifest, gpx));
+        for mode in [
+            ImportMode::Default,
+            ImportMode::ReplaceTrack,
+            ImportMode::Recreate,
+        ] {
+            let err = p.b.import_tour(&bad, mode).unwrap_err();
+            assert!(matches!(err, AppError::TourPackage(_)), "{name}: {err:?}");
+        }
+        assert_refused(&p, &bad);
+    }
 }
 
 #[test]

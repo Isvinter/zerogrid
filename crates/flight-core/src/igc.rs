@@ -22,6 +22,10 @@ const LINE_ENDING: &str = "\r\n";
 /// Length of the fixed part of a B record.
 const FIX_RECORD_LEN: usize = 35;
 
+/// IGC comment record (`L`, then a three-letter code; `XZG` because ZeroGrid has no
+/// manufacturer code of its own) marking a session saved without a detected takeoff.
+pub const NO_TAKEOFF_MARK: &str = "LXZG NO TAKEOFF DETECTED";
+
 /// A complete IGC file as a list of records in file order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IgcFile {
@@ -105,24 +109,7 @@ impl IgcFile {
 
     /// Parses the text of an IGC file. Empty lines are skipped.
     pub fn parse(text: &str) -> Result<Self, IgcError> {
-        let mut records = Vec::new();
-        // `lines()` splits at "\n" and also strips a preceding "\r".
-        for (index, line) in text.lines().enumerate() {
-            if line.is_empty() {
-                continue;
-            }
-            let record = if line.starts_with('B') {
-                let fix = parse_fix(line).map_err(|kind| IgcError {
-                    line: index + 1,
-                    kind,
-                })?;
-                Record::Fix(fix)
-            } else {
-                Record::Other(line.to_owned())
-            };
-            records.push(record);
-        }
-        Ok(IgcFile { records })
+        read_records(text, Err)
     }
 
     /// Parses the raw bytes of an IGC file.
@@ -130,14 +117,19 @@ impl IgcFile {
     /// The specification only allows ASCII, but real files sometimes contain names in
     /// Latin-1. If the bytes are not valid UTF-8 they are interpreted as Latin-1.
     pub fn parse_bytes(bytes: &[u8]) -> Result<Self, IgcError> {
-        match std::str::from_utf8(bytes) {
-            Ok(text) => Self::parse(text),
-            Err(_) => {
-                // Every Latin-1 byte maps to the Unicode code point of the same number.
-                let text: String = bytes.iter().map(|&byte| char::from(byte)).collect();
-                Self::parse(&text)
-            }
-        }
+        Self::parse(&decode(bytes))
+    }
+
+    /// Like [`IgcFile::parse_bytes`], but skips damaged B records; returns how many there
+    /// were.
+    pub fn parse_lenient(bytes: &[u8]) -> (IgcFile, u32) {
+        let mut damaged = 0;
+        let file = read_records(&decode(bytes), |_| {
+            damaged += 1;
+            Ok(())
+        })
+        .expect("the handler accepts every error");
+        (file, damaged)
     }
 
     /// The flight date from the date header, if the file has a valid one.
@@ -206,6 +198,42 @@ impl fmt::Display for IgcFix {
             self.extension,
         )
     }
+}
+
+/// UTF-8 text, or the bytes read as Latin-1 (every byte maps to the code point of the
+/// same number).
+fn decode(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.into(),
+        Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
+    }
+}
+
+/// Reads the lines; `on_error` decides for each damaged B record whether to fail
+/// (`Err`) or to skip it (`Ok`).
+fn read_records(
+    text: &str,
+    mut on_error: impl FnMut(IgcError) -> Result<(), IgcError>,
+) -> Result<IgcFile, IgcError> {
+    let mut records = Vec::new();
+    // `lines()` splits at "\n" and also strips a preceding "\r".
+    for (index, line) in text.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('B') {
+            match parse_fix(line) {
+                Ok(fix) => records.push(Record::Fix(fix)),
+                Err(kind) => on_error(IgcError {
+                    line: index + 1,
+                    kind,
+                })?,
+            }
+        } else {
+            records.push(Record::Other(line.to_owned()));
+        }
+    }
+    Ok(IgcFile { records })
 }
 
 /// Splits an angle into whole degrees and thousandths of arc minutes, ignoring the sign.

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use core_gpx::parse_gpx;
 use core_storage::{MediaKind, NewMedia, Presence, Storage, TrackRecord};
-use core_track::{StatsParams, Track, compute_section_stats};
+use core_track::{Activity, StatsParams, Track, compute_section_stats};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -154,6 +154,18 @@ pub(crate) fn open_package(zip: &Path) -> Result<Package, AppError> {
     let unique: HashSet<Uuid> = manifest.sections.iter().map(|s| s.id).collect();
     if unique.len() != manifest.sections.len() {
         return Err(invalid("`tour.json` names a section twice"));
+    }
+    // Flights are never taken over from a package, whatever part names one.
+    let flight = Activity::Flight;
+    if manifest.tour.activity == flight
+        || manifest.tour.activities.contains(&flight)
+        || manifest
+            .sections
+            .iter()
+            .any(|s| s.activity == flight.as_str())
+        || track.segments.iter().any(|s| s.activity == Some(flight))
+    {
+        return Err(invalid("a package cannot hold a flight"));
     }
     let track = Track {
         name: manifest.tour.name.clone(),
@@ -308,6 +320,7 @@ pub(crate) fn import_tour_in(
             return Err(AppError::RecordingActive);
         }
         let presence = inner.storage.track_presence(id)?;
+        refuse_flight(&inner.storage, id)?;
         if presence == Presence::Deleted && mode != ImportMode::Recreate {
             return Ok(deleted(&package.manifest));
         }
@@ -411,6 +424,7 @@ fn store_locked(
     let now = now_ms();
 
     let presence = storage.track_presence(id)?;
+    refuse_flight(storage, id)?;
     // Media of the whole tour, which a replaced track leaves there. Replacing
     // moves media of sections that are gone there too, so this comes first.
     let mut whole_tour = HashSet::new();
@@ -526,6 +540,14 @@ fn store_locked(
             track_changed,
         },
     })
+}
+
+/// A flight in Base, live or deleted, is never replaced by a tour of its id.
+fn refuse_flight(storage: &Storage, id: Uuid) -> Result<(), AppError> {
+    match storage.stored_activity(id)? {
+        Some(Activity::Flight) => Err(AppError::FlightActivity),
+        _ => Ok(()),
+    }
 }
 
 fn deleted(manifest: &TourManifest) -> TourImport {
@@ -684,5 +706,88 @@ mod tests {
             assert_eq!(photo(&bad), None, "{bad}");
         }
         assert_eq!(voice(&format!("notizen/{id}.mp3")), None);
+    }
+
+    /// A package with the id of a flight in Base, live or deleted, is refused
+    /// in every mode; the flight stays as it is.
+    #[test]
+    fn a_flight_keeps_its_activity() {
+        use core_track::{Activity, Segment, TrackPoint};
+
+        const GPX: &str = r#"<gpx><trk><type>hike</type><trkseg><trkpt lat="47" lon="11"><time>2026-01-01T00:00:00Z</time></trkpt><trkpt lat="47.001" lon="11"><time>2026-01-01T00:01:00Z</time></trkpt></trkseg></trk></gpx>"#;
+        struct Quiet;
+        impl crate::AppListener for Quiet {
+            fn on_position(&self, _: &core_location::Fix) {}
+            fn on_recording(&self, _: &crate::RecordingStatus) {}
+            fn on_source_status(&self, _: &core_location::SourceStatus) {}
+            fn on_error(&self, _: &str) {}
+        }
+        let dir =
+            std::env::temp_dir().join(format!("core-app-flight-keeps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["a", "b"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let open = |sub: &str| {
+            App::open(
+                &dir.join(sub).join("app.sqlite"),
+                std::sync::Arc::new(Quiet),
+            )
+            .unwrap()
+        };
+        let (trail, base) = (open("a"), open("b"));
+        let id = trail.import_gpx(GPX, None).unwrap()[0].id;
+        let zip = dir.join("tour.zip");
+        trail.export_tour(id, &zip, 60).unwrap();
+
+        // The flight in Base has the id of the package's tour.
+        let track = Track {
+            name: None,
+            activity: Some(Activity::Flight),
+            segments: vec![Segment {
+                points: vec![TrackPoint::new(45.5, -20.0), TrackPoint::new(45.51, -20.0)],
+                activity: None,
+                reason: core_track::SegmentReason::Start,
+            }],
+        };
+        let section = Uuid::now_v7();
+        let (stats, _) = compute_section_stats(&track, StatsParams::for_activity);
+        base.shared
+            .inner()
+            .storage
+            .import_track_with_ids(id, &[section], &track, Activity::Flight, &stats, now_ms())
+            .unwrap();
+
+        let modes = [
+            ImportMode::Default,
+            ImportMode::ReplaceTrack,
+            ImportMode::Recreate,
+        ];
+        let check = |when: &str| {
+            for mode in modes {
+                let err = base.import_tour(&zip, mode).unwrap_err();
+                assert_eq!(err.code(), "flight_activity", "{when} {mode:?}");
+            }
+        };
+        check("live");
+        for activity in [Activity::Hike, Activity::Flight] {
+            assert_eq!(
+                base.set_track_activity(id, activity).unwrap_err().code(),
+                "flight_activity"
+            );
+            assert_eq!(
+                base.set_section_activity(id, 0, activity)
+                    .unwrap_err()
+                    .code(),
+                "flight_activity"
+            );
+        }
+        assert_eq!(base.list_tracks().unwrap()[0].activity, Activity::Flight);
+
+        // Deleted: no tour comes back from a package, and Base is not asked.
+        base.delete_track(id).unwrap();
+        check("deleted");
+        assert!(base.list_tracks().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

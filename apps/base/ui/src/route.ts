@@ -18,13 +18,14 @@ import {
   type RouteOptionKey,
   type RouteOptions,
   type RoutePlan,
+  type RoutePoint,
   type RouteRecord,
   type SourceStatus,
 } from "./api";
 import { distance, elevation, hours, renderRows } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { MapView } from "./map";
-import { renderProfileChart } from "./profile-chart";
+import { DISTANCE_AXIS, renderProfileChart } from "./profile-chart";
 import { FAILED_COLOR, PROFILE_COLORS } from "./profile-colors";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -493,7 +494,7 @@ export class RoutePanel {
     const stageEnds = plan.request.stage_ends.map((end) =>
       plan.elevation.reduce((at, p) => (p.leg < end ? Math.max(at, p.distance_m) : at), 0),
     );
-    renderProfileChart($("route-chart"), plan.elevation, (point) => this.view.showProfileCursor(point), {
+    renderProfileChart<RoutePoint>($("route-chart"), plan.elevation, (point) => this.view.showProfileCursor(point), DISTANCE_AXIS, {
       colorOf: (point) => PROFILE_COLORS[plan.legs[point.leg]?.profile ?? "manual"],
       stageEnds,
     });

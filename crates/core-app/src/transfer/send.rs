@@ -31,7 +31,7 @@ use super::wire::{
     self, BeginUpload, CompareReply, CompareState, PairCode, PairRequest, Secret, UploadReply,
     UploadState,
 };
-use crate::app::now_ms;
+use crate::app::{no_flight, now_ms};
 use crate::package::{TourContent, io_error};
 use crate::transfer::package_marks;
 use crate::{App, AppError, TourMarks, TransferError};
@@ -589,9 +589,11 @@ impl Sender<'_> {
 
     fn begin(&mut self, tour: &TourToSend) -> Result<(), End> {
         let id = tour.track_id;
-        if self.outbox.track_state(id)? != TrackState::Finished {
+        let track = self.outbox.track(id)?;
+        if track.state != TrackState::Finished {
             return Err(AppError::RecordingActive.into());
         }
+        no_flight(track.activity)?;
         for _ in 0..ATTEMPTS {
             self.importing = false;
             self.check()?;
