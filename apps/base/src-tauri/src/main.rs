@@ -1,5 +1,6 @@
 //! Desktop shell. Contains wiring only; all logic lives in the `core-*` crates.
 
+mod airspace;
 mod build;
 mod close;
 mod commands;
@@ -79,6 +80,7 @@ fn main() -> ExitCode {
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
             app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));
+            app.manage(airspace::AirspaceStore::new(&dir));
             app.manage(whisper::Whisper::default());
             app.manage(close::Closing::default());
             // Created here, not from the config: with a data directory override the
@@ -165,6 +167,9 @@ fn main() -> ExitCode {
             share::selftest_share,
             share::selftest_fetch,
             share::share_set_autostart,
+            airspace::airspace_overview,
+            airspace::airspace_update,
+            airspace::airspaces_at,
             transfer::transfer_pair_start,
             transfer::transfer_pair_close,
             transfer::transfer_pair_check,

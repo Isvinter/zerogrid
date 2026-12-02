@@ -16,6 +16,7 @@ valhalla = ["core-app/valhalla"]
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
+airspace-store.workspace = true
 core-app.workspace = true
 core-gpx.workspace = true
 core-location.workspace = true
@@ -26,6 +27,7 @@ core-storage.workspace = true
 core-track.workspace = true
 core-transfer.workspace = true
 dirs = "7"
+flight-core.workspace = true
 region-builder.workspace = true
 serde.workspace = true
 serde_json.workspace = true
