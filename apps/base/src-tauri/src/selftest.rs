@@ -5,7 +5,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 use crate::DATA_DIR_ENV;
-use crate::commands::{SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTS_ENV, SELFTEST_TOURS_ENV};
+use crate::commands::{
+    SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV, SELFTEST_FLIGHTS_ENV, SELFTEST_TOURS_ENV,
+};
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
 
@@ -36,6 +38,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_TOURS_ENV,
         SELFTEST_TRANSFER_ENV,
         SELFTEST_FLIGHTS_ENV,
+        SELFTEST_FLIGHTMAP_ENV,
     ]
     .into_iter()
     .any(is_set)

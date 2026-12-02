@@ -372,6 +372,54 @@ pub fn selftest_flight_file(name: String, text: String) -> CommandResult<String>
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Set to the folder `fixtures` to run the self-test of the flight map on start,
+/// report and exit (see README).
+pub(crate) const SELFTEST_FLIGHTMAP_ENV: &str = "OUTDOOR_SELFTEST_FLIGHTMAP";
+
+#[tauri::command]
+pub fn selftest_flightmap() -> Option<String> {
+    std::env::var(SELFTEST_FLIGHTMAP_ENV).ok()
+}
+
+/// Copies `fixtures/regions/mini` into the regions folder of `data`, before the core
+/// opens it (it reads the regions only then). Only in the flight map self-test.
+pub fn selftest_flightmap_region(data: &Path) -> Result<(), String> {
+    let Ok(fixtures) = std::env::var(SELFTEST_FLIGHTMAP_ENV) else {
+        return Ok(());
+    };
+    crate::selftest::check()?;
+    let region = data.join("regions").join("mini");
+    std::fs::create_dir_all(&region).map_err(|e| format!("regions: {e}"))?;
+    let source = Path::new(&fixtures).join("regions").join("mini");
+    for entry in std::fs::read_dir(&source).map_err(|e| format!("{}: {e}", source.display()))? {
+        let entry = entry.map_err(|e| format!("mini: {e}"))?;
+        std::fs::copy(entry.path(), region.join(entry.file_name()))
+            .map_err(|e| format!("mini: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Copies the invented airspaces from `fixtures` into the data folder; the region
+/// came at the start, see `selftest_flightmap_region`. Only in that self-test.
+#[tauri::command]
+pub fn selftest_flightmap_prepare(fixtures: String) -> CommandResult<()> {
+    if std::env::var_os(SELFTEST_FLIGHTMAP_ENV).is_none() {
+        let reason = format!("{SELFTEST_FLIGHTMAP_ENV} is not set");
+        return Err(CommandError::task(&reason));
+    }
+    crate::selftest::check().map_err(|reason| CommandError::task(&reason))?;
+    let data = std::env::var_os(crate::DATA_DIR_ENV).unwrap_or_default();
+    let airspace = Path::new(&data).join("airspace");
+    std::fs::create_dir_all(&airspace).map_err(|e| CommandError::io("airspace", &e))?;
+    let file = "sylvenstein-test.txt";
+    std::fs::copy(
+        Path::new(&fixtures).join("flights-map").join(file),
+        airspace.join(file),
+    )
+    .map_err(|e| CommandError::io(file, &e))?;
+    Ok(())
+}
+
 /// Set to `<zip>;<mode>` to type into a note of the tour package on start and
 /// close the window at once (see README).
 pub(crate) const SELFTEST_CLOSE_ENV: &str = "OUTDOOR_SELFTEST_CLOSE";

@@ -51,6 +51,15 @@ Tabelle oben.
 Der Stil „OpenFreeMap (online)“ lädt gehostete OpenMapTiles-Kacheln von openfreemap.org
 (Daten ODbL). Er ist nur als Vergleich gedacht; alles andere arbeitet ohne Netz.
 
+### Lufträume (ZeroGrid Sky und Base)
+
+| Inhalt | Quelle | Lizenz | Nennung | Verwendung |
+|---|---|---|---|---|
+| Lufträume (Umrisse, Höhengrenzen, Funkfrequenzen) | openAIP, öffentlicher Export `storage.openaip.net/openaip-system-exports` | CC BY-NC 4.0 (nicht-kommerziell) | „Lufträume © openAIP (CC BY-NC 4.0)“, an der Karte und in den Einstellungen | Anzeige auf dem Gerät; Laden nur auf Knopfdruck, die Dateien liegen im Datenordner und nicht im Repository, keine Weitergabe |
+
+Base nutzt dieselben Daten wie Sky (Ordner `airspace` im Datenordner). Die erfundenen
+Testlufträume in `fixtures/flights-map/` sind keine echten Lufträume.
+
 ### Thermikkarte (nur ZeroGrid Sky)
 
 | Inhalt | Quelle | Lizenz | Nennung | Verwendung |

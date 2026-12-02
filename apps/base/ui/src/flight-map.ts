@@ -63,4 +63,6 @@ export const AUTO_CASES: AutoCase[] = [
   { name: "area selection keeps the saved style", state: { saved: "topo" }, input: { ...base, current: "online", flightShown: false, areaSelection: true }, style: null, after: { saved: "topo" } },
   { name: "already flying saves nothing", state: none, input: { ...base, current: "flying" }, style: null, after: none },
   { name: "toggle off without a switch changes nothing", state: none, input: { ...base, enabled: false }, style: null, after: none },
+  { name: "flight left for a flying map is restored when it lies outside the regions", state: { saved: "topo" }, input: { ...base, current: "flying", inRegions: false }, style: "topo", after: none },
+  { name: "another style set meanwhile is not overwritten", state: { saved: "topo" }, input: { ...base, current: "winter", flightShown: false }, style: null, after: none },
 ];
