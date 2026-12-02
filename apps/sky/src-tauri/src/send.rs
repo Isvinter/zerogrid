@@ -168,6 +168,33 @@ fn transfer_dir(app_data_dir: &Path, smoke_test: bool) -> PathBuf {
     }
 }
 
+/// Creates the transfer folder and keeps it out of the device's backup (on iOS;
+/// elsewhere only the folder is created). Waits for the main thread on iOS, so never
+/// call it there. A failure is only logged: it is tried again at the next start and
+/// at the next pairing.
+fn keep_out_of_backup(app: &AppHandle, dir: Option<&Path>) {
+    let Some(dir) = dir else { return };
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        eprintln!("could not create the transfer folder: {error}");
+        return;
+    }
+    if let Err(error) = app.vario_sensors().exclude_from_backup(dir) {
+        eprintln!("could not keep the transfer folder out of the backup: {error}");
+    }
+}
+
+/// At every start, off the main thread: keeps the transfer folder out of the backup,
+/// also when it was not at pairing (a failed call, or a pairing of an older build).
+pub fn keep_out_of_backup_on_start(app: &AppHandle) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("transfer-backup".to_owned())
+        .spawn(move || keep_out_of_backup(&app, app.state::<Transfer>().dir.as_deref()));
+    if let Err(error) = spawned {
+        eprintln!("could not start keeping the transfer folder out of the backup: {error}");
+    }
+}
+
 // --- codes ---------------------------------------------------------------------------
 
 /// What a scanned QR code is for.
@@ -283,16 +310,13 @@ pub async fn pair_base(app: AppHandle, code: String) -> Result<PairedBase, Strin
             .vario_sensors()
             .device_name()
             .unwrap_or_else(|_| "Gerät".to_owned());
+        // Before the key is written, and again after: the folder holds the key now.
+        keep_out_of_backup(&app, transfer.dir.as_deref());
         let paired = {
             let task = transfer.gate.side_task();
             outbox.pair(&code, &format!("{device} (Sky)"), task.control())
         };
-        // The folder exists once something was written; it holds the key now.
-        if let Some(dir) = transfer.dir.as_deref().filter(|dir| dir.exists())
-            && let Err(error) = app.vario_sensors().exclude_from_backup(dir)
-        {
-            eprintln!("could not keep the transfer folder out of the backup: {error}");
-        }
+        keep_out_of_backup(&app, transfer.dir.as_deref());
         paired.map_err(error_code)
     })
     .await
@@ -346,6 +370,10 @@ pub async fn send_flights(
         .name("flight-send".to_owned())
         .spawn(move || {
             let app = worker;
+            // Ends the send and tells the page also if sending panics.
+            let mut ending = SendEnding::new(&app.state::<Transfer>().inner().gate, |summary| {
+                let _ = app.emit(EVENT, SendEnd { summary });
+            });
             let source = map_source(&app);
             let sent = outbox.send(
                 &flights,
@@ -356,19 +384,47 @@ pub async fn send_flights(
                     let _ = app.emit(EVENT, progress);
                 },
             );
-            let summary = sent.unwrap_or_else(|error| FlightSummary {
+            ending.summary = Some(sent.unwrap_or_else(|error| FlightSummary {
                 flights: Vec::new(),
                 stopped: Some(error_code(error)),
-            });
-            // Free before telling the page, which may send again right away.
-            app.state::<Transfer>().gate.end();
-            let _ = app.emit(EVENT, SendEnd { summary });
+            }));
         });
     if let Err(error) = spawned {
         transfer.gate.end();
         return Err(error.to_string());
     }
     Ok(())
+}
+
+/// Ends a send when dropped: frees the gate, then hands the summary on, so that the
+/// page unlocks. Without a summary (the send panicked) it hands on one that stopped
+/// with `transfer_internal`.
+struct SendEnding<'a, F: FnMut(FlightSummary)> {
+    gate: &'a SendGate,
+    tell: F,
+    summary: Option<FlightSummary>,
+}
+
+impl<'a, F: FnMut(FlightSummary)> SendEnding<'a, F> {
+    fn new(gate: &'a SendGate, tell: F) -> Self {
+        SendEnding {
+            gate,
+            tell,
+            summary: None,
+        }
+    }
+}
+
+impl<F: FnMut(FlightSummary)> Drop for SendEnding<'_, F> {
+    fn drop(&mut self) {
+        // Free before telling the page, which may send again right away.
+        self.gate.end();
+        let summary = self.summary.take().unwrap_or_else(|| FlightSummary {
+            flights: Vec::new(),
+            stopped: Some(error_code(TransferError::Internal)),
+        });
+        (self.tell)(summary);
+    }
 }
 
 #[tauri::command]
@@ -452,6 +508,40 @@ mod tests {
         assert_eq!(Patience::new(side.control()).check(), Err(Stop::Paused));
         // A side task does not keep sending from beginning.
         assert!(gate.begin(false).is_ok());
+    }
+
+    #[test]
+    fn a_send_ends_and_tells_the_page_also_when_it_panics() {
+        let gate = SendGate::default();
+        let told = Mutex::new(Vec::new());
+        let _control = gate.begin(false).unwrap();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ending = SendEnding::new(&gate, |summary| told.lock().unwrap().push(summary));
+            panic!("a bug while sending");
+        }));
+        assert!(panicked.is_err());
+        // The gate is free again, and the page got a summary that unlocks it.
+        assert!(gate.begin(false).is_ok());
+        gate.end();
+        let told = told.into_inner().unwrap();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].stopped.as_deref(), Some("transfer_internal"));
+
+        // A send that ends normally hands on its own summary.
+        let told = Mutex::new(Vec::new());
+        let _control = gate.begin(false).unwrap();
+        {
+            let mut ending = SendEnding::new(&gate, |summary| told.lock().unwrap().push(summary));
+            ending.summary = Some(FlightSummary {
+                flights: Vec::new(),
+                stopped: Some("paused".to_owned()),
+            });
+        }
+        assert!(gate.begin(false).is_ok());
+        assert_eq!(
+            told.into_inner().unwrap()[0].stopped.as_deref(),
+            Some("paused")
+        );
     }
 
     #[test]

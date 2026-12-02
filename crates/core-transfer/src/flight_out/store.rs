@@ -278,7 +278,7 @@ impl FlightOutbox {
                 .dir
                 .join(format!("{name}.{}.part", Uuid::now_v7().simple()));
             let result = (|| {
-                let mut file = File::create_new(&temp)?;
+                let mut file = create_private(&temp)?;
                 file.write_all(&bytes)?;
                 file.sync_all()?;
                 fs::rename(&temp, self.dir.join(name))
@@ -295,6 +295,16 @@ impl FlightOutbox {
     fn sync_dir(&self) -> io::Result<()> {
         File::open(&self.dir)?.sync_all()
     }
+}
+
+/// Creates a new file that only its owner may read and write (on Unix; `pairing.json`
+/// holds the key).
+fn create_private(path: &Path) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 fn internal(_: io::Error) -> TransferError {
@@ -385,6 +395,25 @@ mod tests {
         let t = again.statuses(&[f]);
         assert_eq!(t[0].status, FlightSendStatus::Sent);
         assert!(!t[0].in_batch);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_only_for_their_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dirs::new();
+        let f = d.flight("a.igc", b"one", true);
+        let base = Uuid::now_v7();
+        let outbox = FlightOutbox::open(&d.outbox);
+        outbox.set_pairing(Some(pairing(base))).unwrap();
+        mark_sent(&outbox, base, rec(&f));
+        for name in [PAIRING, STATUS] {
+            let mode = fs::metadata(d.outbox.join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{name}");
+        }
     }
 
     #[test]

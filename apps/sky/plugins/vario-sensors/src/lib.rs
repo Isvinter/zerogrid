@@ -167,8 +167,10 @@ impl<R: Runtime> VarioSensors<R> {
         }
     }
 
-    /// The name the user gave this device, like "iPhone von T". Same threading rule as
-    /// [`VarioSensors::start`]. Elsewhere `$HOSTNAME`, or "Computer" without it.
+    /// The name of this device as iOS gives it to apps: since iOS 16 only the model,
+    /// like "iPhone", not the name the user gave it (that needs an entitlement). Same
+    /// threading rule as [`VarioSensors::start`]. Elsewhere `$HOSTNAME`, or "Computer"
+    /// without it.
     pub fn device_name(&self) -> Result<String, String> {
         #[cfg(target_os = "ios")]
         {

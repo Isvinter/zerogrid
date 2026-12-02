@@ -655,6 +655,7 @@ pub fn run() {
             *app.state::<AppState>().interrupted() = session_marker::take_interrupted(app.handle());
             // The only outbox for the transfer folder, for the whole run.
             app.manage(send::Transfer::open(app.handle()));
+            send::keep_out_of_backup_on_start(app.handle());
             smoke::maybe_run(app.handle());
             Ok(())
         })
