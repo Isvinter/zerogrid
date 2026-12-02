@@ -177,12 +177,12 @@ pub async fn airspace_update(
 
 /// The airspaces at a position (from the files read last), lowest first.
 #[tauri::command]
-pub fn airspaces_at(
+pub async fn airspaces_at(
     store: State<'_, AirspaceStore>,
     latitude: f64,
     longitude: f64,
-) -> Vec<AirspaceInfo> {
-    store.at(latitude, longitude)
+) -> Result<Vec<AirspaceInfo>, String> {
+    Ok(store.at(latitude, longitude))
 }
 
 #[cfg(test)]
