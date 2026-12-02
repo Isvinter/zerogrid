@@ -29,8 +29,7 @@ use crate::transfer::wire::{parse_id, sha256};
 /// Folder of the original files, next to the database: `<recording>.igc`, and
 /// `<recording>.igc.<unique>.part` while one is written.
 pub const FLIGHTS_DIR: &str = "flights";
-/// 24 hours with a point per second and long lines take about 7 MB.
-pub const MAX_IGC_BYTES: u64 = 16 * 1024 * 1024;
+pub use core_transfer::MAX_IGC_BYTES;
 
 fn path(data_dir: &Path, id: Uuid) -> PathBuf {
     data_dir.join(FLIGHTS_DIR).join(format!("{id}.igc"))

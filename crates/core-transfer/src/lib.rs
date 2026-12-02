@@ -4,9 +4,13 @@
 
 pub mod client;
 mod error;
+pub mod flight_out;
 pub mod wire;
 
 pub use error::TransferError;
+
+/// 24 hours with a point per second and long lines take about 7 MB.
+pub const MAX_IGC_BYTES: u64 = 16 * 1024 * 1024;
 
 use uuid::Builder;
 use uuid::Uuid;
