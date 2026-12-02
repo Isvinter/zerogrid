@@ -55,7 +55,7 @@ Der Stil „OpenFreeMap (online)“ lädt gehostete OpenMapTiles-Kacheln von ope
 
 | Inhalt | Quelle | Lizenz | Nennung | Verwendung |
 |---|---|---|---|---|
-| Lufträume (Umrisse, Höhengrenzen, Funkfrequenzen) | openAIP, öffentlicher Export `storage.openaip.net/openaip-system-exports` | CC BY-NC 4.0 (nicht-kommerziell) | „Lufträume © openAIP (CC BY-NC 4.0)“, an der Karte und in den Einstellungen | Anzeige auf dem Gerät; Laden nur auf Knopfdruck, die Dateien liegen im Datenordner und nicht im Repository, keine Weitergabe |
+| Lufträume (Umrisse, Höhengrenzen, Funkfrequenzen) | openAIP, öffentlicher Export `storage.openaip.net/openaip-system-exports` | CC BY-NC 4.0 (nicht-kommerziell) | „Lufträume © openAIP (CC BY-NC 4.0)“, an der Karte, in Sky in den Einstellungen, in Base unter „Karten → Lufträume“ | Anzeige auf dem Gerät; Laden nur auf Knopfdruck, die Dateien liegen im Datenordner und nicht im Repository, keine Weitergabe |
 
 Base nutzt dieselben Daten wie Sky (Ordner `airspace` im Datenordner). Die erfundenen
 Testlufträume in `fixtures/flights-map/` sind keine echten Lufträume.
