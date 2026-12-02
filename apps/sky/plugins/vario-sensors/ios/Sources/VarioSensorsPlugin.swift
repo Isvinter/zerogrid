@@ -356,15 +356,21 @@ private func currentPermissions() -> JSObject {
 
 // MARK: - QR code of the share
 
-/// The address in a scanned QR code, or nil if it is none: only `http://` and `https://`,
-/// with a host, without spaces. Sorts out foreign codes (a WLAN, a ticket, a shop); Rust
-/// puts the address into shape. Same rule as `ShareAddress` in ZeroGrid Trail.
+/// The address in a scanned QR code, or nil if it is none: `http://` and `https://` with
+/// a host (the share), or `zerogrid://pair?…` (the pairing code of Base), without
+/// spaces. Sorts out foreign codes (a WLAN, a ticket, a shop); Rust puts the address into
+/// shape and decides which kind is accepted where (`scan_map_source` refuses pairing
+/// codes, `scan_pair_code` accepts only them). Same rule as `ShareAddress` in ZeroGrid Trail.
 private func shareAddress(in scanned: String) -> String? {
   let text = scanned.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !text.isEmpty, !text.contains(where: \.isWhitespace),
     let parts = URLComponents(string: text),
-    let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
-    let host = parts.host, !host.isEmpty
+    let scheme = parts.scheme?.lowercased()
+  else { return nil }
+  if scheme == "zerogrid" {
+    return parts.host?.lowercased() == "pair" ? text : nil
+  }
+  guard scheme == "http" || scheme == "https", let host = parts.host, !host.isEmpty
   else { return nil }
   return text
 }
@@ -470,7 +476,7 @@ private final class QrScanSession: NSObject, DataScannerViewControllerDelegate {
         finish(["address": address])
         return
       }
-      hint.text = "Das ist kein Code der Freigabe. Er steht in ZeroGrid Base unter Karten → Im Heimnetz freigeben."
+      hint.text = "Das ist kein Code von ZeroGrid Base. Er steht dort unter Karten → Im Heimnetz freigeben, zum Koppeln unter Gerät koppeln."
     }
   }
 
@@ -483,6 +489,11 @@ private final class QrScanSession: NSObject, DataScannerViewControllerDelegate {
 }
 
 // MARK: - Tauri plugin
+
+/// The argument of `excludeFromBackup`: `{ "path": "<absolute folder path>" }`.
+private struct PathArguments: Decodable {
+  let path: String
+}
 
 class VarioSensorsPlugin: Plugin {
   private var bridge: SensorBridge?
@@ -513,6 +524,33 @@ class VarioSensorsPlugin: Plugin {
         UIApplication.shared.open(url)
       }
       invoke.resolve()
+    }
+  }
+
+  /// The name of this device (`UIDevice.current.name`), for the list of devices in Base.
+  @objc public func deviceName(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      invoke.resolve(["name": UIDevice.current.name] as JSObject)
+    }
+  }
+
+  /// Keeps a folder (and what is in it) out of the iCloud and iTunes backup.
+  @objc public func excludeFromBackup(_ invoke: Invoke) {
+    let path: String
+    do {
+      path = try invoke.parseArgs(PathArguments.self).path
+    } catch {
+      invoke.reject("path is missing")
+      return
+    }
+    var url = URL(fileURLWithPath: path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    do {
+      try url.setResourceValues(values)
+      invoke.resolve()
+    } catch {
+      invoke.reject("cannot exclude \(path) from the backup: \(error.localizedDescription)")
     }
   }
 
