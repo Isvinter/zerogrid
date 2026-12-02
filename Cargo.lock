@@ -824,6 +824,7 @@ dependencies = [
  "core-routing",
  "core-storage",
  "core-track",
+ "core-transfer",
  "if-addrs",
  "qrcode",
  "rusqlite",

@@ -104,6 +104,8 @@ pub struct Patience<'a> {
     heeds_pause: bool,
     heeds_cancel: bool,
     deadline: Option<Instant>,
+    /// Heeded like `control`, but noticed only every [`POLL`] while sleeping.
+    also: Option<&'a SendControl>,
 }
 
 impl<'a> Patience<'a> {
@@ -114,6 +116,7 @@ impl<'a> Patience<'a> {
             heeds_pause: true,
             heeds_cancel: true,
             deadline: None,
+            also: None,
         }
     }
 
@@ -132,10 +135,26 @@ impl<'a> Patience<'a> {
             heeds_pause: false,
             heeds_cancel: false,
             deadline: Some(Instant::now() + limit),
+            also: None,
         }
     }
 
-    fn stop(&self, asked: Asked) -> Result<(), Stop> {
+    /// Also until `other` is paused or cancelled, as far as this heeds that.
+    pub(crate) fn also(self, other: &'a SendControl) -> Self {
+        Patience {
+            also: Some(other),
+            ..self
+        }
+    }
+
+    fn stop(&self, mut asked: Asked) -> Result<(), Stop> {
+        // `control` may be locked already.
+        let other = self.also.filter(|o| !std::ptr::eq(*o, self.control));
+        if let Some(other) = other {
+            let other = *other.asked();
+            asked.pause |= other.pause;
+            asked.cancel |= other.cancel;
+        }
         if self.heeds_cancel && asked.cancel {
             Err(Stop::Cancelled)
         } else if self.heeds_pause && asked.pause {
@@ -162,7 +181,10 @@ impl<'a> Patience<'a> {
             if now >= end {
                 return Ok(());
             }
-            let until = self.deadline.map_or(end, |deadline| deadline.min(end));
+            let mut until = self.deadline.map_or(end, |deadline| deadline.min(end));
+            if self.also.is_some() {
+                until = until.min(now + POLL);
+            }
             let left = until.saturating_duration_since(now);
             let woken = self.control.changed.wait_timeout(asked, left);
             asked = woken.unwrap_or_else(PoisonError::into_inner).0;
@@ -883,6 +905,25 @@ mod tests {
         let pause = Patience::despite_cancel(&control).check();
         assert_eq!(pause, Err(Stop::Paused));
         assert_eq!(Patience::limited(&control, long).check(), Ok(()));
+    }
+
+    #[test]
+    fn patience_heeds_a_second_control() {
+        let long = Duration::from_secs(60);
+        let (own, other) = (SendControl::new(), SendControl::new());
+        let patience = Patience::new(&own).also(&other);
+        assert_eq!(patience.check(), Ok(()));
+        // The same control twice is no deadlock.
+        assert_eq!(Patience::new(&own).also(&own).check(), Ok(()));
+        std::thread::scope(|scope| {
+            let sleeping = scope.spawn(|| patience.sleep(long));
+            other.pause();
+            assert_eq!(sleeping.join().unwrap(), Err(Stop::Paused));
+        });
+        other.cancel();
+        assert_eq!(patience.check(), Err(Stop::Cancelled));
+        let ignored = Patience::limited(&own, long).also(&other);
+        assert_eq!(ignored.check(), Ok(()));
     }
 
     #[test]

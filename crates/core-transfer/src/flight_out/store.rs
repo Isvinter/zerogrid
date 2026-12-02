@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::send::Sending;
 use crate::wire::{self, hex32, sha256};
 use crate::{MAX_IGC_BYTES, TransferError, recording_id};
 
@@ -117,6 +118,8 @@ pub struct FlightOutbox {
     dir: PathBuf,
     /// Holds reading and changing of the files together.
     lock: Mutex<()>,
+    /// Who sends or asks Base for answers.
+    pub(super) sending: Sending,
 }
 
 impl FlightOutbox {
@@ -132,6 +135,7 @@ impl FlightOutbox {
         FlightOutbox {
             dir: dir.to_path_buf(),
             lock: Mutex::new(()),
+            sending: Sending::default(),
         }
     }
 
@@ -215,6 +219,17 @@ impl FlightOutbox {
             .get(&base.to_string())?
             .get(&recording.to_string())
             .cloned()
+    }
+
+    /// The entries with the Base `base`, by recording.
+    pub(crate) fn entries(&self, base: Uuid) -> BTreeMap<Uuid, Entry> {
+        let _guard = self.guard();
+        let mut status = self.read_status();
+        let entries = status.bases.remove(&base.to_string()).unwrap_or_default();
+        entries
+            .into_iter()
+            .filter_map(|(id, entry)| Some((Uuid::parse_str(&id).ok()?, entry)))
+            .collect()
     }
 
     /// Changes the entry (a new one if there is none) and writes the file.
