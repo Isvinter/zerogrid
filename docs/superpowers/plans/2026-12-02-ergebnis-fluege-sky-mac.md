@@ -91,6 +91,7 @@ auf Linux geprüft:
   `window.confirm()`, und die Web-Ansicht von iOS zeigt den Dialog nicht und antwortet „Abbrechen“.
   Jetzt bestätigt ein zweites Tippen innerhalb von 3 s („Wirklich aufheben?“), wie beim Löschen
   eines Flugs. Auf dem iPhone geprüft. „Thermik-Speicher leeren“ hatte denselben Fehler (älter
-  als dieser Branch) und ist genauso umgestellt („Wirklich löschen?“); nur mit dem
-  Desktop-Selbsttest geprüft (keine Skriptfehler), auf dem iPhone installiert, aber noch nicht
-  ausprobiert.
+  als dieser Branch) und ist genauso umgestellt („Wirklich löschen?“). Desktop-Selbsttest ohne
+  Skriptfehler; auf dem iPhone erscheint die Nachfrage „Wirklich löschen?“. Das Löschen selbst
+  (zweites Tippen) wurde auf dem iPhone noch nicht ausgeführt; der Nutzer meldet sich, wenn er es
+  verwendet hat.
