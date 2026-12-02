@@ -428,7 +428,8 @@ body {
   font-size: 18px;
   font-weight: 800;
 }
-.flight-facts {
+.flight-facts,
+.flight-send-status {
   margin: 2px 0 8px;
   color: var(--muted);
   font-size: 14px;
@@ -443,6 +444,28 @@ body {
 }
 .flight .button {
   min-height: 44px;
+}
+
+/* ---- Sending to ZeroGrid Base ---- */
+#send-box {
+  margin-bottom: 14px;
+}
+#send-box .button {
+  min-height: 44px;
+}
+#send-progress progress {
+  width: 100%;
+  height: 12px;
+  margin-top: 8px;
+  accent-color: var(--ink);
+}
+#paired-base {
+  margin: 4px 0 8px;
+  font-weight: 600;
+}
+#send-message:empty,
+#pairing-message:empty {
+  display: none;
 }
 
 /* ---- Settings ---- */

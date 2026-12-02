@@ -93,6 +93,17 @@
     <!-- Recorded flights -->
     <section id="page-flights" class="page">
       <h2>Flüge</h2>
+      <div id="send-box">
+        <div class="row">
+          <button id="send-new" class="button primary">Mit Base koppeln</button>
+          <button id="cancel-send" class="button" hidden>Abbrechen</button>
+        </div>
+        <div id="send-progress" hidden>
+          <progress id="send-bar" max="1"></progress>
+          <div id="send-progress-text" class="flight-facts"></div>
+        </div>
+        <p id="send-message" class="hint"></p>
+      </div>
       <div id="flights-message" class="hint"></div>
       <div id="flights"></div>
       <small class="hint">
@@ -144,6 +155,18 @@
       <div class="row">
         <button id="scan-map-source" class="button" hidden>QR-Code scannen</button>
         <button id="connect-map-source" class="button">Verbinden</button>
+      </div>
+      <div class="setting" id="pairing">
+        <p id="paired-base" hidden></p>
+        <div class="row">
+          <button id="pair-base" class="button">Mit Base koppeln</button>
+          <button id="unpair-base" class="button" hidden>Kopplung aufheben</button>
+        </div>
+        <p id="pairing-message" class="hint"></p>
+        <small>
+          Zum Senden der Flüge an das Flugbuch: in ZeroGrid Base „Gerät koppeln“ wählen
+          und den Code scannen. Gesendet wird auf der Seite „Flüge“.
+        </small>
       </div>
       <h3>Thermikkarte</h3>
       <div class="setting">

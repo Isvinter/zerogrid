@@ -25,11 +25,11 @@
     <true/>
 
     <!-- Downloading map regions from ZeroGrid Base on the desktop in the home
-         network: the text of the local network permission dialog iOS shows on the
-         first connection. (No App Transport Security exception is needed: the download
-         runs in Rust on plain sockets, which ATS does not cover.) -->
+         network and sending flights to it: the text of the local network permission
+         dialog iOS shows on the first connection. (No App Transport Security exception
+         is needed: both run in Rust on plain sockets, which ATS does not cover.) -->
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Lädt Kartenregionen von ZeroGrid Base am Computer im Heimnetz.</string>
+    <string>Lädt Kartenregionen von ZeroGrid Base am Computer im Heimnetz und sendet Flüge dorthin.</string>
 
     <!-- Scanning the QR code of the share of ZeroGrid Base. -->
     <key>NSCameraUsageDescription</key>

@@ -359,6 +359,22 @@ Flug in Base gelöscht, fragt Base über der Liste: „Der Flug vom … von „�
 Neu anlegen?“. **Neu anlegen** holt nur diese Aufzeichnung als neuen Flug zurück, ohne die
 früheren Einträge, Fotos und Notizen, wie beim erneuten Import. **Nein** lässt den Flug gelöscht.
 
+**Senden aus Sky:** In Sky unter **Einstellungen**, bei der Adresse von Base, scannt **Mit Base
+koppeln** den Code aus „Gerät koppeln“ in Base. Danach steht dort „Gekoppelt mit Base (<Adresse>)“
+mit **Kopplung aufheben** (nach Rückfrage, nicht während des Sendens). Auf der Seite **Flüge** sendet
+**Neue an Base senden (n)** alle Flüge mit erkanntem Start, die noch nicht gesendet sind; ohne Kopplung
+heißt der Knopf „Mit Base koppeln“ und führt zu den Einstellungen. **An Base senden** sendet einen
+Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (dann fragt
+Base wieder). Bei jedem Flug steht, ob er „nicht gesendet“, „gesendet“, „In Base bestätigen“
+(wartet in Base auf eine Antwort, etwa auf „derselbe Flug?“) oder „In Base gelöscht“ ist; eine Datei, die Sky nicht lesen
+kann oder die zu groß ist, „kann nicht gesendet werden“. Beim Senden stehen dort der Fortschritt und
+**Abbrechen**, am Ende eine Zusammenfassung wie „3 gesendet, 1 Fehler“ mit dem Grund, falls es
+vorher aufgehört hat. **Gesendet wird nur, während das Vario gestoppt ist** („Senden geht nur, wenn
+Sky gestoppt ist.“): **Start** oder das Verlassen der App hält ein laufendes Senden sofort an, das
+nächste Senden macht dort weiter. Zum Testen ohne iPhone sendet `tour-send --sky` wie Sky (siehe
+[Kommandozeile](#kommandozeile)); der Desktop-Selbsttest von Sky koppelt und sendet gegen
+`share-serve --pair` (siehe [apps/sky/CLAUDE.md](apps/sky/CLAUDE.md)).
+
 **Keine Verschlüsselung:** Wie bei Karten und Routen geht alles im Heimnetz **unverschlüsselt**
 über das Netz; wer im selben Netz mitliest, kann Touren und Fotos sehen. Die Signaturen schützen
 anderes: Base nimmt nur Anfragen von gekoppelten Geräten an, jede Anfrage ist mit dem Schlüssel

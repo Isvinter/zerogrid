@@ -43,6 +43,8 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | Start-/Landeerkennung nach dem Vorbild des Flymaster GPS M: Start ab 20 m über Gelände (ohne Gelände ab Startgeschwindigkeit, Standard 15 km/h) für 5 s, Landung nach 30 s (ohne Gelände 60 s) Ruhe am Boden, beides zurückdatiert; Flüge vom Start bis zur Landung (mehrere pro Sitzung), Sitzung ohne Start mit Bewegung als markierter Flug; „Ton erst ab Start“ (Standard an) für Vario- und Warnton; Gleitzahl und Landepunkt nur in der Luft; Anzeige „Bereit / In der Luft / Gelandet“. Spezifikation: `docs/superpowers/specs/2026-11-26-start-landeerkennung-design.md` | gebaut, mit Tests und im Desktop-Simulator geprüft (26.11.2026: ganzer Flug vom Brauneck bis zur Landung im Isartal, mit und ohne Region, Ton erst ab Start aus); auf dem iPhone am Schreibtisch vom Nutzer geprüft (Bereit, kein Ton vor dem Start, Testton spielt, Herumgehen startet keinen Flug, nach Stopp kein neuer Flug); nicht an einem echten Start geprüft |
 | – | Thermikkarte: kk7-Kacheln halb durchsichtig auf der Karte, Knopf „Thermik“ (voreingestellt aus), Deckkraft-Regler mit eigenem Wert für hell und dunkel, Layer automatisch nach Jahreszeit und Tageszeit (Sonnenaufgang) oder fest gewählt, Speicher auf dem Gerät mit Ersatz-Layer ohne Netz. Spezifikation: `docs/superpowers/specs/2026-11-28-thermikkarte-design.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (Knopf an/aus mit echten Mausereignissen, Quelle da/weg, keine Anfragen nach dem Ausschalten; einmal gegen kk7 mit leerem HOME: 6 Kacheln geholt); am 28.11.2026 auf macOS (Unit-Tests, Selbsttest) und vom Nutzer auf dem iPhone geprüft (echte kk7-Kacheln, Aussehen hell/dunkel, Deckkraft, Layer-Wahl, ohne Netz, Speicher leeren: „funktioniert alles“); nicht im Flug geprüft |
 
+| – | Flüge an Base senden: Koppeln mit ZeroGrid Base per QR-Code, „Neue an Base senden“ und „An Base senden“ je Flug auf der Seite „Flüge“, Status je Flug, Sperre während des Flugs. Spezifikation: `docs/superpowers/specs/2026-12-01-fluege-sky-nach-base-design.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux gegen `share-serve --pair` geprüft (Koppeln über den Knopf, Senden, Status „gesendet“); nicht auf dem iPhone geprüft (Kamera, Netzwerkdialog, Hintergrund) |
+
 Den Status hier nach jeder Freigabe aktualisieren.
 
 ## Architektur
@@ -173,6 +175,12 @@ VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 cargo run -p vario-app
 # maps-Ordner unberührt bleibt
 cargo run --release -p core-share --bin share-serve -- --data /tmp/share --port 8765 --seed-region /tmp/kopie-der-region
 cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SHARE=127.0.0.1:8765 target/debug/vario-app
+# Flüge an Base senden: share-serve --pair (freier Port, nicht 8765, eigener Ordner)
+# gibt `pair <code>` aus; der Selbsttest stoppt am Ende den Flug, koppelt über „Mit Base
+# koppeln“, sendet über „Neue an Base senden“ und gibt `sent: <n>` und den Status der
+# Flüge aus. Der Code gilt einmal: für jeden Lauf share-serve neu starten.
+cargo run --release -p core-share --bin share-serve -- --data "$(mktemp -d)" --port 18765 --pair
+cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_PAIR='<code>' target/debug/vario-app
 # Lufträume von openAIP laden (zweimal: erst neu, dann „aktuell“), mit leerem HOME
 cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_OPENAIP=1 target/debug/vario-app
 ```
@@ -216,6 +224,26 @@ Der Selbsttest schreibt seine Flüge in einen temporären Ordner
 wird. Für saubere Flugliste und Start-/Landeerkennung jedem Lauf ein eigenes `TMPDIR` geben
 und nie zwei Läufe mit demselben Ordner gleichzeitig starten: Beim Start räumt die App
 übrig gebliebene Sitzungsdateien auf.
+
+Flüge an ZeroGrid Base senden: In den Einstellungen bei der Adresse von Base scannt „Mit
+Base koppeln“ den Code, den Base unter „Gerät koppeln“ zeigt (`zerogrid://pair?…`; der
+Scanner der Karten-Adresse lehnt ihn ab und umgekehrt). Danach steht dort „Gekoppelt mit
+Base (<Adresse>)“ mit „Kopplung aufheben“ (nach Rückfrage, nicht während des Sendens). Base
+zeigt Sky als „<Gerätename> (Sky)“. Auf der Seite „Flüge“ sendet „Neue an Base senden (n)“
+alle Flüge mit erkanntem Start, die noch nicht gesendet sind; „An Base senden“ sendet einen
+Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (Base
+fragt dann). Je Flug steht der Status („nicht gesendet“, „gesendet“, „In Base bestätigen“,
+„In Base gelöscht“, „kann nicht gesendet werden“), beim Öffnen der Seite fragt Sky Base nach
+Flügen, die dort auf eine Antwort warten (`refresh_flight_transfers`). Fehler kommen aus
+Rust als Code (`transfer_…`) und bekommen ihren Text in `app.js`. Pairing und Status liegen
+in `transfer` im Datenordner der App (iOS: „Application Support“, nicht „Dokumente“, und
+ohne Backup, weil dort der Schlüssel liegt); der Selbsttest nimmt
+`$TMPDIR/vario-smoke-test-transfer`. **Sperre:** Gesendet wird nur, während das Vario
+gestoppt ist („Senden geht nur, wenn Sky gestoppt ist.“). „Start“ und das Verlassen der App
+halten ein laufendes Senden sofort an; das nächste Senden macht dort weiter. Auf dem Desktop
+hält schon jeder Fokusverlust des Fensters an: Beim Selbsttest mit `VARIO_SMOKE_PAIR` das
+Fenster nicht anklicken oder wegschalten. Das Senden selbst steht in `src-tauri/src/send.rs`
+und `crates/core-transfer`.
 
 Einstellungen liegen als Textdatei (`settings.txt`, Kartenstil in `map-style.txt`, Hell/Dunkel und Relief in `map-look.json`) im
 Konfigurationsordner der App; das Format definiert `flight-core`.
