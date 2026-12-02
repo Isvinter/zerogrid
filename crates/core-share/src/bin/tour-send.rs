@@ -74,6 +74,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     if !parsed.sky && !parsed.flights.is_empty() {
         return Err("--flight needs --sky".to_string());
     }
+    if parsed.sky && parsed.send_all && parsed.flights.is_empty() {
+        return Err("--send-all with --sky needs --flight".to_string());
+    }
     Ok(parsed)
 }
 
@@ -132,8 +135,8 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 /// Sends IGC files like Sky does. Base decides about takeoff itself, so every
-/// file counts as one with a takeoff; one that cannot be read is reported by
-/// the send, with its error code.
+/// file counts as one with a takeoff. A file that is missing or not a regular
+/// file is reported as `not_sent (flight_file)` and not sent.
 fn run_sky(args: &Args, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let outbox = FlightOutbox::open(dir);
@@ -147,15 +150,12 @@ fn run_sky(args: &Args, dir: &Path) -> Result<(), String> {
             .map_err(|e| format!("pairing: {}", e.code()))?;
         println!("paired with {} at {}", base.base_id, base.address);
     }
-    let files: Vec<FlightFile> = args
-        .flights
-        .iter()
-        .map(|path| FlightFile {
-            path: path.clone(),
-            takeoff_detected: true,
-            readable: true,
-        })
-        .collect();
+    // `send` skips a file it cannot read without a word in a batch, so those
+    // are reported here and left out of the send.
+    let (files, unreadable) = split_readable(&args.flights);
+    for name in &unreadable {
+        println!("{name}: not_sent (flight_file)");
+    }
     if files.is_empty() {
         return Ok(());
     }
@@ -188,9 +188,33 @@ fn run_sky(args: &Args, dir: &Path) -> Result<(), String> {
         }
         if let Some(stopped) = summary.stopped {
             println!("{stopped}");
+            // No more files after a stop or a failure.
+            break;
         }
     }
     Ok(())
+}
+
+/// The files that can be opened as regular files, and the names of the others.
+fn split_readable(paths: &[PathBuf]) -> (Vec<FlightFile>, Vec<String>) {
+    let mut files = Vec::new();
+    let mut unreadable = Vec::new();
+    for path in paths {
+        let readable = std::fs::File::open(path)
+            .and_then(|file| file.metadata())
+            .is_ok_and(|meta| meta.is_file());
+        if readable {
+            files.push(FlightFile {
+                path: path.clone(),
+                takeoff_detected: true,
+                readable: true,
+            });
+        } else {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            unreadable.push(name.to_string_lossy().into_owned());
+        }
+    }
+    (files, unreadable)
 }
 
 fn flight_status_name(status: FlightSendStatus) -> &'static str {
@@ -284,6 +308,27 @@ mod tests {
     fn sky_does_not_import_tours() {
         let error = parse(&["--data", "d", "--sky", "--import", "x.zip"]).err();
         assert!(error.is_some_and(|e| e.contains("--sky")));
+    }
+
+    #[test]
+    fn sky_send_all_needs_flights() {
+        let error = parse(&["--data", "d", "--sky", "--send-all"]).err();
+        assert!(error.is_some_and(|e| e.contains("--flight")));
+    }
+
+    #[test]
+    fn missing_files_are_split_off() {
+        let dir = std::env::temp_dir().join(format!("tour-send-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let good = dir.join("a.igc");
+        std::fs::write(&good, "HFDTE021126\r\n").expect("write");
+        let paths = [good.clone(), dir.join("missing.igc"), dir.clone()];
+        let (files, unreadable) = super::split_readable(&paths);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, good);
+        assert_eq!(unreadable.len(), 2);
+        assert_eq!(unreadable[0], "missing.igc");
     }
 
     #[test]
