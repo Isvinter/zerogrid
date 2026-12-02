@@ -32,9 +32,10 @@ die nicht im Repository liegen.
 2. **Kein Log beim Koppeln und Senden.** Sky gibt nur den Fehlercode an die Oberfläche; der
    eigentliche Fehler (I/O, Zeitüberschreitung …) geht verloren. Vorschlag: ihn in eine Logdatei
    schreiben oder mit `vario:` ins Gerätelog.
-3. **Kamera-Text veraltet.** `NSCameraUsageDescription` in `apps/sky/src-tauri/Info.ios.plist`
-   lautet noch „Liest den QR-Code der Freigabe in ZeroGrid Base.“, nennt also das Koppeln nicht.
-   Vorschlag: „Liest QR-Codes von ZeroGrid Base zum Laden von Karten und zum Koppeln.“
+3. **Kamera-Text veraltet — auf dem Mac behoben.** `NSCameraUsageDescription` in
+   `apps/sky/src-tauri/Info.ios.plist` nannte das Koppeln nicht. Jetzt: „Liest QR-Codes von
+   ZeroGrid Base zum Laden von Karten und zum Koppeln.“ (auch im erzeugten `Info.plist`). Auf dem
+   Gerät nicht mehr angesehen: iOS zeigt den Text nur bei der ersten Frage nach der Kamera.
 4. *(klein)* **Fortschritt bleibt eine ganze Datei lang auf 0 %.** Der Fortschritt rückt erst nach
    einem ganzen Stück vor (`wire::MAX_CHUNK`, 4 MB), ein Flug ist also ein Stück. Bei echten
    Flügen (26–43 KB) unsichtbar, bei schlechtem WLAN wirkt das Senden hängend.

@@ -33,6 +33,6 @@
 
     <!-- Scanning the QR code of the share of ZeroGrid Base. -->
     <key>NSCameraUsageDescription</key>
-    <string>Liest den QR-Code der Freigabe in ZeroGrid Base.</string>
+    <string>Liest QR-Codes von ZeroGrid Base zum Laden von Karten und zum Koppeln.</string>
 </dict>
 </plist>
