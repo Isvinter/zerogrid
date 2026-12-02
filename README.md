@@ -122,7 +122,7 @@ eine ältere Version von Base die Datenbank nicht mehr öffnen.
 | `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
-| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
@@ -309,7 +309,7 @@ Ausgabe; das ganze Protokoll liegt in `region-build/<id>/build.log`.
 **Karten → Im Heimnetz freigeben** startet einen kleinen Server, der die installierten
 Regionen und die gespeicherten Routen ausliefert. Ohne gekoppeltes Gerät und ohne offene
 Kopplung ist das alles: nur lesen, nur `GET`. Mit einem gekoppelten Gerät oder einer offenen
-Kopplung nimmt er außerdem Touren von diesem Gerät an, siehe
+Kopplung nimmt er außerdem Touren und Flüge von diesem Gerät an, siehe
 [Touren von Trail empfangen](#touren-von-trail-empfangen). Er lauscht auf
 allen Schnittstellen auf dem Port aus dem Feld **Port** (Standard 8765, nur bei ausgeschaltetem
 Schalter änderbar; ein geänderter Port wird gespeichert). Die App zeigt die Adresse als Text und
@@ -322,7 +322,8 @@ Das iPhone holt sich von dort Regionen und Routen, siehe „iOS“ weiter unten.
 ### Touren von Trail empfangen
 
 Base nimmt Touren von gekoppelten Geräten an: von Trail auf dem iPhone (siehe [iOS](#ios)) und
-vom Testprogramm `tour-send` (siehe unten). Sky kann noch nichts senden.
+vom Testprogramm `tour-send` (siehe unten). Von Sky nimmt es Flüge an, siehe **Flüge von Sky**
+weiter unten; `tour-send --sky` sendet wie Sky.
 
 **Einrichten:** Unter **Karten → Im Heimnetz freigeben** die Freigabe einschalten. „Beim Start von
 Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nach einem Neustart aus.
@@ -330,7 +331,7 @@ Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nac
 „Neuer Code“ macht einen neuen, „Schließen“ schließt den Dialog und macht einen noch
 nicht benutzten Code ungültig. Danach steht „Gekoppelt mit
 „Name““ da, und das Gerät erscheint unter „Gekoppelte Geräte“ mit dem Tag der Kopplung und
-dem letzten Senden. **Entfernen** (nach Rückfrage) nimmt es wieder heraus; es kann dann nichts mehr
+dem letzten Senden. Ein Sky steht dort mit „(Sky)“ hinter seinem Namen, etwa „Mein iPhone (Sky)“. **Entfernen** (nach Rückfrage) nimmt es wieder heraus; es kann dann nichts mehr
 senden. Der QR-Code enthält den Schlüssel des Geräts. Er steht sonst nirgends als Text; nur mit
 `OUTDOOR_PAIR_CODE_COPY=1` kommt „Code kopieren“ dazu (für Tests), und `share-serve --pair` gibt ihn aus.
 
@@ -347,6 +348,16 @@ Bei „Nein“ fragt Base dieselbe Änderung nicht noch einmal, übernimmt aber 
 Bei einer gelöschten Tour bedeutet „Nein“, dass sie gelöscht bleibt und Base auch keine neuen Fotos
 übernimmt; Trail zeigt sie als „In Base gelöscht“. Das Sammelsenden überspringt sie; sendet man sie
 einzeln, fragt Base erneut.
+
+**Flüge von Sky:** Base nimmt eine IGC-Datei von Sky ins Flugbuch auf wie einen Import von Hand.
+Dazu kommt eine Meldung („Flug vom <Tag>, <Uhrzeit> von „<Gerät>“ empfangen“) mit dem Knopf
+**Anzeigen**. Er öffnet den Flug in „Touren“ mit dem Filter „Flüge“. Überschneidet sich die
+Aufzeichnung mit einem Flug, den Base schon hat, ist sie noch kein Flug: Sie wartet auf die Frage
+„derselbe Flug?“ über der Liste (siehe [Flugbuch](#flugbuch)), und **Anzeigen** führt dorthin.
+Kennt Base die Datei schon, gibt es keine Meldung; nur „zuletzt gesendet“ ändert sich. Wurde ihr
+Flug in Base gelöscht, fragt Base über der Liste: „Der Flug vom … von „…“ wurde in Base gelöscht.
+Neu anlegen?“. **Neu anlegen** holt nur diese Aufzeichnung als neuen Flug zurück, ohne die
+früheren Einträge, Fotos und Notizen, wie beim erneuten Import. **Nein** lässt den Flug gelöscht.
 
 **Keine Verschlüsselung:** Wie bei Karten und Routen geht alles im Heimnetz **unverschlüsselt**
 über das Netz; wer im selben Netz mitliest, kann Touren und Fotos sehen. Die Signaturen schützen

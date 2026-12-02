@@ -6314,6 +6314,7 @@ dependencies = [
  "core-share",
  "core-storage",
  "core-track",
+ "core-transfer",
  "dirs",
  "region-builder",
  "serde",

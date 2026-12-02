@@ -422,6 +422,29 @@ export class ToursPanel {
   }
 
   /**
+   * Shows only the flights, and resets the period if it hides this one. If it
+   * is too new for the list, that is read first.
+   */
+  revealFlight(id: string): void {
+    const item = this.item(id);
+    if (!item) {
+      this.refresh()
+        .then(() => {
+          if (this.knows(id)) this.revealFlight(id);
+        })
+        .catch((e) => this.host.showError(e));
+      return;
+    }
+    $<HTMLSelectElement>("tour-kind").value = "flight";
+    this.readFilters();
+    if (!this.fits(item)) {
+      $<HTMLSelectElement>("tour-period").value = "all";
+      this.readFilters();
+    }
+    this.filtersChanged();
+  }
+
+  /**
    * Saves a name that was typed for the tour shown, if there is one, and waits
    * for the renames of this tour that are asked for. `false` if the last one
    * could not be stored (the error is shown by then): nothing may go on as if

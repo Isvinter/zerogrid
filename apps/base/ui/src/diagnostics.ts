@@ -49,7 +49,7 @@ import { fitPhotoSize, freeMiddleOffset, parseWanted, PHOTO_SIZE_KEY, type Box, 
 import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
 import type { PairingPanel } from "./pairing";
-import type { ToursPanel } from "./tours";
+import { clock, day, type ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -619,6 +619,13 @@ const changedText = (name: string, device: string) =>
   `„${name}“ von ${device}: Der Track hat sich in Trail geändert. Track aus Trail übernehmen? Fotos und Notizen bleiben.`;
 const deletedText = (name: string, device: string) =>
   `„${name}“ von ${device}: Diese Tour wurde in Base gelöscht. Neu anlegen?`;
+/** The name "Sky" pairs with, as Sky gives it. */
+const SKY_NAME = "Test <i>x</i> (Sky)";
+/** When a flight began, as the messages about it say. */
+const flightDate = (ms: number) => `${day(ms)}, ${clock(ms)}`;
+const flightReceivedText = (ms: number, device: string) => `Flug vom ${flightDate(ms)} von „${device}“ empfangen`;
+const flightDeletedText = (ms: number, device: string) =>
+  `Der Flug vom ${flightDate(ms)} von „${device}“ wurde in Base gelöscht. Neu anlegen?`;
 
 /** The code of the error the "phone" met, or null if it worked. */
 const phoneCall = (command: string, args: Record<string, unknown> = {}) =>
@@ -1752,6 +1759,141 @@ async function transferFirst(tools: TransferTools): Promise<void> {
   await api.probeReport(report);
 }
 
+type FlightReceivedEvent = Extract<TransferEvent, { kind: "flight_received" }>;
+
+/**
+ * "Sky" (Sky's sender in the folder `sky`) pairs through the dialog and sends
+ * an invented flight: the message with "Anzeigen" opens it with its altitude
+ * profile; another file of the same flight leads to the question whether it
+ * is the same one. The flight is deleted and sent again: Base asks, "Nein" is
+ * clicked. The share must be on; the result is in `report`.
+ */
+async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Promise<void> {
+  const el = byId;
+  const dialog = () => el("pair-dialog") as HTMLDialogElement;
+  const flights: FlightReceivedEvent[] = [];
+  await events.onTransfer((event) => {
+    if (event.kind === "flight_received") flights.push(event);
+  });
+  const send = (copy: boolean) => invoke<{ status: string | null; error: string | null }>("selftest_sky_send", { copy });
+  const flightIds = async () =>
+    (await api.toursOverview()).flights.map((flight) => flight.id);
+
+  await openView("maps");
+  clickElement(el("pair-open"));
+  await until("pair dialog", () => dialog().open && dialog().querySelector("#pair-qr svg") !== null);
+  if ((await phoneCall("selftest_sky_pair", { name: SKY_NAME })) !== null) {
+    throw Object.assign(new Error("pairing failed"), { code: "sky_pair_failed" });
+  }
+  await until("paired", () => !el("pair-done").hidden, 15_000);
+  clickElement(el("pair-close"));
+  await until("dialog closed", () => !dialog().open);
+  const skyListed = [...document.querySelectorAll("#device-list li .name")].some((name) => name.textContent === SKY_NAME);
+
+  // --- the flight is received; "Anzeigen" opens it under "Flüge" -------------------
+  const sent = await send(false);
+  await until("flight received", () => flights.length >= 1 && showButton() !== null).catch(() => undefined);
+  const first = flights[0];
+  report.flight_received =
+    skyListed &&
+    sent.error === null &&
+    sent.status === "sent" &&
+    first !== undefined &&
+    first.flight !== null &&
+    first.device === SKY_NAME &&
+    messageLabel() === flightReceivedText(first.start_ms, SKY_NAME) &&
+    showButton()?.textContent === "Anzeigen" &&
+    el("message").querySelector("i") === null &&
+    (await flightIds()).includes(first.flight);
+  if (report.flight_received !== true || first?.flight == null) {
+    throw Object.assign(new Error("no flight"), { code: "flight_not_received" });
+  }
+  const flight = first.flight;
+  const kind = el("tour-kind") as HTMLSelectElement;
+  const profileShown = () => {
+    const chart = el("flight-chart");
+    return !el("flight-pane").hidden && chart.offsetParent !== null && chart.querySelector("svg") !== null;
+  };
+  clickElement(showButton()!);
+  await until("flight shown", () => tours.selected()?.record.id === flight && profileShown()).catch(() => undefined);
+  const openedRight =
+    tours.selected()?.record.id === flight &&
+    !el("view-tours").hidden &&
+    kind.value === "flight" &&
+    document.querySelector(`#track-list li[data-id="${flight}"]`)?.classList.contains("selected") === true &&
+    profileShown();
+
+  // Another file of the same flight waits for "Derselbe Flug?": "Anzeigen" leads there.
+  await openView("maps");
+  const copy = await send(true);
+  await until("copy received", () => flights.length >= 2 && showButton() !== null).catch(() => undefined);
+  const waiting = flights[1];
+  const recording = waiting?.recording ?? "";
+  let waitingShown = false;
+  if (waiting !== undefined && waiting.flight === null && copy.error === null) {
+    const label = messageLabel();
+    clickElement(showButton()!);
+    const line = () => document.querySelector<HTMLElement>(`#flight-questions li[data-recording="${recording}"]`);
+    await until("question shown", () => !el("view-tours").hidden && line() !== null && !el("flight-questions").hidden).catch(
+      () => undefined,
+    );
+    const box = line()?.getBoundingClientRect();
+    waitingShown =
+      label === flightReceivedText(waiting.start_ms, SKY_NAME) &&
+      box !== undefined &&
+      box.top >= 0 &&
+      box.bottom <= window.innerHeight &&
+      // Nothing here takes the focus.
+      !line()!.contains(document.activeElement);
+    if (waitingShown) {
+      // "Nein, eigener Flug", after the pause in which no question takes a click.
+      await sleep(800);
+      clickElement(questionButtons(line()!)[1]!);
+      await until("own flight", () => line() === null, 10_000).catch(() => undefined);
+      waitingShown = line() === null && (await flightIds()).length === 2;
+    }
+  }
+  report.flight_shown = openedRight && waitingShown;
+
+  // --- deleted in Base and sent again: the question, "Nein" -----------------------
+  await openView("tours");
+  const item = document.querySelector<HTMLElement>(`#track-list li[data-id="${flight}"] .name`);
+  if (item && tours.selected()?.record.id !== flight) {
+    clickElement(item);
+    await until("flight selected", () => tours.selected()?.record.id === flight);
+  }
+  tours.autoConfirm = () => true;
+  clickElement(el("track-delete"));
+  await until("flight deleted", () => !trackIds().includes(flight));
+  tours.autoConfirm = null;
+  const before = await flightIds();
+  const again = await send(false);
+  await until("flight question", () => questionItems().length === 1, 20_000).catch(() => undefined);
+  const [question] = questionItems();
+  const asked = (await api.transferQuestions())[0];
+  let answeredNo = false;
+  if (question !== undefined && asked !== undefined) {
+    const buttons = questionButtons(question);
+    const textRight =
+      asked.item === "flight" &&
+      asked.kind === "deleted" &&
+      asked.start_ms === first.start_ms &&
+      questionText(question) === flightDeletedText(first.start_ms, SKY_NAME) &&
+      buttons.map((button) => button.textContent).join() === "Neu anlegen,Nein" &&
+      question.querySelector("i") === null;
+    clickElement(buttons[1]!);
+    await until("question answered", () => questionItems().length === 0).catch(() => undefined);
+    answeredNo =
+      textRight &&
+      again.error === null &&
+      questionItems().length === 0 &&
+      (await api.transferQuestions()).length === 0 &&
+      (await flightIds()).join() === before.join() &&
+      !trackIds().includes(flight);
+  }
+  report.flight_question = answeredNo;
+}
+
 /** The second part: the page was loaded again; answers, the failing one, and the end of the pairing checks. */
 async function transferSecond(tools: TransferTools, stage: TransferStage): Promise<void> {
   const { pairing, tours } = tools;
@@ -1916,7 +2058,11 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       offError !== "transfer_unreachable" &&
       (await api.transferDevices()).length === 0;
 
+    // A flight from "Sky", which pairs while the share is on.
+    await skyFlight(tours, report);
+
     // And off for good.
+    await openView("maps");
     clickElement(toggle());
     await until("share off", () => !toggle().checked && !shareUrlShown() && !toggle().disabled);
     report.running_after_off = (await invoke<{ running: boolean }>("share_status")).running;
@@ -1969,7 +2115,10 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       report.failed_answer_shown_again === true &&
       report.question_replaced === true &&
       report.missing_shown === true &&
-      report.two_receives_at_once === true;
+      report.two_receives_at_once === true &&
+      report.flight_received === true &&
+      report.flight_shown === true &&
+      report.flight_question === true;
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);

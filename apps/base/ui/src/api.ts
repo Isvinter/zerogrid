@@ -556,16 +556,23 @@ export type TransferEvent =
       missing: number;
       is_new: boolean;
     }
+  /** A flight was taken in. `flight` is `null` while its recording waits for "Derselbe Flug?". */
+  | { kind: "flight_received"; recording: string; flight: string | null; start_ms: number; device: string }
   | { kind: "failed"; device: string; code: string };
 
-/** A question to the user about a tour a device sent (`Question` in the core). */
+/** A question to the user about a tour or a flight a device sent (`Question` in the core). */
 export interface TransferQuestion {
   upload_id: string;
+  /** The tour, or the recording of a flight. */
   tour_id: string;
+  /** Name of the tour; `null` for a flight. */
   name: string | null;
   device: string;
-  /** "changed": its track is another one than in Base. "deleted": it was deleted in Base. */
+  /** "changed": its track is another one than in Base (tours only). "deleted": it was deleted in Base. */
   kind: "changed" | "deleted";
+  item: "tour" | "flight";
+  /** When the deleted flight began; `null` for a tour. */
+  start_ms: number | null;
 }
 
 export interface SnapshotRequest {

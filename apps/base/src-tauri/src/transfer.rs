@@ -1,6 +1,7 @@
-//! Pairing devices with Base, the list of paired devices, and the stand-in
-//! "phone" of the self-test. What the page may know of the pairing key is only
-//! the QR code, and with `OUTDOOR_PAIR_CODE_COPY=1` the text for "Code kopieren".
+//! Pairing devices with Base, the list of paired devices, and the stand-ins
+//! "phone" and "Sky" of the self-test. What the page may know of the pairing
+//! key is only the QR code, and with `OUTDOOR_PAIR_CODE_COPY=1` the text for
+//! "Code kopieren".
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use core_app::{
 use core_share::qr_svg;
 use core_storage::{MediaKind, MediaSource};
 use core_track::Activity;
+use core_transfer::flight_out::{FlightFile, FlightOutbox, FlightSendStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -58,16 +60,18 @@ pub struct Transfer {
     made: Condvar,
     pairings: Pairings,
     phone: Phone,
+    sky: Sky,
 }
 
 impl Transfer {
-    pub fn new(phone_dir: PathBuf) -> Self {
+    pub fn new(phone_dir: PathBuf, sky_dir: PathBuf) -> Self {
         let keep_code = std::env::var_os(SELFTEST_TRANSFER_ENV).is_some();
         Self {
             slot: Mutex::new(Slot::Pending),
             made: Condvar::new(),
             pairings: Pairings::new(keep_code),
             phone: Phone::new(phone_dir),
+            sky: Sky::new(sky_dir),
         }
     }
 
@@ -368,6 +372,122 @@ impl Phone {
         *app = Some(Arc::clone(&made));
         Ok(made)
     }
+}
+
+// --- the "Sky" of the self-test ----------------------------------------------------
+
+/// Sky's sender in a folder of its own, which sends flights like Sky.
+struct Sky {
+    dir: PathBuf,
+    outbox: Mutex<Option<Arc<FlightOutbox>>>,
+}
+
+impl Sky {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            outbox: Mutex::new(None),
+        }
+    }
+
+    /// Made on first use; only one may use the folder. The lock is not held
+    /// afterwards, as for the "phone".
+    fn outbox(&self) -> CommandResult<Arc<FlightOutbox>> {
+        let mut outbox = self.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(outbox) = outbox.as_ref() {
+            return Ok(Arc::clone(outbox));
+        }
+        std::fs::create_dir_all(self.dir.join("flights"))
+            .map_err(|e| CommandError::io("sky", &e))?;
+        let made = Arc::new(FlightOutbox::open(&self.dir));
+        made.set_timing(
+            vec![Duration::from_millis(100)],
+            Duration::from_millis(200),
+            core_transfer::client::PROOF_AGE,
+        );
+        *outbox = Some(Arc::clone(&made));
+        Ok(made)
+    }
+}
+
+/// The invented flight of the self-test: `fixtures/flights/sky.igc`, next to
+/// the folder of the tour package.
+fn sky_fixture() -> CommandResult<PathBuf> {
+    std::env::var_os(SELFTEST_TRANSFER_ENV)
+        .map(PathBuf::from)
+        .and_then(|zip| Some(zip.parent()?.parent()?.join("flights/sky.igc")))
+        .ok_or_else(|| CommandError::task(&"no flight"))
+}
+
+/// "Sky" pairs with the latest code, valid or not.
+#[tauri::command]
+pub async fn selftest_sky_pair(handle: AppHandle, name: String) -> CommandResult<()> {
+    selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let transfer = handle.state::<Transfer>();
+        let code = transfer
+            .pairings
+            .last_code()
+            .ok_or_else(|| CommandError::task(&"no code was made"))?;
+        let outbox = transfer.sky.outbox()?;
+        outbox
+            .pair(&code, &name, &SendControl::new())
+            .map_err(AppError::from)?;
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct SkySent {
+    /// As Sky has it after sending.
+    status: Option<FlightSendStatus>,
+    /// The code of the error, if the sending failed.
+    error: Option<String>,
+}
+
+/// "Sky" sends the invented flight. With `copy`, another file of the same
+/// flight: Base asks whether it is the same flight.
+#[tauri::command]
+pub async fn selftest_sky_send(handle: AppHandle, copy: bool) -> CommandResult<SkySent> {
+    selftest_allowed()?;
+    let source = sky_fixture()?;
+    blocking(handle, move |handle| {
+        let sky = &handle.state::<Transfer>().sky;
+        let outbox = sky.outbox()?;
+        let mut igc = std::fs::read(&source).map_err(|e| CommandError::io("flight", &e))?;
+        let name = if copy {
+            // A comment, which changes the file but not the flight.
+            igc.extend_from_slice(b"LXXXself-test copy\r\n");
+            "sky-copy.igc"
+        } else {
+            "sky.igc"
+        };
+        let path = sky.dir.join("flights").join(name);
+        std::fs::write(&path, &igc).map_err(|e| CommandError::io("flight", &e))?;
+        let file = FlightFile {
+            path,
+            takeoff_detected: true,
+            readable: true,
+        };
+        let summary = outbox
+            .send(
+                std::slice::from_ref(&file),
+                false,
+                None,
+                &SendControl::new(),
+                &mut |_| {},
+            )
+            .map_err(AppError::from)?;
+        let sent = summary.flights.first();
+        Ok(SkySent {
+            status: sent.map(|flight| flight.status),
+            error: sent
+                .and_then(|flight| flight.error.clone())
+                .or(summary.stopped),
+        })
+    })
+    .await
 }
 
 /// The tour package of the pairing self-test, if it is asked for.
@@ -731,7 +851,7 @@ mod tests {
     fn ending_access_closes_the_code_and_waits_for_nothing() {
         let scratch = Scratch::new();
         let (_app, receiver) = scratch.receiver();
-        let transfer = Transfer::new(scratch.0.join("phone"));
+        let transfer = Transfer::new(scratch.0.join("phone"), scratch.0.join("sky"));
         transfer.set(Ok(Arc::clone(&receiver)));
         transfer
             .pairings
@@ -741,7 +861,7 @@ mod tests {
         transfer.end_access();
         assert!(!receiver.active(now_ms()));
         // Without a receiver there is nothing to end.
-        let none = Transfer::new(scratch.0.join("phone"));
+        let none = Transfer::new(scratch.0.join("phone"), scratch.0.join("sky"));
         none.end_access();
         assert!(none.receiver_now().is_none());
     }
@@ -749,7 +869,7 @@ mod tests {
     #[test]
     fn a_receiver_that_failed_is_unavailable_for_the_page() {
         let scratch = Scratch::new();
-        let transfer = Transfer::new(scratch.0.join("phone"));
+        let transfer = Transfer::new(scratch.0.join("phone"), scratch.0.join("sky"));
         assert!(transfer.failure().is_none());
         transfer.set(Err(core_app::AppError::RecordingActive));
         let failure = transfer.failure().expect("the failure is kept");

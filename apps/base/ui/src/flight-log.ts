@@ -372,10 +372,21 @@ export class FlightLog {
     row.className = "row";
     row.append(...buttons);
     const item = document.createElement("li");
+    item.dataset.recording = question.recording;
     item.append(text, row);
     const entry = { item, text, buttons };
     this.entries.set(keyOf(question), entry);
     return entry;
+  }
+
+  /**
+   * Scrolls the question about this recording into view, without the focus.
+   * `false` if there is none (any more).
+   */
+  revealQuestion(recording: string): boolean {
+    const entry = [...this.entries.values()].find(({ item }) => item.dataset.recording === recording);
+    entry?.item.scrollIntoView({ block: "nearest" });
+    return entry !== undefined;
   }
 
   private remove(key: string, entry: Entry): void {
