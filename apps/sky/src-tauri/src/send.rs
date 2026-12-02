@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_vario_sensors::{QrScan, VarioSensorsExt};
 use vario_engine::flights;
 
-use crate::{AppState, flights_dir, share, smoke};
+use crate::{AppState, flights_dir, share, smoke, transfer_log};
 
 /// The event with the progress of sending, and at the end `{ "summary": … }`.
 const EVENT: &str = "flight-send";
@@ -138,13 +138,16 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    /// Opens the outbox in the transfer folder; call once, when the app starts.
+    /// Opens the outbox in the transfer folder and starts the log beside it; call
+    /// once, when the app starts.
     pub fn open(app: &AppHandle) -> Transfer {
-        let dir = app
-            .path()
-            .app_data_dir()
-            .ok()
-            .map(|data| transfer_dir(&data, smoke::enabled()));
+        let data = app.path().app_data_dir().ok();
+        let dir = data
+            .as_deref()
+            .map(|data| transfer_dir(data, smoke::enabled()));
+        if let Some(parent) = dir.as_deref().and_then(Path::parent) {
+            transfer_log::start(parent);
+        }
         Transfer {
             outbox: dir.as_deref().map(|dir| Arc::new(FlightOutbox::open(dir))),
             dir,
@@ -317,6 +320,10 @@ pub async fn pair_base(app: AppHandle, code: String) -> Result<PairedBase, Strin
             outbox.pair(&code, &format!("{device} (Sky)"), task.control())
         };
         keep_out_of_backup(&app, transfer.dir.as_deref());
+        match &paired {
+            Ok(base) => transfer_log::write(&format!("paired with {}", base.address)),
+            Err(error) => transfer_log::write(&format!("pairing failed: {}", error.code())),
+        }
         paired.map_err(error_code)
     })
     .await
@@ -384,16 +391,30 @@ pub async fn send_flights(
                     let _ = app.emit(EVENT, progress);
                 },
             );
-            ending.summary = Some(sent.unwrap_or_else(|error| FlightSummary {
+            let summary = sent.unwrap_or_else(|error| FlightSummary {
                 flights: Vec::new(),
                 stopped: Some(error_code(error)),
-            }));
+            });
+            log_summary(&summary);
+            ending.summary = Some(summary);
         });
     if let Err(error) = spawned {
         transfer.gate.end();
         return Err(error.to_string());
     }
     Ok(())
+}
+
+/// One line for each flight that failed, and one for the end.
+fn log_summary(summary: &FlightSummary) {
+    for flight in &summary.flights {
+        if let Some(error) = &flight.error {
+            transfer_log::write(&format!("{}: {error}", flight.file_name));
+        }
+    }
+    let stopped = summary.stopped.as_deref().unwrap_or("done");
+    let count = summary.flights.len();
+    transfer_log::write(&format!("send ended after {count} flights: {stopped}"));
 }
 
 /// Ends a send when dropped: frees the gate, then hands the summary on, so that the
@@ -449,7 +470,10 @@ pub async fn refresh_flight_transfers(app: AppHandle) -> Result<bool, String> {
         };
         outbox
             .refresh_waiting(map_source(&app).as_deref(), task.control())
-            .map_err(error_code)
+            .map_err(|error| {
+                transfer_log::write(&format!("asking Base failed: {}", error.code()));
+                error_code(error)
+            })
     })
     .await
 }

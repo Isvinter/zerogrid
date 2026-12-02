@@ -17,6 +17,7 @@ mod sim;
 mod smoke;
 mod thermal_cache;
 mod thermal_layer;
+mod transfer_log;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

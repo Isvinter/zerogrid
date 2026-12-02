@@ -38,6 +38,10 @@ const ATTEMPTS: usize = 4;
 const SETBACKS: usize = 3;
 /// How long cancelling may take.
 const CANCEL_TIME: Duration = Duration::from_secs(1);
+/// How often a request is made again before Base counts as unreachable. On the
+/// iPhone the first pairing failed once with nobody answering and worked right
+/// after.
+const FIRST_CONTACT_RETRIES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -393,7 +397,9 @@ impl FlightOutbox {
             addresses,
         };
         let timing = lock(&self.sending.timing).clone();
-        Ok(Client::new(peer, timing.retry_delays, timing.proof_age))
+        let mut client = Client::new(peer, timing.retry_delays, timing.proof_age);
+        client.retry_first_contact(FIRST_CONTACT_RETRIES);
+        Ok(client)
     }
 
     fn client_of(

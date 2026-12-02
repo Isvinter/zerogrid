@@ -7,7 +7,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -711,6 +711,54 @@ fn content_errors_go_on_with_the_next() {
         ]
     );
     assert_eq!(world.flights_in_base(), 1);
+}
+
+/// The first connection of an iPhone does not always get through: Sky tries
+/// twice more before Base counts as unreachable, and the log says why.
+#[test]
+fn pairing_tries_again_before_base_counts_as_unreachable() {
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&lines);
+    core_transfer::log::set_sink(Some(Box::new(move |line| {
+        sink.lock().unwrap().push(line.to_owned());
+    })));
+    let hellos = |world: &World| {
+        let seen = world.proxy.seen();
+        seen.iter().filter(|s| s.target.ends_with("/hello")).count()
+    };
+
+    // Two hellos get no answer, the third does.
+    let world = World::new("first-contact");
+    let lost = AtomicUsize::new(0);
+    world.proxy.set_rule(move |head| {
+        if head.is("POST", "hello") && lost.fetch_add(1, Ordering::SeqCst) < 2 {
+            Action::Lose
+        } else {
+            Action::Pass
+        }
+    });
+    world.pair();
+    assert_eq!(hellos(&world), 3);
+    assert!(world.sky().paired().is_some());
+
+    // Three do not: unreachable, and nothing more is tried.
+    let world = World::new("first-contact-gone");
+    world.proxy.set_rule(|head| match head.is("POST", "hello") {
+        true => Action::Lose,
+        false => Action::Pass,
+    });
+    let paired = world.sky().pair(&world.code(), SKY, &SendControl::new());
+    assert_eq!(paired.err(), Some(TransferError::Unreachable));
+    assert_eq!(hellos(&world), 3);
+    assert!(world.sky().paired().is_none());
+
+    core_transfer::log::set_sink(None);
+    let lines = lines.lock().unwrap();
+    let has = |part: &str| lines.iter().any(|line| line.contains(part));
+    assert!(has("POST http://127.0.0.1:"), "{lines:?}");
+    assert!(has("/transfer/v1/hello: "), "{lines:?}");
+    assert!(has("Base not reached yet, trying again"), "{lines:?}");
+    assert!(has("POST /transfer/v1/pair: Base not reached"), "{lines:?}");
 }
 
 #[test]

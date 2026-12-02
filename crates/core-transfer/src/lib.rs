@@ -5,6 +5,7 @@
 pub mod client;
 mod error;
 pub mod flight_out;
+pub mod log;
 pub mod wire;
 
 pub use error::TransferError;

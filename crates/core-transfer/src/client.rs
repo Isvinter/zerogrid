@@ -26,6 +26,7 @@ use ureq::{Agent, SendBody, http};
 use uuid::Uuid;
 
 use crate::TransferError;
+use crate::log::note;
 use crate::wire::{
     self, ErrorReply, Handshake, Hello, HelloReply, RequestParts, ResponseParts, Secret,
 };
@@ -283,8 +284,10 @@ fn exchange(request: Request, patience: &Patience) -> Result<Response, Unanswere
     }
 }
 
-/// Why it failed does not matter, and must not end up in a message.
+/// Why it failed must not end up in a message, only in the log.
 fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Response> {
+    let what = format!("{} {}", request.method, request.url);
+    let failed = |why: &dyn std::fmt::Display| note(|| format!("{what}: {why}"));
     let mut head = http::Request::builder()
         .method(request.method)
         .uri(&request.url);
@@ -302,6 +305,7 @@ fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Respon
     } else {
         agent.run(head.body(()).ok()?)
     }
+    .map_err(|error| failed(&error))
     .ok()?;
 
     let mut macs = response.headers().get_all(wire::MAC_HEADER).iter();
@@ -316,8 +320,12 @@ fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Respon
         .as_reader()
         .take(MAX_ANSWER + 1)
         .read_to_end(&mut body)
+        .map_err(|error| failed(&format_args!("answer {status} broke off: {error}")))
         .ok()?;
     let fits = u64::try_from(body.len()).is_ok_and(|length| length <= MAX_ANSWER);
+    if !fits {
+        failed(&format_args!("answer {status} too long"));
+    }
     fits.then_some(Response { status, mac, body })
 }
 
@@ -464,6 +472,8 @@ pub struct Client {
     refusal: Option<TransferError>,
     /// How long to wait before each further attempt.
     delays: Vec<Duration>,
+    /// How often a request is made again while Base has not answered yet.
+    first_contact_retries: usize,
 }
 
 impl Client {
@@ -476,7 +486,16 @@ impl Client {
             answered: false,
             refusal: None,
             delays,
+            first_contact_retries: 0,
         }
+    }
+
+    /// Makes a request up to `retries` times again, after the first delays,
+    /// while nobody has answered at any address yet, instead of failing at once
+    /// with [`TransferError::Unreachable`]. The first connection of an app does
+    /// not always get through, as on iOS right after the start.
+    pub fn retry_first_contact(&mut self, retries: usize) {
+        self.first_contact_retries = retries;
     }
 
     /// Where Base last proved itself, if it did.
@@ -507,6 +526,10 @@ impl Client {
     /// So Base may get it more than once, but each time only after a new
     /// `hello`, which counts as part of the attempt.
     ///
+    /// While Base has not proved itself yet, no answer fails the request with
+    /// [`TransferError::Unreachable`], at once or after the retries set with
+    /// [`Client::retry_first_contact`].
+    ///
     /// Once Base has proved itself, a refused `hello` is no more than a failed
     /// attempt, as another device may have answered. Only right after a
     /// refused session it ends the request, so that a removed device is told
@@ -524,6 +547,7 @@ impl Client {
         let mut renewed = false;
         let mut just_refused = false;
         let mut delayed = false;
+        let mut unreached = 0;
         self.refusal = None;
         let (status, answer) = loop {
             let last = std::mem::take(&mut just_refused) && !delayed;
@@ -542,7 +566,12 @@ impl Client {
                     continue;
                 }
                 Err(Problem::Connection) if !self.answered => {
-                    return Err(Failure::Failed(TransferError::Unreachable));
+                    if unreached == self.first_contact_retries || delays.len() == 0 {
+                        note(|| format!("{method} {target}: Base not reached"));
+                        return Err(Failure::Failed(TransferError::Unreachable));
+                    }
+                    unreached += 1;
+                    note(|| format!("{method} {target}: Base not reached yet, trying again"));
                 }
                 Err(Problem::Connection | Problem::Busy) => {}
             }
@@ -633,6 +662,10 @@ impl Client {
             self.session = Some(session);
             return Ok((response.status, response.body));
         }
+        note(|| {
+            let status = response.status;
+            format!("{method} {target}: answer {status} not signed by Base")
+        });
         Err(match response.status {
             // 404 and 405: no device is paired any more.
             401 | 404 | 405 => Problem::Session(TransferError::NotPaired),
@@ -703,6 +736,10 @@ impl Client {
             let error = serde_json::from_slice::<ErrorReply>(&response.body);
             error.map(|error| error.code).unwrap_or_default()
         };
+        if response.status != 200 {
+            let status = response.status;
+            note(|| format!("hello at {address}: answer {status} {:?}", code()));
+        }
         match response.status {
             200 => {}
             403 if code() == "pair_used" => return Err(Problem::Failed(TransferError::PairUsed)),
@@ -716,7 +753,10 @@ impl Client {
             503 => return Err(Problem::Busy),
             _ => return Err(Problem::Connection),
         }
-        let wrong = || Problem::Failed(TransferError::WrongBase);
+        let wrong = || {
+            note(|| format!("hello at {address}: no proof of the paired Base"));
+            Problem::Failed(TransferError::WrongBase)
+        };
         let reply: HelloReply = serde_json::from_slice(&response.body).map_err(|_| wrong())?;
         let handshake = Handshake {
             base_id: reply.base_id,
