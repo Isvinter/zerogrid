@@ -7,6 +7,7 @@ import {
   events,
   isCommandError,
   type Activity,
+  type AirspaceCollection,
   type RecordingStatus,
   type RegionsOverview,
   type SourceStatus,
@@ -262,7 +263,30 @@ let overview: RegionsOverview | null = null;
 
 function selectedStyle(): BaseStyle {
   const value = $<HTMLSelectElement>("map-style").value;
-  return value === "online" || value === "winter" ? value : "topo";
+  return value === "online" || value === "winter" || value === "flying" ? value : "topo";
+}
+
+const AIRSPACE_KEY = "outdoor.airspace";
+const AUTO_FLYING_KEY = "outdoor.auto-flying";
+let airspaceCount = 0;
+
+/** Shows or hides the airspaces on the map and the note that there are none to show. */
+function applyAirspaceToggle(): void {
+  const on = $<HTMLInputElement>("airspace-toggle").checked;
+  localStorage.setItem(AIRSPACE_KEY, String(on));
+  $("airspace-none").hidden = !on || airspaceCount > 0;
+  view.setAirspace(airspaceData, on);
+  renderLegend($("legend-list"), selectedStyle(), on);
+}
+
+let airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
+
+/** Reads the airspaces the core has loaded. */
+async function loadAirspaces(): Promise<void> {
+  const overview = await api.airspaceOverview();
+  airspaceData = overview.geojson;
+  airspaceCount = overview.count;
+  applyAirspaceToggle();
 }
 
 /** Applies the chosen base map; the offline style depends on what is installed. */
@@ -270,7 +294,7 @@ function applyStyle(): void {
   const base = selectedStyle();
   localStorage.setItem(STYLE_KEY, base);
   $("slope-controls").hidden = base !== "winter";
-  renderLegend($("legend-list"), base);
+  renderLegend($("legend-list"), base, $<HTMLInputElement>("airspace-toggle").checked);
   view.setBaseStyle(base, overview).catch(showError);
   if (base !== "online" && overview && overview.installed_bounds === null) showMessage(t("maps.no_region"));
 }
@@ -476,14 +500,24 @@ async function start(): Promise<void> {
   fillSelect($<HTMLSelectElement>("map-style"), [
     ["topo", t("maps.style.topo")],
     ["winter", t("maps.style.winter")],
+    ["flying", t("maps.style.flying")],
     ["online", t("maps.style.online")],
   ]);
   const savedStyle = localStorage.getItem(STYLE_KEY);
-  $<HTMLSelectElement>("map-style").value = savedStyle === "online" || savedStyle === "winter" ? savedStyle : "topo";
+  $<HTMLSelectElement>("map-style").value = savedStyle === "online" || savedStyle === "winter" || savedStyle === "flying" ? savedStyle : "topo";
   $<HTMLInputElement>("slope-opacity").addEventListener("input", (e) => {
     view.setSlopeOpacity(Number((e.target as HTMLInputElement).value) / 100);
   });
   $<HTMLSelectElement>("map-style").addEventListener("change", applyStyle);
+  $<HTMLInputElement>("airspace-toggle").checked = localStorage.getItem(AIRSPACE_KEY) === "true";
+  $<HTMLInputElement>("airspace-toggle").addEventListener("change", applyAirspaceToggle);
+  $("airspace-load").addEventListener("click", () => shell.show("maps"));
+  // Only stored for now; the automatic switch to the flight map comes with the flights.
+  $<HTMLInputElement>("auto-flying").checked = localStorage.getItem(AUTO_FLYING_KEY) !== "false";
+  $<HTMLInputElement>("auto-flying").addEventListener("change", (e) => {
+    localStorage.setItem(AUTO_FLYING_KEY, String((e.target as HTMLInputElement).checked));
+  });
+  loadAirspaces().catch(showError);
 
   window.addEventListener("error", (e) => api.log("error", `${e.message} (${e.filename}:${e.lineno})`));
   window.addEventListener("unhandledrejection", (e) => api.log("error", `unhandled: ${String(e.reason)}`));

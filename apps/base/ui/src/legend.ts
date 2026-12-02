@@ -1,5 +1,6 @@
 /** Map legend: what the line colours of the offline styles mean. Rendering only. */
 import { t, type MessageKey } from "./i18n";
+import { AIRSPACE_COLORS, DASHED, SHOWN_CATEGORIES } from "./airspace";
 import type { BaseStyle } from "./map";
 import { SELECTED_TOUR_COLOR } from "./tour-colors";
 
@@ -28,15 +29,31 @@ const WINTER: Entry[] = [
   ["legend.skitour", "#c2187a", "dashed"],
   ["legend.sled", "#8a5fb0", "dotted"],
 ];
+// Colours as in styles/flying.json.
+const FLYING: Entry[] = [
+  ["legend.power", "#2b2b2b", "solid"],
+  ["legend.aerialway", "#d01c1c", "solid"],
+  ["legend.takeoff", "#1f8a24", "solid"],
+  ["legend.landing", "#f2c200", "solid"],
+  ["legend.obstacle", "#1a1a1a", "solid"],
+  ["legend.aerodrome", "#1a3f8f", "solid"],
+];
+/** One entry per shown airspace category, with the stroke the map draws it in. */
+const AIRSPACES: Entry[] = SHOWN_CATEGORIES.map((category) => [
+  `legend.airspace.${category}`,
+  AIRSPACE_COLORS[category],
+  DASHED.includes(category) ? "dashed" : "band",
+]);
 const OWN: Entry[] = [
   ["legend.live", "#d93025", "solid"],
   ["legend.track", SELECTED_TOUR_COLOR, "solid"],
   ["legend.planned", "#0b63ce", "solid"],
 ];
 
-/** Fills `target` with the legend of a base style. */
-export function renderLegend(target: HTMLElement, base: BaseStyle): void {
-  const entries = [...(base === "topo" ? TRAILS : base === "winter" ? WINTER : []), ...OWN];
+/** Fills `target` with the legend of a base style and, if shown, of the airspaces. */
+export function renderLegend(target: HTMLElement, base: BaseStyle, airspace: boolean): void {
+  const styleEntries = base === "topo" ? TRAILS : base === "winter" ? WINTER : base === "flying" ? FLYING : [];
+  const entries = [...styleEntries, ...(airspace ? AIRSPACES : []), ...OWN];
   target.replaceChildren(
     ...entries.map(([key, color, stroke]) => {
       const item = document.createElement("li");

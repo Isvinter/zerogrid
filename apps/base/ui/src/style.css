@@ -325,6 +325,8 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #map-menu summary { cursor: pointer; font-weight: 600; }
 #map-menu[open] summary { margin-bottom: 8px; }
 #map-menu #legend { margin-bottom: 0; }
+#map-menu .check { margin: 6px 0; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 /* MapLibre's popups and controls sit on the light map and stay light. */
 .maplibregl-popup, .maplibregl-ctrl {
   --panel: #ffffff; --bg: #f2f4f1; --text: #1c2420; --muted: #647069; --line: #dfe4e0; --danger: #b3261e;

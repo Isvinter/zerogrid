@@ -29,7 +29,7 @@ const SELFTEST_ENV: &str = "OUTDOOR_SELFTEST";
 /// `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` the map shows that place first.
 const SNAPSHOT_ENV: &str = "OUTDOOR_SNAPSHOT";
 const SNAPSHOT_VIEW_ENV: &str = "OUTDOOR_SNAPSHOT_VIEW";
-/// `topo`, `winter` or `online`: the map style to switch to before the picture is taken.
+/// `topo`, `winter`, `flying` or `online`: the map style to switch to before the picture is taken.
 const SNAPSHOT_STYLE_ENV: &str = "OUTDOOR_SNAPSHOT_STYLE";
 const DEFAULT_GPSD_ADDRESS: &str = "localhost:2947";
 
