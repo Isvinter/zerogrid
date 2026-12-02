@@ -56,7 +56,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Lädt Kartenregionen von ZeroGrid Base am Computer im Heimnetz.</string>
+	<string>Lädt Kartenregionen von ZeroGrid Base am Computer im Heimnetz und sendet Flüge dorthin.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Liest den QR-Code der Freigabe in ZeroGrid Base.</string>
 </dict>
