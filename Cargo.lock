@@ -5508,6 +5508,7 @@ name = "vario-app"
 version = "0.1.0"
 dependencies = [
  "core-maps",
+ "core-transfer",
  "flight-core",
  "sensor-bridge",
  "sensor-sim",

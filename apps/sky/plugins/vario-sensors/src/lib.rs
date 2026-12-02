@@ -9,6 +9,8 @@
 //! everywhere.
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
 
@@ -58,11 +60,26 @@ impl Default for Permissions {
     }
 }
 
+/// What `deviceName` answers: `{ "name": … }`.
+#[cfg(target_os = "ios")]
+#[derive(Deserialize)]
+struct DeviceName {
+    name: String,
+}
+
+/// The argument of `excludeFromBackup`.
+#[cfg(target_os = "ios")]
+#[derive(Serialize)]
+struct PathArgument<'a> {
+    path: &'a Path,
+}
+
 /// How scanning a QR code ended. Both fields empty: the user cancelled.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct QrScan {
-    /// The address of the share of ZeroGrid Base.
+    /// What the code holds: the address of the share of ZeroGrid Base, or a code for
+    /// pairing with it.
     pub address: Option<String>,
     /// Why the camera could not be used, in words for the user.
     pub message: Option<String>,
@@ -147,6 +164,47 @@ impl<R: Runtime> VarioSensors<R> {
                 address: None,
                 message: Some("QR-Codes lassen sich nur auf dem iPhone scannen.".to_owned()),
             })
+        }
+    }
+
+    /// The name the user gave this device, like "iPhone von T". Same threading rule as
+    /// [`VarioSensors::start`]. Elsewhere `$HOSTNAME`, or "Computer" without it.
+    pub fn device_name(&self) -> Result<String, String> {
+        #[cfg(target_os = "ios")]
+        {
+            self.handle
+                .run_mobile_plugin::<DeviceName>("deviceName", ())
+                .map(|answer| answer.name)
+                .map_err(|error| error.to_string())
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            Ok(std::env::var("HOSTNAME")
+                .ok()
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "Computer".to_owned()))
+        }
+    }
+
+    /// Keeps the file or folder at `path` out of the device's backups (iCloud and
+    /// computer). Same threading rule as [`VarioSensors::start`]. Elsewhere nothing
+    /// happens.
+    pub fn exclude_from_backup(&self, path: &Path) -> Result<(), String> {
+        #[cfg(target_os = "ios")]
+        {
+            self.handle
+                .run_mobile_plugin::<serde::de::IgnoredAny>(
+                    "excludeFromBackup",
+                    PathArgument { path },
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let _ = path;
+            Ok(())
         }
     }
 

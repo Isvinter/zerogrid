@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use serde::Serialize;
 use serde::de::IgnoredAny;
 use uuid::Uuid;
 
@@ -38,7 +39,8 @@ const SETBACKS: usize = 3;
 /// How long cancelling may take.
 const CANCEL_TIME: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FlightPhase {
     /// Also while Sky asks what became of an earlier upload.
     Comparing,
@@ -47,7 +49,7 @@ pub enum FlightPhase {
     Importing,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FlightProgress {
     pub file_name: String,
     /// Of the file, from 0.
@@ -59,7 +61,7 @@ pub struct FlightProgress {
     pub total_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SentFlight {
     pub file_name: String,
     /// As [`FlightOutbox::statuses`] says now.
@@ -70,7 +72,7 @@ pub struct SentFlight {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FlightSummary {
     /// One for each file up to the one that ended the sending, in order. In a
     /// batch also those that were left as they are.

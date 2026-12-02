@@ -23,7 +23,7 @@ const STATUS: &str = "status.json";
 const STATUS_VERSION: u32 = 1;
 
 /// The Base Sky is paired with, as the app shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PairedBase {
     pub base_id: Uuid,
     pub address: String,
@@ -40,7 +40,7 @@ pub enum FlightSendStatus {
     DeletedInBase,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FlightTransfer {
     pub file_name: String,
     /// `None` if the file is unreadable or too large.
@@ -536,5 +536,39 @@ mod tests {
         outbox.statuses(&[f]);
         outbox.set_pairing(None).unwrap();
         assert_eq!(fs::read_dir(&d.flights).unwrap().count(), before);
+    }
+
+    #[test]
+    fn what_the_app_shows_is_serialised_with_snake_case_names() {
+        let id = Uuid::nil();
+        let transfer = FlightTransfer {
+            file_name: "a.igc".to_owned(),
+            recording_id: Some(id),
+            status: FlightSendStatus::ConfirmInBase,
+            sendable: true,
+            in_batch: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&transfer).unwrap(),
+            serde_json::json!({
+                "file_name": "a.igc",
+                "recording_id": id.to_string(),
+                "status": "confirm_in_base",
+                "sendable": true,
+                "in_batch": false,
+            })
+        );
+        let progress = super::super::FlightProgress {
+            file_name: "a.igc".to_owned(),
+            index: 0,
+            total: 2,
+            phase: super::super::FlightPhase::Uploading,
+            done_bytes: 1,
+            total_bytes: 3,
+        };
+        assert_eq!(
+            serde_json::to_value(&progress).unwrap()["phase"],
+            "uploading"
+        );
     }
 }
