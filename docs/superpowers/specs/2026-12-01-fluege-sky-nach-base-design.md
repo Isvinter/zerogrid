@@ -148,8 +148,10 @@ oben, Flugdaten als Reiter; man muss viel scrollen).
   damit immer dieselbe Aufzeichnung, egal ob importiert oder gesendet.
 - **Datei:** liegt unverändert in einem eigenen Ordner im Datenordner von Base, benannt nach der
   Kennung. Der Dateiname aus dem Import wird nie als Pfad benutzt. Zuerst wird die Datei sicher
-  geschrieben, danach kommt alles Weitere gemeinsam in einer Transaktion in die Datenbank. Dateien
-  ohne Eintrag räumt Base beim Start auf, aber nie solche, die gerade importiert werden.
+  geschrieben, danach kommt alles Weitere gemeinsam in einer Transaktion in die Datenbank. Beim
+  Start entfernt Base nur Originale, deren Flug als gelöscht eingetragen ist, und eigene liegen
+  gebliebene Zwischendateien. Originale ohne Eintrag bleiben liegen (vom Nutzer am 2026-12-02
+  bestätigt), damit ein Zurückspielen einer älteren Datenbank keine Datei kostet.
 - **Track:** Die Punkte der gewählten Aufzeichnung zwischen Start und Landung werden als Track
   gespeichert, mit einem Abschnitt. Ändern sich Zeiten oder Auswahl, berechnet Base Track und
   Flugdaten neu und ersetzt sie gemeinsam in einer Transaktion. Felder, Name, Fotos und Notizen

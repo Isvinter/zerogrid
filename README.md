@@ -93,8 +93,9 @@ Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `f
 Sprachmodell in `models/`.
 
 **Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
-`flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base nur Originale,
-deren Flug in der Datenbank als gelöscht steht. Unfertige Zwischendateien in `flights/` entfernt es ebenfalls. Originale, die die Datenbank nicht kennt, bleiben;
+`flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base von den
+Originalen nur die, deren Flug in der Datenbank als gelöscht steht, außerdem eigene unfertige
+Zwischendateien in `flights/`. Originale, die die Datenbank nicht kennt, bleiben;
 importiert man eine solche Datei noch einmal, kommt ihre Aufzeichnung als neuer Flug zurück,
 ohne die früheren Einträge, Fotos und Notizen (überschneidet er sich mit einem anderen Flug, fragt Base
 vorher, ob es derselbe ist). Eine Ausnahme: Wird nur eine
@@ -218,7 +219,9 @@ behauptet das nirgends.
   und seine IGC-Datei noch einmal importieren („Neu anlegen“); dann fragt Base wieder. **Das Löschen
   entfernt auch die Eingaben, Fotos und Notizen dieses Flugs und das Original in Base.** Die
   IGC-Datei vorher sichern, etwa mit „IGC speichern …“; die gespeicherte Datei ist das Original,
-  Byte für Byte, und gilt beim Importieren als dieselbe Aufzeichnung.
+  Byte für Byte, und gilt beim Importieren als dieselbe Aufzeichnung. Hat der überzählige Flug
+  mehrere Aufzeichnungen, jede einzeln wählen und speichern oder sie vorher abtrennen. Ein von
+  Hand eingetragener Flug hat keine Datei; löscht man ihn, sind seine Eingaben endgültig weg.
 - **Mehrere Aufzeichnungen:** Im Reiter „Flugbuch“ listet „Aufzeichnungen“ die zu einem Flug. Der
   Punkt wählt, welche seinen Track und seine Daten liefert; „Vom Flug trennen“ macht eine Aufzeichnung
   nach Rückfrage zu einem eigenen Flug (Fotos, Notizen und Felder bleiben beim alten). Start und

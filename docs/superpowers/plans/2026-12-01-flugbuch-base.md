@@ -386,7 +386,7 @@ pub(crate) fn create_flight(storage: &mut Storage, row: &RecordingRow, recording
 - **Track:** ein Abschnitt mit den Punkten von `times()`. `ele` kommt aus `altitude_source`, die Statistik ist `TrackStats::default()`, der Name `None`. `MarkedNoTakeoff` gibt einen nicht bestätigten Flug.
 - **Bekannte Datei:** ändert keine Zeile. Ist ihre Aufzeichnung nicht gelöscht und fehlt das Original oder ist es verändert, schreibt Base es neu (Review Focus 5). Eine gelöschte Datei ergibt `Deleted`, dabei wird keine Datei geschrieben. `Recreate` gibt der Zeile neu erkannte Zeiten, den neuen Dateinamen und keine Korrektur, ruft `clear_apart` auf und legt den Flug wie bei einer neuen Datei an.
 - **Löschen:** `App::delete_track` nimmt ebenfalls zuerst `flight_files` und löscht die Originale erst nach der Transaktion. Scheitert das, räumt `sweep` später auf.
-- **`sweep`** läuft nur in `App::open`. Es löscht in `flights/` nur `<uuid>.igc` ohne nicht gelöschte Zeile und liegen gebliebene temporäre Dateien des eigenen Musters. Lassen sich die Zeilen nicht lesen, löscht es nichts. Andere Dateien bleiben.
+- **`sweep`** läuft nur in `App::open`. Es löscht in `flights/` nur `<uuid>.igc`, deren Zeile als gelöscht markiert ist, und liegen gebliebene temporäre Dateien des eigenen Musters; `<uuid>.igc` ganz ohne Zeile bleibt (geändert im Bau, vom Nutzer am 2026-12-02 bestätigt). Lassen sich die Zeilen nicht lesen, löscht es nichts. Andere Dateien bleiben.
 
 - [ ] **Step 1: Fehlschlagende Tests schreiben.** Wo es geht, mit `fixtures/flights`.
   - `recording_id_is_fixed`: Der SHA-256 der leeren Eingabe ergibt `e3b0c442-98fc-8c14-9afb-f4c8996fb924`.
