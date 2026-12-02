@@ -1,5 +1,7 @@
 //! Imports the packages that arrived, and asks the user of Base before
-//! anything is replaced or created again.
+//! anything is replaced or created again. A package is a tour or, for an
+//! upload of the kind `flight`, an IGC file, which the import of flights
+//! takes in (`flights/import.rs`, which takes its own locks).
 //!
 //! What is to be done is in the database: each upload in the state
 //! `Importing`, to be imported or, if it has an answer, to have that carried
@@ -34,32 +36,49 @@ use uuid::Uuid;
 use super::uploads::{RESERVE, Upload, is_declined, is_no_space, uploads};
 use super::{FreeSpace, Receiver, TransferEvent};
 use crate::app::Shared;
+use crate::flights::import_flight_in;
 use crate::media::MEDIA_DIR;
 use crate::tour_import::{import_tour_in, unpacked_size};
 use crate::transfer::package_marks;
-use crate::transfer::wire::UploadState;
-use crate::{AppError, ImportMode, TourImport, TourMarks, TransferError};
+use crate::transfer::wire::{KIND_FLIGHT, UploadState};
+use crate::{AppError, FlightImport, FlightMode, ImportMode, TourImport, TourMarks, TransferError};
 
-/// What the user is asked about a tour.
+/// What the user is asked about a tour or a flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionKind {
-    /// Its track is another one than in Base: take that over?
+    /// Its track is another one than in Base: take that over? Only for tours.
     Changed,
     /// It was deleted in Base: create it again?
     Deleted,
+}
+
+/// What a question is about.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    #[default]
+    Tour,
+    Flight,
 }
 
 /// A question to the user, see [`Receiver::answer_question`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub upload_id: Uuid,
+    /// The tour, or the recording of a flight.
     pub tour_id: Uuid,
-    /// Name of the tour.
+    /// Name of the tour; `None` for a flight.
     pub name: Option<String>,
     /// Name of the device that sent it.
     pub device: String,
     pub kind: QuestionKind,
+    /// Whether it is about a tour or a flight.
+    #[serde(default)]
+    pub item: ItemKind,
+    /// When the deleted flight began; `None` for a tour.
+    #[serde(default)]
+    pub start_ms: Option<i64>,
 }
 
 /// What is stored of a question.
@@ -69,8 +88,12 @@ pub(super) struct Asked {
     name: Option<String>,
     /// As in [`UploadState::Waiting`], which a failed answer leads back to.
     missing: u32,
-    /// The marks of the package, without its media.
-    marks: TourMarks,
+    /// The marks of the package, without its media; `None` for a flight.
+    #[serde(default)]
+    marks: Option<TourMarks>,
+    /// When the deleted flight began; `None` for a tour.
+    #[serde(default)]
+    start_ms: Option<i64>,
 }
 
 /// What "yes" does, which is also how it is stored.
@@ -233,6 +256,11 @@ impl Receiver {
                 name: asked.name.clone(),
                 device: upload.row.device_name.clone(),
                 kind: asked.kind,
+                item: match upload.row.kind.as_str() {
+                    KIND_FLIGHT => ItemKind::Flight,
+                    _ => ItemKind::Tour,
+                },
+                start_ms: asked.start_ms,
             })
         };
         Ok(uploads.iter().filter_map(question).collect())
@@ -277,7 +305,8 @@ fn answer(storage: &mut Storage, id: Uuid, is_yes: bool) -> Result<Upload, AppEr
     } else {
         let state = match asked.kind {
             QuestionKind::Changed => {
-                decline(storage, &asked.marks)?;
+                let marks = asked.marks.as_ref().ok_or(TransferError::Internal)?;
+                decline(storage, marks)?;
                 UploadState::Done {
                     missing: asked.missing,
                 }
@@ -344,8 +373,10 @@ fn tell_error(shared: &Shared, message: &str) {
 
 /// Why nothing came of an import.
 struct Failure {
-    /// Its code is what the device is told.
+    /// Its code is what the device is told, unless there is `code`.
     error: TransferError,
+    /// A more exact code for the device.
+    code: Option<&'static str>,
     /// Only for the listener of Base.
     reason: String,
     /// Whether the package is not the announced one (any more). Then a "yes"
@@ -357,8 +388,25 @@ impl Failure {
     fn new(error: TransferError, reason: impl Into<String>) -> Failure {
         Failure {
             error,
+            code: None,
             reason: reason.into(),
             damaged: false,
+        }
+    }
+
+    fn code(&self) -> &'static str {
+        self.code.unwrap_or_else(|| self.error.code())
+    }
+
+    /// A file that cannot be a flight is as good as damaged: it stays what it
+    /// is, so a "yes" would fail again.
+    fn of_flight(error: AppError) -> Failure {
+        match error {
+            AppError::FlightRecording(_) | AppError::FlightTooLarge => Failure {
+                code: Some(error.code()),
+                ..Failure::damaged(&error.to_string())
+            },
+            error => error.into(),
         }
     }
 
@@ -416,7 +464,7 @@ fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
             Err(Failure::new(TransferError::Internal, reason))
         })
         .or_else(|failure| {
-            let reason = format!("a received tour was not imported: {}", failure.reason);
+            let reason = format!("something received was not imported: {}", failure.reason);
             let stored = store_failure(shared, &upload, &failure);
             tell_error(shared, &reason);
             stored
@@ -449,6 +497,9 @@ fn import(
     free_space: &FreeSpace,
     upload: &Upload,
 ) -> Result<StoredResult, Failure> {
+    if upload.row.kind == KIND_FLIGHT {
+        return import_flight(shared, upload);
+    }
     let package = shared.package_path(upload.row.id);
     check_bytes(&package, &upload.row)?;
     let marks = package_marks(&package)?;
@@ -458,10 +509,7 @@ fn import(
     }
     check_space(shared, free_space, &package)?;
     if !supersede_others(shared, upload)? {
-        return Ok(StoredResult {
-            ended: true,
-            events: Vec::new(),
-        });
+        return Ok(superseded());
     }
     let mode = match upload.answered() {
         Some((_, mode)) => mode,
@@ -469,6 +517,36 @@ fn import(
     };
     let import = import_tour_in(shared, &package, mode)?;
     store_result(shared, upload, mode, marks, import)
+}
+
+fn superseded() -> StoredResult {
+    StoredResult {
+        ended: true,
+        events: Vec::new(),
+    }
+}
+
+/// Imports an IGC file. Its id is that of its recording, which `begin`
+/// checked, so every upload of it has the same bytes.
+fn import_flight(shared: &Shared, upload: &Upload) -> Result<StoredResult, Failure> {
+    let package = shared.package_path(upload.row.id);
+    check_bytes(&package, &upload.row)?;
+    // As large as announced, which is no more than a flight may be.
+    let bytes = fs::read(&package)?;
+    if !supersede_others(shared, upload)? {
+        return Ok(superseded());
+    }
+    // The only question about a flight is whether to create it again.
+    let mode = match upload.answered() {
+        Some(_) => FlightMode::Recreate,
+        None => FlightMode::Default,
+    };
+    let name = match &upload.stored.name {
+        Some(name) => name.clone(),
+        None => format!("{}.igc", upload.row.item_id),
+    };
+    let import = import_flight_in(shared, &bytes, &name, mode).map_err(Failure::of_flight)?;
+    store_flight_result(shared, upload, import)
 }
 
 /// Checks that the package is exactly what was announced. Nothing else may be
@@ -600,7 +678,8 @@ fn store_result(
         kind,
         name: name.clone(),
         missing,
-        marks,
+        marks: Some(marks),
+        start_ms: None,
     });
 
     let received = match import {
@@ -641,6 +720,75 @@ fn store_result(
             result.set(UploadState::Done { missing }, None);
         }
     }
+    set_last_sent(storage, upload, &mut events)?;
+    result.save_lasting(storage)?;
+    Ok(StoredResult {
+        ended: result.ended(),
+        events,
+    })
+}
+
+/// Stores what came of the import of a flight, like [`store_result`]. Only
+/// whether to create a deleted flight again is asked here; whether a
+/// recording is of a flight that is there already is the question of the
+/// recording, which no device waits for.
+fn store_flight_result(
+    shared: &Shared,
+    upload: &Upload,
+    import: FlightImport,
+) -> Result<StoredResult, Failure> {
+    let mut inner = shared.inner();
+    let storage = &mut inner.storage;
+    unchanged(storage, upload)?;
+    let recording = upload.row.item_id;
+    let received = |flight| -> Result<TransferEvent, Failure> {
+        let row = storage.recording(recording)?;
+        let row = row.ok_or(StorageError::NotFound(recording))?;
+        Ok(TransferEvent::FlightReceived {
+            recording,
+            flight,
+            start_ms: row.times().0,
+            device: upload.row.device_name.clone(),
+        })
+    };
+    let mut events = Vec::new();
+    let mut result = upload.clone();
+    match import {
+        FlightImport::Imported { flight } => {
+            events.push(received(Some(flight))?);
+            result.set(UploadState::Done { missing: 0 }, None);
+        }
+        FlightImport::Waiting { .. } => {
+            events.push(received(None)?);
+            events.push(TransferEvent::Questions);
+            result.set(UploadState::Done { missing: 0 }, None);
+        }
+        FlightImport::Known { .. } => result.set(UploadState::Done { missing: 0 }, None),
+        FlightImport::Deleted { start_ms, .. } => {
+            result.ask(Asked {
+                kind: QuestionKind::Deleted,
+                name: None,
+                missing: 0,
+                marks: None,
+                start_ms: Some(start_ms),
+            });
+            events.push(TransferEvent::Questions);
+        }
+    }
+    set_last_sent(storage, upload, &mut events)?;
+    result.save_lasting(storage)?;
+    Ok(StoredResult {
+        ended: result.ended(),
+        events,
+    })
+}
+
+/// Notes when the device of `upload` last sent something.
+fn set_last_sent(
+    storage: &mut Storage,
+    upload: &Upload,
+    events: &mut Vec<TransferEvent>,
+) -> Result<(), Failure> {
     if let Some(device) = storage.transfer_device(upload.row.device_id)? {
         // When it was sent, not when it was imported or answered. The answer
         // to an older question must not set it back.
@@ -649,11 +797,7 @@ fn store_result(
         storage.set_transfer_device_last_sent(device.id, last)?;
         events.push(TransferEvent::Devices);
     }
-    result.save_lasting(storage)?;
-    Ok(StoredResult {
-        ended: result.ended(),
-        events,
-    })
+    Ok(())
 }
 
 /// Stores that an import failed. After an answer the question is asked again,
@@ -663,7 +807,7 @@ fn store_failure(
     upload: &Upload,
     failure: &Failure,
 ) -> Result<StoredResult, Failure> {
-    let code = failure.error.code().to_owned();
+    let code = failure.code().to_owned();
     let mut events = vec![TransferEvent::Failed {
         device: upload.row.device_name.clone(),
         code: code.clone(),
@@ -688,6 +832,8 @@ fn store_failure(
 #[cfg(test)]
 mod tests {
     use core_storage::{MediaKind, MediaSource};
+
+    use serde_json::json;
 
     use super::*;
     use crate::receive::uploads::tests::{Dir, options};
@@ -748,6 +894,7 @@ mod tests {
             stored: crate::receive::uploads::Stored {
                 state: UploadState::Importing,
                 question: None,
+                name: None,
             },
         };
         let path = app.shared.package_path(upload.row.id);
@@ -879,6 +1026,22 @@ mod tests {
         drop(in_use);
         let _two = app.receiver(options()).unwrap();
         assert!(!part.exists());
+    }
+
+    #[test]
+    fn stored_questions_about_tours_are_still_read() {
+        let trail = Dir::new("stored-trail");
+        let (tour, zip) = package(&trail);
+        let marks = package_marks(&zip).unwrap();
+        // As Base stored them before there were flights.
+        let old = json!({
+            "state": { "kind": "waiting", "missing": 1 },
+            "question": { "kind": "changed", "name": "T", "missing": 1, "marks": marks },
+        });
+        let stored: crate::receive::uploads::Stored = serde_json::from_value(old).unwrap();
+        let asked = stored.question.unwrap();
+        assert_eq!(asked.marks.unwrap().tour_id, tour);
+        assert_eq!((asked.start_ms, stored.name), (None, None));
     }
 
     #[test]

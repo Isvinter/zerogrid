@@ -595,3 +595,28 @@ fn what_may_settle_takes_the_files_first() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn known_needs_a_lasting_file() {
+    let (app, dir) = new("lasting");
+    let flight = imported(&app);
+    *app.shared.instead_of_lasting.lock().unwrap() = Some(Box::new(|| {
+        Err(AppError::FlightFile("expected in this test".into()))
+    }));
+    for mode in [FlightMode::Default, FlightMode::Recreate] {
+        let error = import(&app, mode).unwrap_err();
+        assert_eq!(error.code(), "flight_file");
+        // The next time it lasts.
+        let known = import(&app, mode).unwrap();
+        assert_eq!(
+            known,
+            FlightImport::Known {
+                flight: Some(flight)
+            }
+        );
+        *app.shared.instead_of_lasting.lock().unwrap() = Some(Box::new(|| {
+            Err(AppError::FlightFile("expected in this test".into()))
+        }));
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

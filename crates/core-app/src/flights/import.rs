@@ -23,7 +23,8 @@ use crate::app::{Shared, now_ms};
 use crate::transfer::wire::sha256;
 use crate::{App, AppError};
 
-/// The name of a file is only shown; more of it than this is not kept.
+/// Names of a file, of its device, pilot and glider are only shown; more of
+/// them than this is not kept.
 const MAX_NAME_CHARS: usize = 200;
 
 /// What to do with a file whose flight was deleted.
@@ -154,6 +155,10 @@ pub(crate) fn import_flight_in(
             let flight = now.and_then(|now| now.flight);
             return Ok(FlightImport::Known { flight });
         }
+        // Whoever is told it is known may delete the file it has.
+        if matches!(import, FlightImport::Known { .. }) {
+            make_lasting(shared, id)?;
+        }
         return Ok(import);
     }
 
@@ -173,6 +178,18 @@ pub(crate) fn import_flight_in(
         files::remove_unused(data_dir, &mut shared.inner().storage, &[id]);
     }
     stored.map_err(|aborted| aborted.error)
+}
+
+/// See [`files::make_lasting`].
+fn make_lasting(shared: &Shared, id: Uuid) -> Result<(), AppError> {
+    #[cfg(test)]
+    {
+        let hook = shared.instead_of_lasting.lock().unwrap().take();
+        if let Some(hook) = hook {
+            return hook();
+        }
+    }
+    files::make_lasting(&shared.data_dir, id)
 }
 
 /// The outcome for the file of `row` if its recording, `known`, stays as it
@@ -213,6 +230,7 @@ fn new_row(
     };
     // Windows separates folders by a backslash.
     let name = file_name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cut = |text: &str| text.chars().take(MAX_NAME_CHARS).collect::<String>();
     Ok(RecordingRow {
         id: recording_id(&sha256),
         sha256,
@@ -220,10 +238,10 @@ fn new_row(
         waiting: times.note != TimesNote::MarkedNoTakeoff,
         asked: None,
         deleted: false,
-        file_name: name.chars().take(MAX_NAME_CHARS).collect(),
-        device: recording.device.clone(),
-        pilot: recording.pilot.clone(),
-        glider: recording.glider.clone(),
+        file_name: cut(name),
+        device: recording.device.as_deref().map(cut),
+        pilot: recording.pilot.as_deref().map(cut),
+        glider: recording.glider.as_deref().map(cut),
         damaged: recording.damaged,
         first_ms: recording.points[0].time_ms,
         last_ms: recording.points[recording.points.len() - 1].time_ms,

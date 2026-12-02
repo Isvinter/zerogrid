@@ -73,6 +73,22 @@ pub(crate) fn store(data_dir: &Path, id: Uuid, bytes: &[u8]) -> Result<(), AppEr
     })
 }
 
+/// Makes an original that is there last through a power failure, with its
+/// name in the folder. A file that was written before may still be in a
+/// cache only, for example after a crash of another app.
+pub(crate) fn make_lasting(data_dir: &Path, id: Uuid) -> Result<(), AppError> {
+    let sync = || {
+        // Elsewhere than on Unix only a file opened for writing can be synced.
+        let file = File::options()
+            .read(true)
+            .write(!cfg!(unix))
+            .open(path(data_dir, id))?;
+        file.sync_all()?;
+        sync_dir(&data_dir.join(FLIGHTS_DIR))
+    };
+    sync().map_err(|e| file_error(id, &e))
+}
+
 /// The original of a recording, exactly as it was imported.
 pub(crate) fn load(data_dir: &Path, row: &RecordingRow) -> Result<Vec<u8>, AppError> {
     let bytes = read(&path(data_dir, row.id)).map_err(|e| file_error(row.id, &e))?;
