@@ -555,9 +555,9 @@ fn a_lost_answer_after_storing_does_not_duplicate() {
     losing.store(false, Ordering::SeqCst);
     world.proxy.seen();
     assert_eq!(world.send(&file), FlightSendStatus::Sent);
-    let seen = steps(&world.proxy.seen());
-    assert_eq!(seen[..2], ["POST hello", "GET uploads/*"]);
-    assert_eq!(begun(&world.proxy.seen()), 0);
+    let requests = world.proxy.seen();
+    assert_eq!(steps(&requests)[..2], ["POST hello", "GET uploads/*"]);
+    assert_eq!(begun(&requests), 0);
     assert_eq!(world.base(Base::uploads), 1);
     assert_eq!(world.flights_in_base(), 1);
 }
@@ -619,6 +619,23 @@ fn cancel_deletes_the_upload_in_base() {
     let seen = steps(&world.proxy.seen());
     assert_eq!(seen[..3], ["POST hello", "GET flights/*", "POST uploads"]);
     assert_eq!(world.flights_in_base(), 2);
+}
+
+/// A Base whose database came back from an older backup: the original of the
+/// flight is in its folder, but the database does not know the flight.
+#[test]
+fn a_restored_database_takes_the_flight_again() {
+    let world = World::paired("restored");
+    let original = world.base(|base| base.original(&igc(1)));
+    std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+    std::fs::write(&original, igc(1)).unwrap();
+    assert_eq!(world.flights_in_base(), 0);
+
+    let file = world.file("a.igc", &igc(1), true);
+    assert_eq!(world.send(&file), FlightSendStatus::Sent);
+    assert_eq!(world.flights_in_base(), 1);
+    assert_eq!(std::fs::read(&original).unwrap(), igc(1));
+    assert!(world.receiver().questions().unwrap().is_empty());
 }
 
 #[test]
