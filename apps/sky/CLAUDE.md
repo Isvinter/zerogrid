@@ -74,7 +74,8 @@ apps/
     ui/                  web UI (plain HTML/JS, no bundler); `vendor/` holds MapLibre GL JS 5
                          as unmodified files (version 6 needs ES modules and a worker file);
                          `map/fonts/` the map glyphs (Noto Sans, from ZeroGrid Base)
-    src-tauri/map-styles/  offline map style (copy of the repository's styles/topo-summer.json)
+    src-tauri/map-styles/  offline topo style (copy of the repository's styles/topo-summer.json)
+    (flight style: the repository's styles/flying.json, shared with ZeroGrid Base)
 docs/sky/ios-test.md         build and test instructions for the iOS test
 docs/sky/handover-linux.md   handover: region transfer from the Linux desktop (next step)
 testdata/sky/                real IGC files provided by the user

@@ -9,7 +9,7 @@ const BOUNDS: [f64; 4] = [11.35, 47.35, 11.95, 47.8];
 const STYLES: [&str; 3] = [
     "styles/topo-summer.json",
     "styles/topo-winter.json",
-    "apps/sky/src-tauri/map-styles/flying.json",
+    "styles/flying.json",
 ];
 
 fn template(path: &str) -> String {

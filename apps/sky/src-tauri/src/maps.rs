@@ -47,7 +47,7 @@ const FONT_ASSETS: &str = "map/fonts/";
 /// The map styles for installed regions, with placeholders for tile and font URLs.
 /// Topo is ZeroGrid Base's hiking map (`styles/topo-summer.json`); the flying map is
 /// derived from it: strong terrain, peaks, few details, obstacles stand out.
-const FLYING_STYLE: &str = include_str!("../map-styles/flying.json");
+const FLYING_STYLE: &str = include_str!("../../../../styles/flying.json");
 const TOPO_STYLE: &str = include_str!("../map-styles/topo-summer.json");
 
 /// File in the config folder holding the chosen offline style.
