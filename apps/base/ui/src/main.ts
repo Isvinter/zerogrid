@@ -7,6 +7,7 @@ import {
   events,
   isCommandError,
   type Activity,
+  type LatLon,
   type AirspaceCollection,
   type RecordingStatus,
   type RegionsOverview,
@@ -16,7 +17,6 @@ import {
 import { dateTime, renderStats } from "./format";
 import { t, translateDocument, type MessageKey } from "./i18n";
 import { MapView, type BaseStyle } from "./map";
-import type { LatLon } from "./api";
 import { RegionsPanel } from "./regions";
 import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
@@ -26,7 +26,7 @@ import { FlightLog } from "./flight-log";
 import { FlightPane } from "./flight-pane";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
-import { AirspacePopup } from "./airspace";
+import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
@@ -271,6 +271,7 @@ function selectedStyle(): BaseStyle {
 const AIRSPACE_KEY = "outdoor.airspace";
 const AUTO_FLYING_KEY = "outdoor.auto-flying";
 let airspaceCount = 0;
+let airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
 
 /** Shows or hides the airspaces on the map and the note that there are none to show. */
 function applyAirspaceToggle(): void {
@@ -282,6 +283,11 @@ function applyAirspaceToggle(): void {
   renderLegend($("legend-list"), selectedStyle(), on);
 }
 
+const airspacePanel = new AirspacePanel((overview) => {
+  airspaceData = overview.geojson;
+  airspaceCount = overview.count;
+  applyAirspaceToggle();
+}, showError);
 const airspacePopup = new AirspacePopup($("map-wrap"));
 let airspaceClicks = 0;
 
@@ -294,16 +300,6 @@ async function explainAirspaces(at: LatLon, point: { x: number; y: number }): Pr
   // A newer click, or switching the airspaces off meanwhile, makes this answer obsolete.
   if (request !== airspaceClicks || !$<HTMLInputElement>("airspace-toggle").checked) return;
   airspacePopup.show(point, infos, tours.selected()?.record.activity === "flight");
-}
-
-let airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
-
-/** Reads the airspaces the core has loaded. */
-async function loadAirspaces(): Promise<void> {
-  const overview = await api.airspaceOverview();
-  airspaceData = overview.geojson;
-  airspaceCount = overview.count;
-  applyAirspaceToggle();
 }
 
 /** Applies the chosen base map; the offline style depends on what is installed. */
@@ -530,13 +526,16 @@ async function start(): Promise<void> {
   $<HTMLSelectElement>("map-style").addEventListener("change", applyStyle);
   $<HTMLInputElement>("airspace-toggle").checked = localStorage.getItem(AIRSPACE_KEY) === "true";
   $<HTMLInputElement>("airspace-toggle").addEventListener("change", applyAirspaceToggle);
-  $("airspace-load").addEventListener("click", () => shell.show("maps"));
+  $("airspace-load").addEventListener("click", () => {
+    shell.show("maps");
+    $("airspace-section").scrollIntoView({ block: "start" });
+  });
   // Only stored for now; the automatic switch to the flight map comes with the flights.
   $<HTMLInputElement>("auto-flying").checked = localStorage.getItem(AUTO_FLYING_KEY) !== "false";
   $<HTMLInputElement>("auto-flying").addEventListener("change", (e) => {
     localStorage.setItem(AUTO_FLYING_KEY, String((e.target as HTMLInputElement).checked));
   });
-  loadAirspaces().catch(showError);
+  airspacePanel.refresh().catch(showError);
 
   window.addEventListener("error", (e) => api.log("error", `${e.message} (${e.filename}:${e.lineno})`));
   window.addEventListener("unhandledrejection", (e) => api.log("error", `unhandled: ${String(e.reason)}`));

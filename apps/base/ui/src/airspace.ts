@@ -1,6 +1,7 @@
 /** How the airspaces are drawn on the map: colours and layers. Rendering only. */
 import { t, type MessageKey } from "./i18n";
-import type { AirspaceHit } from "./api";
+import { api, type AirspaceHit, type AirspaceOverview, type AirspaceUpdate } from "./api";
+import { dateTime } from "./format";
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from "maplibre-gl";
 
 export type AirspaceCategory =
@@ -203,5 +204,82 @@ export class AirspacePopup {
     this.element?.remove();
     this.element = null;
     document.removeEventListener("keydown", this.onKey);
+  }
+}
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+/** The "Lufträume" section of "Karten": which countries to load, loading, and the outcome. */
+export class AirspacePanel {
+  private loading = false;
+
+  /** `onChanged` is called with the overview after every read and every update. */
+  constructor(
+    private readonly onChanged: (overview: AirspaceOverview) => void,
+    private readonly onError: (error: unknown) => void = () => {},
+  ) {
+    $("airspace-update").addEventListener("click", () => void this.update().catch(this.onError));
+    $("airspace-countries").addEventListener("change", () => this.renderButton());
+  }
+
+  /** Reads the loaded airspaces from the core and renders them. */
+  async refresh(): Promise<void> {
+    this.render(await api.airspaceOverview());
+  }
+
+  private ticked(): string[] {
+    return [...$("airspace-countries").querySelectorAll<HTMLInputElement>("input:checked")].map((i) => i.value);
+  }
+
+  private async update(): Promise<void> {
+    if (this.loading) return;
+    this.loading = true;
+    this.renderButton();
+    $("airspace-results").replaceChildren();
+    let result: AirspaceUpdate;
+    try {
+      result = await api.airspaceUpdate(this.ticked());
+    } finally {
+      this.loading = false;
+    }
+    this.render(result.overview);
+    const list = $("airspace-results");
+    for (const r of result.results) {
+      const item = document.createElement("li");
+      item.textContent =
+        r.outcome === "updated"
+          ? t("airspace.result.updated", { name: r.name, count: String(r.airspaces ?? 0) })
+          : r.outcome === "unchanged"
+            ? t("airspace.result.unchanged", { name: r.name })
+            : t("airspace.result.failed", { name: r.name, error: r.error ?? "" });
+      list.append(item);
+    }
+  }
+
+  private render(overview: AirspaceOverview): void {
+    const box = $("airspace-countries");
+    box.replaceChildren();
+    for (const country of overview.countries) {
+      const label = document.createElement("label");
+      label.className = "check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = country.code;
+      input.checked = country.selected;
+      const name = document.createElement("span");
+      name.textContent = country.name;
+      label.append(input, name);
+      box.append(label);
+    }
+    $("airspace-loaded").textContent =
+      overview.loadedAtMs === null ? t("airspace.never") : t("airspace.loaded_at", { date: dateTime(overview.loadedAtMs) });
+    this.renderButton();
+    this.onChanged(overview);
+  }
+
+  private renderButton(): void {
+    const button = $<HTMLButtonElement>("airspace-update");
+    button.disabled = this.loading || this.ticked().length === 0;
+    button.textContent = this.loading ? t("airspace.loading") : t("airspace.load");
   }
 }
