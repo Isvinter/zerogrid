@@ -812,9 +812,14 @@ $("cancel-send").addEventListener("click", () => {
   invoke("cancel_send").catch((error) => console.warn("cancel_send", error));
 });
 
+/** How often to ask Base while the flight page is open and a flight waits there. */
+const WAITING_POLL_MS = 5000;
+let refreshing = false;
+
 /** Asks Base about flights waiting there; the list is shown again if any changed. */
 async function refreshTransfers() {
-  if (!pairedBase || running || sending) return;
+  if (!pairedBase || running || sending || refreshing) return;
+  refreshing = true;
   try {
     if ((await invoke("refresh_flight_transfers")) && activePage === "flights" && !sending) {
       loadFlights();
@@ -822,8 +827,18 @@ async function refreshTransfers() {
   } catch (error) {
     // Base is often not running; the list shows what Sky knows.
     console.warn("refresh_flight_transfers", error);
+  } finally {
+    refreshing = false;
   }
 }
+
+// "In Base bestätigen" turns into "gesendet" on its own once the flight was taken in
+// Base, without opening the page again.
+setInterval(() => {
+  if (activePage !== "flights" || document.hidden) return;
+  const waiting = [...transfers.values()].some((transfer) => transfer.status === "confirm_in_base");
+  if (waiting) refreshTransfers();
+}, WAITING_POLL_MS);
 
 $("pair-base").addEventListener("click", async () => {
   const button = $("pair-base");
