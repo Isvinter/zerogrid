@@ -11,7 +11,9 @@ use flight_core::flight_recording::FlightRecording;
 use flight_core::flight_times::{DetectedTimes, TimesNote, detect};
 use flight_core::terrain::Terrain;
 use serde::{Deserialize, Serialize};
-use uuid::{Builder, Uuid};
+use uuid::Uuid;
+
+use core_transfer::recording_id;
 
 use super::duration_s;
 use super::files::{self, MAX_IGC_BYTES};
@@ -55,14 +57,6 @@ pub enum FlightImport {
         recording: Uuid,
         start_ms: i64,
     },
-}
-
-/// The id of the recording in a file with this hash, the same everywhere:
-/// UUID version 8 (RFC 9562) from the first 16 bytes of the SHA-256.
-pub fn recording_id(sha256: &[u8; 32]) -> Uuid {
-    let mut bytes = [0; 16];
-    bytes.copy_from_slice(&sha256[..16]);
-    Builder::from_custom_bytes(bytes).into_uuid()
 }
 
 /// The terrain of the installed regions; unknown where it cannot be read.

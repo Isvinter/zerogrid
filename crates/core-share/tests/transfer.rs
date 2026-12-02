@@ -230,6 +230,7 @@ fn announce(package: &[u8]) -> Vec<u8> {
         item_id: Uuid::now_v7(),
         size: package.len() as u64,
         sha256: sha256(package),
+        name: None,
     })
     .unwrap()
 }

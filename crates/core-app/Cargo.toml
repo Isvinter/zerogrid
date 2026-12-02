@@ -18,6 +18,7 @@ core-routing.workspace = true
 core-search.workspace = true
 core-storage.workspace = true
 core-track.workspace = true
+core-transfer.workspace = true
 flight-core.workspace = true
 getrandom.workspace = true
 hmac.workspace = true

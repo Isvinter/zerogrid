@@ -332,6 +332,7 @@ impl World {
             item_id: tour,
             size: size as u64,
             sha256,
+            name: None,
         };
         let body = serde_json::to_vec(&begin).unwrap();
         let (status, reply) = self.request(phone, "POST", UPLOADS, &body);

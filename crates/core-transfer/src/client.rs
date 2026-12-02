@@ -25,23 +25,32 @@ use ureq::config::Config;
 use ureq::{Agent, SendBody, http};
 use uuid::Uuid;
 
-use super::wire::{
+use crate::TransferError;
+use crate::wire::{
     self, ErrorReply, Handshake, Hello, HelloReply, RequestParts, ResponseParts, Secret,
 };
-use crate::{AppError, TransferError};
+
+/// The pauses before the retries of a request.
+pub const DEFAULT_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+/// How often to ask Base how far it is with an upload.
+pub const DEFAULT_POLL: Duration = Duration::from_secs(1);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// For a whole request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// How old the last answer that Base signed may be when a request begins.
-pub(super) const PROOF_AGE: Duration = Duration::from_secs(5);
+pub const PROOF_AGE: Duration = Duration::from_secs(5);
 const MAX_ANSWER: u64 = 1 << 20;
 /// How soon a running request notices that it is to end.
 const POLL: Duration = Duration::from_millis(20);
 
 // --- stopping -----------------------------------------------------------------
 
-/// Stops a running [`crate::App::send_tours`] from another thread or from its
+/// Stops a running `App::send_tours` of the application from another thread or from its
 /// progress. Use a new one for each call.
 #[derive(Debug, Default)]
 pub struct SendControl {
@@ -81,7 +90,7 @@ impl SendControl {
 
 /// Why something ended early.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stop {
+pub enum Stop {
     Paused,
     Cancelled,
     /// The [`Patience`] had a limit.
@@ -90,7 +99,7 @@ pub(super) enum Stop {
 
 /// How long to wait for something.
 #[derive(Clone, Copy)]
-pub(super) struct Patience<'a> {
+pub struct Patience<'a> {
     control: &'a SendControl,
     heeds_pause: bool,
     heeds_cancel: bool,
@@ -99,7 +108,7 @@ pub(super) struct Patience<'a> {
 
 impl<'a> Patience<'a> {
     /// Until paused or cancelled.
-    pub(super) fn new(control: &'a SendControl) -> Self {
+    pub fn new(control: &'a SendControl) -> Self {
         Patience {
             control,
             heeds_pause: true,
@@ -109,7 +118,7 @@ impl<'a> Patience<'a> {
     }
 
     /// Until paused.
-    pub(super) fn despite_cancel(control: &'a SendControl) -> Self {
+    pub fn despite_cancel(control: &'a SendControl) -> Self {
         Patience {
             heeds_cancel: false,
             ..Patience::new(control)
@@ -117,7 +126,7 @@ impl<'a> Patience<'a> {
     }
 
     /// For `limit`, whatever is asked.
-    pub(super) fn limited(control: &'a SendControl, limit: Duration) -> Self {
+    pub fn limited(control: &'a SendControl, limit: Duration) -> Self {
         Patience {
             control,
             heeds_pause: false,
@@ -138,13 +147,13 @@ impl<'a> Patience<'a> {
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), Stop> {
+    pub fn check(&self) -> Result<(), Stop> {
         let asked = *self.control.asked();
         self.stop(asked)
     }
 
     /// Waits, but no longer than this allows.
-    pub(super) fn sleep(&self, time: Duration) -> Result<(), Stop> {
+    pub fn sleep(&self, time: Duration) -> Result<(), Stop> {
         let end = Instant::now() + time;
         let mut asked = self.control.asked();
         loop {
@@ -300,7 +309,7 @@ fn url(address: &str, target: &str) -> String {
 
 /// Scheme, host and port of the address of a map source, if it is one that
 /// Base could have.
-pub(super) fn origin(source: &str) -> Option<String> {
+pub fn origin(source: &str) -> Option<String> {
     let (scheme, rest) = source.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -310,7 +319,7 @@ pub(super) fn origin(source: &str) -> Option<String> {
 
 /// Why Base did not do what it was asked for.
 #[derive(Debug)]
-pub(super) enum Failure {
+pub enum Failure {
     Stopped(Stop),
     /// Base signed an error with this code.
     Refused(String),
@@ -318,13 +327,13 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn is_refusal(&self, with: &str) -> bool {
+    pub fn is_refusal(&self, with: &str) -> bool {
         matches!(self, Failure::Refused(code) if code == with)
     }
 }
 
 /// The error for a code Base signed, also that of a failed import.
-pub(super) fn error_of(code: &str) -> TransferError {
+pub fn error_of(code: &str) -> TransferError {
     match code {
         "base_full" | "transfer_base_full" => TransferError::BaseFull,
         "bad_request" | "transfer_rejected" => TransferError::Rejected,
@@ -411,17 +420,17 @@ struct Session {
 }
 
 /// What a [`Client`] needs to know.
-pub(super) struct Peer {
-    pub(super) base_id: Uuid,
-    pub(super) device_id: Uuid,
-    pub(super) key: Secret,
-    pub(super) installation_id: Uuid,
+pub struct Peer {
+    pub base_id: Uuid,
+    pub device_id: Uuid,
+    pub key: Secret,
+    pub installation_id: Uuid,
     /// Tried in this order.
-    pub(super) addresses: Vec<String>,
+    pub addresses: Vec<String>,
 }
 
 /// Talks to one Base, one request after the other.
-pub(super) struct Client {
+pub struct Client {
     peer: Peer,
     /// Only while the last request got an answer that Base signed.
     session: Option<Session>,
@@ -437,7 +446,7 @@ pub(super) struct Client {
 
 impl Client {
     /// `proof_age` is [`PROOF_AGE`] except in tests.
-    pub(super) fn new(peer: Peer, delays: Vec<Duration>, proof_age: Duration) -> Client {
+    pub fn new(peer: Peer, delays: Vec<Duration>, proof_age: Duration) -> Client {
         Client {
             peer,
             session: None,
@@ -449,13 +458,13 @@ impl Client {
     }
 
     /// Where Base last proved itself, if it did.
-    pub(super) fn proven_address(&self) -> Option<&str> {
+    pub fn proven_address(&self) -> Option<&str> {
         let first = self.peer.addresses.first();
         first.filter(|_| self.answered).map(String::as_str)
     }
 
     /// Sends JSON and reads the signed answer.
-    pub(super) fn post<T: DeserializeOwned>(
+    pub fn post<T: DeserializeOwned>(
         &mut self,
         target: &str,
         message: &impl Serialize,
@@ -480,7 +489,7 @@ impl Client {
     /// attempt, as another device may have answered. Only right after a
     /// refused session it ends the request, so that a removed device is told
     /// soon, unless the request was being made again after a delay already.
-    pub(super) fn request<T: DeserializeOwned>(
+    pub fn request<T: DeserializeOwned>(
         &mut self,
         method: &'static str,
         target: &str,
@@ -703,17 +712,6 @@ impl Client {
             key: handshake.session_key(&peer.key),
             counter: 0,
             proof: Proof::now(),
-        })
-    }
-}
-
-impl From<Failure> for AppError {
-    /// Where nothing can be stopped or goes on after a refusal.
-    fn from(failure: Failure) -> Self {
-        AppError::Transfer(match failure {
-            Failure::Stopped(_) => TransferError::Interrupted,
-            Failure::Refused(code) => error_of(&code),
-            Failure::Failed(error) => error,
         })
     }
 }

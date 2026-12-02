@@ -239,6 +239,7 @@ fn announce_size(item_id: Uuid, package: &[u8], size: u64) -> Vec<u8> {
         item_id,
         size,
         sha256: sha256(package),
+        name: None,
     })
     .unwrap()
 }

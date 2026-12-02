@@ -23,12 +23,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::client::SendControl;
 use super::wire::{self, PairCode, UploadState};
 use crate::app::{Shared, now_ms};
 use crate::package::io_error;
 use crate::receive::sync_dir;
 use crate::{AppError, TourMarks, TransferError};
+use core_transfer::client::SendControl;
 
 const OUTBOX_DIR: &str = "outbox";
 /// The setting with the id of this installation, which Base remembers with

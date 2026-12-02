@@ -11,9 +11,10 @@ use flight_core::flight_recording::FlightRecording;
 use uuid::Uuid;
 
 use super::files::{self, FLIGHTS_DIR};
-use super::import::{FlightImport, FlightMode, apply_recording, recording_id};
+use super::import::{FlightImport, FlightMode, apply_recording};
 use crate::app::now_ms;
 use crate::{App, AppError, MediaInput};
+use core_transfer::recording_id;
 
 const GAGGLE: &[u8] = include_bytes!("../../../../fixtures/flights/gaggle.igc");
 const SECOND: &[u8] = include_bytes!("../../../../fixtures/flights/second.igc");

@@ -217,6 +217,12 @@ impl From<StorageError> for Refusal {
     }
 }
 
+impl From<TransferError> for Refusal {
+    fn from(_: TransferError) -> Self {
+        INTERNAL
+    }
+}
+
 impl From<AppError> for Refusal {
     fn from(_: AppError) -> Self {
         INTERNAL

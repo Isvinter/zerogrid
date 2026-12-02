@@ -20,21 +20,22 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::client::{
-    Client, Failure, PROOF_AGE, Patience, Peer, SendControl, Stop, error_of, origin,
-};
 use super::outbox::{
     Completed, Outbox, OutboxError, PairedBase, Refresh, SendStatus, TourTransfer, Turn, Upload,
     paired_base, statuses,
-};
-use super::wire::{
-    self, BeginUpload, CompareReply, CompareState, PairCode, PairRequest, Secret, UploadReply,
-    UploadState,
 };
 use crate::app::{no_flight, now_ms};
 use crate::package::{TourContent, io_error};
 use crate::transfer::package_marks;
 use crate::{App, AppError, TourMarks, TransferError};
+use core_transfer::client::{
+    Client, Failure, PROOF_AGE, Patience, Peer, SendControl, Stop, error_of, origin,
+};
+use core_transfer::client::{DEFAULT_POLL, DEFAULT_RETRY_DELAYS};
+use core_transfer::wire::{
+    self, BeginUpload, CompareReply, CompareState, PairCode, PairRequest, Secret, UploadReply,
+    UploadState,
+};
 
 /// How often a tour is begun again, because Base forgot its upload or the
 /// result of an older one says nothing about what it has now.
@@ -106,8 +107,8 @@ pub(crate) struct Sending {
 impl Default for Sending {
     fn default() -> Self {
         Sending {
-            retry_delays: Mutex::new([1, 2, 4].map(Duration::from_secs).to_vec()),
-            poll_interval: Mutex::new(Duration::from_secs(1)),
+            retry_delays: Mutex::new(DEFAULT_RETRY_DELAYS.to_vec()),
+            poll_interval: Mutex::new(DEFAULT_POLL),
             proof_age: Mutex::new(PROOF_AGE),
         }
     }
@@ -1012,10 +1013,11 @@ fn begin_upload(
     patience: &Patience,
 ) -> Result<UploadReply, Failure> {
     let begin = BeginUpload {
-        kind: "tour".to_owned(),
+        kind: wire::KIND_TOUR.to_owned(),
         item_id: tour,
         size: upload.size,
         sha256: upload.sha256,
+        name: None,
     };
     let target = format!("{}uploads", wire::PATH_PREFIX);
     client.post(&target, &begin, patience)
@@ -1047,4 +1049,15 @@ fn read_piece(package: &mut File, offset: u64, size: u64) -> io::Result<Vec<u8>>
     package.seek(SeekFrom::Start(offset))?;
     package.read_exact(&mut piece)?;
     Ok(piece)
+}
+
+impl From<Failure> for AppError {
+    /// Where nothing can be stopped or goes on after a refusal.
+    fn from(failure: Failure) -> Self {
+        AppError::Transfer(match failure {
+            Failure::Stopped(_) => TransferError::Interrupted,
+            Failure::Refused(code) => error_of(&code),
+            Failure::Failed(error) => error,
+        })
+    }
 }
