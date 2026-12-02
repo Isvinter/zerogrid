@@ -237,7 +237,8 @@ fragt dann). Je Flug steht der Status („nicht gesendet“, „gesendet“, „
 Flügen, die dort auf eine Antwort warten (`refresh_flight_transfers`). Fehler kommen aus
 Rust als Code (`transfer_…`) und bekommen ihren Text in `app.js`. Pairing und Status liegen
 in `transfer` im Datenordner der App (iOS: „Application Support“, nicht „Dokumente“, und
-ohne Backup, weil dort der Schlüssel liegt); der Selbsttest nimmt
+ohne Backup, weil dort der Schlüssel liegt: Sky nimmt den Ordner bei jedem Start und vor und
+nach dem Koppeln aus dem Backup); der Selbsttest nimmt
 `$TMPDIR/vario-smoke-test-transfer`. **Sperre:** Gesendet wird nur, während das Vario
 gestoppt ist („Senden geht nur, wenn Sky gestoppt ist.“). „Start“ und das Verlassen der App
 halten ein laufendes Senden sofort an; das nächste Senden macht dort weiter. Auf dem Desktop

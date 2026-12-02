@@ -23,8 +23,9 @@ Alles in `apps/sky/plugins/vario-sensors/ios/Sources/VarioSensorsPlugin.swift`:
 - `deviceName`: antwortet mit dem Objekt `{ "name": UIDevice.current.name }` (kein bloßer String).
   Sky meldet sich in Base als „<Name> (Sky)“.
 - `excludeFromBackup`: nimmt `{ "path": "<absoluter Ordner>" }` und setzt
-  `URLResourceValues.isExcludedFromBackup = true` für den Pfad. Sky ruft es für `transfer`
-  (Library/Application Support, nicht Dokumente) nach dem Schreiben auf. Fehlt der Pfad oder scheitert
+  `URLResourceValues.isExcludedFromBackup = true` für den Pfad. Sky legt `transfer`
+  (Library/Application Support, nicht Dokumente) bei jedem Start an und ruft es dafür auf (abseits des
+  Hauptthreads), außerdem vor und nach dem Koppeln. Fehlt der Pfad oder scheitert
   das Setzen, lehnt der Befehl mit einem Text ab.
 - **Der QR-Scanner (`scanQr`) lässt jetzt auch Kopplungscodes durch**, `zerogrid://pair?…` (Schema
   `zerogrid`, Host `pair`), zusätzlich zu `http(s)://`. Vorher kamen nur Adressen der Freigabe durch.
@@ -42,8 +43,9 @@ Alles in `apps/sky/plugins/vario-sensors/ios/Sources/VarioSensorsPlugin.swift`:
    `VERSION = 1`). **Vor dem ersten Start eines neuen Base-Builds den ganzen Datenordner sichern**
    (README, „Backup“). In Base „Gerät koppeln“, in Sky „Mit Base koppeln“ und den QR-Code scannen. Die
    Geräteliste von Base zeigt „<iPhone> (Sky)“. Die Kopplung muss einen Neustart von Sky überstehen.
-3. **Den Flug vom 29.11. einzeln senden.** Base meldet ihn. Ist er dort schon importiert (Datei-Import),
-   entsteht **kein zweiter Flug**; Sky zeigt „gesendet“.
+3. **Den Flug vom 29.11. einzeln senden.** Ist er in Base noch nicht, meldet Base ihn. Ist er dort schon
+   importiert (Datei-Import), meldet der Abgleich ihn als vorhanden: Es wird nichts hochgeladen,
+   **kein zweiter Flug** entsteht, Base zeigt keine Meldung, und Sky zeigt „gesendet“.
 4. **Sammeln und Unterbrechen.** „Neue an Base senden“; Abbrechen mitten im Senden; „Start“ während des
    Sendens (das Senden muss sofort anhalten, Vario und Aufzeichnung unberührt); App in den Hintergrund und
    wieder zurück. Das nächste Senden macht dort weiter, ohne etwas doppelt anzulegen.
@@ -71,6 +73,11 @@ Alles in `apps/sky/plugins/vario-sensors/ios/Sources/VarioSensorsPlugin.swift`:
   `WindowEvent::Focused(false)` des Hauptfensters. Ob iOS es beim Wechsel in den Hintergrund und beim
   Sperren zuverlässig sendet, ist ungeprüft (Schritt 4 beantwortet es). Kommt es nicht, bräuchte es einen
   Swift-Hook auf `UIApplication.willResignActiveNotification`, der dasselbe auslöst.
+- **Fokusverlust beim ersten Koppeln oder Senden:** Erscheint der Dialog „lokales Netzwerk“, verliert
+  das Fenster vielleicht den Fokus (`Focused(false)`), und Sky hält das Koppeln oder Senden an; Sky zeigt
+  dann „Unterbrochen. Bitte noch einmal versuchen.“ bzw. „Unterbrochen; das nächste Senden macht dort
+  weiter.“ Auf dem Gerät prüfen. Bestätigt es sich, nur bei einem echten Wechsel in den Hintergrund
+  anhalten (etwa über `UIApplication.didEnterBackgroundNotification` statt `Focused(false)`).
 - **Folgen von `UIDevice.current.name`:** Ab iOS 16 liefert das ohne Berechtigung oft nur „iPhone“. Dann
   heißt das Gerät in Base „iPhone (Sky)“. Das ist hinnehmbar, falls es so kommt; bitte notieren.
 

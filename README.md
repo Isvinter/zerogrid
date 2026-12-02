@@ -101,7 +101,10 @@ ohne die früheren Einträge, Fotos und Notizen (überschneidet er sich mit eine
 vorher, ob es derselbe ist). Eine Ausnahme: Wird nur eine
 ältere Datenbank zurückgespielt, in der ein Flug noch als gelöscht steht, den man später durch
 einen neuen Import wieder angelegt hat, entfernt Base beim Öffnen sein Original. Ab Schema 8 kann
-eine ältere Version von Base die Datenbank nicht mehr öffnen.
+eine ältere Version von Base die Datenbank nicht mehr öffnen. Vorsicht nach dem Empfang von
+Flügen aus Sky: Das Schema bleibt dasselbe, aber eine ältere Version von Base kann gespeicherte
+Übertragungen von Flügen womöglich nicht lesen. Solange Flüge von Sky noch übertragen werden oder
+in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base zurückkehren.
 
 | Umgebungsvariable | Wirkung |
 |---|---|
@@ -366,9 +369,10 @@ mit **Kopplung aufheben** (nach Rückfrage, nicht während des Sendens). Auf der
 heißt der Knopf „Mit Base koppeln“ und führt zu den Einstellungen. **An Base senden** sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (dann fragt
 Base wieder). Bei jedem Flug steht, ob er „nicht gesendet“, „gesendet“, „In Base bestätigen“
-(wartet in Base auf eine Antwort, etwa auf „derselbe Flug?“) oder „In Base gelöscht“ ist; eine Datei, die Sky nicht lesen
+(wartet in Base auf die Antwort auf „… wurde in Base gelöscht. Neu anlegen?“; auf „derselbe Flug?“
+wartet Sky nicht, der Flug gilt dann schon als „gesendet“) oder „In Base gelöscht“ ist; eine Datei, die Sky nicht lesen
 kann oder die zu groß ist, „kann nicht gesendet werden“. Beim Senden stehen dort der Fortschritt und
-**Abbrechen**, am Ende eine Zusammenfassung wie „3 gesendet, 1 Fehler“ mit dem Grund, falls es
+**Abbrechen**, am Ende eine Zusammenfassung wie „3 gesendet, 1 in Base gelöscht, 1 Fehler“ mit dem Grund, falls es
 vorher aufgehört hat. **Gesendet wird nur, während das Vario gestoppt ist** („Senden geht nur, wenn
 Sky gestoppt ist.“): **Start** oder das Verlassen der App hält ein laufendes Senden sofort an, das
 nächste Senden macht dort weiter. Zum Testen ohne iPhone sendet `tour-send --sky` wie Sky (siehe
