@@ -383,7 +383,7 @@ async function offlineStyle(file: string, overview: RegionsOverview | null): Pro
 }
 
 /** Small pictograms for the points of interest, drawn once per style. */
-function drawIcon(name: string): ImageData | null {
+export function drawIcon(name: string): ImageData | null {
   const size = 32;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;

@@ -194,6 +194,8 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .lines i { flex: none; width: 26px; height: 0; border-top: 3px solid var(--c); }
 .lines i.dashed { border-top-style: dashed; }
 .lines i.dotted { border-top-style: dotted; }
+.lines i.filled { height: 8px; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 25%, transparent); }
+.lines img.icon { flex: none; width: 18px; height: 18px; margin: 0 4px; }
 .lines i.band { border-top-width: 6px; opacity: 0.55; }
 .stacked { display: flex; flex-direction: column; gap: 4px; }
 #region-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
