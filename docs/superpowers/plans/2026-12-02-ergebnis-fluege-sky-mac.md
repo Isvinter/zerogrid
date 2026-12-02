@@ -59,3 +59,18 @@ die nicht im Repository liegen.
 
 Die drei Testflüge vom 1. bis 3. Juni 2020 liegen noch in Sky und in Base, ebenso die Testtour aus
 Trail in Base.
+
+## Behoben auf Linux
+
+- **Fund 1:** Sky versucht es vor „nicht erreichbar“ nach 1 und 2 s noch zweimal
+  (`Client::retry_first_contact`, nur für Sky; Trail bleibt beim ersten Versuch). Test
+  `pairing_tries_again_before_base_counts_as_unreachable` in `core-share/tests/flight_send.rs`.
+- **Fund 2:** `core-transfer::log` gibt den Grund jedes Fehlschlags (Fehler der Verbindung,
+  nicht signierte Antwort, abgelehntes `hello`) an eine Senke; Sky schreibt sie mit Zeit (UTC)
+  nach `transfer.log` im Datenordner der App, dazu Ergebnis von Koppeln, Senden und Nachfragen.
+- **Fund 5:** Solange die Seite „Flüge“ offen ist und ein Flug auf Base wartet, fragt Sky alle
+  5 s nach; „In Base bestätigen“ wird so von selbst zu „gesendet“.
+- Fund 4 bleibt (Stückgröße des Protokolls, bei echten Flügen unsichtbar).
+
+Auf Linux mit Tests und dem Desktop-Selbsttest gegen `share-serve --pair` geprüft, auch ohne
+laufenden Server (zwei weitere Versuche, Grund im Log). Auf dem iPhone noch nicht geprüft.

@@ -233,8 +233,14 @@ zeigt Sky als „<Gerätename> (Sky)“. Auf der Seite „Flüge“ sendet „Ne
 alle Flüge mit erkanntem Start, die noch nicht gesendet sind; „An Base senden“ sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (Base
 fragt dann). Je Flug steht der Status („nicht gesendet“, „gesendet“, „In Base bestätigen“,
-„In Base gelöscht“, „kann nicht gesendet werden“), beim Öffnen der Seite fragt Sky Base nach
-Flügen, die dort auf eine Antwort warten (`refresh_flight_transfers`). Fehler kommen aus
+„In Base gelöscht“, „kann nicht gesendet werden“), beim Öffnen der Seite und danach alle 5 s,
+solange sie offen ist, fragt Sky Base nach Flügen, die dort auf eine Antwort warten
+(`refresh_flight_transfers`). Bevor Base als nicht erreichbar gilt, versucht Sky es nach
+1 und 2 s noch zweimal (Trail nicht). Koppeln, Senden und Nachfragen schreiben ein Log mit
+dem genauen Grund eines Fehlers nach `transfer.log` im Datenordner der App (iOS:
+`Library/Application Support/de.zeibig.zerogrid.sky/transfer.log`, holen mit `devicectl
+device copy from … --domain-type appDataContainer`; über 256 KB wird es zu
+`transfer.log.1`; Selbsttest: `$TMPDIR/transfer.log`). Fehler kommen aus
 Rust als Code (`transfer_…`) und bekommen ihren Text in `app.js`. Pairing und Status liegen
 in `transfer` im Datenordner der App (iOS: „Application Support“, nicht „Dokumente“, und
 ohne Backup, weil dort der Schlüssel liegt: Sky nimmt den Ordner bei jedem Start und vor und
