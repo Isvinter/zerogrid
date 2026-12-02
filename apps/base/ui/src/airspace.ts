@@ -1,6 +1,6 @@
 /** How the airspaces are drawn on the map: colours and layers. Rendering only. */
 import { t, type MessageKey } from "./i18n";
-import { api, type AirspaceHit, type AirspaceOverview, type AirspaceUpdate } from "./api";
+import { api, type AirspaceCountryResult, type AirspaceHit, type AirspaceOverview, type AirspaceUpdate } from "./api";
 import { dateTime } from "./format";
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from "maplibre-gl";
 
@@ -209,6 +209,17 @@ export class AirspacePopup {
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+function resultText(r: AirspaceCountryResult): string {
+  switch (r.outcome) {
+    case "updated":
+      return t("airspace.result.updated", { name: r.name, count: r.airspaces ?? 0 });
+    case "unchanged":
+      return t("airspace.result.unchanged", { name: r.name });
+    case "failed":
+      return t("airspace.result.failed", { name: r.name, error: r.error ?? "" });
+  }
+}
+
 /** The "Lufträume" section of "Karten": which countries to load, loading, and the outcome. */
 export class AirspacePanel {
   private loading = false;
@@ -241,17 +252,13 @@ export class AirspacePanel {
       result = await api.airspaceUpdate(this.ticked());
     } finally {
       this.loading = false;
+      this.renderButton();
     }
     this.render(result.overview);
     const list = $("airspace-results");
     for (const r of result.results) {
       const item = document.createElement("li");
-      item.textContent =
-        r.outcome === "updated"
-          ? t("airspace.result.updated", { name: r.name, count: String(r.airspaces ?? 0) })
-          : r.outcome === "unchanged"
-            ? t("airspace.result.unchanged", { name: r.name })
-            : t("airspace.result.failed", { name: r.name, error: r.error ?? "" });
+      item.textContent = resultText(r);
       list.append(item);
     }
   }
