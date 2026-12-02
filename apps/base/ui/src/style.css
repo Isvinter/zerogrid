@@ -400,3 +400,16 @@ button.icon svg { display: block; margin: auto; }
 #flight-values dd { margin-top: auto; }
 @media (max-width: 1200px) { #flight-values dd { font-size: 14px; } }
 #flight-photos #filmstrip { position: static; background: none; box-shadow: none; padding: 8px 0; }
+
+.airspace-popup {
+  position: absolute; z-index: 5; max-width: 320px; max-height: 70%; overflow-y: auto;
+  background: #fff; color: #222; border-radius: 6px; padding: 8px 10px;
+  font-size: 12px; line-height: 1.35; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+}
+.airspace-item + .airspace-item { margin-top: 8px; padding-top: 8px; border-top: 1px solid #ddd; }
+.airspace-name { font-weight: 600; font-size: 13px; }
+.airspace-kind i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+.airspace-range, .airspace-radio { color: #555; }
+.airspace-explain { margin-top: 2px; }
+.airspace-footer { margin-top: 8px; color: #666; font-size: 11px; }
+.airspace-item + .airspace-footer { padding-top: 6px; border-top: 1px solid #ddd; }

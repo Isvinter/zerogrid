@@ -16,6 +16,7 @@ import {
 import { dateTime, renderStats } from "./format";
 import { t, translateDocument, type MessageKey } from "./i18n";
 import { MapView, type BaseStyle } from "./map";
+import type { LatLon } from "./api";
 import { RegionsPanel } from "./regions";
 import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
@@ -25,6 +26,7 @@ import { FlightLog } from "./flight-log";
 import { FlightPane } from "./flight-pane";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
+import { AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
@@ -276,7 +278,22 @@ function applyAirspaceToggle(): void {
   localStorage.setItem(AIRSPACE_KEY, String(on));
   $("airspace-none").hidden = !on || airspaceCount > 0;
   view.setAirspace(airspaceData, on);
+  if (!on) airspacePopup.hide();
   renderLegend($("legend-list"), selectedStyle(), on);
+}
+
+const airspacePopup = new AirspacePopup($("map-wrap"));
+let airspaceClicks = 0;
+
+/** Explains the airspaces at a click on empty map, if they are shown. */
+async function explainAirspaces(at: LatLon, point: { x: number; y: number }): Promise<void> {
+  const request = ++airspaceClicks;
+  airspacePopup.hide();
+  if (!$<HTMLInputElement>("airspace-toggle").checked) return;
+  const infos = await api.airspacesAt(at.lat, at.lon);
+  // A newer click, or switching the airspaces off meanwhile, makes this answer obsolete.
+  if (request !== airspaceClicks || !$<HTMLInputElement>("airspace-toggle").checked) return;
+  airspacePopup.show(point, infos, tours.selected()?.record.activity === "flight");
 }
 
 let airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
@@ -371,6 +388,8 @@ const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(
 const flightPane = new FlightPane(view, tours, photos);
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
+view.onEmptyClick((at, point) => void explainAirspaces(at, point).catch(showError));
+view.onStyleChange(() => airspacePopup.hide());
 
 const incoming = new IncomingPanel(tours, {
   showMessage,

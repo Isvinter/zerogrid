@@ -1,4 +1,6 @@
 /** How the airspaces are drawn on the map: colours and layers. Rendering only. */
+import { t, type MessageKey } from "./i18n";
+import type { AirspaceHit } from "./api";
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from "maplibre-gl";
 
 export type AirspaceCategory =
@@ -135,4 +137,71 @@ export function airspaceLayers(source: string): LayerSpecification[] {
       paint: { "text-color": color, "text-halo-color": "#ffffff", "text-halo-width": 1.5 },
     },
   ];
+}
+
+/** The short term of an airspace, for the popup; controlled airspace names its class. */
+function shortTerm(info: AirspaceHit): string {
+  if (info.category === "controlled" && info.class === "") return t("legend.airspace.controlled");
+  return t(`airspace.cat.${info.category}` as MessageKey, { class: info.class });
+}
+
+function line(className: string, text: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+/** A small window at a clicked point that explains the airspaces there. It lies over the map. */
+export class AirspacePopup {
+  private element: HTMLElement | null = null;
+  private readonly onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") this.hide();
+  };
+
+  /** `container` is the element the map fills; the window is placed inside it. */
+  constructor(private readonly container: HTMLElement) {}
+
+  /** Shows the airspaces (lowest first) at `point`, in pixels of the container. */
+  show(point: { x: number; y: number }, infos: AirspaceHit[], flightSelected: boolean): void {
+    this.hide();
+    if (infos.length === 0) return;
+    const box = document.createElement("div");
+    box.className = "airspace-popup";
+    for (const info of infos) {
+      const item = document.createElement("div");
+      item.className = "airspace-item";
+      const head = line("airspace-name", info.name);
+      const kind = line("airspace-kind", shortTerm(info));
+      const dot = document.createElement("i");
+      dot.style.background = AIRSPACE_COLORS[info.category as AirspaceCategory] ?? AIRSPACE_COLORS.other;
+      kind.prepend(dot);
+      item.append(head, kind, line("airspace-range", t("airspace.range", { lower: info.lower, upper: info.upper })));
+      item.append(line("airspace-explain", t(`airspace.explain.${info.category}` as MessageKey)));
+      if (info.frequency) {
+        const radio = info.station
+          ? t("airspace.radio_station", { frequency: info.frequency, station: info.station })
+          : t("airspace.radio", { frequency: info.frequency });
+        item.append(line("airspace-radio", radio));
+      }
+      box.append(item);
+    }
+    box.append(line("airspace-footer", t("airspace.footer")));
+    if (flightSelected) box.append(line("airspace-footer", t("airspace.footer_flight")));
+    this.container.append(box);
+    // Next to the click, kept inside the map.
+    const bounds = this.container.getBoundingClientRect();
+    const x = Math.max(4, Math.min(point.x + 8, bounds.width - box.offsetWidth - 4));
+    const y = Math.max(4, Math.min(point.y + 8, bounds.height - box.offsetHeight - 4));
+    box.style.left = `${x}px`;
+    box.style.top = `${y}px`;
+    this.element = box;
+    document.addEventListener("keydown", this.onKey);
+  }
+
+  hide(): void {
+    this.element?.remove();
+    this.element = null;
+    document.removeEventListener("keydown", this.onKey);
+  }
 }

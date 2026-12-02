@@ -40,7 +40,8 @@ const FLYING: Entry[] = [
 ];
 /** One entry per shown airspace category, with the stroke the map draws it in. */
 const AIRSPACES: Entry[] = SHOWN_CATEGORIES.map((category) => [
-  `legend.airspace.${category}`,
+  // The same short terms as in the popup; the legend has no class to name.
+  category === "controlled" ? "legend.airspace.controlled" : (`airspace.cat.${category}` as MessageKey),
   AIRSPACE_COLORS[category],
   DASHED.includes(category) ? "dashed" : "band",
 ]);

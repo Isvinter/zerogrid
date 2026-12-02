@@ -511,6 +511,7 @@ export class MapView {
   private slopeOpacity = 0.6;
   private airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
   private airspaceVisible = false;
+  private styleListener: (() => void) | null = null;
   private area: Bbox | null = null;
   private areaHandles: Marker[] = [];
   private areaListener: ((area: Bbox | null) => void) | null = null;
@@ -553,6 +554,7 @@ export class MapView {
       this.applyVisibility();
       this.applyAirspaceVisibility();
       this.setSlopeOpacity(this.slopeOpacity);
+      this.styleListener?.();
     });
   }
 
@@ -1070,6 +1072,25 @@ export class MapView {
     this.map.on("click", (e) => {
       if (this.areaListener === null) handler({ lat: e.lngLat.lat, lon: e.lngLat.lng });
     });
+  }
+
+  /**
+   * Calls `handler` for a click on empty map: not on a photo or note pin, a search hit or a
+   * marker, not while waypoints are picked or an area is chosen. `point` is in pixels of the map.
+   */
+  onEmptyClick(handler: (at: LatLon, point: { x: number; y: number }) => void): void {
+    this.map.on("click", (e) => {
+      if (this.picking || this.areaListener !== null) return;
+      if ((e.originalEvent.target as Element | null)?.closest(".maplibregl-marker")) return;
+      if (this.visible.track && (this.photoPinAt(e.point) || this.notePinAt(e.point) !== null)) return;
+      if (this.visible.search && this.searchHitAt(e.point) !== null) return;
+      handler({ lat: e.lngLat.lat, lon: e.lngLat.lng }, { x: e.point.x, y: e.point.y });
+    });
+  }
+
+  /** Calls `handler` each time a new base style has been loaded. */
+  onStyleChange(handler: () => void): void {
+    this.styleListener = handler;
   }
 
   /** Cross-hair cursor while clicks set waypoints. */
