@@ -317,7 +317,7 @@ export const de = {
   "incoming.show": "Anzeigen",
   "incoming.unsaved": "Eine Notiz oder eine Angabe im Flugbuch konnte nicht gespeichert werden. Die Tour wurde nicht geöffnet.",
   "incoming.flight_received": "Flug vom {date} von „{device}“ empfangen",
-  "incoming.failed": "Eine Tour von „{device}“ konnte nicht übernommen werden",
+  "incoming.failed": "Etwas von „{device}“ konnte nicht übernommen werden",
   "incoming.unnamed": "Tour ohne Namen",
   "incoming.question.changed":
     "„{name}“ von {device}: Der Track hat sich in Trail geändert. Track aus Trail übernehmen? Fotos und Notizen bleiben.",

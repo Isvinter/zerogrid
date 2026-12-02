@@ -1966,7 +1966,7 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       });
       const line = item(deleted4.id)!;
       again =
-        messageLabel().startsWith(`Eine Tour von „${name}“ konnte nicht übernommen werden`) &&
+        messageLabel().startsWith(`Etwas von „${name}“ konnte nicht übernommen werden`) &&
         el("message").classList.contains("error") &&
         questionItems().length === 1 &&
         questionButtons(line).every((button) => !button.disabled) &&

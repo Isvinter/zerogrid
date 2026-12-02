@@ -500,6 +500,8 @@ async function loadFlights() {
     flights = await invoke("list_flights");
   } catch (error) {
     $("flights-message").textContent = "Fehler: " + error;
+    // Also here: after a send the buttons must not stay locked.
+    showSendState();
     return;
   }
   await loadTransfers();
@@ -610,6 +612,8 @@ let sending = false;
 // Texts for the codes Rust gives instead of a message, as in Trail.
 const TRANSFER_ERRORS = {
   transfer_unreachable: "Base ist nicht erreichbar. Läuft Base, und ist das Teilen an?",
+  transfer_interrupted: "Unterbrochen. Bitte noch einmal versuchen.",
+  transfer_busy: "Es wird schon gesendet.",
   transfer_not_paired: "Base kennt dieses Gerät nicht mehr. Bitte neu koppeln.",
   transfer_wrong_base: "An der Adresse antwortet eine andere Base.",
   transfer_base_full: "Auf Base ist nicht genug Platz.",
@@ -748,13 +752,19 @@ function showSendProgress(progress) {
   }
 }
 
-/** "3 gesendet, 1 Fehler", then why it stopped early, if it did. */
+/** "3 gesendet, 1 in Base gelöscht, 1 Fehler", then why it stopped early, if it did. */
 function summaryText(summary) {
   const failed = summary.flights.filter((flight) => flight.error);
   const sent = summary.flights.filter(
     (flight) => !flight.error && (flight.status === "sent" || flight.status === "confirm_in_base"),
   ).length;
-  let text = `${sent} gesendet` + (failed.length > 0 ? `, ${failed.length} Fehler` : "");
+  const deleted = summary.flights.filter(
+    (flight) => !flight.error && flight.status === "deleted_in_base",
+  ).length;
+  let text =
+    `${sent} gesendet` +
+    (deleted > 0 ? `, ${deleted} in Base gelöscht` : "") +
+    (failed.length > 0 ? `, ${failed.length} Fehler` : "");
   if (summary.stopped) {
     text += ". " + stoppedText(summary.stopped);
   } else if (failed.length > 0) {
