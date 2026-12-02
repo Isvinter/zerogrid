@@ -1,4 +1,5 @@
-//! Takes packages in, piece by piece, and says what Base has of a tour.
+//! Takes packages in, piece by piece, and says what Base has of a tour or a
+//! flight. The package of a flight is its IGC file.
 //!
 //! An upload is an entry in the database and a file in [`INCOMING_DIR`], which
 //! comes after the entry and goes after it: a file without an entry is left
@@ -16,6 +17,9 @@
 //! `Receiving`. From then on neither an upload nor its package is touched by
 //! anything here, until it has ended; `import` alone goes on with it, and
 //! changes the entry under the lock of `Shared::inner` only.
+//!
+//! What Base has of a flight is read under `Shared::flight_files`, which comes
+//! before `Shared::inner` (see `flights/files.rs`), with no other lock held.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -30,16 +34,15 @@ use uuid::Uuid;
 use super::import::Asked;
 use super::{Authorized, Receiver, Reply};
 use crate::app::Shared;
+use crate::flights::files::{self, MAX_IGC_BYTES};
 use crate::transfer::wire::{
-    self, BeginUpload, CompareReply, CompareState, UploadReply, UploadState,
+    self, BeginUpload, CompareReply, CompareState, KIND_FLIGHT, KIND_TOUR, UploadReply, UploadState,
 };
-use crate::{AppError, TourMarks, TransferError};
+use crate::{AppError, TourMarks, TransferError, recording_id};
 
 /// Folder of the packages, next to the database: `<upload>.part` until
 /// `finish`, then `<upload>.zip`.
 const INCOMING_DIR: &str = "incoming";
-/// The only [`BeginUpload::kind`] so far.
-const KIND_TOUR: &str = "tour";
 /// Free space that must remain besides the package and what is unpacked of it.
 pub(super) const RESERVE: u64 = 1 << 30;
 /// An unfinished upload is deleted this long after its last new piece.
@@ -77,6 +80,9 @@ pub(super) struct Stored {
     /// answer, [`UploadRow::answer`], is carried out in the state `Importing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) question: Option<Asked>,
+    /// What a flight is called, [`BeginUpload::name`]. Only shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -217,6 +223,12 @@ impl From<StorageError> for Refusal {
     }
 }
 
+impl From<TransferError> for Refusal {
+    fn from(_: TransferError) -> Self {
+        INTERNAL
+    }
+}
+
 impl From<AppError> for Refusal {
     fn from(_: AppError) -> Self {
         INTERNAL
@@ -273,6 +285,7 @@ fn own_upload(storage: &Storage, request: &Authorized, id: Uuid) -> Result<Uploa
 /// What a signed request other than `pair` asks for.
 enum Endpoint {
     Compare,
+    CompareFlight(Uuid),
     Begin,
     Piece { id: Uuid, offset: u64 },
     Finish(Uuid),
@@ -301,6 +314,7 @@ impl Endpoint {
             ("GET", ["uploads", id], None) => Endpoint::State(wire::parse_id(id)?),
             ("DELETE", ["uploads", id], None) => Endpoint::Cancel(wire::parse_id(id)?),
             ("GET", ["tours", id], None) => Endpoint::LastOf(wire::parse_id(id)?),
+            ("GET", ["flights", id], None) => Endpoint::CompareFlight(wire::parse_id(id)?),
             _ => return None,
         })
     }
@@ -483,11 +497,15 @@ impl Receiver {
 
     fn try_transfer(&self, request: &Authorized, body: &[u8], now_ms: i64) -> Answer {
         let endpoint = Endpoint::parse(request.method(), request.target()).ok_or(NOT_FOUND)?;
+        if matches!(endpoint, Endpoint::CompareFlight(_)) && !self.takes_flights() {
+            return Err(NOT_FOUND);
+        }
         if !endpoint.has_body() && !body.is_empty() {
             return Err(BAD_REQUEST);
         }
         match endpoint {
             Endpoint::Compare => self.compare(request, &parse(body)?),
+            Endpoint::CompareFlight(recording) => self.compare_flight(request, recording),
             Endpoint::Begin => self.begin(request, &parse(body)?, now_ms),
             Endpoint::Piece { id, offset } => self.piece(request, id, offset, body, now_ms),
             Endpoint::Finish(id) => self.finish(request, id, now_ms),
@@ -515,12 +533,46 @@ impl Receiver {
         json(200, &CompareReply { state })
     }
 
+    /// What Base has of a flight: `Complete` only if it can hand out its
+    /// original, which lasts. Without that the device sends it, and the
+    /// import makes up for it. Changes nothing else.
+    fn compare_flight(&self, request: &Authorized, recording: Uuid) -> Answer {
+        let data_dir = &self.shared.data_dir;
+        let _files = self.shared.flight_files();
+        let row = {
+            let inner = self.shared.inner();
+            sender(&inner.storage, request)?;
+            inner.storage.recording(recording)?
+        };
+        let state = match row {
+            Some(row) if row.deleted => CompareState::Deleted,
+            Some(row)
+                if files::load(data_dir, &row).is_ok()
+                    && files::make_lasting(data_dir, recording).is_ok() =>
+            {
+                CompareState::Complete
+            }
+            _ => CompareState::New,
+        };
+        json(200, &CompareReply { state })
+    }
+
     // --- uploads ------------------------------------------------------------
 
     fn begin(&self, request: &Authorized, begin: &BeginUpload, now_ms: i64) -> Answer {
         // The database cannot count further than `i64`.
         let possible = begin.size > 0 && i64::try_from(begin.size).is_ok();
-        if begin.kind != KIND_TOUR || !possible {
+        let fits = match begin.kind.as_str() {
+            KIND_TOUR => true,
+            // The id of a flight is that of its file.
+            KIND_FLIGHT => {
+                self.takes_flights()
+                    && begin.size <= MAX_IGC_BYTES
+                    && begin.item_id == recording_id(&begin.sha256)
+            }
+            _ => false,
+        };
+        if !possible || !fits {
             return Err(BAD_REQUEST);
         }
         // What cannot be deleted now is no reason to refuse something new.
@@ -624,6 +676,7 @@ impl Receiver {
             stored: Stored {
                 state: UploadState::Receiving { offset: 0 },
                 question: None,
+                name: begin.name.clone().filter(|_| begin.kind == KIND_FLIGHT),
             },
         };
         upload.save(storage)?;
@@ -885,6 +938,7 @@ pub(super) mod tests {
                 stored: Stored {
                     state: UploadState::Receiving { offset: 0 },
                     question: None,
+                    name: None,
                 },
             };
             {

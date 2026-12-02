@@ -1,5 +1,5 @@
-//! The side of Base that receives tours. It does not know about HTTP: the
-//! server passes on what it got and sends back the [`Reply`].
+//! The side of Base that receives tours and flights. It does not know about
+//! HTTP: the server passes on what it got and sends back the [`Reply`].
 
 mod auth;
 mod import;
@@ -7,7 +7,7 @@ mod uploads;
 
 use std::io;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -20,7 +20,7 @@ use crate::{App, AppError, TransferError};
 use auth::AuthState;
 pub use auth::{Authorized, SignedHead};
 pub(crate) use import::ImportQueue;
-pub use import::{Question, QuestionKind};
+pub use import::{ItemKind, Question, QuestionKind};
 pub(crate) use uploads::{IdLocks, sync_dir};
 
 /// The setting with the id of this Base.
@@ -34,7 +34,7 @@ pub struct ReceiverOptions {
     pub free_space: FreeSpace,
 }
 
-/// Receives tours from paired devices. It shares the state of the [`App`] it
+/// Receives tours and flights from paired devices. It shares the state of the [`App`] it
 /// was made from, but does not keep its position source running.
 ///
 /// Methods that depend on the time take it as `now_ms`.
@@ -48,6 +48,8 @@ pub struct Receiver {
     auth: Mutex<AuthState>,
     /// Tells the thread of `import` that this receiver is gone.
     closed: Arc<AtomicBool>,
+    /// For tests: answers as a Base that knows nothing of flights.
+    flights_refused: AtomicBool,
 }
 
 /// A pairing code to show.
@@ -83,6 +85,15 @@ pub enum TransferEvent {
         added: usize,
         missing: u32,
         is_new: bool,
+    },
+    /// A flight was taken in. `flight` is `None` while its recording waits
+    /// for the user to say whether it is of a flight Base has already.
+    FlightReceived {
+        recording: Uuid,
+        flight: Option<Uuid>,
+        start_ms: i64,
+        /// Name of the device that sent it.
+        device: String,
     },
     /// Something a device sent, or the answer to a question about it, could
     /// not be carried out.
@@ -146,6 +157,7 @@ impl App {
             options,
             auth: Mutex::default(),
             closed: Arc::default(),
+            flights_refused: AtomicBool::new(false),
         };
         // What cannot be deleted now is no reason not to receive anything.
         let _ = receiver.clean_up(now_ms());
@@ -188,6 +200,17 @@ impl Receiver {
                 last_sent_at_ms: device.last_sent_at,
             })
             .collect())
+    }
+
+    /// For tests: from now on answers like a Base that knows nothing of
+    /// flights, or again like this one.
+    #[doc(hidden)]
+    pub fn set_flights_refused(&self, refused: bool) {
+        self.flights_refused.store(refused, Ordering::SeqCst);
+    }
+
+    fn takes_flights(&self) -> bool {
+        !self.flights_refused.load(Ordering::SeqCst)
     }
 
     /// Acts on a request [`Receiver::authorize`] let through, once its body has

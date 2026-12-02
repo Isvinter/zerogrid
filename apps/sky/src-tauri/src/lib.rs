@@ -8,6 +8,7 @@ mod airspace;
 mod airspace_update;
 mod audio;
 mod maps;
+mod send;
 mod session_marker;
 mod settings;
 mod share;
@@ -16,6 +17,7 @@ mod sim;
 mod smoke;
 mod thermal_cache;
 mod thermal_layer;
+mod transfer_log;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -105,6 +107,8 @@ struct StartInfo {
 // required here because the plugin call waits for work done on the main thread.
 #[tauri::command]
 async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, String> {
+    // The flight goes first: a send to Base ends on its own thread, not waited for.
+    app.state::<send::Transfer>().gate.pause_for_start();
     if state.session().is_some() {
         return Err("already running".to_owned());
     }
@@ -145,12 +149,17 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
 
     session_marker::create(&app);
     *state.interrupted() = None;
-    *state.session() = Some(Session {
+    let mut session = state.session();
+    *session = Some(Session {
         engine,
         _audio: audio,
         #[cfg(desktop)]
         _simulator: sim::Simulator::start(),
     });
+    // A send that began since the pause above (it checks the session under the same
+    // lock) is paused as well.
+    app.state::<send::Transfer>().gate.pause_for_start();
+    drop(session);
 
     Ok(StartInfo {
         sensors,
@@ -209,13 +218,15 @@ async fn open_settings(app: AppHandle) -> Result<(), String> {
     app.vario_sensors().open_settings()
 }
 
-/// Scans the QR code of the share of ZeroGrid Base. The camera stays open until a code is
-/// found or the user cancels, so this waits on a thread meant for blocking work.
+/// Scans the QR code of the share of ZeroGrid Base; a pairing code is refused with a
+/// hint. The camera stays open until a code is found or the user cancels, so this waits
+/// on a thread meant for blocking work.
 #[tauri::command]
 async fn scan_map_source(app: AppHandle) -> Result<QrScan, String> {
-    tauri::async_runtime::spawn_blocking(move || app.vario_sensors().scan_qr())
+    let scan = tauri::async_runtime::spawn_blocking(move || app.vario_sensors().scan_qr())
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+    Ok(send::only(scan, send::CodeKind::Map))
 }
 
 /// Installed offline map regions and the map style for them. Reads the regions folder
@@ -620,6 +631,14 @@ pub fn run() {
             cancel_region_download,
             delete_region,
             dismiss_interrupted_session,
+            send::paired_base,
+            send::scan_pair_code,
+            send::pair_base,
+            send::unpair_base,
+            send::flight_transfers,
+            send::send_flights,
+            send::cancel_send,
+            send::refresh_flight_transfers,
             smoke::smoke_report,
             smoke::smoke_note,
             smoke::smoke_thermal_counts
@@ -635,8 +654,21 @@ pub fn run() {
                 }
             }
             *app.state::<AppState>().interrupted() = session_marker::take_interrupted(app.handle());
+            // The only outbox for the transfer folder, for the whole run.
+            app.manage(send::Transfer::open(app.handle()));
+            send::keep_out_of_backup_on_start(app.handle());
             smoke::maybe_run(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // The app goes to the background: sending ends cleanly and goes on with
+            // the next tap.
+            if let tauri::WindowEvent::Focused(false) = event
+                && window.label() == "main"
+                && let Some(transfer) = window.app_handle().try_state::<send::Transfer>()
+            {
+                transfer.gate.pause_for_start();
+            }
         })
         .build(tauri::generate_context!())
         .expect("error while building the app")

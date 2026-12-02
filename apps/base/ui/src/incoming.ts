@@ -1,13 +1,13 @@
 /**
- * What devices send to Base: the message for a received tour (with "Anzeigen"),
- * the questions about tours (above the list in "Touren") and the events that
- * lead to both. Typed text, the selection and the map are the business of
- * `ToursPanel.received`; nothing here takes the focus.
+ * What devices send to Base: the message for a received tour or flight (with
+ * "Anzeigen"), the questions about them (above the list in "Touren") and the
+ * events that lead to both. Typed text, the selection and the map are the
+ * business of `ToursPanel.received`; nothing here takes the focus.
  */
 import { api, events, type TransferEvent, type TransferQuestion } from "./api";
 import { t } from "./i18n";
 import type { FlushResult } from "./notes";
-import type { ToursPanel } from "./tours";
+import { clock, day, type ToursPanel } from "./tours";
 
 /** What a message can offer besides its text. */
 export interface MessageAction {
@@ -24,11 +24,18 @@ export interface IncomingHost {
   errorText(code: string): string | null;
   /** Shows the "Touren" section. */
   showTours(): void;
+  /** Scrolls to the question "Derselbe Flug?" about this recording; `false` if there is none. */
+  revealFlightQuestion(recording: string): boolean;
   /** Saves an open note; see `NotesTab.flush`. */
   saveNote(): Promise<FlushResult | "refused">;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+/** When a flight began, as the flight log shows it. */
+const flightDate = (ms: number) => `${day(ms)}, ${clock(ms)}`;
+
+type FlightReceived = Extract<TransferEvent, { kind: "flight_received" }>;
 
 /** A question on the page. */
 interface Entry {
@@ -71,7 +78,7 @@ export class IncomingPanel {
 
   private onEvent(event: TransferEvent): void {
     if (event.kind === "questions" || event.kind === "failed" || this.readFailed) void this.readQuestions();
-    if (event.kind === "received" || event.kind === "failed") {
+    if (event.kind === "received" || event.kind === "flight_received" || event.kind === "failed") {
       this.queue = this.queue.then(() => this.handle(event)).catch((e) => this.host.showError(e));
     }
   }
@@ -80,6 +87,11 @@ export class IncomingPanel {
     if (event.kind === "received") {
       await this.tours.received(event.track_id);
       this.showReceived(event);
+    } else if (event.kind === "flight_received") {
+      // A recording without a flight is only in the questions of the list.
+      if (event.flight === null) await this.tours.refresh();
+      else await this.tours.received(event.flight);
+      this.showFlightReceived(event);
     } else if (event.kind === "failed") {
       const reason = this.host.errorText(event.code);
       const text = t("incoming.failed", { device: event.device });
@@ -102,8 +114,28 @@ export class IncomingPanel {
     });
   }
 
-  /** "Anzeigen": saves an open note first; if that fails, nothing else changes. */
-  private async show(id: string, stillShown: () => boolean): Promise<void> {
+  private showFlightReceived(event: FlightReceived): void {
+    const { flight, recording } = event;
+    // Deleted since: nothing to show.
+    if (flight !== null && !this.tours.knows(flight)) return;
+    const text = t("incoming.flight_received", { date: flightDate(event.start_ms), device: event.device });
+    this.host.showMessage(text, "info", {
+      label: t("incoming.show"),
+      run: (stillShown) => (flight === null ? this.showQuestion(recording) : this.show(flight, stillShown, true)),
+    });
+  }
+
+  /** "Anzeigen" of a recording that waits: the question "Derselbe Flug?" above the flights. */
+  private showQuestion(recording: string): void {
+    this.host.showTours();
+    this.host.revealFlightQuestion(recording);
+  }
+
+  /**
+   * "Anzeigen": saves an open note first; if that fails, nothing else changes.
+   * A flight is shown with the filter "Flüge".
+   */
+  private async show(id: string, stillShown: () => boolean, flight = false): Promise<void> {
     const saved = await this.host.saveNote();
     // A name that could not be saved was reported already.
     if (saved === "refused") return;
@@ -121,7 +153,8 @@ export class IncomingPanel {
     // neither be saved half-typed nor be lost to the other tour. No `await` from here to `select()`.
     if (this.tours.nameUnsaved()) return;
     this.host.showTours();
-    this.tours.reveal(id);
+    if (flight) this.tours.revealFlight(id);
+    else this.tours.reveal(id);
     await this.tours.select(id);
   }
 
@@ -172,18 +205,20 @@ export class IncomingPanel {
   }
 
   private add(question: TransferQuestion): Entry {
-    const title = question.name ?? this.tours.titleOf(question.tour_id) ?? t("incoming.unnamed");
     const text = document.createElement("span");
     text.className = "text";
-    text.textContent = t(question.kind === "changed" ? "incoming.question.changed" : "incoming.question.deleted", {
-      name: title,
-      device: question.device,
-    });
+    const flight = question.item === "flight";
+    text.textContent = flight
+      ? t("incoming.question.flight_deleted", { date: flightDate(question.start_ms ?? NaN), device: question.device })
+      : t(question.kind === "changed" ? "incoming.question.changed" : "incoming.question.deleted", {
+          name: question.name ?? this.tours.titleOf(question.tour_id) ?? t("incoming.unnamed"),
+          device: question.device,
+        });
     const buttons = [true, false].map((yes) => {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.answer = yes ? "yes" : "no";
-      button.textContent = t(yes ? "incoming.yes" : "incoming.no");
+      button.textContent = t(yes ? (flight ? "incoming.recreate" : "incoming.yes") : "incoming.no");
       button.addEventListener("click", () => void this.answer(question.upload_id, yes));
       return button;
     });

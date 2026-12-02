@@ -20,6 +20,7 @@ core-maps = { path = "crates/core-maps" }
 core-routing = { path = "crates/core-routing" }
 core-search = { path = "crates/core-search" }
 core-storage = { path = "crates/core-storage" }
+core-transfer = { path = "crates/core-transfer" }
 core-ffi = { path = "crates/core-ffi" }
 core-share = { path = "crates/core-share" }
 flight-core = { path = "crates/flight-core" }

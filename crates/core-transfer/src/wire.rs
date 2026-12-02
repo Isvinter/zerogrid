@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{AppError, TransferError};
+use crate::TransferError;
 
 /// Version of the protocol, in the pairing code and in [`Hello`].
 pub const VERSION: u32 = 1;
@@ -18,6 +18,16 @@ pub const PATH_PREFIX: &str = "/transfer/v1/";
 pub const HELLO_TARGET: &str = "/transfer/v1/hello";
 /// Target of the only signed request allowed before a device is paired.
 pub const PAIR_TARGET: &str = "/transfer/v1/pair";
+
+/// The kind of an upload that is a tour package.
+pub const KIND_TOUR: &str = "tour";
+/// The kind of an upload that is a flight.
+pub const KIND_FLIGHT: &str = "flight";
+
+/// Target of everything about the flight with this id.
+pub fn flight_target(id: Uuid) -> String {
+    format!("{PATH_PREFIX}flights/{id}")
+}
 
 pub const SESSION_HEADER: &str = "X-ZG-Session";
 pub const COUNTER_HEADER: &str = "X-ZG-Counter";
@@ -39,11 +49,11 @@ pub struct Secret([u8; 32]);
 
 impl Secret {
     /// A new key from the random number generator of the system.
-    pub fn random() -> Result<Secret, AppError> {
+    pub fn random() -> Result<Secret, TransferError> {
         random_bytes().map(Secret)
     }
 
-    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
+    pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 }
@@ -61,14 +71,14 @@ impl fmt::Debug for Secret {
 }
 
 /// Random bytes from the system.
-pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N], AppError> {
+pub fn random_bytes<const N: usize>() -> Result<[u8; N], TransferError> {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).map_err(|_| TransferError::Internal)?;
     Ok(bytes)
 }
 
 /// A random id; unlike the ids of tours it does not tell when it was made.
-pub(crate) fn random_id() -> Result<Uuid, AppError> {
+pub fn random_id() -> Result<Uuid, TransferError> {
     Ok(uuid::Builder::from_random_bytes(random_bytes()?).into_uuid())
 }
 
@@ -97,8 +107,8 @@ impl PairCode {
 
     /// Reads the content of a QR code. Anything but exactly the fields of
     /// [`PairCode::to_url`], each of them once, is not a pairing code.
-    pub fn parse(url: &str) -> Result<PairCode, AppError> {
-        parse_code(url).ok_or(AppError::Transfer(TransferError::PairCode))
+    pub fn parse(url: &str) -> Result<PairCode, TransferError> {
+        parse_code(url).ok_or(TransferError::PairCode)
     }
 }
 
@@ -131,7 +141,7 @@ fn parse_code(url: &str) -> Option<PairCode> {
 
 /// Whether `address` is an HTTP address with a host that fits into a pairing
 /// code and that paths can be appended to: no user, query or fragment.
-pub(crate) fn is_address(address: &str) -> bool {
+pub fn is_address(address: &str) -> bool {
     let Some(rest) = address
         .strip_prefix("http://")
         .or_else(|| address.strip_prefix("https://"))
@@ -311,7 +321,7 @@ impl ResponseParts<'_> {
 // --- messages ---------------------------------------------------------------
 
 /// 32 bytes as lower-case hexadecimal in JSON.
-pub(super) mod hex32 {
+pub mod hex32 {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(bytes: &[u8; 32], to: S) -> Result<S::Ok, S::Error> {
@@ -351,7 +361,7 @@ pub struct PairRequest {
     pub name: String,
 }
 
-/// Answers `POST compare`, whose body is [`crate::TourMarks`].
+/// Answers `POST compare`, whose body is `TourMarks` of the application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompareReply {
     pub state: CompareState,
@@ -370,12 +380,15 @@ pub enum CompareState {
 /// Announces a package (`POST uploads`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BeginUpload {
-    /// Always `tour` so far.
+    /// [`KIND_TOUR`] or [`KIND_FLIGHT`].
     pub kind: String,
     pub item_id: Uuid,
     pub size: u64,
     #[serde(with = "hex32")]
     pub sha256: [u8; 32],
+    /// What to call it, for kinds that have no name of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// Answers everything about an upload.
@@ -428,6 +441,14 @@ mod tests {
             device_id: DEVICE.parse().unwrap(),
             key: Secret([0xab; 32]),
         }
+    }
+
+    #[test]
+    fn a_begin_without_name_is_read_and_written_as_before() {
+        let old = r#"{"kind":"tour","item_id":"6f9c1b8e-0000-4000-8000-000000000001","size":5,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
+        let begin: BeginUpload = serde_json::from_str(old).unwrap();
+        assert_eq!(begin.name, None);
+        assert!(!serde_json::to_string(&begin).unwrap().contains("name"));
     }
 
     fn rejected(url: &str) {

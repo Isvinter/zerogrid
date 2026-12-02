@@ -25,23 +25,33 @@ use ureq::config::Config;
 use ureq::{Agent, SendBody, http};
 use uuid::Uuid;
 
-use super::wire::{
+use crate::TransferError;
+use crate::log::note;
+use crate::wire::{
     self, ErrorReply, Handshake, Hello, HelloReply, RequestParts, ResponseParts, Secret,
 };
-use crate::{AppError, TransferError};
+
+/// The pauses before the retries of a request.
+pub const DEFAULT_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+/// How often to ask Base how far it is with an upload.
+pub const DEFAULT_POLL: Duration = Duration::from_secs(1);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// For a whole request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// How old the last answer that Base signed may be when a request begins.
-pub(super) const PROOF_AGE: Duration = Duration::from_secs(5);
+pub const PROOF_AGE: Duration = Duration::from_secs(5);
 const MAX_ANSWER: u64 = 1 << 20;
 /// How soon a running request notices that it is to end.
 const POLL: Duration = Duration::from_millis(20);
 
 // --- stopping -----------------------------------------------------------------
 
-/// Stops a running [`crate::App::send_tours`] from another thread or from its
+/// Stops a running `App::send_tours` of the application from another thread or from its
 /// progress. Use a new one for each call.
 #[derive(Debug, Default)]
 pub struct SendControl {
@@ -81,7 +91,7 @@ impl SendControl {
 
 /// Why something ended early.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stop {
+pub enum Stop {
     Paused,
     Cancelled,
     /// The [`Patience`] had a limit.
@@ -90,26 +100,29 @@ pub(super) enum Stop {
 
 /// How long to wait for something.
 #[derive(Clone, Copy)]
-pub(super) struct Patience<'a> {
+pub struct Patience<'a> {
     control: &'a SendControl,
     heeds_pause: bool,
     heeds_cancel: bool,
     deadline: Option<Instant>,
+    /// Heeded like `control`, but noticed only every [`POLL`] while sleeping.
+    also: Option<&'a SendControl>,
 }
 
 impl<'a> Patience<'a> {
     /// Until paused or cancelled.
-    pub(super) fn new(control: &'a SendControl) -> Self {
+    pub fn new(control: &'a SendControl) -> Self {
         Patience {
             control,
             heeds_pause: true,
             heeds_cancel: true,
             deadline: None,
+            also: None,
         }
     }
 
     /// Until paused.
-    pub(super) fn despite_cancel(control: &'a SendControl) -> Self {
+    pub fn despite_cancel(control: &'a SendControl) -> Self {
         Patience {
             heeds_cancel: false,
             ..Patience::new(control)
@@ -117,16 +130,32 @@ impl<'a> Patience<'a> {
     }
 
     /// For `limit`, whatever is asked.
-    pub(super) fn limited(control: &'a SendControl, limit: Duration) -> Self {
+    pub fn limited(control: &'a SendControl, limit: Duration) -> Self {
         Patience {
             control,
             heeds_pause: false,
             heeds_cancel: false,
             deadline: Some(Instant::now() + limit),
+            also: None,
         }
     }
 
-    fn stop(&self, asked: Asked) -> Result<(), Stop> {
+    /// Also until `other` is paused or cancelled, as far as this heeds that.
+    pub(crate) fn also(self, other: &'a SendControl) -> Self {
+        Patience {
+            also: Some(other),
+            ..self
+        }
+    }
+
+    fn stop(&self, mut asked: Asked) -> Result<(), Stop> {
+        // `control` may be locked already.
+        let other = self.also.filter(|o| !std::ptr::eq(*o, self.control));
+        if let Some(other) = other {
+            let other = *other.asked();
+            asked.pause |= other.pause;
+            asked.cancel |= other.cancel;
+        }
         if self.heeds_cancel && asked.cancel {
             Err(Stop::Cancelled)
         } else if self.heeds_pause && asked.pause {
@@ -138,13 +167,13 @@ impl<'a> Patience<'a> {
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), Stop> {
+    pub fn check(&self) -> Result<(), Stop> {
         let asked = *self.control.asked();
         self.stop(asked)
     }
 
     /// Waits, but no longer than this allows.
-    pub(super) fn sleep(&self, time: Duration) -> Result<(), Stop> {
+    pub fn sleep(&self, time: Duration) -> Result<(), Stop> {
         let end = Instant::now() + time;
         let mut asked = self.control.asked();
         loop {
@@ -153,7 +182,10 @@ impl<'a> Patience<'a> {
             if now >= end {
                 return Ok(());
             }
-            let until = self.deadline.map_or(end, |deadline| deadline.min(end));
+            let mut until = self.deadline.map_or(end, |deadline| deadline.min(end));
+            if self.also.is_some() {
+                until = until.min(now + POLL);
+            }
             let left = until.saturating_duration_since(now);
             let woken = self.control.changed.wait_timeout(asked, left);
             asked = woken.unwrap_or_else(PoisonError::into_inner).0;
@@ -252,8 +284,10 @@ fn exchange(request: Request, patience: &Patience) -> Result<Response, Unanswere
     }
 }
 
-/// Why it failed does not matter, and must not end up in a message.
+/// Why it failed must not end up in a message, only in the log.
 fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Response> {
+    let what = format!("{} {}", request.method, request.url);
+    let failed = |why: &dyn std::fmt::Display| note(|| format!("{what}: {why}"));
     let mut head = http::Request::builder()
         .method(request.method)
         .uri(&request.url);
@@ -271,6 +305,7 @@ fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Respon
     } else {
         agent.run(head.body(()).ok()?)
     }
+    .map_err(|error| failed(&error))
     .ok()?;
 
     let mut macs = response.headers().get_all(wire::MAC_HEADER).iter();
@@ -285,8 +320,12 @@ fn run(agent: &Agent, request: Request, ended: Arc<AtomicBool>) -> Option<Respon
         .as_reader()
         .take(MAX_ANSWER + 1)
         .read_to_end(&mut body)
+        .map_err(|error| failed(&format_args!("answer {status} broke off: {error}")))
         .ok()?;
     let fits = u64::try_from(body.len()).is_ok_and(|length| length <= MAX_ANSWER);
+    if !fits {
+        failed(&format_args!("answer {status} too long"));
+    }
     fits.then_some(Response { status, mac, body })
 }
 
@@ -300,7 +339,7 @@ fn url(address: &str, target: &str) -> String {
 
 /// Scheme, host and port of the address of a map source, if it is one that
 /// Base could have.
-pub(super) fn origin(source: &str) -> Option<String> {
+pub fn origin(source: &str) -> Option<String> {
     let (scheme, rest) = source.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -310,7 +349,7 @@ pub(super) fn origin(source: &str) -> Option<String> {
 
 /// Why Base did not do what it was asked for.
 #[derive(Debug)]
-pub(super) enum Failure {
+pub enum Failure {
     Stopped(Stop),
     /// Base signed an error with this code.
     Refused(String),
@@ -318,13 +357,13 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn is_refusal(&self, with: &str) -> bool {
+    pub fn is_refusal(&self, with: &str) -> bool {
         matches!(self, Failure::Refused(code) if code == with)
     }
 }
 
 /// The error for a code Base signed, also that of a failed import.
-pub(super) fn error_of(code: &str) -> TransferError {
+pub fn error_of(code: &str) -> TransferError {
     match code {
         "base_full" | "transfer_base_full" => TransferError::BaseFull,
         "bad_request" | "transfer_rejected" => TransferError::Rejected,
@@ -411,17 +450,17 @@ struct Session {
 }
 
 /// What a [`Client`] needs to know.
-pub(super) struct Peer {
-    pub(super) base_id: Uuid,
-    pub(super) device_id: Uuid,
-    pub(super) key: Secret,
-    pub(super) installation_id: Uuid,
+pub struct Peer {
+    pub base_id: Uuid,
+    pub device_id: Uuid,
+    pub key: Secret,
+    pub installation_id: Uuid,
     /// Tried in this order.
-    pub(super) addresses: Vec<String>,
+    pub addresses: Vec<String>,
 }
 
 /// Talks to one Base, one request after the other.
-pub(super) struct Client {
+pub struct Client {
     peer: Peer,
     /// Only while the last request got an answer that Base signed.
     session: Option<Session>,
@@ -433,11 +472,13 @@ pub(super) struct Client {
     refusal: Option<TransferError>,
     /// How long to wait before each further attempt.
     delays: Vec<Duration>,
+    /// How often a request is made again while Base has not answered yet.
+    first_contact_retries: usize,
 }
 
 impl Client {
     /// `proof_age` is [`PROOF_AGE`] except in tests.
-    pub(super) fn new(peer: Peer, delays: Vec<Duration>, proof_age: Duration) -> Client {
+    pub fn new(peer: Peer, delays: Vec<Duration>, proof_age: Duration) -> Client {
         Client {
             peer,
             session: None,
@@ -445,17 +486,26 @@ impl Client {
             answered: false,
             refusal: None,
             delays,
+            first_contact_retries: 0,
         }
     }
 
+    /// Makes a request up to `retries` times again, after the first delays,
+    /// while nobody has answered at any address yet, instead of failing at once
+    /// with [`TransferError::Unreachable`]. The first connection of an app does
+    /// not always get through, as on iOS right after the start.
+    pub fn retry_first_contact(&mut self, retries: usize) {
+        self.first_contact_retries = retries;
+    }
+
     /// Where Base last proved itself, if it did.
-    pub(super) fn proven_address(&self) -> Option<&str> {
+    pub fn proven_address(&self) -> Option<&str> {
         let first = self.peer.addresses.first();
         first.filter(|_| self.answered).map(String::as_str)
     }
 
     /// Sends JSON and reads the signed answer.
-    pub(super) fn post<T: DeserializeOwned>(
+    pub fn post<T: DeserializeOwned>(
         &mut self,
         target: &str,
         message: &impl Serialize,
@@ -476,11 +526,15 @@ impl Client {
     /// So Base may get it more than once, but each time only after a new
     /// `hello`, which counts as part of the attempt.
     ///
+    /// While Base has not proved itself yet, no answer fails the request with
+    /// [`TransferError::Unreachable`], at once or after the retries set with
+    /// [`Client::retry_first_contact`].
+    ///
     /// Once Base has proved itself, a refused `hello` is no more than a failed
     /// attempt, as another device may have answered. Only right after a
     /// refused session it ends the request, so that a removed device is told
     /// soon, unless the request was being made again after a delay already.
-    pub(super) fn request<T: DeserializeOwned>(
+    pub fn request<T: DeserializeOwned>(
         &mut self,
         method: &'static str,
         target: &str,
@@ -493,6 +547,7 @@ impl Client {
         let mut renewed = false;
         let mut just_refused = false;
         let mut delayed = false;
+        let mut unreached = 0;
         self.refusal = None;
         let (status, answer) = loop {
             let last = std::mem::take(&mut just_refused) && !delayed;
@@ -511,7 +566,12 @@ impl Client {
                     continue;
                 }
                 Err(Problem::Connection) if !self.answered => {
-                    return Err(Failure::Failed(TransferError::Unreachable));
+                    if unreached == self.first_contact_retries || delays.len() == 0 {
+                        note(|| format!("{method} {target}: Base not reached"));
+                        return Err(Failure::Failed(TransferError::Unreachable));
+                    }
+                    unreached += 1;
+                    note(|| format!("{method} {target}: Base not reached yet, trying again"));
                 }
                 Err(Problem::Connection | Problem::Busy) => {}
             }
@@ -602,6 +662,10 @@ impl Client {
             self.session = Some(session);
             return Ok((response.status, response.body));
         }
+        note(|| {
+            let status = response.status;
+            format!("{method} {target}: answer {status} not signed by Base")
+        });
         Err(match response.status {
             // 404 and 405: no device is paired any more.
             401 | 404 | 405 => Problem::Session(TransferError::NotPaired),
@@ -672,6 +736,10 @@ impl Client {
             let error = serde_json::from_slice::<ErrorReply>(&response.body);
             error.map(|error| error.code).unwrap_or_default()
         };
+        if response.status != 200 {
+            let status = response.status;
+            note(|| format!("hello at {address}: answer {status} {:?}", code()));
+        }
         match response.status {
             200 => {}
             403 if code() == "pair_used" => return Err(Problem::Failed(TransferError::PairUsed)),
@@ -685,7 +753,10 @@ impl Client {
             503 => return Err(Problem::Busy),
             _ => return Err(Problem::Connection),
         }
-        let wrong = || Problem::Failed(TransferError::WrongBase);
+        let wrong = || {
+            note(|| format!("hello at {address}: no proof of the paired Base"));
+            Problem::Failed(TransferError::WrongBase)
+        };
         let reply: HelloReply = serde_json::from_slice(&response.body).map_err(|_| wrong())?;
         let handshake = Handshake {
             base_id: reply.base_id,
@@ -703,17 +774,6 @@ impl Client {
             key: handshake.session_key(&peer.key),
             counter: 0,
             proof: Proof::now(),
-        })
-    }
-}
-
-impl From<Failure> for AppError {
-    /// Where nothing can be stopped or goes on after a refusal.
-    fn from(failure: Failure) -> Self {
-        AppError::Transfer(match failure {
-            Failure::Stopped(_) => TransferError::Interrupted,
-            Failure::Refused(code) => error_of(&code),
-            Failure::Failed(error) => error,
         })
     }
 }
@@ -885,6 +945,25 @@ mod tests {
         let pause = Patience::despite_cancel(&control).check();
         assert_eq!(pause, Err(Stop::Paused));
         assert_eq!(Patience::limited(&control, long).check(), Ok(()));
+    }
+
+    #[test]
+    fn patience_heeds_a_second_control() {
+        let long = Duration::from_secs(60);
+        let (own, other) = (SendControl::new(), SendControl::new());
+        let patience = Patience::new(&own).also(&other);
+        assert_eq!(patience.check(), Ok(()));
+        // The same control twice is no deadlock.
+        assert_eq!(Patience::new(&own).also(&own).check(), Ok(()));
+        std::thread::scope(|scope| {
+            let sleeping = scope.spawn(|| patience.sleep(long));
+            other.pause();
+            assert_eq!(sleeping.join().unwrap(), Err(Stop::Paused));
+        });
+        other.cancel();
+        assert_eq!(patience.check(), Err(Stop::Cancelled));
+        let ignored = Patience::limited(&own, long).also(&other);
+        assert_eq!(ignored.check(), Ok(()));
     }
 
     #[test]

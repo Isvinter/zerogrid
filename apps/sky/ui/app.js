@@ -57,7 +57,10 @@ function showPage(name) {
     loadAirspaces();
     showThermalSize();
   }
-  if (name === "flights") loadFlights();
+  if (name === "flights") {
+    loadFlights();
+    refreshTransfers();
+  }
 }
 
 for (const tab of document.querySelectorAll("#tabs button")) {
@@ -331,6 +334,7 @@ function setRunning(value) {
   $("tone-sink").disabled = !running;
   $("alert-near").disabled = !running;
   $("alert-alarm").disabled = !running;
+  showSendState();
   if (!running) {
     testTone = null;
     showTestTone();
@@ -496,12 +500,16 @@ async function loadFlights() {
     flights = await invoke("list_flights");
   } catch (error) {
     $("flights-message").textContent = "Fehler: " + error;
+    // Also here: after a send the buttons must not stay locked.
+    showSendState();
     return;
   }
+  await loadTransfers();
   $("flights-message").textContent = flights.length === 0 ? "Noch keine Flüge aufgezeichnet." : "";
   const list = $("flights");
   list.replaceChildren();
   for (const flight of flights) list.append(flightElement(flight));
+  showSendState();
 }
 
 // Built with DOM calls instead of innerHTML: file names are not ours to trust.
@@ -537,6 +545,9 @@ function flightElement(flight) {
   remove.className = "button";
   remove.textContent = "Löschen";
   remove.disabled = active;
+  // Not while it may be on its way to Base.
+  remove.dataset.whileSending = "locked";
+  remove.dataset.active = active ? "yes" : "no";
   let armed = false;
   remove.addEventListener("click", async () => {
     if (!armed) {
@@ -559,7 +570,14 @@ function flightElement(flight) {
   });
 
   buttons.append(show, remove);
-  element.append(title, facts, buttons);
+  element.append(title, facts);
+  if (pairedBase) {
+    // "Auf Karte" stays the first button (the smoke test presses it).
+    const [status, send] = transferElements(flight.fileName);
+    if (status) element.append(status);
+    if (send) buttons.append(send);
+  }
+  element.append(buttons);
   return element;
 }
 
@@ -579,6 +597,305 @@ $("close-saved-flight").addEventListener("click", () => {
   FlightMap.hideSavedFlight();
   $("saved-flight").style.display = "none";
 });
+
+// ---- Sending flights to ZeroGrid Base ----
+//
+// Pairing, the status of each flight and sending run in Rust (send.rs). Sending is only
+// possible while the vario is stopped; "Start" or leaving the app pauses a running send,
+// and the next send goes on where it stopped. Progress and the end come as the event
+// "flight-send".
+
+let pairedBase = null; // { base_id, address, paired_at_ms } or null
+let transfers = new Map(); // file name -> { status, sendable, in_batch, … }
+let sending = false;
+
+// Texts for the codes Rust gives instead of a message, as in Trail.
+const TRANSFER_ERRORS = {
+  transfer_unreachable: "Base ist nicht erreichbar. Läuft Base, und ist das Teilen an?",
+  transfer_interrupted: "Unterbrochen. Bitte noch einmal versuchen.",
+  transfer_busy: "Es wird schon gesendet.",
+  transfer_not_paired: "Base kennt dieses Gerät nicht mehr. Bitte neu koppeln.",
+  transfer_wrong_base: "An der Adresse antwortet eine andere Base.",
+  transfer_base_full: "Auf Base ist nicht genug Platz.",
+  transfer_base_outdated: "Bitte Base aktualisieren.",
+  transfer_pair_expired: "Der Code ist abgelaufen. Bitte in Base einen neuen zeigen.",
+  transfer_pair_used: "Der Code wurde schon benutzt.",
+};
+
+const SEND_STATUS = {
+  not_sent: "nicht gesendet",
+  sent: "gesendet",
+  confirm_in_base: "In Base bestätigen",
+  deleted_in_base: "In Base gelöscht",
+};
+
+const WHILE_RUNNING = "Senden geht nur, wenn Sky gestoppt ist.";
+
+/** The text for an error from Rust: a code gets its text, a sentence stays as it is. */
+function transferErrorText(error, failed = "Senden fehlgeschlagen") {
+  const code = String(error);
+  if (TRANSFER_ERRORS[code]) return TRANSFER_ERRORS[code];
+  return /^[a-z0-9_]+$/.test(code) ? `${failed} (${code}).` : code;
+}
+
+/** Why a send ended before all flights were sent. */
+function stoppedText(code) {
+  if (code === "paused") return "Unterbrochen; das nächste Senden macht dort weiter.";
+  if (code === "cancelled") return "Abgebrochen.";
+  return transferErrorText(code);
+}
+
+async function loadPairedBase() {
+  try {
+    pairedBase = await invoke("paired_base");
+  } catch (error) {
+    console.warn("paired_base", error);
+  }
+  showPairing();
+}
+
+function showPairing() {
+  $("paired-base").hidden = !pairedBase;
+  $("paired-base").textContent = pairedBase ? `Gekoppelt mit Base (${pairedBase.address})` : "";
+  $("pair-base").hidden = Boolean(pairedBase);
+  $("unpair-base").hidden = !pairedBase;
+  showSendState();
+}
+
+async function loadTransfers() {
+  try {
+    const list = await invoke("flight_transfers");
+    transfers = new Map(list.map((transfer) => [transfer.file_name, transfer]));
+  } catch (error) {
+    console.warn("flight_transfers", error);
+    transfers = new Map();
+  }
+}
+
+/** Status line and button "An Base senden" of one flight in the list, if it has them. */
+function transferElements(fileName) {
+  const transfer = transfers.get(fileName);
+  if (!transfer) return [];
+  const status = document.createElement("div");
+  status.className = "flight-send-status";
+  if (!transfer.sendable) {
+    status.textContent = "kann nicht gesendet werden";
+    return [status];
+  }
+  status.textContent = SEND_STATUS[transfer.status] ?? transfer.status;
+  const send = document.createElement("button");
+  send.className = "button";
+  send.textContent = "An Base senden";
+  send.dataset.whileSending = "locked";
+  send.dataset.whileRunning = "locked";
+  send.addEventListener("click", () => sendFlights([fileName], false));
+  return [status, send];
+}
+
+/** Enables and labels the buttons for the current pairing, flight list and send. */
+function showSendState() {
+  const batch = [...transfers.values()].filter((transfer) => transfer.in_batch).length;
+  const sendNew = $("send-new");
+  sendNew.textContent = pairedBase ? `Neue an Base senden (${batch})` : "Mit Base koppeln";
+  // Without a pairing it only leads to the settings.
+  sendNew.disabled = pairedBase !== null && (running || sending || batch === 0);
+  $("cancel-send").hidden = !sending;
+  $("pair-base").disabled = sending;
+  $("unpair-base").disabled = sending;
+  for (const button of document.querySelectorAll("#flights [data-while-sending]")) {
+    button.disabled =
+      sending || (button.dataset.whileRunning !== undefined && running) || button.dataset.active === "yes";
+  }
+  if (running) {
+    $("send-message").textContent = WHILE_RUNNING;
+  } else if ($("send-message").textContent === WHILE_RUNNING) {
+    $("send-message").textContent = "";
+  }
+}
+
+async function sendFlights(fileNames, batch) {
+  if (running || sending || fileNames.length === 0) return;
+  $("send-message").textContent = "";
+  // Before asking Rust: the end of the send may come before its answer.
+  sending = true;
+  $("send-progress-text").textContent = "Wird mit Base abgeglichen …";
+  $("send-bar").removeAttribute("value");
+  $("send-progress").hidden = false;
+  showSendState();
+  try {
+    await invoke("send_flights", { fileNames, batch });
+  } catch (error) {
+    sending = false;
+    $("send-progress").hidden = true;
+    showSendState();
+    $("send-message").textContent = transferErrorText(error);
+  }
+}
+
+const kilobytes = (bytes) => `${Math.ceil(bytes / 1000)} kB`;
+
+const SEND_PHASE = {
+  comparing: () => "Wird mit Base abgeglichen …",
+  uploading: (p) => `Wird gesendet … ${kilobytes(p.done_bytes)} von ${kilobytes(p.total_bytes)}`,
+  importing: () => "Base übernimmt den Flug …",
+};
+
+function showSendProgress(progress) {
+  const phase = (SEND_PHASE[progress.phase] ?? (() => "Wird gesendet …"))(progress);
+  $("send-progress-text").textContent =
+    progress.total > 1 ? `Flug ${progress.index + 1} von ${progress.total}: ${phase}` : phase;
+  const bar = $("send-bar");
+  if (progress.phase === "uploading" && progress.total_bytes > 0) {
+    bar.value = Math.min(progress.done_bytes / progress.total_bytes, 1);
+  } else {
+    bar.removeAttribute("value");
+  }
+}
+
+/** "3 gesendet, 1 in Base gelöscht, 1 Fehler", then why it stopped early, if it did. */
+function summaryText(summary) {
+  const failed = summary.flights.filter((flight) => flight.error);
+  const sent = summary.flights.filter(
+    (flight) => !flight.error && (flight.status === "sent" || flight.status === "confirm_in_base"),
+  ).length;
+  const deleted = summary.flights.filter(
+    (flight) => !flight.error && flight.status === "deleted_in_base",
+  ).length;
+  let text =
+    `${sent} gesendet` +
+    (deleted > 0 ? `, ${deleted} in Base gelöscht` : "") +
+    (failed.length > 0 ? `, ${failed.length} Fehler` : "");
+  if (summary.stopped) {
+    text += ". " + stoppedText(summary.stopped);
+  } else if (failed.length > 0) {
+    text += ". " + transferErrorText(failed[0].error);
+  }
+  return text;
+}
+
+window.__TAURI__.event.listen("flight-send", async ({ payload }) => {
+  if (!payload.summary) {
+    // Also after the page was reloaded during a send.
+    if (!sending) {
+      sending = true;
+      $("send-progress").hidden = false;
+      showSendState();
+    }
+    showSendProgress(payload);
+    return;
+  }
+  sending = false;
+  $("send-progress").hidden = true;
+  if (activePage === "flights") {
+    await loadFlights();
+  } else {
+    await loadTransfers();
+    showSendState();
+  }
+  $("send-message").textContent = summaryText(payload.summary);
+});
+
+$("send-new").addEventListener("click", () => {
+  if (!pairedBase) {
+    showPage("settings");
+    $("pairing").scrollIntoView({ block: "center" });
+    return;
+  }
+  const batch = [...transfers.values()].filter((transfer) => transfer.in_batch);
+  sendFlights(
+    batch.map((transfer) => transfer.file_name),
+    true,
+  );
+});
+
+$("cancel-send").addEventListener("click", () => {
+  invoke("cancel_send").catch((error) => console.warn("cancel_send", error));
+});
+
+/** How often to ask Base while the flight page is open and a flight waits there. */
+const WAITING_POLL_MS = 5000;
+let refreshing = false;
+
+/** Asks Base about flights waiting there; the list is shown again if any changed. */
+async function refreshTransfers() {
+  if (!pairedBase || running || sending || refreshing) return;
+  refreshing = true;
+  try {
+    if ((await invoke("refresh_flight_transfers")) && activePage === "flights" && !sending) {
+      loadFlights();
+    }
+  } catch (error) {
+    // Base is often not running; the list shows what Sky knows.
+    console.warn("refresh_flight_transfers", error);
+  } finally {
+    refreshing = false;
+  }
+}
+
+// "In Base bestätigen" turns into "gesendet" on its own once the flight was taken in
+// Base, without opening the page again.
+setInterval(() => {
+  if (activePage !== "flights" || document.hidden) return;
+  const waiting = [...transfers.values()].some((transfer) => transfer.status === "confirm_in_base");
+  if (waiting) refreshTransfers();
+}, WAITING_POLL_MS);
+
+$("pair-base").addEventListener("click", async () => {
+  const button = $("pair-base");
+  button.disabled = true;
+  $("pairing-message").textContent = "";
+  try {
+    // The desktop smoke test has no camera and hands over its code instead (smoke.rs).
+    const injected = window.smokePairCode;
+    delete window.smokePairCode;
+    const scan = injected ? { address: injected } : await invoke("scan_pair_code");
+    if (scan.address) {
+      $("pairing-message").textContent = "Kopple mit Base …";
+      pairedBase = await invoke("pair_base", { code: scan.address });
+      $("pairing-message").textContent = "";
+      showPairing();
+      if (activePage === "flights") loadFlights();
+    } else if (scan.message) {
+      $("pairing-message").textContent = scan.message;
+    }
+  } catch (error) {
+    $("pairing-message").textContent = transferErrorText(error, "Koppeln fehlgeschlagen");
+  } finally {
+    showSendState();
+  }
+});
+
+// A second tap within 3 s confirms: `confirm()` shows nothing in the iOS web view and
+// always answers "cancel".
+let unpairArmed = null;
+$("unpair-base").addEventListener("click", async () => {
+  const button = $("unpair-base");
+  if (!unpairArmed) {
+    button.textContent = "Wirklich aufheben?";
+    button.classList.add("on");
+    $("pairing-message").textContent =
+      "Danach kann Sky erst nach neuem Koppeln Flüge senden.";
+    unpairArmed = setTimeout(disarmUnpair, 3000);
+    return;
+  }
+  disarmUnpair();
+  try {
+    await invoke("unpair_base");
+  } catch (error) {
+    $("pairing-message").textContent = transferErrorText(error, "Aufheben fehlgeschlagen");
+  }
+  await loadPairedBase();
+  await loadTransfers();
+  showSendState();
+});
+
+function disarmUnpair() {
+  clearTimeout(unpairArmed);
+  unpairArmed = null;
+  $("unpair-base").textContent = "Kopplung aufheben";
+  $("unpair-base").classList.remove("on");
+  $("pairing-message").textContent = "";
+}
 
 // ---- Settings ----
 
@@ -769,8 +1086,22 @@ $("set-thermal-opacity").addEventListener("input", (event) => {
   showThermalOpacity();
 });
 $("set-thermal-opacity").addEventListener("change", () => saveThermalSettings());
+// A second tap within 3 s confirms (`confirm()` shows nothing on iOS, see unpairing).
+let clearThermalArmed = null;
+function disarmClearThermal() {
+  clearTimeout(clearThermalArmed);
+  clearThermalArmed = null;
+  $("clear-thermal").textContent = "Thermik-Speicher leeren";
+  $("clear-thermal").classList.remove("on");
+}
 $("clear-thermal").addEventListener("click", async () => {
-  if (!confirm("Gespeicherte Thermikkarte vom Gerät löschen?")) return;
+  if (!clearThermalArmed) {
+    $("clear-thermal").textContent = "Wirklich löschen?";
+    $("clear-thermal").classList.add("on");
+    clearThermalArmed = setTimeout(disarmClearThermal, 3000);
+    return;
+  }
+  disarmClearThermal();
   try {
     await invoke("clear_thermal_cache");
   } catch (error) {
@@ -1395,6 +1726,7 @@ async function init() {
   mapLook = await invoke("get_map_look");
   showMapLook();
   showQrScanner();
+  await loadPairedBase();
   thermalSettings = await invoke("get_thermal_map");
   showThermalSettings();
   refreshThermal();

@@ -43,8 +43,8 @@ pub use plan::{
     RouteStart, Stage, Totals,
 };
 pub use receive::{
-    Authorized, DeviceInfo, Pairing, Question, QuestionKind, Receiver, ReceiverOptions, Reply,
-    SignedHead, TransferEvent,
+    Authorized, DeviceInfo, ItemKind, Pairing, Question, QuestionKind, Receiver, ReceiverOptions,
+    Reply, SignedHead, TransferEvent,
 };
 pub use regions::{MapOverview, RegionInfo, RegionState, RegionsOverview};
 pub use routes::{ProfileInfo, RouterFactory};

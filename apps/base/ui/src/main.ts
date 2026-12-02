@@ -353,6 +353,7 @@ const incoming = new IncomingPanel(tours, {
   showError,
   errorText,
   showTours: () => shell.show("tours"),
+  revealFlightQuestion: (recording) => flightLog.revealQuestion(recording),
   // A name that was typed is saved first; if that fails nothing is opened.
   saveNote: async () => {
     // Its error is shown by then.

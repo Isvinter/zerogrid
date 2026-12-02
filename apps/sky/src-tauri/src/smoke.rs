@@ -27,6 +27,13 @@ const SHARE_ENV_VAR: &str = "VARIO_SMOKE_SHARE";
 const DARK_ENV_VAR: &str = "VARIO_SMOKE_DARK";
 /// How long the region download may take.
 const DOWNLOAD_TIME: Duration = Duration::from_secs(120);
+/// A pairing code from Base (e.g. `share-serve --pair`): if set, the smoke test stops
+/// the flight at the end, pairs through "Mit Base koppeln" in the settings and sends
+/// through "Neue an Base senden" on the flight page. There is no camera on the desktop:
+/// the code is handed to the pairing button instead of being scanned.
+const PAIR_ENV_VAR: &str = "VARIO_SMOKE_PAIR";
+/// How long stopping, pairing and sending may take together.
+const SEND_TIME: Duration = Duration::from_secs(90);
 
 /// How long the simulated flight runs before the pages are visited.
 fn run_time() -> Duration {
@@ -104,6 +111,9 @@ pub fn maybe_run(app: &AppHandle) {
         check_thermal(&window);
         if std::env::var_os("VARIO_SMOKE_OPENAIP").is_some() {
             update_from_openaip(&window);
+        }
+        if let Some(code) = pair_code() {
+            pair_and_send(&window, &code);
         }
         let _ = window.eval(
             "window.__TAURI__.core.invoke('smoke_report', { text: \
@@ -334,6 +344,84 @@ pub fn smoke_note(text: String) {
     if enabled() && !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         println!("{text}");
     }
+}
+
+fn pair_code() -> Option<String> {
+    std::env::var(PAIR_ENV_VAR)
+        .ok()
+        .filter(|code| !code.trim().is_empty())
+}
+
+/// Stops the flight, pairs with Base and sends the new flights, all through the real
+/// buttons, and prints how many were sent and the status of each flight. The window
+/// must keep the focus meanwhile: on the desktop losing it pauses the send.
+fn pair_and_send(window: &tauri::WebviewWindow, code: &str) {
+    NOTED.store(false, Ordering::Relaxed);
+    let code = serde_json::to_string(code).unwrap_or_default();
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const until = async (what, condition, seconds) => {
+            for (let i = 0; i < seconds * 10; i++) {
+              if (condition()) return;
+              await wait(100);
+            }
+            throw new Error("timed out waiting for " + what);
+          };
+          const press = (selector) => document.querySelector(selector).click();
+          // The flight first: sending is only possible while Sky is stopped.
+          if ($("toggle").textContent === "Stopp") press("#toggle");
+          await until("the stop", () => $("toggle").textContent === "Start" && !$("toggle").disabled, 15);
+          press("[data-page=settings]");
+          await wait(300);
+          // Instead of the camera: the button takes this code once.
+          window.smokePairCode = CODE;
+          press("#pair-base");
+          // The button is locked until the pairing has ended.
+          await until("the pairing", () => !$("paired-base").hidden ||
+            (!$("pair-base").disabled && $("pairing-message").textContent), 30);
+          const paired = $("paired-base").hidden ? "no: " + $("pairing-message").textContent
+                                                  : $("paired-base").textContent;
+          press("[data-page=flights]");
+          // Locked until the page has read the status of the flights.
+          await until("the send button", () => !$("send-new").disabled, 10);
+          const offered = $("send-new").textContent;
+          let summary = null;
+          const stopListening = await window.__TAURI__.event.listen("flight-send", ({ payload }) => {
+            if (payload.summary) summary = payload.summary;
+          });
+          press("#send-new");
+          await until("the end of the send", () => summary !== null, 60);
+          stopListening();
+          // The page shows the summary and the new status once it has read them.
+          await until("the summary on the page", () => $("send-message").textContent !== "", 5);
+          await wait(1000);
+          const sent = summary.flights.filter((flight) => !flight.error &&
+            (flight.status === "sent" || flight.status === "confirm_in_base")).length;
+          const statuses = (await window.__TAURI__.core.invoke("flight_transfers"))
+            .map((flight) => flight.file_name + "=" + flight.status).join(", ");
+          const shown = [...document.querySelectorAll("#flights .flight-send-status")]
+            .map((element) => element.textContent).join(", ");
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "paired: " + paired +
+            "\noffered: " + offered +
+            "\nsent: " + sent +
+            "\nsummary: " + JSON.stringify(summary) +
+            "\nsend message: " + $("send-message").textContent +
+            "\nflight status: " + statuses +
+            "\nflight status shown: " + shown +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "pair and send failed: " + error +
+                  "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##;
+    let _ = window.eval(script.replace("CODE", &code));
+    let started = std::time::Instant::now();
+    while started.elapsed() < SEND_TIME {
+        std::thread::sleep(Duration::from_millis(500));
+        if NOTED.swap(false, Ordering::Relaxed) {
+            return;
+        }
+    }
+    eprintln!("smoke test: the pair and send report did not arrive");
 }
 
 fn share_address() -> Option<String> {

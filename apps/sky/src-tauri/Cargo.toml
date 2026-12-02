@@ -21,6 +21,8 @@ vario-engine.workspace = true
 tauri-plugin-vario-sensors = { path = "../plugins/vario-sensors" }
 # Offline map regions (PMTiles packages), shared with ZeroGrid Base and Trail.
 core-maps.workspace = true
+# Pairing with Base and sending flights to it.
+core-transfer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # HTTP client for the openAIP export; the same version core-maps already uses.

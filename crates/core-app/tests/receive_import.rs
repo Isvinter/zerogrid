@@ -16,8 +16,8 @@ use common::phone::{ADDRESS, Phone};
 use common::{open_with, temp_dir};
 use core_app::wire::{BeginUpload, CompareReply, CompareState, sha256};
 use core_app::{
-    App, AppListener, ImportMode, MediaInput, Question, QuestionKind, Receiver, ReceiverOptions,
-    RecordingStatus, TransferEvent,
+    App, AppListener, ImportMode, ItemKind, MediaInput, Question, QuestionKind, Receiver,
+    ReceiverOptions, RecordingStatus, TransferEvent,
 };
 use core_location::{Fix, SourceStatus};
 use core_storage::{MediaKind, MediaSource, Presence, Storage, UploadRow};
@@ -332,6 +332,7 @@ impl World {
             item_id: tour,
             size: size as u64,
             sha256,
+            name: None,
         };
         let body = serde_json::to_vec(&begin).unwrap();
         let (status, reply) = self.request(phone, "POST", UPLOADS, &body);
@@ -612,6 +613,8 @@ fn changed_track_waits_and_media_are_there() {
         name: Some("Zugspitze".into()),
         device: "iPhone von T".into(),
         kind: QuestionKind::Changed,
+        item: ItemKind::Tour,
+        start_ms: None,
     };
     assert_eq!(
         serde_json::to_value(&question).unwrap()["kind"],

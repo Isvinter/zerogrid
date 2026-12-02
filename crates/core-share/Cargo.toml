@@ -11,6 +11,7 @@ core-app.workspace = true
 core-location.workspace = true
 core-maps.workspace = true
 core-routing.workspace = true
+core-transfer.workspace = true
 if-addrs.workspace = true
 qrcode.workspace = true
 rustix.workspace = true

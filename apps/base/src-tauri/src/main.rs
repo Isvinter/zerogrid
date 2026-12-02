@@ -78,7 +78,7 @@ fn main() -> ExitCode {
             app.manage(core);
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
-            app.manage(transfer::Transfer::new(dir.join("phone")));
+            app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));
             app.manage(whisper::Whisper::default());
             app.manage(close::Closing::default());
             // Created here, not from the config: with a data directory override the
@@ -180,6 +180,8 @@ fn main() -> ExitCode {
             transfer::selftest_phone_new_tours,
             transfer::selftest_phone_photos,
             transfer::selftest_phone_track,
+            transfer::selftest_sky_pair,
+            transfer::selftest_sky_send,
             transfer::selftest_media_readonly,
             transfer::selftest_transfer_phase,
             commands::regions_overview,

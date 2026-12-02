@@ -11,9 +11,10 @@ use flight_core::flight_recording::FlightRecording;
 use uuid::Uuid;
 
 use super::files::{self, FLIGHTS_DIR};
-use super::import::{FlightImport, FlightMode, apply_recording, recording_id};
+use super::import::{FlightImport, FlightMode, apply_recording};
 use crate::app::now_ms;
 use crate::{App, AppError, MediaInput};
+use core_transfer::recording_id;
 
 const GAGGLE: &[u8] = include_bytes!("../../../../fixtures/flights/gaggle.igc");
 const SECOND: &[u8] = include_bytes!("../../../../fixtures/flights/second.igc");
@@ -591,6 +592,31 @@ fn what_may_settle_takes_the_files_first() {
             drop(files);
             assert!(waits && is_free, "{n}");
         });
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn known_needs_a_lasting_file() {
+    let (app, dir) = new("lasting");
+    let flight = imported(&app);
+    *app.shared.instead_of_lasting.lock().unwrap() = Some(Box::new(|| {
+        Err(AppError::FlightFile("expected in this test".into()))
+    }));
+    for mode in [FlightMode::Default, FlightMode::Recreate] {
+        let error = import(&app, mode).unwrap_err();
+        assert_eq!(error.code(), "flight_file");
+        // The next time it lasts.
+        let known = import(&app, mode).unwrap();
+        assert_eq!(
+            known,
+            FlightImport::Known {
+                flight: Some(flight)
+            }
+        );
+        *app.shared.instead_of_lasting.lock().unwrap() = Some(Box::new(|| {
+            Err(AppError::FlightFile("expected in this test".into()))
+        }));
     }
     fs::remove_dir_all(&dir).unwrap();
 }

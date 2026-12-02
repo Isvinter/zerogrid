@@ -167,10 +167,15 @@ pub(crate) struct Shared {
     /// and written its file, but not begun its transaction.
     #[cfg(test)]
     pub(crate) before_flight: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Called once instead of making a known original last.
+    #[cfg(test)]
+    pub(crate) instead_of_lasting: Mutex<Option<LastingHook>>,
 }
 
 #[cfg(test)]
 pub(crate) type BeforeCommit = Box<dyn FnOnce(&mut Storage) + Send>;
+#[cfg(test)]
+pub(crate) type LastingHook = Box<dyn FnOnce() -> Result<(), AppError> + Send>;
 
 pub(crate) struct Inner {
     pub(crate) storage: Storage,
@@ -483,6 +488,8 @@ impl App {
                 before_commit: Mutex::default(),
                 #[cfg(test)]
                 before_flight: Mutex::default(),
+                #[cfg(test)]
+                instead_of_lasting: Mutex::default(),
             }),
         };
         app.shared.clean_outbox();

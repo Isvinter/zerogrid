@@ -22,8 +22,10 @@ use uuid::Uuid;
 
 use crate::{App, AppError};
 
+pub use core_transfer::recording_id;
 pub use files::{FLIGHTS_DIR, MAX_IGC_BYTES};
-pub use import::{FlightImport, FlightMode, recording_id};
+pub(crate) use import::import_flight_in;
+pub use import::{FlightImport, FlightMode};
 pub use logbook::{FlightChange, StartValue};
 pub(crate) use logbook::{edited, start_value};
 pub(crate) use same::settled;
