@@ -1389,3 +1389,18 @@ fn one_letter_with_number_is_no_address_search() {
     assert!(names(&app, "A 8").is_empty(), "{:?}", names(&app, "A 8"));
     assert_eq!(names(&app, "B 13"), ["B 13"]);
 }
+
+#[test]
+fn addr_place_street_found_outside_the_radius() {
+    let dir = common::temp_dir("addr-place-far");
+    // 120 km north of NEAR, like a place of that name would be.
+    let point = Entry {
+        subtype: Some("addr_place".to_string()),
+        ..street("Point", -12.42, -72.0)
+    };
+    address_region(&dir, "a", false, &[(point, &[("2", -12.42, -72.0)])]);
+    let results = common::open(&dir).search("Point 2", NEAR, 50_000.0, 30);
+    let found = addresses_of(&results);
+    assert_eq!(found.len(), 1, "{:?}", results.hits);
+    assert_eq!(found[0].name, "Point 2");
+}

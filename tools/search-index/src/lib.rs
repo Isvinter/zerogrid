@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use core_maps::SearchInfo;
-use core_search::{Entry, Kind, SEARCH_FORMAT, SearchError, SearchWriter};
+use core_search::{ADDR_PLACE_SUBTYPE, Entry, Kind, SEARCH_FORMAT, SearchError, SearchWriter};
 use serde_json::Value;
 
 use addresses::{Group, Owner, Owners, RawAddress};
@@ -362,7 +362,7 @@ fn build_into(
         group_ids.push(writer.add(&Entry {
             kind: Kind::Street,
             category: None,
-            subtype: None,
+            subtype: Some(ADDR_PLACE_SUBTYPE.to_string()),
             name,
             alt_names: Vec::new(),
             town,

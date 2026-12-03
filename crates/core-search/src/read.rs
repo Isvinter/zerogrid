@@ -8,7 +8,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
 use crate::housenumber::nearest_number;
 use crate::{
-    Category, Hit, Kind, NumberQuery, SEARCH_FORMAT, SearchError, index_terms, query_words,
+    ADDR_PLACE_SUBTYPE, Category, Hit, Kind, NumberQuery, SEARCH_FORMAT, SearchError, index_terms,
+    query_words,
 };
 
 /// How many full-text candidates are ranked by distance.
@@ -145,7 +146,10 @@ impl SearchIndex {
         let Some((shown, lat, lon)) = found else {
             return Ok(None);
         };
-        let town_named = owner.kind == Kind::Place.code() || !words_in_name(words, &owner.name);
+        // A place, or a street standing in for one, is a town of its own.
+        let town_named = owner.kind == Kind::Place.code()
+            || owner.subtype.as_deref() == Some(ADDR_PLACE_SUBTYPE)
+            || !words_in_name(words, &owner.name);
         Ok(Some(Hit {
             kind: Kind::Address,
             category: None,

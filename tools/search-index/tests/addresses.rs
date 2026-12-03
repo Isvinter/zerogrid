@@ -162,9 +162,12 @@ fn addr_place_without_place_becomes_street_entry() {
         .collect();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "Point");
+    // Marked, so that the search treats it like a place.
+    assert_eq!(found[0].subtype.as_deref(), Some("addr_place"));
     let hits = addresses(&index, "Point 2", (48.0, 11.0));
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].name, "Point 2");
+    assert!(hits[0].town_named);
 
     // A second group 5 km away is its own entry.
     features.extend(group(30, 48.045));

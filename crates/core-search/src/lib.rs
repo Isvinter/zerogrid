@@ -15,6 +15,10 @@ pub use read::{SearchIndex, haversine_m};
 pub use words::{category_for_word, query_words};
 pub use write::SearchWriter;
 
+/// Subtype of a street made from the houses of an `addr:place` that has no
+/// place entry. The search treats it like a place.
+pub const ADDR_PLACE_SUBTYPE: &str = "addr_place";
+
 /// Version of the file layout, stored in the `meta` table.
 pub const SEARCH_FORMAT: u32 = 1;
 
