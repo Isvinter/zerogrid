@@ -568,7 +568,7 @@ export const de = {
   "error.publish_rejected": "Der Server hat Dateien nicht angenommen: {files}",
   "error.publish_empty_region": "Die Region hat keine Dateien zum Veröffentlichen.",
   "error.publish_version_blocked":
-    "Der Server hält noch eine ältere Kopie genau dieser Version. Nach etwa einem Tag oder mit einem neueren Bau geht es wieder.",
+    "Der Server hat diese Version schon mit anderem Inhalt. Die Region neu bauen (neue Version), dann geht es.",
   "error.route_too_few_waypoints": "Eine Route braucht Start und Ziel",
   "error.route_not_found": "Keine Route gefunden – für dieses Profil gibt es keinen Weg zwischen den Wegpunkten",
   "error.routing_unavailable": "Keine Routingdaten: Alle Wegpunkte müssen in einer installierten Region mit Routing liegen",

@@ -97,7 +97,17 @@ geliefert.
    `routes.json`.
 6. **Tour senden geht weiter.** Eine Tour an die gekoppelte Base senden; im Protokoll des Servers
    erscheint dabei keine Anfrage.
-7. **Fehler als Liste zurück nach Linux.** Jeden Fund mit Schritt, erwartetem und tatsächlichem
+7. **Laden über die VPN-Adresse.** Einmal mit der Adresse des Servers im VPN (Klartext-HTTP, etwa
+   `10.8.0.1:8770`) statt der Heimnetz-Adresse, das iPhone im VPN: Liste und Laden einer Region
+   gehen. Falls nicht: den Hinweis unter „Server“ wörtlich notieren, ob iOS nach dem lokalen Netz
+   gefragt hat, ob eine IP oder ein Rechnername eingetragen war, und ob im Protokoll des Servers
+   überhaupt eine Anfrage ankam (sonst blockiert iOS sie, App Transport Security oder Berechtigung).
+8. **Neue Texte ansehen.** Ein Laden vom Server unterbrechen (Server beenden): „Laden fehlgeschlagen
+   – Verbindung unterbrochen (…)“. Eine Region, die keine Quelle mehr anbietet: „Diese Region wird
+   nicht mehr angeboten“. Löschen einer Region: „… Vom Desktop oder vom Server lässt sie sich wieder
+   laden.“ Das Eingabefenster der Serveradresse: „Die Adresse des ZeroGrid-Servers, …“. Notieren,
+   ob ein Text abgeschnitten wird oder nicht passt.
+9. **Fehler als Liste zurück nach Linux.** Jeden Fund mit Schritt, erwartetem und tatsächlichem
    Verhalten.
 
 ### Offene Punkte, die nur das Gerät beantwortet
@@ -108,9 +118,8 @@ geliefert.
   erreichbar.“ zeigt.
 - **Berechtigung für das lokale Netz:** Im Heimnetz greift sie wie bei Base. Ob iOS sie über ein
   VPN (später) auch verlangt, ist ungeprüft.
-- **Texte, die nur „Desktop“ nennen:** „Laden fehlgeschlagen – läuft die Freigabe am Desktop noch?“
-  (`region_download`) und „Der Desktop bietet diese Region nicht mehr an“ (`region_unknown`)
-  erscheinen auch bei Regionen vom Server. Auf dem Gerät ansehen, ob das stört.
+- **Texte, die nur „Desktop“ nannten:** auf Linux nur als Zeichenketten geändert (Prüfliste,
+  Schritt 8); ob sie in Swift so kompilieren und passen, zeigt erst der Mac.
 
 ## Sky
 
@@ -178,14 +187,28 @@ geliefert.
 5. **Koppeln und Flüge senden gehen weiter an Base.** Mit eingetragener Serveradresse mit Base
    koppeln (oder gekoppelt bleiben) und einen Flug senden: er kommt in Base an; im Protokoll des
    Servers erscheint dabei keine Anfrage.
-6. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten.
+6. **Unterwegs: Base aus, Server an.** Freigabe in Base aus (oder Base beendet), Server an:
+   - Regionen, die nur der Server anbietet, zeigen „verfügbar“, neuere Versionen „Update
+     verfügbar“ (nicht mehr „auf dem Desktop“).
+   - Seite wechseln und die Einstellungen wieder öffnen (mehrmals): die Angebote des Servers
+     bleiben stehen und verschwinden nicht kurz.
+   - „Laden“ antippen: die Zeile zeigt sofort „wird geladen“ mit „Abbrechen“, auch wenn das Lesen
+     der Kataloge noch bis zu 5 s dauert; kein englischer Text beim zweiten Tippen.
+   - Server mitten im Laden beenden: „Verbindung unterbrochen. Nochmal laden setzt den Download
+     fort.“
+   - Ohne Region: der Hinweis lautet „Keine Region installiert. Regionen von ZeroGrid Base oder vom
+     Server laden (unten) …“.
+7. **Laden über die VPN-Adresse.** Wie bei Trail (Prüfliste, Schritt 7): Adresse im VPN über
+   Klartext-HTTP, Liste und Laden müssen gehen. Falls nicht: „Server nicht erreichbar. (…)“
+   wörtlich notieren, ob iOS nach dem lokalen Netz gefragt hat, IP oder Rechnername, und ob im
+   Protokoll des Servers eine Anfrage ankam.
+8. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten.
 
 ### Offene Punkte, die nur das Gerät beantwortet
 
 - **Klartext-HTTP und lokales Netz:** wie bei Trail (oben). Sky lädt über `core-maps` (`ureq`),
   nicht über die Web-Ansicht; ob iOS über ein VPN die Berechtigung für das lokale Netz verlangt,
   ist ungeprüft.
-- **Texte, die nur „Desktop“ nennen:** In der Liste steht bei Regionen, die nur der Server anbietet,
-  „auf dem Desktop“ bzw. „Update auf dem Desktop“, und der Fehlertext zu `region_download` lautet
-  „Verbindung zum Desktop unterbrochen …“, auch bei Regionen vom Server. Auf dem Gerät ansehen, ob
-  das stört.
+- **Texte, die nur „Desktop“ nannten:** auf Linux geändert und mit dem Selbsttest unterwegs
+  (`VARIO_SMOKE_BASE`, Befehl in `apps/sky/CLAUDE.md`) geprüft; auf dem Gerät ansehen (Prüfliste,
+  Schritt 6).

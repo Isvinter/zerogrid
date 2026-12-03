@@ -70,6 +70,8 @@ pub fn read_offers(sources: &[&str], fetcher: &dyn Fetcher) -> Offers {
             }),
             Ok(catalog) => {
                 for entry in catalog.regions {
+                    // Versions are fixed-width date stamps, compared as strings
+                    // like everywhere else in the code.
                     // Strictly greater: on a tie the earlier source stays.
                     let better = best
                         .get(&entry.id)
