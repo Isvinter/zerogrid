@@ -20,6 +20,7 @@ use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 use crate::error::{CommandError, CommandResult};
+use crate::publish::AppPublisher;
 
 /// Set to run the rendering benchmark on start and exit (see README).
 const PROBE_ENV: &str = "OUTDOOR_FPS_PROBE";
@@ -64,7 +65,14 @@ pub async fn regions_set_source(app: State<'_, App>, source: String) -> CommandR
 /// Returns when the region is installed; progress arrives as `regions:progress` events.
 #[tauri::command]
 pub async fn region_install(handle: AppHandle, id: String) -> CommandResult<InstalledRegion> {
-    blocking(handle, move |app| app.install_region(&id)).await
+    tauri::async_runtime::spawn_blocking(move || {
+        // Not while the region is published; and it is not published meanwhile.
+        let publisher = handle.state::<AppPublisher>();
+        let _downloading = publisher.begin_download(&id)?;
+        Ok(handle.state::<App>().install_region(&id)?)
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
 }
 
 #[tauri::command]

@@ -6,13 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_app::App;
-use core_maps::InstalledRegion;
+use core_app::{App, AppError};
+use core_maps::{InstalledRegion, MapsError};
 use region_builder::{BuildError, BuildPlan, Builder, StepProgress, Template};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::error::{CommandError, CommandResult};
+use crate::publish;
 
 /// Set to `<west>,<south>,<east>,<north>;<name>` to build a region through the
 /// user interface on start, report and exit (see README).
@@ -43,7 +44,7 @@ impl Builds {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn is_building(&self, id: &str) -> bool {
+    pub(crate) fn is_building(&self, id: &str) -> bool {
         self.running()
             .as_ref()
             .is_some_and(|running| running.progress.region == id)
@@ -66,7 +67,7 @@ pub struct BuildStatus {
     running: Option<StepProgress>,
 }
 
-async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
+pub(crate) async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&AppHandle) -> CommandResult<T> + Send + 'static,
@@ -133,6 +134,15 @@ pub async fn region_build_start(
             });
         }
         let _guard = RunningGuard(&builds);
+        // After the build counts as running: a publish queued meanwhile sees
+        // it, and one queued before is seen here. Else the build would fail
+        // at its very end, when it installs.
+        if let Some(id) = id
+            .as_deref()
+            .filter(|id| publish::is_publishing(handle, id))
+        {
+            return Err(AppError::from(MapsError::Busy(id.to_owned())).into());
+        }
 
         let id = match (id, name, bbox) {
             (Some(id), _, _) => id,
@@ -190,6 +200,10 @@ pub async fn region_delete(handle: AppHandle, id: String) -> CommandResult<()> {
         let builds = handle.state::<Builds>();
         if builds.is_building(&id) {
             return Err(BuildError::Busy.into());
+        }
+        // Waiting regions hold no lock yet.
+        if publish::is_publishing(handle, &id) {
+            return Err(AppError::from(MapsError::Busy(id)).into());
         }
         handle.state::<App>().delete_region(&id)?;
         builds.builder.cleanup(&id, true);
