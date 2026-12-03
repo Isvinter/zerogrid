@@ -19,18 +19,49 @@ pub struct NumberQuery {
     pub key: String,
 }
 
-/// Splits `text` into a house number and the remaining words.
-///
-/// Pieces are separated by spaces and commas. A piece is a number when it
-/// starts with an ASCII digit and has at most eight characters; a single
-/// letter right after it belongs to it. Returns `None` unless there is exactly
-/// one number and something besides it.
+/// `text` without its postcodes, see [`split_house_number`]; unchanged when
+/// it has none.
 #[must_use]
-pub fn split_house_number(text: &str) -> Option<NumberQuery> {
+pub fn without_postcodes(text: &str) -> String {
+    let (pieces, dropped) = kept_pieces(text);
+    if dropped {
+        pieces.join(" ")
+    } else {
+        text.to_string()
+    }
+}
+
+/// The pieces of `text`, separated by spaces and commas, without postcodes,
+/// and whether any were dropped. Five or more digits are never a house
+/// number; four digits are a postcode when there is another number.
+fn kept_pieces(text: &str) -> (Vec<&str>, bool) {
     let pieces: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|p| !p.is_empty())
         .collect();
+    let numbers = pieces.iter().filter(|p| is_number(p)).count();
+    let kept: Vec<&str> = pieces
+        .iter()
+        .copied()
+        .filter(|p| {
+            let digits_only = p.chars().all(|c| c.is_ascii_digit());
+            !(digits_only && (p.len() >= 5 || (p.len() == 4 && numbers > 1)))
+        })
+        .collect();
+    let dropped = kept.len() < pieces.len();
+    (kept, dropped)
+}
+
+/// Splits `text` into a house number and the remaining words.
+///
+/// Pieces are separated by spaces and commas; postcodes are left out (see
+/// [`without_postcodes`]). A piece is a number when it starts with an ASCII
+/// digit and has at most eight characters; a single letter right after it
+/// belongs to it. Returns `None` unless there is exactly one number and
+/// something besides it.
+#[must_use]
+pub fn split_house_number(text: &str) -> Option<NumberQuery> {
+    let (pieces, _) = kept_pieces(text);
     let mut before: Vec<&str> = Vec::new();
     let mut after: Vec<&str> = Vec::new();
     let mut number: Option<String> = None;
@@ -183,6 +214,34 @@ mod tests {
         assert!(split_house_number("12").is_none());
         assert!(split_house_number("Hauptstraße 12 14").is_none());
         assert!(split_house_number("Hauptstraße").is_none());
+    }
+
+    #[test]
+    fn postcode_beside_a_number_is_dropped() {
+        let q = split_house_number("Marktstraße 12, 83646 Bad Tölz").unwrap();
+        assert_eq!(
+            (q.key.as_str(), q.rest.as_str()),
+            ("12", "Marktstraße Bad Tölz")
+        );
+        let q = split_house_number("6020 Innsbruck Maria-Theresien-Straße 18").unwrap();
+        assert_eq!(
+            (q.key.as_str(), q.rest.as_str()),
+            ("18", "Innsbruck Maria-Theresien-Straße")
+        );
+    }
+
+    #[test]
+    fn five_digits_are_never_a_house_number() {
+        assert!(split_house_number("83646 Bad Tölz").is_none());
+        assert_eq!(without_postcodes("83646 Bad Tölz"), "Bad Tölz");
+        assert_eq!(
+            without_postcodes("Marktstraße 12, 6020 Innsbruck"),
+            "Marktstraße 12 Innsbruck"
+        );
+        // A four-digit number alone may be a house number; text without a
+        // postcode stays as it was.
+        assert_eq!(split_house_number("Hauptstraße 1234").unwrap().key, "1234");
+        assert_eq!(without_postcodes("Calle 5, Lima"), "Calle 5, Lima");
     }
 
     #[test]

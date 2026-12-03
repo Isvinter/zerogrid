@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use core_maps::SearchSource;
 use core_routing::LatLon;
 use core_search::{
-    Category, Hit, Kind, SearchError, SearchIndex, category_for_word, normalize, split_house_number,
+    Category, Hit, Kind, SearchError, SearchIndex, category_for_word, normalize,
+    split_house_number, without_postcodes,
 };
 use serde::Serialize;
 
@@ -86,6 +87,8 @@ impl App {
         limit: usize,
         from: Option<&RouteFrom>,
     ) -> SearchResults {
+        // A postcode in a pasted address would match no name.
+        let text = &without_postcodes(text);
         if normalize(text).chars().count() < MIN_QUERY_CHARS {
             return SearchResults::default();
         }

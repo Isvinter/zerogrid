@@ -1350,3 +1350,24 @@ fn fallback_streets_come_after_the_name_hits() {
         .collect();
     assert_eq!(measured, expected);
 }
+
+#[test]
+fn pasted_address_with_postcode() {
+    let dir = common::temp_dir("postcode");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (
+                street_in("Marktstraße", "Bad Tölz", -13.52, -72.0),
+                &[("12", -13.52, -72.0)],
+            ),
+            (place("Bad Tölz", -13.53, -72.0), &[]),
+        ],
+    );
+    let app = common::open(&dir);
+    let results = app.search("Marktstraße 12, 83646 Bad Tölz", NEAR, 50_000.0, 30);
+    assert_eq!(results.hits[0].name, "Marktstraße 12", "{:?}", results.hits);
+    assert!(names(&app, "83646 Bad Tölz").contains(&"Bad Tölz".to_string()));
+}

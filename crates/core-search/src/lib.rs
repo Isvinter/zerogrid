@@ -9,7 +9,7 @@ mod read;
 mod words;
 mod write;
 
-pub use housenumber::{NumberQuery, number_key, split_house_number};
+pub use housenumber::{NumberQuery, number_key, split_house_number, without_postcodes};
 pub use normalize::{index_terms, normalize};
 pub use read::{SearchIndex, haversine_m};
 pub use words::{category_for_word, query_words};
