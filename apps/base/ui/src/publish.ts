@@ -74,6 +74,11 @@ export class PublishPanel {
   private readonly errors = new Map<string, string>();
   /** Started here, but not yet in the queue the core told. */
   private readonly starting = new Set<string>();
+  /**
+   * Ended, but the overview that tells the new state is not shown yet: the text
+   * shown last, without a button, and the request whose answer ends it.
+   */
+  private readonly finishing = new Map<string, { text: string; request: number }>();
   /** Being removed from the server. */
   private readonly removing = new Set<string>();
 
@@ -94,10 +99,30 @@ export class PublishPanel {
     const request = ++this.request;
     try {
       const status = await api.publishOverview();
-      if (request === this.request) this.show(status);
+      if (request === this.request) this.show(status, request);
     } catch (e) {
-      if (request === this.request) this.host.showError(e);
+      if (request === this.request) {
+        this.host.showError(e);
+        this.settle(request);
+      }
     }
+  }
+
+  /** The answer to `request` is in: what ended before it no longer waits for it. */
+  private settle(request: number): void {
+    let any = false;
+    for (const [id, entry] of this.finishing) {
+      if (entry.request <= request) {
+        this.finishing.delete(id);
+        any = true;
+      }
+    }
+    if (any) this.host.changed();
+  }
+
+  /** Whether an overview of the core has been shown. */
+  loaded(): boolean {
+    return this.status !== null;
   }
 
   /** `null` without an address: then the region list shows nothing of the server. */
@@ -122,6 +147,9 @@ export class PublishPanel {
       return row(t("publish.uploading", { percent }), cancel, true, percent);
     }
     if (status.queue.includes(id) || this.starting.has(id)) return row(t("publish.waiting"), cancel, true);
+    // The state from before the upload is out of date: no button until the core tells the new one.
+    const finishing = this.finishing.get(id);
+    if (finishing) return row(finishing.text);
     const known = status.regions.find((region) => region.id === id);
     // Without the catalog of the server its state is not known.
     if (!known) {
@@ -190,7 +218,7 @@ export class PublishPanel {
     }
     // Only the numbers changed: no new buttons under the pointer.
     const state = this.stateOf(progress.region);
-    const item = document.querySelector<HTMLElement>(`#region-list li[data-id="${progress.region}"] .publish-row`);
+    const item = document.querySelector<HTMLElement>(`#region-list li[data-id="${CSS.escape(progress.region)}"] .publish-row`);
     if (!state || !item) return;
     const text = item.querySelector(".publish-text");
     if (text) text.textContent = state.text;
@@ -200,13 +228,16 @@ export class PublishPanel {
 
   /** An entry may end after the same region was queued again: the core tells what is true now. */
   onDone(done: PublishDone): void {
+    const shown = this.stateOf(done.region)?.text ?? "";
     this.starting.delete(done.region);
     if (!done.error) this.errors.delete(done.region);
     else if (done.error.code !== "publish_cancelled") this.errors.set(done.region, publishErrorText(done.error));
     const status = this.status;
     if (status?.running?.region === done.region) status.running = null;
-    this.host.changed();
+    // `refresh` takes its request number at once; its answer ends the wait.
     void this.refresh();
+    this.finishing.set(done.region, { text: shown, request: this.request });
+    this.host.changed();
   }
 
   // --- actions ---------------------------------------------------------------
@@ -224,7 +255,7 @@ export class PublishPanel {
       key.value = "";
       if (request === this.request) {
         $<HTMLInputElement>("publish-address").value = status.address;
-        this.show(status);
+        this.show(status, request);
       }
     } catch (e) {
       this.host.showError(e);
@@ -281,8 +312,9 @@ export class PublishPanel {
 
   // --- rendering -------------------------------------------------------------
 
-  private show(status: PublishStatus): void {
+  private show(status: PublishStatus, request: number): void {
     this.status = status;
+    for (const [id, entry] of this.finishing) if (entry.request <= request) this.finishing.delete(id);
     for (const id of [...status.queue, status.running?.region]) if (id) this.starting.delete(id);
     const address = $<HTMLInputElement>("publish-address");
     if (document.activeElement !== address) address.value = status.address;

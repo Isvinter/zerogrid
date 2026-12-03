@@ -611,14 +611,14 @@ async function publishSelfTest(
   const ID = "mini";
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
-  const run = async (name: string, check: () => Promise<boolean>) => {
+  const run = async (name: string, check: () => Promise<unknown>) => {
     try {
       steps[name] = await check();
     } catch (e) {
       steps[name] = errorCode(e);
     }
   };
-  const row = () => document.querySelector<HTMLElement>(`#region-list li[data-id="${ID}"]`);
+  const row = () => document.querySelector<HTMLElement>(`#region-list li[data-id="${CSS.escape(ID)}"]`);
   const rowText = () => row()?.querySelector(".publish-text")?.textContent ?? "";
   const rowButton = () => row()?.querySelector<HTMLButtonElement>(".publish-button") ?? null;
   const deleteButton = () =>
@@ -649,6 +649,22 @@ async function publishSelfTest(
     };
     return listed.regions.find((region) => region.id === ID) ?? null;
   };
+  /**
+   * Watches the row from a click until it says "aktuell": it must never go back to
+   * the state before the upload with a button that works. Returns the states seen.
+   */
+  const stale: string[] = [];
+  const watchRow = (before: string) => {
+    const look = () => {
+      const button = rowButton();
+      if (rowText() === t(`publish.state.${before}` as MessageKey) && button !== null && !button.disabled) {
+        stale.push(before);
+      }
+    };
+    const observer = new MutationObserver(look);
+    observer.observe(el("region-list"), { subtree: true, childList: true, characterData: true, attributes: true });
+    return () => observer.disconnect();
+  };
   const asked: string[] = [];
   panel.autoConfirm = (question) => {
     asked.push(question);
@@ -658,6 +674,7 @@ async function publishSelfTest(
   try {
     await openView("maps");
     await until("region mini", () => row() !== null);
+    await until("server overview", () => panel.loaded());
     await run("no_column_without_address", async () => !row()!.querySelector(".publish-row") && status() === "");
 
     await run("connected", async () => {
@@ -668,6 +685,7 @@ async function publishSelfTest(
     });
 
     await run("published", async () => {
+      const stopWatching = watchRow("not_published");
       clickElement(rowButton()!);
       // Before the core answers, the region waits and must stay as it is.
       const waiting = rowText() === t("publish.waiting") && rowButton()?.textContent === t("publish.cancel");
@@ -675,6 +693,7 @@ async function publishSelfTest(
       report.waiting_shown = waiting;
       report.delete_locked = locked;
       await rowIs("current");
+      stopWatching();
       const unlocked = deleteButton()?.disabled === false;
       return waiting && locked && unlocked && row()!.querySelector(".publish-error") === null;
     });
@@ -705,10 +724,14 @@ async function publishSelfTest(
     if (shot) png = await elementPng("regions-section");
 
     await run("updated", async () => {
+      const stopWatching = watchRow("server_older");
       clickElement(rowButton()!);
       await rowIs("current");
+      stopWatching();
       return (await catalog())?.version === bumped;
     });
+
+    await run("no_stale_button_after_done", async () => stale.length === 0 || stale.join(" "));
 
     await run("removed", async () => {
       clickElement(rowButton()!);

@@ -154,3 +154,27 @@ impl AppError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// apps/base/ui/src/publish.ts reads the numbers and the file names out of
+    /// these messages: change both together.
+    #[test]
+    fn publish_messages_the_ui_reads_stay_as_they_are() {
+        let no_space = AppError::PublishNoSpace {
+            needed_bytes: 1234,
+            free_bytes: 56,
+        };
+        assert_eq!(
+            no_space.to_string(),
+            "not enough space on the server: 1234 bytes needed, 56 free"
+        );
+        let rejected = AppError::PublishRejected(vec!["a.pmtiles".into(), "b.pmtiles".into()]);
+        assert_eq!(
+            rejected.to_string(),
+            "the server rejected a.pmtiles, b.pmtiles"
+        );
+    }
+}
