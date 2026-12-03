@@ -61,7 +61,8 @@ fn kept_pieces(text: &str) -> (Vec<&str>, bool) {
 /// Pieces are separated by spaces and commas; postcodes are left out (see
 /// [`without_postcodes`]). A piece is a number when it starts with an ASCII
 /// digit and has at most eight characters; a single letter right after it
-/// belongs to it. Returns `None` unless there is exactly one number and
+/// belongs to it, and so does a fraction like `1/2` after plain digits
+/// (`15 1/2`). Returns `None` unless there is exactly one number and
 /// something besides it.
 #[must_use]
 pub fn split_house_number(text: &str) -> Option<NumberQuery> {
@@ -85,11 +86,15 @@ pub fn split_house_number(text: &str) -> Option<NumberQuery> {
             return None;
         }
         let mut shown = piece.to_string();
-        if let Some(next) = pieces.get(i)
-            && is_single_letter(next)
-        {
-            shown.push_str(next);
-            i += 1;
+        if let Some(next) = pieces.get(i) {
+            if is_single_letter(next) {
+                shown.push_str(next);
+                i += 1;
+            } else if is_fraction(next) && piece.chars().all(|c| c.is_ascii_digit()) {
+                shown.push(' ');
+                shown.push_str(next);
+                i += 1;
+            }
         }
         number = Some(shown);
     }
@@ -116,20 +121,38 @@ fn is_number(piece: &str) -> bool {
     piece.starts_with(|c: char| c.is_ascii_digit()) && piece.chars().count() <= MAX_NUMBER_LEN
 }
 
+/// Digits, a slash and digits, like `1/2`.
+fn is_fraction(piece: &str) -> bool {
+    piece.split_once('/').is_some_and(|(a, b)| {
+        let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        digits(a) && digits(b)
+    })
+}
+
 fn is_single_letter(piece: &str) -> bool {
     let mut chars = piece.chars();
     matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic())
 }
 
-/// The normal form of a house number: lower case, no whitespace; `/` and `-`
-/// stay.
+/// The normal form of a house number: lower case; whitespace between two
+/// digits becomes one space (`15 1/2`), all other whitespace goes (`12 A` is
+/// `12a`); `/` and `-` stay.
 #[must_use]
 pub fn number_key(number: &str) -> String {
-    number
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
+    let mut key = String::with_capacity(number.len());
+    let mut gap = false;
+    for c in number.chars() {
+        if c.is_whitespace() {
+            gap = true;
+            continue;
+        }
+        if gap && c.is_ascii_digit() && key.ends_with(|p: char| p.is_ascii_digit()) {
+            key.push(' ');
+        }
+        gap = false;
+        key.extend(c.to_lowercase());
+    }
+    key
 }
 
 /// Splits a key into its leading digits and the suffix after them.
@@ -278,6 +301,42 @@ mod tests {
     #[test]
     fn key_folds_case_and_space() {
         assert_eq!(number_key("12 A"), "12a");
+    }
+
+    #[test]
+    fn key_keeps_one_space_between_digits() {
+        assert_eq!(number_key("15 1/2"), "15 1/2");
+        assert_eq!(number_key("15  1/2"), "15 1/2");
+        assert_eq!(number_key("15\t1/2"), "15 1/2");
+        assert_eq!(number_key(" 12 A "), "12a");
+        assert_eq!(number_key("12 / 1"), "12/1");
+    }
+
+    #[test]
+    fn fraction_after_number_joins_it() {
+        let q = split_house_number("Hauptstraße 15 1/2").unwrap();
+        assert_eq!(
+            (q.rest.as_str(), q.shown.as_str(), q.key.as_str()),
+            ("Hauptstraße", "15 1/2", "15 1/2")
+        );
+        let q = split_house_number("Hauptstraße 15 3/4, Lenggries").unwrap();
+        assert_eq!((q.key.as_str(), q.after.as_str()), ("15 3/4", "Lenggries"));
+        // Alone a fraction stays one number, as before.
+        assert_eq!(split_house_number("Hauptstr. 12/1").unwrap().key, "12/1");
+        // Two plain numbers are still no address search.
+        assert!(split_house_number("Hauptstraße 15 12/1x").is_none());
+    }
+
+    #[test]
+    fn nearest_reads_keys_with_a_space() {
+        let keys = ["15", "15 1/2", "17"];
+        assert_eq!(nearest_number("16", keys.iter().copied()), Some("15"));
+        assert_eq!(nearest_number("15 1/2", keys.iter().copied()), Some("15"));
+        assert_eq!(nearest_number("17 1/2", keys.iter().copied()), Some("17"));
+        assert_eq!(
+            nearest_number("16", ["15 1/2"].iter().copied()),
+            Some("15 1/2")
+        );
     }
 
     #[test]
