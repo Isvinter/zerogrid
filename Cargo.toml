@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/*", "apps/base/src-tauri", "apps/sky/src-tauri", "apps/sky/plugins/*"]
+members = ["crates/*", "tools/*", "apps/server", "apps/base/src-tauri", "apps/sky/src-tauri", "apps/sky/plugins/*"]
 # Plain `cargo test` leaves out the Sky app: it is an iOS app, built on the Mac.
-default-members = ["crates/*", "tools/*", "apps/base/src-tauri"]
+default-members = ["crates/*", "tools/*", "apps/server", "apps/base/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -49,6 +49,7 @@ rusqlite = { version = "0.42", features = ["bundled", "uuid"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
+toml = "1.2"
 unicode-normalization = "0.1"
 uniffi = "0.32.2"
 uuid = { version = "1.29", features = ["v7", "serde"] }

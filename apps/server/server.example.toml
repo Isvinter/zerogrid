@@ -1,0 +1,16 @@
+# zerogrid-server configuration. Create a key with: zerogrid-server new-key
+
+# Address and port to listen on. Put a reverse proxy with TLS in front of it.
+listen = "127.0.0.1:8770"
+
+# Directory of the map library; created if missing.
+library = "/var/lib/zerogrid"
+
+# Secret for uploads, at least 32 characters.
+upload_key = "replace-me-with-the-output-of-new-key"
+
+# Hours an old version stays available after a newer one was uploaded.
+keep_old_hours = 24
+
+# Uploads are refused if less free space (in MB) would remain.
+min_free_mb = 1024

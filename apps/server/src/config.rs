@@ -1,0 +1,191 @@
+//! The server configuration file.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+/// Shortest accepted upload key, in characters.
+const MIN_KEY_LEN: usize = 32;
+
+/// What can be wrong with the configuration. No variant ever holds the key.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {path}: {reason}")]
+    Read { path: String, reason: String },
+    #[error("invalid configuration: {0}")]
+    Invalid(String),
+    #[error("missing entry {0:?}")]
+    Missing(&'static str),
+    #[error("upload_key must have at least {MIN_KEY_LEN} characters")]
+    KeyTooShort,
+}
+
+/// The settings of `server.toml`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub listen: SocketAddr,
+    pub library: PathBuf,
+    pub upload_key: String,
+    /// Hours an old version stays available after a newer one arrived.
+    pub keep_old_hours: u64,
+    /// Uploads are refused if less free space (MB) would remain.
+    pub min_free_mb: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConfig {
+    listen: Option<SocketAddr>,
+    library: Option<PathBuf>,
+    upload_key: Option<String>,
+    keep_old_hours: Option<u64>,
+    min_free_mb: Option<u64>,
+}
+
+impl Config {
+    pub fn parse(toml: &str) -> Result<Config, ConfigError> {
+        // The parser error quotes the offending line, which may be the key.
+        // Keep only its message, never the source excerpt.
+        let raw: RawConfig =
+            toml::from_str(toml).map_err(|e| ConfigError::Invalid(e.message().to_string()))?;
+        let upload_key = raw.upload_key.ok_or(ConfigError::Missing("upload_key"))?;
+        if upload_key.chars().count() < MIN_KEY_LEN {
+            return Err(ConfigError::KeyTooShort);
+        }
+        Ok(Config {
+            listen: raw
+                .listen
+                .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 8770))),
+            library: raw.library.ok_or(ConfigError::Missing("library"))?,
+            upload_key,
+            keep_old_hours: raw.keep_old_hours.unwrap_or(24),
+            min_free_mb: raw.min_free_mb.unwrap_or(1024),
+        })
+    }
+
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Read {
+            path: path.display().to_string(),
+            reason: e.to_string(),
+        })?;
+        Config::parse(&text)
+    }
+}
+
+/// No system randomness was available.
+#[derive(Debug, thiserror::Error)]
+#[error("no system randomness available")]
+pub struct KeyError;
+
+/// A fresh upload key: 32 random bytes as 64 hexadecimal characters.
+pub fn new_key() -> Result<String, KeyError> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| KeyError)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    fn with_key(extra: &str) -> String {
+        format!("library = \"/tmp/lib\"\nupload_key = \"{KEY}\"\n{extra}")
+    }
+
+    #[test]
+    fn defaults_apply() {
+        let c = Config::parse(&with_key("")).unwrap();
+        assert_eq!(c.listen.to_string(), "127.0.0.1:8770");
+        assert_eq!((c.keep_old_hours, c.min_free_mb), (24, 1024));
+        assert_eq!(c.library, PathBuf::from("/tmp/lib"));
+        assert_eq!(c.upload_key, KEY);
+    }
+
+    #[test]
+    fn entries_override_defaults() {
+        let c = Config::parse(&with_key(
+            "listen = \"0.0.0.0:9000\"\nkeep_old_hours = 1\nmin_free_mb = 5",
+        ))
+        .unwrap();
+        assert_eq!(c.listen.to_string(), "0.0.0.0:9000");
+        assert_eq!((c.keep_old_hours, c.min_free_mb), (1, 5));
+    }
+
+    #[test]
+    fn short_key_is_rejected() {
+        let toml = format!("library = \"/x\"\nupload_key = \"{}\"", &KEY[..31]);
+        assert!(matches!(
+            Config::parse(&toml),
+            Err(ConfigError::KeyTooShort)
+        ));
+    }
+
+    #[test]
+    fn missing_library_is_rejected() {
+        let toml = format!("upload_key = \"{KEY}\"");
+        assert!(matches!(
+            Config::parse(&toml),
+            Err(ConfigError::Missing("library"))
+        ));
+    }
+
+    #[test]
+    fn missing_key_is_rejected() {
+        assert!(matches!(
+            Config::parse("library = \"/x\""),
+            Err(ConfigError::Missing("upload_key"))
+        ));
+    }
+
+    #[test]
+    fn unknown_entry_is_rejected() {
+        let err = Config::parse(&with_key("lissten = \"1.2.3.4:5\"")).unwrap_err();
+        assert!(err.to_string().contains("lissten"), "{err}");
+    }
+
+    #[test]
+    fn error_never_shows_the_key() {
+        let secret = "SECRETSECRETSECRETSECRETSECRETSECRET";
+        let cases = [
+            // key of the wrong type, unknown entry next to it, bad address
+            format!("library = \"/x\"\nupload_key = 12{secret}"),
+            format!("library = \"/x\"\nupload_key = \"{secret}\"\nlissten = 1"),
+            format!("library = \"/x\"\nupload_key = \"{secret}\"\nlisten = \"nope\""),
+            format!("library = \"/x\"\nupload_key = \"{secret}\"\nkeep_old_hours = \"x\""),
+            format!("upload_key = \"{secret}\""),
+            "library = \"/x\"\nupload_key = \"SECRET\"".to_string(),
+        ];
+        for toml in cases {
+            if let Err(err) = Config::parse(&toml) {
+                let shown = format!("{err} {err:?}");
+                assert!(!shown.contains("SECRET"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn new_key_is_64_hex_and_differs() {
+        let (a, b) = (new_key().unwrap(), new_key().unwrap());
+        assert_eq!(a.len(), 64);
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        );
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn load_reads_a_file_and_names_a_missing_one() {
+        let dir = std::env::temp_dir().join(format!("zg-server-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("server.toml");
+        std::fs::write(&file, with_key("")).unwrap();
+        assert_eq!(Config::load(&file).unwrap().upload_key, KEY);
+        let err = Config::load(&dir.join("absent.toml")).unwrap_err();
+        assert!(err.to_string().contains("absent.toml"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
