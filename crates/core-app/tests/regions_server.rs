@@ -118,20 +118,92 @@ fn server_down_lists_base_offers_with_server_error_set() {
     assert_eq!(overview.regions[0].id, "mini");
 }
 
+/// Answers every request with 404 and keeps the request lines.
+fn fake_base() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = lines.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 4096];
+            let n = stream.read(&mut buffer).unwrap_or(0);
+            let text = String::from_utf8_lossy(&buffer[..n]).into_owned();
+            seen.lock()
+                .unwrap()
+                .push(text.lines().next().unwrap_or("").to_string());
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    (url, lines)
+}
+
 #[test]
 fn routes_and_tour_sending_never_ask_the_server() {
     let server = server_with("never", "mini-server", BASE_VERSION);
-    let app = phone("never");
-    app.set_catalog_source(&closed_port()).unwrap();
-    app.set_server_source(&server.url).unwrap();
+    let (base_url, base_lines) = fake_base();
 
-    app.regions().unwrap();
-    assert!(app.remote_routes().is_err());
-    assert!(app.import_route(uuid::Uuid::nil()).is_err());
-    assert!(app.set_server_source("").is_ok());
+    // A phone that is paired with the fake Base and records a tour.
+    let dir = temp_dir("rs-never-phone");
+    {
+        let mut storage = core_storage::Storage::open(&dir.join("app.sqlite")).unwrap();
+        storage
+            .save_paired_base(&core_storage::PairedBaseRow {
+                base_id: uuid::Uuid::now_v7(),
+                device_id: uuid::Uuid::now_v7(),
+                key: [7; 32],
+                address: base_url.clone(),
+                paired_at: 0,
+            })
+            .unwrap();
+    }
+    let app = common::open(&dir);
+    app.set_catalog_source(&base_url).unwrap();
     app.set_server_source(&server.url).unwrap();
-    app.regions().unwrap();
+    app.start_recording(core_track::Activity::Hike).unwrap();
+    for i in 0..10 {
+        app.handle_fix(core_location::Fix {
+            lat: 47.0 + i as f64 * 0.0002,
+            lon: 11.0,
+            ele: Some(700.0),
+            time_ms: 1_700_000_000_000 + i * 4000,
+            h_accuracy_m: Some(5.0),
+            speed_mps: None,
+            course_deg: None,
+        });
+    }
+    let track = app.stop_recording().unwrap().unwrap();
 
+    // The server is asked for its catalog, and nothing else follows.
+    app.regions().unwrap();
+    let _ = app.remote_routes();
+    let _ = app.import_route(uuid::Uuid::nil());
+    let _ = app.pair_with_base("zerogrid://pair?k=abc", "Phone");
+    let _ = app.send_tours(
+        &[core_app::TourToSend {
+            track_id: track.id,
+            utc_offset_min: 0,
+        }],
+        false,
+        &core_app::SendControl::new(),
+        &mut |_| {},
+    );
+
+    // Trail did go to the (fake) Base with routes and tour sending ...
+    let asked = base_lines.lock().unwrap().clone();
+    assert!(
+        asked.iter().any(|line| line.contains("routes.json")),
+        "{asked:?}"
+    );
+    assert!(
+        asked.iter().any(|line| line.contains("transfer")),
+        "{asked:?}"
+    );
+    // ... and the server saw the catalog only.
     let lines = server.log_lines();
     assert!(
         lines.iter().any(|line| line.contains("catalog.json")),

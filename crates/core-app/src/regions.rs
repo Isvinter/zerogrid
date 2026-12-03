@@ -237,15 +237,9 @@ impl App {
             .set_setting(SERVER_SOURCE_KEY, source.trim(), now_ms())?)
     }
 
-    /// The addresses to read catalogs from: Base, then the server, which is
-    /// left out if it is the same as Base.
+    /// The configured addresses to read catalogs from: Base, then the server.
     fn map_sources(&self) -> Result<(String, String), AppError> {
-        let base = self.catalog_source()?;
-        let mut server = self.server_source()?;
-        if server == base {
-            server.clear();
-        }
-        Ok((base, server))
+        Ok((self.catalog_source()?, self.server_source()?))
     }
 
     /// The port the home-network share listens on.
@@ -289,16 +283,17 @@ impl App {
     /// which may take a while over the network; never fails because of it.
     pub fn regions(&self) -> Result<RegionsOverview, AppError> {
         let maps = &self.shared.maps;
-        let source = self.catalog_source()?;
-        let (base, server) = self.map_sources()?;
-        let offers = read_offers(&[&base, &server], &maps.catalog_fetcher);
+        let (base, configured) = self.map_sources()?;
+        // The same address twice counts as Base only.
+        let server = if configured == base { "" } else { &configured };
+        let offers = read_offers(&[&base, server], &maps.catalog_fetcher);
         let error_of = |address: &str| {
             (!address.is_empty())
                 .then(|| offers.errors.iter().find(|e| e.source == address))
                 .flatten()
                 .map(|e| e.reason.clone())
         };
-        let (catalog_error, server_error) = (error_of(&base), error_of(&server));
+        let (catalog_error, server_error) = (error_of(&base), error_of(server));
         let catalog: Vec<_> = offers.regions.into_iter().map(|o| o.entry).collect();
         let MapOverview {
             regions: installed,
@@ -366,9 +361,9 @@ impl App {
         let mut regions: Vec<RegionInfo> = regions.into_values().collect();
         regions.sort_by(|a, b| (&a.group, &a.id).cmp(&(&b.group, &b.id)));
         Ok(RegionsOverview {
-            source,
+            source: base,
             catalog_error,
-            server_source: self.server_source()?,
+            server_source: configured,
             server_error,
             regions,
             attribution,
@@ -479,6 +474,10 @@ impl App {
         if base.is_empty() && server.is_empty() {
             return Err(AppError::NoCatalog);
         }
+        // A second install of a region that is downloading answers at once.
+        if maps.downloads().contains_key(id) {
+            return Err(MapsError::Busy(id.to_string()).into());
+        }
         let offers = read_offers(&[&base, &server], &maps.catalog_fetcher);
         let Some(source) = offers
             .regions
@@ -486,8 +485,8 @@ impl App {
             .find(|offer| offer.entry.id == id)
             .map(|offer| offer.source)
         else {
-            // A source that could not be read may be the one that has it: say
-            // why (Base's reason first), as the single-source code did.
+            // A source that could not be read may be the one that has it: its
+            // read error is the answer, Base's first.
             let failed = offers
                 .errors
                 .iter()

@@ -211,9 +211,15 @@ fn server_source_is_normalised_and_listed() {
     );
     assert_eq!(core.server_source().unwrap(), "http://10.8.0.1:8770/");
 
+    // Never ask the real address: a closed local port stands in for a server that is down.
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/", listener.local_addr().unwrap())
+    };
+    assert_eq!(core.set_server_source(closed.clone()).unwrap(), closed);
     core.set_catalog_source(source).unwrap();
     let list = core.regions().unwrap();
-    assert_eq!(list.server_source, "http://10.8.0.1:8770/");
+    assert_eq!(list.server_source, closed);
     assert!(list.server_error.is_some());
     assert_eq!(list.catalog_error, None);
     assert_eq!(list.regions.len(), 1);
