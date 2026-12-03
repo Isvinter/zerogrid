@@ -408,7 +408,7 @@ export type SearchCategory =
   | "sights";
 
 export interface SearchHit {
-  kind: "place" | "street" | "poi" | "address";
+  kind: "place" | "street" | "poi" | "address" | "postcode";
   category: SearchCategory | null;
   /** Empty for a POI without a name. */
   name: string;

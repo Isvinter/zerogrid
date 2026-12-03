@@ -98,6 +98,7 @@ enum SearchTexts {
         case "place": return "Ort"
         case "street": return "Straße"
         case "address": return "Adresse"
+        case "postcode": return "PLZ"
         default: return "Ort von Interesse"
         }
     }
