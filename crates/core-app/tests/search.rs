@@ -939,3 +939,237 @@ fn exact_far_town_stays_after_the_hits_inside() {
     assert_eq!(order(&with), ["Seeblickhof", "Seeblick"]);
     assert_eq!(order(&without), order(&with));
 }
+
+// --- House numbers ---
+
+/// A street in `town`.
+fn street_in(name: &str, town: &str, lat: f64, lon: f64) -> Entry {
+    Entry {
+        town: Some(town.to_string()),
+        town_names: vec![town.to_string()],
+        ..entry(Kind::Street, None, name, lat, lon)
+    }
+}
+
+/// An entry with its house numbers (shown, lat, lon).
+type Numbered<'a> = (Entry, &'a [(&'a str, f64, f64)]);
+
+/// A region spanning `WIDE` whose search file holds `entries`, each with its
+/// house numbers (shown, lat, lon); a dummy routing file if `routing`.
+fn address_region(dir: &Path, id: &str, routing: bool, entries: &[Numbered]) {
+    let region = dir.join("regions").join(id);
+    std::fs::create_dir_all(&region).unwrap();
+    let mut writer =
+        SearchWriter::create(&region.join("search.sqlite"), Some("2026-11-01T00:00:00Z")).unwrap();
+    for (e, numbers) in entries {
+        let owner = writer.add(e).unwrap();
+        for (shown, lat, lon) in *numbers {
+            assert!(writer.add_address(owner, shown, *lat, *lon).unwrap());
+        }
+    }
+    writer.finish().unwrap();
+    let mut files = vec![(
+        "search.sqlite",
+        std::fs::metadata(region.join("search.sqlite"))
+            .unwrap()
+            .len(),
+    )];
+    if routing {
+        std::fs::write(region.join("routing.tar"), b"dummy").unwrap();
+        files.push(("routing.tar", 5));
+    }
+    let size: u64 = files.iter().map(|f| f.1).sum();
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, size)| serde_json::json!({ "name": name, "size": size, "sha256": "0".repeat(64) }))
+        .collect();
+    let manifest = serde_json::json!({
+        "format": 1, "id": id, "name": id, "bbox": WIDE,
+        "version": "1", "attribution": [], "files": files, "size": size,
+    });
+    std::fs::write(region.join("manifest.json"), manifest.to_string()).unwrap();
+}
+
+fn addresses_of(results: &core_app::SearchResults) -> Vec<&core_app::SearchHit> {
+    results
+        .hits
+        .iter()
+        .filter(|h| h.kind == "address")
+        .collect()
+}
+
+#[test]
+fn address_first_and_replaces_its_street() {
+    let dir = common::temp_dir("address-first");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (
+                street_in("Marktstraße", "Dorf", -13.52, -72.0),
+                &[("12", -13.52, -72.0), ("14", -13.5202, -72.0)],
+            ),
+            (place("Marktstraße 12", -13.53, -72.0), &[]),
+            (lodging("Marktstraße 12 Bar", -13.501, -72.0), &[]),
+        ],
+    );
+    let results = common::open(&dir).search("Marktstraße 12", NEAR, 50_000.0, 30);
+    let first = &results.hits[0];
+    assert_eq!(first.kind, "address");
+    assert_eq!(first.name, "Marktstraße 12");
+    assert_eq!(first.asked_number, None);
+    assert!(
+        !results
+            .hits
+            .iter()
+            .any(|h| h.kind == "street" && h.name == "Marktstraße"),
+        "{:?}",
+        results.hits
+    );
+}
+
+#[test]
+fn town_named_lifts_radius() {
+    let dir = common::temp_dir("address-town");
+    // 120 km north of NEAR.
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[(
+            street_in("Marktstraße", "Ferndorf", -12.42, -72.0),
+            &[("12", -12.42, -72.0)],
+        )],
+    );
+    let app = common::open(&dir);
+    let named = app.search("Marktstraße 12 Ferndorf", NEAR, 50_000.0, 30);
+    let found = addresses_of(&named);
+    assert_eq!(found.len(), 1, "{:?}", named.hits);
+    assert_eq!(found[0].name, "Marktstraße 12");
+    assert!(!found[0].outside);
+    assert!(addresses_of(&app.search("Marktstraße 12", NEAR, 50_000.0, 30)).is_empty());
+}
+
+#[test]
+fn same_street_two_towns_nearest_first() {
+    let dir = common::temp_dir("address-two-towns");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (
+                street_in("Dorfstraße", "Fernau", -13.77, -72.0),
+                &[("3", -13.77, -72.0)],
+            ),
+            (
+                street_in("Dorfstraße", "Nahau", -13.59, -72.0),
+                &[("3", -13.59, -72.0)],
+            ),
+        ],
+    );
+    let results = common::open(&dir).search("Dorfstraße 3", NEAR, 50_000.0, 30);
+    let found = addresses_of(&results);
+    assert_eq!(found.len(), 2, "{:?}", results.hits);
+    assert_eq!(found[0].town.as_deref(), Some("Nahau"));
+    assert_eq!(found[1].town.as_deref(), Some("Fernau"));
+    assert_eq!(results.hits[0].kind, "address");
+    assert_eq!(results.hits[1].kind, "address");
+}
+
+#[test]
+fn replacement_only_without_exact_anywhere() {
+    let a: &[Numbered] = &[(
+        street_in("Marktstraße", "Adorf", -13.51, -72.0),
+        &[("10", -13.51, -72.0)],
+    )];
+    let b: &[Numbered] = &[(
+        street_in("Marktstraße", "Bdorf", -13.55, -72.0),
+        &[("12", -13.55, -72.0)],
+    )];
+
+    let dir = common::temp_dir("address-exact-anywhere");
+    address_region(&dir, "a", false, a);
+    address_region(&dir, "b", false, b);
+    let results = common::open(&dir).search("Marktstraße 12", NEAR, 50_000.0, 30);
+    let found = addresses_of(&results);
+    assert_eq!(found.len(), 1, "{:?}", results.hits);
+    assert_eq!(found[0].name, "Marktstraße 12");
+    assert_eq!(found[0].asked_number, None);
+
+    let dir = common::temp_dir("address-replacement");
+    address_region(&dir, "a", false, a);
+    let results = common::open(&dir).search("Marktstraße 12", NEAR, 50_000.0, 30);
+    let found = addresses_of(&results);
+    assert_eq!(found.len(), 1, "{:?}", results.hits);
+    assert_eq!(found[0].name, "Marktstraße 10");
+    assert_eq!(found[0].asked_number.as_deref(), Some("12"));
+}
+
+#[test]
+fn number_in_name_still_found() {
+    let dir = common::temp_dir("address-number-in-name");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (lodging("Bar 21", -13.51, -72.0), &[]),
+            (entry(Kind::Street, None, "Calle 5", -13.52, -72.0), &[]),
+            (
+                street_in("Marktstraße", "Dorf", -13.53, -72.0),
+                &[("1", -13.53, -72.0)],
+            ),
+        ],
+    );
+    let app = common::open(&dir);
+    assert!(names(&app, "Bar 21").contains(&"Bar 21".to_string()));
+    assert!(names(&app, "Calle 5").contains(&"Calle 5".to_string()));
+}
+
+#[test]
+fn street_shown_when_no_numbers() {
+    let dir = common::temp_dir("address-none");
+    region(
+        &dir,
+        "a",
+        "A",
+        Some(&[entry(Kind::Street, None, "Marktstraße", -13.51, -72.0)]),
+    );
+    let results = common::open(&dir).search("Marktstraße 12", NEAR, 50_000.0, 30);
+    assert!(
+        results
+            .hits
+            .iter()
+            .any(|h| h.kind == "street" && h.name == "Marktstraße"),
+        "{:?}",
+        results.hits
+    );
+}
+
+#[test]
+fn address_hits_get_route_measure() {
+    let dir = common::temp_dir("address-route");
+    address_region(
+        &dir,
+        "a",
+        true,
+        &[(
+            street_in("Marktstraße", "Dorf", -13.509, -71.5),
+            &[("12", -13.509, -71.5)],
+        )],
+    );
+    let app = common::open(&dir);
+    app.set_router_for_tests("a", fake(vec![(at(-13.509, -71.5), way(6_000.0))]));
+    let found = app.search_from(
+        "Marktstraße 12",
+        CENTRE,
+        50_000.0,
+        30,
+        Some(&from(Profile::Trekking, 5.0)),
+    );
+    let first = &found.hits[0];
+    assert_eq!(first.kind, "address");
+    assert_eq!(first.route_m, Some(6_000.0));
+}

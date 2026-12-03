@@ -4,7 +4,9 @@ use std::cmp::Ordering;
 
 use core_maps::SearchSource;
 use core_routing::LatLon;
-use core_search::{Category, Hit, Kind, SearchError, SearchIndex, category_for_word, normalize};
+use core_search::{
+    Category, Hit, Kind, SearchError, SearchIndex, category_for_word, normalize, split_house_number,
+};
 use serde::Serialize;
 
 use crate::AppError;
@@ -20,11 +22,13 @@ const MIN_RADIUS_M: f64 = 2_000.0;
 const MAX_RADIUS_M: f64 = 50_000.0;
 /// One in this many result slots is kept for places outside the radius.
 const FAR_PLACE_SHARE: usize = 3;
+/// How many streets or places per region are looked at for a house number.
+const ADDRESS_OWNERS: usize = 20;
 
 /// One thing found, as the apps show it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchHit {
-    /// `place`, `street` or `poi`.
+    /// `place`, `street`, `poi` or `address`.
     pub kind: String,
     /// As `Category::as_str`, for POIs.
     pub category: Option<String>,
@@ -45,6 +49,8 @@ pub struct SearchHit {
     pub no_route: bool,
     /// A place outside the radius; these come last, after everything inside.
     pub outside: bool,
+    /// For an address: the number asked for, when only a nearby one exists.
+    pub asked_number: Option<String>,
 }
 
 /// What a search found.
@@ -86,18 +92,39 @@ impl App {
         let limit = limit.clamp(1, MAX_LIMIT);
         let radius_m = usable_radius(radius_m);
         let category = category_for_word(text);
-        let (hits, unsearchable) = self.search_regions(near, |index, at| {
+        let number = split_house_number(text);
+        let (mut hits, unsearchable) = self.search_regions(near, |index, at| {
             let mut hits = index.search_around(text, at, limit)?;
             if let Some(category) = category {
                 hits.extend(index.by_category(category, at, limit)?);
             }
+            if let Some(number) = &number {
+                let addresses = index.addresses(number, at, ADDRESS_OWNERS)?;
+                hits.retain(|h| h.kind != Kind::Street || !addresses.iter().any(|a| a.id == h.id));
+                hits.extend(addresses);
+            }
             Ok(hits)
         });
+        if let Some(number) = &number {
+            if hits.iter().any(|h| address_rank(h) == 0) {
+                hits.retain(|h| address_rank(h) != 1);
+            } else if !hits.iter().any(|h| h.kind == Kind::Address) {
+                // A street without numbers is still found by its name alone.
+                let (streets, _) = self.search_regions(near, |index, at| {
+                    let mut found = index.search_around(&number.rest, at, limit)?;
+                    found.retain(|h| matches!(h.kind, Kind::Street | Kind::Place));
+                    Ok(found)
+                });
+                hits.extend(streets);
+                hits = merged(hits);
+            }
+        }
         let inside = |hit: &Hit| hit.distance_m.is_some_and(|d| d <= radius_m);
+        let in_main = |hit: &Hit| inside(hit) || (hit.kind == Kind::Address && hit.town_named);
         let (main, far_places): (Vec<Hit>, Vec<Hit>) = hits
             .into_iter()
-            .filter(|hit| hit.kind == Kind::Place || inside(hit))
-            .partition(inside);
+            .filter(|hit| hit.kind == Kind::Place || in_main(hit))
+            .partition(in_main);
         let (hits, ascent_ignored) = self.measure_hits(share_limit(main, far_places, limit), from);
         SearchResults {
             hits,
@@ -171,15 +198,20 @@ impl App {
                 None => unsearchable.push(name),
             }
         }
-        hits.sort_by(best_first);
-        let mut kept: Vec<Hit> = Vec::new();
-        for hit in hits {
-            if !kept.iter().any(|other| same_thing(other, &hit)) {
-                kept.push(hit);
-            }
-        }
-        (kept, unsearchable)
+        (merged(hits), unsearchable)
     }
+}
+
+/// `hits` best first and without duplicates.
+fn merged(mut hits: Vec<Hit>) -> Vec<Hit> {
+    hits.sort_by(best_first);
+    let mut kept: Vec<Hit> = Vec::new();
+    for hit in hits {
+        if !kept.iter().any(|other| same_thing(other, &hit)) {
+            kept.push(hit);
+        }
+    }
+    kept
 }
 
 /// The radius within its limits. Anything that is not a number searches widest.
@@ -191,12 +223,25 @@ fn usable_radius(radius_m: f64) -> f64 {
     }
 }
 
+/// 0 for an address with the number asked for, 1 for one with a nearby
+/// number instead, 2 for everything else; lower comes first.
+pub(crate) fn address_rank(hit: &Hit) -> u8 {
+    match (hit.kind, &hit.asked_number) {
+        (Kind::Address, None) => 0,
+        (Kind::Address, Some(_)) => 1,
+        _ => 2,
+    }
+}
+
 pub(crate) fn best_first(a: &Hit, b: &Hit) -> Ordering {
-    a.match_rank.cmp(&b.match_rank).then(
-        a.distance_m
-            .unwrap_or(0.0)
-            .total_cmp(&b.distance_m.unwrap_or(0.0)),
-    )
+    address_rank(a)
+        .cmp(&address_rank(b))
+        .then(a.match_rank.cmp(&b.match_rank))
+        .then(
+            a.distance_m
+                .unwrap_or(0.0)
+                .total_cmp(&b.distance_m.unwrap_or(0.0)),
+        )
 }
 
 /// Fills `limit` so that neither group can push the other out: far places get
@@ -222,6 +267,7 @@ fn same_thing(a: &Hit, b: &Hit) -> bool {
         && a.category == b.category
         && core_search::haversine_m((a.lat, a.lon), (b.lat, b.lon)) <= SAME_PLACE_M
         && normalize(&a.name) == normalize(&b.name)
+        && a.asked_number == b.asked_number
 }
 
 /// A hit as found: measured from the search point only.
@@ -240,5 +286,6 @@ pub(crate) fn shown(hit: Hit) -> SearchHit {
         route_s: None,
         no_route: false,
         outside: false,
+        asked_number: hit.asked_number,
     }
 }

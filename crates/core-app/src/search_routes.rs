@@ -7,7 +7,7 @@ use core_search::{Hit, haversine_m};
 
 use crate::App;
 use crate::plan::{KnownPosition, LegSpec, MAX_POSITION_AGE_S};
-use crate::search::{SearchHit, best_first, shown};
+use crate::search::{SearchHit, address_rank, best_first, shown};
 
 /// Hits further than this from the position (as the crow flies) are not
 /// routed: the router's search would not reach them cheaply.
@@ -36,6 +36,7 @@ enum Group {
 
 struct Measured {
     hit: SearchHit,
+    address_rank: u8,
     match_rank: u8,
     far: bool,
     group: Group,
@@ -77,6 +78,7 @@ impl App {
         let matrix = self.matrix_from(from, &chosen, &air);
         let mut measured: Vec<Measured> = Vec::with_capacity(chosen.len());
         for (i, c) in chosen.into_iter().enumerate() {
+            let address_rank = address_rank(&c.hit);
             let match_rank = c.hit.match_rank;
             let far = c.far;
             let mut hit = shown(c.hit);
@@ -96,6 +98,7 @@ impl App {
             };
             measured.push(Measured {
                 hit,
+                address_rank,
                 match_rank,
                 far,
                 group,
@@ -105,6 +108,7 @@ impl App {
         measured.sort_by(|a, b| {
             a.far
                 .cmp(&b.far)
+                .then(a.address_rank.cmp(&b.address_rank))
                 .then(a.match_rank.cmp(&b.match_rank))
                 .then(a.group.cmp(&b.group))
                 .then(a.key.partial_cmp(&b.key).unwrap_or(Ordering::Equal))
