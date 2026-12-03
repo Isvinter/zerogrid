@@ -720,3 +720,52 @@ fn words_before_the_number_match_owner_names_whole() {
         ["Marktstraße 12"]
     );
 }
+
+#[test]
+fn address_table_is_compact_and_positions_round_trip() {
+    let dir = tempfile_dir("compact_address");
+    let path = dir.join("search.sqlite");
+    let mut writer = SearchWriter::create(&path, None).unwrap();
+    let id = writer.add(&marktstrasse().0).unwrap();
+    assert!(
+        writer
+            .add_address(id, "12", 47.123_456_7, 11.765_432_1)
+            .unwrap()
+    );
+    assert!(writer.add_address(id, "14 a", 47.2, 11.8).unwrap());
+    writer.finish().unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let shown: Vec<Option<String>> = conn
+            .prepare("SELECT shown FROM address ORDER BY number")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(shown, [None, Some("14 a".to_string())]);
+        let lat_type: String = conn
+            .query_row("SELECT typeof(lat) FROM address LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(lat_type, "integer");
+        let indexes: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'address'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // Only the primary key of a WITHOUT ROWID table.
+        assert_eq!(indexes, 0);
+    }
+    let index = SearchIndex::open(&path).unwrap();
+    let q = split_house_number("Marktstraße 12").unwrap();
+    let hit = &index.addresses(&q, (47.76, 11.56), 20).unwrap()[0];
+    assert!((hit.lat - 47.123_456_7).abs() <= 1e-6, "{}", hit.lat);
+    assert!((hit.lon - 11.765_432_1).abs() <= 1e-6, "{}", hit.lon);
+    let q = split_house_number("Marktstraße 14a").unwrap();
+    assert_eq!(
+        index.addresses(&q, (47.76, 11.56), 20).unwrap()[0].name,
+        "Marktstraße 14 a"
+    );
+}

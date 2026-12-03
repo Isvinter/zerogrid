@@ -7,6 +7,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
 use crate::housenumber::nearest_number;
+use crate::write::ADDRESS_SCALE;
 use crate::{
     ADDR_PLACE_SUBTYPE, Category, Hit, Kind, NumberQuery, SEARCH_FORMAT, SearchError, index_terms,
     query_words,
@@ -111,28 +112,28 @@ impl SearchIndex {
     ) -> Result<Option<Hit>, SearchError> {
         let exact = self
             .conn
-            .prepare_cached("SELECT shown, lat, lon FROM address WHERE owner = ?1 AND number = ?2")?
+            .prepare_cached(
+                "SELECT COALESCE(shown, number), lat, lon FROM address
+                 WHERE owner = ?1 AND number = ?2",
+            )?
             .query_row(params![owner.id, query.key], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, f64>(1)?,
-                    r.get::<_, f64>(2)?,
-                ))
+                Ok((r.get::<_, String>(0)?, degrees(r, 1)?, degrees(r, 2)?))
             })
             .optional()?;
         let (found, asked_number) = if exact.is_some() {
             (exact, None)
         } else {
-            let mut stmt = self
-                .conn
-                .prepare_cached("SELECT number, shown, lat, lon FROM address WHERE owner = ?1")?;
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT number, COALESCE(shown, number), lat, lon FROM address
+                     WHERE owner = ?1",
+            )?;
             let all = stmt
                 .query_map(params![owner.id], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
-                        r.get::<_, f64>(2)?,
-                        r.get::<_, f64>(3)?,
+                        degrees(r, 2)?,
+                        degrees(r, 3)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -468,6 +469,11 @@ fn words_in_name(words: &[Vec<String>], name: &str) -> bool {
         w.iter()
             .any(|v| terms.iter().any(|t| t.starts_with(v.as_str())))
     })
+}
+
+/// A stored address coordinate in degrees.
+fn degrees(row: &Row, column: usize) -> rusqlite::Result<f64> {
+    Ok(row.get::<_, i64>(column)? as f64 / ADDRESS_SCALE)
 }
 
 fn place_rank(subtype: Option<&str>) -> u8 {
