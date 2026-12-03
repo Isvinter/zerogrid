@@ -77,6 +77,7 @@ fn main() -> ExitCode {
             let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
             let dir = data_dir(app)?;
             commands::selftest_flightmap_region(&dir)?;
+            commands::selftest_publish_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             app.manage(core);
             app.manage(build::Builds::new(&dir));
@@ -164,6 +165,8 @@ fn main() -> ExitCode {
             commands::selftest_flight_file,
             commands::selftest_flightmap,
             commands::selftest_flightmap_prepare,
+            commands::selftest_publish,
+            commands::selftest_publish_bump,
             close::close_watched,
             close::close_answer,
             commands::selftest_close,

@@ -403,15 +403,86 @@ pub fn selftest_flightmap_region(data: &Path) -> Result<(), String> {
         return Ok(());
     };
     crate::selftest::check()?;
+    copy_mini_region(Path::new(&fixtures), data)
+}
+
+/// Copies `regions/mini` of the folder `fixtures` into the regions folder of `data`.
+fn copy_mini_region(fixtures: &Path, data: &Path) -> Result<(), String> {
     let region = data.join("regions").join("mini");
     std::fs::create_dir_all(&region).map_err(|e| format!("regions: {e}"))?;
-    let source = Path::new(&fixtures).join("regions").join("mini");
+    let source = fixtures.join("regions").join("mini");
     for entry in std::fs::read_dir(&source).map_err(|e| format!("{}: {e}", source.display()))? {
         let entry = entry.map_err(|e| format!("mini: {e}"))?;
         std::fs::copy(entry.path(), region.join(entry.file_name()))
             .map_err(|e| format!("mini: {e}"))?;
     }
     Ok(())
+}
+
+/// Set to the address of a ZeroGrid server (with `OUTDOOR_SELFTEST_PUBLISH_KEY`
+/// its upload key) to publish a test region to it through the "Server" part
+/// of "Karten" on start, report and exit (see README).
+pub(crate) const SELFTEST_PUBLISH_ENV: &str = "OUTDOOR_SELFTEST_PUBLISH";
+const SELFTEST_PUBLISH_KEY_ENV: &str = "OUTDOOR_SELFTEST_PUBLISH_KEY";
+/// The fixtures of the repository this program was compiled in.
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
+
+/// What the publish self-test types in. Never part of its report.
+#[derive(Serialize)]
+pub struct SelftestPublish {
+    address: String,
+    key: String,
+}
+
+#[tauri::command]
+pub fn selftest_publish() -> Option<SelftestPublish> {
+    let address = std::env::var(SELFTEST_PUBLISH_ENV).ok()?;
+    let key = std::env::var(SELFTEST_PUBLISH_KEY_ENV).unwrap_or_default();
+    Some(SelftestPublish { address, key })
+}
+
+/// Copies `fixtures/regions/mini` into the regions folder of `data` before the
+/// core opens it, as `selftest_flightmap_region` does. Only in the publish self-test.
+pub fn selftest_publish_region(data: &Path) -> Result<(), String> {
+    if std::env::var_os(SELFTEST_PUBLISH_ENV).is_none() {
+        return Ok(());
+    }
+    crate::selftest::check()?;
+    copy_mini_region(Path::new(FIXTURES), data)
+}
+
+/// Installs the region `mini` again with a higher `version` in its manifest,
+/// so that the server has an older one; returns the new version. Only in the
+/// publish self-test.
+#[tauri::command]
+pub fn selftest_publish_bump(app: State<'_, App>) -> CommandResult<String> {
+    if std::env::var_os(SELFTEST_PUBLISH_ENV).is_none() {
+        let reason = format!("{SELFTEST_PUBLISH_ENV} is not set");
+        return Err(CommandError::task(&reason));
+    }
+    crate::selftest::check().map_err(|reason| CommandError::task(&reason))?;
+    let data = std::env::var_os(crate::DATA_DIR_ENV).unwrap_or_default();
+    let installed = Path::new(&data).join("regions").join("mini");
+    let package = Path::new(&data).join("selftest-bump");
+    std::fs::create_dir_all(&package).map_err(|e| CommandError::io("selftest-bump", &e))?;
+    for entry in std::fs::read_dir(&installed).map_err(|e| CommandError::io("mini", &e))? {
+        let entry = entry.map_err(|e| CommandError::io("mini", &e))?;
+        std::fs::copy(entry.path(), package.join(entry.file_name()))
+            .map_err(|e| CommandError::io("mini", &e))?;
+    }
+    let manifest = package.join("manifest.json");
+    let text = std::fs::read_to_string(&manifest).map_err(|e| CommandError::io("manifest", &e))?;
+    let mut json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| CommandError::task(&e))?;
+    let old = json["version"].as_str().unwrap_or_default().to_owned();
+    // Versions are compared as text; a longer one with the same start is higher.
+    let version = old
+        .parse::<u64>()
+        .map_or_else(|_| format!("{old}1"), |n| (n + 1).to_string());
+    json["version"] = serde_json::Value::String(version.clone());
+    std::fs::write(&manifest, json.to_string()).map_err(|e| CommandError::io("manifest", &e))?;
+    app.install_local_region(&package)?;
+    Ok(version)
 }
 
 /// Copies the invented airspaces from `fixtures` into the data folder; the region

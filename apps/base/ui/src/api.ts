@@ -582,6 +582,42 @@ export interface ShareStatus {
   autostart_error: CommandError | null;
 }
 
+/** What the server has of an installed region. */
+export type PublishState = "not_published" | "current" | "server_older" | "server_newer";
+
+/** Why nothing (or not everything) can be done with the server. */
+export type ServerProblem = "unreachable" | "not_a_server" | "wrong_key";
+
+export interface PublishProgress {
+  region: string;
+  /** "verifying": the server checks the files. */
+  phase: "uploading" | "verifying";
+  done: number;
+  total: number;
+}
+
+/** The "Server" part of "Karten". The key itself never leaves the core. */
+export interface PublishStatus {
+  /** Normalised; empty if no server is set, and then everything else is empty too. */
+  address: string;
+  key_set: boolean;
+  problem: ServerProblem | null;
+  free_bytes: number | null;
+  /** All installed regions, if the catalog of the server could be read. */
+  regions: { id: string; state: PublishState; server_version: string | null }[];
+  /** Regions the server lists that are not installed here. */
+  server_only: { id: string; name: string; version: string; size: number }[];
+  /** Regions waiting to be published, not the one running. */
+  queue: string[];
+  running: PublishProgress | null;
+}
+
+/** An entry of the queue ended; `error` is `null` when it was published. */
+export interface PublishDone {
+  region: string;
+  error: CommandError | null;
+}
+
 /** What `transfer_pair_start` returns. `code` only with OUTDOOR_PAIR_CODE_COPY=1. */
 export interface PairingView {
   /** Tells this code from a newer one. */
@@ -748,6 +784,16 @@ export const api = {
   /** Only stores the setting; neither starts nor stops the share. */
   shareSetAutostart: (on: boolean) => invoke<void>("share_set_autostart", { on }),
 
+  /** Asks the server; takes up to about 5 s when it cannot be reached. */
+  publishOverview: () => invoke<PublishStatus>("publish_overview"),
+  /** Stores both and asks the server; an empty key keeps the stored one. */
+  publishSetTarget: (address: string, key: string) => invoke<PublishStatus>("publish_set_target", { address, key }),
+  /** Queues the region and returns at once; `publish:done` tells how it ended. */
+  publishStart: (id: string, replaceNewer: boolean) => invoke<void>("publish_start", { id, replaceNewer }),
+  publishCancel: (id: string) => invoke<void>("publish_cancel", { id }),
+  /** Takes the region off the server; the region in Base stays. */
+  publishRemove: (id: string) => invoke<void>("publish_remove", { id }),
+
   transferPairStart: () => invoke<PairingView>("transfer_pair_start"),
   /** Closes the code `id`, or, without one, whatever is open. */
   transferPairClose: (id: number | null) => invoke<void>("transfer_pair_close", { id }),
@@ -778,6 +824,11 @@ export const events = {
     listen<RegionProgress>("regions:progress", (e) => handler(e.payload)),
   onBuildProgress: (handler: (progress: StepProgress) => void): Promise<UnlistenFn> =>
     listen<StepProgress>("regions:build", (e) => handler(e.payload)),
+  onPublishProgress: (handler: (progress: PublishProgress) => void): Promise<UnlistenFn> =>
+    listen<PublishProgress>("publish:progress", (e) => handler(e.payload)),
+  /** Once per queued entry: published, failed or cancelled (also while waiting). */
+  onPublishDone: (handler: (done: PublishDone) => void): Promise<UnlistenFn> =>
+    listen<PublishDone>("publish:done", (e) => handler(e.payload)),
   /** Fraction 0 to 1 of the model download. */
   onWhisperProgress: (handler: (fraction: number) => void): Promise<UnlistenFn> =>
     listen<number>("whisper-progress", (e) => handler(e.payload)),
