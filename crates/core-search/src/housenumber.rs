@@ -1,0 +1,189 @@
+//! Recognising a house number in search input and finding the closest one.
+
+/// Longest piece that still counts as a house number.
+const MAX_NUMBER_LEN: usize = 8;
+
+/// Search input split into the street and town words and the house number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberQuery {
+    /// The input without the number, words joined by one space.
+    pub rest: String,
+    /// The number as the user typed it, for display.
+    pub shown: String,
+    /// The number in normal form, see [`number_key`].
+    pub key: String,
+}
+
+/// Splits `text` into a house number and the remaining words.
+///
+/// Pieces are separated by spaces and commas. A piece is a number when it
+/// starts with an ASCII digit and has at most eight characters; a single
+/// letter right after it belongs to it. Returns `None` unless there is exactly
+/// one number and something besides it.
+#[must_use]
+pub fn split_house_number(text: &str) -> Option<NumberQuery> {
+    let pieces: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut rest: Vec<&str> = Vec::new();
+    let mut number: Option<String> = None;
+    let mut i = 0;
+    while i < pieces.len() {
+        let piece = pieces[i];
+        i += 1;
+        if !is_number(piece) {
+            rest.push(piece);
+            continue;
+        }
+        if number.is_some() {
+            return None;
+        }
+        let mut shown = piece.to_string();
+        if let Some(next) = pieces.get(i)
+            && is_single_letter(next)
+        {
+            shown.push_str(next);
+            i += 1;
+        }
+        number = Some(shown);
+    }
+    let shown = number?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(NumberQuery {
+        rest: rest.join(" "),
+        key: number_key(&shown),
+        shown,
+    })
+}
+
+fn is_number(piece: &str) -> bool {
+    piece.starts_with(|c: char| c.is_ascii_digit()) && piece.chars().count() <= MAX_NUMBER_LEN
+}
+
+fn is_single_letter(piece: &str) -> bool {
+    let mut chars = piece.chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic())
+}
+
+/// The normal form of a house number: lower case, no whitespace; `/` and `-`
+/// stay.
+#[must_use]
+pub fn number_key(number: &str) -> String {
+    number
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+// The helpers below are used by `nearest_number`, which has no caller yet.
+#[allow(dead_code)]
+/// Splits a key into its leading digits and the suffix after them.
+fn split_key(key: &str) -> (Option<u32>, &str) {
+    let end = key.find(|c: char| !c.is_ascii_digit()).unwrap_or(key.len());
+    (key[..end].parse().ok(), &key[end..])
+}
+
+#[allow(dead_code)]
+/// Position of the first letter of a suffix in the alphabet, 0 without one.
+fn letter_rank(suffix: &str) -> u32 {
+    suffix
+        .chars()
+        .find(|c| c.is_alphabetic())
+        .map_or(0, |c| c as u32 - u32::from('a') + 1)
+}
+
+/// Picks the key closest to `asked`.
+///
+/// Order: smallest difference of the numbers, then the smaller number, then
+/// the closer first letter of the suffix, then the key itself. Keys without a
+/// number come after all others, and an `asked` without a number is read as 0.
+#[allow(dead_code)]
+pub(crate) fn nearest_number<'a>(
+    asked: &str,
+    keys: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let (asked_n, asked_suffix) = split_key(asked);
+    let asked_n = asked_n.unwrap_or(0);
+    let asked_rank = letter_rank(asked_suffix);
+    keys.min_by_key(|key| {
+        let (n, suffix) = split_key(key);
+        match n {
+            Some(n) => (
+                false,
+                n.abs_diff(asked_n),
+                n,
+                letter_rank(suffix).abs_diff(asked_rank),
+                *key,
+            ),
+            None => (true, 0, 0, 0, *key),
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_number_after_street() {
+        let q = split_house_number("Marktstraße 12 Bad Tölz").unwrap();
+        assert_eq!(
+            (q.rest.as_str(), q.shown.as_str(), q.key.as_str()),
+            ("Marktstraße Bad Tölz", "12", "12")
+        );
+    }
+
+    #[test]
+    fn letter_after_space_belongs_to_number() {
+        let q = split_house_number("Marktstraße 12 a").unwrap();
+        assert_eq!((q.rest.as_str(), q.key.as_str()), ("Marktstraße", "12a"));
+    }
+
+    #[test]
+    fn slash_and_dash_stay_one_number() {
+        assert_eq!(split_house_number("Hauptstr. 12/1").unwrap().key, "12/1");
+        assert_eq!(
+            split_house_number("Hauptstr. 12-14, Lenggries")
+                .unwrap()
+                .rest,
+            "Hauptstr. Lenggries"
+        );
+    }
+
+    #[test]
+    fn town_first_works() {
+        assert_eq!(
+            split_house_number("Bad Tölz Marktstraße 12a").unwrap().rest,
+            "Bad Tölz Marktstraße"
+        );
+    }
+
+    #[test]
+    fn no_address_search_without_rest_or_with_two_numbers() {
+        assert!(split_house_number("12").is_none());
+        assert!(split_house_number("Hauptstraße 12 14").is_none());
+        assert!(split_house_number("Hauptstraße").is_none());
+    }
+
+    #[test]
+    fn key_folds_case_and_space() {
+        assert_eq!(number_key("12 A"), "12a");
+    }
+
+    #[test]
+    fn nearest_prefers_closest_then_smaller_then_letter() {
+        let keys = ["8", "10", "14", "12a", "12c"];
+        // 10 and 12a are equally far: the smaller number wins.
+        assert_eq!(nearest_number("11", keys.iter().copied()), Some("10"));
+        // Same number, letters a and c equally far from b: the earlier one.
+        assert_eq!(nearest_number("12b", keys.iter().copied()), Some("12a"));
+        assert_eq!(nearest_number("12", keys.iter().copied()), Some("12a"));
+        // Without a number any key will do, but not None.
+        assert_eq!(nearest_number("x", ["3"].iter().copied()), Some("3"));
+        assert_eq!(nearest_number("5", std::iter::empty()), None);
+    }
+}

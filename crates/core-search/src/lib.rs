@@ -3,11 +3,13 @@
 //! A region package carries one read-only `search.sqlite`. [`SearchWriter`]
 //! creates it at build time, [`SearchIndex`] reads it and never changes it.
 
+mod housenumber;
 mod normalize;
 mod read;
 mod words;
 mod write;
 
+pub use housenumber::{NumberQuery, number_key, split_house_number};
 pub use normalize::{index_terms, normalize};
 pub use read::{SearchIndex, haversine_m};
 pub use words::{category_for_word, query_words};
