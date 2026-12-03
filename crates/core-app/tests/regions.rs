@@ -437,3 +437,20 @@ fn installed_region_takes_the_group_from_its_manifest() {
         ("urlaub", "sylvenstein")
     );
 }
+
+#[test]
+fn unknown_template_counts_as_outdoor() {
+    let (app, _, db) = open("unknown-template");
+    define(
+        &db,
+        "toskana-segeln",
+        &toskana_definition("toskana-segeln", Some("segeln")),
+    );
+
+    let region = &app.regions().unwrap().regions[0];
+
+    assert_eq!(
+        (region.template.as_str(), region.group.as_str()),
+        ("outdoor", "toskana-segeln")
+    );
+}

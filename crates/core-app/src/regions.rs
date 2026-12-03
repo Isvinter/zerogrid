@@ -97,6 +97,15 @@ const OUTDOOR: &str = "outdoor";
 /// Templates whose ids end in `-<template>`; the group is the id without it.
 const SUFFIXED_TEMPLATES: [&str; 2] = ["urlaub", "fliegen"];
 
+/// The template as the region list shows it: one of the known names; anything
+/// else (missing, or from a later version) counts as outdoor.
+fn known_template(template: Option<&str>) -> String {
+    match template {
+        Some(t @ ("urlaub" | "fliegen")) => t.to_string(),
+        _ => OUTDOOR.to_string(),
+    }
+}
+
 /// The group of a defined region: its id without the ending of its template.
 fn definition_group(id: &str, template: &str) -> String {
     SUFFIXED_TEMPLATES
@@ -139,7 +148,7 @@ pub struct RegionInfo {
     pub buildable: bool,
     /// The map and routing use the region. `true` for regions not installed.
     pub enabled: bool,
-    /// Map template: `outdoor`, `urlaub` or `fliegen`; `outdoor` if not known.
+    /// Map template: `outdoor`, `urlaub` or `fliegen`; `outdoor` if missing or unknown.
     pub template: String,
     /// Regions of one group cover the same area with different templates.
     pub group: String,
@@ -266,7 +275,7 @@ impl App {
                 }
                 None => {
                     let info = RegionInfo {
-                        template: entry.template.unwrap_or_else(|| OUTDOOR.to_string()),
+                        template: known_template(entry.template.as_deref()),
                         group: entry.group.unwrap_or_else(|| entry.id.clone()),
                         id: entry.id.clone(),
                         name: entry.name,
@@ -283,7 +292,7 @@ impl App {
             }
         }
         for definition in maps.defined() {
-            let template = definition.template.unwrap_or_else(|| OUTDOOR.to_string());
+            let template = known_template(definition.template.as_deref());
             regions
                 .entry(definition.id.clone())
                 .or_insert(RegionInfo {
@@ -375,7 +384,7 @@ impl App {
                      bytes,
                      enabled,
                  }| RegionInfo {
-                    template: manifest.template_name().to_string(),
+                    template: known_template(Some(manifest.template_name())),
                     group: manifest
                         .group
                         .clone()
