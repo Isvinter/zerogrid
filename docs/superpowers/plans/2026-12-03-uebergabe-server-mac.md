@@ -111,3 +111,81 @@ geliefert.
 - **Texte, die nur „Desktop“ nennen:** „Laden fehlgeschlagen – läuft die Freigabe am Desktop noch?“
   (`region_download`) und „Der Desktop bietet diese Region nicht mehr an“ (`region_unknown`)
   erscheinen auch bei Regionen vom Server. Auf dem Gerät ansehen, ob das stört.
+
+## Sky
+
+### Erledigt (Linux)
+
+- Task 11 (Commit „Add the server address to Sky“): das Feld „ZeroGrid Server“ in Sky
+  (`apps/sky`, Crate `vario-app`). Rust und die Web-Oberfläche sind auf Linux gebaut und getestet:
+  `cargo test -p vario-app` (darunter neue Tests für zwei Quellen und die getrennte Datei der
+  Adresse) und der Desktop-Selbsttest `VARIO_SMOKE_SERVER` gegen einen echten `zerogrid-server`
+  auf `127.0.0.1:18770`, in den vorher die Testregion `mini` veröffentlicht wurde: Adresse über das
+  Feld eingetragen, „Verbinden“, `mini` geladen und installiert, keine Skriptfehler; gegen einen
+  Port ohne Server steht „Server nicht erreichbar.“ unter der Liste.
+  **Die iOS-App von Sky wurde nicht gebaut** (geht nur am Mac); auf macOS und dem iPhone ist nichts
+  davon geprüft.
+
+### Was neu ist
+
+- `src-tauri/src/share.rs`: Adresse in `map-server.txt` im Konfigurationsordner neben
+  `map-source.txt`, gleiche Prüfung; leer speichern entfernt sie. Die Regionsliste liest beide
+  Kataloge gleichzeitig (`core_maps::read_offers`, Verbindungs-Zeitlimit 5 s statt 20 s), je Region
+  die neueste Version, bei Gleichstand Base; dieselbe Adresse in beiden Feldern zählt nur als Base.
+  `RegionList` hat `serverSource` und `serverError` (JSON wie `catalogError`). „Laden“ liest die
+  Kataloge noch einmal und lädt von der Quelle mit der neuesten Version; bietet keine erreichbare
+  Quelle die Region an, kommt der Lesefehler (Base zuerst), sonst „unknown region“.
+- `src-tauri/src/lib.rs`: Kommandos `get_map_server`, `set_map_server`; `download_region` ist
+  jetzt `async`, weil es die Kataloge liest (bis zu 5 s, nicht mehr auf dem Hauptthread).
+- `ui/index.html`, `ui/app.js`: Einstellungen → unter „ZeroGrid Base im WLAN“ (und dem Koppeln)
+  das Feld „ZeroGrid Server“ (Platzhalter `10.8.0.1:8770`) mit „Verbinden“, ohne QR-Knopf. Unter
+  der Regionsliste „Server nicht erreichbar. (<Grund>)“, wenn der Katalog des Servers nicht
+  gelesen werden kann; die übrigen Regionen bleiben in der Liste.
+- `src-tauri/src/smoke.rs`: `VARIO_SMOKE_SERVER=<adresse>` (Befehl in `apps/sky/CLAUDE.md`).
+- Koppeln und Flüge senden (`send.rs`) benutzen weiter nur die Adresse von Base.
+
+### Schritte auf dem Mac
+
+1. **Branch holen.** `git fetch`, `git checkout feature/server-library`.
+2. **Prüfungen wie in `apps/sky/CLAUDE.md`** (fmt, clippy, `cargo test` ohne die App,
+   `cargo test -p vario-app`).
+3. **Desktop-Selbsttest auf macOS** gegen einen Server auf dem Mac: `zerogrid-server` wie im
+   README, Abschnitt „ZeroGrid Server“, mit Wegwerf-Ordnern auf `127.0.0.1:18770` starten, eine
+   kleine Region veröffentlichen (aus Base oder mit `curl` wie im README), dann
+   `cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SERVER=127.0.0.1:18770 target/debug/vario-app`.
+   Erwartet: `region download: … "state":"done"`, `region list: … serverError=null`,
+   `script errors: []`.
+4. **iOS bauen und aufs iPhone bringen** wie in `docs/sky/ios-test.md`.
+5. **Server für das iPhone:** wie bei Trail (oben, Schritt 4), `listen` auf der Heimnetz-Adresse
+   des Rechners, Port 8770; eine Region veröffentlichen, die auf dem iPhone noch nicht ist. In Sky
+   wird kein Schlüssel eingegeben.
+
+### Prüfliste auf dem iPhone
+
+1. **Feld setzen.** Einstellungen → „ZeroGrid Server“: die Heimnetz-Adresse des Rechners mit Port
+   (`host:port` genügt), „Verbinden“. Das Feld zeigt danach `http://…/`. App beenden und neu
+   starten: die Adresse bleibt. Feld leeren, „Verbinden“: die Regionen des Servers verschwinden aus
+   der Liste; danach wieder eintragen.
+2. **Liste mit Base aus und an.** Freigabe in Base an: Regionen von Base und vom Server stehen
+   gemeinsam in der Liste. Freigabe aus: „Desktop nicht erreichbar …“, die Regionen des Servers
+   trotzdem, nach höchstens etwa 5 s. Server aus, Base an: „Server nicht erreichbar. (…)“ und die
+   Regionen von Base. Beide aus: beide Hinweise, installierte Regionen bleiben.
+3. **Laden vom Server.** Die nur dort veröffentlichte Region laden; sie erscheint als
+   „installiert“, die Karte zeigt sie offline.
+4. **Unterbrechen und Fortsetzen.** Eine größere Region vom Server laden, mitten drin „Abbrechen“,
+   dann erneut „Laden“: der Fortschritt beginnt nicht bei 0. Einmal auch durch kurzes Ausschalten
+   des WLANs statt „Abbrechen“.
+5. **Koppeln und Flüge senden gehen weiter an Base.** Mit eingetragener Serveradresse mit Base
+   koppeln (oder gekoppelt bleiben) und einen Flug senden: er kommt in Base an; im Protokoll des
+   Servers erscheint dabei keine Anfrage.
+6. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten.
+
+### Offene Punkte, die nur das Gerät beantwortet
+
+- **Klartext-HTTP und lokales Netz:** wie bei Trail (oben). Sky lädt über `core-maps` (`ureq`),
+  nicht über die Web-Ansicht; ob iOS über ein VPN die Berechtigung für das lokale Netz verlangt,
+  ist ungeprüft.
+- **Texte, die nur „Desktop“ nennen:** In der Liste steht bei Regionen, die nur der Server anbietet,
+  „auf dem Desktop“ bzw. „Update auf dem Desktop“, und der Fehlertext zu `region_download` lautet
+  „Verbindung zum Desktop unterbrochen …“, auch bei Regionen vom Server. Auf dem Gerät ansehen, ob
+  das stört.

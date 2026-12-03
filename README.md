@@ -259,8 +259,14 @@ Hangneigung, Höhenlinien (für die Handy-Apps) und Routingdaten.
 Einen öffentlichen Server mit fertigen Paketen gibt es noch nicht (Phase 3) – Pakete werden
 lokal gebaut und aus einem Ordner (oder von einem eigenen Webserver) geladen. Für das private
 Netz gibt es ein eigenes Programm, den [ZeroGrid Server](#zerogrid-server); Base veröffentlicht
-Regionen dorthin (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)), das
-Laden auf dem Handy davon folgt noch.
+Regionen dorthin (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)).
+Trail und Sky haben dafür neben der Adresse von Base ein zweites Feld **Server** (Trail: unter
+„Regionen“, Sky: „ZeroGrid Server“ in den Einstellungen; getippt, z. B. `10.8.0.1:8770`, ohne
+QR-Code und ohne Schlüssel, leer entfernt es die Adresse). Die Regionsliste zeigt dann die
+Angebote beider zusammen; bieten beide eine Region an, wird die neuere Version geladen, bei
+gleicher die von Base. Ist eine der beiden nicht erreichbar, steht das unter der Liste („Server
+nicht erreichbar.“), die Angebote der anderen bleiben ladbar. Routen, Koppeln, Touren und Flüge
+gehen weiter nur an Base.
 
 ### Lufträume
 
@@ -464,9 +470,9 @@ Angaben stehen im Manifest jeder Region und in der Karte unten rechts.
 Ordner ausliefert und Uploads annimmt. Es ist für ein **privates Netz** gedacht (Heimnetz oder
 VPN) und läuft später auf einem eigenen Rechner. Die Apps laden den Katalog und die Pakete wie
 bei „Im Heimnetz freigeben“ (`catalog.json`, `packages/<id>/<version>/…`). Base veröffentlicht
-Regionen dorthin (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)); das
-Laden auf dem Handy kommt in einem späteren Schritt. Daneben lässt sich der Server mit `curl`
-bedienen.
+Regionen dorthin (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)); Trail
+und Sky laden sie über ihr Feld **Server** (siehe [Offline-Karten](#offline-karten)). Daneben lässt
+sich der Server mit `curl` bedienen.
 
 **Nicht ins Internet stellen.** Der Server hat kein TLS, Lesen braucht keinen Schlüssel, und
 er beendet keine Verbindung, deren Gegenstelle nichts mehr liest (kein Schreib-Zeitlimit). Das
@@ -846,6 +852,11 @@ Netzwerk und auf die Kamera.
   Region aus Karte, Höhen und Routing heraus, ohne sie zu löschen, auch über ein Update
   hinweg. „Aktualisieren“ erscheint, wenn der Desktop eine neuere Fassung hat. Wischen nach
   links bietet „Löschen“, mit Rückfrage.
+- **Server:** Unter der Zeile für Base nimmt **„Adresse eingeben“** die Adresse des eigenen
+  [ZeroGrid Servers](#zerogrid-server) (z. B. `10.8.0.1:8770`, über das VPN; leer entfernt
+  sie). Seine Regionen stehen mit denen von Base unter „Vom Desktop und vom Server“; geladen
+  wird jeweils die neueste Version. Ist er nicht erreichbar, steht „Server nicht erreichbar.“
+  mit dem Grund da. Routen und Touren gehen weiter nur an Base.
 - Den Katalog liest die App nur, wenn „Regionen“ geöffnet oder die Liste heruntergezogen
   wird. Der Start und die Karte brauchen nie ein Netz.
 

@@ -23,6 +23,12 @@ const RUN_TIME_ENV_VAR: &str = "VARIO_SMOKE_RUN_S";
 /// writes into the app's real `maps` folder, so run it with `HOME` set to an empty
 /// temporary folder.
 const SHARE_ENV_VAR: &str = "VARIO_SMOKE_SHARE";
+/// Address of a ZeroGrid Server (`zerogrid-server`): if set, the smoke test enters it
+/// in the field "ZeroGrid Server", connects, downloads the first region on offer (with
+/// Base unset or offering other regions: one only the server has) and prints the list.
+/// Like `VARIO_SMOKE_SHARE` it writes into the app's real `maps` folder, so run it with
+/// `HOME` set to an empty temporary folder.
+const SERVER_ENV_VAR: &str = "VARIO_SMOKE_SERVER";
 /// If set, the smoke test also switches the app to dark and checks the relief.
 const DARK_ENV_VAR: &str = "VARIO_SMOKE_DARK";
 /// How long the region download may take.
@@ -102,8 +108,12 @@ pub fn maybe_run(app: &AppHandle) {
              }, 300)",
         );
         std::thread::sleep(Duration::from_secs(1));
-        if let Some(address) = share_address() {
-            download_from_share(&window, &address);
+        if let Some(address) = env_address(SHARE_ENV_VAR) {
+            download_region(&window, "map-source", &address);
+        }
+        if let Some(address) = env_address(SERVER_ENV_VAR) {
+            download_region(&window, "map-server", &address);
+            report_regions(&window);
         }
         if std::env::var_os(DARK_ENV_VAR).is_some() {
             check_look(&window);
@@ -424,15 +434,16 @@ fn pair_and_send(window: &tauri::WebviewWindow, code: &str) {
     eprintln!("smoke test: the pair and send report did not arrive");
 }
 
-fn share_address() -> Option<String> {
-    std::env::var(SHARE_ENV_VAR)
+fn env_address(name: &str) -> Option<String> {
+    std::env::var(name)
         .ok()
         .filter(|address| !address.is_empty())
 }
 
-/// Goes through the settings like a person: enters the address, connects, presses the
-/// first "Laden" or "Aktualisieren" button and waits until the page says how it ended.
-fn download_from_share(window: &tauri::WebviewWindow, address: &str) {
+/// Goes through the settings like a person: enters the address into the field
+/// `set-<field>`, presses `connect-<field>`, presses the first "Laden" or
+/// "Aktualisieren" button and waits until the page says how it ended.
+fn download_region(window: &tauri::WebviewWindow, field: &str, address: &str) {
     // The download reports its end as an event; listen to it here in Rust.
     let ended = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&ended);
@@ -446,8 +457,8 @@ fn download_from_share(window: &tauri::WebviewWindow, address: &str) {
     std::thread::sleep(Duration::from_secs(1));
     let address = serde_json::to_string(address).unwrap_or_default();
     let _ = window.eval(format!(
-        "document.getElementById('set-map-source').value = {address}; \
-         document.getElementById('connect-map-source').click();"
+        "document.getElementById('set-{field}').value = {address}; \
+         document.getElementById('connect-{field}').click();"
     ));
     std::thread::sleep(Duration::from_secs(3));
     let _ = window.eval(
@@ -464,6 +475,39 @@ fn download_from_share(window: &tauri::WebviewWindow, address: &str) {
         }
     }
     eprintln!("smoke test: the region download did not end in time");
+}
+
+/// Prints the region list as Rust gives it (with both catalogs) and as the page shows
+/// it, with the hint about the server.
+fn report_regions(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const list = await window.__TAURI__.core.invoke("map_regions", { catalog: true });
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "server field: " + $("set-map-server").value +
+            "\nregion list: source=" + JSON.stringify(list.source) +
+            " catalogError=" + JSON.stringify(list.catalogError) +
+            " serverSource=" + JSON.stringify(list.serverSource) +
+            " serverError=" + JSON.stringify(list.serverError) +
+            "\nregions: " + list.regions.map((r) => r.id + "=" + r.state +
+              (r.installedVersion ? "@" + r.installedVersion : "")).join(", ") +
+            "\nregions shown: " + [...document.querySelectorAll("#regions .region")]
+              .map((element) => element.innerText.replace(/\s+/g, " ").trim()).join(" | ") +
+            "\nregions message: " + $("regions-message").textContent +
+            "\nserver message: " + ($("server-message").hidden ? "(hidden)" : $("server-message").textContent) +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "region report failed: " + error }));"##,
+    );
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(250));
+        if NOTED.swap(false, Ordering::Relaxed) {
+            return;
+        }
+    }
+    eprintln!("smoke test: the region report did not arrive");
 }
 
 /// Called by the page at the end of the smoke test with its visible text.

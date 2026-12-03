@@ -44,6 +44,7 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | Thermikkarte: kk7-Kacheln halb durchsichtig auf der Karte, Knopf „Thermik“ (voreingestellt aus), Deckkraft-Regler mit eigenem Wert für hell und dunkel, Layer automatisch nach Jahreszeit und Tageszeit (Sonnenaufgang) oder fest gewählt, Speicher auf dem Gerät mit Ersatz-Layer ohne Netz. Spezifikation: `docs/superpowers/specs/2026-11-28-thermikkarte-design.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (Knopf an/aus mit echten Mausereignissen, Quelle da/weg, keine Anfragen nach dem Ausschalten; einmal gegen kk7 mit leerem HOME: 6 Kacheln geholt); am 28.11.2026 auf macOS (Unit-Tests, Selbsttest) und vom Nutzer auf dem iPhone geprüft (echte kk7-Kacheln, Aussehen hell/dunkel, Deckkraft, Layer-Wahl, ohne Netz, Speicher leeren: „funktioniert alles“); nicht im Flug geprüft |
 
 | – | Flüge an Base senden: Koppeln mit ZeroGrid Base per QR-Code, „Neue an Base senden“ und „An Base senden“ je Flug auf der Seite „Flüge“, Status je Flug, Sperre während des Flugs. Spezifikation: `docs/superpowers/specs/2026-12-01-fluege-sky-nach-base-design.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux gegen `share-serve --pair` geprüft (Koppeln über den Knopf, Senden, Status „gesendet“); am 2.12.2026 auf dem iPhone gegen die echte Base geprüft (Koppeln per Kamera, Senden einzeln und gesammelt, Abbrechen, Start und Hintergrund halten an, gelöschter Flug, `transfer` nicht im Backup, Trail alt und neu). Funde (u. a. Koppeln erst beim zweiten Versuch) und Offenes (Dialog „lokales Netzwerk“ nicht geprüft): `docs/superpowers/plans/2026-12-02-ergebnis-fluege-sky-mac.md` |
+| – | Regionen vom eigenen ZeroGrid Server (`apps/server`, über das VPN): zweites Feld „ZeroGrid Server“ unter „ZeroGrid Base im WLAN“ (`map-server.txt`), Regionsliste aus beiden Katalogen (`core_maps::read_offers`, je Region die neueste Version, bei Gleichstand Base), Hinweis „Server nicht erreichbar.“. Plan: `docs/superpowers/plans/2026-12-03-server-kartenbibliothek.md` | gebaut, mit Unit-Tests und am 3.12.2026 mit dem Desktop-Selbsttest auf Linux gegen einen echten `zerogrid-server` auf 127.0.0.1 geprüft (Adresse über das Feld, Region `mini` nur vom Server geladen; Server nicht erreichbar: Hinweis); auf macOS und dem iPhone noch nicht gebaut oder geprüft, Prüfliste in `docs/superpowers/plans/2026-12-03-uebergabe-server-mac.md` |
 
 Den Status hier nach jeder Freigabe aktualisieren.
 
@@ -176,6 +177,12 @@ VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 cargo run -p vario-app
 # maps-Ordner unberührt bleibt
 cargo run --release -p core-share --bin share-serve -- --data /tmp/share --port 8765 --seed-region /tmp/kopie-der-region
 cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SHARE=127.0.0.1:8765 target/debug/vario-app
+# Region vom ZeroGrid Server laden: Server mit Wegwerf-Ordnern auf 127.0.0.1:18770 starten
+# und eine Region veröffentlichen (README, Abschnitt „ZeroGrid Server“: per Base oder curl);
+# der Selbsttest trägt die Adresse über das Feld „ZeroGrid Server“ ein, drückt „Verbinden“,
+# lädt die erste angebotene Region und gibt danach `region list: …` (beide Kataloge,
+# `serverError`), die gezeigte Liste und `server message:` aus
+cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SERVER=127.0.0.1:18770 target/debug/vario-app
 # Flüge an Base senden: share-serve --pair (freier Port, nicht 8765, eigener Ordner)
 # gibt `pair <code>` aus; der Selbsttest stoppt am Ende den Flug, koppelt über „Mit Base
 # koppeln“, sendet über „Neue an Base senden“ und gibt `sent: <n>` und den Status der
@@ -192,6 +199,15 @@ dem Brauneck, also in deren Testregion.
 In der Liste „Regionen“ (Seite Karte) hat jede installierte Region den Knopf „Anzeigen“:
 aus blendet sie aus, ohne sie zu löschen (blass, „ausgeblendet“; gemerkt in `maps/.disabled.json`
 von `core-maps`, bleibt über Neustart und Aktualisieren); die Karte und das Gelände nutzen sie dann nicht.
+Regionen kommen von zwei Adressen: „ZeroGrid Base im WLAN“ (`map-source.txt`) und „ZeroGrid
+Server“ (`map-server.txt`, der eigene `zerogrid-server` über das VPN, nur getippt, kein QR-Code,
+Lesen ohne Schlüssel; leer + „Verbinden“ entfernt die Adresse). Beide liegen im
+Konfigurationsordner, geprüft wie die von Base. Die Liste liest beide Kataloge gleichzeitig mit
+5 s Verbindungs-Zeitlimit (`CATALOG_CONNECT_TIMEOUT`); je Region gewinnt die höhere Version, bei
+Gleichstand Base; dieselbe Adresse in beiden Feldern zählt nur als Base. „Laden“ liest die
+Kataloge noch einmal und lädt von der Quelle mit der neuesten Version; bietet keine erreichbare
+Quelle die Region an, kommt der Lesefehler (der von Base zuerst). Koppeln und Flüge senden
+(`send.rs`) benutzen nur die Adresse von Base, nie die des Servers.
 
 Lufträume liegen im Ordner `airspace` neben `maps`: OpenAir-Dateien (`.txt`) oder
 openAIP-Exporte (`<land>_asp.geojson`). „Lufträume aktualisieren“ in den Einstellungen lädt
