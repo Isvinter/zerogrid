@@ -348,6 +348,8 @@ export const de = {
   "search.kind.place": "Ort",
   "search.kind.street": "Straße",
   "search.kind.poi": "Ort von Interesse",
+  "search.kind.address": "Adresse",
+  "search.number_missing": "Nr. {number} nicht gefunden",
   "search.category.lodging": "Unterkunft",
   "search.category.food": "Essen",
   "search.category.groceries": "Lebensmittel",
