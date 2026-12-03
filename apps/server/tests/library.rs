@@ -316,6 +316,40 @@ fn incomplete_upload_cannot_be_committed() {
     ));
 }
 
+/// Aborted and begun again with the same manifest while the checksums ran:
+/// the upload directory then holds no files, and nothing may be listed.
+#[test]
+fn upload_begun_again_during_commit_is_not_published_empty() {
+    let root = temp_dir("begun-again");
+    let now = SystemTime::now();
+    let lib = open(&root, now);
+    lib.begin_upload(&mini(V1), now).unwrap();
+    append(&lib, V1, "basemap.pmtiles", 0, BASEMAP);
+    append(&lib, V1, "dem.pmtiles", 0, DEM);
+    lib.after_commit_check(move |lib| {
+        lib.abort_upload("mini", V1).unwrap();
+        lib.begin_upload(&mini(V1), now).unwrap();
+    });
+    match lib.commit("mini", V1, now) {
+        Err(LibraryError::FilesRejected(names)) => {
+            assert_eq!(names, ["basemap.pmtiles", "dem.pmtiles"])
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(entries(&lib).is_empty());
+    assert!(!root.join("packages/mini").join(V1).exists());
+    // The upload is still there to be sent again, and then publishes.
+    let (_, got) = lib.begin_upload(&mini(V1), now).unwrap();
+    assert_eq!(
+        received(&got),
+        vec![("basemap.pmtiles", 0), ("dem.pmtiles", 0)]
+    );
+    append(&lib, V1, "basemap.pmtiles", 0, BASEMAP);
+    append(&lib, V1, "dem.pmtiles", 0, DEM);
+    lib.commit("mini", V1, now).unwrap();
+    assert_eq!(entries(&lib), listed(V1));
+}
+
 #[test]
 fn new_version_replaces_old_and_old_stays_readable_for_24h() {
     let root = temp_dir("replace");
@@ -579,6 +613,12 @@ fn manifest_naming_a_file_twice_or_manifest_json_is_invalid() {
     let mut wrong: Value = serde_json::from_slice(&mini(V1)).unwrap();
     wrong["size"] = json!(1);
     assert!(invalid(&serde_json::to_vec(&wrong).unwrap()));
+    // An empty file would never be sent, so the upload could not end.
+    assert!(invalid(&package(
+        "mini",
+        V1,
+        &[("basemap.pmtiles", BASEMAP), ("dem.pmtiles", b"")]
+    )));
     assert!(invalid(b"not json"));
     assert!(invalid(&[0xff, 0xfe]));
     assert!(!root.join("uploads/mini").exists());

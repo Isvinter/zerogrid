@@ -79,7 +79,13 @@ pub struct Library {
     write_budget: Mutex<Option<u64>>,
     /// Upload files a request is writing right now, as `<id>/<version>/<file>`.
     writing: Mutex<HashSet<String>>,
+    /// Runs once in `commit` between checking the files and taking the lock
+    /// again. Only tests set it, to change the upload in that moment.
+    after_commit_check: Mutex<Option<CommitHook>>,
 }
+
+/// See [`Library::after_commit_check`].
+type CommitHook = Box<dyn FnOnce(&Library) + Send>;
 
 /// Marks one upload file as being written; released when dropped.
 pub struct WriteGuard<'a> {
@@ -115,6 +121,7 @@ impl Library {
             catalog: Mutex::new(empty_catalog()),
             write_budget: Mutex::new(None),
             writing: Mutex::default(),
+            after_commit_check: Mutex::new(None),
         };
         {
             let mut catalog = library.lock();
@@ -303,6 +310,15 @@ impl Library {
             }
         }
 
+        let hook = self
+            .after_commit_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook(self);
+        }
+
         let mut catalog = self.lock();
         // The upload may have been replaced or aborted while checking.
         if self.read_upload(id, version)?.2 != manifest_json {
@@ -313,6 +329,13 @@ impl Library {
                 fs::remove_file(path)?;
             }
             return Err(LibraryError::FilesRejected(rejected));
+        }
+        // Aborted and begun again with the same manifest while checking, the
+        // directory holds other files than those checked: they must at least
+        // all be there with their lengths, or an empty version would be listed.
+        let missing = incomplete_files(&dir, &manifest);
+        if !missing.is_empty() {
+            return Err(LibraryError::FilesRejected(missing));
         }
         if let Some(published) = self.published(&mut catalog, &manifest, &manifest_json, now)? {
             if matches!(
@@ -435,6 +458,16 @@ impl Library {
             .write_budget
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = bytes;
+    }
+
+    /// Runs `hook` once in the next `commit`, after the files were checked
+    /// and before the lock is taken again. For tests.
+    #[doc(hidden)]
+    pub fn after_commit_check(&self, hook: impl FnOnce(&Library) + Send + 'static) {
+        *self
+            .after_commit_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     /// How many of `len` bytes the next upload write may store: all of them
@@ -625,6 +658,10 @@ fn check_manifest(text: &str) -> Result<RegionManifest, LibraryError> {
         if file.name == MANIFEST || !names.insert(file.name.as_str()) {
             return Err(invalid(format!("unexpected file name {:?}", file.name)));
         }
+        // An empty file would never be sent, so the upload could not end.
+        if file.size == 0 {
+            return Err(invalid(format!("{} is empty", file.name)));
+        }
         sum = sum
             .checked_add(file.size)
             .ok_or_else(|| invalid("file sizes overflow".into()))?;
@@ -691,6 +728,20 @@ fn mark_retired(dir: &Path, now: SystemTime) -> io::Result<()> {
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
+}
+
+/// The files of an upload that are not there with the length the manifest
+/// lists. Looks at the metadata only.
+fn incomplete_files(dir: &Path, manifest: &RegionManifest) -> Vec<String> {
+    manifest
+        .files
+        .iter()
+        .filter(|file| {
+            !fs::metadata(upload_file(dir, &file.name))
+                .is_ok_and(|meta| meta.is_file() && meta.len() == file.size)
+        })
+        .map(|file| file.name.clone())
+        .collect()
 }
 
 /// Whether every file the manifest lists is there with its length.

@@ -543,6 +543,10 @@ Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`); steht `libra
 muss die Zeile angepasst werden. Beim Start und stündlich löscht der Server Versionen, die
 länger als `keep_old_hours` ersetzt oder entfernt sind, und Uploads, an denen sieben Tage
 nichts passiert ist.
+Die Unit startet erst nach `time-sync.target`: Mit leerer Uhrenbatterie bootet der Rechner mit
+einer Uhr in der Vergangenheit, und der Sprung beim Stellen der Uhr ließe ersetzte Versionen
+sofort statt nach `keep_old_hours` löschen und offene Uploads veraltet aussehen. Bis die Uhr
+wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-time-wait-sync`.
 
 ### Auf den Server veröffentlichen
 
@@ -625,7 +629,7 @@ Die Antworten:
 
 | Anfrage | Antwort |
 |---|---|
-| `POST /api/v1/uploads` | `200` mit `{"id","version","files":[{"name","received"}]}` – je Datei, wie viele Bytes schon da sind; so setzt ein unterbrochener Upload fort. `400 invalid_manifest` (mit `reason`), `409 already_published`, `507 no_space` (mit `needed_bytes`, `free_bytes`), `413 too_large` (Manifest über 1 MB) |
+| `POST /api/v1/uploads` | `200` mit `{"id","version","files":[{"name","received"}]}` – je Datei, wie viele Bytes schon da sind; so setzt ein unterbrochener Upload fort. `400 invalid_manifest` (mit `reason`, auch für eine Datei der Größe 0), `409 already_published`, `507 no_space` (mit `needed_bytes`, `free_bytes`), `413 too_large` (Manifest über 1 MB) |
 | `PUT …/<datei>?offset=<n>` | `200 {"received":…}`. `n` muss gleich der Zahl der schon vorhandenen Bytes sein, sonst `409 wrong_offset` mit der richtigen Zahl in `received`. Mehr Bytes, als das Manifest nennt: `413 too_large`. Läuft für dieselbe Datei noch ein `PUT`: `409 upload_busy`. Kommt 60 Sekunden lang kein Byte: `408 timeout`. Unbekannter Upload oder Datei: `404 unknown_upload` / `unknown_file`. Bis dahin geschriebene Bytes bleiben |
 | `POST …/commit` | Der Server prüft Größe und SHA-256 jeder Datei. `200 {"published":true}`, die Version liegt dann unter `packages/` und im Katalog. Stimmt eine Datei nicht: `422 files_rejected` mit den Namen; die Dateien werden gelöscht, der Upload bleibt offen. Bei großen Paketen dauert das Prüfen spürbar |
 | `DELETE …/uploads/<id>/<version>` | `204`; `404 unknown_upload` |

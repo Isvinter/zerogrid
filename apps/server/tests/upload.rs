@@ -71,6 +71,14 @@ fn full_upload_and_commit() {
     let invalid = server.begin(b"{\"format\": 1}");
     assert_eq!(invalid.status, 400);
     assert_eq!(invalid.json()["error"], "invalid_manifest");
+
+    // An empty file would never be sent: the upload could not end.
+    let empty = server.begin(&manifest(
+        V1,
+        &[("basemap.pmtiles", b"x"), ("dem.pmtiles", b"")],
+    ));
+    assert_eq!(empty.status, 400);
+    assert_eq!(empty.json()["error"], "invalid_manifest");
     assert!(invalid.json()["reason"].is_string());
 
     let status = server.get("/api/v1/status");
