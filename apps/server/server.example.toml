@@ -6,8 +6,9 @@ listen = "127.0.0.1:8770"
 # Directory of the map library; created if missing.
 library = "/var/lib/zerogrid"
 
-# Secret for uploads, at least 32 characters.
-upload_key = "replace-me-with-the-output-of-new-key"
+# Secret for uploads, at least 32 characters. The placeholder below is
+# rejected on purpose: run `zerogrid-server new-key` and paste its output.
+upload_key = "replace-me"
 
 # Hours an old version stays available after a newer one was uploaded.
 keep_old_hours = 24

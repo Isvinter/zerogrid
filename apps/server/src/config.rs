@@ -22,7 +22,7 @@ pub enum ConfigError {
 }
 
 /// The settings of `server.toml`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Config {
     pub listen: SocketAddr,
     pub library: PathBuf,
@@ -31,6 +31,19 @@ pub struct Config {
     pub keep_old_hours: u64,
     /// Uploads are refused if less free space (MB) would remain.
     pub min_free_mb: u64,
+}
+
+// Written by hand so that `{:?}` never prints the upload key.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("listen", &self.listen)
+            .field("library", &self.library)
+            .field("upload_key", &"<redacted>")
+            .field("keep_old_hours", &self.keep_old_hours)
+            .field("min_free_mb", &self.min_free_mb)
+            .finish()
+    }
 }
 
 #[derive(Deserialize)]
@@ -164,6 +177,22 @@ mod tests {
                 assert!(!shown.contains("SECRET"), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn debug_output_hides_the_key() {
+        let config = Config::parse(&with_key("")).unwrap();
+        assert!(!format!("{config:?}").contains(KEY));
+        assert!(!format!("{config:#?}").contains(KEY));
+    }
+
+    #[test]
+    fn example_file_does_not_pass_with_its_placeholder_key() {
+        let example = include_str!("../server.example.toml");
+        assert!(matches!(
+            Config::parse(example),
+            Err(ConfigError::KeyTooShort)
+        ));
     }
 
     #[test]
