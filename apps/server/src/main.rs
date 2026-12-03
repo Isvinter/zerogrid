@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use zerogrid_server::{Config, new_key};
+use tokio::signal::unix::{SignalKind, signal};
+use zerogrid_server::{Config, new_key, serve};
 
 #[derive(Parser)]
 #[command(version, about = "Serves ZeroGrid map packages")]
@@ -31,14 +32,38 @@ fn main() -> ExitCode {
             Err(e) => fail(&e.to_string()),
         },
         (None, Some(path)) => match check(&path) {
-            Ok(_) => {
-                println!("configuration ok");
-                ExitCode::SUCCESS
-            }
+            Ok(config) => match run(config) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("zerogrid-server: {e}");
+                    ExitCode::FAILURE
+                }
+            },
             Err(reason) => fail(&reason),
         },
         (None, None) => fail("usage: zerogrid-server --config <file> | new-key"),
     }
+}
+
+/// Serves until SIGTERM or Ctrl-C.
+fn run(config: Config) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind(config.listen).await?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        let shutdown = async move {
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        };
+        eprintln!("zerogrid-server: listening on {}", listener.local_addr()?);
+        serve(config, listener, shutdown).await?;
+        eprintln!("zerogrid-server: stopped");
+        Ok(())
+    })
 }
 
 fn fail(reason: &str) -> ExitCode {

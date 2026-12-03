@@ -72,6 +72,9 @@ pub struct Library {
     min_free_bytes: u64,
     /// What `catalog.json` holds; its lock serialises all catalog changes.
     catalog: Mutex<Catalog>,
+    /// Bytes upload writes may still store before failing; `None` is no limit.
+    /// Only tests set it, to stand in for a full disk.
+    write_budget: Mutex<Option<u64>>,
 }
 
 impl Library {
@@ -90,6 +93,7 @@ impl Library {
             keep_old,
             min_free_bytes,
             catalog: Mutex::new(empty_catalog()),
+            write_budget: Mutex::new(None),
         };
         {
             let mut catalog = library.lock();
@@ -191,7 +195,14 @@ impl Library {
         fs::create_dir_all(&dir)?;
         let manifest_path = dir.join(MANIFEST);
         if !manifest_path.exists() {
-            fs::write(&manifest_path, manifest_json)?;
+            // On the disk before the upload counts: received bytes are
+            // only resumed under the manifest they belong to.
+            let mut file = File::create(&manifest_path)?;
+            file.write_all(manifest_json)?;
+            file.sync_all()?;
+            sync_dir(&dir)?;
+            sync_dir(&id_dir)?;
+            sync_dir(&self.root.join(UPLOADS))?;
         }
         // Resuming counts as activity for the stale-upload rule.
         File::options()
@@ -371,6 +382,33 @@ impl Library {
         disk.f_bavail
             .checked_mul(disk.f_frsize)
             .ok_or_else(|| io::Error::other("the free space cannot be counted").into())
+    }
+
+    /// Makes upload writes fail with "no space" once `bytes` more have been
+    /// stored; `None` lifts the limit. For tests.
+    #[doc(hidden)]
+    pub fn fail_writes_after(&self, bytes: Option<u64>) {
+        *self
+            .write_budget
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = bytes;
+    }
+
+    /// How many of `len` bytes the next upload write may store: all of them
+    /// unless a test limited the writes.
+    pub(crate) fn allowed_write(&self, len: usize) -> usize {
+        let mut budget = self
+            .write_budget
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match budget.as_mut() {
+            None => len,
+            Some(left) => {
+                let allowed = usize::try_from(*left).map_or(len, |left| left.min(len));
+                *left -= allowed as u64;
+                allowed
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Catalog> {
