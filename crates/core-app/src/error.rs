@@ -70,6 +70,32 @@ pub enum AppError {
     SearchCategory(String),
     #[error(transparent)]
     Transfer(#[from] TransferError),
+    #[error("no server is set up for publishing")]
+    PublishNoServer,
+    #[error("the server cannot be reached")]
+    PublishUnreachable,
+    #[error("no ZeroGrid server answers at this address")]
+    PublishNotAServer,
+    #[error("the server does not accept the key")]
+    PublishWrongKey,
+    #[error("the server has a newer version of the region")]
+    PublishServerNewer,
+    #[error("not enough space on the server: {needed_bytes} bytes needed, {free_bytes} free")]
+    PublishNoSpace { needed_bytes: u64, free_bytes: u64 },
+    /// The file differs from what the manifest of the installed region says.
+    #[error("the region changed on disk: {0}")]
+    PublishRegionChanged(String),
+    /// The names of the files the server would not take.
+    #[error("the server rejected {}", .0.join(", "))]
+    PublishRejected(Vec<String>),
+    #[error("publishing was cancelled")]
+    PublishCancelled,
+    #[error("the region has no files to publish")]
+    PublishEmptyRegion,
+    /// Another package of this version is still kept on the server, until it
+    /// deletes it after its waiting time.
+    #[error("the server still keeps another package of this version")]
+    PublishVersionBlocked,
 }
 
 impl AppError {
@@ -114,6 +140,17 @@ impl AppError {
             AppError::TourPackage(_) => "tour_package",
             AppError::SearchCategory(_) => "search_category",
             AppError::Transfer(e) => e.code(),
+            AppError::PublishNoServer => "publish_no_server",
+            AppError::PublishUnreachable => "publish_unreachable",
+            AppError::PublishNotAServer => "publish_not_a_server",
+            AppError::PublishWrongKey => "publish_wrong_key",
+            AppError::PublishServerNewer => "publish_server_newer",
+            AppError::PublishNoSpace { .. } => "publish_no_space",
+            AppError::PublishRegionChanged(_) => "publish_region_changed",
+            AppError::PublishRejected(_) => "publish_rejected",
+            AppError::PublishCancelled => "publish_cancelled",
+            AppError::PublishEmptyRegion => "publish_empty_region",
+            AppError::PublishVersionBlocked => "publish_version_blocked",
         }
     }
 }

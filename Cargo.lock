@@ -755,6 +755,7 @@ dependencies = [
  "time",
  "ureq",
  "uuid",
+ "zerogrid-server",
  "zip",
 ]
 

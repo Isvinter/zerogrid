@@ -29,6 +29,7 @@ sensor-bridge = { path = "crates/sensor-bridge" }
 sensor-sim = { path = "crates/sensor-sim" }
 vario-audio = { path = "crates/vario-audio" }
 vario-engine = { path = "crates/vario-engine" }
+zerogrid-server = { path = "apps/server" }
 
 # Only what the server needs: HTTP/1 over plain TCP, no TLS, no HTTP/2.
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }

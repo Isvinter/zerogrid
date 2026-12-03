@@ -22,7 +22,7 @@ const SHARE_AUTOSTART_KEY: &str = "share.autostart";
 /// Port of the share unless set otherwise.
 const DEFAULT_SHARE_PORT: u16 = 8765;
 /// Download progress is sent to the listener at most this often.
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 /// Map state owned by the app.
 pub(crate) struct Maps {

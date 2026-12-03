@@ -1,0 +1,694 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use core_app::{
+    App, AppError, PublishOverview, PublishPhase, PublishProgress, PublishState, ServerProblem,
+};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use zerogrid_server::Config;
+use zerogrid_server::testing::{RunningServer, spawn};
+
+const MINI_VERSION: &str = "202611130000";
+const MINI_SIZE: u64 = 842_866;
+const BASEMAP_SIZE: u64 = 297_815;
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("core-app-publish-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/regions/mini")
+}
+
+/// A server on a free port with its own library; returns it and its key.
+fn server(name: &str) -> (RunningServer, String) {
+    let key = zerogrid_server::new_key().unwrap();
+    let config = Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        library: temp(&format!("{name}-library")),
+        upload_key: key.clone(),
+        keep_old_hours: 24,
+        min_free_mb: 0,
+    };
+    (spawn(config).unwrap(), key)
+}
+
+/// An app with its own data folder.
+fn open_app(name: &str) -> (App, PathBuf) {
+    let dir = temp(name);
+    (common::open(&dir), dir)
+}
+
+/// Installs a copy of the mini fixture whose manifest is changed by `edit`.
+fn install_mini(app: &App, dir: &Path, edit: impl FnOnce(&mut Value)) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let package = dir.join(format!("package-{}", NEXT.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&package).unwrap();
+    for entry in std::fs::read_dir(fixture()).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, package.join(path.file_name().unwrap())).unwrap();
+    }
+    let manifest_path = package.join("manifest.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    edit(&mut manifest);
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    app.install_local_region(&package).unwrap();
+}
+
+fn install_mini_version(app: &App, dir: &Path, version: &str) {
+    install_mini(app, dir, |manifest| manifest["version"] = version.into());
+}
+
+fn connect(app: &App, server: &RunningServer, key: &str) {
+    app.set_publish_target(&server.url, key).unwrap();
+}
+
+fn publish(app: &App, id: &str) -> Result<(), AppError> {
+    app.publish_region(id, false, &mut |_| {}, &AtomicBool::new(false))
+}
+
+fn overview_of(app: &App) -> PublishOverview {
+    app.publish_overview().unwrap()
+}
+
+fn state(app: &App, id: &str) -> (PublishState, Option<String>) {
+    let overview = overview_of(app);
+    assert_eq!(overview.problem, None);
+    let region = overview
+        .regions
+        .iter()
+        .find(|region| region.id == id)
+        .unwrap_or_else(|| panic!("{id} is not listed"));
+    (region.state, region.server_version.clone())
+}
+
+fn catalog_versions(server: &RunningServer) -> Vec<(String, String)> {
+    let catalog: Value = serde_json::from_slice(&server.library().catalog_json().unwrap()).unwrap();
+    catalog["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["id"].as_str().unwrap().to_string(),
+                entry["version"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A port nothing listens on.
+fn closed_port() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    format!("http://{address}/")
+}
+
+/// Something that answers every request with `status` and an HTML page.
+fn web_server(status: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                match stream.read(&mut byte) {
+                    Ok(1) => head.push(byte[0]),
+                    _ => break,
+                }
+            }
+            let body = "<html><body>Hello</body></html>";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+/// Waits until `done` holds, at most 20 s.
+fn wait_for(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn basemap_sent(server: &RunningServer) -> usize {
+    server
+        .log_lines()
+        .iter()
+        .filter(|line| line.contains(" PUT ") && line.contains("/basemap.pmtiles?offset="))
+        .filter(|line| line.contains(" 200 "))
+        .count()
+}
+
+#[test]
+fn overview_without_address_is_empty() {
+    let (app, _) = open_app("no-address");
+    let target = app.publish_target().unwrap();
+    assert_eq!(target.address, "");
+    assert!(!target.key_set);
+
+    let overview = overview_of(&app);
+    assert_eq!(overview.address, "");
+    assert!(!overview.key_set);
+    assert_eq!(overview.problem, None);
+    assert_eq!(overview.free_bytes, None);
+    assert!(overview.regions.is_empty());
+    assert!(overview.server_only.is_empty());
+
+    let err = publish(&app, "mini").unwrap_err();
+    assert_eq!(err.code(), "publish_no_server");
+    assert_eq!(
+        app.unpublish_region("mini").unwrap_err().code(),
+        "publish_no_server"
+    );
+}
+
+#[test]
+fn address_is_normalised() {
+    let (app, _) = open_app("normalise");
+    for address in [
+        "  10.8.0.1:8770 ",
+        "http://10.8.0.1:8770",
+        "http://10.8.0.1:8770/",
+        "http://10.8.0.1:8770//",
+    ] {
+        let target = app.set_publish_target(address, "").unwrap();
+        assert_eq!(target.address, "http://10.8.0.1:8770/", "{address:?}");
+        assert!(!target.key_set);
+        assert_eq!(app.publish_target().unwrap(), target);
+    }
+
+    // An empty key keeps the stored one.
+    let target = app.set_publish_target("10.8.0.1:8770", " a-key ").unwrap();
+    assert!(target.key_set);
+    let target = app.set_publish_target("10.8.0.2:8770", "").unwrap();
+    assert!(target.key_set);
+    assert_eq!(target.address, "http://10.8.0.2:8770/");
+
+    // An empty address means no server.
+    let target = app.set_publish_target("   ", "").unwrap();
+    assert_eq!(target.address, "");
+}
+
+#[test]
+fn unreachable_not_a_server_and_wrong_key_are_told_apart() {
+    let (server, key) = server("told-apart");
+    let (app, dir) = open_app("told-apart");
+    install_mini_version(&app, &dir, MINI_VERSION);
+
+    app.set_publish_target(&closed_port(), &key).unwrap();
+    let start = Instant::now();
+    assert_eq!(overview_of(&app).problem, Some(ServerProblem::Unreachable));
+    assert!(start.elapsed() < Duration::from_secs(6));
+    assert_eq!(
+        publish(&app, "mini").unwrap_err().code(),
+        "publish_unreachable"
+    );
+
+    for status in ["404 Not Found", "200 OK"] {
+        app.set_publish_target(&web_server(status), &key).unwrap();
+        let overview = overview_of(&app);
+        assert_eq!(
+            overview.problem,
+            Some(ServerProblem::NotAServer),
+            "{status}"
+        );
+        assert_eq!(overview.free_bytes, None);
+        assert_eq!(
+            publish(&app, "mini").unwrap_err().code(),
+            "publish_not_a_server"
+        );
+    }
+
+    app.set_publish_target(&server.url, "not-the-key").unwrap();
+    let overview = overview_of(&app);
+    assert_eq!(overview.problem, Some(ServerProblem::WrongKey));
+    let err = publish(&app, "mini").unwrap_err();
+    assert_eq!(err.code(), "publish_wrong_key");
+    assert_eq!(
+        app.unpublish_region("mini").unwrap_err().code(),
+        "publish_wrong_key"
+    );
+
+    connect(&app, &server, &key);
+    let overview = overview_of(&app);
+    assert_eq!(overview.problem, None);
+    assert!(overview.free_bytes.is_some_and(|free| free > 0));
+}
+
+#[test]
+fn states_follow_the_versions() {
+    let (server, key) = server("states");
+    let (app, dir) = open_app("states");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    assert_eq!(state(&app, "mini"), (PublishState::NotPublished, None));
+
+    let mut reports: Vec<PublishProgress> = Vec::new();
+    app.publish_region(
+        "mini",
+        false,
+        &mut |progress| reports.push(progress),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(
+        reports
+            .iter()
+            .all(|p| p.region == "mini" && p.total == MINI_SIZE)
+    );
+    let last = reports.last().unwrap();
+    assert_eq!(
+        (last.phase, last.done),
+        (PublishPhase::Verifying, MINI_SIZE)
+    );
+    assert_eq!(
+        state(&app, "mini"),
+        (PublishState::Current, Some(MINI_VERSION.to_string()))
+    );
+
+    install_mini_version(&app, &dir, "202611140000");
+    assert_eq!(
+        state(&app, "mini"),
+        (PublishState::ServerOlder, Some(MINI_VERSION.to_string()))
+    );
+    publish(&app, "mini").unwrap();
+    assert_eq!(
+        state(&app, "mini"),
+        (PublishState::Current, Some("202611140000".to_string()))
+    );
+    assert_eq!(
+        catalog_versions(&server),
+        vec![("mini".to_string(), "202611140000".to_string())]
+    );
+
+    let (other, other_dir) = open_app("states-other");
+    install_mini_version(&other, &other_dir, "202611150000");
+    connect(&other, &server, &key);
+    publish(&other, "mini").unwrap();
+    assert_eq!(
+        state(&app, "mini"),
+        (PublishState::ServerNewer, Some("202611150000".to_string()))
+    );
+}
+
+#[test]
+fn published_region_installs_on_a_second_app() {
+    let (server, key) = server("second-app");
+    let (app, dir) = open_app("second-app");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    publish(&app, "mini").unwrap();
+
+    let (phone, phone_dir) = open_app("second-app-phone");
+    phone.set_catalog_source(&server.url).unwrap();
+    let installed = phone.install_region("mini").unwrap();
+    assert_eq!(installed.manifest.version, MINI_VERSION);
+    assert_eq!(installed.bytes, MINI_SIZE);
+    // The manifest arrives byte for byte.
+    assert_eq!(
+        std::fs::read(phone_dir.join("regions/mini/manifest.json")).unwrap(),
+        std::fs::read(dir.join("regions/mini/manifest.json")).unwrap()
+    );
+}
+
+#[test]
+fn server_newer_needs_replace_flag() {
+    let (server, key) = server("newer");
+    let (newer, newer_dir) = open_app("newer-a");
+    install_mini_version(&newer, &newer_dir, "202611150000");
+    connect(&newer, &server, &key);
+    publish(&newer, "mini").unwrap();
+
+    let (app, dir) = open_app("newer-b");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    let err = publish(&app, "mini").unwrap_err();
+    assert_eq!(err.code(), "publish_server_newer");
+    assert_eq!(
+        catalog_versions(&server),
+        vec![("mini".to_string(), "202611150000".to_string())]
+    );
+
+    app.publish_region("mini", true, &mut |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(
+        state(&app, "mini"),
+        (PublishState::Current, Some(MINI_VERSION.to_string()))
+    );
+}
+
+#[test]
+fn cancel_keeps_the_upload_and_next_publish_resumes() {
+    let (server, key) = server("cancel");
+    let (app, dir) = open_app("cancel");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+
+    // The second file stays busy: the upload waits there after the first.
+    let library = server.library();
+    let guard = library
+        .claim_upload_file("mini", MINI_VERSION, "outdoor.pmtiles")
+        .unwrap();
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| app.publish_region("mini", false, &mut |_| {}, &cancel));
+        wait_for(|| basemap_sent(&server) == 1);
+        cancel.store(true, Ordering::SeqCst);
+        let err = run.join().unwrap().unwrap_err();
+        assert_eq!(err.code(), "publish_cancelled");
+    });
+    drop(guard);
+    assert_eq!(state(&app, "mini").0, PublishState::NotPublished);
+
+    let mut first: Option<u64> = None;
+    app.publish_region(
+        "mini",
+        false,
+        &mut |progress| {
+            first.get_or_insert(progress.done);
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let first = first.unwrap();
+    assert!(
+        (BASEMAP_SIZE..MINI_SIZE).contains(&first),
+        "resumed at {first}"
+    );
+    assert_eq!(basemap_sent(&server), 1, "basemap was sent again");
+    assert_eq!(state(&app, "mini").0, PublishState::Current);
+}
+
+#[test]
+fn busy_upload_file_is_waited_for() {
+    let (server, key) = server("busy");
+    let (app, dir) = open_app("busy");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+
+    let library = server.library();
+    std::thread::scope(|scope| {
+        let guard = library
+            .claim_upload_file("mini", MINI_VERSION, "basemap.pmtiles")
+            .unwrap();
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(guard);
+        });
+        publish(&app, "mini").unwrap();
+    });
+    assert!(
+        server
+            .log_lines()
+            .iter()
+            .any(|line| line.contains("/basemap.pmtiles?offset=0 409 "))
+    );
+    assert_eq!(state(&app, "mini").0, PublishState::Current);
+}
+
+#[test]
+fn file_changed_on_disk_stops_with_region_changed() {
+    let (server, key) = server("changed");
+    let (app, dir) = open_app("changed");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("regions/mini/outdoor.pmtiles"))
+        .unwrap();
+    file.set_len(1000).unwrap();
+    drop(file);
+
+    let err = publish(&app, "mini").unwrap_err();
+    assert_eq!(err.code(), "publish_region_changed");
+    assert!(catalog_versions(&server).is_empty());
+}
+
+#[test]
+fn corrupted_file_on_disk_is_rejected_by_the_server() {
+    let (server, key) = server("corrupted");
+    let (app, dir) = open_app("corrupted");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    publish(&app, "mini").unwrap();
+
+    install_mini_version(&app, &dir, "202611140000");
+    let path = dir.join("regions/mini/dem.pmtiles");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let err = publish(&app, "mini").unwrap_err();
+    assert_eq!(err.code(), "publish_rejected");
+    match err {
+        AppError::PublishRejected(files) => assert_eq!(files, vec!["dem.pmtiles".to_string()]),
+        other => panic!("{other:?}"),
+    }
+    // Sent once more after the first rejection.
+    let dem_sent = server
+        .log_lines()
+        .iter()
+        .filter(|line| line.contains("/mini/202611140000/dem.pmtiles?offset=0 200 "))
+        .count();
+    assert_eq!(dem_sent, 2);
+    assert_eq!(
+        catalog_versions(&server),
+        vec![("mini".to_string(), MINI_VERSION.to_string())]
+    );
+}
+
+#[test]
+fn region_is_locked_while_publishing() {
+    let (server, key) = server("locked");
+    let (app, dir) = open_app("locked");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+
+    let library = server.library();
+    let guard = library
+        .claim_upload_file("mini", MINI_VERSION, "outdoor.pmtiles")
+        .unwrap();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| publish(&app, "mini"));
+        wait_for(|| basemap_sent(&server) == 1);
+        assert_eq!(app.delete_region("mini").unwrap_err().code(), "region_busy");
+        assert_eq!(
+            app.set_region_enabled("mini", false).unwrap_err().code(),
+            "region_busy"
+        );
+        drop(guard);
+        run.join().unwrap().unwrap();
+    });
+    assert!(app.map_overview().regions.iter().any(|r| r.id == "mini"));
+    // Free again.
+    app.set_region_enabled("mini", false).unwrap();
+}
+
+#[test]
+fn empty_region_cannot_be_published() {
+    let (server, key) = server("empty");
+    let (app, dir) = open_app("empty");
+    let package = dir.join("package-empty");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("routing.tar"), b"").unwrap();
+    let empty_sha: String = Sha256::digest(b"")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let manifest = serde_json::json!({
+        "format": 1, "id": "empty", "name": "Empty", "bbox": [11.0, 47.0, 11.1, 47.1],
+        "version": "202611130000", "attribution": [],
+        "files": [{ "name": "routing.tar", "size": 0, "sha256": empty_sha }], "size": 0,
+    });
+    std::fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
+    app.install_local_region(&package).unwrap();
+    connect(&app, &server, &key);
+
+    let err = publish(&app, "empty").unwrap_err();
+    assert_eq!(err.code(), "publish_empty_region");
+    assert!(catalog_versions(&server).is_empty());
+}
+
+#[test]
+fn hidden_region_can_be_published() {
+    let (server, key) = server("hidden");
+    let (app, dir) = open_app("hidden");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    app.set_region_enabled("mini", false).unwrap();
+    connect(&app, &server, &key);
+
+    publish(&app, "mini").unwrap();
+    assert_eq!(state(&app, "mini").0, PublishState::Current);
+}
+
+#[test]
+fn unpublish_removes_from_catalog_and_keeps_local_region() {
+    let (server, key) = server("unpublish");
+    let (app, dir) = open_app("unpublish");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    publish(&app, "mini").unwrap();
+
+    app.unpublish_region("mini").unwrap();
+    assert!(catalog_versions(&server).is_empty());
+    assert_eq!(state(&app, "mini"), (PublishState::NotPublished, None));
+    assert!(app.map_overview().regions.iter().any(|r| r.id == "mini"));
+    assert!(dir.join("regions/mini/dem.pmtiles").is_file());
+    // Not there (any more) is no error.
+    app.unpublish_region("mini").unwrap();
+}
+
+#[test]
+fn unpublished_version_can_be_published_again() {
+    let (server, key) = server("again");
+    let (app, dir) = open_app("again");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    publish(&app, "mini").unwrap();
+    app.unpublish_region("mini").unwrap();
+
+    publish(&app, "mini").unwrap();
+    assert_eq!(state(&app, "mini").0, PublishState::Current);
+}
+
+#[test]
+fn same_version_with_another_manifest_is_blocked() {
+    let (server, key) = server("blocked");
+    let (app, dir) = open_app("blocked");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    publish(&app, "mini").unwrap();
+    app.unpublish_region("mini").unwrap();
+
+    install_mini(&app, &dir, |manifest| {
+        manifest["version"] = MINI_VERSION.into();
+        manifest["name"] = "Sylvenstein (renamed)".into();
+    });
+    let err = publish(&app, "mini").unwrap_err();
+    assert_eq!(err.code(), "publish_version_blocked");
+    assert!(catalog_versions(&server).is_empty());
+}
+
+#[test]
+fn server_only_regions_are_listed() {
+    let (server, key) = server("server-only");
+    let (app, dir) = open_app("server-only");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    connect(&app, &server, &key);
+    publish(&app, "mini").unwrap();
+    assert!(overview_of(&app).server_only.is_empty());
+
+    app.delete_region("mini").unwrap();
+    let overview = overview_of(&app);
+    assert!(overview.regions.is_empty());
+    assert_eq!(overview.server_only.len(), 1);
+    let only = &overview.server_only[0];
+    assert_eq!(only.id, "mini");
+    assert_eq!(only.name, "Sylvenstein (Test)");
+    assert_eq!(only.version, MINI_VERSION);
+    assert_eq!(only.size, MINI_SIZE);
+}
+
+#[test]
+fn key_is_never_returned() {
+    let (server, key) = server("key");
+    let (app, dir) = open_app("key");
+    install_mini_version(&app, &dir, MINI_VERSION);
+
+    let target = app.set_publish_target(&server.url, &key).unwrap();
+    assert!(target.key_set);
+    let overview = overview_of(&app);
+    assert!(overview.key_set);
+    for text in [
+        format!("{target:?}"),
+        serde_json::to_string(&target).unwrap(),
+        format!("{:?}", app.publish_target().unwrap()),
+        format!("{overview:?}"),
+        serde_json::to_string(&overview).unwrap(),
+    ] {
+        assert!(!text.contains(&key), "{text}");
+    }
+
+    // Nor in errors, whatever the server says.
+    let wrong = "this-is-a-wrong-key-of-enough-length-0123456789";
+    app.set_publish_target(&server.url, wrong).unwrap();
+    let err = publish(&app, "mini").unwrap_err();
+    assert!(!format!("{err} {err:?}").contains(wrong));
+    let overview = app.publish_overview().unwrap();
+    assert!(!format!("{overview:?}").contains(wrong));
+    // The server never logs it either.
+    assert!(server.log_lines().iter().all(|line| !line.contains(wrong)));
+}
+
+/// The server says `upload_busy` before it reads the body. With a body
+/// larger than what the connection buffers, the client only sees that answer
+/// if it waits for the server before sending (`Expect: 100-continue`); else
+/// it sees a broken connection and gives up after its retries (7 s).
+#[test]
+fn busy_large_file_is_waited_for() {
+    let (server, key) = server("busy-large");
+    let (app, dir) = open_app("busy-large");
+    let package = dir.join("package-large");
+    std::fs::create_dir_all(&package).unwrap();
+    let data: Vec<u8> = (0..(16u32 << 20)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(package.join("routing.tar"), &data).unwrap();
+    let sha: String = Sha256::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let manifest = serde_json::json!({
+        "format": 1, "id": "large", "name": "Large", "bbox": [11.0, 47.0, 11.1, 47.1],
+        "version": "1", "attribution": [],
+        "files": [{ "name": "routing.tar", "size": data.len(), "sha256": sha }],
+        "size": data.len(),
+    });
+    std::fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
+    app.install_local_region(&package).unwrap();
+    connect(&app, &server, &key);
+
+    let library = server.library();
+    std::thread::scope(|scope| {
+        let guard = library
+            .claim_upload_file("large", "1", "routing.tar")
+            .unwrap();
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_secs(8));
+            drop(guard);
+        });
+        publish(&app, "large").unwrap();
+    });
+    let busy = server
+        .log_lines()
+        .iter()
+        .filter(|line| line.contains("/routing.tar?offset=0 409 "))
+        .count();
+    assert!(busy >= 4, "{busy}");
+    assert_eq!(state(&app, "large").0, PublishState::Current);
+}

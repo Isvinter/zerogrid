@@ -10,6 +10,7 @@ mod media;
 mod package;
 mod photos;
 mod plan;
+mod publish;
 mod receive;
 mod regions;
 mod routes;
@@ -41,6 +42,10 @@ pub use package::{
 pub use plan::{
     KnownPosition, Leg, LegError, LegSpec, MAX_POSITION_AGE_S, PlanRequest, RoutePlan, RoutePoint,
     RouteStart, Stage, Totals,
+};
+pub use publish::{
+    PublishOverview, PublishPhase, PublishProgress, PublishState, PublishTarget, PublishedRegion,
+    ServerOnlyRegion, ServerProblem,
 };
 pub use receive::{
     Authorized, DeviceInfo, ItemKind, Pairing, Question, QuestionKind, Receiver, ReceiverOptions,
