@@ -6,6 +6,7 @@ mod error;
 mod fetch;
 mod manifest;
 mod pmtiles;
+mod sources;
 mod store;
 mod style;
 mod writer;
@@ -19,6 +20,7 @@ pub use manifest::{
     SEARCH_FILE, SearchInfo, TilePath, is_plain_name,
 };
 pub use pmtiles::{Archive, Header, TileType, tile_id};
+pub use sources::{CATALOG_CONNECT_TIMEOUT, Offer, Offers, SourceError, read_offers};
 pub use store::{
     InstalledRegion, Progress, RegionLock, RegionStore, RoutingTiles, SearchSource, Tile,
     catalog_location, fetch_document,

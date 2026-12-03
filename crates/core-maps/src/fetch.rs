@@ -30,8 +30,13 @@ pub struct DefaultFetcher {
 
 impl DefaultFetcher {
     pub fn new() -> Self {
+        Self::with_connect_timeout(Duration::from_secs(20))
+    }
+
+    /// Like [`DefaultFetcher::new`], but gives up connecting after `timeout`.
+    pub fn with_connect_timeout(timeout: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_connect(Some(timeout))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
             .build()
