@@ -254,7 +254,9 @@ Netz funktionieren. Ein Paket besteht aus Basiskarte, Outdoor-Overlay (Wege mit
 Schwierigkeit, markierte Wander-/Rad-/MTB-Routen, Pisten, Gipfel, Hütten), Höhendaten,
 Hangneigung, Höhenlinien (für die Handy-Apps) und Routingdaten.
 Einen öffentlichen Server mit fertigen Paketen gibt es noch nicht (Phase 3) – Pakete werden
-lokal gebaut und aus einem Ordner (oder von einem eigenen Webserver) geladen.
+lokal gebaut und aus einem Ordner (oder von einem eigenen Webserver) geladen. Für das private
+Netz gibt es ein eigenes Programm, den [ZeroGrid Server](#zerogrid-server); das Veröffentlichen
+aus Base und das Laden auf dem Handy davon folgen noch.
 
 ### Lufträume
 
@@ -451,6 +453,138 @@ einem Stil braucht einen Eintrag in der Palette, sonst schlägt der Test fehl. B
 Kartendaten: © OpenStreetMap-Mitwirkende (ODbL), Schema © OpenMapTiles (CC BY), Höhendaten
 über Mapterhorn (u. a. Bayerische Vermessungsverwaltung, geoland.at, Copernicus); die genauen
 Angaben stehen im Manifest jeder Region und in der Karte unten rechts.
+
+## ZeroGrid Server
+
+`zerogrid-server` ist ein eigenes Programm (`apps/server`), das fertige Regionspakete aus einem
+Ordner ausliefert und Uploads annimmt. Es ist für ein **privates Netz** gedacht (Heimnetz oder
+VPN) und läuft später auf einem eigenen Rechner. Die Apps laden den Katalog und die Pakete wie
+bei „Im Heimnetz freigeben“ (`catalog.json`, `packages/<id>/<version>/…`). Veröffentlichen aus
+Base und das Laden auf dem Handy kommen in späteren Schritten; heute lässt sich der Server mit
+`curl` bedienen.
+
+**Nicht ins Internet stellen.** Der Server hat kein TLS, Lesen braucht keinen Schlüssel, und
+er beendet keine Verbindung, deren Gegenstelle nichts mehr liest (kein Schreib-Zeitlimit). Das
+Standard-`listen` ist deshalb `127.0.0.1:8770`. Für den Betrieb wird die Adresse des VPNs oder
+Heimnetzes eingetragen, nie eine öffentliche. Der Schlüssel (`Authorization: Bearer …`) geht
+unverschlüsselt über das Netz, wie alles andere auch.
+
+### Bauen
+
+Eine einzelne, statisch gebundene Datei, die auch auf einem frischen Debian 13 läuft
+(braucht auf dem Rechner zum Bauen `musl-tools` und das Rust-Ziel):
+
+```bash
+sudo apt install musl-tools
+rustup target add x86_64-unknown-linux-musl
+cargo build --release -p zerogrid-server --target x86_64-unknown-linux-musl
+file target/x86_64-unknown-linux-musl/release/zerogrid-server   # static-pie linked
+```
+
+Die Datei liegt im Cargo-Zielordner unter `x86_64-unknown-linux-musl/release/` (hier etwa
+2,7 MB). Ohne `--target` entsteht eine normale Datei für den eigenen Rechner. Schlägt der Bau
+an `ring` fehl, hilft `CC_x86_64_unknown_linux_musl=musl-gcc` vor dem `cargo build`; bei der
+Prüfung dieses Meilensteins war das nicht nötig.
+
+### Konfiguration
+
+TOML-Datei, Vorlage `apps/server/server.example.toml`; Pfad mit `--config`:
+
+| Eintrag | Bedeutung | Standard |
+|---|---|---|
+| `listen` | Adresse und Port | `127.0.0.1:8770` |
+| `library` | Ordner der Bibliothek (wird angelegt) | – (Pflicht) |
+| `upload_key` | Schlüssel für Hochladen und Löschen | – (Pflicht, mindestens 32 Zeichen) |
+| `keep_old_hours` | wie lange eine ersetzte oder entfernte Version noch ausgeliefert wird | `24` |
+| `min_free_mb` | Platz, der auf dem Datenträger frei bleiben muss | `1024` |
+
+Der Schlüssel in der Vorlage ist absichtlich zu kurz; der Server startet damit nicht. Einen
+echten gibt der Server aus:
+
+```bash
+zerogrid-server new-key        # 64 Zeichen, in die Konfiguration als upload_key eintragen
+```
+
+Fehlt ein Pflichteintrag oder ist der Ordner nicht beschreibbar, startet der Server nicht und
+nennt den Grund. Der Schlüssel erscheint nie im Protokoll.
+
+### Starten
+
+```bash
+zerogrid-server --config /etc/zerogrid/server.toml
+```
+
+`SIGTERM` oder Strg-C beenden ihn sauber. Das Protokoll steht auf der Standardausgabe: eine
+Zeile pro Anfrage (Zeit, Methode, Pfad, Status, Bytes, Dauer in ms), ohne Kopfzeilen.
+
+Als Dienst unter systemd (Benutzer `zerogrid`, Bibliothek `/var/lib/zerogrid`):
+
+```bash
+sudo useradd --system --home /var/lib/zerogrid --create-home --shell /usr/sbin/nologin zerogrid
+sudo install -m 0755 zerogrid-server /usr/local/bin/
+sudo install -d /etc/zerogrid
+sudo install -m 0640 -g zerogrid server.toml /etc/zerogrid/
+sudo install -m 0644 apps/server/zerogrid-server.service /etc/systemd/system/
+sudo systemctl enable --now zerogrid-server
+```
+
+Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`); steht `library` woanders,
+muss die Zeile angepasst werden. Beim Start und stündlich löscht der Server Versionen, die
+länger als `keep_old_hours` ersetzt oder entfernt sind, und Uploads, an denen sieben Tage
+nichts passiert ist.
+
+### Anfragen mit `curl`
+
+Mit `U=http://127.0.0.1:8770` und `KEY=<der Schlüssel aus der Konfiguration>`.
+
+Lesen, ohne Schlüssel:
+
+```bash
+curl $U/api/v1/status        # {"api":1,"free_bytes":…,"server":"0.1.0"}
+curl $U/catalog.json
+curl -O $U/packages/<id>/<version>/<datei>
+curl -r 100- -o rest.bin $U/packages/<id>/<version>/<datei>   # ab Byte 100
+```
+
+Geliefert werden nur `manifest.json` und die Dateien, die das Manifest nennt. `Range:
+bytes=<n>-` gibt `206` ab `n`; liegt `n` hinter dem Ende, kommt `416`. Andere Range-Formen
+werden mit der ganzen Datei beantwortet.
+
+Schreiben, nur mit Schlüssel (ohne: `401 unauthorized`):
+
+```bash
+H="Authorization: Bearer $KEY"
+# 1. Upload beginnen oder fortsetzen; das Manifest Byte für Byte, so wie es in der Region liegt
+curl -X POST -H "$H" $U/api/v1/uploads --data-binary @manifest.json
+# 2. Jede Datei ab dem Stand "received" (am Anfang 0) anhängen
+curl -X PUT -H "$H" "$U/api/v1/uploads/<id>/<version>/<datei>?offset=0" --data-binary @<datei>
+# 3. Prüfen und veröffentlichen
+curl -X POST -H "$H" $U/api/v1/uploads/<id>/<version>/commit
+# Upload abbrechen / Region aus dem Katalog nehmen
+curl -X DELETE -H "$H" $U/api/v1/uploads/<id>/<version>
+curl -X DELETE -H "$H" $U/api/v1/packages/<id>
+```
+
+Die Antworten:
+
+| Anfrage | Antwort |
+|---|---|
+| `POST /api/v1/uploads` | `200` mit `{"id","version","files":[{"name","received"}]}` – je Datei, wie viele Bytes schon da sind; so setzt ein unterbrochener Upload fort. `400 invalid_manifest` (mit `reason`), `409 already_published`, `507 no_space` (mit `needed_bytes`, `free_bytes`), `413 too_large` (Manifest über 1 MB) |
+| `PUT …/<datei>?offset=<n>` | `200 {"received":…}`. `n` muss gleich der Zahl der schon vorhandenen Bytes sein, sonst `409 wrong_offset` mit der richtigen Zahl in `received`. Mehr Bytes, als das Manifest nennt: `413 too_large`. Läuft für dieselbe Datei noch ein `PUT`: `409 upload_busy`. Kommt 60 Sekunden lang kein Byte: `408 timeout`. Unbekannter Upload oder Datei: `404 unknown_upload` / `unknown_file`. Bis dahin geschriebene Bytes bleiben |
+| `POST …/commit` | Der Server prüft Größe und SHA-256 jeder Datei. `200 {"published":true}`, die Version liegt dann unter `packages/` und im Katalog. Stimmt eine Datei nicht: `422 files_rejected` mit den Namen; die Dateien werden gelöscht, der Upload bleibt offen. Bei großen Paketen dauert das Prüfen spürbar |
+| `DELETE …/uploads/<id>/<version>` | `204`; `404 unknown_upload` |
+| `DELETE …/packages/<id>` | `204`: Die Region verschwindet aus dem Katalog, ihre Dateien bleiben `keep_old_hours` lang abrufbar. `404 unknown_package` |
+
+Pro `id` steht genau eine Version im Katalog; eine neuere ersetzt die alte, die noch
+`keep_old_hours` lang abrufbar bleibt. Ein Upload derselben Version, die schon veröffentlicht
+ist, wird mit `409 already_published` abgelehnt. Liegt die Version noch als ersetzte oder
+entfernte Kopie auf dem Server, gilt: bei gleichem Manifest erscheint sie wieder im Katalog
+(Antwort trotzdem `409`, mit `"same_manifest": true`); bei anderem Manifest bleibt es bei `409`
+mit `"same_manifest": false`, bis die Kopie nach `keep_old_hours` gelöscht ist.
+
+**Bekannte Grenzen:** kein TLS, Lesen ohne Anmeldung, kein Schreib-Zeitlimit für Leser, die
+nichts mehr abnehmen; höchstens 64 gleichzeitige Verbindungen, Kopfzeilen bis 16 KB, ein
+Anfragekopf muss binnen 30 Sekunden eintreffen. Genau deshalb nur im privaten Netz.
 
 ## Routenplanung
 

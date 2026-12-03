@@ -1,6 +1,7 @@
 # zerogrid-server configuration. Create a key with: zerogrid-server new-key
 
-# Address and port to listen on. Put a reverse proxy with TLS in front of it.
+# Address and port to listen on. The server has no TLS: use 127.0.0.1 or the
+# address of a private VPN or home network, never a public one.
 listen = "127.0.0.1:8770"
 
 # Directory of the map library; created if missing.

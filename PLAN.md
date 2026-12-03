@@ -732,6 +732,11 @@ Konsequenzen schon jetzt:
 
 ### 8.2 Phase 3 – Skizze
 
+> **Stand (2026-12-03):** Der Paketserver ist als eigenes Programm `apps/server` gebaut (Axum,
+> ohne Datenbank und ohne TLS, nur für das private Netz; statisch für musl). Konten, Sync und
+> PostgreSQL sind noch offen. Entwurf:
+> `docs/superpowers/specs/2026-12-03-server-kartenbibliothek-design.md`.
+
 - **Server:** Rust, Axum + PostgreSQL (sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, kurzlebiges
   Zugriffstoken + rotierendes Refresh-Token pro Gerät; Geräte einzeln widerrufbar. Keine
