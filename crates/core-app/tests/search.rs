@@ -1404,3 +1404,111 @@ fn addr_place_street_found_outside_the_radius() {
     assert_eq!(found.len(), 1, "{:?}", results.hits);
     assert_eq!(found[0].name, "Point 2");
 }
+
+// --- Postcodes ---
+
+/// A postcode entry as the builder writes it.
+fn postcode(code: &str, town: &str, lat: f64, lon: f64) -> Entry {
+    Entry {
+        subtype: Some("postcode".to_string()),
+        town: Some(town.to_string()),
+        town_names: vec![town.to_string()],
+        ..place(code, lat, lon)
+    }
+}
+
+/// Marktstraße 12 and the place Bad Tölz near NEAR, and, if `with_postcode`,
+/// the postcode 83646 of Bad Tölz 120 km north.
+fn tölz_region(dir: &Path, with_postcode: bool) {
+    let mut entries: Vec<Numbered> = vec![
+        (
+            street_in("Marktstraße", "Bad Tölz", -13.52, -72.0),
+            &[("12", -13.52, -72.0)],
+        ),
+        (place("Bad Tölz", -13.53, -72.0), &[]),
+    ];
+    if with_postcode {
+        entries.push((postcode("83646", "Bad Tölz", -12.42, -72.0), &[]));
+    }
+    address_region(dir, "a", false, &entries);
+}
+
+#[test]
+fn postcode_found() {
+    let dir = common::temp_dir("postcode-found");
+    tölz_region(&dir, true);
+    let results = common::open(&dir).search("83646", NEAR, 50_000.0, 30);
+    let first = &results.hits[0];
+    assert_eq!(
+        (
+            first.kind.as_str(),
+            first.name.as_str(),
+            first.town.as_deref()
+        ),
+        ("postcode", "83646", Some("Bad Tölz")),
+        "{:?}",
+        results.hits
+    );
+}
+
+#[test]
+fn postcode_with_town() {
+    let dir = common::temp_dir("postcode-town");
+    tölz_region(&dir, true);
+    let results = common::open(&dir).search("83646 Bad Tölz", NEAR, 50_000.0, 30);
+    let first = &results.hits[0];
+    assert_eq!(
+        (first.kind.as_str(), first.name.as_str()),
+        ("postcode", "83646"),
+        "{:?}",
+        results.hits
+    );
+}
+
+#[test]
+fn old_package_postcode_with_town_finds_town() {
+    let dir = common::temp_dir("postcode-old");
+    tölz_region(&dir, false);
+    let results = common::open(&dir).search("83646 Bad Tölz", NEAR, 50_000.0, 30);
+    assert_eq!(results.hits[0].name, "Bad Tölz", "{:?}", results.hits);
+}
+
+#[test]
+fn pasted_address_still_finds_house() {
+    let dir = common::temp_dir("postcode-pasted");
+    tölz_region(&dir, true);
+    let results = common::open(&dir).search("Marktstraße 12, 83646 Bad Tölz", NEAR, 50_000.0, 30);
+    let first = &results.hits[0];
+    assert_eq!(
+        (first.kind.as_str(), first.name.as_str()),
+        ("address", "Marktstraße 12"),
+        "{:?}",
+        results.hits
+    );
+}
+
+#[test]
+fn four_digit_postcode() {
+    let dir = common::temp_dir("postcode-four");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (
+                street_in("Maria-Theresien-Straße", "Innsbruck", -13.52, -72.0),
+                &[("18", -13.52, -72.0)],
+            ),
+            (place("Innsbruck", -13.53, -72.0), &[]),
+            (postcode("6020", "Innsbruck", -13.53, -72.001), &[]),
+        ],
+    );
+    let results = common::open(&dir).search("6020 Innsbruck", NEAR, 50_000.0, 30);
+    let first = &results.hits[0];
+    assert_eq!(
+        (first.kind.as_str(), first.name.as_str()),
+        ("postcode", "6020"),
+        "{:?}",
+        results.hits
+    );
+}

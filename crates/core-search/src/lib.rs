@@ -19,6 +19,9 @@ pub use write::SearchWriter;
 /// place entry. The search treats it like a place.
 pub const ADDR_PLACE_SUBTYPE: &str = "addr_place";
 
+/// Subtype of the places that stand for a postcode; the name is the code.
+pub const POSTCODE_SUBTYPE: &str = "postcode";
+
 /// Version of the file layout, stored in the `meta` table.
 pub const SEARCH_FORMAT: u32 = 1;
 
@@ -171,7 +174,8 @@ pub struct Hit {
     /// Metres from the `near` point, when one was given.
     pub distance_m: Option<f64>,
     /// Lower comes first: 0 city, 1 town, 2 village, 3 part of a place, 4 place
-    /// of unknown size, each having all query words as whole words; 5 the rest.
+    /// of unknown size, each having all query words as whole words; 0 also a
+    /// postcode typed as a whole word; 5 the rest.
     pub match_rank: u8,
     /// Id of the entry; for an address the id of its street or place.
     pub id: i64,

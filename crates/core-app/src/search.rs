@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use core_maps::SearchSource;
 use core_routing::LatLon;
 use core_search::{
-    Category, Hit, Kind, SearchError, SearchIndex, category_for_word, normalize,
+    Category, Hit, Kind, POSTCODE_SUBTYPE, SearchError, SearchIndex, category_for_word, normalize,
     split_house_number, without_postcodes,
 };
 use serde::Serialize;
@@ -29,7 +29,7 @@ const ADDRESS_OWNERS: usize = 20;
 /// One thing found, as the apps show it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchHit {
-    /// `place`, `street`, `poi` or `address`.
+    /// `place`, `postcode`, `street`, `poi` or `address`.
     pub kind: String,
     /// As `Category::as_str`, for POIs.
     pub category: Option<String>,
@@ -87,8 +87,37 @@ impl App {
         limit: usize,
         from: Option<&RouteFrom>,
     ) -> SearchResults {
-        // A postcode in a pasted address would match no name.
-        let text = &without_postcodes(text);
+        let found = self.search_text(text, near, radius_m, limit, from);
+        // Older files have no postcode entries: the rest of the input may
+        // still find the town. With a house number the postcodes are gone
+        // already.
+        if found.hits.is_empty() && split_house_number(text).is_none() {
+            let without = without_postcodes(text);
+            if without != text {
+                return self.search_text(&without, near, radius_m, limit, from);
+            }
+        }
+        found
+    }
+
+    /// [`App::search_from`] for `text` as it is, apart from postcodes beside
+    /// a house number.
+    fn search_text(
+        &self,
+        text: &str,
+        near: LatLon,
+        radius_m: f64,
+        limit: usize,
+        from: Option<&RouteFrom>,
+    ) -> SearchResults {
+        // A postcode in a pasted address would match no street.
+        let without;
+        let text = if split_house_number(text).is_some() {
+            without = without_postcodes(text);
+            without.as_str()
+        } else {
+            text
+        };
         if normalize(text).chars().count() < MIN_QUERY_CHARS {
             return SearchResults::default();
         }
@@ -312,8 +341,13 @@ fn same_thing(a: &Hit, b: &Hit) -> bool {
 /// A hit as found: measured from the search point only.
 pub(crate) fn shown(hit: Hit) -> SearchHit {
     let distance_m = hit.distance_m.unwrap_or(0.0);
+    let kind = if hit.kind == Kind::Place && hit.subtype.as_deref() == Some(POSTCODE_SUBTYPE) {
+        "postcode"
+    } else {
+        hit.kind.as_str()
+    };
     SearchHit {
-        kind: hit.kind.as_str().to_string(),
+        kind: kind.to_string(),
         category: hit.category.map(|c| c.as_str().to_string()),
         name: hit.name,
         town: hit.town,

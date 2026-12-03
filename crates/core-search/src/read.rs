@@ -9,8 +9,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use crate::housenumber::nearest_number;
 use crate::write::ADDRESS_SCALE;
 use crate::{
-    ADDR_PLACE_SUBTYPE, Category, Hit, Kind, NumberQuery, SEARCH_FORMAT, SearchError, index_terms,
-    query_words,
+    ADDR_PLACE_SUBTYPE, Category, Hit, Kind, NumberQuery, POSTCODE_SUBTYPE, SEARCH_FORMAT,
+    SearchError, index_terms, normalize, query_words,
 };
 
 /// How many full-text candidates are ranked by distance.
@@ -204,10 +204,7 @@ impl SearchIndex {
         )?;
         let rows = stmt.query_map(params![query, CANDIDATES], |row| {
             let mut raw = hit(row, None)?;
-            let id: i64 = row.get(7)?;
-            if whole_word_places.contains(&id) {
-                raw.match_rank = place_rank(raw.subtype.as_deref());
-            }
+            raw.match_rank = match_rank(&raw, &whole_word_places, &words);
             Ok(raw)
         })?;
         let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
@@ -243,10 +240,7 @@ impl SearchIndex {
         let mut others: BinaryHeap<ByDistance> = BinaryHeap::with_capacity(limit + 1);
         while let Some(row) = rows.next()? {
             let mut raw = hit(row, Some(near))?;
-            let id: i64 = row.get(7)?;
-            if whole_word_places.contains(&id) {
-                raw.match_rank = place_rank(raw.subtype.as_deref());
-            }
+            raw.match_rank = match_rank(&raw, &whole_word_places, &words);
             let heap = if raw.kind == Kind::Place.code() {
                 &mut places
             } else {
@@ -474,6 +468,33 @@ fn words_in_name(words: &[Vec<String>], name: &str) -> bool {
 /// A stored address coordinate in degrees.
 fn degrees(row: &Row, column: usize) -> rusqlite::Result<f64> {
     Ok(row.get::<_, i64>(column)? as f64 / ADDRESS_SCALE)
+}
+
+/// The [`Hit::match_rank`] of a found entry: a postcode typed as a whole
+/// word goes first, then places with every query word as a whole word.
+fn match_rank(raw: &RawHit, whole_word_places: &HashSet<i64>, words: &[Vec<String>]) -> u8 {
+    if raw.kind == Kind::Place.code()
+        && raw.subtype.as_deref() == Some(POSTCODE_SUBTYPE)
+        && is_typed_whole(&raw.name, words)
+    {
+        0
+    } else if whole_word_places.contains(&raw.id) {
+        place_rank(raw.subtype.as_deref())
+    } else {
+        OTHER_RANK
+    }
+}
+
+/// Whether the words of `name` stand one after another among the query words.
+fn is_typed_whole(name: &str, words: &[Vec<String>]) -> bool {
+    let name = normalize(name);
+    let name: Vec<&str> = name.split_whitespace().collect();
+    !name.is_empty()
+        && words.windows(name.len()).any(|w| {
+            w.iter()
+                .zip(&name)
+                .all(|(variants, part)| variants.iter().any(|v| v == part))
+        })
 }
 
 fn place_rank(subtype: Option<&str>) -> u8 {

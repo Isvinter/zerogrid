@@ -33,19 +33,23 @@ pub fn without_postcodes(text: &str) -> String {
 
 /// The pieces of `text`, separated by spaces and commas, without postcodes,
 /// and whether any were dropped. Five or more digits are never a house
-/// number; four digits are a postcode when there is another number.
+/// number, nor do they count as another number; four digits are a postcode
+/// when there is another number.
 fn kept_pieces(text: &str) -> (Vec<&str>, bool) {
     let pieces: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|p| !p.is_empty())
         .collect();
-    let numbers = pieces.iter().filter(|p| is_number(p)).count();
+    let numbers = pieces
+        .iter()
+        .filter(|p| is_number(p) && !is_long_postcode(p))
+        .count();
     let kept: Vec<&str> = pieces
         .iter()
         .copied()
         .filter(|p| {
-            let digits_only = p.chars().all(|c| c.is_ascii_digit());
-            !(digits_only && (p.len() >= 5 || (p.len() == 4 && numbers > 1)))
+            let four_digits = p.len() == 4 && p.chars().all(|c| c.is_ascii_digit());
+            !(is_long_postcode(p) || (four_digits && numbers > 1))
         })
         .collect();
     let dropped = kept.len() < pieces.len();
@@ -101,6 +105,11 @@ pub fn split_house_number(text: &str) -> Option<NumberQuery> {
         key: number_key(&shown),
         shown,
     })
+}
+
+/// Five or more digits and nothing else.
+fn is_long_postcode(piece: &str) -> bool {
+    piece.len() >= 5 && piece.chars().all(|c| c.is_ascii_digit())
 }
 
 fn is_number(piece: &str) -> bool {
@@ -242,6 +251,20 @@ mod tests {
         // postcode stays as it was.
         assert_eq!(split_house_number("Hauptstraße 1234").unwrap().key, "1234");
         assert_eq!(without_postcodes("Calle 5, Lima"), "Calle 5, Lima");
+    }
+
+    #[test]
+    fn peru_four_digit_number_with_five_digit_postcode() {
+        let q = split_house_number("Av. Arequipa 1234, Lima 15046").unwrap();
+        assert_eq!(
+            (q.key.as_str(), q.rest.as_str()),
+            ("1234", "Av. Arequipa Lima")
+        );
+    }
+
+    #[test]
+    fn postcode_alone_is_no_house_number() {
+        assert!(split_house_number("83646").is_none());
     }
 
     #[test]

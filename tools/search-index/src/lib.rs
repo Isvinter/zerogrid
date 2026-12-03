@@ -15,7 +15,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use core_maps::SearchInfo;
-use core_search::{ADDR_PLACE_SUBTYPE, Entry, Kind, SEARCH_FORMAT, SearchError, SearchWriter};
+use core_search::{
+    ADDR_PLACE_SUBTYPE, Entry, Kind, POSTCODE_SUBTYPE, SEARCH_FORMAT, SearchError, SearchWriter,
+};
 use serde_json::Value;
 
 use addresses::{Group, Interner, Owner, Owners, RawAddress};
@@ -417,9 +419,6 @@ fn build_into(
     writer.finish()?;
     Ok(info)
 }
-
-/// Subtype of the places that stand for a postcode.
-const POSTCODE_SUBTYPE: &str = "postcode";
 
 /// A tag value that is not blank.
 fn text_tag<'a>(tags: &'a Tags, key: &str) -> Option<&'a str> {
