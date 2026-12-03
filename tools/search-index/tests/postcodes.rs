@@ -264,3 +264,11 @@ fn semicolon_list_gives_each_postcode() {
         strings(&["83646", "83647"])
     );
 }
+
+#[test]
+fn non_ascii_values_do_not_panic() {
+    for raw in ["1ä", "aä", "xxä", "12ä4"] {
+        let _ = codes_of("non-ascii", raw);
+    }
+    assert!(codes_of("non-ascii-short", "1ä").is_empty());
+}

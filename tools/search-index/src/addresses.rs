@@ -300,7 +300,11 @@ pub fn postcode_parts(raw: &str) -> Vec<String> {
     for part in raw.split([';', ',']) {
         let mut part = part.trim();
         for prefix in ["D-", "A-", "I-", "CH-"] {
-            if part.len() > prefix.len() && part[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            if part.len() > prefix.len()
+                && part
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            {
                 part = part[prefix.len()..].trim_start();
                 break;
             }
