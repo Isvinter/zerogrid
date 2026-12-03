@@ -95,7 +95,9 @@ impl App {
         let limit = limit.clamp(1, MAX_LIMIT);
         let radius_m = usable_radius(radius_m);
         let category = category_for_word(text);
-        let number = split_house_number(text);
+        // "B 13" or "A 8" are names, not a street "B" with a number.
+        let number = split_house_number(text)
+            .filter(|n| normalize(&n.rest).chars().count() >= MIN_QUERY_CHARS);
         let (mut hits, unsearchable) = self.search_regions(near, |index, at| {
             let mut hits = index.search_around(text, at, limit)?;
             if let Some(category) = category {

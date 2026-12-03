@@ -1371,3 +1371,21 @@ fn pasted_address_with_postcode() {
     assert_eq!(results.hits[0].name, "Marktstraße 12", "{:?}", results.hits);
     assert!(names(&app, "83646 Bad Tölz").contains(&"Bad Tölz".to_string()));
 }
+
+#[test]
+fn one_letter_with_number_is_no_address_search() {
+    let dir = common::temp_dir("one-letter");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (street("Almweg", -13.501, -72.0), &[("8", -13.501, -72.0)]),
+            (street("Am Bach", -13.502, -72.0), &[]),
+            (street("B 13", -13.51, -72.0), &[]),
+        ],
+    );
+    let app = common::open(&dir);
+    assert!(names(&app, "A 8").is_empty(), "{:?}", names(&app, "A 8"));
+    assert_eq!(names(&app, "B 13"), ["B 13"]);
+}
