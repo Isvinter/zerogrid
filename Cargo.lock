@@ -3984,6 +3984,7 @@ dependencies = [
  "clap",
  "core-maps",
  "core-search",
+ "rusqlite",
  "serde_json",
  "thiserror 2.0.21",
 ]

@@ -269,3 +269,42 @@ fn dropped_node_and_building_count_once() {
     );
     assert_eq!((info.addresses, info.addresses_dropped), (0, 3));
 }
+
+#[test]
+fn same_input_gives_same_entries() {
+    // Eight addr:place names without a place, each in two groups 5 km apart.
+    let mut features = Vec::new();
+    let mut id = 100;
+    for (n, name) in [
+        "Au", "Bichl", "Point", "Reut", "Schwaig", "Tal", "Wies", "Zell",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for lat in [48.0, 48.045] {
+            features.push(place_address(id, name, "1", lat, 11.0 + 0.01 * n as f64));
+            id += 1;
+        }
+    }
+    let entries = |run: usize| -> Vec<(i64, String, f64, f64)> {
+        let dir = temp(&format!("same-{run}"));
+        let input = dir.join("input.geojsonseq");
+        let text: String = features.iter().map(|f| format!("\u{1e}{f}\n")).collect();
+        std::fs::write(&input, text).unwrap();
+        let output = dir.join("search.sqlite");
+        build(&input, &output, None).unwrap();
+        let conn = rusqlite::Connection::open(&output).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT id, name, lat, lon FROM entry ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let first = entries(0);
+    assert_eq!(first.len(), 16);
+    for run in 1..4 {
+        assert_eq!(entries(run), first, "run {run}");
+    }
+}

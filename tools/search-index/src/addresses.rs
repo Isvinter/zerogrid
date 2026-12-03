@@ -196,8 +196,11 @@ impl Owners {
             }
         }
 
+        // In a fixed order, so that the same input gives the same file.
+        let mut unplaced: Vec<(String, Vec<usize>)> = unplaced.into_iter().collect();
+        unplaced.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let mut groups = Vec::new();
-        for members in unplaced.into_values() {
+        for (_, members) in unplaced {
             for group in self.connected(addresses, &members) {
                 let (lat, lon) = on_group(addresses, &group);
                 let name = addresses[group[0]].place.clone().unwrap_or_default();
@@ -227,7 +230,10 @@ impl Owners {
         for (n, &index) in members.iter().enumerate() {
             groups.entry(find(&mut parent, n)).or_default().push(index);
         }
-        groups.into_values().collect()
+        let mut groups: Vec<Vec<usize>> = groups.into_values().collect();
+        // Members are in input order, so the first is the smallest index.
+        groups.sort_unstable_by_key(|g| g[0]);
+        groups
     }
 }
 
