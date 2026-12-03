@@ -19,10 +19,10 @@ pub struct RawAddress {
     pub street: Option<String>,
     /// `addr:place`.
     pub place: Option<String>,
-    /// `addr:postcode`.
-    pub postcode: Option<String>,
-    /// `addr:city`.
-    pub city: Option<String>,
+    /// `addr:postcode`, interned.
+    pub postcode: Option<u32>,
+    /// `addr:city`, interned.
+    pub city: Option<u32>,
     /// The number as written.
     pub shown: String,
     pub lat: f64,
@@ -266,27 +266,85 @@ pub struct PostcodeGroup {
     pub lon: f64,
 }
 
+/// Text shared by many addresses, stored once.
+#[derive(Default)]
+pub struct Interner {
+    ids: HashMap<String, u32>,
+    texts: Vec<String>,
+}
+
+impl Interner {
+    pub fn intern(&mut self, text: &str) -> u32 {
+        if let Some(&id) = self.ids.get(text) {
+            return id;
+        }
+        let id = self.texts.len() as u32;
+        self.texts.push(text.to_string());
+        self.ids.insert(text.to_string(), id);
+        id
+    }
+
+    fn get(&self, id: u32) -> &str {
+        &self.texts[id as usize]
+    }
+}
+
+/// Houses this close count as one point when postcode areas are found
+/// (metres), which keeps dense postcodes cheap.
+const POSTCODE_THIN: f64 = 1_000.0;
+
 /// The areas of each postcode, in order of postcode and then of first house.
-/// Every address counts, whatever became of it otherwise.
-pub fn postcode_groups(addresses: &[RawAddress], max_lat: f64) -> Vec<PostcodeGroup> {
+/// Every address counts, whatever became of it otherwise. Areas are found
+/// from one house per [`POSTCODE_THIN`] cell, so the range is exact to
+/// about that much.
+pub fn postcode_groups(
+    addresses: &[RawAddress],
+    texts: &Interner,
+    max_lat: f64,
+) -> Vec<PostcodeGroup> {
     let mut by_code: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, a) in addresses.iter().enumerate() {
-        if let Some(code) = a
-            .postcode
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-        {
-            by_code.entry(code).or_default().push(index);
+        if let Some(code) = a.postcode {
+            by_code.entry(texts.get(code)).or_default().push(index);
         }
     }
+    let lat_cell = POSTCODE_THIN / METRES_PER_DEGREE;
+    let lon_cell = lat_cell / max_lat.abs().min(89.0).to_radians().cos();
     let mut result = Vec::new();
     for (code, members) in by_code {
-        for group in connect(addresses, &members, POSTCODE_RANGE, max_lat) {
+        // The first house of each cell stands for all houses of the cell.
+        let mut cells: HashMap<(i64, i64), usize> = HashMap::new();
+        let mut reps: Vec<usize> = Vec::new();
+        let mut rep_of: Vec<usize> = Vec::with_capacity(members.len());
+        for &i in &members {
+            let key = (
+                (addresses[i].lat / lat_cell).floor() as i64,
+                (addresses[i].lon / lon_cell).floor() as i64,
+            );
+            let rep = *cells.entry(key).or_insert_with(|| {
+                reps.push(i);
+                reps.len() - 1
+            });
+            rep_of.push(rep);
+        }
+        let groups = connect(addresses, &reps, POSTCODE_RANGE, max_lat);
+        let mut group_of = vec![0; reps.len()];
+        let position: HashMap<usize, usize> =
+            reps.iter().enumerate().map(|(n, &i)| (i, n)).collect();
+        for (g, group) in groups.iter().enumerate() {
+            for i in group {
+                group_of[position[i]] = g;
+            }
+        }
+        let mut houses: Vec<Vec<usize>> = vec![Vec::new(); groups.len()];
+        for (&i, &rep) in members.iter().zip(&rep_of) {
+            houses[group_of[rep]].push(i);
+        }
+        for group in houses {
             let mut cities: BTreeMap<&str, usize> = BTreeMap::new();
             for &i in &group {
-                if let Some(city) = addresses[i].city.as_deref() {
-                    *cities.entry(city).or_default() += 1;
+                if let Some(city) = addresses[i].city {
+                    *cities.entry(texts.get(city)).or_default() += 1;
                 }
             }
             // Most frequent; the first by name if equal.

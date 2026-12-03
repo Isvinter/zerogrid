@@ -18,7 +18,7 @@ use core_maps::SearchInfo;
 use core_search::{ADDR_PLACE_SUBTYPE, Entry, Kind, SEARCH_FORMAT, SearchError, SearchWriter};
 use serde_json::Value;
 
-use addresses::{Group, Owner, Owners, RawAddress};
+use addresses::{Group, Interner, Owner, Owners, RawAddress};
 use classify::Tags;
 use streets::Streets;
 use towns::{Located, Rank, Towns};
@@ -279,6 +279,7 @@ fn build_into(
     // Pass 2: POIs are written as they come, streets are merged first.
     let mut streets = Streets::default();
     let mut raw: Vec<RawAddress> = Vec::new();
+    let mut texts = Interner::default();
     read_features(input, &mut HashSet::new(), |f| {
         let Some((lat, lon)) = f.position else {
             return Ok(());
@@ -288,8 +289,8 @@ fn build_into(
             raw.push(RawAddress {
                 street: text_tag(&f.tags, "addr:street").map(str::to_string),
                 place: text_tag(&f.tags, "addr:place").map(str::to_string),
-                postcode: text_tag(&f.tags, "addr:postcode").map(str::to_string),
-                city: text_tag(&f.tags, "addr:city").map(str::to_string),
+                postcode: text_tag(&f.tags, "addr:postcode").map(|t| texts.intern(t)),
+                city: text_tag(&f.tags, "addr:city").map(|t| texts.intern(t)),
                 shown: shown.to_string(),
                 lat,
                 lon,
@@ -392,7 +393,7 @@ fn build_into(
         }
     }
     // One entry for each postcode area, whatever became of its houses.
-    for group in addresses::postcode_groups(&raw, max_lat) {
+    for group in addresses::postcode_groups(&raw, &texts, max_lat) {
         let (town, town_names) = match group.city {
             Some(city) => (Some(city), Vec::new()),
             None => {

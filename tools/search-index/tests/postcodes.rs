@@ -178,3 +178,24 @@ fn postcodes_deterministic() {
     };
     assert_eq!(rows("det-a"), rows("det-b"));
 }
+
+#[test]
+fn dense_postcode_is_fast_and_one_entry() {
+    // 20 000 houses on a 140 x 140 grid, about 50 m apart.
+    let mut features = vec![street()];
+    for n in 0..20_000u32 {
+        let (row, col) = (n / 140, n % 140);
+        features.push(house(
+            n + 1,
+            "83646",
+            Some("Bad Tölz"),
+            47.70 + f64::from(row) * 0.00045,
+            11.50 + f64::from(col) * 0.00066,
+        ));
+    }
+    let started = std::time::Instant::now();
+    let (index, info, _) = built("dense", &features);
+    assert_eq!(info.postcodes, 1);
+    assert_eq!(postcodes(&index, "83646").len(), 1);
+    assert!(started.elapsed().as_secs_f64() < 2.0);
+}
