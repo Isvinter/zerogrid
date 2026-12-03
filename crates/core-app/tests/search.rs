@@ -1173,3 +1173,56 @@ fn address_hits_get_route_measure() {
     assert_eq!(first.kind, "address");
     assert_eq!(first.route_m, Some(6_000.0));
 }
+
+#[test]
+fn far_unnamed_exact_does_not_hide_local_replacement() {
+    let dir = common::temp_dir("address-far-exact");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (
+                street_in("Marktstraße", "Nahdorf", -13.51, -72.0),
+                &[("10", -13.51, -72.0), ("14", -13.5102, -72.0)],
+            ),
+            // 25 km away, outside the 10 km radius.
+            (
+                street_in("Marktstraße", "Ferndorf", -13.725, -72.0),
+                &[("12", -13.725, -72.0)],
+            ),
+        ],
+    );
+    let results = common::open(&dir).search("Marktstraße 12", NEAR, 10_000.0, 30);
+    let found = addresses_of(&results);
+    assert_eq!(found.len(), 1, "{:?}", results.hits);
+    assert_eq!(found[0].town.as_deref(), Some("Nahdorf"));
+    assert_eq!(found[0].asked_number.as_deref(), Some("12"));
+}
+
+#[test]
+fn far_numbered_street_does_not_hide_local_street() {
+    let dir = common::temp_dir("address-far-numbers");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (street_in("Marktstraße", "Nahdorf", -13.51, -72.0), &[]),
+            (
+                street_in("Marktstraße", "Ferndorf", -13.725, -72.0),
+                &[("12", -13.725, -72.0)],
+            ),
+        ],
+    );
+    let results = common::open(&dir).search("Marktstraße 12", NEAR, 10_000.0, 30);
+    assert!(addresses_of(&results).is_empty(), "{:?}", results.hits);
+    assert!(
+        results
+            .hits
+            .iter()
+            .any(|h| h.kind == "street" && h.town.as_deref() == Some("Nahdorf")),
+        "{:?}",
+        results.hits
+    );
+}

@@ -105,6 +105,9 @@ impl App {
             }
             Ok(hits)
         });
+        let inside = |hit: &Hit| hit.distance_m.is_some_and(|d| d <= radius_m);
+        // Only addresses that will be shown decide about the others.
+        hits.retain(|h| h.kind != Kind::Address || inside(h) || h.town_named);
         if let Some(number) = &number {
             if hits.iter().any(|h| address_rank(h) == 0) {
                 hits.retain(|h| address_rank(h) != 1);
@@ -119,7 +122,6 @@ impl App {
                 hits = merged(hits);
             }
         }
-        let inside = |hit: &Hit| hit.distance_m.is_some_and(|d| d <= radius_m);
         let in_main = |hit: &Hit| inside(hit) || (hit.kind == Kind::Address && hit.town_named);
         let (main, far_places): (Vec<Hit>, Vec<Hit>) = hits
             .into_iter()
