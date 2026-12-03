@@ -199,3 +199,68 @@ fn dense_postcode_is_fast_and_one_entry() {
     assert_eq!(postcodes(&index, "83646").len(), 1);
     assert!(started.elapsed().as_secs_f64() < 2.0);
 }
+
+/// The postcode entries a single house with the raw value `raw` produces.
+fn codes_of(name: &str, raw: &str) -> Vec<String> {
+    let (_, info, output) = built(name, &[street(), house(1, raw, None, 47.76, 11.555)]);
+    let conn = rusqlite::Connection::open(output).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT name FROM entry WHERE subtype = 'postcode' ORDER BY name")
+        .unwrap();
+    let codes: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(info.postcodes as usize, codes.len());
+    codes
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn junk_postcode_with_note_keeps_leading_digits() {
+    assert_eq!(
+        codes_of(
+            "junk-note",
+            "33059 Fiumicello Villa Vicentina, aggiornatati i civici 1-9"
+        ),
+        strings(&["33059"])
+    );
+}
+
+#[test]
+fn junk_postcode_too_few_digits_dropped() {
+    assert!(codes_of("junk-12l", "12L").is_empty());
+}
+
+#[test]
+fn junk_postcode_range_dropped() {
+    assert!(codes_of("junk-range", "34121-34151").is_empty());
+}
+
+#[test]
+fn junk_postcode_list_with_range_keeps_plain_part() {
+    assert_eq!(codes_of("junk-list", "7408,7422-24"), strings(&["7408"]));
+}
+
+#[test]
+fn postcode_with_town_name_keeps_digits() {
+    assert_eq!(codes_of("junk-town", "38074 Dro"), strings(&["38074"]));
+}
+
+#[test]
+fn country_prefix_is_stripped() {
+    assert_eq!(codes_of("prefix-d", "D-83646"), strings(&["83646"]));
+    assert_eq!(codes_of("prefix-ch", "CH-8001"), strings(&["8001"]));
+}
+
+#[test]
+fn semicolon_list_gives_each_postcode() {
+    assert_eq!(
+        codes_of("semi", "83646;83647"),
+        strings(&["83646", "83647"])
+    );
+}

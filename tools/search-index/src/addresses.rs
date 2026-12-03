@@ -1,6 +1,7 @@
 //! Assigning house numbers to the streets and places they belong to.
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU32;
 
 use core_search::{normalize, number_key};
 
@@ -20,9 +21,9 @@ pub struct RawAddress {
     /// `addr:place`.
     pub place: Option<String>,
     /// `addr:postcode`, interned.
-    pub postcode: Option<u32>,
+    pub postcode: Option<NonZeroU32>,
     /// `addr:city`, interned.
-    pub city: Option<u32>,
+    pub city: Option<NonZeroU32>,
     /// The number as written.
     pub shown: String,
     pub lat: f64,
@@ -269,24 +270,57 @@ pub struct PostcodeGroup {
 /// Text shared by many addresses, stored once.
 #[derive(Default)]
 pub struct Interner {
-    ids: HashMap<String, u32>,
+    ids: HashMap<String, NonZeroU32>,
     texts: Vec<String>,
 }
 
 impl Interner {
-    pub fn intern(&mut self, text: &str) -> u32 {
+    /// Ids start at 1.
+    pub fn intern(&mut self, text: &str) -> NonZeroU32 {
         if let Some(&id) = self.ids.get(text) {
             return id;
         }
-        let id = self.texts.len() as u32;
         self.texts.push(text.to_string());
+        let id = NonZeroU32::new(self.texts.len() as u32).unwrap_or(NonZeroU32::MIN);
         self.ids.insert(text.to_string(), id);
         id
     }
 
-    fn get(&self, id: u32) -> &str {
-        &self.texts[id as usize]
+    fn get(&self, id: NonZeroU32) -> &str {
+        &self.texts[id.get() as usize - 1]
     }
+}
+
+/// The postcodes of a raw `addr:postcode` value: it is split at `;` and `,`,
+/// and a part counts when, after removing a country prefix such as "D-" and
+/// any town name after a leading 4 or 5 digit code, it has 3 to 10
+/// characters, at least 3 digits and no range dash.
+pub fn postcode_parts(raw: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in raw.split([';', ',']) {
+        let mut part = part.trim();
+        for prefix in ["D-", "A-", "I-", "CH-"] {
+            if part.len() > prefix.len() && part[..prefix.len()].eq_ignore_ascii_case(prefix) {
+                part = part[prefix.len()..].trim_start();
+                break;
+            }
+        }
+        let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+        let rest = &part[digits..];
+        if (4..=5).contains(&digits)
+            && rest.starts_with(char::is_whitespace)
+            && rest.chars().all(|c| c.is_alphabetic() || c.is_whitespace())
+        {
+            part = &part[..digits];
+        }
+        let wanted = part.len() <= 10
+            && !part.contains('-')
+            && part.bytes().filter(u8::is_ascii_digit).count() >= 3;
+        if wanted && !parts.iter().any(|p| p == part) {
+            parts.push(part.to_string());
+        }
+    }
+    parts
 }
 
 /// Houses this close count as one point when postcode areas are found
@@ -302,10 +336,17 @@ pub fn postcode_groups(
     texts: &Interner,
     max_lat: f64,
 ) -> Vec<PostcodeGroup> {
-    let mut by_code: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut by_code: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    // Many addresses share a raw value; parse each once.
+    let mut parsed: HashMap<NonZeroU32, Vec<String>> = HashMap::new();
     for (index, a) in addresses.iter().enumerate() {
-        if let Some(code) = a.postcode {
-            by_code.entry(texts.get(code)).or_default().push(index);
+        if let Some(raw) = a.postcode {
+            let codes = parsed
+                .entry(raw)
+                .or_insert_with(|| postcode_parts(texts.get(raw)));
+            for code in codes.iter() {
+                by_code.entry(code.clone()).or_default().push(index);
+            }
         }
     }
     let lat_cell = POSTCODE_THIN / METRES_PER_DEGREE;
@@ -354,7 +395,7 @@ pub fn postcode_groups(
                 .map(|(city, _)| (*city).to_string());
             let (lat, lon) = on_group(addresses, &group);
             result.push(PostcodeGroup {
-                code: code.to_string(),
+                code: code.clone(),
                 city,
                 lat,
                 lon,
