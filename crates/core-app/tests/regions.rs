@@ -366,3 +366,74 @@ fn broken_definitions_are_ignored() {
     std::fs::write(db.parent().unwrap().join("region-defs/notes.txt"), "x").unwrap();
     assert!(app.regions().unwrap().regions.is_empty());
 }
+
+/// A definition of region `id` named "Toskana", with `template` if given.
+fn toskana_definition(id: &str, template: Option<&str>) -> String {
+    let template = template
+        .map(|t| format!(r#", "template": "{t}""#))
+        .unwrap_or_default();
+    format!(
+        r#"{{"id": "{id}", "name": "Toskana", "bbox": [11.54, 47.57, 11.56, 47.58], "osm": []{template}}}"#
+    )
+}
+
+#[test]
+fn regions_tell_template_and_group_and_list_groups_together() {
+    let (app, _, db) = open("groups");
+    define(&db, "toskana", &toskana_definition("toskana", None));
+    define(
+        &db,
+        "toskana-2",
+        &toskana_definition("toskana-2", Some("outdoor")),
+    );
+    define(
+        &db,
+        "toskana-urlaub",
+        &toskana_definition("toskana-urlaub", Some("urlaub")),
+    );
+
+    let regions = app.regions().unwrap().regions;
+
+    let listed: Vec<_> = regions
+        .iter()
+        .map(|r| (r.id.as_str(), r.template.as_str(), r.group.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("toskana", "outdoor", "toskana"),
+            ("toskana-urlaub", "urlaub", "toskana"),
+            ("toskana-2", "outdoor", "toskana-2"),
+        ]
+    );
+}
+
+#[test]
+fn installed_region_tells_template_and_group_of_its_package() {
+    let (app, _, _) = open("installed-group");
+    app.install_local_region(&with_template(package("installed-group-pkg"), None))
+        .unwrap();
+    let region = &app.regions().unwrap().regions[0];
+    assert_eq!(
+        (region.template.as_str(), region.group.as_str()),
+        ("outdoor", "mini")
+    );
+}
+
+#[test]
+fn installed_region_takes_the_group_from_its_manifest() {
+    let (app, _, _) = open("manifest-group");
+    let package = with_template(package("manifest-group-pkg"), Some("urlaub"));
+    let path = package.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["group"] = "sylvenstein".into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    app.install_local_region(&package).unwrap();
+
+    let region = &app.regions().unwrap().regions[0];
+    assert_eq!(
+        (region.template.as_str(), region.group.as_str()),
+        ("urlaub", "sylvenstein")
+    );
+}
