@@ -76,7 +76,7 @@ Es gibt nur einen sinnvollen Weg; Entscheidung des Nutzers: Outdoor und Urlaub, 
   der Beschreibung bei noch nicht gebauten Regionen). Die Metazeile beginnt mit dem
   Vorlagennamen (Outdoor, Urlaub, Fliegen für Pakete aus der Kommandozeile). Sortierung so,
   dass Regionen derselben Gruppe untereinander stehen. Pakete ohne Vorlage gelten als Outdoor.
-- **Texte** in `i18n/de.ts` (und den anderen Sprachen, die Base führt).
+- **Texte** in `i18n/de.ts`.
 
 ## Prüfung
 
