@@ -108,25 +108,38 @@ impl App {
         let inside = |hit: &Hit| hit.distance_m.is_some_and(|d| d <= radius_m);
         // Only addresses that will be shown decide about the others.
         hits.retain(|h| h.kind != Kind::Address || inside(h) || h.town_named);
+        let mut fallback = Vec::new();
         if let Some(number) = &number {
-            if hits.iter().any(|h| address_rank(h) == 0) {
+            // A name with the number in it ("Calle 5") is as good as an exact
+            // address: no nearby numbers instead, and no streets without it.
+            let named = hits.iter().any(|h| {
+                h.kind != Kind::Address
+                    && (inside(h) || h.kind == Kind::Place)
+                    && name_has_number(&h.name, &number.shown)
+            });
+            if named || hits.iter().any(|h| address_rank(h) == 0) {
                 hits.retain(|h| address_rank(h) != 1);
             } else if !hits.iter().any(|h| h.kind == Kind::Address) {
-                // A street without numbers is still found by its name alone.
+                // A street without numbers is still found by its name alone,
+                // after everything the whole input found.
                 let (streets, _) = self.search_regions(near, |index, at| {
                     let mut found = index.search_around(&number.rest, at, limit)?;
                     found.retain(|h| matches!(h.kind, Kind::Street | Kind::Place));
                     Ok(found)
                 });
-                hits.extend(streets);
-                hits = merged(hits);
+                fallback = streets
+                    .into_iter()
+                    .filter(|s| !hits.iter().any(|h| same_thing(h, s)))
+                    .collect();
             }
         }
         let in_main = |hit: &Hit| inside(hit) || (hit.kind == Kind::Address && hit.town_named);
-        let (main, far_places): (Vec<Hit>, Vec<Hit>) = hits
+        let (main, far_places): (Vec<Found>, Vec<Found>) = hits
             .into_iter()
-            .filter(|hit| hit.kind == Kind::Place || in_main(hit))
-            .partition(in_main);
+            .map(|hit| (hit, false))
+            .chain(fallback.into_iter().map(|hit| (hit, true)))
+            .filter(|(hit, _)| hit.kind == Kind::Place || in_main(hit))
+            .partition(|(hit, _)| in_main(hit));
         let (hits, ascent_ignored) = self.measure_hits(share_limit(main, far_places, limit), from);
         SearchResults {
             hits,
@@ -168,7 +181,11 @@ impl App {
         let chosen = hits
             .into_iter()
             .take(limit)
-            .map(|hit| Chosen { hit, far: false })
+            .map(|hit| Chosen {
+                hit,
+                far: false,
+                fallback: false,
+            })
             .collect();
         let (hits, ascent_ignored) = self.measure_hits(chosen, from);
         Ok(SearchResults {
@@ -246,10 +263,13 @@ pub(crate) fn best_first(a: &Hit, b: &Hit) -> Ordering {
         )
 }
 
+/// A hit, and whether only the input without its number found it.
+type Found = (Hit, bool);
+
 /// Fills `limit` so that neither group can push the other out: far places get
 /// up to a third, and whatever one group leaves free goes to the other. The
 /// order is the one given, main hits first; the caller sorts.
-fn share_limit(mut main: Vec<Hit>, mut far_places: Vec<Hit>, limit: usize) -> Vec<Chosen> {
+fn share_limit(mut main: Vec<Found>, mut far_places: Vec<Found>, limit: usize) -> Vec<Chosen> {
     let reserved = far_places.len().min(limit / FAR_PLACE_SHARE);
     main.truncate(limit - reserved);
     far_places.truncate(limit - main.len());
@@ -257,11 +277,23 @@ fn share_limit(mut main: Vec<Hit>, mut far_places: Vec<Hit>, limit: usize) -> Ve
     main.append(&mut far_places);
     main.into_iter()
         .enumerate()
-        .map(|(i, hit)| Chosen {
+        .map(|(i, (hit, fallback))| Chosen {
             hit,
             far: i >= far_start,
+            fallback,
         })
         .collect()
+}
+
+/// Whether the words of `name` hold the number as written, as whole words.
+fn name_has_number(name: &str, number: &str) -> bool {
+    let number: Vec<String> = normalize(number)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let name = normalize(name);
+    let words: Vec<&str> = name.split_whitespace().collect();
+    !number.is_empty() && words.windows(number.len()).any(|w| w == number.as_slice())
 }
 
 fn same_thing(a: &Hit, b: &Hit) -> bool {

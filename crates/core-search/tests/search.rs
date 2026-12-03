@@ -685,3 +685,38 @@ fn duplicate_address_stored_once() {
     assert!(writer.add_address(id, "12", 47.0, 11.0).unwrap());
     assert!(!writer.add_address(id, "12", 47.0, 11.0).unwrap());
 }
+
+#[test]
+fn words_before_the_number_match_owner_names_whole() {
+    let dir = tempfile_dir("words_before_whole");
+    let mut barbara = entry(Kind::Street, "Barbarastraße", 47.76, 11.56);
+    barbara.town = Some("Bad Tölz".into());
+    let path = build_with_addresses(
+        &dir,
+        &[
+            marktstrasse(),
+            (barbara, vec![("19", 47.76, 11.56), ("23", 47.76, 11.56)]),
+        ],
+    );
+    let index = SearchIndex::open(&path).unwrap();
+    let near = (47.76, 11.56);
+    let bar = split_house_number("Bar 21").unwrap();
+    assert!(index.addresses(&bar, near, 20).unwrap().is_empty());
+    let markt = split_house_number("Markt 12").unwrap();
+    assert!(index.addresses(&markt, near, 20).unwrap().is_empty());
+    let whole = split_house_number("Marktstraße 12").unwrap();
+    assert_eq!(
+        names(&index.addresses(&whole, near, 20).unwrap()),
+        ["Marktstraße 12"]
+    );
+    let short = split_house_number("Marktstr. 12").unwrap();
+    assert_eq!(
+        names(&index.addresses(&short, near, 20).unwrap()),
+        ["Marktstraße 12"]
+    );
+    let typing = split_house_number("Marktstraße 12 Bad T").unwrap();
+    assert_eq!(
+        names(&index.addresses(&typing, near, 20).unwrap()),
+        ["Marktstraße 12"]
+    );
+}

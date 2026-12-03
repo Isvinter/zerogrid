@@ -56,6 +56,10 @@ impl SearchIndex {
     /// House numbers matching `query`: for the `owners` nearest streets or
     /// places whose name and town match the words of `query.rest`, the number
     /// asked for or, lacking it, the closest one. Nearest owner first.
+    ///
+    /// Words before the number must match whole words, so that "Bar 21" does
+    /// not look in "Barbarastraße"; words after it, the town while it is being
+    /// typed, may be the start of a word.
     pub fn addresses(
         &self,
         query: &NumberQuery,
@@ -63,7 +67,12 @@ impl SearchIndex {
         owners: usize,
     ) -> Result<Vec<Hit>, SearchError> {
         let words = query_words(&query.rest);
-        let text = match_query(&words);
+        let terms: Vec<String> = query_words(&query.before)
+            .iter()
+            .map(|w| whole_terms(w))
+            .chain(query_words(&query.after).iter().map(|w| prefix_terms(w)))
+            .collect();
+        let text = name_or_town_query(&terms);
         if !self.has_addresses || text.is_empty() || owners == 0 {
             return Ok(Vec::new());
         }
@@ -386,20 +395,49 @@ impl Ord for ByDistance {
 /// Every word must match the name or the town, and at least one the name, so
 /// a town alone does not list all its streets. Empty without words.
 fn match_query(words: &[Vec<String>]) -> String {
-    if words.is_empty() {
+    let terms: Vec<String> = words.iter().map(|w| prefix_terms(w)).collect();
+    name_or_town_query(&terms)
+}
+
+/// Every term group must match the name or the town, and at least one the
+/// name. Empty without terms.
+fn name_or_town_query(terms: &[String]) -> String {
+    if terms.is_empty() {
         return String::new();
     }
-    let each = words
+    let each = terms
         .iter()
-        .map(|w| format!("{{name town}} : ({})", prefix_terms(w)))
+        .map(|t| format!("{{name town}} : ({t})"))
         .collect::<Vec<_>>()
         .join(" AND ");
-    let in_name = words
+    let in_name = terms
         .iter()
-        .map(|w| format!("name : ({})", prefix_terms(w)))
+        .map(|t| format!("name : ({t})"))
         .collect::<Vec<_>>()
         .join(" OR ");
     format!("({each}) AND ({in_name})")
+}
+
+/// All spellings of a word as whole words. A word ending in `str` also
+/// stands for `…strasse`, as the index does for names.
+fn whole_terms(variants: &[String]) -> String {
+    let mut terms: Vec<String> = Vec::new();
+    for v in variants {
+        let mut add = |t: String| {
+            if !terms.contains(&t) {
+                terms.push(t);
+            }
+        };
+        add(v.clone());
+        if let Some(stem) = v.strip_suffix("str").filter(|s| !s.is_empty()) {
+            add(format!("{stem}strasse"));
+        }
+    }
+    terms
+        .iter()
+        .map(|t| format!("\"{t}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 /// All spellings of a word as a prefix. The short form `str` of `strasse` must

@@ -1226,3 +1226,127 @@ fn far_numbered_street_does_not_hide_local_street() {
         results.hits
     );
 }
+
+/// Turns the search file of region `id` into one built before house numbers.
+fn make_old_style(dir: &Path, id: &str) {
+    let path = dir.join("regions").join(id).join("search.sqlite");
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch("DROP TABLE address; DELETE FROM meta WHERE key = 'addresses'")
+        .unwrap();
+}
+
+fn street(name: &str, lat: f64, lon: f64) -> Entry {
+    entry(Kind::Street, None, name, lat, lon)
+}
+
+/// Streets named Calle with or without a number, all nearer than "Calle 5".
+fn calles<'a>(with_numbers: &'a [(&'a str, f64, f64)]) -> Vec<Numbered<'a>> {
+    let mut all: Vec<Numbered> = Vec::new();
+    for (i, n) in ["1", "2", "3", "4", "6", "7", "8", "9"].iter().enumerate() {
+        let lat = -13.501 - 0.001 * i as f64;
+        all.push((street(&format!("Calle {n}"), lat, -72.0), with_numbers));
+    }
+    all.push((street("Calle Real", -13.5005, -72.0), with_numbers));
+    all.push((street("Calle 5", -13.6, -72.0), &[]));
+    all
+}
+
+#[test]
+fn number_in_street_name_first_on_old_file() {
+    let dir = common::temp_dir("calle-old");
+    address_region(&dir, "a", false, &calles(&[]));
+    make_old_style(&dir, "a");
+    // The streets without the number are not even looked for.
+    assert_eq!(names(&common::open(&dir), "Calle 5"), ["Calle 5"]);
+}
+
+#[test]
+fn number_in_street_name_first_beside_numbered_streets() {
+    let dir = common::temp_dir("calle-new");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &calles(&[("3", -13.501, -72.0), ("7", -13.501, -72.0)]),
+    );
+    let found = names(&common::open(&dir), "Calle 5");
+    assert_eq!(
+        found.first().map(String::as_str),
+        Some("Calle 5"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn poi_with_number_beats_street_starting_alike() {
+    let dir = common::temp_dir("bar-21");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[
+            (lodging("Bar 21", -13.53, -72.0), &[]),
+            (
+                street_in("Barbarastraße", "Dorf", -13.501, -72.0),
+                &[("19", -13.501, -72.0), ("23", -13.501, -72.0)],
+            ),
+        ],
+    );
+    let results = common::open(&dir).search("Bar 21", NEAR, 50_000.0, 30);
+    assert_eq!(results.hits[0].name, "Bar 21", "{:?}", results.hits);
+    assert!(addresses_of(&results).is_empty(), "{:?}", results.hits);
+}
+
+#[test]
+fn street_with_number_and_typed_town_prefix() {
+    let dir = common::temp_dir("markt-typing");
+    address_region(
+        &dir,
+        "a",
+        false,
+        &[(
+            street_in("Marktstraße", "Bad Tölz", -13.52, -72.0),
+            &[("12", -13.52, -72.0)],
+        )],
+    );
+    let app = common::open(&dir);
+    for text in ["Marktstraße 12", "Marktstraße 12 Bad T"] {
+        let results = app.search(text, NEAR, 50_000.0, 30);
+        assert_eq!(
+            results.hits[0].kind, "address",
+            "{text}: {:?}",
+            results.hits
+        );
+        assert_eq!(results.hits[0].name, "Marktstraße 12");
+    }
+}
+
+#[test]
+fn fallback_streets_come_after_the_name_hits() {
+    let dir = common::temp_dir("fallback-after");
+    region(
+        &dir,
+        "a",
+        "A",
+        Some(&[
+            lodging("Hütte Marktstraße 120", -13.7, -72.0),
+            street("Marktstraße", -13.501, -72.0),
+        ]),
+    );
+    let app = common::open(&dir);
+    let expected = ["Hütte Marktstraße 120", "Marktstraße"];
+    assert_eq!(names(&app, "Marktstraße 12"), expected);
+    let measured: Vec<String> = app
+        .search_from(
+            "Marktstraße 12",
+            NEAR,
+            50_000.0,
+            30,
+            Some(&from(Profile::Manual, 5.0)),
+        )
+        .hits
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    assert_eq!(measured, expected);
+}

@@ -20,10 +20,12 @@ pub struct RouteFrom {
     pub leg: LegSpec,
 }
 
-/// A hit chosen to be shown; `far` if it is a place outside the radius.
+/// A hit chosen to be shown; `far` if it is a place outside the radius,
+/// `fallback` if only the input without its house number found it.
 pub(crate) struct Chosen {
     pub hit: Hit,
     pub far: bool,
+    pub fallback: bool,
 }
 
 /// What a hit came to, in the order it sorts within one match quality.
@@ -39,6 +41,7 @@ struct Measured {
     address_rank: u8,
     match_rank: u8,
     far: bool,
+    fallback: bool,
     group: Group,
     /// Route length for the routed, otherwise the air distance.
     key: f64,
@@ -60,7 +63,12 @@ impl App {
         });
         let Some(from) = from else {
             let mut chosen = chosen;
-            chosen.sort_by(|a, b| a.far.cmp(&b.far).then(best_first(&a.hit, &b.hit)));
+            chosen.sort_by(|a, b| {
+                a.far
+                    .cmp(&b.far)
+                    .then(a.fallback.cmp(&b.fallback))
+                    .then(best_first(&a.hit, &b.hit))
+            });
             let hits = chosen
                 .into_iter()
                 .map(|c| SearchHit {
@@ -81,6 +89,7 @@ impl App {
             let address_rank = address_rank(&c.hit);
             let match_rank = c.hit.match_rank;
             let far = c.far;
+            let fallback = c.fallback;
             let mut hit = shown(c.hit);
             hit.distance_m = air[i];
             hit.outside = far;
@@ -101,6 +110,7 @@ impl App {
                 address_rank,
                 match_rank,
                 far,
+                fallback,
                 group,
                 key,
             });
@@ -108,6 +118,7 @@ impl App {
         measured.sort_by(|a, b| {
             a.far
                 .cmp(&b.far)
+                .then(a.fallback.cmp(&b.fallback))
                 .then(a.address_rank.cmp(&b.address_rank))
                 .then(a.match_rank.cmp(&b.match_rank))
                 .then(a.group.cmp(&b.group))

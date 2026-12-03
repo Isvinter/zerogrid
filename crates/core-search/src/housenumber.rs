@@ -8,6 +8,11 @@ const MAX_NUMBER_LEN: usize = 8;
 pub struct NumberQuery {
     /// The input without the number, words joined by one space.
     pub rest: String,
+    /// The words of `rest` before the number: the street or place, whole.
+    pub before: String,
+    /// The words of `rest` after the number: usually the town, maybe typed
+    /// only in part.
+    pub after: String,
     /// The number as the user typed it, for display.
     pub shown: String,
     /// The number in normal form, see [`number_key`].
@@ -26,14 +31,19 @@ pub fn split_house_number(text: &str) -> Option<NumberQuery> {
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|p| !p.is_empty())
         .collect();
-    let mut rest: Vec<&str> = Vec::new();
+    let mut before: Vec<&str> = Vec::new();
+    let mut after: Vec<&str> = Vec::new();
     let mut number: Option<String> = None;
     let mut i = 0;
     while i < pieces.len() {
         let piece = pieces[i];
         i += 1;
         if !is_number(piece) {
-            rest.push(piece);
+            if number.is_some() {
+                after.push(piece);
+            } else {
+                before.push(piece);
+            }
             continue;
         }
         if number.is_some() {
@@ -49,11 +59,14 @@ pub fn split_house_number(text: &str) -> Option<NumberQuery> {
         number = Some(shown);
     }
     let shown = number?;
-    if rest.is_empty() {
+    if before.is_empty() && after.is_empty() {
         return None;
     }
+    let rest = before.iter().chain(&after).copied().collect::<Vec<_>>();
     Some(NumberQuery {
         rest: rest.join(" "),
+        before: before.join(" "),
+        after: after.join(" "),
         key: number_key(&shown),
         shown,
     })
@@ -132,6 +145,10 @@ mod tests {
             (q.rest.as_str(), q.shown.as_str(), q.key.as_str()),
             ("Marktstraße Bad Tölz", "12", "12")
         );
+        assert_eq!(
+            (q.before.as_str(), q.after.as_str()),
+            ("Marktstraße", "Bad Tölz")
+        );
     }
 
     #[test]
@@ -153,9 +170,11 @@ mod tests {
 
     #[test]
     fn town_first_works() {
+        let q = split_house_number("Bad Tölz Marktstraße 12a").unwrap();
+        assert_eq!(q.rest, "Bad Tölz Marktstraße");
         assert_eq!(
-            split_house_number("Bad Tölz Marktstraße 12a").unwrap().rest,
-            "Bad Tölz Marktstraße"
+            (q.before.as_str(), q.after.as_str()),
+            ("Bad Tölz Marktstraße", "")
         );
     }
 
