@@ -299,9 +299,10 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
   const row = () => (id ? document.querySelector<HTMLElement>(`#region-list li[data-id="${id}"]`) : null) ?? undefined;
   try {
     await openView("maps");
-    const [box, name] = spec.split(";");
+    const [box, name, template] = spec.split(";");
     const bbox = (box ?? "").split(",").map(Number) as Bbox;
-    if (bbox.length !== 4 || bbox.some(Number.isNaN) || !name) throw new Error("expected <w>,<s>,<e>,<n>;<name>");
+    if (bbox.length !== 4 || bbox.some(Number.isNaN) || !name || (template && template !== "urlaub"))
+      throw new Error("expected <w>,<s>,<e>,<n>;<name>[;urlaub]");
     await until("build status", () => !(el("build-pick") as HTMLButtonElement).disabled || text("build-hint") !== "");
     report.hint_before = text("build-hint");
     el("build-pick").click();
@@ -309,6 +310,13 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     const input = el("build-name") as HTMLInputElement;
     input.value = name;
     input.dispatchEvent(new Event("input"));
+    if (template) {
+      const select = el("build-template") as HTMLSelectElement;
+      select.value = template;
+      select.dispatchEvent(new Event("change"));
+    }
+    report.template = (el("build-template") as HTMLSelectElement).value;
+    report.template_hint = text("build-template-hint");
     await until("estimate", () => text("build-estimate").startsWith("ca."), 60_000);
     report.estimate = text("build-estimate");
     report.layout_problems = layoutProblems();
@@ -3390,7 +3398,13 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
       }
     }
     if (mode === "blocked") {
-      void api.regionBuildStart({ name: "hang", bbox: [11.54, 47.57, 11.56, 47.58], id: null, refresh: false });
+      void api.regionBuildStart({
+        name: "hang",
+        bbox: [11.54, 47.57, 11.56, 47.58],
+        id: null,
+        refresh: false,
+        template: null,
+      });
       await untilCore("build running", async () => (await api.regionBuildCheck()).running !== null);
       await sleep(1000);
       await close([1000, 3000, 5000]);

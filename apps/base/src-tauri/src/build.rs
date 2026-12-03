@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use core_app::App;
 use core_maps::InstalledRegion;
-use region_builder::{BuildError, BuildPlan, Builder, StepProgress};
+use region_builder::{BuildError, BuildPlan, Builder, StepProgress, Template};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -89,15 +89,20 @@ pub async fn region_build_check(handle: AppHandle) -> CommandResult<BuildStatus>
 }
 
 #[tauri::command]
-pub async fn region_build_plan(handle: AppHandle, bbox: [f64; 4]) -> CommandResult<BuildPlan> {
+pub async fn region_build_plan(
+    handle: AppHandle,
+    bbox: [f64; 4],
+    template: Template,
+) -> CommandResult<BuildPlan> {
     blocking(handle, move |handle| {
-        Ok(handle.state::<Builds>().builder.plan(bbox)?)
+        Ok(handle.state::<Builds>().builder.plan(bbox, template)?)
     })
     .await
 }
 
 /// Builds a new region (`name` and `bbox`) or again one that is defined
-/// (`id`), then installs it. Returns when the region is installed; steps
+/// (`id`), then installs it. `template` is for new regions only (outdoor if
+/// not given); a defined region keeps the template of its definition. Returns when the region is installed; steps
 /// arrive as `regions:build` events.
 #[tauri::command]
 pub async fn region_build_start(
@@ -106,6 +111,7 @@ pub async fn region_build_start(
     bbox: Option<[f64; 4]>,
     id: Option<String>,
     refresh: bool,
+    template: Option<Template>,
 ) -> CommandResult<InstalledRegion> {
     blocking(handle, move |handle| {
         let builds = handle.state::<Builds>();
@@ -132,9 +138,12 @@ pub async fn region_build_start(
             (Some(id), _, _) => id,
             (None, Some(name), Some(bbox)) => {
                 let taken: Vec<String> = app.regions()?.regions.into_iter().map(|r| r.id).collect();
-                let definition = builds
-                    .builder
-                    .define(&name, bbox, &|id| taken.iter().any(|t| t == id))?;
+                let definition =
+                    builds
+                        .builder
+                        .define(&name, bbox, template.unwrap_or_default(), &|id| {
+                            taken.iter().any(|t| t == id)
+                        })?;
                 definition.id
             }
             _ => {

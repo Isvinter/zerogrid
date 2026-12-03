@@ -290,6 +290,9 @@ export interface RegionInfo {
   state: RegionState;
   /** This device has the definition of the region and can build it. */
   buildable: boolean;
+  template: MapTemplate;
+  /** Regions of one group cover the same area with different templates. */
+  group: string;
   /** The map and routing use the region. */
   enabled?: boolean;
 }
@@ -380,11 +383,16 @@ export interface BuildPlan {
   extracts: string[];
 }
 
+/** What a region package holds; Base builds only outdoor and urlaub. */
+export type MapTemplate = "outdoor" | "urlaub" | "fliegen";
+
 export interface BuildRequest {
   name: string | null;
   bbox: Bbox | null;
   id: string | null;
   refresh: boolean;
+  /** For new regions; a defined region keeps its template. */
+  template: MapTemplate | null;
 }
 
 export type Profile = "road_bike" | "trekking" | "mtb" | "hike" | "car" | "manual";
@@ -703,7 +711,8 @@ export const api = {
   regionCancel: (id: string) => invoke<void>("region_cancel", { id }),
   regionDelete: (id: string) => invoke<void>("region_delete", { id }),
   regionBuildCheck: () => invoke<BuildStatus>("region_build_check"),
-  regionBuildPlan: (bbox: Bbox) => invoke<BuildPlan>("region_build_plan", { bbox }),
+  regionBuildPlan: (bbox: Bbox, template: MapTemplate) =>
+    invoke<BuildPlan>("region_build_plan", { bbox, template }),
   regionBuildStart: (request: BuildRequest) => invoke<unknown>("region_build_start", { ...request }),
   regionBuildCancel: () => invoke<void>("region_build_cancel"),
 
