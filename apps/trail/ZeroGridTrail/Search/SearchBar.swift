@@ -46,7 +46,7 @@ struct SearchBar: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Ort, Straße oder Name", text: $search.text)
+            TextField("Ort, Straße, PLZ oder Name", text: $search.text)
                 .focused($focused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

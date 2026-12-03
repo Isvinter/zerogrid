@@ -339,7 +339,7 @@ export const de = {
   "incoming.no": "Nein",
   "devices.remove.confirm": "„{name}“ entfernen? Das Gerät kann dann nichts mehr senden.",
 
-  "search.placeholder": "Ort, Straße oder Name",
+  "search.placeholder": "Ort, Straße, PLZ oder Name",
   "search.none": "Nichts gefunden.",
   "search.none_nearby": "Keine Treffer im Umkreis. Zoome heraus.",
   "search.unsearchable": "{region} ist nicht durchsuchbar. Baue die Region neu.",
