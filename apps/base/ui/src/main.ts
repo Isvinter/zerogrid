@@ -7,6 +7,8 @@ import {
   events,
   isCommandError,
   type Activity,
+  type LatLon,
+  type AirspaceCollection,
   type RecordingStatus,
   type RegionsOverview,
   type SourceStatus,
@@ -20,10 +22,12 @@ import { RoutePanel } from "./route";
 import { SearchPanel } from "./search";
 import { PairingPanel } from "./pairing";
 import { IncomingPanel, type MessageAction } from "./incoming";
+import { autoStyle, lineInBounds, type AutoState } from "./flight-map";
 import { FlightLog } from "./flight-log";
 import { FlightPane } from "./flight-pane";
 import { SharePanel } from "./share";
 import { renderLegend } from "./legend";
+import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { Shell } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
@@ -40,6 +44,8 @@ const shell = new Shell((section) => {
   search.setActive(section === "plan");
   regions.setActive(section === "maps");
   view.setTrackVisible(section === "tours");
+  airspacePopup.hide();
+  applyAutoStyle();
   photos.setActive(section === "tours");
   notes.setActive(section === "tours");
   flightLog.setActive(section === "tours");
@@ -262,17 +268,86 @@ let overview: RegionsOverview | null = null;
 
 function selectedStyle(): BaseStyle {
   const value = $<HTMLSelectElement>("map-style").value;
-  return value === "online" || value === "winter" ? value : "topo";
+  return value === "online" || value === "winter" || value === "flying" ? value : "topo";
 }
 
-/** Applies the chosen base map; the offline style depends on what is installed. */
-function applyStyle(): void {
+const AIRSPACE_KEY = "outdoor.airspace";
+const AUTO_FLYING_KEY = "outdoor.auto-flying";
+let airspaceCount = 0;
+let airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
+
+/** Shows or hides the airspaces on the map and the note that there are none to show. */
+function applyAirspaceToggle(): void {
+  const on = $<HTMLInputElement>("airspace-toggle").checked;
+  localStorage.setItem(AIRSPACE_KEY, String(on));
+  $("airspace-none").hidden = !on || airspaceCount > 0;
+  view.setAirspace(airspaceData, on);
+  if (!on) airspacePopup.hide();
+  renderLegend($("legend-list"), selectedStyle(), on);
+}
+
+const airspacePanel = new AirspacePanel((overview) => {
+  airspaceData = overview.geojson;
+  // Airspaces of the category `other` are never drawn, so they do not count here.
+  airspaceCount = overview.geojson.features.filter(
+    (feature) => (feature as { properties?: { category?: string } }).properties?.category !== "other",
+  ).length;
+  applyAirspaceToggle();
+}, showError);
+const airspacePopup = new AirspacePopup($("map-wrap"));
+let airspaceClicks = 0;
+
+/** Explains the airspaces at a click on empty map, if they are shown. */
+async function explainAirspaces(at: LatLon, point: { x: number; y: number }): Promise<void> {
+  const request = ++airspaceClicks;
+  airspacePopup.hide();
+  if (!$<HTMLInputElement>("airspace-toggle").checked) return;
+  const infos = await api.airspacesAt(at.lat, at.lon);
+  // A newer click, or switching the airspaces off meanwhile, makes this answer obsolete.
+  if (request !== airspaceClicks || !$<HTMLInputElement>("airspace-toggle").checked) return;
+  airspacePopup.show(point, infos, tours.selected()?.record.activity === "flight");
+}
+
+/** Applies the shown base map; the offline style depends on what is installed. Only a hand change is stored. */
+function applyStyle(byHand = false, automatic = false): void {
   const base = selectedStyle();
-  localStorage.setItem(STYLE_KEY, base);
+  if (byHand) localStorage.setItem(STYLE_KEY, base);
   $("slope-controls").hidden = base !== "winter";
-  renderLegend($("legend-list"), base);
+  renderLegend($("legend-list"), base, $<HTMLInputElement>("airspace-toggle").checked);
   view.setBaseStyle(base, overview).catch(showError);
-  if (base !== "online" && overview && overview.installed_bounds === null) showMessage(t("maps.no_region"));
+  if (!automatic && base !== "online" && overview && overview.installed_bounds === null) showMessage(t("maps.no_region"));
+}
+
+let autoState: AutoState = { saved: null };
+/** The flight whose style the user set by hand; no automatic switch until another is selected. */
+let handLockedId: string | null = null;
+let areaSelecting = false;
+
+/** Shows the flight map while a flight is on the map, and brings the style back afterwards. */
+function applyAutoStyle(): void {
+  const detail = tours.selected();
+  const flight = detail !== null && detail.record.activity === "flight" ? detail : null;
+  if (flight !== null && flight.record.id === handLockedId) return;
+  const result = autoStyle(autoState, {
+    enabled: $<HTMLInputElement>("auto-flying").checked,
+    current: selectedStyle(),
+    flightShown: flight !== null && shell.current() === "tours",
+    inRegions: flight !== null && lineInBounds(flight.line, overview?.installed_bounds ?? null),
+    areaSelection: areaSelecting,
+  });
+  autoState = result.state;
+  if (result.style !== null) {
+    $<HTMLSelectElement>("map-style").value = result.style;
+    applyStyle(false, true);
+  }
+}
+
+/** The user changed the style: their choice counts, and the automatic switch steps back. */
+function changeStyleByHand(): void {
+  autoState = { saved: null };
+  const detail = tours.selected();
+  if (detail !== null && detail.record.activity === "flight" && shell.current() === "tours") handLockedId = detail.record.id;
+  applyStyle(true);
 }
 
 /** The map style chosen before the area selection switched to the online map. */
@@ -294,10 +369,12 @@ const regions = new RegionsPanel(view, {
     );
     // Reload the offline style when regions were added or removed.
     if (first || (changed && selectedStyle() !== "online")) applyStyle();
+    if (changed) applyAutoStyle();
   },
   showRegion: (region) => view.showBounds(region.bbox),
   // Outside the installed regions the offline styles show nothing to choose from.
   useOnlineMap: (on) => {
+    areaSelecting = on;
     const select = $<HTMLSelectElement>("map-style");
     if (on && styleBeforeSelection === null) {
       styleBeforeSelection = selectedStyle();
@@ -312,6 +389,7 @@ const regions = new RegionsPanel(view, {
         applyStyle();
       }
     }
+    if (!on) applyAutoStyle();
   },
   showMessage: (text) => showMessage(text),
   showError,
@@ -342,11 +420,22 @@ const tours = new ToursPanel(view, {
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
 });
+let selectedId: string | null = null;
+tours.onSelect((detail) => {
+  const id = detail?.record.id ?? null;
+  if (id !== selectedId) handLockedId = null;
+  selectedId = id;
+  applyAutoStyle();
+});
 const flightLog = new FlightLog(tours, { showMessage, showNotice, clearMessage, showError, describeError });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const flightPane = new FlightPane(view, tours, photos);
 const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
+view.onEmptyClick((at, point) => void explainAirspaces(at, point).catch(showError));
+view.onStyleChange(() => airspacePopup.hide());
+// The window is placed in pixels, so it must not stay when the map moves.
+view.onOtherMove(() => airspacePopup.hide());
 
 const incoming = new IncomingPanel(tours, {
   showMessage,
@@ -476,14 +565,27 @@ async function start(): Promise<void> {
   fillSelect($<HTMLSelectElement>("map-style"), [
     ["topo", t("maps.style.topo")],
     ["winter", t("maps.style.winter")],
+    ["flying", t("maps.style.flying")],
     ["online", t("maps.style.online")],
   ]);
   const savedStyle = localStorage.getItem(STYLE_KEY);
-  $<HTMLSelectElement>("map-style").value = savedStyle === "online" || savedStyle === "winter" ? savedStyle : "topo";
+  $<HTMLSelectElement>("map-style").value = savedStyle === "online" || savedStyle === "winter" || savedStyle === "flying" ? savedStyle : "topo";
   $<HTMLInputElement>("slope-opacity").addEventListener("input", (e) => {
     view.setSlopeOpacity(Number((e.target as HTMLInputElement).value) / 100);
   });
-  $<HTMLSelectElement>("map-style").addEventListener("change", applyStyle);
+  $<HTMLSelectElement>("map-style").addEventListener("change", changeStyleByHand);
+  $<HTMLInputElement>("airspace-toggle").checked = localStorage.getItem(AIRSPACE_KEY) === "true";
+  $<HTMLInputElement>("airspace-toggle").addEventListener("change", applyAirspaceToggle);
+  $("airspace-load").addEventListener("click", () => {
+    shell.show("maps");
+    $("airspace-section").scrollIntoView({ block: "start" });
+  });
+  $<HTMLInputElement>("auto-flying").checked = localStorage.getItem(AUTO_FLYING_KEY) !== "false";
+  $<HTMLInputElement>("auto-flying").addEventListener("change", (e) => {
+    localStorage.setItem(AUTO_FLYING_KEY, String((e.target as HTMLInputElement).checked));
+    applyAutoStyle();
+  });
+  airspacePanel.refresh().catch(showError);
 
   window.addEventListener("error", (e) => api.log("error", `${e.message} (${e.filename}:${e.lineno})`));
   window.addEventListener("unhandledrejection", (e) => api.log("error", `unhandled: ${String(e.reason)}`));
@@ -588,7 +690,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel);
 }
 
 start().catch(showError);

@@ -18,6 +18,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "airspace-store"
+version = "0.1.0"
+dependencies = [
+ "flight-core",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5507,6 +5517,7 @@ dependencies = [
 name = "vario-app"
 version = "0.1.0"
 dependencies = [
+ "airspace-store",
  "core-maps",
  "core-transfer",
  "flight-core",
@@ -6307,6 +6318,7 @@ dependencies = [
 name = "zerogrid-base"
 version = "0.1.0"
 dependencies = [
+ "airspace-store",
  "core-app",
  "core-gpx",
  "core-location",
@@ -6317,6 +6329,7 @@ dependencies = [
  "core-track",
  "core-transfer",
  "dirs",
+ "flight-core",
  "region-builder",
  "serde",
  "serde_json",

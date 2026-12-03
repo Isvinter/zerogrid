@@ -33,6 +33,9 @@
  *  - OUTDOOR_SELFTEST_FLIGHTS=<folder>: import the IGC files of this folder
  *    (`fixtures/flights`) in "Touren", check list, filters, total, starting
  *    value and the questions about them, report, exit, see flight-selftest.ts.
+ *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
+ *    drawing and popup, planning before the popup, the automatic switch to the flight map
+ *    for flights, report, exit, see flightmap-selftest.ts.
  *  - OUTDOOR_SELFTEST_CLOSE=<zip>;<mode>: type into a note and close the
  *    window at once, see `closeSelfTest`.
  */
@@ -41,6 +44,9 @@ import { LngLat, LngLatBounds } from "maplibre-gl";
 import { api, events, type Bbox, type TransferEvent } from "./api";
 import type { FlightLog } from "./flight-log";
 import { flightSelfTest } from "./flight-selftest";
+import { flightMapSelfTest } from "./flightmap-selftest";
+import type { AirspacePanel } from "./airspace";
+import type { RegionsPanel } from "./regions";
 import { t } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
@@ -4553,6 +4559,8 @@ export async function runDiagnostics(
   notes: NotesTab,
   pairing: PairingPanel,
   flightLog: FlightLog,
+  regions: RegionsPanel,
+  airspace: AirspacePanel,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -4560,6 +4568,8 @@ export async function runDiagnostics(
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
   const flights = await invoke<string | null>("selftest_flights");
   if (flights) return flightSelfTest(view, toursPanel, flightLog, flights);
+  const flightMap = await invoke<string | null>("selftest_flightmap");
+  if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");
   if (transfer) return transferSelfTest({ pairing, tours: toursPanel, notes, view, zip: transfer });
   const close = await invoke<string | null>("selftest_close");

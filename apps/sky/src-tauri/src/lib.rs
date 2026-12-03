@@ -323,7 +323,11 @@ fn acknowledge_warning(state: State<'_, AppState>, index: usize) {
 
 /// The airspaces at a position (from the files read last), lowest first.
 #[tauri::command]
-fn airspaces_at(app: AppHandle, latitude: f64, longitude: f64) -> Vec<airspace::AirspaceInfo> {
+fn airspaces_at(
+    app: AppHandle,
+    latitude: f64,
+    longitude: f64,
+) -> Vec<airspace_store::AirspaceInfo> {
     airspace::at(&app, latitude, longitude)
 }
 

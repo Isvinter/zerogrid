@@ -294,6 +294,52 @@ export interface RegionInfo {
   enabled?: boolean;
 }
 
+/** A GeoJSON feature collection; the typings of GeoJSON itself are not a dependency. */
+export interface AirspaceCollection {
+  type: "FeatureCollection";
+  features: unknown[];
+}
+
+export interface AirspaceCountry {
+  code: string;
+  name: string;
+  selected: boolean;
+}
+
+export interface AirspaceOverview {
+  /** One polygon per airspace, all categories (also `other`, which is never shown). */
+  geojson: AirspaceCollection;
+  count: number;
+  countries: AirspaceCountry[];
+  /** Unix milliseconds of the last successful update. */
+  loadedAtMs: number | null;
+}
+
+export interface AirspaceCountryResult {
+  code: string;
+  name: string;
+  outcome: "updated" | "unchanged" | "failed";
+  airspaces: number | null;
+  error: string | null;
+}
+
+export interface AirspaceUpdate {
+  results: AirspaceCountryResult[];
+  overview: AirspaceOverview;
+}
+
+/** One airspace at a position, lowest first. */
+export interface AirspaceHit {
+  name: string;
+  category: string;
+  class: string;
+  kind: string | null;
+  lower: string;
+  upper: string;
+  frequency: string | null;
+  station: string | null;
+}
+
 export interface RegionsOverview {
   source: string;
   catalog_error: string | null;
@@ -646,6 +692,10 @@ export const api = {
   locationStartReplay: (path: string, speed: number) => invoke<void>("location_start_replay", { path, speed }),
   locationStartGpsd: () => invoke<void>("location_start_gpsd", { address: null }),
   locationStop: () => invoke<void>("location_stop"),
+
+  airspaceOverview: () => invoke<AirspaceOverview>("airspace_overview"),
+  airspaceUpdate: (countries: string[]) => invoke<AirspaceUpdate>("airspace_update", { countries }),
+  airspacesAt: (latitude: number, longitude: number) => invoke<AirspaceHit[]>("airspaces_at", { latitude, longitude }),
 
   regionsOverview: () => invoke<RegionsOverview>("regions_overview"),
   regionsSetSource: (source: string) => invoke<void>("regions_set_source", { source }),

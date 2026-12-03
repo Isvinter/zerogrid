@@ -309,6 +309,18 @@
           </div>
         </section>
 
+        <section id="airspace-section">
+          <h2 data-i18n="airspace.title"></h2>
+          <div id="airspace-countries"></div>
+          <div class="row">
+            <button id="airspace-update" class="primary" data-i18n="airspace.load"></button>
+          </div>
+          <p id="airspace-loaded" class="hint"></p>
+          <ul id="airspace-results" class="hint"></ul>
+          <p class="hint" data-i18n="airspace.hint"></p>
+          <p class="hint" data-i18n="airspace.source"></p>
+        </section>
+
       </div>
 
       <div class="view" id="view-settings" hidden>
@@ -403,6 +415,12 @@
             <span data-i18n="maps.style"></span>
             <select id="map-style"></select>
           </label>
+          <label class="check"><input type="checkbox" id="airspace-toggle" /> <span data-i18n="maps.airspace"></span></label>
+          <p id="airspace-none" class="hint" hidden>
+            <span data-i18n="maps.airspace_none"></span>
+            <button id="airspace-load" type="button" class="link" data-i18n="maps.airspace_load"></button>
+          </p>
+          <label class="check"><input type="checkbox" id="auto-flying" /> <span data-i18n="maps.auto_flying"></span></label>
           <div id="slope-controls" hidden>
             <label class="field">
               <span data-i18n="maps.slope"></span>

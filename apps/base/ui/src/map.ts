@@ -17,15 +17,16 @@ import {
 } from "maplibre-gl";
 import mlcontour from "maplibre-contour";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { AIRSPACE_ATTRIBUTION, AIRSPACE_LAYER_IDS, AIRSPACE_SOURCE, airspaceLayers } from "./airspace";
 import { NOTE_PATHS, type NoteIcon } from "./icons";
-import type { Bbox, Fix, LatLon, Line, RegionsOverview } from "./api";
+import type { AirspaceCollection, Bbox, Fix, LatLon, Line, RegionsOverview } from "./api";
 
 // The worker files are copied next to the bundle by vite.config.ts.
 setWorkerUrl(new URL("maplibre/maplibre-gl-worker.mjs", document.baseURI).href);
 
-export type BaseStyle = "topo" | "winter" | "online";
+export type BaseStyle = "topo" | "winter" | "flying" | "online";
 
-const OFFLINE_STYLES = { topo: "topo-summer.json", winter: "topo-winter.json" } as const;
+const OFFLINE_STYLES = { topo: "topo-summer.json", winter: "topo-winter.json", flying: "flying.json" } as const;
 const SLOPE = "slope";
 
 const ONLINE_STYLE = "https://tiles.openfreemap.org/styles/liberty";
@@ -382,7 +383,7 @@ async function offlineStyle(file: string, overview: RegionsOverview | null): Pro
 }
 
 /** Small pictograms for the points of interest, drawn once per style. */
-function drawIcon(name: string): ImageData | null {
+export function drawIcon(name: string): ImageData | null {
   const size = 32;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -426,6 +427,54 @@ function drawIcon(name: string): ImageData | null {
     case "spring":
       circle("#2f7fc4", 7);
       break;
+    // The flight map, as in Sky.
+    case "aerodrome":
+      // Blue circle with a runway bar.
+      circle("#1a3f8f", 11);
+      c.fillStyle = "#ffffff";
+      c.fillRect(7, 14, 18, 4);
+      break;
+    case "fly-takeoff":
+      shape("#1f8a24", [[16, 3], [29, 27], [3, 27]]);
+      break;
+    case "fly-training":
+      shape("#6cbf4f", [[16, 3], [29, 27], [3, 27]]);
+      break;
+    case "fly-landing":
+    case "fly-toplanding":
+      // Yellow circle with "L" (top landing: "T").
+      c.beginPath();
+      c.arc(16, 16, 12, 0, 2 * Math.PI);
+      c.fillStyle = "#f2c200";
+      c.fill();
+      c.strokeStyle = "#6b4e00";
+      c.lineWidth = 2;
+      c.stroke();
+      c.fillStyle = "#3d2c00";
+      c.font = "bold 17px sans-serif";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(name === "fly-landing" ? "L" : "T", 16, 17);
+      break;
+    case "fly-site":
+      circle("#6e6e6e", 10);
+      break;
+    case "fly-obstacle":
+      // Aviation obstacle symbol: an inverted V with a dot at its foot, dark on a white edge.
+      for (const ink of ["#ffffff", "#1a1a1a"]) {
+        c.strokeStyle = ink;
+        c.fillStyle = ink;
+        c.lineWidth = ink === "#ffffff" ? 6 : 3;
+        c.beginPath();
+        c.moveTo(6, 28);
+        c.lineTo(16, 4);
+        c.lineTo(26, 28);
+        c.stroke();
+        c.beginPath();
+        c.arc(16, 24, ink === "#ffffff" ? 4.5 : 3, 0, 2 * Math.PI);
+        c.fill();
+      }
+      break;
     default:
       return null;
   }
@@ -460,6 +509,9 @@ export class MapView {
   /** The elevation data the contour cache was filled from. */
   private contourData: string | null = null;
   private slopeOpacity = 0.6;
+  private airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
+  private airspaceVisible = false;
+  private styleListener: (() => void) | null = null;
   private area: Bbox | null = null;
   private areaHandles: Marker[] = [];
   private areaListener: ((area: Bbox | null) => void) | null = null;
@@ -500,7 +552,9 @@ export class MapView {
     this.map.on("style.load", () => {
       this.addOverlays();
       this.applyVisibility();
+      this.applyAirspaceVisibility();
       this.setSlopeOpacity(this.slopeOpacity);
+      this.styleListener?.();
     });
   }
 
@@ -520,7 +574,34 @@ export class MapView {
     if (this.map.getLayer(SLOPE)) this.map.setPaintProperty(SLOPE, "raster-opacity", opacity);
   }
 
+  /** The airspaces and whether they are shown; both stay across style changes. */
+  setAirspace(data: AirspaceCollection, visible: boolean): void {
+    this.airspaceData = data;
+    this.airspaceVisible = visible;
+    (this.map.getSource(AIRSPACE_SOURCE) as GeoJSONSource | undefined)?.setData(data);
+    this.applyAirspaceVisibility();
+  }
+
+  private applyAirspaceVisibility(): void {
+    for (const id of AIRSPACE_LAYER_IDS) {
+      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, "visibility", this.airspaceVisible ? "visible" : "none");
+    }
+  }
+
+  /** The airspaces lie above the base style and below everything of the app's own. */
+  private addAirspaceLayers(): void {
+    if (this.map.getSource(AIRSPACE_SOURCE)) return;
+    this.map.addSource(AIRSPACE_SOURCE, { type: "geojson", data: this.airspaceData, attribution: AIRSPACE_ATTRIBUTION });
+    // Labels need glyphs, which not every style has.
+    const hasGlyphs = Boolean(this.map.getStyle().glyphs);
+    for (const layer of airspaceLayers(AIRSPACE_SOURCE)) {
+      if (layer.type === "symbol" && !hasGlyphs) continue;
+      this.map.addLayer(layer);
+    }
+  }
+
   private addOverlays(): void {
+    this.addAirspaceLayers();
     if (!this.map.getSource(AREA)) {
       this.map.addSource(AREA, { type: "geojson", data: areaData(this.area) });
       this.map.addLayer({ id: `${AREA}-fill`, type: "fill", source: AREA, paint: { "fill-color": "#0b63ce", "fill-opacity": 0.12 } });
@@ -991,6 +1072,25 @@ export class MapView {
     this.map.on("click", (e) => {
       if (this.areaListener === null) handler({ lat: e.lngLat.lat, lon: e.lngLat.lng });
     });
+  }
+
+  /**
+   * Calls `handler` for a click on empty map: not on a photo or note pin, a search hit or a
+   * marker, not while waypoints are picked or an area is chosen. `point` is in pixels of the map.
+   */
+  onEmptyClick(handler: (at: LatLon, point: { x: number; y: number }) => void): void {
+    this.map.on("click", (e) => {
+      if (this.picking || this.areaListener !== null) return;
+      if ((e.originalEvent.target as Element | null)?.closest(".maplibregl-marker")) return;
+      if (this.visible.track && (this.photoPinAt(e.point) || this.notePinAt(e.point) !== null)) return;
+      if (this.visible.search && this.searchHitAt(e.point) !== null) return;
+      handler({ lat: e.lngLat.lat, lon: e.lngLat.lng }, { x: e.point.x, y: e.point.y });
+    });
+  }
+
+  /** Calls `handler` each time a new base style has been loaded. */
+  onStyleChange(handler: () => void): void {
+    this.styleListener = handler;
   }
 
   /** Cross-hair cursor while clicks set waypoints. */

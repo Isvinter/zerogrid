@@ -1,5 +1,6 @@
 //! Desktop shell. Contains wiring only; all logic lives in the `core-*` crates.
 
+mod airspace;
 mod build;
 mod close;
 mod commands;
@@ -74,11 +75,13 @@ fn main() -> ExitCode {
         .setup(|app| {
             let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
             let dir = data_dir(app)?;
+            commands::selftest_flightmap_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             app.manage(core);
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
             app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));
+            app.manage(airspace::AirspaceStore::new(&dir));
             app.manage(whisper::Whisper::default());
             app.manage(close::Closing::default());
             // Created here, not from the config: with a data directory override the
@@ -155,6 +158,8 @@ fn main() -> ExitCode {
             commands::selftest_tours,
             commands::selftest_flights,
             commands::selftest_flight_file,
+            commands::selftest_flightmap,
+            commands::selftest_flightmap_prepare,
             close::close_watched,
             close::close_answer,
             commands::selftest_close,
@@ -165,6 +170,9 @@ fn main() -> ExitCode {
             share::selftest_share,
             share::selftest_fetch,
             share::share_set_autostart,
+            airspace::airspace_overview,
+            airspace::airspace_update,
+            airspace::airspaces_at,
             transfer::transfer_pair_start,
             transfer::transfer_pair_close,
             transfer::transfer_pair_check,

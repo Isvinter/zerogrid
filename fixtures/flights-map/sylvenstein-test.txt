@@ -1,0 +1,20 @@
+* NOT REAL AIRSPACE - invented airspaces for the self-test OUTDOOR_SELFTEST_FLIGHTMAP.
+* They lie over the test region "Sylvenstein (Test)" and mean nothing in reality.
+AC D
+AY CTR
+AN Teststein CTR
+AL GND
+AH 3500ft
+DP 47:34:00 N 011:31:30 E
+DP 47:34:00 N 011:34:00 E
+DP 47:35:30 N 011:34:00 E
+DP 47:35:30 N 011:31:30 E
+AC C
+AY FIS
+AN Testinformation Sektor
+AL GND
+AH FL100
+DP 47:34:20 N 011:32:20 E
+DP 47:34:20 N 011:33:20 E
+DP 47:34:40 N 011:33:20 E
+DP 47:34:40 N 011:32:20 E
