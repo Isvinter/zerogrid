@@ -396,10 +396,6 @@ export class RegionsPanel {
             buttons.append(this.button(t("maps.update"), () => void this.install(region), "primary"));
           }
           buttons.append(this.enabledSwitch(region));
-          if (!region.enabled) {
-            item.classList.add("region-hidden");
-            meta.textContent += ` · ${t("maps.hidden")}`;
-          }
           buttons.append(this.button(t("maps.zoom"), () => this.host.showRegion(region)));
           if (region.buildable) {
             buttons.append(
@@ -427,6 +423,11 @@ export class RegionsPanel {
           pre.textContent = failure;
           details.append(summary, pre);
           item.append(details);
+        }
+        // Also while an update or rebuild runs, a hidden region shows that it stays hidden.
+        if (region.installed_version !== null && !region.enabled) {
+          item.classList.add("region-hidden");
+          meta.textContent += ` · ${t("maps.hidden")}`;
         }
         item.append(buttons);
         return item;

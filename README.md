@@ -320,7 +320,8 @@ Ausgabe; das ganze Protokoll liegt in `region-build/<id>/build.log`.
 
 Jede installierte Region hat den Schalter **Anzeigen**. Ausgeschaltet bleibt sie installiert und
 in der Liste (blass, „ausgeblendet“), liefert aber keine Kacheln, kein Routing, keine Höhen und
-keine Suchtreffer mehr; die Wahl bleibt über Neustart, Aktualisieren und „Neu bauen“ erhalten.
+keine Suchtreffer mehr; die Wahl bleibt über Neustart, Aktualisieren und „Neu bauen“ erhalten. Im Heimnetz
+bietet Base sie weiter an; iPhone und Sky haben ihren eigenen Schalter.
 
 ### Region in der App laden
 
