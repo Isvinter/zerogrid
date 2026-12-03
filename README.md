@@ -119,7 +119,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_SELFTEST_FLIGHTMAP=<ordner>` | `fixtures`: kopiert die Region `mini` und die erfundenen Lufträume `fixtures/flights-map/sylvenstein-test.txt` in den Datenordner, prüft die Regeln der automatischen Flugkarte, den Hinweis „Noch keine Lufträume geladen“, das Zeichnen der Lufträume, das Fenster nach einem Klick in die Kontrollzone (ohne die Kategorie `other`), dass in „Planen“ der Wegpunkt vor dem Fenster gilt, und die automatische Umschaltung beim Wählen eines Flugs in „Touren“ (zurück in „Karten“, kein Wechsel außerhalb der Regionen, Wahl von Hand gewinnt, Schalter aus), gibt das Ergebnis als JSON aus, beendet die App. Es lädt nichts aus dem Netz. Er legt Flüge und Dateien im Datenordner an und braucht deshalb eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_FLIGHTMAP=fixtures …` |
 | `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
 | `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
-| `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, blendet die Region mit „Anzeigen“ aus und wieder ein (Karte ohne und mit Offline-Quellen), löscht sie wieder, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>[;urlaub]` | wählt das Gebiet über die Oberfläche, mit `;urlaub` die Vorlage Urlaub (sonst Outdoor), baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_REPO=<ordner>` | Projektordner mit `scripts/build-region.sh` für „Region bauen“ (Standard: der Ordner, aus dem die App gebaut wurde) |
 | `OUTDOOR_BUILD_SCRIPT=<datei>` | anderes Bauskript (Tests, z. B. `crates/region-builder/tests/fixtures/fake-build.sh`) |
@@ -317,6 +317,11 @@ Selbst gebaute Regionen haben zusätzlich **Neu bauen** (frische OSM-Daten); **L
 entfernt auch ihre Beschreibung. Downloads und Zwischendateien teilt die App mit dem Skript
 (`data/` im Projektordner). Schlägt ein Bau fehl, zeigt die Liste die letzten Zeilen der
 Ausgabe; das ganze Protokoll liegt in `region-build/<id>/build.log`.
+
+Jede installierte Region hat den Schalter **Anzeigen**. Ausgeschaltet bleibt sie installiert und
+in der Liste (blass, „ausgeblendet“), liefert aber keine Kacheln, kein Routing, keine Höhen und
+keine Suchtreffer mehr; die Wahl bleibt über Neustart, Aktualisieren und „Neu bauen“ erhalten. Im Heimnetz
+bietet Base sie weiter an; iPhone und Sky haben ihren eigenen Schalter.
 
 ### Region in der App laden
 

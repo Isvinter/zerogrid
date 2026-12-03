@@ -250,6 +250,8 @@ export const de = {
   "maps.update": "Aktualisieren",
   "maps.cancel": "Abbrechen",
   "maps.show": "Anzeigen",
+  "maps.hidden": "ausgeblendet",
+  "maps.zoom": "Hinzoomen",
   "maps.delete": "Löschen",
   "maps.installed": "{name} ist installiert",
   "maps.deleted": "{name} wurde gelöscht",

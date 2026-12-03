@@ -582,6 +582,10 @@ td.bad {
   height: 12px;
   accent-color: var(--ink);
 }
+.region-hidden .flight-title,
+.region-hidden .flight-facts {
+  opacity: 0.5;
+}
 #regions-message:empty {
   display: none;
 }

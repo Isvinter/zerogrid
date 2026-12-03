@@ -293,8 +293,8 @@ export interface RegionInfo {
   template: MapTemplate;
   /** Regions of one group cover the same area with different templates. */
   group: string;
-  /** The map and routing use the region. */
-  enabled?: boolean;
+  /** The map, routing and search use the region; `true` for regions not installed. */
+  enabled: boolean;
 }
 
 /** A GeoJSON feature collection; the typings of GeoJSON itself are not a dependency. */
@@ -712,6 +712,7 @@ export const api = {
   regionInstall: (id: string) => invoke<unknown>("region_install", { id }),
   regionCancel: (id: string) => invoke<void>("region_cancel", { id }),
   regionDelete: (id: string) => invoke<void>("region_delete", { id }),
+  regionSetEnabled: (id: string, enabled: boolean) => invoke<void>("region_set_enabled", { id, enabled }),
   regionBuildCheck: () => invoke<BuildStatus>("region_build_check"),
   regionBuildPlan: (bbox: Bbox, template: MapTemplate) =>
     invoke<BuildPlan>("region_build_plan", { bbox, template }),

@@ -73,6 +73,13 @@ pub async fn region_cancel(app: State<'_, App>, id: String) -> CommandResult<()>
     Ok(())
 }
 
+/// Shows or hides an installed region without deleting it: a hidden region
+/// serves no tiles, routing, elevation or search. The choice is kept.
+#[tauri::command]
+pub async fn region_set_enabled(handle: AppHandle, id: String, enabled: bool) -> CommandResult<()> {
+    blocking(handle, move |app| app.set_region_enabled(&id, enabled)).await
+}
+
 // `region_delete` is in `build`: it also removes what a build left behind.
 
 // --- search -----------------------------------------------------------------

@@ -53,6 +53,9 @@ pub struct RegionEntry {
     pub version: String,
     pub installed_version: Option<String>,
     pub state: RegionState,
+    /// The map uses the region; `false` for an installed region the user hid.
+    /// Always `true` for regions not on this device.
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -176,6 +179,7 @@ pub fn list(
             version: region.manifest.version.clone(),
             installed_version: Some(region.manifest.version),
             state: RegionState::Installed,
+            enabled: region.enabled,
         })
         .collect();
     let mut catalog_error = None;
@@ -198,6 +202,7 @@ pub fn list(
                             version: offered.version,
                             installed_version: None,
                             state: RegionState::Available,
+                            enabled: true,
                         }),
                     }
                 }
@@ -354,6 +359,17 @@ pub fn cancel_download(app: &AppHandle, id: &str) {
     app.state::<Downloads>().cancel(id);
 }
 
+/// Shows or hides an installed region in the store in `dir`. A hidden region stays
+/// on the device but the map does not use it; the choice survives restarts and updates.
+pub fn set_enabled_in(dir: &Path, id: &str, enabled: bool) -> Result<(), MapsError> {
+    RegionStore::open(dir)?.set_enabled(id, enabled)
+}
+
+/// Shows or hides an installed region; the map follows with the next `offline_maps`.
+pub fn set_enabled(app: &AppHandle, id: &str, enabled: bool) -> Result<(), String> {
+    set_enabled_in(&maps_dir(app)?, id, enabled).map_err(|error| error.to_string())
+}
+
 /// Removes an installed region from this device.
 pub fn delete(app: &AppHandle, id: &str) -> Result<(), String> {
     if app.state::<Downloads>().is_running(id) {
@@ -506,6 +522,41 @@ mod tests {
         );
         assert_eq!(list.regions[0].version, "202611180000");
         assert_eq!(list.regions[1].installed_version, None);
+    }
+
+    #[test]
+    fn hidden_region_stays_listed_and_hidden_after_reopen() {
+        let (desktop, phone) = setup("hide");
+        set_enabled_in(&phone, "a", false).unwrap();
+        let store = RegionStore::open(&phone).unwrap();
+        let list = list(&store, &source(&desktop), &DefaultFetcher::new(), &[]);
+        let enabled: Vec<(&str, bool)> = list
+            .regions
+            .iter()
+            .map(|region| (region.id.as_str(), region.enabled))
+            .collect();
+        // Not installed regions count as shown.
+        assert_eq!(enabled, [("a", false), ("b", true)]);
+        // The map reads only the shown regions.
+        assert!(crate::maps::shown(&store).is_empty());
+
+        // An update keeps the region hidden.
+        let cancel = AtomicBool::new(false);
+        install(
+            &phone,
+            &source(&desktop),
+            "a",
+            &DefaultFetcher::new(),
+            &mut |_| {},
+            &cancel,
+        )
+        .unwrap();
+        assert!(!RegionStore::open(&phone).unwrap().installed()[0].enabled);
+
+        set_enabled_in(&phone, "a", true).unwrap();
+        let store = RegionStore::open(&phone).unwrap();
+        assert_eq!(crate::maps::shown(&store).len(), 1);
+        assert!(set_enabled_in(&phone, "missing", false).is_err());
     }
 
     #[test]

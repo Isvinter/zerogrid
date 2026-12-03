@@ -385,6 +385,13 @@ fn cancel_region_download(app: AppHandle, id: String) {
     share::cancel_download(&app, &id);
 }
 
+/// Shows or hides an installed region without deleting it. The page then calls
+/// `offline_maps`, as after deleting, so the map and the terrain follow.
+#[tauri::command]
+async fn set_region_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
+    share::set_enabled(&app, &id, enabled)
+}
+
 #[tauri::command]
 async fn delete_region(app: AppHandle, id: String) -> Result<(), String> {
     share::delete(&app, &id)
@@ -634,6 +641,7 @@ pub fn run() {
             download_region,
             cancel_region_download,
             delete_region,
+            set_region_enabled,
             dismiss_interrupted_session,
             send::paired_base,
             send::scan_pair_code,

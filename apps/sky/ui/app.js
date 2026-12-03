@@ -1396,6 +1396,29 @@ function showAirspaceFiles(files) {
   );
 }
 
+// "Anzeigen" on: the map uses the region. Off hides it without deleting it.
+function shownButton(region) {
+  const button = document.createElement("button");
+  button.className = "button region-shown";
+  button.textContent = "Anzeigen";
+  button.classList.toggle("on", region.enabled);
+  button.setAttribute("aria-pressed", String(region.enabled));
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await invoke("set_region_enabled", { id: region.id, enabled: !region.enabled });
+    } catch (error) {
+      $("regions-message").textContent = "Fehler: " + error;
+    }
+    // Set the style again even if it reads the same: a region inside the bounds of
+    // another changes neither the bounds nor the attribution, but its tiles.
+    currentStyle = null;
+    await updateMapStyle();
+    refreshRegions();
+  });
+  return button;
+}
+
 // Deleting cannot be undone, so it takes two taps (as for flights).
 function deleteAirspaceButton(name) {
   const row = document.createElement("div");
@@ -1524,6 +1547,10 @@ function regionElement(region) {
   const facts = document.createElement("div");
   facts.className = "flight-facts";
   const parts = [megabytes(region.sizeBytes), STATE_TEXT[region.state]];
+  if (region.installedVersion && !region.enabled) {
+    parts.push("ausgeblendet");
+    element.classList.add("region-hidden");
+  }
   if (region.installedVersion) parts.push("Stand " + versionDate(region.installedVersion));
   if (region.state === "updateAvailable") parts.push("neu: " + versionDate(region.version));
   facts.textContent = parts.join(" · ");
@@ -1548,7 +1575,7 @@ function regionElement(region) {
       const label = region.state === "available" ? "Laden" : "Aktualisieren";
       buttons.append(regionButton(label, () => startDownload(region)));
     }
-    if (region.installedVersion) buttons.append(deleteButton(region));
+    if (region.installedVersion) buttons.append(shownButton(region), deleteButton(region));
   }
   element.append(buttons);
   return element;

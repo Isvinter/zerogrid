@@ -769,3 +769,28 @@ fn address_table_is_compact_and_positions_round_trip() {
         "Marktstraße 14 a"
     );
 }
+
+#[test]
+fn fractional_house_number_found_exactly() {
+    let dir = tempfile_dir("fractional_house_num");
+    let mut street = entry(Kind::Street, "Hauptstraße", 47.76, 11.56);
+    street.town = Some("Lenggries".into());
+    let path = build_with_addresses(
+        &dir,
+        &[(
+            street,
+            vec![
+                ("15", 47.761, 11.561),
+                ("15 1/2", 47.762, 11.562),
+                ("16", 47.763, 11.563),
+            ],
+        )],
+    );
+    let index = SearchIndex::open(&path).unwrap();
+    let q = split_house_number("Hauptstraße 15 1/2").unwrap();
+    let hits = index.addresses(&q, (47.76, 11.56), 20).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "Hauptstraße 15 1/2");
+    assert_eq!((hits[0].lat, hits[0].lon), (47.762, 11.562));
+    assert_eq!(hits[0].asked_number, None);
+}

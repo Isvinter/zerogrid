@@ -203,6 +203,15 @@ pub fn dir(app: &AppHandle) -> Option<PathBuf> {
     crate::data_dir(app).map(|dir| dir.join("maps"))
 }
 
+/// The installed regions the map uses: all but the hidden ones.
+pub fn shown(store: &RegionStore) -> Vec<core_maps::InstalledRegion> {
+    store
+        .installed()
+        .into_iter()
+        .filter(|region| region.enabled)
+        .collect()
+}
+
 /// Reads the regions folder again and returns the regions and the style for them.
 pub fn reload(app: &AppHandle) -> Result<OfflineMaps, String> {
     let variant = load_style(app);
@@ -215,11 +224,7 @@ pub fn reload(app: &AppHandle) -> Result<OfflineMaps, String> {
         });
     };
     let store = RegionStore::open(&dir).map_err(|error| error.to_string())?;
-    let installed: Vec<_> = store
-        .installed()
-        .into_iter()
-        .filter(|region| region.enabled)
-        .collect();
+    let installed = shown(&store);
 
     let regions = installed
         .iter()

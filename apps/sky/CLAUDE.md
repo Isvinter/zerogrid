@@ -189,6 +189,9 @@ cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_OPE
 Offline-Kartenregionen liegen im Ordner `maps` (Desktop: Datenordner der App; zum Testen
 reicht dort ein Symlink auf eine Region von ZeroGrid Base). Der Desktop-Simulator fliegt über
 dem Brauneck, also in deren Testregion.
+In der Liste „Regionen“ (Seite Karte) hat jede installierte Region den Knopf „Anzeigen“:
+aus blendet sie aus, ohne sie zu löschen (blass, „ausgeblendet“; gemerkt in `maps/.disabled.json`
+von `core-maps`, bleibt über Neustart und Aktualisieren); die Karte und das Gelände nutzen sie dann nicht.
 
 Lufträume liegen im Ordner `airspace` neben `maps`: OpenAir-Dateien (`.txt`) oder
 openAIP-Exporte (`<land>_asp.geojson`). „Lufträume aktualisieren“ in den Einstellungen lädt
