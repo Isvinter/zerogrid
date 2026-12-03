@@ -4,6 +4,7 @@
 //! --geometry-types=point,linestring,polygon`. The input is read twice: first
 //! the places, so that every entry can name its town, then everything else.
 
+mod addresses;
 mod classify;
 mod streets;
 mod towns;
@@ -17,6 +18,7 @@ use core_maps::SearchInfo;
 use core_search::{Entry, Kind, SEARCH_FORMAT, SearchError, SearchWriter};
 use serde_json::Value;
 
+use addresses::{Group, Owner, Owners, RawAddress};
 use classify::Tags;
 use streets::Streets;
 use towns::{Located, Rank, Towns};
@@ -240,9 +242,12 @@ fn build_into(
         streets: 0,
         pois: 0,
         named_pois: 0,
+        addresses: 0,
+        addresses_dropped: 0,
     };
     let mut writer = SearchWriter::create(tmp, osm_timestamp)?;
     let mut towns = Towns::default();
+    let mut place_ids: Vec<(i64, String, (f64, f64))> = Vec::new();
     for place in places {
         towns.add(
             &place.name,
@@ -251,27 +256,38 @@ fn build_into(
             (place.lat, place.lon),
             place.radius,
         );
-        writer.add(&Entry {
+        let id = writer.add(&Entry {
             kind: Kind::Place,
             category: None,
             subtype: Some(place.rank.as_str().to_string()),
-            name: place.name,
+            name: place.name.clone(),
             alt_names: place.search_names,
             town: None,
             town_names: Vec::new(),
             lat: place.lat,
             lon: place.lon,
         })?;
+        place_ids.push((id, place.name, (place.lat, place.lon)));
         info.places += 1;
     }
 
     // Pass 2: POIs are written as they come, streets are merged first.
     let mut streets = Streets::default();
+    let mut raw: Vec<RawAddress> = Vec::new();
     read_features(input, &mut HashSet::new(), |f| {
         let Some((lat, lon)) = f.position else {
             return Ok(());
         };
         let name = classify::name(&f.tags).unwrap_or("");
+        if let Some(shown) = text_tag(&f.tags, "addr:housenumber") {
+            raw.push(RawAddress {
+                street: text_tag(&f.tags, "addr:street").map(str::to_string),
+                place: text_tag(&f.tags, "addr:place").map(str::to_string),
+                shown: shown.to_string(),
+                lat,
+                lon,
+            });
+        }
         if let Some((category, subtype)) = classify::poi(&f.tags) {
             let mut alt_names = classify::alt_names(&f.tags, name);
             // Without a name, the first other name is what the entry shows.
@@ -304,21 +320,75 @@ fn build_into(
         Ok(())
     })?;
 
-    for street in streets.into_merged() {
+    // Streets first, so that their ids are known to the addresses.
+    let merged: Vec<_> = streets.into_merged().collect();
+    let max_lat = merged
+        .iter()
+        .flat_map(|m| &m.vertices)
+        .map(|v| v.0)
+        .chain(raw.iter().map(|a| a.lat))
+        .chain(place_ids.iter().map(|p| p.2.0))
+        .fold(0.0_f64, |max, lat| max.max(lat.abs()));
+    let mut owners = Owners::new(max_lat);
+    for (id, name, at) in &place_ids {
+        owners.add_place(*id, name, *at);
+    }
+    for street in merged {
         let Located { town, town_names } = towns.locate(street.lat, street.lon);
-        writer.add(&Entry {
+        let id = writer.add(&Entry {
             kind: Kind::Street,
             category: None,
             subtype: None,
             town,
             town_names,
-            name: street.name,
+            name: street.name.clone(),
             alt_names: street.alt_names,
             lat: street.lat,
             lon: street.lon,
         })?;
+        owners.add_street(id, &street.name, &street.vertices);
         info.streets += 1;
+    }
+
+    let (assigned, groups) = owners.assign(&raw);
+    // Houses of an `addr:place` without a place become a street of that name.
+    let mut group_ids = Vec::with_capacity(groups.len());
+    for Group { name, lat, lon } in groups {
+        let Located { town, town_names } = towns.locate(lat, lon);
+        group_ids.push(writer.add(&Entry {
+            kind: Kind::Street,
+            category: None,
+            subtype: None,
+            name,
+            alt_names: Vec::new(),
+            town,
+            town_names,
+            lat,
+            lon,
+        })?);
+        info.streets += 1;
+    }
+    for (address, owner) in raw.iter().zip(assigned) {
+        let owner = match owner {
+            Owner::Entry(id) => id,
+            Owner::Group(group) => group_ids[group],
+            Owner::Dropped => {
+                info.addresses_dropped += 1;
+                continue;
+            }
+        };
+        if writer.add_address(owner, &address.shown, address.lat, address.lon)? {
+            info.addresses += 1;
+        }
     }
     writer.finish()?;
     Ok(info)
+}
+
+/// A tag value that is not blank.
+fn text_tag<'a>(tags: &'a Tags, key: &str) -> Option<&'a str> {
+    tags.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
 }

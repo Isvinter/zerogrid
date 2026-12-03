@@ -334,7 +334,8 @@ step_search() {
     nwr/amenity=fuel,pharmacy,restaurant,cafe,fast_food,bar,pub,biergarten,parking \
     nwr/shop \
     nwr/tourism=hotel,hostel,guest_house,motel,apartment,chalet,alpine_hut,camp_site,caravan_site,attraction,museum,viewpoint,gallery,zoo,theme_park \
-    nwr/historic=castle,monument,ruins,archaeological_site,fort,city_gate
+    nwr/historic=castle,monument,ruins,archaeological_site,fort,city_gate \
+    nwr/addr:housenumber
   osmium export --overwrite --add-unique-id=type_id -f geojsonseq \
     --geometry-types=point,linestring,polygon \
     --output "$BUILD/search.geojsonseq" "$BUILD/search.osm.pbf"

@@ -1,0 +1,220 @@
+//! Assigning house numbers to the streets and places they belong to.
+
+use std::collections::HashMap;
+
+use core_search::normalize;
+
+use crate::streets::{METRES_PER_DEGREE, find};
+use crate::towns::distance_m;
+
+/// How near a house must be to a street of its name (metres), and how near
+/// houses of one `addr:place` must be to belong together.
+const STREET_RANGE: f64 = 500.0;
+/// How near the place of `addr:place` must be (metres).
+const PLACE_RANGE: f64 = 5_000.0;
+
+/// A house number as found in the data.
+pub struct RawAddress {
+    /// `addr:street`.
+    pub street: Option<String>,
+    /// `addr:place`.
+    pub place: Option<String>,
+    /// The number as written.
+    pub shown: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Where an address goes.
+pub enum Owner {
+    /// The id of an existing street or place entry.
+    Entry(i64),
+    /// Index into the groups returned with the assignment.
+    Group(usize),
+    Dropped,
+}
+
+/// Houses around one `addr:place` name that have no place entry.
+pub struct Group {
+    /// The name as written by the first house.
+    pub name: String,
+    /// Where the group lies: the house closest to the mean of all.
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// A position, `(lat, lon)`.
+type Point = (f64, f64);
+
+/// Points by grid cell, cells wide enough that the 3x3 cells around a point
+/// hold everything within `range` metres.
+struct Grid<T> {
+    lat_cell: f64,
+    lon_cell: f64,
+    cells: HashMap<(i64, i64), Vec<(T, Point)>>,
+}
+
+impl<T: Copy> Grid<T> {
+    fn new(range: f64, max_lat: f64) -> Self {
+        let lat_cell = range / METRES_PER_DEGREE;
+        // A degree of longitude is shortest at the highest latitude.
+        let lon_cell = lat_cell / max_lat.abs().min(89.0).to_radians().cos();
+        Self {
+            lat_cell,
+            lon_cell,
+            cells: HashMap::new(),
+        }
+    }
+
+    fn cell(&self, (lat, lon): (f64, f64)) -> (i64, i64) {
+        (
+            (lat / self.lat_cell).floor() as i64,
+            (lon / self.lon_cell).floor() as i64,
+        )
+    }
+
+    fn insert(&mut self, item: T, at: (f64, f64)) {
+        let cell = self.cell(at);
+        self.cells.entry(cell).or_default().push((item, at));
+    }
+
+    /// The items within `range` metres of `at` with their distance.
+    fn within(&self, at: (f64, f64), range: f64) -> impl Iterator<Item = (T, f64)> + '_ {
+        let (row, col) = self.cell(at);
+        (row - 1..=row + 1)
+            .flat_map(move |r| (col - 1..=col + 1).map(move |c| (r, c)))
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .filter_map(move |&(item, p)| {
+                let d = distance_m(at.0, at.1, p.0, p.1);
+                (d <= range).then_some((item, d))
+            })
+    }
+
+    fn nearest(&self, at: (f64, f64), range: f64) -> Option<T> {
+        self.within(at, range)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(item, _)| item)
+    }
+}
+
+/// The streets and places addresses can belong to.
+pub struct Owners {
+    max_lat: f64,
+    /// Street corners by normalised name.
+    streets: HashMap<String, Grid<i64>>,
+    /// Places by normalised name: id and position.
+    places: HashMap<String, Vec<(i64, Point)>>,
+}
+
+impl Owners {
+    /// `max_lat` is the highest absolute latitude of anything that is added.
+    pub fn new(max_lat: f64) -> Self {
+        Self {
+            max_lat,
+            streets: HashMap::new(),
+            places: HashMap::new(),
+        }
+    }
+
+    pub fn add_place(&mut self, id: i64, name: &str, at: (f64, f64)) {
+        self.places
+            .entry(normalize(name))
+            .or_default()
+            .push((id, at));
+    }
+
+    pub fn add_street(&mut self, id: i64, name: &str, corners: &[(f64, f64)]) {
+        let max_lat = self.max_lat;
+        let grid = self
+            .streets
+            .entry(normalize(name))
+            .or_insert_with(|| Grid::new(STREET_RANGE, max_lat));
+        for &corner in corners {
+            grid.insert(id, corner);
+        }
+    }
+
+    /// Where each address goes, in the order of `addresses`, and the groups
+    /// that need an entry of their own.
+    pub fn assign(&self, addresses: &[RawAddress]) -> (Vec<Owner>, Vec<Group>) {
+        let mut owners: Vec<Owner> = Vec::with_capacity(addresses.len());
+        // Addresses that only have an `addr:place` nobody knows, by name.
+        let mut unplaced: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, a) in addresses.iter().enumerate() {
+            let at = (a.lat, a.lon);
+            let street = a
+                .street
+                .as_deref()
+                .and_then(|s| self.streets.get(&normalize(s)))
+                .and_then(|grid| grid.nearest(at, STREET_RANGE));
+            if let Some(id) = street {
+                owners.push(Owner::Entry(id));
+                continue;
+            }
+            let place = a.place.as_deref().filter(|p| !normalize(p).is_empty());
+            let Some(place) = place else {
+                owners.push(Owner::Dropped);
+                continue;
+            };
+            let key = normalize(place);
+            let known = self.places.get(&key).and_then(|list| {
+                list.iter()
+                    .map(|&(id, p)| (id, distance_m(a.lat, a.lon, p.0, p.1)))
+                    .filter(|&(_, d)| d <= PLACE_RANGE)
+                    .min_by(|x, y| x.1.total_cmp(&y.1))
+            });
+            if let Some((id, _)) = known {
+                owners.push(Owner::Entry(id));
+            } else {
+                owners.push(Owner::Dropped);
+                unplaced.entry(key).or_default().push(index);
+            }
+        }
+
+        let mut groups = Vec::new();
+        for members in unplaced.into_values() {
+            for group in self.connected(addresses, &members) {
+                let (lat, lon) = on_group(addresses, &group);
+                let name = addresses[group[0]].place.clone().unwrap_or_default();
+                for &index in &group {
+                    owners[index] = Owner::Group(groups.len());
+                }
+                groups.push(Group { name, lat, lon });
+            }
+        }
+        (owners, groups)
+    }
+
+    /// `members` split into groups of houses at most [`STREET_RANGE`] apart,
+    /// directly or through other houses.
+    fn connected(&self, addresses: &[RawAddress], members: &[usize]) -> Vec<Vec<usize>> {
+        let mut grid: Grid<usize> = Grid::new(STREET_RANGE, self.max_lat);
+        let mut parent: Vec<usize> = (0..members.len()).collect();
+        for (n, &index) in members.iter().enumerate() {
+            let at = (addresses[index].lat, addresses[index].lon);
+            for (other, _) in grid.within(at, STREET_RANGE) {
+                let (a, b) = (find(&mut parent, n), find(&mut parent, other));
+                parent[a] = b;
+            }
+            grid.insert(n, at);
+        }
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (n, &index) in members.iter().enumerate() {
+            groups.entry(find(&mut parent, n)).or_default().push(index);
+        }
+        groups.into_values().collect()
+    }
+}
+
+/// The house closest to the mean of the group.
+fn on_group(addresses: &[RawAddress], group: &[usize]) -> (f64, f64) {
+    let n = group.len() as f64;
+    let lat = group.iter().map(|&i| addresses[i].lat).sum::<f64>() / n;
+    let lon = group.iter().map(|&i| addresses[i].lon).sum::<f64>() / n;
+    group
+        .iter()
+        .map(|&i| (addresses[i].lat, addresses[i].lon))
+        .min_by(|a, b| distance_m(lat, lon, a.0, a.1).total_cmp(&distance_m(lat, lon, b.0, b.1)))
+        .unwrap_or((lat, lon))
+}
