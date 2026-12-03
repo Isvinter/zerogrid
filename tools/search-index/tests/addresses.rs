@@ -225,3 +225,20 @@ fn poi_with_address_stays_poi_and_is_address() {
     assert!(pois.iter().any(|h| h.kind == Kind::Poi));
     assert_eq!(addresses(&index, "Marktstraße 3", (48.0, 11.0)).len(), 1);
 }
+
+#[test]
+fn area_tagged_as_place_with_address_is_not_a_place() {
+    let area = json!({
+        "type": "Feature",
+        "id": "a200",
+        "properties": { "place": "village", "name": "Flaeche", "addr:housenumber": "1" },
+        "geometry": { "type": "Polygon", "coordinates": [[
+            [11.0, 48.0], [11.001, 48.0], [11.001, 48.001], [11.0, 48.001], [11.0, 48.0]
+        ]] },
+    });
+    let (_, info) = built(
+        "area-place",
+        &[place(1, "village", "Echtdorf", 48.1, 11.1), area],
+    );
+    assert_eq!(info.places, 1);
+}

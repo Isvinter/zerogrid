@@ -217,6 +217,10 @@ fn build_into(
     // Pass 1: the places. A feature that is also a POI counts as POI only.
     let mut places: Vec<Place> = Vec::new();
     read_features(input, &mut HashSet::new(), |f| {
+        // Only nodes are places; other objects reach this pass for their address.
+        if !f.id.as_deref().is_some_and(|id| id.starts_with('n')) {
+            return Ok(());
+        }
         if let (Some((radius, rank)), Some(name), Some((lat, lon)), None) = (
             classify::place(&f.tags),
             classify::name(&f.tags),
