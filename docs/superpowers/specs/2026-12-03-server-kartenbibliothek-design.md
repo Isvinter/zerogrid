@@ -1,6 +1,6 @@
 # Entwurf: ZeroGrid Server – Kartenbibliothek (erste Version)
 
-Stand: 2026-12-03 · Status: Entwurf, wartet auf Freigabe
+Stand: 2026-12-03 · Status: freigegeben
 
 ## Anlass und Ziel
 
@@ -122,8 +122,8 @@ zugestimmt hat; Einzelheiten, die erst beim Schreiben entstanden sind, sind als
   Abhängigkeiten sind entsprechend zu wählen; der musl-Bau wird in Meilenstein 1 einmal
   wirklich ausgeführt und gestartet. (Festlegung Claude.) `core-maps` zieht über `ureq`
   mit rustls das Paket `ring` herein, das für musl einen C-Compiler braucht (`musl-tools`).
-  Ob das auf dem Entwicklungsrechner installiert wird, entscheidet der Nutzer; sonst wird
-  der Server später auf dem Surface selbst gebaut und der musl-Bau entfällt.
+  Entscheidung des Nutzers (2026-12-03): statisch bauen; `musl-tools` und das Rust-Ziel
+  `x86_64-unknown-linux-musl` sind auf dem Entwicklungsrechner installiert.
 - Konfiguration in einer TOML-Datei, Pfad als Argument (`zerogrid-server --config <datei>`):
 
   | Eintrag | Bedeutung | Standard |
