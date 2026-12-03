@@ -349,6 +349,25 @@ Die Schätzung (20 MB je 1 000 km², aus Alpenraum-Ost Urlaub: 2,49 GB auf etwa 
 liegt bei Cusco knapp um den Faktor 2 zu hoch. Cusco ist dünn bebaut, Alpenraum-Ost dicht;
 der Faktor bleibt, bis ein dichteres Gebiet mittlerer Größe gemessen ist.
 
+## Hausnummern und PLZ in Trail (2026-12-03)
+
+Nachtrag zu PR #26 auf dem Mac. Bindings mit `apps/trail/scripts/build-core.sh` neu erzeugt;
+`cargo test -p core-search -p core-app -p core-ffi -p core-maps` und alle 167 Unit-Tests von
+Trail im Simulator (iPhone 17) grün.
+
+iPhone 13 Pro Max, Debug-Build, Region `noerdliches-alpenvorland-nordtirol` aus Base über das
+WLAN übertragen (`search.sqlite` 19,9 MB, `addresses = 1`, 482 201 Adressen, 463 PLZ-Einträge).
+Handtest durch den Nutzer, alle Punkte bestanden:
+
+- Genaue Adresse (`Marktstraße 12 Bad Tölz`, `Bahnhofstraße 11a Lenggries`), fehlende Nummer mit
+  Hinweis „Nr. … nicht gefunden“ (`Marktstraße 99 Bad Tölz`, `Bahnhofstraße 3 Lenggries`),
+  `addr:place`-Adresse (`Dorf 71/4a Jachenau`), eingefügte Adresse mit PLZ.
+- PLZ allein (`83646`) und mit Ort (`6020 Innsbruck`) stehen ganz oben; `Bad Tölz` unverändert.
+- Hausnummern auf der Karte ab Zoom 17, in hellem und dunklem Modus gut lesbar.
+
+Offen (Linux): `15 1/2` steht in der Datei als Nummer `151/2`; die Eingabe „15 1/2“ findet die
+Adresse deshalb vermutlich nicht genau.
+
 ## Rohdaten
 
 ```
