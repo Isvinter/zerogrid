@@ -169,25 +169,23 @@ fn housenumber_position(style: &Value) -> Option<usize> {
         })
 }
 
-fn position_of(style: &Value, id: &str) -> usize {
-    style["layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|layer| layer["id"] == id)
-        .unwrap()
-}
-
 #[test]
 fn housenumbers_from_zoom_17() {
     for name in ["topo-summer", "topo-winter"] {
         let filled = fill(name, Some(BOUNDS), &[], Contours::Omit);
         let at =
             housenumber_position(&filled).unwrap_or_else(|| panic!("{name}: no house numbers"));
-        assert!(
-            at < position_of(&filled, "road-label"),
-            "{name}: above road names"
-        );
+        // Placed last of all labels, so path names and route refs win.
+        let first_other = filled["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter(|(i, layer)| *i != at && layer["type"] == "symbol")
+            .map(|(i, _)| i)
+            .min()
+            .unwrap();
+        assert!(at < first_other, "{name}: below every other label layer");
     }
     let flying = fill("flying", Some(BOUNDS), &[], Contours::Omit);
     assert!(

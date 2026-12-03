@@ -1990,6 +1990,29 @@
    }
   },
   {
+   "id": "housenumber",
+   "type": "symbol",
+   "source": "basemap",
+   "source-layer": "housenumber",
+   "minzoom": 17,
+   "layout": {
+    "text-field": [
+     "get",
+     "housenumber"
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": 10,
+    "text-allow-overlap": false
+   },
+   "paint": {
+    "text-color": "#555",
+    "text-halo-color": "rgba(255,255,255,0.85)",
+    "text-halo-width": 1.2
+   }
+  },
+  {
    "id": "contour-label",
    "type": "symbol",
    "source": "contours",
@@ -2180,29 +2203,6 @@
     ],
     "text-halo-color": "#ffffff",
     "text-halo-width": 1.6
-   }
-  },
-  {
-   "id": "housenumber",
-   "type": "symbol",
-   "source": "basemap",
-   "source-layer": "housenumber",
-   "minzoom": 17,
-   "layout": {
-    "text-field": [
-     "get",
-     "housenumber"
-    ],
-    "text-font": [
-     "Noto Sans Regular"
-    ],
-    "text-size": 10,
-    "text-allow-overlap": false
-   },
-   "paint": {
-    "text-color": "#555",
-    "text-halo-color": "rgba(255,255,255,0.85)",
-    "text-halo-width": 1.2
    }
   },
   {
