@@ -199,3 +199,25 @@ fn import_route_over_http() {
     assert_eq!(core.remote_routes().unwrap()[0].state, "up_to_date");
     assert!(core.saved_routes().unwrap().iter().any(|r| r.id == id));
 }
+
+#[test]
+fn server_source_is_normalised_and_listed() {
+    let (_desktop, _server, source) = desktop("server-source");
+    let (core, _) = phone("server-source");
+    assert_eq!(core.server_source().unwrap(), "");
+    assert_eq!(
+        core.set_server_source("10.8.0.1:8770".into()).unwrap(),
+        "http://10.8.0.1:8770/"
+    );
+    assert_eq!(core.server_source().unwrap(), "http://10.8.0.1:8770/");
+
+    core.set_catalog_source(source).unwrap();
+    let list = core.regions().unwrap();
+    assert_eq!(list.server_source, "http://10.8.0.1:8770/");
+    assert!(list.server_error.is_some());
+    assert_eq!(list.catalog_error, None);
+    assert_eq!(list.regions.len(), 1);
+
+    assert_eq!(core.set_server_source(" ".into()).unwrap(), "");
+    assert_eq!(core.regions().unwrap().server_error, None);
+}

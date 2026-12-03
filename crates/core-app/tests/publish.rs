@@ -2,10 +2,12 @@
 
 mod common;
 
+use common::{closed_port, install_mini, install_mini_version, server};
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use core_app::{
@@ -13,8 +15,7 @@ use core_app::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use zerogrid_server::Config;
-use zerogrid_server::testing::{RunningServer, spawn};
+use zerogrid_server::testing::RunningServer;
 
 const MINI_VERSION: &str = "202611130000";
 const MINI_SIZE: u64 = 842_866;
@@ -27,52 +28,10 @@ fn temp(name: &str) -> PathBuf {
     dir
 }
 
-fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/regions/mini")
-}
-
-/// A server on a free port with its own library; returns it and its key.
-fn server(name: &str) -> (RunningServer, String) {
-    let key = zerogrid_server::new_key().unwrap();
-    let config = Config {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        library: temp(&format!("{name}-library")),
-        upload_key: key.clone(),
-        keep_old_hours: 24,
-        min_free_mb: 0,
-    };
-    (spawn(config).unwrap(), key)
-}
-
 /// An app with its own data folder.
 fn open_app(name: &str) -> (App, PathBuf) {
     let dir = temp(name);
     (common::open(&dir), dir)
-}
-
-/// Installs a copy of the mini fixture whose manifest is changed by `edit`.
-fn install_mini(app: &App, dir: &Path, edit: impl FnOnce(&mut Value)) {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let package = dir.join(format!("package-{}", NEXT.fetch_add(1, Ordering::SeqCst)));
-    std::fs::create_dir_all(&package).unwrap();
-    for entry in std::fs::read_dir(fixture()).unwrap() {
-        let path = entry.unwrap().path();
-        std::fs::copy(&path, package.join(path.file_name().unwrap())).unwrap();
-    }
-    let manifest_path = package.join("manifest.json");
-    let mut manifest: Value =
-        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
-    edit(&mut manifest);
-    std::fs::write(
-        &manifest_path,
-        serde_json::to_string_pretty(&manifest).unwrap(),
-    )
-    .unwrap();
-    app.install_local_region(&package).unwrap();
-}
-
-fn install_mini_version(app: &App, dir: &Path, version: &str) {
-    install_mini(app, dir, |manifest| manifest["version"] = version.into());
 }
 
 fn connect(app: &App, server: &RunningServer, key: &str) {
@@ -111,14 +70,6 @@ fn catalog_versions(server: &RunningServer) -> Vec<(String, String)> {
             )
         })
         .collect()
-}
-
-/// A port nothing listens on.
-fn closed_port() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    format!("http://{address}/")
 }
 
 /// Something that answers every request with `status` and an HTML page.

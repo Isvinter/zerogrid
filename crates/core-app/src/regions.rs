@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_maps::{DefaultFetcher, InstalledRegion, Layer, MapsError, Progress, RegionStore, Tile};
+use core_maps::{
+    CATALOG_CONNECT_TIMEOUT, DefaultFetcher, InstalledRegion, Layer, MapsError, Progress,
+    RegionStore, Tile, read_offers,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::AppError;
@@ -15,6 +18,8 @@ use crate::app::{App, now_ms};
 
 /// Settings key holding the catalog location (a URL or a directory).
 const CATALOG_SOURCE_KEY: &str = "maps.catalog_source";
+/// Settings key holding the address of the map package server (a URL).
+const SERVER_SOURCE_KEY: &str = "maps.server_source";
 /// Settings key holding the port of the home-network share.
 const SHARE_PORT_KEY: &str = "share.port";
 /// Settings key: whether Base switches the share on when it starts.
@@ -28,6 +33,8 @@ pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 pub(crate) struct Maps {
     store: RegionStore,
     fetcher: DefaultFetcher,
+    /// Reads catalogs; gives up on an unreachable source sooner than downloads do.
+    catalog_fetcher: DefaultFetcher,
     /// Cancel flags of the downloads in progress, by region id.
     downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Directory with the definitions (`<id>.json`) of regions that can be
@@ -41,6 +48,7 @@ impl Maps {
             definitions: definitions.to_path_buf(),
             store: RegionStore::open(dir)?,
             fetcher: DefaultFetcher::new(),
+            catalog_fetcher: DefaultFetcher::with_connect_timeout(CATALOG_CONNECT_TIMEOUT),
             downloads: Mutex::default(),
         })
     }
@@ -174,6 +182,10 @@ pub struct RegionsOverview {
     pub source: String,
     /// Why the catalog could not be read, if so. Installed regions are listed regardless.
     pub catalog_error: Option<String>,
+    /// Address of the map package server; empty if none is configured.
+    pub server_source: String,
+    /// Why the server's catalog could not be read, if so.
+    pub server_error: Option<String>,
     pub regions: Vec<RegionInfo>,
     /// Attribution lines of all enabled regions, without duplicates.
     pub attribution: Vec<String>,
@@ -203,6 +215,37 @@ impl App {
             .inner()
             .storage
             .set_setting(CATALOG_SOURCE_KEY, source.trim(), now_ms())?)
+    }
+
+    /// The configured address of the map package server; empty if none is set.
+    pub fn server_source(&self) -> Result<String, AppError> {
+        Ok(self
+            .shared
+            .inner()
+            .storage
+            .setting(SERVER_SOURCE_KEY)?
+            .unwrap_or_default())
+    }
+
+    /// Sets the address of the map package server; empty clears it. Unrelated
+    /// to the publish target of Base.
+    pub fn set_server_source(&self, source: &str) -> Result<(), AppError> {
+        Ok(self
+            .shared
+            .inner()
+            .storage
+            .set_setting(SERVER_SOURCE_KEY, source.trim(), now_ms())?)
+    }
+
+    /// The addresses to read catalogs from: Base, then the server, which is
+    /// left out if it is the same as Base.
+    fn map_sources(&self) -> Result<(String, String), AppError> {
+        let base = self.catalog_source()?;
+        let mut server = self.server_source()?;
+        if server == base {
+            server.clear();
+        }
+        Ok((base, server))
     }
 
     /// The port the home-network share listens on.
@@ -247,14 +290,16 @@ impl App {
     pub fn regions(&self) -> Result<RegionsOverview, AppError> {
         let maps = &self.shared.maps;
         let source = self.catalog_source()?;
-        let (catalog, catalog_error) = if source.is_empty() {
-            (Vec::new(), None)
-        } else {
-            match maps.store.catalog(&source, &maps.fetcher) {
-                Ok(catalog) => (catalog.regions, None),
-                Err(e) => (Vec::new(), Some(e.to_string())),
-            }
+        let (base, server) = self.map_sources()?;
+        let offers = read_offers(&[&base, &server], &maps.catalog_fetcher);
+        let error_of = |address: &str| {
+            (!address.is_empty())
+                .then(|| offers.errors.iter().find(|e| e.source == address))
+                .flatten()
+                .map(|e| e.reason.clone())
         };
+        let (catalog_error, server_error) = (error_of(&base), error_of(&server));
+        let catalog: Vec<_> = offers.regions.into_iter().map(|o| o.entry).collect();
         let MapOverview {
             regions: installed,
             attribution,
@@ -323,6 +368,8 @@ impl App {
         Ok(RegionsOverview {
             source,
             catalog_error,
+            server_source: self.server_source()?,
+            server_error,
             regions,
             attribution,
             installed_bounds,
@@ -428,10 +475,17 @@ impl App {
     /// where it stopped when this is called again.
     pub fn install_region(&self, id: &str) -> Result<InstalledRegion, AppError> {
         let maps = &self.shared.maps;
-        let source = self.catalog_source()?;
-        if source.is_empty() {
+        let (base, server) = self.map_sources()?;
+        if base.is_empty() && server.is_empty() {
             return Err(AppError::NoCatalog);
         }
+        let offers = read_offers(&[&base, &server], &maps.catalog_fetcher);
+        let source = offers
+            .regions
+            .into_iter()
+            .find(|offer| offer.entry.id == id)
+            .map(|offer| offer.source)
+            .ok_or_else(|| MapsError::UnknownRegion(id.to_string()))?;
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut downloads = maps.downloads();

@@ -28,6 +28,10 @@ pub struct RegionList {
     pub source: String,
     /// Why the catalog could not be read; installed regions are listed anyway.
     pub catalog_error: Option<String>,
+    /// The address of the map package server; empty if none is set.
+    pub server_source: String,
+    /// Why the server's catalog could not be read; the rest is listed anyway.
+    pub server_error: Option<String>,
     pub regions: Vec<RegionEntry>,
 }
 
@@ -124,6 +128,18 @@ impl CoreApp {
         Ok(source)
     }
 
+    pub fn server_source(&self) -> Result<String, CoreError> {
+        Ok(self.app.server_source()?)
+    }
+
+    /// Stores the address of the map package server (blank clears it) and
+    /// returns what was stored.
+    pub fn set_server_source(&self, source: String) -> Result<String, CoreError> {
+        let source = normalise_source(&source);
+        self.app.set_server_source(&source)?;
+        Ok(source)
+    }
+
     /// The regions on the device and in the catalog. Reads the catalog and
     /// blocks until it is read or has failed.
     pub fn regions(&self) -> Result<RegionList, CoreError> {
@@ -131,6 +147,8 @@ impl CoreApp {
         Ok(RegionList {
             source: overview.source,
             catalog_error: overview.catalog_error,
+            server_source: overview.server_source,
+            server_error: overview.server_error,
             regions: overview.regions.into_iter().filter_map(entry).collect(),
         })
     }

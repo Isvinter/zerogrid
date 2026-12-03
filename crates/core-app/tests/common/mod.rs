@@ -3,8 +3,14 @@
 pub mod phone;
 
 use std::f64::consts::PI;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::Value;
+use zerogrid_server::Config;
+use zerogrid_server::testing::{RunningServer, spawn};
 
 use core_app::{App, AppListener, RecordingStatus};
 use core_location::{Fix, SourceStatus};
@@ -190,4 +196,54 @@ pub fn app_with_mini(name: &str) -> (App, PathBuf) {
     let app = open(&dir);
     app.install_local_region(&package).unwrap();
     (app, dir)
+}
+
+pub fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/regions/mini")
+}
+
+/// A server on a free port with its own library; returns it and its key.
+pub fn server(name: &str) -> (RunningServer, String) {
+    let key = zerogrid_server::new_key().unwrap();
+    let config = Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        library: temp_dir(&format!("{name}-library")),
+        upload_key: key.clone(),
+        keep_old_hours: 24,
+        min_free_mb: 0,
+    };
+    (spawn(config).unwrap(), key)
+}
+
+/// Installs a copy of the mini fixture whose manifest is changed by `edit`.
+pub fn install_mini(app: &App, dir: &Path, edit: impl FnOnce(&mut Value)) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let package = dir.join(format!("package-{}", NEXT.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&package).unwrap();
+    for entry in std::fs::read_dir(fixture()).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, package.join(path.file_name().unwrap())).unwrap();
+    }
+    let manifest_path = package.join("manifest.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    edit(&mut manifest);
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    app.install_local_region(&package).unwrap();
+}
+
+pub fn install_mini_version(app: &App, dir: &Path, version: &str) {
+    install_mini(app, dir, |manifest| manifest["version"] = version.into());
+}
+
+/// A port nothing listens on.
+pub fn closed_port() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    format!("http://{address}/")
 }
