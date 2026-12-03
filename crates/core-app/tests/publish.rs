@@ -754,3 +754,97 @@ fn cancel_ends_publishing_soon_in_every_phase() {
 fn publish_with(app: &App, id: &str, cancel: &AtomicBool) -> Result<(), AppError> {
     app.publish_region(id, false, &mut |_| {}, cancel)
 }
+
+/// A listener that keeps the head of every request. Answers like a ZeroGrid
+/// server if `zerogrid`, else with an HTML page to everything.
+fn recording_server(zerogrid: bool) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = heads.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                match stream.read(&mut byte) {
+                    Ok(1) => head.push(byte[0]),
+                    _ => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&head).to_string();
+            let request = head.lines().next().unwrap_or("").to_string();
+            kept.lock().unwrap().push(head);
+            let (status, body) = if !zerogrid {
+                ("200 OK", "<html><body>Hello</body></html>")
+            } else if request.starts_with("GET /api/v1/status ") {
+                ("200 OK", r#"{"api":1,"free_bytes":1000}"#)
+            } else if request.starts_with("GET /catalog.json ") {
+                ("200 OK", r#"{"format":1,"regions":[]}"#)
+            } else {
+                ("404 Not Found", r#"{"error":"not_found"}"#)
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (url, heads)
+}
+
+fn has_key(head: &str) -> bool {
+    head.lines().any(|line| {
+        line.split_once(':')
+            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("authorization"))
+    })
+}
+
+/// The status probe and the catalog go without the key; the key check, which
+/// only comes after the probe found a ZeroGrid server, carries it.
+#[test]
+fn key_goes_only_with_requests_that_need_it() {
+    let (app, dir) = open_app("key-header");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    let (url, heads) = recording_server(true);
+    app.set_publish_target(&url, "a-key-for-the-header-test-0123456789")
+        .unwrap();
+    assert_eq!(overview_of(&app).problem, None);
+    let heads = heads.lock().unwrap().clone();
+    let first_line = |head: &String| head.lines().next().unwrap_or("").to_string();
+    let lines: Vec<String> = heads.iter().map(first_line).collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].starts_with("GET /api/v1/status "), "{lines:?}");
+    for head in &heads {
+        let line = first_line(head);
+        let needs = line.starts_with("DELETE /api/v1/uploads/");
+        assert_eq!(has_key(head), needs, "{line}");
+    }
+    assert!(lines.iter().any(|l| l.starts_with("GET /catalog.json ")));
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("DELETE /api/v1/uploads/"))
+    );
+}
+
+/// An address that is no ZeroGrid server never sees the key: neither from
+/// "Verbindung prüfen" nor from publishing.
+#[test]
+fn key_never_goes_to_something_else() {
+    let (app, dir) = open_app("key-elsewhere");
+    install_mini_version(&app, &dir, MINI_VERSION);
+    let (url, heads) = recording_server(false);
+    app.set_publish_target(&url, "a-key-for-the-header-test-0123456789")
+        .unwrap();
+    assert_eq!(overview_of(&app).problem, Some(ServerProblem::NotAServer));
+    assert_eq!(
+        publish(&app, "mini").unwrap_err().code(),
+        "publish_not_a_server"
+    );
+    let heads = heads.lock().unwrap().clone();
+    assert_eq!(heads.len(), 2, "{heads:?}");
+    assert!(heads.iter().all(|head| !has_key(head)));
+}

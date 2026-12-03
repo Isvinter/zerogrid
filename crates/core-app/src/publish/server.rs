@@ -167,6 +167,13 @@ fn run(
     }
 }
 
+/// Whether a request to `path` needs the key. The status probe and the
+/// catalog are read without one, so the key never goes to an address that has
+/// not yet shown itself as a ZeroGrid server.
+fn needs_key(path: &str) -> bool {
+    path.starts_with("api/v1/") && path != "api/v1/status"
+}
+
 impl Server {
     pub(super) fn new(address: String, key: String) -> Server {
         Server {
@@ -176,11 +183,15 @@ impl Server {
         }
     }
 
-    /// A request to `path` (relative to the address), with the key.
+    /// A request to `path` (relative to the address), with the key if the
+    /// path needs it.
     fn request(&self, method: &str, path: &str) -> http::request::Builder {
         let request = http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.address));
+        if !needs_key(path) {
+            return request;
+        }
         // A key that cannot be a header is sent as none: the server says 401.
         match http::HeaderValue::from_str(&format!("Bearer {}", self.key)) {
             Ok(mut value) if !self.key.is_empty() => {
