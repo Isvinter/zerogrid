@@ -306,7 +306,8 @@ async fn package_file(
         );
     let (response, from) = match start {
         None => (response.status(StatusCode::OK), 0),
-        Some(from) if from > len => {
+        // Also `from == len`: an empty range cannot be described.
+        Some(from) if from >= len => {
             return Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{len}"))
@@ -318,11 +319,7 @@ async fn package_file(
             if let Err(e) = file.seek(SeekFrom::Start(from)).await {
                 return io_error(e);
             }
-            let range = if from < len {
-                format!("bytes {from}-{}/{len}", len - 1)
-            } else {
-                format!("bytes */{len}")
-            };
+            let range = format!("bytes {from}-{}/{len}", len - 1);
             let response = response
                 .status(StatusCode::PARTIAL_CONTENT)
                 .header(header::CONTENT_RANGE, range);
@@ -390,6 +387,11 @@ async fn put_file(
     };
     let Ok(Query(Offset { offset })) = offset else {
         return error(StatusCode::BAD_REQUEST, "invalid_offset");
+    };
+    // Held until this request ends in any way, a dropped connection included.
+    let _writing = match app.library.claim_upload_file(&id, &version, &name) {
+        Ok(guard) => guard,
+        Err(e) => return library_error(e),
     };
     let library = app.library.clone();
     let target = blocking(move || library.upload_target(&id, &version, &name, offset)).await;
@@ -466,7 +468,13 @@ async fn append(
     }
 }
 
-async fn commit(State(app): State<App>, Path((id, version)): Path<(String, String)>) -> Response {
+async fn commit(
+    State(app): State<App>,
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Response {
+    let Ok(Path((id, version))) = path else {
+        return error(StatusCode::NOT_FOUND, "unknown_upload");
+    };
     match blocking(move || app.library.commit(&id, &version, SystemTime::now())).await {
         Ok(()) => reply(StatusCode::OK, json!({"published": true})),
         Err(e) => library_error(e),
@@ -475,15 +483,24 @@ async fn commit(State(app): State<App>, Path((id, version)): Path<(String, Strin
 
 async fn abort_upload(
     State(app): State<App>,
-    Path((id, version)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
 ) -> Response {
+    let Ok(Path((id, version))) = path else {
+        return error(StatusCode::NOT_FOUND, "unknown_upload");
+    };
     match blocking(move || app.library.abort_upload(&id, &version)).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => library_error(e),
     }
 }
 
-async fn remove_package(State(app): State<App>, Path(id): Path<String>) -> Response {
+async fn remove_package(
+    State(app): State<App>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Ok(Path(id)) = path else {
+        return error(StatusCode::NOT_FOUND, "unknown_package");
+    };
     match blocking(move || app.library.remove_package(&id, SystemTime::now())).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => library_error(e),
@@ -540,6 +557,7 @@ fn library_error(e: LibraryError) -> Response {
             json!({"error": "wrong_offset", "received": received}),
         ),
         LibraryError::TooLarge => error(StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+        LibraryError::UploadBusy => error(StatusCode::CONFLICT, "upload_busy"),
         LibraryError::FilesRejected(files) => reply(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({"error": "files_rejected", "files": files}),

@@ -462,3 +462,148 @@ fn removed_package_leaves_catalog_and_is_404_for_unknown_id() {
         assert_eq!(reply.json(), json!({"error": "unknown_package"}));
     }
 }
+
+/// Opens a `PUT` of the whole of `data` to `name` and sends only `sent` of it.
+fn start_put(server: &TestServer, name: &str, data: &[u8], sent: usize) -> TcpStream {
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    let head = format!(
+        "PUT {} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        put_path(V1, name, 0),
+        server.key,
+        data.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&data[..sent]).unwrap();
+    stream.flush().unwrap();
+    stream
+}
+
+#[test]
+fn second_put_to_a_file_being_written_is_409_upload_busy() {
+    let server = TestServer::start();
+    let files = small_files();
+    let m = manifest(V1, &as_refs(&files));
+    server.begin(&m);
+    let data = &files[0].1;
+    let half = data.len() / 2;
+
+    let mut first = start_put(&server, "basemap.pmtiles", data, half);
+    eventually("the first half is stored", || {
+        server.received(&m)[0].1 == half as u64
+    });
+    for offset in [0, half as u64] {
+        let second = server.put(V1, "basemap.pmtiles", offset, &data[half..]);
+        assert_eq!(second.status, 409, "{}", text(&second));
+        assert_eq!(second.json(), json!({"error": "upload_busy"}));
+    }
+    // Other files of the upload are not blocked.
+    assert_eq!(server.put(V1, "dem.pmtiles", 0, &files[1].1).status, 200);
+
+    first.write_all(&data[half..]).unwrap();
+    let mut reply = Vec::new();
+    std::io::Read::read_to_end(&mut first, &mut reply).unwrap();
+    let reply = common::parse_reply(&reply);
+    assert_eq!(reply.status, 200, "{}", text(&reply));
+    assert_eq!(reply.json(), json!({"received": data.len()}));
+    assert_eq!(server.commit(V1).status, 200);
+    assert_eq!(
+        server
+            .get(&format!("/packages/mini/{V1}/basemap.pmtiles"))
+            .body,
+        *data
+    );
+}
+
+#[test]
+fn dropped_put_releases_the_file() {
+    let server = TestServer::start();
+    let files = small_files();
+    let m = manifest(V1, &as_refs(&files));
+    server.begin(&m);
+    let data = &files[0].1;
+
+    drop(start_put(&server, "basemap.pmtiles", data, 1000));
+    let mut rest = None;
+    eventually("a new PUT is accepted", || {
+        let received = server.received(&m)[0].1;
+        let reply = server.put(V1, "basemap.pmtiles", received, &data[received as usize..]);
+        let accepted = reply.status == 200;
+        if !accepted {
+            assert_eq!(reply.json()["error"], "upload_busy", "{}", text(&reply));
+        }
+        rest = Some(reply);
+        accepted
+    });
+    assert_eq!(rest.unwrap().json(), json!({"received": data.len()}));
+    assert_eq!(server.put(V1, "dem.pmtiles", 0, &files[1].1).status, 200);
+    assert_eq!(server.commit(V1).status, 200);
+}
+
+#[test]
+fn overlong_file_never_blocks_an_upload() {
+    let server = TestServer::start();
+    let files = small_files();
+    let m = manifest(V1, &as_refs(&files));
+    server.begin(&m);
+    let data = &files[0].1;
+    let part = server
+        .dir
+        .path()
+        .join(format!("library/uploads/mini/{V1}/basemap.pmtiles.part"));
+    let overlong = [data.as_slice(), b"spare"].concat();
+
+    // Found when resuming: deleted and reported as nothing received.
+    std::fs::write(&part, &overlong).unwrap();
+    assert_eq!(server.received(&m)[0].1, 0);
+    assert!(!part.exists());
+
+    // Found by commit: rejected and deleted.
+    assert_eq!(server.put(V1, "dem.pmtiles", 0, &files[1].1).status, 200);
+    std::fs::write(&part, &overlong).unwrap();
+    let rejected = server.commit(V1);
+    assert_eq!(rejected.status, 422);
+    assert_eq!(
+        rejected.json(),
+        json!({"error": "files_rejected", "files": ["basemap.pmtiles"]})
+    );
+    assert_eq!(server.received(&m)[0].1, 0);
+    assert_eq!(server.put(V1, "basemap.pmtiles", 0, data).status, 200);
+    assert_eq!(server.commit(V1).status, 200);
+}
+
+#[test]
+fn malformed_path_is_a_json_404() {
+    let server = TestServer::start();
+    let requests = [
+        ("POST", "/api/v1/uploads/mini/%ff/commit", "unknown_upload"),
+        ("DELETE", "/api/v1/uploads/mini/%ff", "unknown_upload"),
+        ("DELETE", "/api/v1/packages/%ff", "unknown_package"),
+        (
+            "PUT",
+            "/api/v1/uploads/mini/%ff/dem.pmtiles?offset=0",
+            "unknown_upload",
+        ),
+    ];
+    for (method, path, code) in requests {
+        let reply = server.raw(
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                server.key
+            )
+            .as_bytes(),
+        );
+        assert_eq!(reply.status, 404, "{method} {path}");
+        assert_eq!(reply.json(), json!({"error": code}), "{method} {path}");
+    }
+}
+
+#[test]
+fn file_larger_than_2_mib_uploads_in_one_put() {
+    let server = TestServer::start();
+    let big: Vec<u8> = (0..3u32 << 20).map(|i| (i % 253) as u8).collect();
+    let files = [("basemap.pmtiles", big.as_slice())];
+    server.publish(&manifest(V1, &files), &files);
+    let served = server.get(&format!("/packages/mini/{V1}/basemap.pmtiles"));
+    assert_eq!(served.status, 200);
+    assert!(served.body == big, "served file differs");
+}

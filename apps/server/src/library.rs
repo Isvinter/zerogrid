@@ -58,6 +58,8 @@ pub enum LibraryError {
     WrongOffset { received: u64 },
     #[error("more bytes than the manifest lists")]
     TooLarge,
+    #[error("this file is being written by another request")]
+    UploadBusy,
     #[error("files rejected: {}", .0.join(", "))]
     FilesRejected(Vec<String>),
     #[error("no such package")]
@@ -75,6 +77,24 @@ pub struct Library {
     /// Bytes upload writes may still store before failing; `None` is no limit.
     /// Only tests set it, to stand in for a full disk.
     write_budget: Mutex<Option<u64>>,
+    /// Upload files a request is writing right now, as `<id>/<version>/<file>`.
+    writing: Mutex<HashSet<String>>,
+}
+
+/// Marks one upload file as being written; released when dropped.
+pub struct WriteGuard<'a> {
+    library: &'a Library,
+    key: String,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        self.library
+            .writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
 }
 
 impl Library {
@@ -94,6 +114,7 @@ impl Library {
             min_free_bytes,
             catalog: Mutex::new(empty_catalog()),
             write_budget: Mutex::new(None),
+            writing: Mutex::default(),
         };
         {
             let mut catalog = library.lock();
@@ -213,6 +234,23 @@ impl Library {
         Ok((manifest, received))
     }
 
+    /// Claims upload file `name` for one writer: while the guard lives, a
+    /// second claim fails with `UploadBusy`, so two requests never append to
+    /// the same file at once.
+    pub fn claim_upload_file(
+        &self,
+        id: &str,
+        version: &str,
+        name: &str,
+    ) -> Result<WriteGuard<'_>, LibraryError> {
+        let key = format!("{id}/{version}/{name}");
+        let mut writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if !writing.insert(key.clone()) {
+            return Err(LibraryError::UploadBusy);
+        }
+        Ok(WriteGuard { library: self, key })
+    }
+
     /// File to append to and how many bytes may still come. Fails unless `offset` equals what is there.
     pub fn upload_target(
         &self,
@@ -252,7 +290,12 @@ impl Library {
         let mut bad = Vec::new();
         for file in &manifest.files {
             let path = upload_file(&dir, &file.name);
-            if file_len(&path)? != file.size {
+            let len = file_len(&path)?;
+            if len > file.size {
+                // Too long can never become right: start the file over.
+                rejected.push(file.name.clone());
+                bad.push(path);
+            } else if len < file.size {
                 rejected.push(file.name.clone());
             } else if hash_and_sync(&path)? != file.sha256 {
                 rejected.push(file.name.clone());

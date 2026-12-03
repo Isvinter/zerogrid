@@ -227,6 +227,42 @@ fn complete_file_allows_no_more_bytes() {
 }
 
 #[test]
+fn upload_file_has_one_writer_at_a_time() {
+    let root = temp_dir("one-writer");
+    let lib = open(&root, SystemTime::now());
+    let guard = lib.claim_upload_file("mini", V1, "dem.pmtiles").unwrap();
+    assert!(matches!(
+        lib.claim_upload_file("mini", V1, "dem.pmtiles"),
+        Err(LibraryError::UploadBusy)
+    ));
+    // Other files are free.
+    drop(
+        lib.claim_upload_file("mini", V1, "basemap.pmtiles")
+            .unwrap(),
+    );
+    drop(guard);
+    assert!(lib.claim_upload_file("mini", V1, "dem.pmtiles").is_ok());
+}
+
+#[test]
+fn overlong_file_is_rejected_and_deleted_by_commit() {
+    let root = temp_dir("overlong");
+    let now = SystemTime::now();
+    let lib = open(&root, now);
+    lib.begin_upload(&mini(V1), now).unwrap();
+    append(&lib, V1, "dem.pmtiles", 0, DEM);
+    let part = root.join(format!("uploads/mini/{V1}/basemap.pmtiles.part"));
+    std::fs::write(&part, [BASEMAP, b"more"].concat()).unwrap();
+    match lib.commit("mini", V1, now) {
+        Err(LibraryError::FilesRejected(files)) => assert_eq!(files, ["basemap.pmtiles"]),
+        other => panic!("{other:?}"),
+    }
+    assert!(!part.exists());
+    append(&lib, V1, "basemap.pmtiles", 0, BASEMAP);
+    lib.commit("mini", V1, now).unwrap();
+}
+
+#[test]
 fn bad_checksum_is_rejected_and_file_deleted() {
     let root = temp_dir("checksum");
     let now = SystemTime::now();

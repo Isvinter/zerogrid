@@ -181,12 +181,22 @@ fn range_past_the_end_is_416() {
         )
     };
 
-    let past = ranged(&format!("bytes={}-", len + 1));
-    assert_eq!(past.status, 416);
+    for start in [len, len + 1, len + 1000] {
+        let past = ranged(&format!("bytes={start}-"));
+        assert_eq!(past.status, 416, "{start}");
+        assert_eq!(
+            past.header("content-range"),
+            Some(&*format!("bytes */{len}"))
+        );
+        assert_eq!(past.json()["error"], "range_not_satisfiable");
+    }
+    let last = ranged(&format!("bytes={}-", len - 1));
+    assert_eq!(last.status, 206);
     assert_eq!(
-        past.header("content-range"),
-        Some(&*format!("bytes */{len}"))
+        last.header("content-range"),
+        Some(&*format!("bytes {}-{}/{len}", len - 1, len - 1))
     );
+    assert_eq!(last.body, data[len - 1..]);
 
     let tail = ranged("bytes=100-");
     assert_eq!(tail.status, 206);
