@@ -1512,3 +1512,51 @@ fn four_digit_postcode() {
         results.hits
     );
 }
+
+/// A region with the postcodes 83043 Bad Aibling, 6281 Gerlos and 6020
+/// Innsbruck, all near NEAR.
+fn postcode_region(dir: &Path) {
+    address_region(
+        dir,
+        "a",
+        false,
+        &[
+            (
+                street_in("Gerlosstraße", "Gerlos", -13.52, -72.0),
+                &[("6", -13.52, -72.0)],
+            ),
+            (place("Gerlos", -13.53, -72.0), &[]),
+            (postcode("83043", "Bad Aibling", -13.53, -72.001), &[]),
+            (postcode("6281", "Gerlos", -13.53, -72.002), &[]),
+            (postcode("6020", "Innsbruck", -13.53, -72.003), &[]),
+            (postcode("83646", "Bad Tölz", -13.53, -72.004), &[]),
+        ],
+    );
+}
+
+fn postcode_names(dir: &Path, text: &str) -> Vec<String> {
+    common::open(dir)
+        .search(text, NEAR, 500_000.0, 30)
+        .hits
+        .iter()
+        .filter(|h| h.kind == "postcode")
+        .map(|h| h.name.clone())
+        .collect()
+}
+
+#[test]
+fn letter_and_digit_query_lists_no_postcodes() {
+    let dir = common::temp_dir("postcode-letter-digit");
+    postcode_region(&dir);
+    for text in ["A 8", "B 13", "Gerlos 6"] {
+        assert_eq!(postcode_names(&dir, text), Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
+fn three_digits_still_find_postcode() {
+    let dir = common::temp_dir("postcode-three-digits");
+    postcode_region(&dir);
+    assert_eq!(postcode_names(&dir, "836"), vec!["83646".to_string()]);
+    assert_eq!(postcode_names(&dir, "6020")[0], "6020");
+}

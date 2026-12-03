@@ -208,6 +208,7 @@ impl SearchIndex {
             Ok(raw)
         })?;
         let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
+        hits.retain(|h| postcode_wanted(h, &words));
         hits.sort_by_key(|h| h.match_rank);
         hits.truncate(limit);
         hits.into_iter().map(finish_hit).collect()
@@ -240,6 +241,9 @@ impl SearchIndex {
         let mut others: BinaryHeap<ByDistance> = BinaryHeap::with_capacity(limit + 1);
         while let Some(row) = rows.next()? {
             let mut raw = hit(row, Some(near))?;
+            if !postcode_wanted(&raw, &words) {
+                continue;
+            }
             raw.match_rank = match_rank(&raw, &whole_word_places, &words);
             let heap = if raw.kind == Kind::Place.code() {
                 &mut places
@@ -468,6 +472,19 @@ fn words_in_name(words: &[Vec<String>], name: &str) -> bool {
 /// A stored address coordinate in degrees.
 fn degrees(row: &Row, column: usize) -> rusqlite::Result<f64> {
     Ok(row.get::<_, i64>(column)? as f64 / ADDRESS_SCALE)
+}
+
+/// Whether a found entry stays in the results: a postcode only when the user
+/// typed at least three digits of it, so that "A 8" does not list every
+/// postcode starting with 8 in a town starting with A.
+fn postcode_wanted(raw: &RawHit, words: &[Vec<String>]) -> bool {
+    if raw.kind != Kind::Place.code() || raw.subtype.as_deref() != Some(POSTCODE_SUBTYPE) {
+        return true;
+    }
+    let name = normalize(&raw.name);
+    words.iter().flatten().any(|v| {
+        v.len() >= 3 && v.bytes().all(|b| b.is_ascii_digit()) && name.starts_with(v.as_str())
+    })
 }
 
 /// The [`Hit::match_rank`] of a found entry: a postcode typed as a whole
