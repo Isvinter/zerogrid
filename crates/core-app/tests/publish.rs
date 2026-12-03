@@ -655,22 +655,7 @@ fn key_is_never_returned() {
 fn busy_large_file_is_waited_for() {
     let (server, key) = server("busy-large");
     let (app, dir) = open_app("busy-large");
-    let package = dir.join("package-large");
-    std::fs::create_dir_all(&package).unwrap();
-    let data: Vec<u8> = (0..(16u32 << 20)).map(|i| (i % 251) as u8).collect();
-    std::fs::write(package.join("routing.tar"), &data).unwrap();
-    let sha: String = Sha256::digest(&data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let manifest = serde_json::json!({
-        "format": 1, "id": "large", "name": "Large", "bbox": [11.0, 47.0, 11.1, 47.1],
-        "version": "1", "attribution": [],
-        "files": [{ "name": "routing.tar", "size": data.len(), "sha256": sha }],
-        "size": data.len(),
-    });
-    std::fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
-    app.install_local_region(&package).unwrap();
+    install_large(&app, &dir);
     connect(&app, &server, &key);
 
     let library = server.library();
@@ -691,4 +676,130 @@ fn busy_large_file_is_waited_for() {
         .count();
     assert!(busy >= 4, "{busy}");
     assert_eq!(state(&app, "large").0, PublishState::Current);
+}
+
+/// Installs region `large`: one 16 MB file, more than the connection buffers.
+fn install_large(app: &App, dir: &Path) {
+    let package = dir.join("package-large");
+    std::fs::create_dir_all(&package).unwrap();
+    let data: Vec<u8> = (0..(16u32 << 20)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(package.join("routing.tar"), &data).unwrap();
+    let sha: String = Sha256::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let manifest = serde_json::json!({
+        "format": 1, "id": "large", "name": "Large", "bbox": [11.0, 47.0, 11.1, 47.1],
+        "version": "1", "attribution": [],
+        "files": [{ "name": "routing.tar", "size": data.len(), "sha256": sha }],
+        "size": data.len(),
+    });
+    std::fs::write(package.join("manifest.json"), manifest.to_string()).unwrap();
+    app.install_local_region(&package).unwrap();
+}
+
+/// Where a [`hanging_server`] stops answering.
+#[derive(Clone, Copy, PartialEq)]
+enum Hang {
+    Catalog,
+    Begin,
+    /// Takes the head of the `PUT`, says `100 Continue`, then reads nothing.
+    Put,
+    Commit,
+}
+
+/// A server that answers like a ZeroGrid server until `hang`, and there
+/// keeps the connection open without answering. Tells `reached` then.
+fn hanging_server(hang: Hang, reached: std::sync::mpsc::Sender<()>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                match stream.read(&mut byte) {
+                    Ok(1) => head.push(byte[0]),
+                    _ => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&head).to_string();
+            let request = head.lines().next().unwrap_or("").to_string();
+            let length: usize = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().ok())?
+                })
+                .unwrap_or(0);
+            let here = match hang {
+                Hang::Catalog => request.starts_with("GET /catalog.json"),
+                Hang::Begin => request.starts_with("POST /api/v1/uploads "),
+                Hang::Put => request.starts_with("PUT "),
+                Hang::Commit => request.contains("/commit "),
+            };
+            if here {
+                if hang == Hang::Put {
+                    let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+                }
+                let _ = reached.send(());
+                held.push(stream);
+                continue;
+            }
+            let body = if request.starts_with("GET /catalog.json") {
+                r#"{"format":1,"regions":[]}"#.to_string()
+            } else if request.starts_with("POST /api/v1/uploads ") {
+                let mut manifest = vec![0u8; length];
+                let _ = stream.read_exact(&mut manifest);
+                r#"{"id":"large","version":"1","files":[{"name":"routing.tar","received":0}]}"#
+                    .to_string()
+            } else if request.starts_with("PUT ") {
+                let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+                let mut rest = vec![0u8; length];
+                let _ = stream.read_exact(&mut rest);
+                format!(r#"{{"received":{length}}}"#)
+            } else {
+                r#"{"error":"not_found"}"#.to_string()
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+#[test]
+fn cancel_ends_publishing_soon_in_every_phase() {
+    let (app, dir) = open_app("cancel-phases");
+    install_large(&app, &dir);
+    for hang in [Hang::Catalog, Hang::Begin, Hang::Put, Hang::Commit] {
+        let (reached, at) = std::sync::mpsc::channel();
+        app.set_publish_target(&hanging_server(hang, reached), "key")
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| publish_with(&app, "large", &cancel));
+            at.recv_timeout(Duration::from_secs(20)).unwrap();
+            // Long enough for the body to fill the connection.
+            std::thread::sleep(Duration::from_millis(500));
+            cancel.store(true, Ordering::SeqCst);
+            let cancelled = Instant::now();
+            let err = run.join().unwrap().unwrap_err();
+            assert_eq!(err.code(), "publish_cancelled");
+            let waited = cancelled.elapsed();
+            assert!(waited < Duration::from_secs(2), "{waited:?}");
+        });
+    }
+    // The region is free again.
+    app.set_region_enabled("large", false).unwrap();
+}
+
+fn publish_with(app: &App, id: &str, cancel: &AtomicBool) -> Result<(), AppError> {
+    app.publish_region(id, false, &mut |_| {}, cancel)
 }
