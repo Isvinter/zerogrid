@@ -1,14 +1,17 @@
 //! Writing the index at build time.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use crate::{Entry, SEARCH_FORMAT, SearchError, index_terms};
+use crate::{Entry, SEARCH_FORMAT, SearchError, index_terms, number_key};
 
 pub struct SearchWriter {
     conn: Connection,
     next_id: i64,
+    /// Numbers written so far; the table has no index until `finish`.
+    numbers: HashSet<(i64, String)>,
 }
 
 impl SearchWriter {
@@ -32,11 +35,22 @@ impl SearchWriter {
              CREATE VIRTUAL TABLE name_terms USING fts5(
                  name, town, content='', tokenize='unicode61 remove_diacritics 0'
              );
+             CREATE TABLE address (
+                 owner INTEGER NOT NULL,
+                 number TEXT NOT NULL,
+                 shown TEXT NOT NULL,
+                 lat REAL NOT NULL,
+                 lon REAL NOT NULL
+             );
              BEGIN;",
         )?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES ('format', ?1)",
             [SEARCH_FORMAT.to_string()],
+        )?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('addresses', '1')",
+            [],
         )?;
         if let Some(ts) = osm_timestamp {
             conn.execute(
@@ -44,10 +58,15 @@ impl SearchWriter {
                 [ts],
             )?;
         }
-        Ok(Self { conn, next_id: 1 })
+        Ok(Self {
+            conn,
+            next_id: 1,
+            numbers: HashSet::new(),
+        })
     }
 
-    pub fn add(&mut self, entry: &Entry) -> Result<(), SearchError> {
+    /// Adds an entry and returns its id.
+    pub fn add(&mut self, entry: &Entry) -> Result<i64, SearchError> {
         let id = self.next_id;
         self.conn
             .prepare_cached(
@@ -89,7 +108,28 @@ impl SearchWriter {
                 .execute(params![id, terms.join(" "), town_terms.join(" ")])?;
         }
         self.next_id += 1;
-        Ok(())
+        Ok(id)
+    }
+
+    /// Adds a house number to the entry `owner`. `false` when the owner has
+    /// that number already.
+    pub fn add_address(
+        &mut self,
+        owner: i64,
+        shown: &str,
+        lat: f64,
+        lon: f64,
+    ) -> Result<bool, SearchError> {
+        let key = number_key(shown);
+        if !self.numbers.insert((owner, key.clone())) {
+            return Ok(false);
+        }
+        self.conn
+            .prepare_cached(
+                "INSERT INTO address (owner, number, shown, lat, lon) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![owner, key, shown, lat, lon])?;
+        Ok(true)
     }
 
     /// Commits, compacts the full-text index and the file.
@@ -98,6 +138,7 @@ impl SearchWriter {
         conn.execute_batch(
             "COMMIT;
              CREATE INDEX entry_category_lat ON entry (category, lat);
+             CREATE INDEX address_owner ON address (owner, number);
              INSERT INTO name_terms (name_terms) VALUES ('optimize');
              VACUUM;",
         )?;

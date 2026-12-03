@@ -23,6 +23,8 @@ pub enum Kind {
     Place,
     Street,
     Poi,
+    /// A house number of a street or place. Only in hits, never in `entry`.
+    Address,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,7 @@ impl Kind {
             Kind::Place => "place",
             Kind::Street => "street",
             Kind::Poi => "poi",
+            Kind::Address => "address",
         }
     }
 
@@ -54,6 +57,7 @@ impl Kind {
             Kind::Place => 0,
             Kind::Street => 1,
             Kind::Poi => 2,
+            Kind::Address => 3,
         }
     }
 
@@ -62,6 +66,7 @@ impl Kind {
             0 => Kind::Place,
             1 => Kind::Street,
             2 => Kind::Poi,
+            3 => Kind::Address,
             _ => return None,
         })
     }
@@ -164,6 +169,12 @@ pub struct Hit {
     /// Lower comes first: 0 city, 1 town, 2 village, 3 part of a place, 4 place
     /// of unknown size, each having all query words as whole words; 5 the rest.
     pub match_rank: u8,
+    /// Id of the entry; for an address the id of its street or place.
+    pub id: i64,
+    /// For an address hit: the number asked for, when only a nearby one exists.
+    pub asked_number: Option<String>,
+    /// For an address hit: a query word matched the town and not the owner's name.
+    pub town_named: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

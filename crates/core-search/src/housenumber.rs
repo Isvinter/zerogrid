@@ -79,21 +79,19 @@ pub fn number_key(number: &str) -> String {
         .collect()
 }
 
-// The helpers below are used by `nearest_number`, which has no caller yet.
-#[allow(dead_code)]
 /// Splits a key into its leading digits and the suffix after them.
 fn split_key(key: &str) -> (Option<u32>, &str) {
     let end = key.find(|c: char| !c.is_ascii_digit()).unwrap_or(key.len());
     (key[..end].parse().ok(), &key[end..])
 }
 
-#[allow(dead_code)]
 /// Position of the first letter of a suffix in the alphabet, 0 without one.
 fn letter_rank(suffix: &str) -> u32 {
-    suffix
-        .chars()
-        .find(|c| c.is_alphabetic())
-        .map_or(0, |c| c as u32 - u32::from('a') + 1)
+    suffix.chars().find(|c| c.is_alphabetic()).map_or(0, |c| {
+        c.to_lowercase()
+            .next()
+            .map_or(0, |l| (l as u32).saturating_sub(u32::from('a') - 1))
+    })
 }
 
 /// Picks the key closest to `asked`.
@@ -101,7 +99,6 @@ fn letter_rank(suffix: &str) -> u32 {
 /// Order: smallest difference of the numbers, then the smaller number, then
 /// the closer first letter of the suffix, then the key itself. Keys without a
 /// number come after all others, and an `asked` without a number is read as 0.
-#[allow(dead_code)]
 pub(crate) fn nearest_number<'a>(
     asked: &str,
     keys: impl Iterator<Item = &'a str>,
@@ -167,6 +164,14 @@ mod tests {
         assert!(split_house_number("12").is_none());
         assert!(split_house_number("Hauptstraße 12 14").is_none());
         assert!(split_house_number("Hauptstraße").is_none());
+    }
+
+    #[test]
+    fn letter_rank_survives_upper_case_and_foreign_letters() {
+        assert_eq!(letter_rank("A"), 1);
+        assert_eq!(letter_rank("c"), 3);
+        assert_eq!(letter_rank("Ä"), letter_rank("ä"));
+        assert_eq!(letter_rank(""), 0);
     }
 
     #[test]
