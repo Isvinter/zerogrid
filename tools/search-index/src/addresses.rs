@@ -1,6 +1,6 @@
 //! Assigning house numbers to the streets and places they belong to.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use core_search::{normalize, number_key};
 
@@ -19,6 +19,10 @@ pub struct RawAddress {
     pub street: Option<String>,
     /// `addr:place`.
     pub place: Option<String>,
+    /// `addr:postcode`.
+    pub postcode: Option<String>,
+    /// `addr:city`.
+    pub city: Option<String>,
     /// The number as written.
     pub shown: String,
     pub lat: f64,
@@ -216,25 +220,90 @@ impl Owners {
     /// `members` split into groups of houses at most [`STREET_RANGE`] apart,
     /// directly or through other houses.
     fn connected(&self, addresses: &[RawAddress], members: &[usize]) -> Vec<Vec<usize>> {
-        let mut grid: Grid<usize> = Grid::new(STREET_RANGE, self.max_lat);
-        let mut parent: Vec<usize> = (0..members.len()).collect();
-        for (n, &index) in members.iter().enumerate() {
-            let at = (addresses[index].lat, addresses[index].lon);
-            for (other, _) in grid.within(at, STREET_RANGE) {
-                let (a, b) = (find(&mut parent, n), find(&mut parent, other));
-                parent[a] = b;
-            }
-            grid.insert(n, at);
-        }
-        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (n, &index) in members.iter().enumerate() {
-            groups.entry(find(&mut parent, n)).or_default().push(index);
-        }
-        let mut groups: Vec<Vec<usize>> = groups.into_values().collect();
-        // Members are in input order, so the first is the smallest index.
-        groups.sort_unstable_by_key(|g| g[0]);
-        groups
+        connect(addresses, members, STREET_RANGE, self.max_lat)
     }
+}
+
+/// `members` split into groups of houses at most `range` metres apart,
+/// directly or through other houses. Groups are ordered by their first member.
+fn connect(
+    addresses: &[RawAddress],
+    members: &[usize],
+    range: f64,
+    max_lat: f64,
+) -> Vec<Vec<usize>> {
+    let mut grid: Grid<usize> = Grid::new(range, max_lat);
+    let mut parent: Vec<usize> = (0..members.len()).collect();
+    for (n, &index) in members.iter().enumerate() {
+        let at = (addresses[index].lat, addresses[index].lon);
+        for (other, _) in grid.within(at, range) {
+            let (a, b) = (find(&mut parent, n), find(&mut parent, other));
+            parent[a] = b;
+        }
+        grid.insert(n, at);
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (n, &index) in members.iter().enumerate() {
+        groups.entry(find(&mut parent, n)).or_default().push(index);
+    }
+    let mut groups: Vec<Vec<usize>> = groups.into_values().collect();
+    // Members are in input order, so the first is the smallest index.
+    groups.sort_unstable_by_key(|g| g[0]);
+    groups
+}
+
+/// How far apart houses of one postcode may be to count as one area (metres).
+const POSTCODE_RANGE: f64 = 10_000.0;
+
+/// The houses of one postcode in one area.
+pub struct PostcodeGroup {
+    /// The postcode as written.
+    pub code: String,
+    /// The most frequent `addr:city` of the houses, if any has one.
+    pub city: Option<String>,
+    /// The house closest to the mean of all.
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// The areas of each postcode, in order of postcode and then of first house.
+/// Every address counts, whatever became of it otherwise.
+pub fn postcode_groups(addresses: &[RawAddress], max_lat: f64) -> Vec<PostcodeGroup> {
+    let mut by_code: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, a) in addresses.iter().enumerate() {
+        if let Some(code) = a
+            .postcode
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            by_code.entry(code).or_default().push(index);
+        }
+    }
+    let mut result = Vec::new();
+    for (code, members) in by_code {
+        for group in connect(addresses, &members, POSTCODE_RANGE, max_lat) {
+            let mut cities: BTreeMap<&str, usize> = BTreeMap::new();
+            for &i in &group {
+                if let Some(city) = addresses[i].city.as_deref() {
+                    *cities.entry(city).or_default() += 1;
+                }
+            }
+            // Most frequent; the first by name if equal.
+            let city = cities
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+                .map(|(city, _)| (*city).to_string());
+            let (lat, lon) = on_group(addresses, &group);
+            result.push(PostcodeGroup {
+                code: code.to_string(),
+                city,
+                lat,
+                lon,
+            });
+        }
+    }
+    result
 }
 
 /// The house closest to the mean of the group.

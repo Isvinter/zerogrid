@@ -32,13 +32,14 @@ fn run(args: &Args) -> Result<String, String> {
     std::fs::write(&args.info, json)
         .map_err(|e| format!("cannot write {}: {e}", args.info.display()))?;
     Ok(format!(
-        "search file: {} places, {} streets, {} POIs ({} named), {} addresses ({} dropped) in {:.1} s",
+        "search file: {} places, {} streets, {} POIs ({} named), {} addresses ({} dropped), {} postcodes in {:.1} s",
         info.places,
         info.streets,
         info.pois,
         info.named_pois,
         info.addresses,
         info.addresses_dropped,
+        info.postcodes,
         started.elapsed().as_secs_f64()
     ))
 }

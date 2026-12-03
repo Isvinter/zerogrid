@@ -1,0 +1,180 @@
+//! Postcodes: one search entry for each group of addresses with one postcode.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::PathBuf;
+
+use core_maps::SearchInfo;
+use core_search::{Hit, Kind, SearchIndex};
+use search_index::build;
+use serde_json::{Value, json};
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("search-plz-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn node(id: u32, tags: Value, lat: f64, lon: f64) -> Value {
+    json!({
+        "type": "Feature",
+        "id": format!("n{id}"),
+        "properties": tags,
+        "geometry": { "type": "Point", "coordinates": [lon, lat] },
+    })
+}
+
+fn place(id: u32, rank: &str, name: &str, lat: f64, lon: f64) -> Value {
+    node(id, json!({ "place": rank, "name": name }), lat, lon)
+}
+
+fn way(id: u32, name: &str, points: &[(f64, f64)]) -> Value {
+    let coordinates: Vec<[f64; 2]> = points.iter().map(|&(lat, lon)| [lon, lat]).collect();
+    json!({
+        "type": "Feature",
+        "id": format!("w{id}"),
+        "properties": { "highway": "residential", "name": name },
+        "geometry": { "type": "LineString", "coordinates": coordinates },
+    })
+}
+
+/// A house with a postcode and, optionally, a city.
+fn house(id: u32, plz: &str, city: Option<&str>, lat: f64, lon: f64) -> Value {
+    let mut tags = json!({
+        "addr:street": "Hauptstraße", "addr:housenumber": id.to_string(),
+        "addr:postcode": plz,
+    });
+    if let Some(city) = city {
+        tags["addr:city"] = json!(city);
+    }
+    node(id, tags, lat, lon)
+}
+
+fn built(name: &str, features: &[Value]) -> (SearchIndex, SearchInfo, PathBuf) {
+    let dir = temp(name);
+    let input = dir.join("input.geojsonseq");
+    let text: String = features.iter().map(|f| format!("\u{1e}{f}\n")).collect();
+    std::fs::write(&input, text).unwrap();
+    let output = dir.join("search.sqlite");
+    let info = build(&input, &output, None).unwrap();
+    (SearchIndex::open(&output).unwrap(), info, output)
+}
+
+fn postcodes(index: &SearchIndex, text: &str) -> Vec<Hit> {
+    index
+        .search(text, None, 20)
+        .unwrap()
+        .into_iter()
+        .filter(|h| h.kind == Kind::Place && h.subtype.as_deref() == Some("postcode"))
+        .collect()
+}
+
+fn street() -> Value {
+    way(100, "Hauptstraße", &[(47.76, 11.55), (47.76, 11.56)])
+}
+
+#[test]
+fn postcode_entry_from_addresses() {
+    let (index, info, _) = built(
+        "basic",
+        &[
+            street(),
+            house(1, "83646", Some("Bad Tölz"), 47.76, 11.555),
+            house(2, "83646", Some("Bad Tölz"), 47.7601, 11.556),
+            house(3, "83646", Some("Bad Tölz"), 47.7602, 11.557),
+        ],
+    );
+    assert_eq!(info.postcodes, 1);
+    let hits = postcodes(&index, "83646");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "83646");
+    assert_eq!(hits[0].town.as_deref(), Some("Bad Tölz"));
+}
+
+#[test]
+fn same_postcode_far_apart_gives_two() {
+    let (index, info, _) = built(
+        "far",
+        &[
+            house(1, "39100", Some("Bozen"), 46.50, 11.35),
+            house(2, "39100", Some("Bozen"), 46.5001, 11.3501),
+            house(3, "39100", Some("Nordstadt"), 49.20, 11.35),
+        ],
+    );
+    assert_eq!(info.postcodes, 2);
+    assert_eq!(postcodes(&index, "39100").len(), 2);
+}
+
+#[test]
+fn city_majority_wins() {
+    let (index, _, _) = built(
+        "majority",
+        &[
+            house(1, "83646", Some("Wackersberg"), 47.76, 11.55),
+            house(2, "83646", Some("Bad Tölz"), 47.7601, 11.5501),
+            house(3, "83646", Some("Bad Tölz"), 47.7602, 11.5502),
+        ],
+    );
+    let hits = postcodes(&index, "83646");
+    assert_eq!(hits[0].town.as_deref(), Some("Bad Tölz"));
+}
+
+#[test]
+fn without_city_town_is_located() {
+    let (index, _, _) = built(
+        "located",
+        &[
+            place(1, "town", "Bad Tölz", 47.76, 11.555),
+            house(1001, "83646", None, 47.76, 11.555),
+        ],
+    );
+    let hits = postcodes(&index, "83646");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].town.as_deref(), Some("Bad Tölz"));
+}
+
+#[test]
+fn dropped_addresses_still_count() {
+    // No street of that name exists, so the address itself is dropped.
+    let (index, info, _) = built(
+        "dropped",
+        &[house(1, "83646", Some("Bad Tölz"), 47.76, 11.555)],
+    );
+    assert_eq!((info.addresses, info.addresses_dropped), (0, 1));
+    assert_eq!(info.postcodes, 1);
+    assert_eq!(postcodes(&index, "83646").len(), 1);
+}
+
+#[test]
+fn postcodes_deterministic() {
+    let features = [
+        street(),
+        house(1, "83646", Some("Bad Tölz"), 47.76, 11.555),
+        house(2, "83647", Some("Lenggries"), 47.68, 11.57),
+        house(3, "83646", Some("Bad Tölz"), 47.7601, 11.556),
+        house(4, "39100", Some("Bozen"), 46.5, 11.35),
+        house(5, "39100", Some("Nordstadt"), 49.2, 11.35),
+    ];
+    let rows = |name| {
+        let (_, _, output) = built(name, &features);
+        let conn = rusqlite::Connection::open(output).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT kind, subtype, name, town, lat, lon FROM entry ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok(format!(
+                "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, f64>(4)?,
+                r.get::<_, f64>(5)?
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    assert_eq!(rows("det-a"), rows("det-b"));
+}

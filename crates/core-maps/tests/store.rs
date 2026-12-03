@@ -621,7 +621,10 @@ fn old_manifest_search_info_still_parses() {
     });
     let parsed = core_maps::RegionManifest::parse(&manifest.to_string(), "test").unwrap();
     let info = parsed.search.unwrap();
-    assert_eq!((info.addresses, info.addresses_dropped), (0, 0));
+    assert_eq!(
+        (info.addresses, info.addresses_dropped, info.postcodes),
+        (0, 0, 0)
+    );
 }
 
 #[test]

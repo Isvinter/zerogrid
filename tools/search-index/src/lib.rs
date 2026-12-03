@@ -248,6 +248,7 @@ fn build_into(
         named_pois: 0,
         addresses: 0,
         addresses_dropped: 0,
+        postcodes: 0,
     };
     let mut writer = SearchWriter::create(tmp, osm_timestamp)?;
     let mut towns = Towns::default();
@@ -287,6 +288,8 @@ fn build_into(
             raw.push(RawAddress {
                 street: text_tag(&f.tags, "addr:street").map(str::to_string),
                 place: text_tag(&f.tags, "addr:place").map(str::to_string),
+                postcode: text_tag(&f.tags, "addr:postcode").map(str::to_string),
+                city: text_tag(&f.tags, "addr:city").map(str::to_string),
                 shown: shown.to_string(),
                 lat,
                 lon,
@@ -388,9 +391,34 @@ fn build_into(
             info.addresses += 1;
         }
     }
+    // One entry for each postcode area, whatever became of its houses.
+    for group in addresses::postcode_groups(&raw, max_lat) {
+        let (town, town_names) = match group.city {
+            Some(city) => (Some(city), Vec::new()),
+            None => {
+                let Located { town, town_names } = towns.locate(group.lat, group.lon);
+                (town, town_names)
+            }
+        };
+        writer.add(&Entry {
+            kind: Kind::Place,
+            category: None,
+            subtype: Some(POSTCODE_SUBTYPE.to_string()),
+            name: group.code,
+            alt_names: Vec::new(),
+            town,
+            town_names,
+            lat: group.lat,
+            lon: group.lon,
+        })?;
+        info.postcodes += 1;
+    }
     writer.finish()?;
     Ok(info)
 }
+
+/// Subtype of the places that stand for a postcode.
+const POSTCODE_SUBTYPE: &str = "postcode";
 
 /// A tag value that is not blank.
 fn text_tag<'a>(tags: &'a Tags, key: &str) -> Option<&'a str> {
