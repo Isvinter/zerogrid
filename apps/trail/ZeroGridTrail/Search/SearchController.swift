@@ -97,6 +97,8 @@ enum SearchTexts {
         switch key {
         case "place": return "Ort"
         case "street": return "Straße"
+        case "address": return "Adresse"
+        case "postcode": return "PLZ"
         default: return "Ort von Interesse"
         }
     }
@@ -121,7 +123,8 @@ enum SearchTexts {
         } else {
             distances = [Format.distance(hit.distanceM)]
         }
-        return ([what, hit.town] + distances)
+        let missing = hit.askedNumber.map { "Nr. \($0) nicht gefunden" }
+        return ([missing, what, hit.town] + distances)
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " · ")

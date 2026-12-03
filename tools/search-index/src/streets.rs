@@ -8,7 +8,7 @@ use crate::towns::distance_m;
 /// of the other (metres), directly or through other ways.
 const JOIN_DISTANCE: f64 = 150.0;
 /// Metres per degree of latitude, rounded down so grid cells are never too small.
-const METRES_PER_DEGREE: f64 = 110_000.0;
+pub(crate) const METRES_PER_DEGREE: f64 = 110_000.0;
 
 /// The ends of the ways by grid cell: index of the way and `(lat, lon)`.
 type EndGrid = HashMap<(i64, i64), Vec<(usize, (f64, f64))>>;
@@ -25,6 +25,8 @@ pub struct Merged {
     pub alt_names: Vec<String>,
     pub lat: f64,
     pub lon: f64,
+    /// Every vertex of the merged ways, `(lat, lon)`.
+    pub vertices: Vec<(f64, f64)>,
 }
 
 #[derive(Default)]
@@ -55,18 +57,23 @@ impl Streets {
                         alt_names.push(alt.clone());
                     }
                 }
+                let vertices = group
+                    .iter()
+                    .flat_map(|&i| ways[i].vertices.iter().copied())
+                    .collect();
                 Some(Merged {
                     name: name.clone(),
                     alt_names,
                     lat,
                     lon,
+                    vertices,
                 })
             })
         })
     }
 }
 
-fn find(parent: &mut [usize], mut i: usize) -> usize {
+pub(crate) fn find(parent: &mut [usize], mut i: usize) -> usize {
     while parent[i] != i {
         parent[i] = parent[parent[i]];
         i = parent[i];

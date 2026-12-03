@@ -4,9 +4,14 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
-use crate::{Category, Hit, Kind, SEARCH_FORMAT, SearchError, query_words};
+use crate::housenumber::nearest_number;
+use crate::write::ADDRESS_SCALE;
+use crate::{
+    ADDR_PLACE_SUBTYPE, Category, Hit, Kind, NumberQuery, POSTCODE_SUBTYPE, SEARCH_FORMAT,
+    SearchError, index_terms, normalize, query_words,
+};
 
 /// How many full-text candidates are ranked by distance.
 const CANDIDATES: i64 = 2000;
@@ -18,6 +23,7 @@ const OTHER_RANK: u8 = 5;
 
 pub struct SearchIndex {
     conn: Connection,
+    has_addresses: bool,
 }
 
 impl SearchIndex {
@@ -33,7 +39,132 @@ impl SearchIndex {
         if found != SEARCH_FORMAT.to_string() {
             return Err(SearchError::Format { found });
         }
-        Ok(Self { conn })
+        let has_addresses = conn
+            .query_row("SELECT 1 FROM meta WHERE key = 'addresses'", [], |_| Ok(()))
+            .optional()?
+            .is_some();
+        Ok(Self {
+            conn,
+            has_addresses,
+        })
+    }
+
+    /// Whether the file carries house numbers.
+    #[must_use]
+    pub fn has_addresses(&self) -> bool {
+        self.has_addresses
+    }
+
+    /// House numbers matching `query`: for the `owners` nearest streets or
+    /// places whose name and town match the words of `query.rest`, the number
+    /// asked for or, lacking it, the closest one. Nearest owner first.
+    ///
+    /// Words before the number must match whole words, so that "Bar 21" does
+    /// not look in "Barbarastraße"; words after it, the town while it is being
+    /// typed, may be the start of a word.
+    pub fn addresses(
+        &self,
+        query: &NumberQuery,
+        near: (f64, f64),
+        owners: usize,
+    ) -> Result<Vec<Hit>, SearchError> {
+        let words = query_words(&query.rest);
+        let terms: Vec<String> = query_words(&query.before)
+            .iter()
+            .map(|w| whole_terms(w))
+            .chain(query_words(&query.after).iter().map(|w| prefix_terms(w)))
+            .collect();
+        let text = name_or_town_query(&terms);
+        if !self.has_addresses || text.is_empty() || owners == 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.kind, e.category, e.subtype, e.name, e.town, e.lat, e.lon, e.id
+             FROM name_terms f JOIN entry e ON e.id = f.rowid
+             WHERE name_terms MATCH ?1 AND e.kind IN (0, 1)
+               AND EXISTS (SELECT 1 FROM address WHERE owner = e.id)",
+        )?;
+        let mut rows = stmt.query(params![text])?;
+        let mut nearest: BinaryHeap<ByDistance> = BinaryHeap::with_capacity(owners + 1);
+        while let Some(row) = rows.next()? {
+            nearest.push(ByDistance(hit(row, Some(near))?));
+            if nearest.len() > owners {
+                nearest.pop();
+            }
+        }
+        let mut found = Vec::new();
+        for owner in nearest.into_sorted_vec() {
+            let owner = owner.0;
+            if let Some(h) = self.address_of(&owner, query, &words, near)? {
+                found.push(h);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The hit for the number of `query` (or the closest) at `owner`.
+    fn address_of(
+        &self,
+        owner: &RawHit,
+        query: &NumberQuery,
+        words: &[Vec<String>],
+        near: (f64, f64),
+    ) -> Result<Option<Hit>, SearchError> {
+        let exact = self
+            .conn
+            .prepare_cached(
+                "SELECT COALESCE(shown, number), lat, lon FROM address
+                 WHERE owner = ?1 AND number = ?2",
+            )?
+            .query_row(params![owner.id, query.key], |r| {
+                Ok((r.get::<_, String>(0)?, degrees(r, 1)?, degrees(r, 2)?))
+            })
+            .optional()?;
+        let (found, asked_number) = if exact.is_some() {
+            (exact, None)
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT number, COALESCE(shown, number), lat, lon FROM address
+                     WHERE owner = ?1",
+            )?;
+            let all = stmt
+                .query_map(params![owner.id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        degrees(r, 2)?,
+                        degrees(r, 3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let key = nearest_number(&query.key, all.iter().map(|a| a.0.as_str()));
+            let best = all
+                .iter()
+                .find(|a| Some(a.0.as_str()) == key)
+                .map(|a| (a.1.clone(), a.2, a.3));
+            (best, Some(query.shown.clone()))
+        };
+        let Some((shown, lat, lon)) = found else {
+            return Ok(None);
+        };
+        // A place, or a street standing in for one, is a town of its own.
+        let town_named = owner.kind == Kind::Place.code()
+            || owner.subtype.as_deref() == Some(ADDR_PLACE_SUBTYPE)
+            || !words_in_name(words, &owner.name);
+        Ok(Some(Hit {
+            kind: Kind::Address,
+            category: None,
+            subtype: None,
+            name: format!("{} {shown}", owner.name),
+            town: owner.town.clone(),
+            lat,
+            lon,
+            distance_m: Some(haversine_m(near, (lat, lon))),
+            match_rank: OTHER_RANK,
+            id: owner.id,
+            asked_number,
+            town_named,
+        }))
     }
 
     /// Finds entries whose name starts each word of `text`. Nearest first when
@@ -73,13 +204,11 @@ impl SearchIndex {
         )?;
         let rows = stmt.query_map(params![query, CANDIDATES], |row| {
             let mut raw = hit(row, None)?;
-            let id: i64 = row.get(7)?;
-            if whole_word_places.contains(&id) {
-                raw.match_rank = place_rank(raw.subtype.as_deref());
-            }
+            raw.match_rank = match_rank(&raw, &whole_word_places, &words);
             Ok(raw)
         })?;
         let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
+        hits.retain(|h| postcode_wanted(h, &words));
         hits.sort_by_key(|h| h.match_rank);
         hits.truncate(limit);
         hits.into_iter().map(finish_hit).collect()
@@ -112,10 +241,10 @@ impl SearchIndex {
         let mut others: BinaryHeap<ByDistance> = BinaryHeap::with_capacity(limit + 1);
         while let Some(row) = rows.next()? {
             let mut raw = hit(row, Some(near))?;
-            let id: i64 = row.get(7)?;
-            if whole_word_places.contains(&id) {
-                raw.match_rank = place_rank(raw.subtype.as_deref());
+            if !postcode_wanted(&raw, &words) {
+                continue;
             }
+            raw.match_rank = match_rank(&raw, &whole_word_places, &words);
             let heap = if raw.kind == Kind::Place.code() {
                 &mut places
             } else {
@@ -190,7 +319,7 @@ impl SearchIndex {
             return Ok(Vec::new());
         }
         let mut stmt = self.conn.prepare_cached(
-            "SELECT kind, category, subtype, name, town, lat, lon
+            "SELECT kind, category, subtype, name, town, lat, lon, id
              FROM entry WHERE category = ?1 AND lat BETWEEN ?2 AND ?3",
         )?;
         let widest_band = max_m.map_or(180.0, |m| m / METRES_PER_LAT_DEGREE);
@@ -240,6 +369,7 @@ struct RawHit {
     distance_m: f64,
     has_distance: bool,
     match_rank: u8,
+    id: i64,
 }
 
 /// Orders hits by rank, then distance, so a heap can drop the last one.
@@ -268,20 +398,49 @@ impl Ord for ByDistance {
 /// Every word must match the name or the town, and at least one the name, so
 /// a town alone does not list all its streets. Empty without words.
 fn match_query(words: &[Vec<String>]) -> String {
-    if words.is_empty() {
+    let terms: Vec<String> = words.iter().map(|w| prefix_terms(w)).collect();
+    name_or_town_query(&terms)
+}
+
+/// Every term group must match the name or the town, and at least one the
+/// name. Empty without terms.
+fn name_or_town_query(terms: &[String]) -> String {
+    if terms.is_empty() {
         return String::new();
     }
-    let each = words
+    let each = terms
         .iter()
-        .map(|w| format!("{{name town}} : ({})", prefix_terms(w)))
+        .map(|t| format!("{{name town}} : ({t})"))
         .collect::<Vec<_>>()
         .join(" AND ");
-    let in_name = words
+    let in_name = terms
         .iter()
-        .map(|w| format!("name : ({})", prefix_terms(w)))
+        .map(|t| format!("name : ({t})"))
         .collect::<Vec<_>>()
         .join(" OR ");
     format!("({each}) AND ({in_name})")
+}
+
+/// All spellings of a word as whole words. A word ending in `str` also
+/// stands for `…strasse`, as the index does for names.
+fn whole_terms(variants: &[String]) -> String {
+    let mut terms: Vec<String> = Vec::new();
+    for v in variants {
+        let mut add = |t: String| {
+            if !terms.contains(&t) {
+                terms.push(t);
+            }
+        };
+        add(v.clone());
+        if let Some(stem) = v.strip_suffix("str").filter(|s| !s.is_empty()) {
+            add(format!("{stem}strasse"));
+        }
+    }
+    terms
+        .iter()
+        .map(|t| format!("\"{t}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 /// All spellings of a word as a prefix. The short form `str` of `strasse` must
@@ -299,6 +458,60 @@ fn prefix_terms(variants: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" OR ")
+}
+
+/// Whether every query word matches a term of `name`, whole or as a prefix.
+fn words_in_name(words: &[Vec<String>], name: &str) -> bool {
+    let terms = index_terms(name);
+    words.iter().all(|w| {
+        w.iter()
+            .any(|v| terms.iter().any(|t| t.starts_with(v.as_str())))
+    })
+}
+
+/// A stored address coordinate in degrees.
+fn degrees(row: &Row, column: usize) -> rusqlite::Result<f64> {
+    Ok(row.get::<_, i64>(column)? as f64 / ADDRESS_SCALE)
+}
+
+/// Whether a found entry stays in the results: a postcode only when the user
+/// typed at least three digits of it, so that "A 8" does not list every
+/// postcode starting with 8 in a town starting with A.
+fn postcode_wanted(raw: &RawHit, words: &[Vec<String>]) -> bool {
+    if raw.kind != Kind::Place.code() || raw.subtype.as_deref() != Some(POSTCODE_SUBTYPE) {
+        return true;
+    }
+    let name = normalize(&raw.name);
+    words.iter().flatten().any(|v| {
+        v.len() >= 3 && v.bytes().all(|b| b.is_ascii_digit()) && name.starts_with(v.as_str())
+    })
+}
+
+/// The [`Hit::match_rank`] of a found entry: a postcode typed as a whole
+/// word goes first, then places with every query word as a whole word.
+fn match_rank(raw: &RawHit, whole_word_places: &HashSet<i64>, words: &[Vec<String>]) -> u8 {
+    if raw.kind == Kind::Place.code()
+        && raw.subtype.as_deref() == Some(POSTCODE_SUBTYPE)
+        && is_typed_whole(&raw.name, words)
+    {
+        0
+    } else if whole_word_places.contains(&raw.id) {
+        place_rank(raw.subtype.as_deref())
+    } else {
+        OTHER_RANK
+    }
+}
+
+/// Whether the words of `name` stand one after another among the query words.
+fn is_typed_whole(name: &str, words: &[Vec<String>]) -> bool {
+    let name = normalize(name);
+    let name: Vec<&str> = name.split_whitespace().collect();
+    !name.is_empty()
+        && words.windows(name.len()).any(|w| {
+            w.iter()
+                .zip(&name)
+                .all(|(variants, part)| variants.iter().any(|v| v == part))
+        })
 }
 
 fn place_rank(subtype: Option<&str>) -> u8 {
@@ -325,6 +538,7 @@ fn hit(row: &Row, near: Option<(f64, f64)>) -> rusqlite::Result<RawHit> {
         distance_m: near.map_or(0.0, |n| haversine_m(n, (lat, lon))),
         has_distance: near.is_some(),
         match_rank: OTHER_RANK,
+        id: row.get(7)?,
     })
 }
 
@@ -348,6 +562,9 @@ fn finish_hit(raw: RawHit) -> Result<Hit, SearchError> {
         lon: raw.lon,
         distance_m: raw.has_distance.then_some(raw.distance_m),
         match_rank: raw.match_rank,
+        id: raw.id,
+        asked_number: None,
+        town_named: false,
     })
 }
 

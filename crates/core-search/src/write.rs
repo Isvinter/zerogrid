@@ -4,12 +4,15 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use crate::{Entry, SEARCH_FORMAT, SearchError, index_terms};
+use crate::{Entry, SEARCH_FORMAT, SearchError, index_terms, number_key};
 
 pub struct SearchWriter {
     conn: Connection,
     next_id: i64,
 }
+
+/// Positions of house numbers are stored in millionths of a degree.
+pub(crate) const ADDRESS_SCALE: f64 = 1e6;
 
 impl SearchWriter {
     /// Creates a new index file. Fails if the file already holds an index.
@@ -32,11 +35,23 @@ impl SearchWriter {
              CREATE VIRTUAL TABLE name_terms USING fts5(
                  name, town, content='', tokenize='unicode61 remove_diacritics 0'
              );
+             CREATE TABLE address (
+                 owner INTEGER NOT NULL,
+                 number TEXT NOT NULL,
+                 shown TEXT,
+                 lat INTEGER NOT NULL,
+                 lon INTEGER NOT NULL,
+                 PRIMARY KEY (owner, number)
+             ) WITHOUT ROWID;
              BEGIN;",
         )?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES ('format', ?1)",
             [SEARCH_FORMAT.to_string()],
+        )?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('addresses', '1')",
+            [],
         )?;
         if let Some(ts) = osm_timestamp {
             conn.execute(
@@ -47,7 +62,8 @@ impl SearchWriter {
         Ok(Self { conn, next_id: 1 })
     }
 
-    pub fn add(&mut self, entry: &Entry) -> Result<(), SearchError> {
+    /// Adds an entry and returns its id.
+    pub fn add(&mut self, entry: &Entry) -> Result<i64, SearchError> {
         let id = self.next_id;
         self.conn
             .prepare_cached(
@@ -89,7 +105,31 @@ impl SearchWriter {
                 .execute(params![id, terms.join(" "), town_terms.join(" ")])?;
         }
         self.next_id += 1;
-        Ok(())
+        Ok(id)
+    }
+
+    /// Adds a house number to the entry `owner`. `false` when the owner has
+    /// that number already; the first one stays.
+    ///
+    /// `shown` is stored only where it differs from the number's key, and the
+    /// position to a millionth of a degree (about 10 cm).
+    pub fn add_address(
+        &mut self,
+        owner: i64,
+        shown: &str,
+        lat: f64,
+        lon: f64,
+    ) -> Result<bool, SearchError> {
+        let key = number_key(shown);
+        let shown = (shown != key).then_some(shown);
+        let added = self
+            .conn
+            .prepare_cached(
+                "INSERT OR IGNORE INTO address (owner, number, shown, lat, lon)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![owner, key, shown, scaled(lat), scaled(lon)])?;
+        Ok(added == 1)
     }
 
     /// Commits, compacts the full-text index and the file.
@@ -103,4 +143,9 @@ impl SearchWriter {
         )?;
         Ok(())
     }
+}
+
+/// A coordinate in millionths of a degree.
+fn scaled(degrees: f64) -> i64 {
+    (degrees * ADDRESS_SCALE).round() as i64
 }

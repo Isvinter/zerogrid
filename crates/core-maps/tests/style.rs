@@ -156,3 +156,53 @@ fn tiles_contours_point_to_core() {
         .collect();
     assert_eq!(ids.len(), 3, "{ids:?}");
 }
+
+fn housenumber_position(style: &Value) -> Option<usize> {
+    style["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|layer| {
+            layer["source-layer"] == "housenumber"
+                && layer["minzoom"] == 17
+                && layer["layout"]["text-field"] == serde_json::json!(["get", "housenumber"])
+        })
+}
+
+#[test]
+fn housenumbers_from_zoom_17() {
+    for name in ["topo-summer", "topo-winter"] {
+        let filled = fill(name, Some(BOUNDS), &[], Contours::Omit);
+        let at =
+            housenumber_position(&filled).unwrap_or_else(|| panic!("{name}: no house numbers"));
+        // Placed last of all labels, so path names and route refs win.
+        let first_other = filled["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter(|(i, layer)| *i != at && layer["type"] == "symbol")
+            .map(|(i, _)| i)
+            .min()
+            .unwrap();
+        assert!(at < first_other, "{name}: below every other label layer");
+    }
+    let flying = fill("flying", Some(BOUNDS), &[], Contours::Omit);
+    assert!(
+        flying["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|layer| layer["source-layer"] != "housenumber")
+    );
+    let options = StyleOptions {
+        tiles_base: BASE,
+        bounds: Some(BOUNDS),
+        attribution: &[],
+        contours: Contours::Omit,
+        appearance: Appearance::Dark,
+    };
+    let dark: Value =
+        serde_json::from_str(&offline_style(&style("topo-summer"), &options).unwrap()).unwrap();
+    assert!(housenumber_position(&dark).is_some());
+}

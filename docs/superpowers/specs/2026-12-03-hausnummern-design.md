@@ -71,18 +71,18 @@ Neue Tabelle in `search.sqlite`, nur in neu gebauten Paketen:
 CREATE TABLE address (
     owner INTEGER NOT NULL,   -- entry.id der Straße (kind 1) oder des Orts (kind 0)
     number TEXT NOT NULL,     -- normalisierte Nummer zum Vergleichen, z. B. "12a"
-    shown TEXT NOT NULL,      -- Nummer wie in OSM, z. B. "12 a" oder "12/1"
-    lat REAL NOT NULL,
-    lon REAL NOT NULL
-);
-CREATE INDEX address_owner ON address (owner, number);
+    shown TEXT,               -- Nummer wie in OSM, nur wenn anders als number
+    lat INTEGER NOT NULL,     -- 1e-6 Grad
+    lon INTEGER NOT NULL,
+    PRIMARY KEY (owner, number)
+) WITHOUT ROWID;
 ```
 
 `meta` bekommt `addresses = 1`. Der Leser prüft diesen Schlüssel; fehlt er, gibt es keine
 Adresssuche. `SEARCH_FORMAT` bleibt 1.
 
-Ob `shown` gespeichert oder aus `number` abgeleitet wird, und ob Koordinaten als Ganzzahlen
-(1e-6 °) gespeichert werden, entscheidet der Bauende nach gemessener Größe.
+Umgesetzt nach Messung (Alpenraum-Ost, 3,67 Mio. Adressen): erst Zeilentabelle mit Index
+(185 MB), dann diese kompakte Form (81 MB).
 
 ### Bau (`build-region.sh`, `tools/search-index`)
 

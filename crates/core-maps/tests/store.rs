@@ -612,6 +612,22 @@ fn old_manifest_has_no_template() {
 }
 
 #[test]
+fn old_manifest_search_info_still_parses() {
+    let manifest = serde_json::json!({
+        "format": 1, "id": "old", "name": "Old", "bbox": [11.74, 47.70, 11.80, 47.74],
+        "version": "1", "attribution": [], "size": 1,
+        "search": { "format": 1, "places": 1, "streets": 2, "pois": 3, "named_pois": 4 },
+        "files": [{ "name": "search.sqlite", "size": 1, "sha256": "0".repeat(64) }],
+    });
+    let parsed = core_maps::RegionManifest::parse(&manifest.to_string(), "test").unwrap();
+    let info = parsed.search.unwrap();
+    assert_eq!(
+        (info.addresses, info.addresses_dropped, info.postcodes),
+        (0, 0, 0)
+    );
+}
+
+#[test]
 fn package_with_search_file_installs_shares_and_deletes() {
     let package = common::temp_dir("search-pkg").join("withsearch");
     std::fs::create_dir_all(&package).unwrap();

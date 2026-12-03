@@ -339,7 +339,7 @@ export const de = {
   "incoming.no": "Nein",
   "devices.remove.confirm": "„{name}“ entfernen? Das Gerät kann dann nichts mehr senden.",
 
-  "search.placeholder": "Ort, Straße oder Name",
+  "search.placeholder": "Ort, Straße, PLZ oder Name",
   "search.none": "Nichts gefunden.",
   "search.none_nearby": "Keine Treffer im Umkreis. Zoome heraus.",
   "search.unsearchable": "{region} ist nicht durchsuchbar. Baue die Region neu.",
@@ -348,6 +348,9 @@ export const de = {
   "search.kind.place": "Ort",
   "search.kind.street": "Straße",
   "search.kind.poi": "Ort von Interesse",
+  "search.kind.address": "Adresse",
+  "search.kind.postcode": "PLZ",
+  "search.number_missing": "Nr. {number} nicht gefunden",
   "search.category.lodging": "Unterkunft",
   "search.category.food": "Essen",
   "search.category.groceries": "Lebensmittel",

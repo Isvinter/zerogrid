@@ -6,7 +6,7 @@ use crate::{CoreApp, CoreError};
 /// One thing found.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SearchHit {
-    /// "place", "street" or "poi".
+    /// "place", "street", "poi" or "address".
     pub kind: String,
     /// "fuel", "lodging", …, for POIs.
     pub category: Option<String>,
@@ -27,6 +27,8 @@ pub struct SearchHit {
     pub no_route: bool,
     /// A place outside the radius; these come last.
     pub outside: bool,
+    /// For an address: the number asked for, when only a nearby one exists.
+    pub asked_number: Option<String>,
 }
 
 /// What a search found.
@@ -82,6 +84,7 @@ fn results_to(results: core_app::SearchResults) -> SearchResults {
                 route_s: hit.route_s,
                 no_route: hit.no_route,
                 outside: hit.outside,
+                asked_number: hit.asked_number,
             })
             .collect(),
         unsearchable: results.unsearchable,
@@ -173,7 +176,7 @@ mod tests {
     fn search_results_survive_the_bindings() {
         let results = results_to(core_app::SearchResults {
             hits: vec![core_app::SearchHit {
-                kind: "poi".into(),
+                kind: "address".into(),
                 category: Some("lodging".into()),
                 name: "Hostel".into(),
                 town: Some("Cusco".into()),
@@ -185,6 +188,7 @@ mod tests {
                 route_s: Some(3_120.0),
                 no_route: false,
                 outside: true,
+                asked_number: Some("12".into()),
             }],
             unsearchable: vec!["Alt".into()],
             radius_m: 5_000.0,
@@ -193,7 +197,8 @@ mod tests {
         assert!(results.ascent_ignored);
         assert_eq!(results.radius_m, 5_000.0);
         let hit = results.hits.first().unwrap();
-        assert_eq!(hit.kind, "poi");
+        assert_eq!(hit.kind, "address");
+        assert_eq!(hit.asked_number.as_deref(), Some("12"));
         assert_eq!(hit.category.as_deref(), Some("lodging"));
         assert_eq!(hit.name, "Hostel");
         assert_eq!(hit.town.as_deref(), Some("Cusco"));

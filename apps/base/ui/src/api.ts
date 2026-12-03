@@ -408,7 +408,7 @@ export type SearchCategory =
   | "sights";
 
 export interface SearchHit {
-  kind: "place" | "street" | "poi";
+  kind: "place" | "street" | "poi" | "address" | "postcode";
   category: SearchCategory | null;
   /** Empty for a POI without a name. */
   name: string;
@@ -418,6 +418,8 @@ export interface SearchHit {
   distance_m: number;
   /** A place outside the radius; these come last. */
   outside: boolean;
+  /** For an address: the number asked for, when only a nearby one exists. */
+  asked_number: string | null;
 }
 
 export interface SearchResults {

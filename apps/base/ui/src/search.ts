@@ -254,5 +254,6 @@ function hitTitle(hit: SearchHit): string {
 
 function hitDetails(hit: SearchHit): string {
   const kind = hit.category ? t(`search.category.${hit.category}`) : t(`search.kind.${hit.kind}`);
-  return [kind, hit.town, distance(hit.distance_m)].filter((part) => part).join(" · ");
+  const missing = hit.asked_number ? t("search.number_missing", { number: hit.asked_number }) : null;
+  return [missing, kind, hit.town, distance(hit.distance_m)].filter((part) => part).join(" · ");
 }

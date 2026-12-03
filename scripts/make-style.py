@@ -168,6 +168,11 @@ layers = [
      "paint": {"line-color": "#7a5594", "line-opacity": 0.7, "line-width": zoom(3, 0.8, 12, 2.4, base=1)}},
 
     # --- labels ---------------------------------------------------------------
+    # House numbers first: the lowest label layer is placed last, so every other
+    # label wins a collision with them.
+    {"id": "housenumber", "type": "symbol", "source": "basemap", "source-layer": "housenumber", "minzoom": 17,
+     "layout": {"text-field": ["get", "housenumber"], "text-font": REG, "text-size": 10, "text-allow-overlap": False},
+     "paint": {"text-color": "#555", "text-halo-color": "rgba(255,255,255,0.85)", "text-halo-width": 1.2}},
     {"id": "contour-label", "type": "symbol", "source": "contours", "source-layer": "contours", "minzoom": 13,
      "filter": ["==", ["get", "level"], 1],
      "layout": {"symbol-placement": "line", "symbol-spacing": 350, "text-field": ["to-string", ["get", "ele"]],
@@ -280,7 +285,7 @@ def winter(summer):
             out.append(SLOPE)
         if layer["id"] == "aerialway":
             out.extend(PISTES)
-        if layer["id"] == "boundary-country":
+        if layer["id"] == "housenumber":
             out.append(PISTE_LABEL)
     return out
 

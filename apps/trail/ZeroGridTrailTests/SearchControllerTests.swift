@@ -49,12 +49,12 @@ private final class Calls: @unchecked Sendable {
 private func hit(
     _ name: String, lat: Double = -13.51, distance: Double = 1_000, centre: Double? = nil,
     category: String? = "lodging", routeM: Double? = nil, routeS: Double? = nil, noRoute: Bool = false,
-    outside: Bool = false
+    outside: Bool = false, askedNumber: String? = nil
 ) -> SearchHit {
     SearchHit(
         kind: outside ? "place" : "poi", category: outside ? nil : category, name: name, town: nil, lat: lat, lon: -72,
         distanceM: distance, centreDistanceM: centre ?? distance, routeM: routeM, routeS: routeS, noRoute: noRoute,
-        outside: outside)
+        outside: outside, askedNumber: askedNumber)
 }
 
 private func answer(_ hits: [SearchHit], ascentIgnored: Bool = false) -> SearchResults {
@@ -348,6 +348,9 @@ final class SearchControllerTests: XCTestCase {
             "Unterkunft · 3,20 km · 0:52 h · Luftl. 1,10 km")
         XCTAssertEqual(SearchTexts.details(hit("A", distance: 800, noRoute: true)), "Unterkunft · 800 m · Umweg oder kein Weg")
         XCTAssertEqual(SearchTexts.details(hit("A", distance: 800)), "Unterkunft · 800 m")
+        XCTAssertEqual(
+            SearchTexts.details(hit("A", distance: 800, category: nil, askedNumber: "12")),
+            "Nr. 12 nicht gefunden · Ort von Interesse · 800 m")
     }
 
     func testAscentNote() async {

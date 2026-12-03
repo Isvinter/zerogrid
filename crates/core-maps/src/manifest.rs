@@ -97,6 +97,15 @@ pub struct SearchInfo {
     pub streets: u64,
     pub pois: u64,
     pub named_pois: u64,
+    /// House numbers stored in the file.
+    #[serde(default)]
+    pub addresses: u64,
+    /// House numbers that could not be assigned to a street or place.
+    #[serde(default)]
+    pub addresses_dropped: u64,
+    /// Postcode entries stored in the file.
+    #[serde(default)]
+    pub postcodes: u64,
 }
 
 /// `manifest.json` of a region package.

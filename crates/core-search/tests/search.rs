@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use core_search::{
     Category, Entry, Hit, Kind, SearchIndex, SearchWriter, category_for_word, index_terms,
-    normalize, query_words,
+    normalize, query_words, split_house_number,
 };
 
 fn entry(kind: Kind, name: &str, lat: f64, lon: f64) -> Entry {
@@ -560,4 +560,212 @@ fn query_words_list_spellings() {
     assert_eq!(query_words("München"), [vec!["munchen", "muenchen"]]);
     assert!(query_words("Straße")[0].contains(&"str".to_string()));
     assert!(query_words("  -- ").is_empty());
+}
+
+type WithAddresses = (Entry, Vec<(&'static str, f64, f64)>);
+
+fn build_with_addresses(dir: &Path, entries: &[WithAddresses]) -> PathBuf {
+    let path = dir.join("search.sqlite");
+    let mut writer = SearchWriter::create(&path, None).unwrap();
+    for (e, addresses) in entries {
+        let id = writer.add(e).unwrap();
+        for (shown, lat, lon) in addresses {
+            assert!(writer.add_address(id, shown, *lat, *lon).unwrap());
+        }
+    }
+    writer.finish().unwrap();
+    path
+}
+
+fn marktstrasse() -> WithAddresses {
+    let mut street = entry(Kind::Street, "Marktstraße", 47.76, 11.56);
+    street.town = Some("Bad Tölz".into());
+    (street, vec![("10", 47.761, 11.561), ("12", 47.762, 11.562)])
+}
+
+#[test]
+fn exact_address_hit() {
+    let dir = tempfile_dir("exact_address_hit");
+    let path = build_with_addresses(&dir, &[marktstrasse()]);
+    let index = SearchIndex::open(&path).unwrap();
+    assert!(index.has_addresses());
+    let q = split_house_number("Marktstraße 12").unwrap();
+    let hits = index.addresses(&q, (47.76, 11.56), 20).unwrap();
+    assert_eq!(hits.len(), 1);
+    let h = &hits[0];
+    assert_eq!(h.kind, Kind::Address);
+    assert_eq!(h.name, "Marktstraße 12");
+    assert_eq!(h.town.as_deref(), Some("Bad Tölz"));
+    assert_eq!((h.lat, h.lon), (47.762, 11.562));
+    assert_eq!(h.asked_number, None);
+    assert_eq!(h.id, 1);
+}
+
+#[test]
+fn missing_number_gives_nearest() {
+    let dir = tempfile_dir("missing_number_gives");
+    let (street, _) = marktstrasse();
+    let path = build_with_addresses(
+        &dir,
+        &[(street, vec![("10", 47.761, 11.561), ("14", 47.763, 11.563)])],
+    );
+    let index = SearchIndex::open(&path).unwrap();
+    let q = split_house_number("Marktstraße 11").unwrap();
+    let hits = index.addresses(&q, (47.76, 11.56), 20).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "Marktstraße 10");
+    assert_eq!(hits[0].asked_number.as_deref(), Some("11"));
+}
+
+#[test]
+fn town_named_set_when_a_word_matched_only_the_town() {
+    let dir = tempfile_dir("town_named_set_when_");
+    let mut jachenau = entry(Kind::Place, "Jachenau", 47.62, 11.39);
+    jachenau.subtype = Some("village".into());
+    let path = build_with_addresses(
+        &dir,
+        &[marktstrasse(), (jachenau, vec![("12", 47.621, 11.391)])],
+    );
+    let index = SearchIndex::open(&path).unwrap();
+    let near = (47.76, 11.56);
+    let with_town = split_house_number("Marktstraße 12 Bad Tölz").unwrap();
+    assert!(index.addresses(&with_town, near, 20).unwrap()[0].town_named);
+    let without = split_house_number("Marktstraße 12").unwrap();
+    assert!(!index.addresses(&without, near, 20).unwrap()[0].town_named);
+    let place = split_house_number("Jachenau 12").unwrap();
+    let hits = index.addresses(&place, near, 20).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].town_named);
+    assert_eq!(hits[0].name, "Jachenau 12");
+}
+
+#[test]
+fn owners_nearest_first() {
+    let dir = tempfile_dir("owners_nearest_first");
+    let mut far = entry(Kind::Street, "Dorfstraße", 48.0, 12.0);
+    far.town = Some("Fernort".into());
+    let mut close = entry(Kind::Street, "Dorfstraße", 47.0, 11.0);
+    close.town = Some("Nahort".into());
+    let path = build_with_addresses(
+        &dir,
+        &[
+            (far, vec![("3", 48.0, 12.0)]),
+            (close, vec![("3", 47.0, 11.0)]),
+        ],
+    );
+    let index = SearchIndex::open(&path).unwrap();
+    let q = split_house_number("Dorfstraße 3").unwrap();
+    let hits = index.addresses(&q, (47.0, 11.0), 20).unwrap();
+    let towns: Vec<_> = hits.iter().map(|h| h.town.as_deref().unwrap()).collect();
+    assert_eq!(towns, ["Nahort", "Fernort"]);
+}
+
+#[test]
+fn old_file_without_addresses_still_searches() {
+    let dir = tempfile_dir("old_file_without_add");
+    let path = build(&dir, &[marktstrasse().0]);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("DROP TABLE address; DELETE FROM meta WHERE key='addresses'")
+            .unwrap();
+    }
+    let index = SearchIndex::open(&path).unwrap();
+    assert!(!index.has_addresses());
+    let q = split_house_number("Marktstraße 12").unwrap();
+    assert!(index.addresses(&q, (47.76, 11.56), 20).unwrap().is_empty());
+    let hits = index.search(&q.rest, None, 10).unwrap();
+    assert_eq!(names(&hits), ["Marktstraße"]);
+}
+
+#[test]
+fn duplicate_address_stored_once() {
+    let dir = tempfile_dir("duplicate_address_st");
+    let mut writer = SearchWriter::create(&dir.join("s.sqlite"), None).unwrap();
+    let id = writer.add(&marktstrasse().0).unwrap();
+    assert!(writer.add_address(id, "12", 47.0, 11.0).unwrap());
+    assert!(!writer.add_address(id, "12", 47.0, 11.0).unwrap());
+}
+
+#[test]
+fn words_before_the_number_match_owner_names_whole() {
+    let dir = tempfile_dir("words_before_whole");
+    let mut barbara = entry(Kind::Street, "Barbarastraße", 47.76, 11.56);
+    barbara.town = Some("Bad Tölz".into());
+    let path = build_with_addresses(
+        &dir,
+        &[
+            marktstrasse(),
+            (barbara, vec![("19", 47.76, 11.56), ("23", 47.76, 11.56)]),
+        ],
+    );
+    let index = SearchIndex::open(&path).unwrap();
+    let near = (47.76, 11.56);
+    let bar = split_house_number("Bar 21").unwrap();
+    assert!(index.addresses(&bar, near, 20).unwrap().is_empty());
+    let markt = split_house_number("Markt 12").unwrap();
+    assert!(index.addresses(&markt, near, 20).unwrap().is_empty());
+    let whole = split_house_number("Marktstraße 12").unwrap();
+    assert_eq!(
+        names(&index.addresses(&whole, near, 20).unwrap()),
+        ["Marktstraße 12"]
+    );
+    let short = split_house_number("Marktstr. 12").unwrap();
+    assert_eq!(
+        names(&index.addresses(&short, near, 20).unwrap()),
+        ["Marktstraße 12"]
+    );
+    let typing = split_house_number("Marktstraße 12 Bad T").unwrap();
+    assert_eq!(
+        names(&index.addresses(&typing, near, 20).unwrap()),
+        ["Marktstraße 12"]
+    );
+}
+
+#[test]
+fn address_table_is_compact_and_positions_round_trip() {
+    let dir = tempfile_dir("compact_address");
+    let path = dir.join("search.sqlite");
+    let mut writer = SearchWriter::create(&path, None).unwrap();
+    let id = writer.add(&marktstrasse().0).unwrap();
+    assert!(
+        writer
+            .add_address(id, "12", 47.123_456_7, 11.765_432_1)
+            .unwrap()
+    );
+    assert!(writer.add_address(id, "14 a", 47.2, 11.8).unwrap());
+    writer.finish().unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let shown: Vec<Option<String>> = conn
+            .prepare("SELECT shown FROM address ORDER BY number")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(shown, [None, Some("14 a".to_string())]);
+        let lat_type: String = conn
+            .query_row("SELECT typeof(lat) FROM address LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(lat_type, "integer");
+        let indexes: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'address'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // Only the primary key of a WITHOUT ROWID table.
+        assert_eq!(indexes, 0);
+    }
+    let index = SearchIndex::open(&path).unwrap();
+    let q = split_house_number("Marktstraße 12").unwrap();
+    let hit = &index.addresses(&q, (47.76, 11.56), 20).unwrap()[0];
+    assert!((hit.lat - 47.123_456_7).abs() <= 1e-6, "{}", hit.lat);
+    assert!((hit.lon - 11.765_432_1).abs() <= 1e-6, "{}", hit.lon);
+    let q = split_house_number("Marktstraße 14a").unwrap();
+    assert_eq!(
+        index.addresses(&q, (47.76, 11.56), 20).unwrap()[0].name,
+        "Marktstraße 14 a"
+    );
 }
