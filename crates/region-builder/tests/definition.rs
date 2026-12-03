@@ -61,7 +61,7 @@ fn size_is_measured_in_kilometres() {
 #[test]
 fn estimate_matches_the_measured_test_region() {
     // isarwinkel-achensee: 90 MB.
-    let bytes = estimated_bytes([11.35, 47.35, 11.95, 47.80]) as f64;
+    let bytes = estimated_bytes([11.35, 47.35, 11.95, 47.80], Template::Outdoor) as f64;
     assert!((80e6..100e6).contains(&bytes), "{bytes}");
 }
 

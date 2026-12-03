@@ -120,7 +120,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
 | `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
 | `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, löscht die Region wieder, gibt das Ergebnis als JSON aus, beendet die App |
-| `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>` | wählt das Gebiet über die Oberfläche, baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>[;urlaub]` | wählt das Gebiet über die Oberfläche, mit `;urlaub` die Vorlage Urlaub (sonst Outdoor), baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_REPO=<ordner>` | Projektordner mit `scripts/build-region.sh` für „Region bauen“ (Standard: der Ordner, aus dem die App gebaut wurde) |
 | `OUTDOOR_BUILD_SCRIPT=<datei>` | anderes Bauskript (Tests, z. B. `crates/region-builder/tests/fixtures/fake-build.sh`) |
 | `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
@@ -304,7 +304,9 @@ und Docker, Java ≥ 21, python3, curl und cargo vorhanden sind (sonst nennt die
 
 1. **Karten → Neue Region → Gebiet auf Karte wählen.** Die Karte wechselt dafür auf den
    Online-Stil. Rechteck aufziehen, danach an Ecken und Kanten anpassen.
-2. Namen eintragen. Die App zeigt Kantenlängen, geschätzte Paketgröße und wie viele
+2. Namen eintragen und die **Vorlage** wählen: **Outdoor** (alles, mit Höhen und Wanderkarte)
+   oder **Urlaub** (Karte, Suche und Routing; etwa halb so groß). Die Liste zeigt die Vorlage
+   jeder Region, Varianten desselben Gebiets stehen untereinander. Die App zeigt Kantenlängen, geschätzte Paketgröße und wie viele
    OSM-Auszüge sie lädt; die passenden Geofabrik-Auszüge sucht sie selbst, auch über
    Ländergrenzen. Ab geschätzten 5 GB fragt sie nach.
 3. **Bauen.** Die Region steht mit „Schritt n/7“ in der Liste und lässt sich abbrechen; ein

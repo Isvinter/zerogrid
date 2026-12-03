@@ -87,6 +87,33 @@ struct Definition {
     id: String,
     name: String,
     bbox: [f64; 4],
+    /// Missing in old definitions, which are `outdoor`.
+    #[serde(default)]
+    template: Option<String>,
+}
+
+/// The template of packages and definitions that do not name one.
+const OUTDOOR: &str = "outdoor";
+/// Templates whose ids end in `-<template>`; the group is the id without it.
+const SUFFIXED_TEMPLATES: [&str; 2] = ["urlaub", "fliegen"];
+
+/// The template as the region list shows it: one of the known names; anything
+/// else (missing, or from a later version) counts as outdoor.
+fn known_template(template: Option<&str>) -> String {
+    match template {
+        Some(t @ ("urlaub" | "fliegen")) => t.to_string(),
+        _ => OUTDOOR.to_string(),
+    }
+}
+
+/// The group of a defined region: its id without the ending of its template.
+fn definition_group(id: &str, template: &str) -> String {
+    SUFFIXED_TEMPLATES
+        .contains(&template)
+        .then(|| id.strip_suffix(&format!("-{template}")))
+        .flatten()
+        .unwrap_or(id)
+        .to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -121,6 +148,10 @@ pub struct RegionInfo {
     pub buildable: bool,
     /// The map and routing use the region. `true` for regions not installed.
     pub enabled: bool,
+    /// Map template: `outdoor`, `urlaub` or `fliegen`; `outdoor` if missing or unknown.
+    pub template: String,
+    /// Regions of one group cover the same area with different templates.
+    pub group: String,
 }
 
 /// The installed regions only, for the map; read without the catalog.
@@ -244,6 +275,8 @@ impl App {
                 }
                 None => {
                     let info = RegionInfo {
+                        template: known_template(entry.template.as_deref()),
+                        group: entry.group.unwrap_or_else(|| entry.id.clone()),
                         id: entry.id.clone(),
                         name: entry.name,
                         bbox: entry.bbox,
@@ -259,9 +292,12 @@ impl App {
             }
         }
         for definition in maps.defined() {
+            let template = known_template(definition.template.as_deref());
             regions
                 .entry(definition.id.clone())
                 .or_insert(RegionInfo {
+                    group: definition_group(&definition.id, &template),
+                    template,
                     id: definition.id,
                     name: definition.name,
                     bbox: definition.bbox,
@@ -281,10 +317,13 @@ impl App {
         {
             info.state = RegionState::Downloading;
         }
+        // Variants of one area stand together.
+        let mut regions: Vec<RegionInfo> = regions.into_values().collect();
+        regions.sort_by(|a, b| (&a.group, &a.id).cmp(&(&b.group, &b.id)));
         Ok(RegionsOverview {
             source,
             catalog_error,
-            regions: regions.into_values().collect(),
+            regions,
             attribution,
             installed_bounds,
             dem_regions,
@@ -345,6 +384,11 @@ impl App {
                      bytes,
                      enabled,
                  }| RegionInfo {
+                    template: known_template(Some(manifest.template_name())),
+                    group: manifest
+                        .group
+                        .clone()
+                        .unwrap_or_else(|| manifest.id.clone()),
                     state: if downloading.contains_key(&manifest.id) {
                         RegionState::Downloading
                     } else {

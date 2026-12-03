@@ -5,6 +5,7 @@ import {
   isCommandError,
   type Bbox,
   type BuildStatus,
+  type MapTemplate,
   type RegionInfo,
   type RegionProgress,
   type RegionsOverview,
@@ -67,6 +68,10 @@ export class RegionsPanel {
     $("catalog-choose").addEventListener("click", () => void this.chooseFolder());
     $("build-pick").addEventListener("click", () => this.toggleSelection());
     $("build-name").addEventListener("input", () => this.renderForm());
+    $("build-template").addEventListener("change", () => {
+      this.schedulePlan();
+      this.renderForm();
+    });
     $("build-start").addEventListener("click", () => void this.buildNew());
   }
 
@@ -139,6 +144,7 @@ export class RegionsPanel {
     this.area = null;
     this.estimate = null;
     this.planRequest++;
+    $<HTMLSelectElement>("build-template").value = "outdoor";
     $("build-estimate").textContent = "";
     this.renderForm();
   }
@@ -150,9 +156,10 @@ export class RegionsPanel {
     $("build-estimate").textContent = this.area ? t("maps.build.planning") : "";
     const area = this.area;
     if (!area) return;
+    const template = this.template();
     this.planTimer = window.setTimeout(() => {
       api
-        .regionBuildPlan(area)
+        .regionBuildPlan(area, template)
         .then((plan) => {
           if (request !== this.planRequest) return;
           this.estimate = plan.estimated_bytes;
@@ -178,6 +185,7 @@ export class RegionsPanel {
   private async buildNew(): Promise<void> {
     const area = this.area;
     const name = $<HTMLInputElement>("build-name").value.trim();
+    const template = this.template();
     if (!area || name === "") return;
     if (this.estimate !== null && this.estimate >= CONFIRM_BYTES) {
       const go = await ask(t("maps.build.confirm", { size: bytes(this.estimate) }), { kind: "warning" });
@@ -185,7 +193,7 @@ export class RegionsPanel {
     }
     this.stopSelection();
     $<HTMLInputElement>("build-name").value = "";
-    await this.build({ name, bbox: area, id: null, refresh: false }, name);
+    await this.build({ name, bbox: area, id: null, refresh: false, template }, name);
   }
 
   private async build(request: Parameters<typeof api.regionBuildStart>[0], name: string): Promise<void> {
@@ -266,6 +274,11 @@ export class RegionsPanel {
     return button;
   }
 
+  /** The template chosen for a new region. */
+  private template(): Exclude<MapTemplate, "fliegen"> {
+    return $<HTMLSelectElement>("build-template").value === "urlaub" ? "urlaub" : "outdoor";
+  }
+
   private canBuild(): boolean {
     return this.building === null && this.status !== null && this.status.missing.length === 0;
   }
@@ -274,6 +287,7 @@ export class RegionsPanel {
     $("build-pick").textContent = t(this.selecting ? "maps.build.pick_stop" : "maps.build.pick");
     $<HTMLButtonElement>("build-pick").disabled = !this.canBuild() && !this.selecting;
     const name = $<HTMLInputElement>("build-name").value.trim();
+    $("build-template-hint").textContent = t(`maps.build.template_hint.${this.template()}`);
     $<HTMLButtonElement>("build-start").disabled =
       !this.canBuild() || this.area === null || name === "" || this.estimate === null;
     $("build-hint").textContent =
@@ -309,10 +323,11 @@ export class RegionsPanel {
         name.textContent = region.name;
         const meta = document.createElement("div");
         meta.className = "meta";
+        const template = t(`maps.template.${region.template}`);
         meta.textContent =
           region.state === "not_built"
-            ? t("maps.state.not_built")
-            : `${bytes(region.size)} · ${t(`maps.state.${region.state}`)}`;
+            ? `${template} · ${t("maps.state.not_built")}`
+            : `${template} · ${bytes(region.size)} · ${t(`maps.state.${region.state}`)}`;
         const buttons = document.createElement("div");
         buttons.className = "row";
         item.append(name, meta);
@@ -339,7 +354,11 @@ export class RegionsPanel {
           buttons.append(
             this.button(
               t("maps.build.build"),
-              () => void this.build({ name: null, bbox: null, id: region.id, refresh: false }, region.name),
+              () =>
+                void this.build(
+                  { name: null, bbox: null, id: region.id, refresh: false, template: null },
+                  region.name,
+                ),
               "primary",
               !canBuild,
             ),
@@ -356,7 +375,11 @@ export class RegionsPanel {
             buttons.append(
               this.button(
                 t("maps.build.again"),
-                () => void this.build({ name: null, bbox: null, id: region.id, refresh: true }, region.name),
+                () =>
+                  void this.build(
+                    { name: null, bbox: null, id: region.id, refresh: true, template: null },
+                    region.name,
+                  ),
                 "",
                 !canBuild,
               ),

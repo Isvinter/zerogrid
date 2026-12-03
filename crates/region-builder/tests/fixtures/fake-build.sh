@@ -2,7 +2,8 @@
 # Stands in for scripts/build-region.sh in tests. Takes the same arguments and
 # behaves as FAKE_MODE says; without it the region id picks the mode ("mini"
 # builds the fixture region, "fail", "hang" and "binary" do what they say,
-# "interleaved" writes to stdout and stderr in turn and fails).
+# "interleaved" writes to stdout and stderr in turn and fails; an id ending in
+# -urlaub picks the mode of the id without it).
 set -euo pipefail
 ID="$1"; shift
 PACKAGE_DIR=""
@@ -14,7 +15,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-MODE="${FAKE_MODE:-$ID}"
+MODE="${FAKE_MODE:-${ID%-urlaub}}"
 [ "$MODE" = mini ] && MODE=ok
 FIXTURE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../fixtures/regions/mini" && pwd)"
 

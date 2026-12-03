@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use region_builder::Builder;
+use region_builder::{Builder, Template};
 
 fn main() -> ExitCode {
     let numbers: Vec<f64> = std::env::args()
@@ -14,7 +14,7 @@ fn main() -> ExitCode {
         eprintln!("usage: plan <west> <south> <east> <north>");
         return ExitCode::FAILURE;
     };
-    match Builder::new(&std::env::temp_dir()).plan(bbox) {
+    match Builder::new(&std::env::temp_dir()).plan(bbox, Template::Outdoor) {
         Ok(plan) => {
             println!(
                 "{:.0} × {:.0} km, about {:.0} MB",

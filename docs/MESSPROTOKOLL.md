@@ -336,6 +336,19 @@ iPhone 13 Pro Max, Region `isarwinkel-achensee`, Mitteilung und Sprache eingesch
 - Simulator: alle Unit- und UI-Tests grün (`scripts/test.sh` mit `isarwinkel-achensee`), darunter
   der UI-Test des Hinweisfelds mit der Spur `fixtures/gpx/replay/isarwinkel-turn.gpx`.
 
+## Vorlagenwahl in Base (2026-12-03)
+
+Erster Bau mit der Vorlage Urlaub über die Oberfläche von Base (`OUTDOOR_SELFTEST_BUILD`,
+eigener App-Datenordner, OSM-Auszug Peru schon im Zwischenspeicher).
+
+| Gebiet | Rechteck | Vorlage | Schritte | Dauer | Paket | Schätzung |
+|---|---|---|---|---|---|---|
+| Cusco Test (`cusco-test-urlaub`) | -72.10,-13.65,-71.80,-13.40 (32 × 28 km) | Urlaub | osm, basemap, search, routing, manifest | 49 s | 10 MB | 18 MB |
+
+Die Schätzung (20 MB je 1 000 km², aus Alpenraum-Ost Urlaub: 2,49 GB auf etwa 130 000 km²)
+liegt bei Cusco knapp um den Faktor 2 zu hoch. Cusco ist dünn bebaut, Alpenraum-Ost dicht;
+der Faktor bleibt, bis ein dichteres Gebiet mittlerer Größe gemessen ist.
+
 ## Rohdaten
 
 ```

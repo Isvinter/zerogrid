@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use region_builder::{BuildError, Builder, RegionDefinition, StepProgress};
+use region_builder::{BuildError, Builder, RegionDefinition, StepProgress, Template};
 
 const INDEX: &str = include_str!("fixtures/index.json");
 
@@ -30,7 +30,13 @@ fn builder(name: &str) -> (Builder, PathBuf) {
 
 /// Writes a definition for region `id` the way `define` would.
 fn defined(dir: &Path, id: &str) {
-    let definition = RegionDefinition::new(id, id, [10.5, 46.5, 11.5, 47.5], vec![]);
+    defined_with(dir, id, Template::Outdoor);
+}
+
+/// Writes a definition for region `id` of this template.
+fn defined_with(dir: &Path, id: &str, template: Template) {
+    let mut definition = RegionDefinition::new(id, id, [10.5, 46.5, 11.5, 47.5], vec![]);
+    definition.template = template;
     let defs = dir.join("app/region-defs");
     std::fs::create_dir_all(&defs).unwrap();
     std::fs::write(
@@ -195,11 +201,15 @@ fn define_writes_a_unique_definition() {
     let bbox = [10.5, 46.5, 11.5, 47.5];
 
     let first = builder
-        .define(" Dolomiten West ", bbox, &|_| false)
+        .define(" Dolomiten West ", bbox, Template::Outdoor, &|_| false)
         .unwrap();
-    let second = builder.define("Dolomiten West", bbox, &|_| false).unwrap();
+    let second = builder
+        .define("Dolomiten West", bbox, Template::Outdoor, &|_| false)
+        .unwrap();
     let third = builder
-        .define("Dolomiten West", bbox, &|id| id == "dolomiten-west-3")
+        .define("Dolomiten West", bbox, Template::Outdoor, &|id| {
+            id == "dolomiten-west-3"
+        })
         .unwrap();
 
     assert_eq!(first.id, "dolomiten-west");
@@ -218,9 +228,11 @@ fn define_writes_a_unique_definition() {
 fn define_avoids_template_suffixes() {
     let (builder, _) = builder("define-suffix");
     let bbox = [10.5, 46.5, 11.5, 47.5];
-    let urlaub = builder.define("Kroatien Urlaub", bbox, &|_| false).unwrap();
+    let urlaub = builder
+        .define("Kroatien Urlaub", bbox, Template::Outdoor, &|_| false)
+        .unwrap();
     let fliegen = builder
-        .define("Kroatien Fliegen", bbox, &|_| false)
+        .define("Kroatien Fliegen", bbox, Template::Outdoor, &|_| false)
         .unwrap();
     assert_eq!(urlaub.id, "kroatien-urlaub-region");
     assert_eq!(fliegen.id, "kroatien-fliegen-region");
@@ -229,12 +241,12 @@ fn define_avoids_template_suffixes() {
 #[test]
 fn define_rejects_areas_that_cannot_be_built() {
     let (builder, dir) = builder("define-bad");
-    let backwards = builder.define("x", [11.5, 46.5, 10.5, 47.5], &|_| false);
+    let backwards = builder.define("x", [11.5, 46.5, 10.5, 47.5], Template::Outdoor, &|_| false);
     assert!(
         matches!(backwards, Err(BuildError::InvalidArea(_))),
         "{backwards:?}"
     );
-    let nowhere = builder.define("x", [30.0, 46.0, 31.0, 47.0], &|_| false);
+    let nowhere = builder.define("x", [30.0, 46.0, 31.0, 47.0], Template::Outdoor, &|_| false);
     assert!(matches!(nowhere, Err(BuildError::NoExtract)), "{nowhere:?}");
     assert!(!dir.join("app/region-defs/x.json").exists());
 }
@@ -242,7 +254,9 @@ fn define_rejects_areas_that_cannot_be_built() {
 #[test]
 fn plan_tells_size_and_extracts() {
     let (builder, _) = builder("plan");
-    let plan = builder.plan([11.5, 46.5, 12.5, 47.5]).unwrap();
+    let plan = builder
+        .plan([11.5, 46.5, 12.5, 47.5], Template::Outdoor)
+        .unwrap();
     assert!((75.0..77.0).contains(&plan.width_km), "{}", plan.width_km);
     assert!(
         (110.0..112.0).contains(&plan.height_km),
@@ -317,7 +331,9 @@ fn a_new_region_avoids_the_id_of_an_existing_build_directory() {
     std::fs::create_dir_all(dir.join("repo/data/build/mini")).unwrap();
 
     let definition = builder
-        .define("Mini", [10.5, 46.5, 11.5, 47.5], &|_| false)
+        .define("Mini", [10.5, 46.5, 11.5, 47.5], Template::Outdoor, &|_| {
+            false
+        })
         .unwrap();
 
     assert_ne!(definition.id, "mini");
@@ -342,4 +358,79 @@ fn a_build_that_cannot_start_is_reported() {
         matches!(result, Err(BuildError::Prerequisites(_))),
         "{result:?}"
     );
+}
+
+#[test]
+fn rebuilding_keeps_the_template() {
+    let (builder, dir) = builder("refresh-template");
+    defined_with(&dir, "mini-urlaub", Template::Urlaub);
+    builder
+        .build("mini-urlaub", true, &mut |_| {}, &AtomicBool::new(false))
+        .unwrap();
+
+    let definition: RegionDefinition = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("app/region-defs/mini-urlaub.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(definition.template, Template::Urlaub);
+    assert_eq!(definition.osm, ["https://example.org/a-latest.osm.pbf"]);
+}
+
+#[test]
+fn define_urlaub_ends_in_the_template_suffix() {
+    let (builder, dir) = builder("define-urlaub");
+    let bbox = [10.5, 46.5, 11.5, 47.5];
+    let outdoor = builder
+        .define("Toskana", bbox, Template::Outdoor, &|_| false)
+        .unwrap();
+    let urlaub = builder
+        .define("Toskana", bbox, Template::Urlaub, &|_| false)
+        .unwrap();
+    let again = builder
+        .define("Toskana", bbox, Template::Urlaub, &|_| false)
+        .unwrap();
+    let named = builder
+        .define("Toskana Urlaub", bbox, Template::Urlaub, &|_| false)
+        .unwrap();
+    assert_eq!(outdoor.id, "toskana");
+    assert_eq!(outdoor.template, Template::Outdoor);
+    assert_eq!(urlaub.id, "toskana-urlaub");
+    assert_eq!(urlaub.template, Template::Urlaub);
+    assert_eq!(again.id, "toskana-2-urlaub");
+    assert_eq!(named.id, "toskana-urlaub-region-urlaub");
+    let stored: RegionDefinition = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("app/region-defs/toskana-urlaub.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored.template, Template::Urlaub);
+}
+
+#[test]
+fn define_urlaub_avoids_ids_taken_elsewhere() {
+    let (builder, _) = builder("define-urlaub-taken");
+    let definition = builder
+        .define(
+            "Toskana",
+            [10.5, 46.5, 11.5, 47.5],
+            Template::Urlaub,
+            &|id| id == "toskana-urlaub",
+        )
+        .unwrap();
+    assert_eq!(definition.id, "toskana-2-urlaub");
+}
+
+#[test]
+fn plan_estimates_urlaub_at_half_the_size() {
+    let (builder, _) = builder("plan-urlaub");
+    let bbox = [11.5, 46.5, 12.5, 47.5];
+    let outdoor = builder
+        .plan(bbox, Template::Outdoor)
+        .unwrap()
+        .estimated_bytes;
+    let urlaub = builder
+        .plan(bbox, Template::Urlaub)
+        .unwrap()
+        .estimated_bytes;
+    assert!((150e6..180e6).contains(&(urlaub as f64)), "{urlaub}");
+    assert_eq!(urlaub, outdoor / 2);
 }
