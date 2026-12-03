@@ -16,7 +16,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -142,9 +142,9 @@ impl Library {
             .map_err(|_| LibraryError::InvalidManifest("not UTF-8".into()))?;
         let manifest = check_manifest(text)?;
         let (id, version) = (manifest.id.as_str(), manifest.version.as_str());
-        let catalog = self.lock();
-        if listed(&catalog, id, version) {
-            return Err(self.already_published(id, version, manifest_json));
+        let mut catalog = self.lock();
+        if let Some(published) = self.published(&mut catalog, &manifest, manifest_json, now)? {
+            return Err(published);
         }
 
         // At most one upload per id: drop other versions and other manifests.
@@ -238,17 +238,15 @@ impl Library {
         // Checksums take long on large packages: computed without the lock,
         // so the catalog stays readable meanwhile.
         let mut rejected = Vec::new();
+        let mut bad = Vec::new();
         for file in &manifest.files {
             let path = upload_file(&dir, &file.name);
             if file_len(&path)? != file.size {
                 rejected.push(file.name.clone());
-            } else if sha256_of(&path)? != file.sha256 {
-                fs::remove_file(&path)?;
+            } else if hash_and_sync(&path)? != file.sha256 {
                 rejected.push(file.name.clone());
+                bad.push(path);
             }
-        }
-        if !rejected.is_empty() {
-            return Err(LibraryError::FilesRejected(rejected));
         }
 
         let mut catalog = self.lock();
@@ -256,8 +254,24 @@ impl Library {
         if self.read_upload(id, version)?.2 != manifest_json {
             return Err(LibraryError::UnknownUpload);
         }
-        if listed(&catalog, id, version) {
-            return Err(self.already_published(id, version, &manifest_json));
+        if !rejected.is_empty() {
+            for path in bad {
+                fs::remove_file(path)?;
+            }
+            return Err(LibraryError::FilesRejected(rejected));
+        }
+        if let Some(published) = self.published(&mut catalog, &manifest, &manifest_json, now)? {
+            if matches!(
+                published,
+                LibraryError::AlreadyPublished {
+                    same_manifest: true
+                }
+            ) {
+                // The same bytes are published already; the upload is spare.
+                fs::remove_dir_all(&dir)?;
+                remove_if_empty(&self.root.join(UPLOADS).join(id))?;
+            }
+            return Err(published);
         }
         for file in &manifest.files {
             let part = dir.join(format!("{}{PART}", file.name));
@@ -265,26 +279,15 @@ impl Library {
                 fs::rename(&part, dir.join(&file.name))?;
             }
         }
+        let packages = self.root.join(PACKAGES);
         let target = self.package_dir(id, version);
-        if target.exists() {
-            // Only a retired copy of the same version can be in the way.
-            fs::remove_dir_all(&target)?;
-        }
-        fs::create_dir_all(self.root.join(PACKAGES).join(id))?;
+        fs::create_dir_all(packages.join(id))?;
         fs::rename(&dir, &target)?;
+        sync_dir(&target)?;
+        sync_dir(&packages.join(id))?;
+        sync_dir(&packages)?;
         remove_if_empty(&self.root.join(UPLOADS).join(id))?;
-
-        let mut next = catalog.clone();
-        if let Some(previous) = next.regions.iter().position(|entry| entry.id == id) {
-            let old = next.regions.remove(previous);
-            mark_retired(&self.package_dir(id, &old.version), now)?;
-        }
-        next.regions
-            .push(CatalogEntry::of(&manifest, package_path(id, version)));
-        next.regions.sort_by(|a, b| a.id.cmp(&b.id));
-        self.write_catalog(&next)?;
-        *catalog = next;
-        Ok(())
+        self.list(&mut catalog, &manifest, now)
     }
 
     pub fn abort_upload(&self, id: &str, version: &str) -> Result<(), LibraryError> {
@@ -378,11 +381,61 @@ impl Library {
         self.root.join(PACKAGES).join(id).join(version)
     }
 
-    fn already_published(&self, id: &str, version: &str, manifest_json: &[u8]) -> LibraryError {
-        let stored = fs::read(self.package_dir(id, version).join(MANIFEST));
-        LibraryError::AlreadyPublished {
-            same_manifest: stored.is_ok_and(|bytes| bytes == manifest_json),
+    /// `AlreadyPublished` if `packages/<id>/<version>` exists, `None` if the
+    /// version may be uploaded. A retired copy with the same manifest is
+    /// listed again instead; one with another manifest blocks the version
+    /// until cleanup deletes it, because phones may still be reading it.
+    fn published(
+        &self,
+        catalog: &mut MutexGuard<'_, Catalog>,
+        manifest: &RegionManifest,
+        manifest_json: &[u8],
+        now: SystemTime,
+    ) -> Result<Option<LibraryError>, LibraryError> {
+        let (id, version) = (manifest.id.as_str(), manifest.version.as_str());
+        let dir = self.package_dir(id, version);
+        let stored = match fs::read(dir.join(MANIFEST)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !dir.exists() => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        let same_manifest = stored == manifest_json;
+        if same_manifest && !listed(catalog, id, version) {
+            if !files_complete(&dir, manifest) {
+                return Ok(Some(LibraryError::AlreadyPublished {
+                    same_manifest: false,
+                }));
+            }
+            match fs::remove_file(dir.join(RETIRED)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => sync_dir(&dir)?,
+            }
+            self.list(catalog, manifest, now)?;
         }
+        Ok(Some(LibraryError::AlreadyPublished { same_manifest }))
+    }
+
+    /// Makes the version in `packages/` the one listed for its id; the
+    /// version listed before is retired.
+    fn list(
+        &self,
+        catalog: &mut MutexGuard<'_, Catalog>,
+        manifest: &RegionManifest,
+        now: SystemTime,
+    ) -> Result<(), LibraryError> {
+        let (id, version) = (manifest.id.as_str(), manifest.version.as_str());
+        let mut next = (**catalog).clone();
+        if let Some(previous) = next.regions.iter().position(|entry| entry.id == id) {
+            let old = next.regions.remove(previous);
+            mark_retired(&self.package_dir(id, &old.version), now)?;
+        }
+        next.regions
+            .push(CatalogEntry::of(manifest, package_path(id, version)));
+        next.regions.sort_by(|a, b| a.id.cmp(&b.id));
+        self.write_catalog(&next)?;
+        **catalog = next;
+        Ok(())
     }
 
     /// Directory, manifest and manifest bytes of a running upload.
@@ -409,7 +462,7 @@ impl Library {
     }
 
     /// The catalog `packages/` calls for: per id the highest version that is
-    /// not retired and has a valid manifest. Other versions not yet retired
+    /// not retired and has a valid manifest and files of the listed lengths. Other versions not yet retired
     /// (left by a crash) are retired now.
     fn rebuild(&self, now: SystemTime) -> Result<Catalog, LibraryError> {
         let mut catalog = empty_catalog();
@@ -425,7 +478,10 @@ impl Library {
                 .filter_map(|(version, dir)| {
                     let text = fs::read_to_string(dir.join(MANIFEST)).ok()?;
                     let manifest = check_manifest(&text).ok()?;
-                    (manifest.id == id && &manifest.version == version).then_some(manifest)
+                    let valid = manifest.id == id
+                        && &manifest.version == version
+                        && files_complete(dir, &manifest);
+                    valid.then_some(manifest)
                 })
                 .max_by(|a, b| a.version.cmp(&b.version));
             for (version, dir) in &active {
@@ -448,6 +504,7 @@ impl Library {
         fs::write(&tmp, json)?;
         File::open(&tmp)?.sync_all()?;
         fs::rename(&tmp, self.root.join(CATALOG))?;
+        sync_dir(&self.root)?;
         Ok(())
     }
 }
@@ -519,7 +576,8 @@ fn file_len(path: &Path) -> io::Result<u64> {
     }
 }
 
-fn sha256_of(path: &Path) -> io::Result<String> {
+/// SHA-256 of a file, which is also flushed to the disk.
+fn hash_and_sync(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; CHUNK_LEN];
@@ -530,6 +588,7 @@ fn sha256_of(path: &Path) -> io::Result<String> {
         }
         hasher.update(&chunk[..n]);
     }
+    file.sync_all()?;
     Ok(hasher
         .finalize()
         .iter()
@@ -543,7 +602,22 @@ fn unix_secs(time: SystemTime) -> u64 {
 }
 
 fn mark_retired(dir: &Path, now: SystemTime) -> io::Result<()> {
-    fs::write(dir.join(RETIRED), unix_secs(now).to_string())
+    let mut file = File::create(dir.join(RETIRED))?;
+    file.write_all(unix_secs(now).to_string().as_bytes())?;
+    file.sync_all()?;
+    sync_dir(dir)
+}
+
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// Whether every file the manifest lists is there with its length.
+fn files_complete(dir: &Path, manifest: &RegionManifest) -> bool {
+    manifest.files.iter().all(|file| {
+        fs::metadata(dir.join(&file.name))
+            .is_ok_and(|meta| meta.is_file() && meta.len() == file.size)
+    })
 }
 
 /// Subdirectories with UTF-8 names, sorted; none if `dir` does not exist.

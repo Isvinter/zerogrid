@@ -597,3 +597,136 @@ fn too_little_space_is_refused() {
     }
     assert!(!root.join("uploads/mini").exists());
 }
+
+#[test]
+fn retired_version_with_same_manifest_is_listed_again() {
+    let root = temp_dir("relist");
+    let now = SystemTime::now();
+    let lib = open(&root, now);
+    publish(&lib, V1, now);
+    publish(&lib, V2, now);
+    assert!(matches!(
+        lib.begin_upload(&mini(V1), now),
+        Err(LibraryError::AlreadyPublished {
+            same_manifest: true
+        })
+    ));
+    assert_eq!(entries(&lib), listed(V1));
+    assert!(
+        !root
+            .join("packages/mini")
+            .join(V1)
+            .join(".retired")
+            .exists()
+    );
+    assert!(
+        root.join("packages/mini")
+            .join(V2)
+            .join(".retired")
+            .is_file()
+    );
+    assert!(!root.join("uploads/mini").exists());
+
+    // Also after removing the region.
+    lib.remove_package("mini", now).unwrap();
+    assert!(matches!(
+        lib.begin_upload(&mini(V1), now),
+        Err(LibraryError::AlreadyPublished {
+            same_manifest: true
+        })
+    ));
+    assert_eq!(entries(&lib), listed(V1));
+    drop(lib);
+    assert_eq!(entries(&open(&root, now)), listed(V1));
+}
+
+#[test]
+fn retired_version_with_other_manifest_waits_for_cleanup() {
+    let root = temp_dir("reuse");
+    let now = unix(secs(SystemTime::now()));
+    let lib = open(&root, now);
+    publish(&lib, V1, now);
+    lib.remove_package("mini", now).unwrap();
+    let other = package("mini", V1, &[("dem.pmtiles", b"other elevation")]);
+    assert!(matches!(
+        lib.begin_upload(&other, now),
+        Err(LibraryError::AlreadyPublished {
+            same_manifest: false
+        })
+    ));
+    assert_eq!(entries(&lib), vec![]);
+    assert!(!root.join("uploads/mini").exists());
+    let (path, _) = lib.package_file("mini", V1, "dem.pmtiles").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), DEM);
+
+    lib.cleanup(now + KEEP_OLD).unwrap();
+    lib.begin_upload(&other, now + KEEP_OLD).unwrap();
+    append(&lib, V1, "dem.pmtiles", 0, b"other elevation");
+    lib.commit("mini", V1, now + KEEP_OLD).unwrap();
+    assert_eq!(entries(&lib), listed(V1));
+    let (path, _) = lib.package_file("mini", V1, "dem.pmtiles").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"other elevation");
+}
+
+/// Puts an upload of `files` with manifest `manifest` in place by hand, as if
+/// it had been begun before the version got its retired copy.
+fn hand_made_upload(root: &Path, manifest: &[u8], files: &[(&str, &[u8])]) {
+    let dir = root.join("uploads/mini").join(V1);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), manifest).unwrap();
+    for (name, data) in files {
+        std::fs::write(dir.join(format!("{name}.part")), data).unwrap();
+    }
+}
+
+#[test]
+fn commit_never_replaces_a_retired_copy() {
+    let root = temp_dir("commit-retired");
+    let now = SystemTime::now();
+    let lib = open(&root, now);
+    publish(&lib, V1, now);
+    lib.remove_package("mini", now).unwrap();
+
+    let files: &[(&str, &[u8])] = &[("dem.pmtiles", b"other elevation")];
+    hand_made_upload(&root, &package("mini", V1, files), files);
+    assert!(matches!(
+        lib.commit("mini", V1, now),
+        Err(LibraryError::AlreadyPublished {
+            same_manifest: false
+        })
+    ));
+    assert_eq!(entries(&lib), vec![]);
+    let (path, _) = lib.package_file("mini", V1, "dem.pmtiles").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), DEM);
+
+    let files: &[(&str, &[u8])] = &[("basemap.pmtiles", BASEMAP), ("dem.pmtiles", DEM)];
+    std::fs::remove_dir_all(root.join("uploads/mini")).unwrap();
+    hand_made_upload(&root, &mini(V1), files);
+    assert!(matches!(
+        lib.commit("mini", V1, now),
+        Err(LibraryError::AlreadyPublished {
+            same_manifest: true
+        })
+    ));
+    assert_eq!(entries(&lib), listed(V1));
+    assert!(!root.join("uploads/mini").exists());
+}
+
+#[test]
+fn version_with_truncated_file_is_not_listed_on_open() {
+    let root = temp_dir("truncated");
+    let now = SystemTime::now();
+    let lib = open(&root, now);
+    publish(&lib, V1, now);
+    drop(lib);
+    let file = root.join("packages/mini").join(V1).join("basemap.pmtiles");
+    std::fs::write(&file, &BASEMAP[..3]).unwrap();
+    let lib = open(&root, now);
+    assert_eq!(entries(&lib), vec![]);
+    assert!(
+        root.join("packages/mini")
+            .join(V1)
+            .join(".retired")
+            .is_file()
+    );
+}
