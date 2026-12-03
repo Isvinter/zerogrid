@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The regions on the iPhone (switch on and off, update, delete) and those
-/// the desktop offers in the home network (load).
+/// the desktop offers in the home network or the map package server offers
+/// (load).
 struct RegionsScreen: View {
     @ObservedObject var regions: RegionsController
     @ObservedObject var transfer: TransferController
@@ -9,6 +10,8 @@ struct RegionsScreen: View {
     @State private var typing = false
     @State private var scanning = false
     @State private var address = ""
+    @State private var typingServer = false
+    @State private var serverAddress = ""
 
     var body: some View {
         NavigationStack {
@@ -30,10 +33,14 @@ struct RegionsScreen: View {
                         installedRow(region)
                     }
                 }
-                Section("Vom Desktop") {
+                Section("Vom Desktop und vom Server") {
                     sourceRow
                     if let failure = regions.list?.catalogError {
                         unreachable(failure)
+                    }
+                    serverRow
+                    if let failure = regions.serverError {
+                        serverUnreachable(failure)
                     }
                     ForEach(regions.offered, id: \.id) { entry in
                         offeredRow(entry)
@@ -80,6 +87,16 @@ struct RegionsScreen: View {
             Button("Abbrechen", role: .cancel) {}
         } message: {
             Text("Sie steht am Desktop unter Karten → Im Heimnetz freigeben.")
+        }
+        .alert("Adresse des Servers", isPresented: $typingServer) {
+            TextField("10.8.0.1:8770", text: $serverAddress)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Übernehmen") { regions.setServerSource(serverAddress) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Die Adresse des ZeroGrid Servers, etwa im VPN. Leer lassen, um sie zu entfernen.")
         }
     }
 
@@ -164,6 +181,53 @@ struct RegionsScreen: View {
                 .buttonStyle(.bordered)
                 .disabled(regions.reading)
                 .accessibilityIdentifier("catalog-retry")
+        }
+    }
+
+    // MARK: From the server
+
+    /// The address of the map package server; typed only, there is no QR code for it.
+    @ViewBuilder private var serverRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Server")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if regions.serverSource.isEmpty {
+                Text("Noch keine Serveradresse.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text(regions.serverSource)
+                        .font(.callout.monospaced())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("server-source")
+                    Spacer()
+                    if regions.reading { ProgressView() }
+                }
+            }
+            Button("Adresse eingeben") {
+                serverAddress = regions.serverSource
+                typingServer = true
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("server-type")
+        }
+    }
+
+    private func serverUnreachable(_ failure: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Server nicht erreichbar.")
+                .font(.callout)
+                .accessibilityIdentifier("server-error")
+            Text(failure)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("Erneut versuchen") { regions.refresh() }
+                .buttonStyle(.bordered)
+                .disabled(regions.reading)
+                .accessibilityIdentifier("server-retry")
         }
     }
 

@@ -9,7 +9,7 @@ enum RegionTexts {
         switch code {
         case "region_download": return "Laden fehlgeschlagen – läuft die Freigabe am Desktop noch? (\(message))"
         case "region_checksum": return "Die geladene Datei ist beschädigt – bitte erneut laden"
-        case "region_busy": return "Die Region wird bereits geladen"
+        case "region_busy": return "Die Region wird gerade geladen."
         case "region_unknown": return "Der Desktop bietet diese Region nicht mehr an"
         case "region_not_installed": return "Die Region ist nicht installiert"
         case "region_manifest": return "Die Beschreibung der Region ist ungültig"
@@ -48,6 +48,9 @@ final class RegionsController: ObservableObject {
     @Published private(set) var list: RegionList?
     /// The address of the desktop's share, as the core stored it; empty if none.
     @Published private(set) var source: String
+    /// The address of the map package server, as the core stored it; empty if
+    /// none. Only for regions: routes, pairing and sending stay with the desktop.
+    @Published private(set) var serverSource: String
     /// The catalog is being read.
     @Published private(set) var reading = false
     /// The running downloads, by region.
@@ -75,6 +78,7 @@ final class RegionsController: ObservableObject {
         self.plan = plan
         self.installed = installed
         source = (try? host.core.catalogSource()) ?? ""
+        serverSource = (try? host.core.serverSource()) ?? ""
         host.watchRegionProgress { [weak self] region, done, total in
             DispatchQueue.main.async { self?.progress(region, done: done, total: total) }
         }
@@ -85,6 +89,11 @@ final class RegionsController: ObservableObject {
     /// The regions of the catalog that are not on the iPhone.
     var offered: [RegionEntry] {
         (list?.regions ?? []).filter { entry in !installed.contains { $0.id == entry.id } }
+    }
+
+    /// Why the server's catalog could not be read; what the desktop offers is listed anyway.
+    var serverError: String? {
+        list?.serverError
     }
 
     /// Whether the desktop has a newer version of an installed region.
@@ -117,6 +126,7 @@ final class RegionsController: ObservableObject {
     private func show(_ list: RegionList) {
         self.list = list
         source = list.source
+        serverSource = list.serverSource
     }
 
     /// Stores the address of the desktop's share (the core puts it into
@@ -124,6 +134,18 @@ final class RegionsController: ObservableObject {
     func setSource(_ text: String) {
         do {
             source = try host.core.setCatalogSource(source: text)
+            list = nil
+            refresh()
+        } catch {
+            self.error = RegionTexts.error(error)
+        }
+    }
+
+    /// Stores the address of the map package server (the core puts it into
+    /// shape; blank removes it) and reads the catalogs again.
+    func setServerSource(_ text: String) {
+        do {
+            serverSource = try host.core.setServerSource(source: text)
             list = nil
             refresh()
         } catch {
@@ -248,6 +270,7 @@ final class RegionsController: ObservableObject {
         if let list {
             parts.append("catalog=\(list.regions.count)")
             parts.append("catalog_error=\(list.catalogError == nil ? 0 : 1)")
+            parts.append("server_error=\(list.serverError == nil ? 0 : 1)")
         }
         let running = downloads.keys.sorted().first
         parts.append("downloading=\(running ?? "-")")
