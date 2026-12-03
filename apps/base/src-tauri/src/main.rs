@@ -196,6 +196,7 @@ fn main() -> ExitCode {
             commands::regions_set_source,
             commands::region_install,
             commands::region_cancel,
+            commands::region_set_enabled,
             build::region_delete,
             build::region_build_check,
             build::region_build_plan,

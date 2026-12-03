@@ -208,6 +208,19 @@ async function regionsSelfTest(view: MapView, catalog: string): Promise<void> {
     report.installed = meta();
     report.sources_installed = sources();
     report.message_installed = el("message").textContent;
+    // Hiding keeps the region in the list but takes it off the map; showing brings it back.
+    const shown = () => firstRegion()?.querySelector<HTMLInputElement>(".region-enabled input");
+    report.switch_label = firstRegion()?.querySelector(".region-enabled")?.textContent?.trim();
+    shown()?.click();
+    await until("region hidden", () => meta().includes("ausgeblendet") && shown()?.checked === false);
+    await until("sources hidden", () => !sources().includes("basemap"));
+    report.hidden = meta();
+    report.hidden_dimmed = firstRegion()?.classList.contains("region-hidden");
+    report.sources_hidden = sources();
+    shown()?.click();
+    await until("region shown", () => !meta().includes("ausgeblendet") && shown()?.checked === true);
+    await until("sources back", () => sources().includes("basemap"));
+    report.shown_again = meta();
     press("Löschen");
     await until("region deleted", () => meta().includes("nicht geladen"));
     await until("sources gone", () => !sources().includes("basemap"));

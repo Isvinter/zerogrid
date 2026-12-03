@@ -355,9 +355,13 @@ let styleBeforeSelection: BaseStyle | null = null;
 
 const regions = new RegionsPanel(view, {
   onOverview: (next) => {
+    // A region shown or hidden inside the bounds of another changes neither bounds nor elevation.
+    const shownRegions = (o: RegionsOverview | null) =>
+      JSON.stringify(o?.regions.filter((r) => r.installed_version !== null && r.enabled).map((r) => r.id));
     const changed =
       JSON.stringify(next.installed_bounds) !== JSON.stringify(overview?.installed_bounds) ||
-      JSON.stringify(next.dem_regions) !== JSON.stringify(overview?.dem_regions);
+      JSON.stringify(next.dem_regions) !== JSON.stringify(overview?.dem_regions) ||
+      shownRegions(next) !== shownRegions(overview);
     const first = overview === null;
     overview = next;
     $("about-attribution").replaceChildren(

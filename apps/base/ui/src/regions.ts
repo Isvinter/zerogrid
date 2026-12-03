@@ -265,6 +265,31 @@ export class RegionsPanel {
     await this.refresh();
   }
 
+  /** Shows or hides an installed region; the map and search follow via `refresh`. */
+  private async setEnabled(region: RegionInfo, enabled: boolean): Promise<void> {
+    try {
+      await api.regionSetEnabled(region.id, enabled);
+    } catch (e) {
+      this.host.showError(e);
+    }
+    await this.refresh();
+  }
+
+  /** The „Anzeigen“ switch of an installed region. */
+  private enabledSwitch(region: RegionInfo): HTMLLabelElement {
+    const label = document.createElement("label");
+    label.className = "region-enabled";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = region.enabled;
+    box.addEventListener("change", () => {
+      box.disabled = true;
+      void this.setEnabled(region, box.checked);
+    });
+    label.append(box, document.createTextNode(` ${t("maps.show")}`));
+    return label;
+  }
+
   private button(label: string, run: () => void, className = "", disabled = false): HTMLButtonElement {
     const button = document.createElement("button");
     button.textContent = label;
@@ -370,7 +395,12 @@ export class RegionsPanel {
           if (region.state === "update_available") {
             buttons.append(this.button(t("maps.update"), () => void this.install(region), "primary"));
           }
-          buttons.append(this.button(t("maps.show"), () => this.host.showRegion(region)));
+          buttons.append(this.enabledSwitch(region));
+          if (!region.enabled) {
+            item.classList.add("region-hidden");
+            meta.textContent += ` · ${t("maps.hidden")}`;
+          }
+          buttons.append(this.button(t("maps.zoom"), () => this.host.showRegion(region)));
           if (region.buildable) {
             buttons.append(
               this.button(
