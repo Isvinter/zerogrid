@@ -112,23 +112,25 @@ impl Builder {
 
     /// Size and downloads of a region with these bounds (west, south, east,
     /// north). Downloads the list of extracts the first time.
-    pub fn plan(&self, bbox: [f64; 4]) -> Result<BuildPlan, BuildError> {
+    pub fn plan(&self, bbox: [f64; 4], template: Template) -> Result<BuildPlan, BuildError> {
         validate_bbox(bbox)?;
         let (width_km, height_km) = size_km(bbox);
         Ok(BuildPlan {
             width_km,
             height_km,
-            estimated_bytes: estimated_bytes(bbox),
+            estimated_bytes: estimated_bytes(bbox, template),
             extracts: self.extracts(bbox)?,
         })
     }
 
-    /// Writes the definition of a new region. Its id is made from the name;
-    /// ids for which `taken` holds, or that have a definition, are avoided.
+    /// Writes the definition of a new region. Its id is made from the name
+    /// and ends as the template requires; ids for which `taken` holds, or that
+    /// have a definition, are avoided.
     pub fn define(
         &self,
         name: &str,
         bbox: [f64; 4],
+        template: Template,
         taken: &dyn Fn(&str) -> bool,
     ) -> Result<RegionDefinition, BuildError> {
         validate_bbox(bbox)?;
@@ -142,10 +144,14 @@ impl Builder {
         if slug.ends_with("-urlaub") || slug.ends_with("-fliegen") {
             slug.push_str("-region");
         }
-        let id = unique_id(&slug, &|id| {
-            taken(id) || self.definition_path(id).exists() || self.work_dir(id).exists()
+        // A number goes before the ending, which the build script checks.
+        let suffix = template.suffix().unwrap_or("");
+        let base = unique_id(&slug, &|base| {
+            let id = format!("{base}{suffix}");
+            taken(&id) || self.definition_path(&id).exists() || self.work_dir(&id).exists()
         });
-        let definition = RegionDefinition::new(&id, name, bbox, osm);
+        let mut definition = RegionDefinition::new(&format!("{base}{suffix}"), name, bbox, osm);
+        definition.template = template;
         self.write_definition(&definition)?;
         Ok(definition)
     }

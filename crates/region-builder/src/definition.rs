@@ -12,6 +12,9 @@ const MAX_SLUG_LEN: usize = 40;
 /// Package size per square kilometre, from the test region
 /// isarwinkel-achensee (see docs/MESSPROTOKOLL.md).
 const BYTES_PER_KM2: f64 = 40_000.0;
+/// The same for the urlaub template, which has no elevation or outdoor layers;
+/// from alpenraum-ost-urlaub (2.49 GB on about 130 000 km²).
+const BYTES_PER_KM2_URLAUB: f64 = 20_000.0;
 /// Shortest edge of a region.
 const MIN_EDGE_KM: f64 = 1.0;
 const KM_PER_DEGREE: f64 = 111.195;
@@ -29,6 +32,23 @@ pub enum Template {
 impl Template {
     pub fn is_outdoor(&self) -> bool {
         *self == Template::Outdoor
+    }
+
+    /// The ending ids of this template must have; outdoor ids have none.
+    pub fn suffix(&self) -> Option<&'static str> {
+        match self {
+            Template::Urlaub => Some("-urlaub"),
+            Template::Fliegen => Some("-fliegen"),
+            Template::Outdoor => None,
+        }
+    }
+
+    /// Rough package size per square kilometre.
+    fn bytes_per_km2(&self) -> f64 {
+        match self {
+            Template::Urlaub => BYTES_PER_KM2_URLAUB,
+            Template::Outdoor | Template::Fliegen => BYTES_PER_KM2,
+        }
     }
 }
 
@@ -118,10 +138,10 @@ pub fn size_km(bbox: [f64; 4]) -> (f64, f64) {
     )
 }
 
-/// Rough size of the package a region of this extent becomes.
-pub fn estimated_bytes(bbox: [f64; 4]) -> u64 {
+/// Rough size of the package a region of this extent and template becomes.
+pub fn estimated_bytes(bbox: [f64; 4], template: Template) -> u64 {
     let (width, height) = size_km(bbox);
-    (width * height * BYTES_PER_KM2).max(0.0) as u64
+    (width * height * template.bytes_per_km2()).max(0.0) as u64
 }
 
 /// Checks that a box (west, south, east, north) can be built.

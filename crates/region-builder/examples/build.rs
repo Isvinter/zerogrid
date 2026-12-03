@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use region_builder::Builder;
+use region_builder::{Builder, Template};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
         .cloned();
 
     let builder = Builder::new(std::path::Path::new(dir));
-    let definition = match builder.define(name, bbox, &|_| false) {
+    let definition = match builder.define(name, bbox, Template::Outdoor, &|_| false) {
         Ok(definition) => definition,
         Err(e) => {
             eprintln!("error: {e}");
