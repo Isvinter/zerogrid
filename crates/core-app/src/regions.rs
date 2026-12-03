@@ -480,12 +480,24 @@ impl App {
             return Err(AppError::NoCatalog);
         }
         let offers = read_offers(&[&base, &server], &maps.catalog_fetcher);
-        let source = offers
+        let Some(source) = offers
             .regions
             .into_iter()
             .find(|offer| offer.entry.id == id)
             .map(|offer| offer.source)
-            .ok_or_else(|| MapsError::UnknownRegion(id.to_string()))?;
+        else {
+            // A source that could not be read may be the one that has it: say
+            // why (Base's reason first), as the single-source code did.
+            let failed = offers
+                .errors
+                .iter()
+                .find(|e| e.source == base)
+                .or_else(|| offers.errors.first());
+            if let Some(failed) = failed {
+                maps.store.catalog(&failed.source, &maps.catalog_fetcher)?;
+            }
+            return Err(MapsError::UnknownRegion(id.to_string()).into());
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut downloads = maps.downloads();

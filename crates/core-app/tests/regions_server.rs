@@ -167,3 +167,37 @@ fn base_app_without_server_source_behaves_as_before() {
         Err(AppError::Maps(core_maps::MapsError::UnknownRegion(_)))
     ));
 }
+
+#[test]
+fn install_says_unreachable_when_a_source_is_down_and_unknown_when_all_are_up() {
+    let app = phone("install-errors");
+    app.set_catalog_source(&closed_port()).unwrap();
+    app.set_server_source(&closed_port()).unwrap();
+    let error = app.install_region("mini").unwrap_err();
+    assert!(
+        !matches!(
+            error,
+            AppError::Maps(core_maps::MapsError::UnknownRegion(_))
+        ),
+        "{error:?}"
+    );
+
+    let server = server_with("install-errors", "mini-server", BASE_VERSION);
+    app.set_catalog_source(&fixtures()).unwrap();
+    app.set_server_source(&server.url).unwrap();
+    assert!(matches!(
+        app.install_region("nope"),
+        Err(AppError::Maps(core_maps::MapsError::UnknownRegion(_)))
+    ));
+
+    // One source down: the id may be there, so the reason is the read error.
+    app.set_server_source(&closed_port()).unwrap();
+    let error = app.install_region("nope").unwrap_err();
+    assert!(
+        !matches!(
+            error,
+            AppError::Maps(core_maps::MapsError::UnknownRegion(_))
+        ),
+        "{error:?}"
+    );
+}
