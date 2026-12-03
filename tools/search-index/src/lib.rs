@@ -372,12 +372,15 @@ fn build_into(
         })?);
         info.streets += 1;
     }
+    let mut dropped = HashSet::new();
     for (address, owner) in raw.iter().zip(assigned) {
         let owner = match owner {
             Owner::Entry(id) => id,
             Owner::Group(group) => group_ids[group],
             Owner::Dropped => {
-                info.addresses_dropped += 1;
+                if dropped.insert(address.dropped_key()) {
+                    info.addresses_dropped += 1;
+                }
                 continue;
             }
         };

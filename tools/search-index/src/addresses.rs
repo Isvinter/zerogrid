@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use core_search::normalize;
+use core_search::{normalize, number_key};
 
 use crate::streets::{METRES_PER_DEGREE, find};
 use crate::towns::distance_m;
@@ -23,6 +23,30 @@ pub struct RawAddress {
     pub shown: String,
     pub lat: f64,
     pub lon: f64,
+}
+
+/// Size of the cells in which dropped addresses count once (metres).
+const DROPPED_CELL: f64 = 500.0;
+
+impl RawAddress {
+    /// What makes a dropped address the same house as another: the street or
+    /// place name, the number and roughly the position, so that a house node
+    /// and its building count once.
+    pub fn dropped_key(&self) -> (String, String, i64, i64) {
+        let cell = DROPPED_CELL / METRES_PER_DEGREE;
+        let name = self
+            .street
+            .as_deref()
+            .or(self.place.as_deref())
+            .map(normalize)
+            .unwrap_or_default();
+        (
+            name,
+            number_key(&self.shown),
+            (self.lat / cell).floor() as i64,
+            (self.lon / cell).floor() as i64,
+        )
+    }
 }
 
 /// Where an address goes.

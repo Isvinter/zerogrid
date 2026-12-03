@@ -242,3 +242,27 @@ fn area_tagged_as_place_with_address_is_not_a_place() {
     );
     assert_eq!(info.places, 1);
 }
+
+#[test]
+fn dropped_node_and_building_count_once() {
+    let building = json!({
+        "type": "Feature",
+        "id": "a100",
+        "properties": { "building": "yes", "addr:street": "Fehlweg", "addr:housenumber": "12" },
+        "geometry": { "type": "Polygon", "coordinates": [[
+            [11.0005, 48.0002], [11.0007, 48.0002], [11.0007, 48.0003],
+            [11.0005, 48.0003], [11.0005, 48.0002]
+        ]] },
+    });
+    let (_, info) = built(
+        "dup-dropped",
+        &[
+            address(20, "Fehlweg", "12", 48.0002, 11.0006),
+            building,
+            address(21, "Fehlweg", "14", 48.0002, 11.0008),
+            // The same address in another place is another house.
+            address(22, "Fehlweg", "12", 48.1, 11.0),
+        ],
+    );
+    assert_eq!((info.addresses, info.addresses_dropped), (0, 3));
+}
