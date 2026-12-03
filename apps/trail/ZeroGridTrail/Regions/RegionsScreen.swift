@@ -72,7 +72,7 @@ struct RegionsScreen: View {
             Button("Abbrechen", role: .cancel) {}
         } message: { region in
             Text("„\(region.name)“ wird vom iPhone entfernt (\(Format.bytes(region.bytes))). "
-                + "Vom Desktop lässt sie sich wieder laden.")
+                + "Vom Desktop oder vom Server lässt sie sich wieder laden.")
         }
         .sheet(isPresented: $scanning) {
             // The scanner closes itself; the core stores the address and the catalog is read.
@@ -96,7 +96,7 @@ struct RegionsScreen: View {
             Button("Übernehmen") { regions.setServerSource(serverAddress) }
             Button("Abbrechen", role: .cancel) {}
         } message: {
-            Text("Die Adresse des ZeroGrid Servers, etwa im VPN. Leer lassen, um sie zu entfernen.")
+            Text("Die Adresse des ZeroGrid-Servers, etwa im VPN. Leer lassen, um sie zu entfernen.")
         }
     }
 

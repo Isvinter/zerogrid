@@ -183,6 +183,11 @@ cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SHA
 # lädt die erste angebotene Region und gibt danach `region list: …` (beide Kataloge,
 # `serverError`), die gezeigte Liste und `server message:` aus
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SERVER=127.0.0.1:18770 target/debug/vario-app
+# Unterwegs (Base nicht erreichbar, Server schon): VARIO_SMOKE_BASE mit einem geschlossenen
+# Port dazu; der Selbsttest gibt die Liste vor dem Laden (Zustand „verfügbar“), ob beim
+# erneuten Öffnen der Einstellungen ein Angebot verschwand (`fewest offers listed`) und die
+# Zeile direkt nach „Laden“ („wird geladen“) aus
+cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_BASE=127.0.0.1:<geschlossener Port> VARIO_SMOKE_SERVER=127.0.0.1:18770 target/debug/vario-app
 # Flüge an Base senden: share-serve --pair (freier Port, nicht 8765, eigener Ordner)
 # gibt `pair <code>` aus; der Selbsttest stoppt am Ende den Flug, koppelt über „Mit Base
 # koppeln“, sendet über „Neue an Base senden“ und gibt `sent: <n>` und den Status der

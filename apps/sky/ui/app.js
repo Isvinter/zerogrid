@@ -1482,7 +1482,7 @@ function showAirspaceCategories() {
 
 let regionList = { source: "", catalogError: null, serverSource: "", serverError: null, regions: [] };
 let regionRequest = 0; // answers to older requests are dropped
-let catalogShown = false; // the list already holds what the desktop offers
+let catalogShown = false; // the list already holds what Base or the server offers
 const downloadProgress = new Map(); // region id -> { done, total }
 const progressViews = new Map(); // region id -> { bar, text } of the shown list
 
@@ -1501,13 +1501,19 @@ async function refreshRegions(withCatalog = true) {
   for (const catalog of catalogShown ? [true] : [false, true]) {
     if (catalog && (!withCatalog || !(regionList.source || regionList.serverSource))) break;
     if (catalog) {
-      $("regions-message").textContent = regionList.source ? "Suche den Desktop …" : "Suche den Server …";
+      $("regions-message").textContent =
+        regionList.source && regionList.serverSource ? "Suche Desktop und Server …"
+        : regionList.source ? "Suche den Desktop …" : "Suche den Server …";
     }
     try {
       const list = await invoke("map_regions", { catalog });
       if (request !== regionRequest) return;
       regionList = list;
-      if (catalog) catalogShown = !list.catalogError && !list.serverError;
+      // Shown once at least one source was read: away from home Base is down while
+      // the server answers, and its offers must not vanish on every refresh.
+      if (catalog) {
+        catalogShown = (!!list.source && !list.catalogError) || (!!list.serverSource && !list.serverError);
+      }
       showRegionList();
     } catch (error) {
       if (request !== regionRequest) return;
@@ -1539,9 +1545,9 @@ function showRegionList() {
 }
 
 const STATE_TEXT = {
-  available: "auf dem Desktop",
+  available: "verfügbar",
   installed: "installiert",
-  updateAvailable: "Update auf dem Desktop",
+  updateAvailable: "Update verfügbar",
   downloading: "wird geladen",
 };
 
@@ -1634,11 +1640,24 @@ function deleteButton(region) {
   return button;
 }
 
+// Finding the source reads the catalogs again, which takes up to 5 s when one of them
+// is not reachable: the row shows "wird geladen" at once and goes back if that fails.
 async function startDownload(region) {
-  await invoke("download_region", { id: region.id });
+  const before = region.state;
   downloadProgress.set(region.id, { done: 0, total: region.sizeBytes });
   region.state = "downloading";
   showRegionList();
+  try {
+    await invoke("download_region", { id: region.id });
+  } catch (error) {
+    // A download of this region already runs: the row rightly says so.
+    if (String(error).includes("already being downloaded")) return;
+    downloadProgress.delete(region.id);
+    const shown = regionList.regions.find((r) => r.id === region.id);
+    if (shown && shown.state === "downloading") shown.state = before;
+    showRegionList();
+    throw error;
+  }
 }
 
 function showProgress(id) {
@@ -1652,7 +1671,7 @@ function showProgress(id) {
 }
 
 const DOWNLOAD_ERRORS = {
-  region_download: "Verbindung zum Desktop unterbrochen. Nochmal laden setzt den Download fort.",
+  region_download: "Verbindung unterbrochen. Nochmal laden setzt den Download fort.",
   region_checksum: "Eine Datei kam beschädigt an und wurde verworfen. Bitte nochmal laden.",
   region_io: "Konnte nicht gespeichert werden (Speicher voll?).",
 };

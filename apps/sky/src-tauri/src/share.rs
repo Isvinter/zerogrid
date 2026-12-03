@@ -39,11 +39,11 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RegionState {
-    /// Offered by the desktop, not on this device.
+    /// Offered by Base or the server, not on this device.
     Available,
-    /// On this device and not newer on the desktop (or the desktop is not reachable).
+    /// On this device and not newer at Base or the server (or neither is reachable).
     Installed,
-    /// On this device, and the desktop has a newer version.
+    /// On this device, and Base or the server has a newer version.
     UpdateAvailable,
     /// Being downloaded right now.
     Downloading,
@@ -57,7 +57,8 @@ pub struct RegionEntry {
     pub name: String,
     /// Size of the installed region, or of the offered one if not installed.
     pub size_bytes: u64,
-    /// The newest known version: the desktop's if it offers one.
+    /// The newest known version: the newest Base or the server offers, else the
+    /// installed one.
     pub version: String,
     pub installed_version: Option<String>,
     pub state: RegionState,
@@ -71,7 +72,7 @@ pub struct RegionEntry {
 pub struct RegionList {
     /// The address of the share; empty if none is set.
     pub source: String,
-    /// Why the desktop's catalog could not be read; installed regions are listed anyway.
+    /// Why Base's catalog could not be read; the other regions are listed anyway.
     pub catalog_error: Option<String>,
     /// The address of the ZeroGrid Server; empty if none is set.
     pub server_source: String,

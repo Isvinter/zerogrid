@@ -7,10 +7,10 @@ enum RegionTexts {
     static func error(_ error: Error) -> String {
         guard case CoreError.Failed(let code, let message) = error else { return error.localizedDescription }
         switch code {
-        case "region_download": return "Laden fehlgeschlagen – läuft die Freigabe am Desktop noch? (\(message))"
+        case "region_download": return "Laden fehlgeschlagen – Verbindung unterbrochen (\(message))"
         case "region_checksum": return "Die geladene Datei ist beschädigt – bitte erneut laden"
         case "region_busy": return "Die Region wird gerade geladen."
-        case "region_unknown": return "Der Desktop bietet diese Region nicht mehr an"
+        case "region_unknown": return "Diese Region wird nicht mehr angeboten"
         case "region_not_installed": return "Die Region ist nicht installiert"
         case "region_manifest": return "Die Beschreibung der Region ist ungültig"
         case "region_io": return "Kartendaten können nicht gelesen oder geschrieben werden (\(message))"

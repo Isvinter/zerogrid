@@ -29,6 +29,11 @@ const SHARE_ENV_VAR: &str = "VARIO_SMOKE_SHARE";
 /// Like `VARIO_SMOKE_SHARE` it writes into the app's real `maps` folder, so run it with
 /// `HOME` set to an empty temporary folder.
 const SERVER_ENV_VAR: &str = "VARIO_SMOKE_SERVER";
+/// With `VARIO_SMOKE_SERVER`: an address for "ZeroGrid Base im WLAN" entered first,
+/// e.g. a closed loopback port to act out being away from home (Base not reachable,
+/// the server is). The test then prints the list before loading, whether the offers
+/// stay listed while the settings are opened again, and the row right after "Laden".
+const BASE_ENV_VAR: &str = "VARIO_SMOKE_BASE";
 /// If set, the smoke test also switches the app to dark and checks the relief.
 const DARK_ENV_VAR: &str = "VARIO_SMOKE_DARK";
 /// How long the region download may take.
@@ -112,7 +117,10 @@ pub fn maybe_run(app: &AppHandle) {
             download_region(&window, "map-source", &address);
         }
         if let Some(address) = env_address(SERVER_ENV_VAR) {
-            download_region(&window, "map-server", &address);
+            match env_address(BASE_ENV_VAR) {
+                Some(base) => away_from_home(&window, &base, &address),
+                None => download_region(&window, "map-server", &address),
+            }
             report_regions(&window);
         }
         if std::env::var_os(DARK_ENV_VAR).is_some() {
@@ -445,14 +453,7 @@ fn env_address(name: &str) -> Option<String> {
 /// "Aktualisieren" button and waits until the page says how it ended.
 fn download_region(window: &tauri::WebviewWindow, field: &str, address: &str) {
     // The download reports its end as an event; listen to it here in Rust.
-    let ended = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&ended);
-    window.listen_any(crate::share::DOWNLOAD_EVENT, move |event| {
-        if !event.payload().contains("\"state\":\"running\"") {
-            println!("region download: {}", event.payload());
-            flag.store(true, Ordering::SeqCst);
-        }
-    });
+    let ended = listen_for_download_end(window);
     let _ = window.eval("document.querySelector('[data-page=settings]').click()");
     std::thread::sleep(Duration::from_secs(1));
     let address = serde_json::to_string(address).unwrap_or_default();
@@ -465,7 +466,24 @@ fn download_region(window: &tauri::WebviewWindow, field: &str, address: &str) {
         "[...document.querySelectorAll('#regions .button')] \
          .find((b) => b.textContent === 'Laden' || b.textContent === 'Aktualisieren')?.click()",
     );
-    // Wait for the end of the download, then give the page a moment to show it.
+    wait_for_download_end(&ended);
+}
+
+/// Listens for the end of a region download; the flag is set once it came.
+fn listen_for_download_end(window: &tauri::WebviewWindow) -> Arc<AtomicBool> {
+    let ended = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ended);
+    window.listen_any(crate::share::DOWNLOAD_EVENT, move |event| {
+        if !event.payload().contains("\"state\":\"running\"") {
+            println!("region download: {}", event.payload());
+            flag.store(true, Ordering::SeqCst);
+        }
+    });
+    ended
+}
+
+/// Waits for the end of a download, then gives the page a moment to show it.
+fn wait_for_download_end(ended: &AtomicBool) {
     let started = std::time::Instant::now();
     while started.elapsed() < DOWNLOAD_TIME {
         std::thread::sleep(Duration::from_millis(500));
@@ -475,6 +493,83 @@ fn download_region(window: &tauri::WebviewWindow, field: &str, address: &str) {
         }
     }
     eprintln!("smoke test: the region download did not end in time");
+}
+
+/// Away from home: enters `base` (not reachable) and `server` like a person, prints
+/// the list, opens the settings again and tells whether the offers stayed listed the
+/// whole time, presses "Laden" and prints the row right after the click, then waits
+/// for the download to end.
+fn away_from_home(window: &tauri::WebviewWindow, base: &str, server: &str) {
+    let ended = listen_for_download_end(window);
+    NOTED.store(false, Ordering::Relaxed);
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const until = async (what, condition, seconds) => {
+            for (let i = 0; i < seconds * 10; i++) {
+              if (condition()) return;
+              await wait(100);
+            }
+            throw new Error("timed out waiting for " + what);
+          };
+          const press = (selector) => document.querySelector(selector).click();
+          const rows = () => [...document.querySelectorAll("#regions .region")]
+            .map((element) => element.innerText.replace(/\s+/g, " ").trim()).join(" | ");
+          const loadButtons = () => [...document.querySelectorAll("#regions .button")]
+            .filter((button) => button.textContent === "Laden");
+          const searching = () => $("regions-message").textContent.startsWith("Suche");
+          press("[data-page=settings]");
+          await wait(500);
+          $("set-map-source").value = BASE;
+          press("#connect-map-source");
+          await wait(300);
+          await until("the Base search", () => !searching(), 15);
+          $("set-map-server").value = SERVER;
+          press("#connect-map-server");
+          await wait(300);
+          await until("an offer", () => loadButtons().length > 0 && !searching(), 15);
+          const before = rows();
+          const messageBefore = $("regions-message").textContent;
+          const serverMessage = $("server-message").hidden ? "(hidden)" : $("server-message").textContent;
+          // Open the settings again: that refreshes the list. Count the offers on
+          // every change of the list meanwhile.
+          let changes = 0;
+          let fewest = loadButtons().length;
+          const observer = new MutationObserver(() => {
+            changes++;
+            fewest = Math.min(fewest, loadButtons().length);
+          });
+          observer.observe($("regions"), { childList: true });
+          press("[data-page=map]");
+          await wait(300);
+          press("[data-page=settings]");
+          await wait(100);
+          await until("the refresh", () => changes > 0 && !searching(), 15);
+          observer.disconnect();
+          const after = rows();
+          // "Laden": the row must answer at once, before the catalogs are read again.
+          loadButtons()[0].click();
+          const atClick = rows();
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "away from home: base field " + $("set-map-source").value +
+            ", server field " + $("set-map-server").value +
+            "\nregions before loading: " + before +
+            "\nregions message: " + messageBefore +
+            "\nserver message: " + serverMessage +
+            "\nrefresh: list changes " + changes + ", fewest offers listed " + fewest +
+            "\nregions after refresh: " + after +
+            "\nregions right after Laden: " + atClick +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "away from home failed: " + error +
+                  "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##;
+    let base = serde_json::to_string(base).unwrap_or_default();
+    let server = serde_json::to_string(server).unwrap_or_default();
+    let _ = window.eval(script.replace("BASE", &base).replace("SERVER", &server));
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(40) && !NOTED.swap(false, Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    wait_for_download_end(&ended);
 }
 
 /// Prints the region list as Rust gives it (with both catalogs) and as the page shows
