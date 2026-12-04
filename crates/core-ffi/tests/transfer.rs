@@ -53,7 +53,7 @@ fn now() -> i64 {
 fn code_of<T>(result: Result<T, CoreError>) -> String {
     match result {
         Ok(_) => "ok".into(),
-        Err(CoreError::Failed { code, .. }) => code,
+        Err(error) => error.code().to_owned(),
     }
 }
 
@@ -611,8 +611,7 @@ fn error_codes_are_stable() {
         (TransferError::PairUsed, "transfer_pair_used"),
         (TransferError::Internal, "transfer_internal"),
     ] {
-        let CoreError::Failed { code: got, .. } = CoreError::from(AppError::Transfer(error));
-        assert_eq!(got, code);
+        assert_eq!(CoreError::from(AppError::Transfer(error)).code(), code);
     }
     for (error, code) in [
         (AppError::ExportNoSpace, "export_no_space"),
@@ -628,8 +627,7 @@ fn error_codes_are_stable() {
             "storage",
         ),
     ] {
-        let CoreError::Failed { code: got, .. } = CoreError::from(error);
-        assert_eq!(got, code);
+        assert_eq!(CoreError::from(error).code(), code);
     }
 
     // And the ones that really come out, through the FFI.

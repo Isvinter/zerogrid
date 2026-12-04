@@ -138,8 +138,7 @@ fn engine(version: &str) -> Arc<FakeEngine> {
 }
 
 fn code(error: CoreError) -> String {
-    let CoreError::Failed { code, .. } = error;
-    code
+    error.code().to_owned()
 }
 
 #[test]

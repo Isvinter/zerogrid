@@ -798,11 +798,13 @@ dependencies = [
  "core-routing",
  "core-share",
  "core-storage",
+ "core-sync",
  "core-track",
  "serde_json",
  "sha2 0.11.1",
  "uniffi",
  "uuid",
+ "zerogrid-server",
 ]
 
 [[package]]
