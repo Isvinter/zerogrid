@@ -13,7 +13,8 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-# The map library; must match `library` in server.toml.
+# The map library and the account data; `library` and `data` in server.toml
+# must lie inside it (the example puts `data` at /var/lib/zerogrid/data).
 ReadWritePaths=/var/lib/zerogrid
 
 [Install]

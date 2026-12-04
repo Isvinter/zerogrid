@@ -7,6 +7,23 @@ Stand: 2026-12-04 · Branch `feature/accounts` (von `main`) · Plan
 Meilenstein 1 ist erst fertig, wenn ein echtes iPhone sich am echten Server angemeldet hat und die
 Prüfliste unten durch ist. Gemerged wird erst danach.
 
+## Vor der ersten Anmeldung lesen
+
+- **Erst mit Wegwerf-Daten testen.** Den Gerätetest mit einer Kopie des Datenordners von Base
+  machen und gegen einen Testserver, dessen Ordner `data` danach weggeworfen wird. Erst danach mit
+  den echten Daten anmelden, und zwar gegen den Ordner `data` des Servers, der bleibt. Grund: Die
+  Konten in Base hängen an den Nutzern in diesem Ordner. Geht er verloren oder startet der Server
+  unter derselben Adresse mit einem neuen `data`, verliert Base den Zugang; eine neue Anmeldung legt
+  einen neuen Nutzer mit anderer Kennung an, und was unter dem alten Konto übernommen wurde, lässt
+  sich in der App nicht mehr öffnen (README, Abschnitt „Konten“).
+- **Das erste Konto bekommt alles auf dem Rechner.** Die erste Anmeldung in Base übernimmt alle
+  Touren, Routen und Flüge ohne Besitzer, auch die, die eigentlich dem anderen Nutzer (`kim`)
+  gehören, und auch die Handys, die vorher mit Base gekoppelt wurden. Nichts in diesem Meilenstein
+  kann sie danach einem anderen Konto geben.
+- **Kein Zurück zu einer älteren Base.** Nach dem ersten Start dieses Branches hat die Datenbank
+  Migration 9 (Besitzer); ein älterer Build von Base lehnt sie danach ab. Vorher den Datenordner
+  sichern.
+
 ## Was unter Linux nicht geprüft werden konnte
 
 - **Swift wurde nie für iOS kompiliert.** Unter Linux gab es nur Ersatzprüfungen (Swift 6.4.2 für
@@ -125,7 +142,9 @@ Nach jedem Schritt das Ergebnis eintragen (bestanden / nicht bestanden und was z
      danach noch gelten), dann „Übernehmen“. Danach „Angemeldet als Alex“ und die Adresse.
    - Ergebnis:
 3. In Base erscheint das iPhone unter „Konto → Geräte“.
-   - Der Name ist der Gerätename des iPhones.
+   - Es steht dort als „iPhone“, nicht mit seinem eigenen Namen: Seit iOS 16 liefert
+     `UIDevice.current.name` ohne besondere Berechtigung nur diesen allgemeinen Namen. Zwei iPhones
+     sehen in der Liste gleich aus und unterscheiden sich nur durch „seit“ und „zuletzt“.
    - Ergebnis:
 4. „Gerät hinzufügen“ in Base, in Trail (nach „Abmelden“) scannen → angemeldet ohne Passwort.
    - „Abmelden“ fragt „Abmelden? Deine Touren bleiben auf diesem iPhone.“ Danach zeigt die Seite
@@ -163,8 +182,12 @@ Nach jedem Schritt das Ergebnis eintragen (bestanden / nicht bestanden und was z
   „Auf diesem iPhone liegen Touren des Kontos ‚…‘. Ein anderes Konto lässt sich erst mit einer
   späteren Version anmelden.“ Bei „Nicht mehr mit dem Server verbunden“ gehen alle drei Wege, für
   dasselbe Konto auch eine neue Einladung („Passwort vergessen“).
-- **Bekannte Grenze:** Eine Einladung (oder ein Gerätecode) eines anderen Kontos, auf einem iPhone
-  versucht, das schon ein Konto hat, wird abgelehnt und ist danach verbraucht.
+- **Bekannte Grenzen:**
+  - Der Gerätename ist immer „iPhone“ (siehe Schritt 3); mehrere iPhones eines Kontos lassen sich
+    in „Konto → Geräte“ nur an „seit“ und „zuletzt“ unterscheiden.
+  - Eine Einladung (oder ein Gerätecode) eines anderen Kontos, auf einem iPhone versucht, das schon
+    ein Konto hat, wird abgelehnt und ist danach verbraucht. Bei einer Einladung setzt der Versuch
+    außerdem das Passwort dieses anderen Kontos auf das eingetippte.
 - **Serveradresse ändern:** Eine andere Adresse unter „Server“ meldet das iPhone beim alten Server
   ab; „Konto“ zeigt danach „Nicht mehr mit dem Server verbunden“. Leeren meldet nicht ab, „Konto“
   bleibt mit Konto erreichbar.

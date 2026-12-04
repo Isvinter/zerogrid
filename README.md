@@ -551,7 +551,8 @@ sudo install -m 0644 apps/server/zerogrid-server.service /etc/systemd/system/
 sudo systemctl enable --now zerogrid-server
 ```
 
-Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`); steht `library` woanders,
+Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`). Dort liegen `library`
+und, wie in der Vorlage, `data` (`/var/lib/zerogrid/data`); steht einer der beiden woanders,
 muss die Zeile angepasst werden. Beim Start und stündlich löscht der Server Versionen, die
 länger als `keep_old_hours` ersetzt oder entfernt sind, und Uploads, an denen sieben Tage
 nichts passiert ist.
@@ -565,8 +566,18 @@ wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-tim
 Mit dem Eintrag `data` richtet der Server Konten ein; ohne ihn bleibt er eine reine
 Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank `zerogrid.sqlite`. **Zu sichern
 ist dieser Ordner `data`** (am sichersten kopiert man ihn, während der Server gestoppt ist).
-Unter systemd muss er in `ReadWritePaths=` der Unit stehen. Am Server liegen von Passwörtern, Gerätezugängen und Codes nur
-Hashes.
+Unter systemd muss er innerhalb von `ReadWritePaths=` der Unit liegen, wie in der Vorlage
+`/var/lib/zerogrid/data`; die Bibliothek fasst dort nur ihre Ordner `packages` und `uploads`
+an. Am Server liegen von Passwörtern, Gerätezugängen und Codes nur Hashes.
+
+**Den Ordner `data` nie verlieren oder ersetzen.** Die Konten in Base und Trail hängen an den
+Nutzern in diesem Ordner. Startet der Server unter derselben Adresse mit einem anderen oder
+leeren `data`, kennt er die Geräte nicht mehr: Base verliert den Zugang, und eine neue
+Anmeldung legt einen neuen Nutzer mit anderer Kennung an. Was Base unter dem alten Konto
+übernommen hat, lässt sich dann in der App nicht mehr öffnen. Für bestehende Konten deshalb nie
+mit einem frischen `data` unter derselben Adresse starten, sondern die Sicherung zurückspielen.
+Zum Ausprobieren einen Testserver nehmen, dessen `data` danach weggeworfen wird, und dazu eine
+Kopie des Datenordners von Base.
 
 **Auch Konten gehören nicht ins Internet.** Passwörter und Zugänge gehen ohne TLS über das
 Netz; der Server gehört nur ins Heimnetz oder ins VPN.
@@ -626,6 +637,14 @@ Rechner und Port.
 
 **Das Passwort ist Sichtschutz:** Die Daten beider Nutzer liegen unverschlüsselt im selben
 Ordner. Wer die Dateien öffnen kann, sieht alles.
+
+**Heimnetz-Freigabe:** Die [Freigabe im Heimnetz](#im-heimnetz-freigeben) fragt nach keiner
+Anmeldung. Jedes Handy im Heimnetz bekommt die Routen des Kontos, das gerade in Base angemeldet
+ist, auch das Handy des anderen Nutzers. Ist niemand angemeldet, etwa nach jedem Start von
+Base, bekommt es keine Routen. Karten gibt die Freigabe immer an alle.
+
+Die Konten in Base hängen am Ordner `data` des Servers: Geht er verloren oder wird er ersetzt,
+lässt sich das Übernommene nicht mehr öffnen (siehe [Konten](#konten)).
 
 ### Auf den Server veröffentlichen
 
