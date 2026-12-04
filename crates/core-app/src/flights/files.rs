@@ -141,13 +141,15 @@ pub(super) fn exists(data_dir: &Path, id: Uuid) -> bool {
 
 /// Deletes those of the originals whose recordings are deleted or have no row,
 /// so only for a flight that was deleted or a file that a failed import added.
-/// Not inside a transaction. After an error the files stay.
+/// Not inside a transaction. After an error the files stay. The recordings of
+/// every owner count, whatever the scope: a file is one recording's, and the
+/// same file may be refused for another account.
 pub(crate) fn remove_unused(data_dir: &Path, storage: &mut Storage, ids: &[Uuid]) {
     if ids.is_empty() {
         return;
     }
     let _ = storage.transaction(|storage| {
-        let states = storage.recording_states()?;
+        let states = storage.recording_states_of_all_owners()?;
         for id in ids.iter().filter(|id| states.get(id) != Some(&false)) {
             let _ = fs::remove_file(path(data_dir, *id));
         }
@@ -158,13 +160,14 @@ pub(crate) fn remove_unused(data_dir: &Path, storage: &mut Storage, ids: &[Uuid]
 /// Deletes the originals whose recordings are deleted and the unfinished
 /// files, but none without a row, and nothing at all unless the states of all
 /// recordings can be read. To be called inside a transaction. Goes on after
-/// an error with one file.
+/// an error with one file. Sees the recordings of every owner, whatever the
+/// scope, also while nobody is signed in.
 pub(crate) fn sweep(data_dir: &Path, storage: &Storage) -> Result<(), AppError> {
     let files = match fs::read_dir(data_dir.join(FLIGHTS_DIR)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         files => files.map_err(|e| file_error(FLIGHTS_DIR, &e))?,
     };
-    let states = storage.recording_states()?;
+    let states = storage.recording_states_of_all_owners()?;
     let mut result = Ok(());
     for file in files {
         let swept = file.and_then(|file| {

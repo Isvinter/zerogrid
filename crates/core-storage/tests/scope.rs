@@ -787,3 +787,73 @@ fn saving_a_device_or_upload_of_another_owner_is_refused() {
         ("Renamed", Some(alex()))
     );
 }
+
+#[test]
+fn another_owner_is_a_refusal() {
+    assert!(StorageError::OtherOwner.is_refusal());
+    assert!(!StorageError::NoOwner.is_refusal());
+}
+
+#[test]
+fn a_recording_of_a_flight_of_another_owner_is_refused() {
+    let (mut db, filled) = world();
+    let (_, a) = filled[1];
+    db.set_scope(Scope::Owner(kim()));
+    let added = db.add_recording(&recording(Uuid::now_v7(), Some(a.flight)));
+    assert!(matches!(added, Err(StorageError::OtherOwner)), "{added:?}");
+    let (_, k) = filled[2];
+    let mut own = db.recording(k.recording).unwrap().unwrap();
+    own.flight = Some(a.flight);
+    let updated = db.update_recording(&own);
+    assert!(
+        matches!(updated, Err(StorageError::OtherOwner)),
+        "{updated:?}"
+    );
+    let stored = db.recording(k.recording).unwrap().unwrap();
+    assert_eq!(stored.flight, Some(k.flight));
+    // An own flight, or none, is taken.
+    db.add_recording(&recording(Uuid::now_v7(), Some(k.flight)))
+        .unwrap();
+    db.add_recording(&recording(Uuid::now_v7(), None)).unwrap();
+}
+
+#[test]
+fn housekeeping_reads_see_every_owner() {
+    let (mut db, filled) = world();
+    for viewer in [
+        Scope::Unowned,
+        Scope::Owner(alex()),
+        Scope::Owner(kim()),
+        Scope::Nobody,
+    ] {
+        db.set_scope(viewer);
+        let devices: Vec<Uuid> = db
+            .transfer_devices_of_all_owners()
+            .unwrap()
+            .into_iter()
+            .map(|device| device.id)
+            .collect();
+        let uploads = db.transfer_uploads_of_all_owners().unwrap();
+        let states = db.recording_states_of_all_owners().unwrap();
+        for (scope, ids) in &filled {
+            let owner = match scope {
+                Scope::Owner(user) => Some(*user),
+                _ => None,
+            };
+            assert!(devices.contains(&ids.device), "{viewer:?}");
+            let upload = uploads.iter().find(|row| row.id == ids.upload).unwrap();
+            assert_eq!(upload.owner, owner, "{viewer:?}");
+            assert_eq!(states.get(&ids.recording), Some(&false), "{viewer:?}");
+            let presence = |id| db.track_presence_of_all_owners(id).unwrap();
+            assert_eq!(presence(ids.track), core_storage::Presence::Live);
+            assert_eq!(presence(ids.gone), core_storage::Presence::Deleted);
+        }
+        assert_eq!(devices.len(), filled.len());
+        assert_eq!(uploads.len(), filled.len());
+        let unknown = Uuid::now_v7();
+        assert_eq!(
+            db.track_presence_of_all_owners(unknown).unwrap(),
+            core_storage::Presence::Absent
+        );
+    }
+}

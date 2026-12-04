@@ -761,12 +761,14 @@ dependencies = [
 name = "core-app"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "core-gpx",
  "core-location",
  "core-maps",
  "core-routing",
  "core-search",
  "core-storage",
+ "core-sync",
  "core-track",
  "core-transfer",
  "flight-core",

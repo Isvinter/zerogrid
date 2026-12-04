@@ -28,13 +28,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
-use core_storage::{Storage, StorageError, UploadRow};
+use core_storage::{Scope, Storage, StorageError, UploadRow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::uploads::{RESERVE, Upload, is_declined, is_no_space, uploads};
 use super::{FreeSpace, Receiver, TransferEvent};
+use crate::accounts::scope_of;
 use crate::app::Shared;
 use crate::flights::import_flight_in;
 use crate::media::MEDIA_DIR;
@@ -221,9 +222,15 @@ impl Receiver {
     /// as to be done, and goes on with whatever comes until `self` is dropped.
     pub(super) fn start_imports(&self) -> Result<(), AppError> {
         delete_media_parts(&self.shared);
-        let stored = uploads(&self.shared.inner().storage)?;
-        for upload in stored.iter().filter(|upload| upload.importing()) {
-            self.shared.imports.add(upload);
+        // Of every owner, whoever is signed in.
+        let rows = self
+            .shared
+            .inner()
+            .storage
+            .transfer_uploads_of_all_owners()?;
+        let stored = rows.into_iter().filter_map(|row| Upload::read(row).ok());
+        for upload in stored.filter(Upload::importing) {
+            self.shared.imports.add(&upload);
         }
         let shared = Arc::clone(&self.shared);
         let free_space = Arc::clone(&self.options.free_space);
@@ -245,7 +252,8 @@ impl Receiver {
         Ok(())
     }
 
-    /// The questions that wait for an answer, the oldest first.
+    /// The questions to the signed-in account that wait for an answer, the
+    /// oldest first.
     pub fn questions(&self) -> Result<Vec<Question>, AppError> {
         let uploads = uploads(&self.shared.inner().storage)?;
         let question = |upload: &Upload| {
@@ -269,7 +277,7 @@ impl Receiver {
     /// Answers a question. "No" takes effect at once. "Yes" is stored and then
     /// carried out like an import. If that fails, the question is asked again,
     /// unless the package was damaged. [`StorageError::NotFound`] if there is
-    /// no such question (any more).
+    /// no such question (any more), or it is one to another account.
     pub fn answer_question(&self, upload_id: Uuid, yes: bool) -> Result<(), AppError> {
         let upload = {
             let mut inner = self.shared.inner();
@@ -296,6 +304,7 @@ impl Receiver {
 /// Stores the answer to a question and, if it is "no", what follows from it.
 fn answer(storage: &mut Storage, id: Uuid, is_yes: bool) -> Result<Upload, AppError> {
     let row = storage.transfer_upload(id)?;
+    let row = row.filter(|row| scope_of(row.owner) == storage.scope());
     let mut upload = Upload::read(row.ok_or(StorageError::NotFound(id))?)?;
     let asked = upload.waiting().ok_or(StorageError::NotFound(id))?.clone();
     if is_yes {
@@ -457,7 +466,11 @@ fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
         Ok(_) => return,
         Err(e) => return tell_error(shared, &format!("an upload cannot be read: {e}")),
     };
-    let imported = catch_unwind(AssertUnwindSafe(|| import(shared, free_space, &upload)));
+    // Everything is for the owner of the upload, whoever is signed in.
+    let owner = scope_of(upload.row.owner);
+    let imported = catch_unwind(AssertUnwindSafe(|| {
+        import(shared, free_space, &upload, owner)
+    }));
     let stored = imported
         .unwrap_or_else(|_| {
             let reason = "the import panicked";
@@ -465,7 +478,7 @@ fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
         })
         .or_else(|failure| {
             let reason = format!("something received was not imported: {}", failure.reason);
-            let stored = store_failure(shared, &upload, &failure);
+            let stored = store_failure(shared, &upload, &failure, owner);
             tell_error(shared, &reason);
             stored
         });
@@ -492,13 +505,15 @@ struct StoredResult {
     events: Vec<TransferEvent>,
 }
 
+/// Imports `upload`, seeing the entries of `owner`, its owner.
 fn import(
     shared: &Shared,
     free_space: &FreeSpace,
     upload: &Upload,
+    owner: Scope,
 ) -> Result<StoredResult, Failure> {
     if upload.row.kind == KIND_FLIGHT {
-        return import_flight(shared, upload);
+        return import_flight(shared, upload, owner);
     }
     let package = shared.package_path(upload.row.id);
     check_bytes(&package, &upload.row)?;
@@ -508,15 +523,15 @@ fn import(
         return Err(Failure::new(TransferError::Rejected, reason));
     }
     check_space(shared, free_space, &package)?;
-    if !supersede_others(shared, upload)? {
+    if !supersede_others(shared, upload, owner)? {
         return Ok(superseded());
     }
     let mode = match upload.answered() {
         Some((_, mode)) => mode,
         None => ImportMode::Default,
     };
-    let import = import_tour_in(shared, &package, mode)?;
-    store_result(shared, upload, mode, marks, import)
+    let import = import_tour_in(shared, &package, mode, Some(owner))?;
+    store_result(shared, upload, mode, marks, import, owner)
 }
 
 fn superseded() -> StoredResult {
@@ -528,12 +543,12 @@ fn superseded() -> StoredResult {
 
 /// Imports an IGC file. Its id is that of its recording, which `begin`
 /// checked, so every upload of it has the same bytes.
-fn import_flight(shared: &Shared, upload: &Upload) -> Result<StoredResult, Failure> {
+fn import_flight(shared: &Shared, upload: &Upload, owner: Scope) -> Result<StoredResult, Failure> {
     let package = shared.package_path(upload.row.id);
     check_bytes(&package, &upload.row)?;
     // As large as announced, which is no more than a flight may be.
     let bytes = fs::read(&package)?;
-    if !supersede_others(shared, upload)? {
+    if !supersede_others(shared, upload, owner)? {
         return Ok(superseded());
     }
     // The only question about a flight is whether to create it again.
@@ -545,8 +560,9 @@ fn import_flight(shared: &Shared, upload: &Upload) -> Result<StoredResult, Failu
         Some(name) => name.clone(),
         None => format!("{}.igc", upload.row.item_id),
     };
-    let import = import_flight_in(shared, &bytes, &name, mode).map_err(Failure::of_flight)?;
-    store_flight_result(shared, upload, import)
+    let import = import_flight_in(shared, &bytes, &name, mode, Some(owner));
+    let import = import.map_err(Failure::of_flight)?;
+    store_flight_result(shared, upload, import, owner)
 }
 
 /// Checks that the package is exactly what was announced. Nothing else may be
@@ -604,9 +620,9 @@ fn unchanged(storage: &Storage, upload: &Upload) -> Result<(), Failure> {
 /// answered but that was not carried out yet. So `upload`, whose package is
 /// good, ends all older ones, from any device. But if there is one about a
 /// newer upload, `upload` itself ends, and this returns `false`.
-fn supersede_others(shared: &Shared, upload: &Upload) -> Result<bool, Failure> {
+fn supersede_others(shared: &Shared, upload: &Upload, owner: Scope) -> Result<bool, Failure> {
     let (go_on, ended) = {
-        let mut inner = shared.inner();
+        let mut inner = shared.inner_as(Some(owner));
         let storage = &mut inner.storage;
         unchanged(storage, upload)?;
         let same_tour = |other: &Upload| {
@@ -642,8 +658,9 @@ fn store_result(
     mode: ImportMode,
     marks: TourMarks,
     import: TourImport,
+    owner: Scope,
 ) -> Result<StoredResult, Failure> {
-    let mut inner = shared.inner();
+    let mut inner = shared.inner_as(Some(owner));
     let storage = &mut inner.storage;
     unchanged(storage, upload)?;
     let mut unknown = HashSet::new();
@@ -702,6 +719,7 @@ fn store_result(
             added,
             missing,
             is_new,
+            owner: upload.row.owner,
         });
     }
 
@@ -736,8 +754,9 @@ fn store_flight_result(
     shared: &Shared,
     upload: &Upload,
     import: FlightImport,
+    owner: Scope,
 ) -> Result<StoredResult, Failure> {
-    let mut inner = shared.inner();
+    let mut inner = shared.inner_as(Some(owner));
     let storage = &mut inner.storage;
     unchanged(storage, upload)?;
     let recording = upload.row.item_id;
@@ -749,6 +768,7 @@ fn store_flight_result(
             flight,
             start_ms: row.times().0,
             device: upload.row.device_name.clone(),
+            owner: upload.row.owner,
         })
     };
     let mut events = Vec::new();
@@ -806,11 +826,13 @@ fn store_failure(
     shared: &Shared,
     upload: &Upload,
     failure: &Failure,
+    owner: Scope,
 ) -> Result<StoredResult, Failure> {
     let code = failure.code().to_owned();
     let mut events = vec![TransferEvent::Failed {
         device: upload.row.device_name.clone(),
         code: code.clone(),
+        owner: upload.row.owner,
     }];
     let mut result = upload.clone();
     match upload.answered() {
@@ -820,7 +842,7 @@ fn store_failure(
         }
         _ => result.set(UploadState::Failed { code }, None),
     }
-    let mut inner = shared.inner();
+    let mut inner = shared.inner_as(Some(owner));
     unchanged(&inner.storage, upload)?;
     result.save_lasting(&mut inner.storage)?;
     Ok(StoredResult {

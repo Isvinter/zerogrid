@@ -20,8 +20,9 @@ use crate::app::{App, now_ms};
 use server::{Failed, Server};
 use upload::{Local, Reporter, Upload};
 
-/// Settings key holding the address of the server.
-const SERVER_SETTING: &str = "publish.server";
+/// Settings key holding the address of the server; also the one of the
+/// accounts of Base.
+pub(crate) const SERVER_SETTING: &str = "publish.server";
 /// Settings key holding the upload key of the server.
 const KEY_SETTING: &str = "publish.key";
 
@@ -126,9 +127,11 @@ impl App {
         })
     }
 
-    /// Stores both; an empty key keeps the stored one. Returns the normalised address.
+    /// Stores both; an empty key keeps the stored one. Returns the address,
+    /// normalised like that of the accounts (`core_sync::text::normalize_address`):
+    /// blank means no server, what is no address is refused.
     pub fn set_publish_target(&self, address: &str, key: &str) -> Result<PublishTarget, AppError> {
-        let address = normalise_address(address);
+        let address = crate::accounts::normalised_or_blank(address)?;
         let key = key.trim();
         {
             let now = now_ms();
@@ -279,41 +282,5 @@ impl App {
             return Err(AppError::PublishNoServer);
         }
         Ok(Server::new(address, key))
-    }
-}
-
-/// `host:port` becomes `http://host:port/`; no white space, exactly one `/`
-/// at the end. Blank means no server.
-fn normalise_address(address: &str) -> String {
-    let address: String = address.chars().filter(|c| !c.is_whitespace()).collect();
-    let address = address.trim_end_matches('/');
-    if address.is_empty() {
-        return String::new();
-    }
-    if address.contains("://") {
-        format!("{address}/")
-    } else {
-        format!("http://{address}/")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn addresses_are_normalised() {
-        for (given, expected) in [
-            ("", ""),
-            ("  ", ""),
-            ("10.8.0.1:8770", "http://10.8.0.1:8770/"),
-            (" 10.8.0.1 :8770\n", "http://10.8.0.1:8770/"),
-            (
-                "https://maps.example/zerogrid//",
-                "https://maps.example/zerogrid/",
-            ),
-        ] {
-            assert_eq!(normalise_address(given), expected, "{given:?}");
-        }
     }
 }

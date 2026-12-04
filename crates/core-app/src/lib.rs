@@ -2,6 +2,7 @@
 //! GPX come together. User interfaces (the Tauri shell now, native mobile apps
 //! later) call [`App`] and render what it reports through [`AppListener`].
 
+mod accounts;
 mod app;
 mod error;
 mod flights;
@@ -20,9 +21,13 @@ mod share;
 mod tour_import;
 mod transfer;
 
+pub use accounts::{AccountInfo, AccountsOverview, SessionState, SignIn, Unlocked};
 pub use app::{
     App, AppListener, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail,
 };
+pub use core_storage::OwnedCounts;
+pub use core_sync::error::SyncError;
+pub use core_sync::wire::{AppKind, DeviceInfo as AccountDevice};
 pub use error::{AppError, TransferError};
 pub use flights::{
     FLIGHTS_DIR, FlightChange, FlightDetail, FlightEntry, FlightImport, FlightMode,

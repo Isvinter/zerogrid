@@ -204,13 +204,21 @@ impl Storage {
 
     /// Whether a track with this id is stored, deleted (tombstone) or not.
     pub fn track_presence(&self, id: Uuid) -> Result<Presence, StorageError> {
+        self.presence_where(id, &self.scope.owns("owner"))
+    }
+
+    /// Like [`Storage::track_presence`], for a track of any owner, whatever the
+    /// scope. For housekeeping only, such as keeping the files a track of
+    /// another owner still needs: never for what is shown or sent.
+    pub fn track_presence_of_all_owners(&self, id: Uuid) -> Result<Presence, StorageError> {
+        self.presence_where(id, "1")
+    }
+
+    fn presence_where(&self, id: Uuid, condition: &str) -> Result<Presence, StorageError> {
         let deleted: Option<bool> = self
             .conn
             .query_row(
-                &format!(
-                    "SELECT deleted_at IS NOT NULL FROM tracks WHERE id = ?1 AND {}",
-                    self.scope.owns("owner")
-                ),
+                &format!("SELECT deleted_at IS NOT NULL FROM tracks WHERE id = ?1 AND {condition}"),
                 [id],
                 |row| row.get(0),
             )

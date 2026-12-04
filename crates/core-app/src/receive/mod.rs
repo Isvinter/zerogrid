@@ -1,5 +1,11 @@
 //! The side of Base that receives tours and flights. It does not know about
 //! HTTP: the server passes on what it got and sends back the [`Reply`].
+//!
+//! What a device sends belongs to the account that paired it, whoever is
+//! signed in (see `accounts.rs`). So once the device or the upload is read by
+//! its id, which every scope may, everything else runs in the scope of its
+//! owner (`Shared::inner_as`). The lists of devices and questions follow
+//! the scope of the app; what cleans up sees the uploads of every owner.
 
 mod auth;
 mod import;
@@ -85,6 +91,9 @@ pub enum TransferEvent {
         added: usize,
         missing: u32,
         is_new: bool,
+        /// The account of whoever paired the device, to which the tour
+        /// belongs; `None`: no account.
+        owner: Option<Uuid>,
     },
     /// A flight was taken in. `flight` is `None` while its recording waits
     /// for the user to say whether it is of a flight Base has already.
@@ -94,10 +103,17 @@ pub enum TransferEvent {
         start_ms: i64,
         /// Name of the device that sent it.
         device: String,
+        /// The account of whoever paired the device; `None`: no account.
+        owner: Option<Uuid>,
     },
     /// Something a device sent, or the answer to a question about it, could
     /// not be carried out.
-    Failed { device: String, code: String },
+    Failed {
+        device: String,
+        code: String,
+        /// The account of whoever paired the device; `None`: no account.
+        owner: Option<Uuid>,
+    },
 }
 
 /// The answer to a request; the body is always JSON.

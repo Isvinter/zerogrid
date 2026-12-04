@@ -1,0 +1,731 @@
+//! Accounts on this device: signing in at the server, locking and unlocking,
+//! and taking over the entries that have no owner yet.
+//!
+//! Whose entries the app sees is the scope of the storage (see
+//! [`core_storage::Scope`]): `Unowned` while the device has no account,
+//! `Owner` while one is signed in, `Nobody` while none is. The scope lives in
+//! the storage and changes only under the lock of `Shared::inner`. Requests to
+//! the server are made without any lock held.
+//!
+//! The device access (token) goes only to the address it was issued for, and
+//! no returned value, error or `Debug` output holds a password, a code, the
+//! access or the local check value.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use argon2::password_hash::phc::PasswordHash;
+use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
+use core_storage::{AccountRow, OwnedCounts, Scope, Storage, StorageError};
+use core_sync::client::AccountClient;
+use core_sync::error::SyncError;
+use core_sync::link::login_link;
+use core_sync::text::{normalize_address, normalize_login, normalize_password};
+use core_sync::wire::{
+    AppKind, ChangePassword, DeviceInfo, Login, NewDevice, RedeemDeviceCode, RedeemInvite, Session,
+};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::app::now_ms;
+use crate::{App, AppError};
+
+/// Argon2id cost of the local check value, the same as the server's: memory
+/// in KiB, passes, lanes.
+const ARGON_MEMORY_KIB: u32 = 19456;
+const ARGON_PASSES: u32 = 2;
+const ARGON_LANES: u32 = 1;
+const SALT_LEN: usize = 16;
+
+/// Wrong passwords in a row after which an account waits.
+const FREE_TRIES: u32 = 5;
+/// How long it waits then.
+const PAUSE: Duration = Duration::from_secs(30);
+
+/// Settings key of Trail's (and Sky's) server: the one its maps come from.
+const MAP_SERVER_SETTING: &str = "maps.server_source";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionState {
+    /// The device has no account; the app works as without accounts.
+    NoAccounts,
+    /// There are accounts, none is open.
+    SignedOut,
+    SignedIn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountInfo {
+    pub user_id: Uuid,
+    pub login: String,
+    pub display: String,
+    /// The address of the server the account belongs to.
+    pub server: String,
+    /// The device still has its access to the server.
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountsOverview {
+    pub state: SessionState,
+    pub current: Option<AccountInfo>,
+    /// All accounts on this device, the first added first.
+    pub accounts: Vec<AccountInfo>,
+    /// What a first sign-in would take over; `None` if nothing.
+    pub unowned: Option<OwnedCounts>,
+}
+
+/// How to sign in.
+pub enum SignIn {
+    Password {
+        login: String,
+        password: String,
+    },
+    Invite {
+        code: String,
+        password: String,
+    },
+    /// A code from "add device" on another device of the account.
+    DeviceCode {
+        code: String,
+    },
+}
+
+// By hand: passwords and codes never show.
+impl fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignIn::Password { login, .. } => f
+                .debug_struct("Password")
+                .field("login", login)
+                .field("password", &"<redacted>")
+                .finish(),
+            SignIn::Invite { .. } => f
+                .debug_struct("Invite")
+                .field("code", &"<redacted>")
+                .field("password", &"<redacted>")
+                .finish(),
+            SignIn::DeviceCode { .. } => f
+                .debug_struct("DeviceCode")
+                .field("code", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
+/// How an account was opened by [`App::unlock`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unlocked {
+    /// The server checked the password.
+    Online,
+    /// Checked with the verifier kept on this device.
+    Offline,
+    /// The account belongs to another server address than the one set;
+    /// checked on this device only.
+    OtherServer,
+}
+
+/// What the app keeps about accounts in memory, under `Shared::inner`.
+pub(crate) struct AccountState {
+    kind: AppKind,
+    /// Wrong passwords of each account, in a row.
+    failures: HashMap<Uuid, Failures>,
+}
+
+impl Default for AccountState {
+    fn default() -> Self {
+        AccountState {
+            kind: AppKind::Base,
+            failures: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Failures {
+    count: u32,
+    until: Option<Instant>,
+}
+
+impl AccountState {
+    /// Refuses while the account waits after too many wrong passwords.
+    fn check_pause(&mut self, user: Uuid) -> Result<(), AppError> {
+        let Some(failures) = self.failures.get_mut(&user) else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        match failures.until {
+            Some(until) if until > now => {
+                let left = until.saturating_duration_since(now);
+                let retry_after_s = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+                Err(AppError::Sync(SyncError::TooManyAttempts {
+                    retry_after_s: retry_after_s.max(1),
+                }))
+            }
+            Some(_) => {
+                failures.until = None;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn failed(&mut self, user: Uuid) {
+        let failures = self.failures.entry(user).or_default();
+        failures.count += 1;
+        if failures.count >= FREE_TRIES {
+            failures.count = 0;
+            failures.until = Some(Instant::now() + PAUSE);
+        }
+    }
+}
+
+/// The scope of the entries of `owner`; `None` is no account.
+pub(crate) fn scope_of(owner: Option<Uuid>) -> Scope {
+    owner.map_or(Scope::Unowned, Scope::Owner)
+}
+
+/// The setting that holds the address accounts use: Base publishes to its
+/// server, the phones take their maps from theirs.
+fn server_setting(kind: AppKind) -> &'static str {
+    match kind {
+        AppKind::Base => crate::publish::SERVER_SETTING,
+        AppKind::Trail | AppKind::Sky => MAP_SERVER_SETTING,
+    }
+}
+
+/// The address accounts use, normalised; empty if none (or none usable) is set.
+fn address_in(storage: &Storage, kind: AppKind) -> Result<String, AppError> {
+    let raw = storage.setting(server_setting(kind))?.unwrap_or_default();
+    Ok(normalize_address(&raw).unwrap_or_default())
+}
+
+/// `""` for blank input; [`SyncError::BadAddress`] for what is no address.
+pub(crate) fn normalised_or_blank(address: &str) -> Result<String, AppError> {
+    if address.trim().is_empty() {
+        return Ok(String::new());
+    }
+    normalize_address(address).ok_or(AppError::Sync(SyncError::BadAddress))
+}
+
+fn info(row: &AccountRow) -> AccountInfo {
+    AccountInfo {
+        user_id: row.user_id,
+        login: row.login.clone(),
+        display: row.display.clone(),
+        server: row.server.clone(),
+        connected: row.token.is_some(),
+    }
+}
+
+fn is_empty(counts: &OwnedCounts) -> bool {
+    counts.tours == 0 && counts.routes == 0 && counts.flights == 0
+}
+
+fn overview(storage: &Storage) -> Result<AccountsOverview, AppError> {
+    let rows = storage.list_accounts()?;
+    let current = match storage.scope() {
+        Scope::Owner(user) => rows.iter().find(|row| row.user_id == user).map(info),
+        Scope::Unowned | Scope::Nobody => None,
+    };
+    let state = match (&current, rows.is_empty()) {
+        (Some(_), _) => SessionState::SignedIn,
+        (None, true) => SessionState::NoAccounts,
+        (None, false) => SessionState::SignedOut,
+    };
+    let unowned = storage.unowned_counts()?;
+    Ok(AccountsOverview {
+        state,
+        current,
+        accounts: rows.iter().map(info).collect(),
+        unowned: (!is_empty(&unowned)).then_some(unowned),
+    })
+}
+
+fn argon2() -> Result<Argon2<'static>, AppError> {
+    let params = Params::new(ARGON_MEMORY_KIB, ARGON_PASSES, ARGON_LANES, None)
+        .map_err(|_| crate::TransferError::Internal)?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
+/// The PHC text of an Argon2id hash of a normalised password.
+fn verifier(password: &str) -> Result<String, AppError> {
+    let mut salt = [0u8; SALT_LEN];
+    getrandom::fill(&mut salt).map_err(|_| crate::TransferError::Internal)?;
+    let hash = argon2()?
+        .hash_password_with_salt(password.as_bytes(), &salt)
+        .map_err(|_| crate::TransferError::Internal)?;
+    Ok(hash.to_string())
+}
+
+/// Checks a normalised password with the verifier kept on this device.
+fn check_locally(row: &AccountRow, password: &str) -> Result<(), AppError> {
+    let stored = row.verifier.as_deref().ok_or(AppError::NoLocalPassword)?;
+    let (Ok(hash), Ok(argon)) = (PasswordHash::new(stored), argon2()) else {
+        return Err(AppError::NoLocalPassword);
+    };
+    match argon.verify_password(password.as_bytes(), &hash) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(AppError::WrongPassword),
+    }
+}
+
+/// What a refusal of the server means for a signed-in account.
+fn refusal(error: SyncError) -> AppError {
+    match error {
+        SyncError::SignedOut => AppError::AccountGone,
+        SyncError::Disabled => AppError::AccountDisabled,
+        error => AppError::Sync(error),
+    }
+}
+
+/// An open account with its access, and a client for the address it was
+/// issued for.
+struct Access {
+    row: AccountRow,
+    token: String,
+    client: AccountClient,
+}
+
+impl App {
+    /// Which app this is; `Base` unless told otherwise. Called once after `open`.
+    pub fn set_app_kind(&self, kind: AppKind) {
+        self.shared.inner().account_state.kind = kind;
+    }
+
+    pub fn accounts(&self) -> Result<AccountsOverview, AppError> {
+        overview(&self.shared.inner().storage)
+    }
+
+    /// The address accounts use. Base: the setting `publish.server`; Trail: `maps.server_source`. Empty if none.
+    pub fn account_server(&self) -> Result<String, AppError> {
+        let inner = self.shared.inner();
+        address_in(&inner.storage, inner.account_state.kind)
+    }
+
+    /// Writes the address to the same setting [`App::account_server`] reads.
+    /// Returns it normalised; blank clears it.
+    pub fn set_account_server(&self, address: &str) -> Result<String, AppError> {
+        let address = normalised_or_blank(address)?;
+        let mut inner = self.shared.inner();
+        let key = server_setting(inner.account_state.kind);
+        inner.storage.set_setting(key, &address, now_ms())?;
+        Ok(address)
+    }
+
+    /// Signs this device in at the server and opens the account here.
+    /// `claim`: the user agreed that the entries without owner become this account's.
+    pub fn sign_in(
+        &self,
+        how: SignIn,
+        device_name: &str,
+        claim: bool,
+    ) -> Result<AccountInfo, AppError> {
+        let (address, kind, existing) = {
+            let inner = self.shared.inner();
+            let kind = inner.account_state.kind;
+            let address = address_in(&inner.storage, kind)?;
+            if address.is_empty() {
+                return Err(AppError::NoServerAddress);
+            }
+            // Asked before anything goes to the server.
+            let unowned = inner.storage.unowned_counts()?;
+            if !claim && !is_empty(&unowned) {
+                return Err(AppError::ClaimNeeded(unowned));
+            }
+            (address, kind, inner.storage.list_accounts()?)
+        };
+        // A phone belongs to one account. By its login name another one is
+        // known before asking; by an invitation or a code only after.
+        let one_account = kind != AppKind::Base;
+        if let (true, SignIn::Password { login, .. }) = (one_account, &how) {
+            let login = normalize_login(login);
+            if existing
+                .iter()
+                .any(|row| Some(&row.login) != login.as_ref())
+            {
+                return Err(AppError::OtherAccountOnDevice);
+            }
+        }
+        let device = NewDevice {
+            name: device_name.to_owned(),
+            app: kind,
+        };
+        let client = AccountClient::new(&address).map_err(AppError::Sync)?;
+        let (session, password) = match how {
+            SignIn::Password { login, password } => {
+                // No such password can be right.
+                let password = normalize_password(&password)
+                    .ok_or(AppError::Sync(SyncError::WrongCredentials))?;
+                ready(&client)?;
+                let login = Login {
+                    login,
+                    password: password.clone(),
+                    device,
+                };
+                (client.login(&login), Some(password))
+            }
+            SignIn::Invite { code, password } => {
+                let password =
+                    normalize_password(&password).ok_or(AppError::Sync(SyncError::WeakPassword))?;
+                ready(&client)?;
+                let redeem = RedeemInvite {
+                    code,
+                    password: password.clone(),
+                    device,
+                };
+                (client.redeem_invite(&redeem), Some(password))
+            }
+            SignIn::DeviceCode { code } => {
+                ready(&client)?;
+                let redeem = RedeemDeviceCode { code, device };
+                (client.redeem_device_code(&redeem), None)
+            }
+        };
+        let session = session.map_err(|error| match error {
+            SyncError::Disabled => AppError::AccountDisabled,
+            error => AppError::Sync(error),
+        })?;
+        let stored = (|| {
+            if one_account && existing.iter().any(|row| row.user_id != session.user.id) {
+                return Err(AppError::OtherAccountOnDevice);
+            }
+            let verifier = password.as_deref().map(verifier).transpose()?;
+            self.store_session(&client, &session, verifier, claim)
+        })();
+        let (info, earlier) = match stored {
+            Ok(stored) => stored,
+            Err(error) => {
+                // The device that just came to be goes again, as far as possible.
+                let _ = client.remove_device(&session.token, session.device.id);
+                return Err(error);
+            }
+        };
+        // Signed in anew while the earlier access still works: that device
+        // is the same one.
+        if let Some(earlier) = earlier
+            && earlier.token.is_some()
+            && earlier.server == client.address()
+            && earlier.device_id != session.device.id
+        {
+            let _ = client.remove_device(&session.token, earlier.device_id);
+        }
+        self.shared.settle_flights();
+        Ok(info)
+    }
+
+    /// Stores the account of a new session, takes over the entries without
+    /// owner and opens it, all in one transaction. Returns what was stored of
+    /// the account before, if anything.
+    fn store_session(
+        &self,
+        client: &AccountClient,
+        session: &Session,
+        verifier: Option<String>,
+        claim: bool,
+    ) -> Result<(AccountInfo, Option<AccountRow>), AppError> {
+        let mut inner = self.shared.inner();
+        let user = session.user.id;
+        let earlier = inner.storage.account(user)?;
+        let now = now_ms();
+        let row = AccountRow {
+            user_id: user,
+            login: session.user.login.clone(),
+            display: session.user.display.clone(),
+            server: client.address().to_owned(),
+            device_id: session.device.id,
+            token: Some(session.token.clone()),
+            verifier: verifier.or_else(|| earlier.as_ref().and_then(|e| e.verifier.clone())),
+            cursor: earlier.as_ref().map_or(0, |e| e.cursor),
+            added_at: earlier.as_ref().map_or(now, |e| e.added_at),
+            last_login_at: Some(now),
+        };
+        let stored = inner.storage.transaction(|storage| {
+            // Something may have come meanwhile.
+            let unowned = storage.unowned_counts()?;
+            if !claim && !is_empty(&unowned) {
+                return Err(AppError::ClaimNeeded(unowned));
+            }
+            storage.save_account(&row)?;
+            storage.claim_unowned(user)?;
+            Ok(())
+        });
+        stored.map_err(|aborted| aborted.error)?;
+        inner.storage.set_scope(Scope::Owner(user));
+        inner.account_state.failures.remove(&user);
+        Ok((info(&row), earlier))
+    }
+
+    /// Base: opens an account already on this device after checking the password.
+    pub fn unlock(&self, user: Uuid, password: &str) -> Result<Unlocked, AppError> {
+        let (row, address) = {
+            let mut inner = self.shared.inner();
+            let row = inner.storage.account(user)?;
+            let row = row.ok_or(StorageError::NotFound(user))?;
+            inner.account_state.check_pause(user)?;
+            let address = address_in(&inner.storage, inner.account_state.kind)?;
+            (row, address)
+        };
+        let result = self.check_password(&row, &address, password);
+        {
+            let mut inner = self.shared.inner();
+            match &result {
+                Ok(_) => {
+                    inner.account_state.failures.remove(&user);
+                    inner.storage.set_scope(Scope::Owner(user));
+                }
+                Err(AppError::WrongPassword) => inner.account_state.failed(user),
+                Err(_) => {}
+            }
+        }
+        if result.is_ok() {
+            self.shared.settle_flights();
+        }
+        result
+    }
+
+    /// Decides whether `password` opens the account of `row`, see `unlock`.
+    fn check_password(
+        &self,
+        row: &AccountRow,
+        address: &str,
+        password: &str,
+    ) -> Result<Unlocked, AppError> {
+        let password = normalize_password(password).ok_or(AppError::WrongPassword)?;
+        // Signed out at the server: nobody gets in any more, not even offline.
+        let token = row.token.as_deref().ok_or(AppError::AccountGone)?;
+        if row.server != address {
+            // The access goes to nobody but the server it was issued by.
+            check_locally(row, &password)?;
+            return Ok(Unlocked::OtherServer);
+        }
+        let client = AccountClient::new(&row.server).map_err(AppError::Sync)?;
+        match client.check_password(token, &password) {
+            Ok(()) => {
+                let verifier = verifier(&password)?;
+                self.change_account(row.user_id, |row| {
+                    row.verifier = Some(verifier);
+                    row.last_login_at = Some(now_ms());
+                })?;
+                Ok(Unlocked::Online)
+            }
+            Err(SyncError::WrongCredentials) => Err(AppError::WrongPassword),
+            Err(SyncError::SignedOut) => {
+                self.change_account(row.user_id, |row| row.token = None)?;
+                Err(AppError::AccountGone)
+            }
+            Err(SyncError::Disabled) => Err(AppError::AccountDisabled),
+            Err(error @ SyncError::TooManyAttempts { .. }) => Err(AppError::Sync(error)),
+            // The server cannot say.
+            Err(_) => {
+                check_locally(row, &password)?;
+                Ok(Unlocked::Offline)
+            }
+        }
+    }
+
+    /// Changes the stored row of an account.
+    fn change_account(
+        &self,
+        user: Uuid,
+        change: impl FnOnce(&mut AccountRow),
+    ) -> Result<(), AppError> {
+        let mut inner = self.shared.inner();
+        let mut row = inner
+            .storage
+            .account(user)?
+            .ok_or(StorageError::NotFound(user))?;
+        change(&mut row);
+        inner.storage.save_account(&row)?;
+        Ok(())
+    }
+
+    /// Base: back to the sign-in page; nothing is removed. Nothing happens
+    /// without accounts on the device.
+    pub fn lock(&self) -> Result<(), AppError> {
+        let mut inner = self.shared.inner();
+        if inner.storage.list_accounts()?.is_empty() {
+            return Ok(());
+        }
+        if inner.recording_track().is_some() {
+            return Err(AppError::RecordingActive);
+        }
+        inner.storage.set_scope(Scope::Nobody);
+        Ok(())
+    }
+
+    /// Trail: opens the one account of this device without a password; no-op without one.
+    pub fn resume_account(&self) -> Result<AccountsOverview, AppError> {
+        let (overview, opened) = {
+            let mut inner = self.shared.inner();
+            let rows = inner.storage.list_accounts()?;
+            let opened = match &rows[..] {
+                [row] if inner.storage.scope() != Scope::Owner(row.user_id) => {
+                    inner.storage.set_scope(Scope::Owner(row.user_id));
+                    true
+                }
+                _ => false,
+            };
+            (overview(&inner.storage)?, opened)
+        };
+        if opened {
+            self.shared.settle_flights();
+        }
+        Ok(overview)
+    }
+
+    /// Trail: tells the server to forget this device (best effort) and drops the access here. The entries stay.
+    pub fn sign_out_device(&self) -> Result<(), AppError> {
+        let (row, address) = {
+            let inner = self.shared.inner();
+            let Scope::Owner(user) = inner.storage.scope() else {
+                return Err(AppError::NotSignedIn);
+            };
+            let row = inner.storage.account(user)?.ok_or(AppError::NotSignedIn)?;
+            (row, address_in(&inner.storage, inner.account_state.kind)?)
+        };
+        // Not to an address the access was not issued for.
+        if let Some(token) = &row.token
+            && row.server == address
+            && let Ok(client) = AccountClient::new(&row.server)
+        {
+            let _ = client.remove_device(token, row.device_id);
+        }
+        self.change_account(row.user_id, |row| row.token = None)
+    }
+
+    /// The open account with its access; [`AppError::NotSignedIn`] without.
+    fn access(&self) -> Result<Access, AppError> {
+        let inner = self.shared.inner();
+        let Scope::Owner(user) = inner.storage.scope() else {
+            return Err(AppError::NotSignedIn);
+        };
+        let row = inner.storage.account(user)?.ok_or(AppError::NotSignedIn)?;
+        let token = row.token.clone().ok_or(AppError::NotSignedIn)?;
+        let client = AccountClient::new(&row.server).map_err(AppError::Sync)?;
+        Ok(Access { row, token, client })
+    }
+
+    /// What a refusal of the server means; a device the server no longer
+    /// knows loses its access here, too.
+    fn refused(&self, access: &Access, error: SyncError) -> AppError {
+        let error = refusal(error);
+        if matches!(error, AppError::AccountGone)
+            && let Err(stored) = self.change_account(access.row.user_id, |row| row.token = None)
+        {
+            return stored;
+        }
+        error
+    }
+
+    pub fn account_devices(&self) -> Result<Vec<DeviceInfo>, AppError> {
+        let access = self.access()?;
+        let devices = access.client.devices(&access.token);
+        devices.map_err(|error| self.refused(&access, error))
+    }
+
+    pub fn remove_account_device(&self, device: Uuid) -> Result<(), AppError> {
+        let access = self.access()?;
+        let removed = access.client.remove_device(&access.token, device);
+        removed.map_err(|error| self.refused(&access, error))?;
+        if device == access.row.device_id {
+            self.change_account(access.row.user_id, |row| row.token = None)?;
+        }
+        Ok(())
+    }
+
+    /// `zerogrid://login?…` for "Gerät hinzufügen", and the seconds it is valid.
+    pub fn device_login_link(&self) -> Result<(String, u64), AppError> {
+        let access = self.access()?;
+        let code = access.client.device_code(&access.token);
+        let code = code.map_err(|error| self.refused(&access, error))?;
+        Ok((
+            login_link(&access.row.server, &code.code),
+            code.expires_in_s,
+        ))
+    }
+
+    pub fn change_account_password(&self, old: &str, new: &str) -> Result<(), AppError> {
+        let old = normalize_password(old).ok_or(AppError::WrongPassword)?;
+        let new = normalize_password(new).ok_or(AppError::Sync(SyncError::WeakPassword))?;
+        let access = self.access()?;
+        let change = ChangePassword {
+            old,
+            new: new.clone(),
+        };
+        match access.client.change_password(&access.token, &change) {
+            Ok(()) => {}
+            Err(SyncError::WrongCredentials) => return Err(AppError::WrongPassword),
+            Err(error) => return Err(self.refused(&access, error)),
+        }
+        let verifier = verifier(&new)?;
+        self.change_account(access.row.user_id, |row| row.verifier = Some(verifier))
+    }
+}
+
+/// Asks the server first whether it is one that has accounts and speaks this
+/// version (see [`AccountClient::status`]).
+fn ready(client: &AccountClient) -> Result<(), AppError> {
+    let status = client.status().map_err(AppError::Sync)?;
+    if !status.accounts {
+        return Err(AppError::Sync(SyncError::AccountsOff));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_verifier_takes_the_normalised_password() {
+        let decomposed = normalize_password("pa\u{0308}ssword1").unwrap();
+        let composed = normalize_password("p\u{00e4}ssword1").unwrap();
+        let row = AccountRow {
+            user_id: Uuid::nil(),
+            login: "alex".into(),
+            display: "Alex".into(),
+            server: "http://h/".into(),
+            device_id: Uuid::nil(),
+            token: None,
+            verifier: Some(verifier(&decomposed).unwrap()),
+            cursor: 0,
+            added_at: 0,
+            last_login_at: None,
+        };
+        check_locally(&row, &composed).unwrap();
+        assert!(matches!(
+            check_locally(&row, "another password"),
+            Err(AppError::WrongPassword)
+        ));
+        let none = AccountRow {
+            verifier: None,
+            ..row
+        };
+        assert!(matches!(
+            check_locally(&none, &composed),
+            Err(AppError::NoLocalPassword)
+        ));
+    }
+
+    #[test]
+    fn five_failures_make_a_pause() {
+        let mut state = AccountState::default();
+        let user = Uuid::from_u128(1);
+        for _ in 0..4 {
+            state.failed(user);
+            state.check_pause(user).unwrap();
+        }
+        state.failed(user);
+        assert!(matches!(
+            state.check_pause(user),
+            Err(AppError::Sync(SyncError::TooManyAttempts {
+                retry_after_s: 30
+            }))
+        ));
+        state.check_pause(Uuid::from_u128(2)).unwrap();
+    }
+}

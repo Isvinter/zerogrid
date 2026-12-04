@@ -33,7 +33,8 @@ use uuid::Uuid;
 
 use super::import::Asked;
 use super::{Authorized, Receiver, Reply};
-use crate::app::Shared;
+use crate::accounts::scope_of;
+use crate::app::{ScopedInner, Shared};
 use crate::flights::files::{self, MAX_IGC_BYTES};
 use crate::transfer::wire::{
     self, BeginUpload, CompareReply, CompareState, KIND_FLIGHT, KIND_TOUR, UploadReply, UploadState,
@@ -272,6 +273,17 @@ fn sender(storage: &Storage, request: &Authorized) -> Result<DeviceRow, Refusal>
         .ok_or(Refusal::Removed)
 }
 
+impl Receiver {
+    /// `Shared::inner` seeing the entries of the owner of the device that
+    /// sent `request`, with that device, if it is still paired.
+    fn inner_for(&self, request: &Authorized) -> Result<(ScopedInner<'_>, DeviceRow), Refusal> {
+        let mut inner = self.shared.inner_as(None);
+        let device = sender(&inner.storage, request)?;
+        inner.act_as(scope_of(device.owner));
+        Ok((inner, device))
+    }
+}
+
 /// An upload of the device that sent `request`, if both are still there.
 fn own_upload(storage: &Storage, request: &Authorized, id: Uuid) -> Result<Upload, Refusal> {
     let device = sender(storage, request)?;
@@ -451,7 +463,8 @@ impl Receiver {
     /// Deletes unfinished uploads that got no new piece for seven days or whose
     /// device is not paired any more, files without an entry or of an upload
     /// that ended, and results there is a newer one of. Runs when the receiver
-    /// is opened and whenever an upload begins.
+    /// is opened and whenever an upload begins. Sees the uploads of every
+    /// owner, whoever is signed in.
     pub fn clean_up(&self, now_ms: i64) -> Result<(), AppError> {
         // Before the entries: a file comes after its entry, whose id is never
         // used again. So a file seen now that has no entry then is left over.
@@ -460,18 +473,31 @@ impl Receiver {
             let mut inner = self.shared.inner();
             let storage = &mut inner.storage;
             let devices: HashSet<Uuid> = storage
-                .list_transfer_devices()?
+                .transfer_devices_of_all_owners()?
                 .into_iter()
                 .map(|device| device.id)
                 .collect();
-            let mut deleted = delete_partials(storage, |row| {
-                now_ms.saturating_sub(row.updated_at) >= PARTIAL_MS
-                    || !devices.contains(&row.device_id)
-            })?;
-            delete_old_results(storage)?;
+            // Each owner's uploads are changed in the scope of that owner.
+            let mut owners = Vec::new();
+            for row in storage.transfer_uploads_of_all_owners()? {
+                let owner = scope_of(row.owner);
+                if !owners.contains(&owner) {
+                    owners.push(owner);
+                }
+            }
+            let mut deleted = Vec::new();
+            for owner in owners {
+                storage.with_scope(owner, |storage| {
+                    deleted.extend(delete_partials(storage, |row| {
+                        now_ms.saturating_sub(row.updated_at) >= PARTIAL_MS
+                            || !devices.contains(&row.device_id)
+                    })?);
+                    delete_old_results(storage)
+                })?;
+            }
             // Those whose state cannot be read keep their files.
             let needed: HashSet<Uuid> = storage
-                .list_transfer_uploads()?
+                .transfer_uploads_of_all_owners()?
                 .into_iter()
                 .filter(|row| !Upload::read(row.clone()).is_ok_and(|upload| upload.ended()))
                 .map(|row| row.id)
@@ -521,9 +547,8 @@ impl Receiver {
 
     /// What Base has of a tour. Changes nothing.
     fn compare(&self, request: &Authorized, marks: &TourMarks) -> Answer {
-        let inner = self.shared.inner();
+        let (inner, _) = self.inner_for(request)?;
         let storage = &inner.storage;
-        sender(storage, request)?;
         let state = match storage.track_presence(marks.tour_id)? {
             Presence::Absent => CompareState::New,
             Presence::Deleted => CompareState::Deleted,
@@ -540,8 +565,7 @@ impl Receiver {
         let data_dir = &self.shared.data_dir;
         let _files = self.shared.flight_files();
         let row = {
-            let inner = self.shared.inner();
-            sender(&inner.storage, request)?;
+            let (inner, _) = self.inner_for(request)?;
             inner.storage.recording(recording)?
         };
         let state = match row {
@@ -589,7 +613,7 @@ impl Receiver {
                 self.check_space(missing, begin.size)?;
                 // Normally there are none, unless Base ended right after it
                 // stored the new one.
-                let mut inner = self.shared.inner();
+                let (mut inner, _) = self.inner_for(request)?;
                 own_upload(&inner.storage, request, upload.row.id)?;
                 let replaced = delete_others(&mut inner.storage, &upload.row)?;
                 (upload, replaced)
@@ -609,8 +633,7 @@ impl Receiver {
     fn begun(&self, request: &Authorized, begin: &BeginUpload) -> Result<Option<Upload>, Refusal> {
         let goes_on = |upload: &Upload| upload.receiving() || upload.importing();
         let found = {
-            let inner = self.shared.inner();
-            let device = sender(&inner.storage, request)?;
+            let (inner, device) = self.inner_for(request)?;
             uploads(&inner.storage)?
                 .into_iter()
                 .rfind(|u| u.row.device_id == device.id && u.is_for(begin) && goes_on(u))
@@ -652,11 +675,11 @@ impl Receiver {
         now_ms: i64,
     ) -> Result<(Upload, Vec<Uuid>), Refusal> {
         let id = wire::random_id()?;
-        let mut inner = self.shared.inner();
+        let (mut inner, device) = self.inner_for(request)?;
         let storage = &mut inner.storage;
-        let device = sender(storage, request)?;
         // Which upload is newer must not depend on a clock that was set back.
-        let newest = storage.list_transfer_uploads()?.pop();
+        // Imports go by that order, for all owners.
+        let newest = storage.transfer_uploads_of_all_owners()?.pop();
         let created_at = newest.map_or(now_ms, |u| now_ms.max(u.created_at.saturating_add(1)));
         let upload = Upload {
             row: UploadRow {
@@ -672,7 +695,7 @@ impl Receiver {
                 answer: None,
                 created_at,
                 updated_at: now_ms,
-                owner: None,
+                owner: device.owner,
             },
             stored: Stored {
                 state: UploadState::Receiving { offset: 0 },
@@ -716,7 +739,7 @@ impl Receiver {
     /// Stores a changed upload, unless it or its device was deleted meanwhile.
     /// The caller holds its lock.
     fn store(&self, request: &Authorized, upload: &Upload) -> Result<(), Refusal> {
-        let mut inner = self.shared.inner();
+        let (mut inner, _) = self.inner_for(request)?;
         own_upload(&inner.storage, request, upload.row.id)?;
         upload.save(&mut inner.storage)?;
         Ok(())
@@ -785,7 +808,7 @@ impl Receiver {
 
     fn cancel(&self, request: &Authorized, id: Uuid) -> Answer {
         {
-            let mut inner = self.shared.inner();
+            let (mut inner, _) = self.inner_for(request)?;
             if !own_upload(&inner.storage, request, id)?.receiving() {
                 return Err(NOT_CANCELLABLE);
             }
@@ -800,8 +823,7 @@ impl Receiver {
     /// imported. An unfinished upload has no result and hides none.
     fn last_of(&self, request: &Authorized, tour_id: Uuid) -> Answer {
         let found = {
-            let inner = self.shared.inner();
-            let device = sender(&inner.storage, request)?;
+            let (inner, device) = self.inner_for(request)?;
             uploads(&inner.storage)?.into_iter().rfind(|u| {
                 let row = &u.row;
                 (row.device_id == device.id && !u.receiving())
@@ -845,6 +867,8 @@ fn has_all(storage: &Storage, marks: &TourMarks) -> Result<bool, AppError> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use core_storage::Scope;
+
     use super::*;
     use crate::receive::ReceiverOptions;
     use crate::{App, AppListener};
@@ -901,6 +925,94 @@ pub(super) mod tests {
         ReceiverOptions {
             free_space: Arc::new(|_| Ok(1 << 40)),
         }
+    }
+
+    fn device_row() -> DeviceRow {
+        DeviceRow {
+            id: Uuid::now_v7(),
+            installation_id: Uuid::now_v7(),
+            name: "T".into(),
+            key: [1; 32],
+            paired_at: 0,
+            last_sent_at: None,
+            owner: None,
+        }
+    }
+
+    /// An upload of `device` that is being received.
+    fn receiving(device: &DeviceRow, now_ms: i64) -> Upload {
+        Upload {
+            row: UploadRow {
+                id: Uuid::now_v7(),
+                device_id: device.id,
+                device_name: device.name.clone(),
+                kind: KIND_TOUR.into(),
+                item_id: Uuid::now_v7(),
+                size: 2,
+                sha256: [0; 32],
+                received: 1,
+                state_json: String::new(),
+                answer: None,
+                created_at: now_ms,
+                updated_at: now_ms,
+                owner: None,
+            },
+            stored: Stored {
+                state: UploadState::Receiving { offset: 1 },
+                question: None,
+                name: None,
+            },
+        }
+    }
+
+    #[test]
+    fn clean_up_keeps_the_uploads_of_every_owner() {
+        let dir = Dir::new("owners");
+        let app = dir.open();
+        let receiver = app.receiver_without_imports(options()).unwrap();
+        let shared = &receiver.shared;
+        let now = crate::app::now_ms();
+        let alex = Scope::Owner(Uuid::from_u128(0xa1));
+        let kim = Scope::Owner(Uuid::from_u128(0xb2));
+        let device = device_row();
+        let upload = receiving(&device, now);
+        let id = upload.row.id;
+        {
+            let mut inner = shared.inner_as(Some(alex));
+            inner.storage.save_transfer_device(&device).unwrap();
+            upload.save(&mut inner.storage).unwrap();
+        }
+        fs::create_dir_all(shared.incoming_dir()).unwrap();
+        fs::write(shared.part_path(id), b"x").unwrap();
+        for scope in [kim, Scope::Nobody, Scope::Unowned] {
+            shared.inner().storage.set_scope(scope);
+            receiver.clean_up(now).unwrap();
+            assert!(shared.part_path(id).exists(), "{scope:?}");
+            let storage = &shared.inner().storage;
+            assert!(storage.transfer_upload(id).unwrap().is_some(), "{scope:?}");
+            assert!(storage.transfer_device(device.id).unwrap().is_some());
+        }
+        // What is left over goes, whoever is signed in.
+        let stray = shared.part_path(Uuid::now_v7());
+        fs::write(&stray, b"x").unwrap();
+        receiver.clean_up(now).unwrap();
+        assert!(!stray.exists());
+        // And so does an unfinished upload of a device that is gone.
+        shared
+            .inner_as(Some(alex))
+            .storage
+            .delete_transfer_device(device.id)
+            .unwrap();
+        receiver.clean_up(now).unwrap();
+        assert!(!shared.part_path(id).exists());
+        assert!(
+            shared
+                .inner()
+                .storage
+                .transfer_upload(id)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

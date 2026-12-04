@@ -286,9 +286,20 @@ impl Storage {
 
     /// All devices, the first paired first.
     pub fn list_transfer_devices(&self) -> Result<Vec<DeviceRow>, StorageError> {
+        self.devices_where(&self.scope.owns("owner"))
+    }
+
+    /// The devices of every owner, whatever the scope, the first paired
+    /// first. For housekeeping only, such as deleting files no upload needs:
+    /// never for what is shown or sent.
+    pub fn transfer_devices_of_all_owners(&self) -> Result<Vec<DeviceRow>, StorageError> {
+        self.devices_where("1")
+    }
+
+    fn devices_where(&self, condition: &str) -> Result<Vec<DeviceRow>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {DEVICE_COLUMNS} FROM transfer_devices WHERE {} ORDER BY paired_at, id",
-            self.scope.owns("owner")
+            "SELECT {DEVICE_COLUMNS} FROM transfer_devices WHERE {condition}
+             ORDER BY paired_at, id"
         ))?;
         let rows = stmt.query_map([], read_device)?;
         rows.map(|raw| device_of(raw?)).collect()
@@ -390,9 +401,20 @@ impl Storage {
 
     /// All uploads, the oldest first.
     pub fn list_transfer_uploads(&self) -> Result<Vec<UploadRow>, StorageError> {
+        self.uploads_where(&self.scope.owns("owner"))
+    }
+
+    /// The uploads of every owner, whatever the scope, the oldest first. For
+    /// housekeeping only, such as deleting files no upload needs or
+    /// continuing imports: never for what is shown.
+    pub fn transfer_uploads_of_all_owners(&self) -> Result<Vec<UploadRow>, StorageError> {
+        self.uploads_where("1")
+    }
+
+    fn uploads_where(&self, condition: &str) -> Result<Vec<UploadRow>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {UPLOAD_COLUMNS} FROM transfer_uploads WHERE {} ORDER BY created_at, id",
-            self.scope.owns("owner")
+            "SELECT {UPLOAD_COLUMNS} FROM transfer_uploads WHERE {condition}
+             ORDER BY created_at, id"
         ))?;
         let rows = stmt.query_map([], read_upload)?;
         rows.map(|raw| upload_of(raw?)).collect()

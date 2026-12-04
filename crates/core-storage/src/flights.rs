@@ -322,6 +322,7 @@ impl Storage {
     pub fn add_recording(&mut self, row: &RecordingRow) -> Result<(), StorageError> {
         let owner = self.scope.new_owner()?;
         self.refuse_foreign("flight_recordings", row.id)?;
+        self.refuse_foreign_flight(row)?;
         let values = recording_params(row);
         let owner: Box<dyn rusqlite::ToSql> = Box::new(owner);
         self.conn.execute(
@@ -337,6 +338,7 @@ impl Storage {
 
     /// Changes a recording by its id; its place in the order stays.
     pub fn update_recording(&mut self, row: &RecordingRow) -> Result<(), StorageError> {
+        self.refuse_foreign_flight(row)?;
         let values = recording_params(row);
         let changed = self.conn.execute(
             &format!(
@@ -354,6 +356,15 @@ impl Storage {
             return Err(StorageError::NotFound(row.id));
         }
         Ok(())
+    }
+
+    /// Fails with [`StorageError::OtherOwner`] if the flight of `row` is a
+    /// track of another owner.
+    fn refuse_foreign_flight(&self, row: &RecordingRow) -> Result<(), StorageError> {
+        match row.flight {
+            Some(track) => self.refuse_foreign("tracks", track),
+            None => Ok(()),
+        }
     }
 
     /// A recording, also a deleted one.
@@ -407,9 +418,19 @@ impl Storage {
     /// its row. If one of these cannot be read, this is an error, so a
     /// recording that is missing here is certain to have no row.
     pub fn recording_states(&self) -> Result<HashMap<Uuid, bool>, StorageError> {
+        self.recording_states_where(&self.scope.owns("owner"))
+    }
+
+    /// Like [`Storage::recording_states`], of the recordings of every owner,
+    /// whatever the scope. For housekeeping only, such as deciding which
+    /// original files are not needed by anyone: never for what is shown.
+    pub fn recording_states_of_all_owners(&self) -> Result<HashMap<Uuid, bool>, StorageError> {
+        self.recording_states_where("1")
+    }
+
+    fn recording_states_where(&self, condition: &str) -> Result<HashMap<Uuid, bool>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, deleted FROM flight_recordings WHERE {}",
-            self.scope.owns("owner")
+            "SELECT id, deleted FROM flight_recordings WHERE {condition}"
         ))?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.map(|row| match row? {

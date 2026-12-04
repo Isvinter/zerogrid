@@ -474,6 +474,7 @@ fn received(track_id: Uuid, added: usize, missing: u32, is_new: bool) -> Transfe
         added,
         missing,
         is_new,
+        owner: None,
     }
 }
 
@@ -481,6 +482,7 @@ fn failure(code: &str) -> TransferEvent {
     TransferEvent::Failed {
         device: "iPhone von T".into(),
         code: code.into(),
+        owner: None,
     }
 }
 
@@ -1501,4 +1503,90 @@ fn import_goes_on_after_end_sessions() {
     assert_eq!(world.stored(queued_id), done(0));
     assert_eq!(world.tours().len(), 3);
     assert_eq!(world.space.asked.load(Ordering::SeqCst), 3);
+}
+
+// --- accounts -------------------------------------------------------------------
+
+#[test]
+fn tour_goes_to_who_paired_the_phone() {
+    let world = World::new("owner");
+    let server = common::accounts_server("receive-owner");
+    let kim = common::join(world.base(), &server, "kim");
+    let phone = world.phone();
+    assert_eq!(world.receiver().devices().unwrap().len(), 1);
+    world.base().lock().unwrap();
+    let alex = common::join(world.base(), &server, "alex");
+    assert_eq!(world.receiver().devices().unwrap(), []);
+
+    let tour = world.tour();
+    let (id, state) = world.deliver(&phone, tour);
+    assert_eq!(state, done(0));
+    assert!(world.tours().is_empty());
+    let events = world.events();
+    let told = events.iter().find_map(|event| match event {
+        TransferEvent::Received {
+            track_id, owner, ..
+        } => Some((*track_id, *owner)),
+        _ => None,
+    });
+    assert_eq!(told, Some((tour, Some(kim.user_id))));
+    assert_eq!(world.row(id).owner, Some(kim.user_id));
+
+    // A question is for the one who paired the phone, too.
+    world.change(tour, Activity::Bike);
+    let (id, state) = world.deliver(&phone, tour);
+    assert_eq!(state, waiting(0));
+    assert!(world.asks_nothing());
+    assert!(world.receiver().answer_question(id, true).is_err());
+
+    world.base().lock().unwrap();
+    let password = common::ACCOUNT_PASSWORD;
+    world.base().unlock(kim.user_id, password).unwrap();
+    assert_eq!(world.tours(), [tour]);
+    assert_eq!(world.question().upload_id, id);
+    world.answer(id, true);
+    assert!(world.same_track(tour));
+    world.base().lock().unwrap();
+    world.base().unlock(alex.user_id, password).unwrap();
+    assert!(world.tours().is_empty());
+}
+
+#[test]
+fn receiving_works_while_signed_out() {
+    let mut world = World::new("signed-out");
+    let server = common::accounts_server("receive-signed-out");
+    let kim = common::join(world.base(), &server, "kim");
+    let phone = world.phone();
+    world.base().lock().unwrap();
+    let first = world.tour();
+    assert_eq!(world.deliver(&phone, first).1, done(0));
+    // Opened again, nobody is signed in.
+    world.restart(true);
+    let second = world.tour();
+    assert_eq!(world.deliver(&phone, second).1, done(0));
+    assert_eq!(world.compare(&phone, second), CompareState::Complete);
+    assert!(world.tours().is_empty());
+    world
+        .base()
+        .unlock(kim.user_id, common::ACCOUNT_PASSWORD)
+        .unwrap();
+    let mut expected = vec![first, second];
+    expected.sort();
+    let mut tours = world.tours();
+    tours.sort();
+    assert_eq!(tours, expected);
+    assert_eq!(world.errors(), Vec::<String>::new());
+}
+
+#[test]
+fn pairing_needs_someone_signed_in() {
+    let world = World::new("pairing-account");
+    // Without accounts as before.
+    world.phone();
+    let server = common::accounts_server("receive-pairing");
+    common::join(world.base(), &server, "kim");
+    world.phone();
+    world.base().lock().unwrap();
+    let refused = world.receiver().start_pairing(ADDRESS, T0).unwrap_err();
+    assert_eq!(refused.code(), "account_not_signed_in");
 }
