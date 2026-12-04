@@ -508,6 +508,8 @@ TOML-Datei, Vorlage `apps/server/server.example.toml`; Pfad mit `--config`:
 | `upload_key` | Schlüssel für Hochladen und Löschen | – (Pflicht, mindestens 32 Zeichen) |
 | `keep_old_hours` | wie lange eine ersetzte oder entfernte Version noch ausgeliefert wird | `24` |
 | `min_free_mb` | Platz, der auf dem Datenträger frei bleiben muss | `1024` |
+| `data` | Ordner der Konten-Datenbank (wird angelegt); ohne ihn gibt es keine Konten | – (aus) |
+| `public_url` | Adresse, unter der die Apps den Server erreichen, z. B. `http://10.8.0.1:8770`; kommt in die Einladungslinks | – |
 
 Der Schlüssel in der Vorlage ist absichtlich zu kurz; der Server startet damit nicht. Einen
 echten gibt der Server aus:
@@ -519,6 +521,12 @@ zerogrid-server new-key        # 64 Zeichen, in die Konfiguration als upload_key
 Fehlt ein Pflichteintrag oder ist der Ordner nicht beschreibbar, startet der Server nicht und
 nennt den Grund. Der Schlüssel erscheint nie im Protokoll.
 
+Beim Start nimmt der Server eine Sperre auf `<library>/.lock`. Läuft schon ein Server auf
+derselben Bibliothek, beendet sich der zweite mit Code 2 und
+„another zerogrid-server already serves this library“. Ist `listen` weder Loopback noch eine
+private Adresse (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16, `fc00::/7`, `fe80::/10`),
+schreibt er eine Warnung nach stderr; das gilt auch für `0.0.0.0` und `::`.
+
 ### Starten
 
 ```bash
@@ -528,7 +536,10 @@ zerogrid-server --config /etc/zerogrid/server.toml
 `SIGTERM` oder Strg-C beenden ihn sauber. Das Protokoll steht auf der Standardausgabe: eine
 Zeile pro Anfrage (Zeit, Methode, Pfad, Status, Bytes, Dauer in ms), ohne Kopfzeilen.
 
-Als Dienst unter systemd (Benutzer `zerogrid`, Bibliothek `/var/lib/zerogrid`):
+Als Dienst unter systemd (Benutzer `zerogrid`, Bibliothek `/var/lib/zerogrid`). Das Programm
+`zerogrid-server` ist die unter [Bauen](#bauen) entstandene Datei (aus
+`target/x86_64-unknown-linux-musl/release/`), `server.toml` eine Kopie von
+`apps/server/server.example.toml` mit eigenem `upload_key` und eigenem `listen`:
 
 ```bash
 sudo useradd --system --home /var/lib/zerogrid --create-home --shell /usr/sbin/nologin zerogrid
@@ -547,6 +558,46 @@ Die Unit startet erst nach `time-sync.target`: Mit leerer Uhrenbatterie bootet d
 einer Uhr in der Vergangenheit, und der Sprung beim Stellen der Uhr ließe ersetzte Versionen
 sofort statt nach `keep_old_hours` löschen und offene Uploads veraltet aussehen. Bis die Uhr
 wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-time-wait-sync`.
+
+### Konten
+
+Mit dem Eintrag `data` richtet der Server Konten ein; ohne ihn bleibt er eine reine
+Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank `zerogrid.sqlite`. **Zu sichern
+ist dieser Ordner `data`** (am sichersten kopiert man ihn, während der Server gestoppt ist).
+Unter systemd muss er in `ReadWritePaths=` der Unit stehen. Am Server liegen von Passwörtern, Gerätezugängen und Codes nur
+Hashes.
+
+**Auch Konten gehören nicht ins Internet.** Passwörter und Zugänge gehen ohne TLS über das
+Netz; der Server gehört nur ins Heimnetz oder ins VPN.
+
+Konten verwaltet der Betreiber auf der Kommandozeile, auch während der Server läuft:
+
+```bash
+zerogrid-server --config /etc/zerogrid/server.toml user add alex --display Alex
+# ABCD-EFGH-JKLM
+# zerogrid://invite?v=1&server=http%3A%2F%2F10.8.0.1%3A8770%2F&code=ABCDEFGHJKLM
+# valid for 7 days
+```
+
+Die erste Zeile ist der Einladungscode, die zweite derselbe Code als Link (mit der Adresse aus
+`public_url`, falls gesetzt). Der Code gilt einmal und sieben Tage. Alex gibt ihn in der App
+unter **Konto** zusammen mit einem selbst gewählten Passwort (mindestens 8 Zeichen) ein; dabei
+entsteht das erste Gerät. Ohne `--display` ist der Anzeigename der Anmeldename (`a-z`, `0-9`,
+`.`, `_`, `-`, 2 bis 32 Zeichen).
+
+| Befehl | Wirkung |
+|---|---|
+| `user add <name> [--display <Name>]` | legt das Konto an und gibt Code und Link aus |
+| `user invite <name>` | neuer Code; frühere offene Codes des Kontos enden |
+| `user list` | je Konto eine Zeile, durch Tabulator getrennt: Anmeldename, Anzeigename, Zahl der Geräte, `disabled` und/oder `no password` |
+| `user disable <name>` / `user enable <name>` | sperrt alle Zugänge des Kontos bzw. gibt sie wieder frei; gelöscht wird nichts |
+
+**Passwort vergessen:** `user invite <name>` und den neuen Code weitergeben. Beim Einlösen
+setzt der Nutzer ein neues Passwort; angemeldete Geräte bleiben angemeldet.
+
+Fehler (unbekannter Name, Name vergeben, ungültiger Name, kein `data`) stehen als Satz auf
+stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht; der Platz je Nutzer
+in `user list` kommt später mit dem Abgleich.
 
 ### Auf den Server veröffentlichen
 

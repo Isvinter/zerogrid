@@ -736,10 +736,16 @@ Konsequenzen schon jetzt:
 > ohne Datenbank und ohne TLS, nur für das private Netz; statisch für musl). Konten, Sync und
 > PostgreSQL sind noch offen. Entwurf:
 > `docs/superpowers/specs/2026-12-03-server-kartenbibliothek-design.md`.
+>
+> **Stand (2026-12-04):** Konten und Abgleich sind neu entworfen und weichen von der Skizze
+> unten ab: SQLite statt PostgreSQL und ein langlebiger Zugang je Gerät statt Zugriffs- und
+> Erneuerungs-Token. Siehe
+> `docs/superpowers/specs/2026-12-04-konten-touren-abgleich-design.md`.
 
-- **Server:** Rust, Axum + PostgreSQL (sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
-- **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, kurzlebiges
-  Zugriffstoken + rotierendes Refresh-Token pro Gerät; Geräte einzeln widerrufbar. Keine
+- **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
+- **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger
+  Zugang pro Gerät (am Server nur sein Hash; ursprünglich kurzlebiges Zugriffstoken +
+  rotierendes Refresh-Token); Geräte einzeln widerrufbar. Keine
   offene Registrierung (Einladung/Anlage per CLI).
 - **Sync-Protokoll:** Der Server vergibt pro Änderung eine monoton steigende Revisionsnummer.
   - *Pull:* „alle Änderungen seit Revision N“ (Metadaten von Tracks/Routen, inkl.

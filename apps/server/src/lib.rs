@@ -6,6 +6,7 @@ mod http;
 mod http_accounts;
 pub mod library;
 mod limiter;
+pub mod ops;
 
 pub use config::{Config, ConfigError, KeyError, new_key};
 pub use http::serve;

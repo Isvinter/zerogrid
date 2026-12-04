@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tokio::signal::unix::{SignalKind, signal};
+use zerogrid_server::ops::{UserCommand, listen_warning, lock_library, run_user_command};
 use zerogrid_server::{Config, new_key, serve};
 
 #[derive(Parser)]
@@ -19,6 +20,42 @@ struct Cli {
 enum Command {
     /// Print a fresh random upload key.
     NewKey,
+    /// Manage accounts; needs `data` in the configuration file.
+    User {
+        #[command(subcommand)]
+        command: UserCli,
+    },
+}
+
+#[derive(Subcommand)]
+enum UserCli {
+    /// Create a user and print an invite code and link.
+    Add {
+        login: String,
+        /// Name shown to others; the login name if omitted.
+        #[arg(long)]
+        display: Option<String>,
+    },
+    /// Print a new invite code and link for a user.
+    Invite { login: String },
+    /// List users with display name, number of devices and state.
+    List,
+    /// Lock a user out.
+    Disable { login: String },
+    /// Let a locked user in again.
+    Enable { login: String },
+}
+
+impl From<UserCli> for UserCommand {
+    fn from(cli: UserCli) -> Self {
+        match cli {
+            UserCli::Add { login, display } => UserCommand::Add { login, display },
+            UserCli::Invite { login } => UserCommand::Invite { login },
+            UserCli::List => UserCommand::List,
+            UserCli::Disable { login } => UserCommand::Disable { login },
+            UserCli::Enable { login } => UserCommand::Enable { login },
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -31,17 +68,44 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(&e.to_string()),
         },
-        (None, Some(path)) => match check(&path) {
-            Ok(config) => match run(config) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("zerogrid-server: {e}");
-                    ExitCode::FAILURE
+        (Some(Command::User { command }), Some(path)) => {
+            let result = Config::load(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|config| {
+                    run_user_command(&config, &command.into()).map_err(|e| e.to_string())
+                });
+            match result {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
                 }
-            },
+                Err(reason) => fail(&reason),
+            }
+        }
+        (Some(Command::User { .. }), None) => fail("user commands need --config <file>"),
+        (None, Some(path)) => match check(&path) {
+            Ok(config) => {
+                // Held until the process ends.
+                let _lock = match lock_library(&config.library) {
+                    Ok(lock) => lock,
+                    Err(e) => return fail(&e.to_string()),
+                };
+                if let Some(warning) = listen_warning(config.listen) {
+                    eprintln!("{warning}");
+                }
+                match run(config) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("zerogrid-server: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
             Err(reason) => fail(&reason),
         },
-        (None, None) => fail("usage: zerogrid-server --config <file> | new-key"),
+        (None, None) => {
+            fail("usage: zerogrid-server --config <file> | new-key | --config <file> user …")
+        }
     }
 }
 
