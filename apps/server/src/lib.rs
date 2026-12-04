@@ -3,7 +3,9 @@
 pub mod accounts;
 pub mod config;
 mod http;
+mod http_accounts;
 pub mod library;
+mod limiter;
 
 pub use config::{Config, ConfigError, KeyError, new_key};
 pub use http::serve;
@@ -18,15 +20,19 @@ pub mod testing {
 
     use tokio::sync::oneshot;
 
+    use crate::accounts::Accounts;
     use crate::config::Config;
-    use crate::http::{self, Log};
+    use crate::http::{self, App, Log};
     use crate::library::Library;
+
+    pub use crate::http::Timeouts;
 
     /// Stops the server when dropped.
     pub struct RunningServer {
         /// `http://127.0.0.1:<port>/`
         pub url: String,
         library: Arc<Library>,
+        accounts: Option<Arc<Accounts>>,
         log: Arc<Mutex<Vec<String>>>,
         stop: Option<oneshot::Sender<()>>,
         thread: Option<JoinHandle<io::Result<()>>>,
@@ -36,7 +42,13 @@ pub mod testing {
     /// address in `config.listen`, with its own Tokio runtime. Request lines
     /// are kept in memory instead of printed.
     pub fn spawn(config: Config) -> io::Result<RunningServer> {
+        spawn_with(config, Timeouts::default())
+    }
+
+    /// `spawn` with other timeouts, for tests of them.
+    pub fn spawn_with(config: Config, timeouts: Timeouts) -> io::Result<RunningServer> {
         let library = Arc::new(http::open_library(&config)?);
+        let accounts = http::open_accounts(&config)?.map(Arc::new);
         let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), 0))?;
         listener.set_nonblocking(true)?;
         let url = format!("http://{}/", listener.local_addr()?);
@@ -46,10 +58,11 @@ pub mod testing {
             .build()?;
         let (stop, stopped) = oneshot::channel::<()>();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let (served, sink, key) = (
+        let app = App::new(
             library.clone(),
-            Log::Memory(log.clone()),
+            accounts.clone(),
             http::key_hash(&config.upload_key),
+            Log::Memory(log.clone()),
         );
         let thread = std::thread::Builder::new()
             .name("zerogrid-server".into())
@@ -59,12 +72,13 @@ pub mod testing {
                     let shutdown = async move {
                         let _ = stopped.await;
                     };
-                    http::run(served, key, sink, listener, shutdown).await
+                    http::run(app, timeouts, listener, shutdown).await
                 })
             })?;
         Ok(RunningServer {
             url,
             library,
+            accounts,
             log,
             stop: Some(stop),
             thread: Some(thread),
@@ -74,6 +88,11 @@ pub mod testing {
     impl RunningServer {
         pub fn library(&self) -> Arc<Library> {
             self.library.clone()
+        }
+
+        /// The account database, if `config.data` was set.
+        pub fn accounts(&self) -> Option<Arc<Accounts>> {
+            self.accounts.clone()
         }
 
         /// The request lines logged so far.

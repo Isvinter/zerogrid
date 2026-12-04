@@ -1,35 +1,41 @@
 //! The HTTP interface: packages are read without a key, uploaded and removed
-//! with it. One accept loop limits the connections; every request is logged
-//! as one line.
+//! with it; accounts (see `http_accounts`) need a device token. One accept
+//! loop limits the connections; every request is logged as one line.
 
 use std::future::Future;
 use std::io::{self, SeekFrom, Write};
+use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
 use axum::Json;
 use axum::Router;
-use axum::body::{Body, HttpBody};
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
-use http_body_util::{BodyExt, LengthLimitError, Limited};
+use http_body_util::BodyExt;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
 use tokio_util::io::ReaderStream;
 
+use crate::accounts::{Accounts, AccountsError};
 use crate::config::Config;
+use crate::http_accounts;
 use crate::library::{Library, LibraryError};
+use crate::limiter::Limiter;
 
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client has to send a request head, also while a connection idles.
@@ -43,17 +49,39 @@ const CLEANUP_EVERY: Duration = Duration::from_secs(3600);
 /// How long running requests may finish after the shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
-/// Serves the library of `config` on `listener` until `shutdown` completes.
+/// How long the server waits for a client that stops sending or reading.
+pub struct Timeouts {
+    /// A request body (manifest, account requests) that brings no byte for
+    /// this long is answered with `408`.
+    pub body_idle: Duration,
+    /// A connection whose response is not read for this long is closed.
+    pub write_idle: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Timeouts {
+            body_idle: Duration::from_secs(30),
+            write_idle: Duration::from_secs(30),
+        }
+    }
+}
+
+/// Serves the library of `config`, and its accounts if `config.data` is
+/// set, on `listener` until `shutdown` completes.
 pub async fn serve(
     config: Config,
     listener: TcpListener,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let key = key_hash(&config.upload_key);
-    let library = tokio::task::spawn_blocking(move || open_library(&config))
-        .await
-        .map_err(io::Error::other)??;
-    run(Arc::new(library), key, Log::Stdout, listener, shutdown).await
+    let (library, accounts) = tokio::task::spawn_blocking(move || {
+        Ok::<_, io::Error>((open_library(&config)?, open_accounts(&config)?))
+    })
+    .await
+    .map_err(io::Error::other)??;
+    let app = App::new(Arc::new(library), accounts.map(Arc::new), key, Log::Stdout);
+    run(app, Timeouts::default(), listener, shutdown).await
 }
 
 pub(crate) fn open_library(config: &Config) -> io::Result<Library> {
@@ -62,6 +90,17 @@ pub(crate) fn open_library(config: &Config) -> io::Result<Library> {
     Library::open(&config.library, keep_old, min_free_bytes, SystemTime::now()).map_err(|e| match e
     {
         LibraryError::Io(e) => e,
+        other => io::Error::other(other),
+    })
+}
+
+/// The account database in `config.data`, if that is set.
+pub(crate) fn open_accounts(config: &Config) -> io::Result<Option<Accounts>> {
+    let Some(data) = &config.data else {
+        return Ok(None);
+    };
+    Accounts::open(data).map(Some).map_err(|e| match e {
+        AccountsError::Io(e) => e,
         other => io::Error::other(other),
     })
 }
@@ -93,24 +132,46 @@ impl Log {
 }
 
 #[derive(Clone)]
-struct App {
-    library: Arc<Library>,
+pub(crate) struct App {
+    pub(crate) library: Arc<Library>,
+    /// `None` without `data`: every account route is `404 accounts_off`.
+    pub(crate) accounts: Option<Arc<Accounts>>,
+    pub(crate) limiter: Arc<Limiter>,
     key_hash: [u8; 32],
     log: Log,
+    pub(crate) body_idle: Duration,
 }
 
+impl App {
+    pub(crate) fn new(
+        library: Arc<Library>,
+        accounts: Option<Arc<Accounts>>,
+        key_hash: [u8; 32],
+        log: Log,
+    ) -> App {
+        App {
+            library,
+            accounts,
+            limiter: Arc::new(Limiter::new()),
+            key_hash,
+            log,
+            body_idle: Timeouts::default().body_idle,
+        }
+    }
+}
+
+/// The address a request came from, as a request extension.
+#[derive(Clone, Copy)]
+pub(crate) struct Peer(pub(crate) SocketAddr);
+
 pub(crate) async fn run(
-    library: Arc<Library>,
-    key_hash: [u8; 32],
-    log: Log,
+    mut app: App,
+    timeouts: Timeouts,
     listener: TcpListener,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
-    let app = App {
-        library: library.clone(),
-        key_hash,
-        log,
-    };
+    app.body_idle = timeouts.body_idle;
+    let library = app.library.clone();
     let service = TowerToHyperService::new(router(app));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -140,8 +201,8 @@ pub(crate) async fn run(
             }
             (permit, accepted) = next => {
                 let Ok(permit) = permit else { break };
-                let stream = match accepted {
-                    Ok((stream, _)) => stream,
+                let (stream, peer) = match accepted {
+                    Ok(accepted) => accepted,
                     Err(e) => {
                         // Out of file handles, for example: wait a moment.
                         eprintln!("zerogrid-server: accept failed: {e}");
@@ -149,7 +210,13 @@ pub(crate) async fn run(
                         continue;
                     }
                 };
-                let conn = http.serve_connection(TokioIo::new(stream), service.clone());
+                let service = service.clone();
+                let service = hyper::service::service_fn(move |mut request| {
+                    request.extensions_mut().insert(Peer(peer));
+                    hyper::service::Service::call(&service, request)
+                });
+                let stream = WriteTimeout::new(stream, timeouts.write_idle);
+                let conn = http.serve_connection(TokioIo::new(stream), service);
                 let mut stopping = stopping.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
@@ -177,19 +244,28 @@ pub(crate) async fn run(
     Ok(())
 }
 
+/// Three groups, each with its own check: open, upload key, device token.
 fn router(app: App) -> Router {
-    Router::new()
+    let open = Router::new()
         .route("/catalog.json", get(catalog))
         .route("/packages/{id}/{version}/{file}", get(package_file))
         .route("/api/v1/status", get(status))
+        .merge(http_accounts::open_routes());
+    let keyed = Router::new()
         .route("/api/v1/uploads", post(begin_upload))
         .route("/api/v1/uploads/{id}/{version}", delete(abort_upload))
         .route("/api/v1/uploads/{id}/{version}/commit", post(commit))
         .route("/api/v1/uploads/{id}/{version}/{file}", put(put_file))
         .route("/api/v1/packages/{id}", delete(remove_package))
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_key));
+    let device = http_accounts::device_routes().route_layer(middleware::from_fn_with_state(
+        app.clone(),
+        http_accounts::require_device,
+    ));
+    open.merge(keyed)
+        .merge(device)
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
-        .layer(middleware::from_fn_with_state(app.clone(), require_key))
         .layer(middleware::from_fn_with_state(app.clone(), log_request))
         .with_state(app)
 }
@@ -222,22 +298,33 @@ async fn log_request(State(app): State<App>, request: Request, next: Next) -> Re
     response
 }
 
-/// Everything under `/api/v1` but the status needs the upload key.
+/// Lets a request through only with the upload key.
 async fn require_key(State(app): State<App>, request: Request, next: Next) -> Response {
-    let path = request.uri().path();
-    let protected = (path == "/api/v1" || path.starts_with("/api/v1/")) && path != "/api/v1/status";
-    if protected && !authorized(request.headers(), &app.key_hash) {
+    if !authorized(request.headers(), &app.key_hash) {
         return error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     next.run(request).await
 }
 
-/// Compares hashes, which takes the same time wherever the keys differ.
-fn authorized(headers: &HeaderMap, key_hash: &[u8; 32]) -> bool {
-    let Some(token) = headers
+/// An unknown path under `/api/v1` is `401` without the upload key, as it
+/// was before there were accounts, so clients learn nothing about routes.
+fn unknown_api_path(app: &App, request: &Request) -> bool {
+    let path = request.uri().path();
+    (path == "/api/v1" || path.starts_with("/api/v1/"))
+        && path != "/api/v1/status"
+        && !authorized(request.headers(), &app.key_hash)
+}
+
+/// The token of `Authorization: Bearer <token>`.
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&[u8]> {
+    headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "))
-    else {
+}
+
+/// Compares hashes, which takes the same time wherever the keys differ.
+fn authorized(headers: &HeaderMap, key_hash: &[u8; 32]) -> bool {
+    let Some(token) = bearer(headers) else {
         return false;
     };
     let given: [u8; 32] = Sha256::digest(token).into();
@@ -259,7 +346,12 @@ async fn status(State(app): State<App>) -> Response {
     match blocking(move || app.library.free_bytes()).await {
         Ok(free_bytes) => reply(
             StatusCode::OK,
-            json!({"api": 1, "server": env!("CARGO_PKG_VERSION"), "free_bytes": free_bytes}),
+            json!({
+                "api": 1,
+                "server": env!("CARGO_PKG_VERSION"),
+                "free_bytes": free_bytes,
+                "accounts": app.accounts.is_some(),
+            }),
         ),
         Err(e) => library_error(e),
     }
@@ -347,12 +439,11 @@ async fn begin_upload(State(app): State<App>, headers: HeaderMap, body: Body) ->
     if content_length(&headers).is_some_and(|len| len > MAX_MANIFEST_LEN as u64) {
         return error(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
     }
-    let manifest = match Limited::new(body, MAX_MANIFEST_LEN).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => {
-            return error(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
-        }
-        Err(_) => return error(StatusCode::BAD_REQUEST, "incomplete_body"),
+    let manifest = match read_body(body, MAX_MANIFEST_LEN, app.body_idle).await {
+        Ok(manifest) => manifest,
+        Err(BodyError::TooLarge) => return error(StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+        Err(BodyError::Idle) => return error(StatusCode::REQUEST_TIMEOUT, "timeout"),
+        Err(BodyError::Broken) => return error(StatusCode::BAD_REQUEST, "incomplete_body"),
     };
     let begun = blocking(move || app.library.begin_upload(&manifest, SystemTime::now())).await;
     match begun {
@@ -507,15 +598,52 @@ async fn remove_package(
     }
 }
 
-async fn not_found() -> Response {
+pub(crate) enum BodyError {
+    TooLarge,
+    /// No byte for the idle time.
+    Idle,
+    Broken,
+}
+
+/// The whole body, at most `limit` bytes; each piece must come within `idle`.
+pub(crate) async fn read_body(
+    mut body: Body,
+    limit: usize,
+    idle: Duration,
+) -> Result<Bytes, BodyError> {
+    let mut bytes = Vec::new();
+    loop {
+        let frame = match tokio::time::timeout(idle, body.frame()).await {
+            Err(_) => return Err(BodyError::Idle),
+            Ok(None) => return Ok(bytes.into()),
+            Ok(Some(Err(_))) => return Err(BodyError::Broken),
+            Ok(Some(Ok(frame))) => frame,
+        };
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        if data.len() > limit - bytes.len() {
+            return Err(BodyError::TooLarge);
+        }
+        bytes.extend_from_slice(&data);
+    }
+}
+
+async fn not_found(State(app): State<App>, request: Request) -> Response {
+    if unknown_api_path(&app, &request) {
+        return error(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
     error(StatusCode::NOT_FOUND, "not_found")
 }
 
-async fn method_not_allowed() -> Response {
+async fn method_not_allowed(State(app): State<App>, request: Request) -> Response {
+    if unknown_api_path(&app, &request) {
+        return error(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
     error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
 }
 
-fn content_length(headers: &HeaderMap) -> Option<u64> {
+pub(crate) fn content_length(headers: &HeaderMap) -> Option<u64> {
     headers
         .get(header::CONTENT_LENGTH)?
         .to_str()
@@ -524,13 +652,13 @@ fn content_length(headers: &HeaderMap) -> Option<u64> {
         .ok()
 }
 
-/// Runs a library call on the blocking threads.
-async fn blocking<T: Send + 'static>(
-    call: impl FnOnce() -> Result<T, LibraryError> + Send + 'static,
-) -> Result<T, LibraryError> {
+/// Runs a library or account call on the blocking threads.
+pub(crate) async fn blocking<T: Send + 'static, E: From<io::Error> + Send + 'static>(
+    call: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
     tokio::task::spawn_blocking(call)
         .await
-        .map_err(|e| LibraryError::Io(io::Error::other(e)))?
+        .map_err(|e| E::from(io::Error::other(e)))?
 }
 
 fn library_error(e: LibraryError) -> Response {
@@ -580,10 +708,95 @@ fn io_error(e: io::Error) -> Response {
     }
 }
 
-fn error(status: StatusCode, code: &str) -> Response {
+pub(crate) fn error(status: StatusCode, code: &str) -> Response {
     reply(status, json!({"error": code}))
 }
 
-fn reply(status: StatusCode, body: Value) -> Response {
+pub(crate) fn reply(status: StatusCode, body: Value) -> Response {
     (status, Json(body)).into_response()
+}
+
+/// A stream whose writes fail once they make no progress for `limit`, so a
+/// client that stops reading a response loses its connection.
+struct WriteTimeout<S> {
+    inner: S,
+    limit: Duration,
+    stalled: Pin<Box<tokio::time::Sleep>>,
+    armed: bool,
+}
+
+impl<S> WriteTimeout<S> {
+    fn new(inner: S, limit: Duration) -> Self {
+        WriteTimeout {
+            inner,
+            limit,
+            stalled: Box::pin(tokio::time::sleep(limit)),
+            armed: false,
+        }
+    }
+
+    /// Passes `poll` on; a write pending for `limit` becomes `TimedOut`.
+    fn watch<T>(&mut self, cx: &mut Context<'_>, poll: Poll<io::Result<T>>) -> Poll<io::Result<T>> {
+        if poll.is_ready() {
+            self.armed = false;
+            return poll;
+        }
+        if !self.armed {
+            let deadline = tokio::time::Instant::now() + self.limit;
+            self.stalled.as_mut().reset(deadline);
+            self.armed = true;
+        }
+        match self.stalled.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for WriteTimeout<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for WriteTimeout<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_write(cx, buf);
+        this.watch(cx, poll)
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_write_vectored(cx, bufs);
+        this.watch(cx, poll)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_flush(cx);
+        this.watch(cx, poll)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_shutdown(cx);
+        this.watch(cx, poll)
+    }
 }
