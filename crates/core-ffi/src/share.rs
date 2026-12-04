@@ -125,8 +125,9 @@ impl CoreApp {
         let Some(new) = normalize_address(source) else {
             return Ok(());
         };
+        // The one account of the phone, as in `account_status`.
         let overview = self.app.accounts()?;
-        if let Some(account) = overview.current
+        if let Some(account) = overview.accounts.first()
             && account.connected
             && account.server != new
         {

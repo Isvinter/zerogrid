@@ -138,8 +138,6 @@ impl From<AppError> for CoreError {
 /// server have codes of their own here, the rest keep those of the core.
 fn code_of(e: &AppError) -> &'static str {
     match e {
-        // Unlike Base, a missing entry keeps the code `storage` the app
-        // already knows it by.
         AppError::Storage(StorageError::NoOwner) | AppError::NotSignedIn => "not_signed_in",
         AppError::Storage(StorageError::OtherOwner) => "other_account_entry",
         AppError::ClaimNeeded(_) => "claim_needed",
@@ -150,6 +148,8 @@ fn code_of(e: &AppError) -> &'static str {
         AppError::WrongPassword => "wrong_password",
         AppError::NoLocalPassword => "no_local_password",
         AppError::Sync(e) => sync_code(e),
+        // Unlike Base, a missing entry keeps the code `storage` the app
+        // already knows it by.
         AppError::Storage(_)
         | AppError::Gpx(_)
         | AppError::Track(_)

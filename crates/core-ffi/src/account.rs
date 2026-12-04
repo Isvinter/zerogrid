@@ -43,8 +43,9 @@ fn status(overview: &AccountsOverview, address: String) -> AccountStatus {
     let (unowned_tours, unowned_routes) = overview
         .unowned
         .map_or((0, 0), |counts| (counts.tours, counts.routes));
-    // A phone has at most one account; `SignedOut` (none open) only exists
-    // between opening and resuming.
+    // `accounts.first()`, not `current`: a phone has at most one account, and
+    // it is this phone's one whether it is open or not. `current` is the open
+    // one only; the same account is seen in `leave_account_server`.
     match overview.accounts.first() {
         Some(account) => AccountStatus {
             state: match (overview.state, account.connected) {
@@ -381,6 +382,71 @@ mod tests {
         // Clearing the address does not make the account lose its access.
         app.set_server_source(String::new()).unwrap();
         assert_eq!(app.account_status().unwrap().state, "signed_in");
+    }
+
+    fn fix(i: i64) -> crate::FixInput {
+        crate::FixInput {
+            lat: 47.572 + i as f64 * 0.0002,
+            lon: 11.543 + i as f64 * 0.0002,
+            ele: Some(800.0 + i as f64),
+            time_ms: 1_700_000_000_000 + i * 4000,
+            h_accuracy_m: Some(5.0),
+            speed_mps: Some(1.4),
+            course_deg: Some(45.0),
+        }
+    }
+
+    #[test]
+    fn opening_after_a_crash_while_recording_offers_the_recording() {
+        let dir = Dir::new("crash");
+        let server = server(&dir.sub("a"));
+        let data = dir.sub("app");
+        let app = open(&data);
+        app.set_server_source(server.url.clone()).unwrap();
+        let invite = invite(&server, "alex");
+        app.account_redeem_invite(invite, PASSWORD.into(), "Phone".into(), false)
+            .unwrap();
+        app.start_recording("hike".into()).unwrap();
+        for i in 0..20 {
+            app.handle_fix(fix(i));
+        }
+        // The app goes away without stopping the recording.
+        drop(app);
+
+        let app = open(&data);
+        assert_eq!(app.account_status().unwrap().state, "signed_in");
+        assert_eq!(app.recording_status().phase, "idle");
+        assert!(app.interrupted_recording().unwrap().is_some());
+        assert_eq!(app.continue_interrupted().unwrap().phase, "recording");
+    }
+
+    #[test]
+    fn opening_with_a_disconnected_account_works() {
+        let dir = Dir::new("gone");
+        let server = server(&dir.sub("a"));
+        let data = dir.sub("app");
+        let app = open(&data);
+        app.set_server_source(server.url.clone()).unwrap();
+        let invite = invite(&server, "alex");
+        app.account_redeem_invite(invite, PASSWORD.into(), "Phone".into(), false)
+            .unwrap();
+        app.start_recording("hike".into()).unwrap();
+        for i in 0..20 {
+            app.handle_fix(fix(i));
+        }
+        app.stop_recording().unwrap();
+        app.account_sign_out().unwrap();
+        drop(app);
+
+        let app = open(&data);
+        let status = app.account_status().unwrap();
+        assert_eq!(
+            (status.state.as_str(), status.login.as_str()),
+            ("disconnected", "alex")
+        );
+        // The entries are still there and the app records as before.
+        assert_eq!(app.list_tracks().unwrap().len(), 1);
+        app.start_recording("hike".into()).unwrap();
     }
 
     #[test]
