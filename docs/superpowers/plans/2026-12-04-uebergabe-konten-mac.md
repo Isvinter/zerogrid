@@ -128,14 +128,12 @@ Nach jedem Schritt das Ergebnis eintragen (bestanden / nicht bestanden und was z
    - Der Name ist der Gerätename des iPhones.
    - Ergebnis:
 4. „Gerät hinzufügen“ in Base, in Trail (nach „Abmelden“) scannen → angemeldet ohne Passwort.
-   - **Abweichung vom Plan:** „Abmelden“ fragt „Abmelden? Deine Touren bleiben auf diesem iPhone.“
-     Danach zeigt die Seite „Nicht mehr mit dem Server verbunden“ und **nur „Neu anmelden“ mit
-     Passwort, kein „Code scannen“**: Ein gescannter Code könnte zu einem anderen Konto gehören, und
-     das merkt erst der Server, nachdem er den Code verbraucht hat. Auf diesem iPhone lässt sich
-     der Schritt deshalb nicht wie geschrieben gehen. Stattdessen „Abmelden“ prüfen und den Code aus
-     Base auf einem iPhone oder Simulator **ohne Konto** scannen: Konto → „Code scannen“ →
-     angemeldet ohne Passwort. Nennt der Code einen anderen Server als eingetragen, fragt Trail
-     vorher „Server … verwenden?“. Soll „Code scannen“ auch nach dem Abmelden gehen, bitte sagen.
+   - „Abmelden“ fragt „Abmelden? Deine Touren bleiben auf diesem iPhone.“ Danach zeigt die Seite
+     „Nicht mehr mit dem Server verbunden“, darunter „Auf diesem iPhone liegen Touren des Kontos
+     ‚Alex‘. Hier lässt sich nur dieses Konto wieder anmelden.“ und alle drei Wege: „Neu anmelden“
+     (Anmeldename vorbelegt), „Code scannen“, „Einladungscode eingeben“. „Code scannen“ mit dem Code
+     aus Base → angemeldet ohne Passwort, ohne Frage zur Übernahme. Nennt der Code einen anderen
+     Server als eingetragen, fragt Trail vorher „Server … verwenden?“.
    - Ergebnis:
 5. In Base das iPhone abmelden → Trail zeigt beim nächsten Öffnen von „Konto“ „Nicht mehr mit dem Server verbunden“; Touren sind noch da.
    - Das prüft der neue Aufruf `account_check` beim Öffnen der Seite. Danach „Neu anmelden“ mit
@@ -145,7 +143,7 @@ Nach jedem Schritt das Ergebnis eintragen (bestanden / nicht bestanden und was z
    - Regionen → „QR-Code scannen“ (Desktop) und „Mit Base koppeln“ mit einem Einladungs- oder
      Geräte-Code: „Das ist ein Code für ein Konto. Bitte unter ‚Konto‘ scannen.“ Konto → „Code
      scannen“ mit dem Karten-Code oder dem Kopplungscode von Base: „Das ist kein Code für ein
-     Konto.“ (Konto → „Code scannen“ gibt es nur ohne Konto auf dem iPhone.)
+     Konto.“
    - Ergebnis:
 7. Passwort mit Umlaut am iPhone gesetzt, in Base damit angemeldet.
    - Etwa beim Einlösen der Einladung von `kim` auf einem zweiten Gerät oder nach `user invite
@@ -161,10 +159,12 @@ Nach jedem Schritt das Ergebnis eintragen (bestanden / nicht bestanden und was z
 ## Offene Punkte, die nur das Gerät beantwortet
 
 - **Zweites Konto auf einem iPhone:** Mit Passwort lehnt der Kern ein anderes Konto vor jeder
-  Anfrage ab. Mit Einladung oder Gerätecode erst nach der Antwort des Servers, und der Code ist
-  dann verbraucht. Deshalb bietet die Seite bei „Nicht mehr mit dem Server verbunden“ nur „Neu
-  anmelden“ für dasselbe Konto an. Lehnt der Server trotzdem ab: „Auf diesem iPhone liegen Touren
-  des Kontos ‚…‘. Ein anderes Konto lässt sich erst mit einer späteren Version anmelden.“
+  Anfrage ab. Mit Einladung oder Gerätecode erst nach der Antwort des Servers; Trail sagt dann
+  „Auf diesem iPhone liegen Touren des Kontos ‚…‘. Ein anderes Konto lässt sich erst mit einer
+  späteren Version anmelden.“ Bei „Nicht mehr mit dem Server verbunden“ gehen alle drei Wege, für
+  dasselbe Konto auch eine neue Einladung („Passwort vergessen“).
+- **Bekannte Grenze:** Eine Einladung (oder ein Gerätecode) eines anderen Kontos, auf einem iPhone
+  versucht, das schon ein Konto hat, wird abgelehnt und ist danach verbraucht.
 - **Serveradresse ändern:** Eine andere Adresse unter „Server“ meldet das iPhone beim alten Server
   ab; „Konto“ zeigt danach „Nicht mehr mit dem Server verbunden“. Leeren meldet nicht ab, „Konto“
   bleibt mit Konto erreichbar.

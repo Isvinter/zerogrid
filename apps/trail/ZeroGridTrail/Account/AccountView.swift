@@ -67,6 +67,7 @@ struct AccountView: View {
                 signedIn
             case "disconnected":
                 disconnected
+                codes
             default:
                 signIn
                 codes
@@ -202,7 +203,8 @@ struct AccountView: View {
         }
     }
 
-    /// The access is gone, the entries are here: only the same account signs in again.
+    /// The access is gone, the entries are here: only the same account signs in
+    /// again, with its password or a code (the codes follow below).
     @ViewBuilder private var disconnected: some View {
         if let status = account.status {
             Section {
@@ -213,6 +215,12 @@ struct AccountView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                // A phone has one account: a code of another one is refused by the server.
+                Text("Auf diesem iPhone liegen Touren des Kontos ‚\(account.accountName)‘. "
+                    + "Hier lässt sich nur dieses Konto wieder anmelden.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("account-only-this")
             }
             Section("Neu anmelden") {
                 LabeledContent("Anmeldename", value: status.login)
