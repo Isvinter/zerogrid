@@ -1,5 +1,6 @@
 //! Desktop shell. Contains wiring only; all logic lives in the `core-*` crates.
 
+mod account;
 mod airspace;
 mod build;
 mod close;
@@ -74,12 +75,18 @@ fn main() -> ExitCode {
         })
         .on_window_event(close::on_window_event)
         .setup(|app| {
-            let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
+            let viewer = Arc::new(account::Viewer::new());
+            let listener = Arc::new(events::EventForwarder::new(
+                app.handle().clone(),
+                viewer.clone(),
+            ));
             let dir = data_dir(app)?;
             commands::selftest_flightmap_region(&dir)?;
             commands::selftest_publish_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
+            viewer.refresh(&core);
             app.manage(core);
+            app.manage(account::Accounts::new(viewer));
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
             app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));
@@ -215,6 +222,16 @@ fn main() -> ExitCode {
             publish::publish_start,
             publish::publish_cancel,
             publish::publish_remove,
+            account::account_overview,
+            account::account_set_server,
+            account::account_sign_in,
+            account::account_redeem_invite,
+            account::account_unlock,
+            account::account_lock,
+            account::account_devices,
+            account::account_remove_device,
+            account::account_device_code,
+            account::account_change_password,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,

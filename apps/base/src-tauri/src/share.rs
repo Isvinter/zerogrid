@@ -241,10 +241,10 @@ pub async fn share_start(
 ) -> CommandResult<ShareStatus> {
     blocking(handle, move |handle| {
         let selected = match ip {
-            Some(ip) => Some(ip.parse::<Ipv4Addr>().map_err(|e| CommandError {
-                code: "share",
-                message: format!("{ip}: {e}"),
-            })?),
+            Some(ip) => Some(
+                ip.parse::<Ipv4Addr>()
+                    .map_err(|e| CommandError::new("share", format!("{ip}: {e}")))?,
+            ),
             None => None,
         };
         // Waits for the receiver if it is not made yet, before the lock.
@@ -355,10 +355,7 @@ pub fn selftest_share() -> bool {
 /// Reads `url` as text, for the self-test only.
 #[tauri::command]
 pub async fn selftest_fetch(url: String) -> CommandResult<String> {
-    let fail = |message: String| CommandError {
-        code: "unknown",
-        message,
-    };
+    let fail = |message: String| CommandError::new("unknown", message);
     // The publish self-test reads the catalog of the server, which a page cannot.
     if !selftest_share() && crate::commands::selftest_publish().is_none() {
         return Err(fail(format!("{SELFTEST_SHARE_ENV} is not set")));

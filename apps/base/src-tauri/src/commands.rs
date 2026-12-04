@@ -19,6 +19,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+use crate::account::Accounts;
 use crate::error::{CommandError, CommandResult};
 use crate::publish::AppPublisher;
 
@@ -44,10 +45,15 @@ where
     T: Send + 'static,
     F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(move || operation(&handle.state::<App>()))
-        .await
-        .map_err(|e| CommandError::task(&e))?
-        .map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        // Most of these write entries: the account stays until they are done.
+        let accounts = handle.state::<Accounts>();
+        let _job = accounts.job();
+        operation(&handle.state::<App>())
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+    .map_err(CommandError::from)
 }
 
 // --- map regions ------------------------------------------------------------
@@ -168,12 +174,22 @@ pub async fn route_new(app: State<'_, App>) -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub async fn route_save(app: State<'_, App>, name: String) -> CommandResult<RouteRecord> {
+pub async fn route_save(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    name: String,
+) -> CommandResult<RouteRecord> {
+    let _job = accounts.job();
     Ok(app.save_planned_route(&name)?)
 }
 
 #[tauri::command]
-pub async fn route_save_new(app: State<'_, App>, name: String) -> CommandResult<RouteRecord> {
+pub async fn route_save_new(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    name: String,
+) -> CommandResult<RouteRecord> {
+    let _job = accounts.job();
     Ok(app.save_planned_route_as_new(&name)?)
 }
 
@@ -189,7 +205,12 @@ pub async fn route_load(app: State<'_, App>, id: Uuid) -> CommandResult<RoutePla
 }
 
 #[tauri::command]
-pub async fn route_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+pub async fn route_delete(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(app.delete_route(id)?)
 }
 
@@ -276,21 +297,34 @@ pub async fn track_detail(app: State<'_, App>, id: Uuid) -> CommandResult<TrackD
 }
 
 #[tauri::command]
-pub async fn track_rename(app: State<'_, App>, id: Uuid, name: String) -> CommandResult<()> {
+pub async fn track_rename(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+    name: String,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(app.rename_track(id, &name)?)
 }
 
 #[tauri::command]
-pub async fn track_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+pub async fn track_delete(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(crate::media::delete_tour(&app, id)?)
 }
 
 #[tauri::command]
 pub async fn track_import_gpx(
     app: State<'_, App>,
+    accounts: State<'_, Accounts>,
     path: String,
     activity: Option<Activity>,
 ) -> CommandResult<Vec<TrackRecord>> {
+    let _job = accounts.job();
     Ok(app.import_gpx(&read_file(&path)?, activity)?)
 }
 

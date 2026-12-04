@@ -6504,6 +6504,7 @@ dependencies = [
  "core-routing",
  "core-share",
  "core-storage",
+ "core-sync",
  "core-track",
  "core-transfer",
  "dirs",

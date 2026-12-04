@@ -1,16 +1,22 @@
+use std::sync::Arc;
+
 use core_app::{AppListener, RecordingStatus, TransferEvent};
 use core_location::{Fix, SourceStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::account::Viewer;
+
 /// Forwards what happens in the core to the frontend as Tauri events.
 pub struct EventForwarder {
     app: AppHandle,
+    /// Whose entries the page shows.
+    viewer: Arc<Viewer>,
 }
 
 impl EventForwarder {
-    pub fn new(app: AppHandle) -> Self {
-        Self { app }
+    pub fn new(app: AppHandle, viewer: Arc<Viewer>) -> Self {
+        Self { app, viewer }
     }
 
     fn emit(&self, event: &str, payload: impl Serialize + Clone) {
@@ -37,9 +43,12 @@ impl AppListener for EventForwarder {
         self.emit("regions:progress", progress.clone());
     }
 
-    /// May be called from server and import threads: only passes it on.
+    /// May be called from server and import threads: only passes it on, if
+    /// it is for the account whose entries the page shows.
     fn on_transfer(&self, event: &TransferEvent) {
-        self.emit("transfer:event", event.clone());
+        if crate::transfer::shown(event, self.viewer.scope()) {
+            self.emit("transfer:event", event.clone());
+        }
     }
 
     fn on_error(&self, message: &str) {

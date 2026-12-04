@@ -9,6 +9,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
+use crate::account::Accounts;
 use crate::commands::blocking;
 use crate::error::CommandResult;
 use crate::media;
@@ -68,10 +69,12 @@ pub async fn tour_add_photos(
 #[tauri::command]
 pub async fn note_add(
     app: State<'_, App>,
+    accounts: State<'_, Accounts>,
     track: Uuid,
     section: Option<usize>,
     text: String,
 ) -> CommandResult<MediaDetail> {
+    let _job = accounts.job();
     Ok(app.add_track_media(
         track,
         section,
@@ -90,19 +93,31 @@ pub async fn note_add(
 #[tauri::command]
 pub async fn media_set_text(
     app: State<'_, App>,
+    accounts: State<'_, Accounts>,
     id: Uuid,
     text: String,
 ) -> CommandResult<MediaDetail> {
+    let _job = accounts.job();
     Ok(app.set_media_text(id, &text)?)
 }
 
 #[tauri::command]
-pub async fn media_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+pub async fn media_delete(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(media::delete_photo(&app, id)?)
 }
 
 #[tauri::command]
-pub async fn media_delete_audio(app: State<'_, App>, id: Uuid) -> CommandResult<MediaDetail> {
+pub async fn media_delete_audio(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<MediaDetail> {
+    let _job = accounts.job();
     Ok(app.delete_media_audio(id)?)
 }
 
