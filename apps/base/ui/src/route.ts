@@ -74,6 +74,8 @@ export class RoutePanel {
   /** Counts the runs of "Route hierher": an answer of an older one is dropped. */
   private hereRun = 0;
   private hereTimer: number | undefined;
+  /** Counts the reads of the saved routes: only the newest one is shown. */
+  private listReads = 0;
 
   constructor(
     private readonly view: MapView,
@@ -599,12 +601,16 @@ export class RoutePanel {
   }
 
   private async refreshList(): Promise<void> {
+    const read = ++this.listReads;
     let records: RouteRecord[] = [];
     try {
       records = await api.routesList();
     } catch (e) {
+      if (read !== this.listReads) return;
       this.host.showError(e);
     }
+    // An older answer, perhaps for the account before, must not replace a newer one.
+    if (read !== this.listReads) return;
     const list = $("route-list");
     if (records.length === 0) {
       const empty = document.createElement("li");

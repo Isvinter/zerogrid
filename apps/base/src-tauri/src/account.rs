@@ -232,13 +232,14 @@ fn change_account<T>(
 /// The name Base has at the server: the computer's, else "Base". The
 /// accounts self-test always says "Base": its pictures show no real names.
 fn device_name() -> String {
-    if std::env::var_os(SELFTEST_ACCOUNTS_ENV).is_some() {
-        return FALLBACK_DEVICE_NAME.to_owned();
-    }
-    device_name_from(host_name().as_deref())
+    let selftest = std::env::var_os(SELFTEST_ACCOUNTS_ENV).is_some();
+    device_name_from(selftest, host_name().as_deref())
 }
 
-fn device_name_from(host: Option<&str>) -> String {
+fn device_name_from(selftest: bool, host: Option<&str>) -> String {
+    if selftest {
+        return FALLBACK_DEVICE_NAME.to_owned();
+    }
     host.map(|host| host.trim().chars().take(MAX_NAME_CHARS).collect::<String>())
         .and_then(|name| normalize_name(&name))
         .unwrap_or_else(|| FALLBACK_DEVICE_NAME.to_owned())
@@ -541,6 +542,7 @@ mod tests {
             display: "Alex".into(),
             server: "http://base.local:8080/".into(),
             connected: true,
+            last_login_at: Some(1),
         };
         AccountsOverview {
             state,
@@ -564,15 +566,16 @@ mod tests {
 
     #[test]
     fn the_device_is_named_after_the_computer() {
-        assert_eq!(device_name_from(Some("werkstatt\n")), "werkstatt");
-        assert_eq!(device_name_from(Some("  \n")), "Base");
-        assert_eq!(device_name_from(None), "Base");
+        let name = |host| device_name_from(false, host);
+        assert_eq!(name(Some("werkstatt\n")), "werkstatt");
+        assert_eq!(name(Some("  \n")), "Base");
+        assert_eq!(name(None), "Base");
         let long = "x".repeat(100);
-        assert_eq!(device_name_from(Some(&long)).chars().count(), 64);
-        assert_eq!(device_name_from(Some("bad\u{7}name")), "Base");
-        if std::env::var_os(SELFTEST_ACCOUNTS_ENV).is_none() {
-            assert_eq!(device_name(), device_name_from(host_name().as_deref()));
-        }
+        assert_eq!(name(Some(&long)).chars().count(), 64);
+        assert_eq!(name(Some("bad\u{7}name")), "Base");
+        // The accounts self-test shows no real name of the computer.
+        assert_eq!(device_name_from(true, Some("werkstatt")), "Base");
+        assert_eq!(device_name_from(true, None), "Base");
     }
 
     #[test]

@@ -66,6 +66,9 @@ pub struct AccountInfo {
     pub server: String,
     /// The device still has its access to the server.
     pub connected: bool,
+    /// When the account was last opened on this device (signed in or
+    /// unlocked, in any way), in milliseconds since the epoch.
+    pub last_login_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -211,6 +214,7 @@ fn info(row: &AccountRow) -> AccountInfo {
         display: row.display.clone(),
         server: row.server.clone(),
         connected: row.token.is_some(),
+        last_login_at: row.last_login_at,
     }
 }
 
@@ -493,6 +497,11 @@ impl App {
             }
             if result.is_ok() {
                 inner.account_state.failures.remove(&user);
+                // Online, offline or for another server: it was opened now.
+                if let Some(mut row) = inner.storage.account(user)? {
+                    row.last_login_at = Some(now_ms());
+                    inner.storage.save_account(&row)?;
+                }
                 self.switch_scope(&mut inner, Scope::Owner(user));
             }
         }
@@ -521,10 +530,7 @@ impl App {
         match client.check_password(token, &password) {
             Ok(()) => {
                 let verifier = verifier(&password)?;
-                self.change_account(row.user_id, |row| {
-                    row.verifier = Some(verifier);
-                    row.last_login_at = Some(now_ms());
-                })?;
+                self.change_account(row.user_id, |row| row.verifier = Some(verifier))?;
                 Ok(Unlocked::Online)
             }
             Err(SyncError::WrongCredentials) => Err(AppError::WrongPassword),

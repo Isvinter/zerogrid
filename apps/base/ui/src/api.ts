@@ -703,6 +703,8 @@ export interface AccountInfo {
   server: string;
   /** This computer still has its access to the server. */
   connected: boolean;
+  /** When the account was last opened on this computer, in any way. */
+  last_login_at: number | null;
 }
 
 /** What `account_overview` returns and `account-changed` carries. */

@@ -307,6 +307,61 @@ fn reopen_starts_signed_out() {
     assert_eq!(tours(&app).len(), 1);
 }
 
+/// The time of the last sign-in of each account, as a reopened app reads it.
+fn last_logins(world: &World) -> Vec<(String, i64)> {
+    let app = world.app();
+    let accounts = app.accounts().unwrap().accounts;
+    accounts
+        .into_iter()
+        .map(|account| (account.login, account.last_login_at.unwrap()))
+        .collect()
+}
+
+/// The login of the account signed in last, as a reopened app tells it.
+fn newest(world: &World) -> String {
+    let logins = last_logins(world);
+    logins.into_iter().max_by_key(|(_, at)| *at).unwrap().0
+}
+
+/// Every way in counts as a sign-in: a new one, unlocking at the server,
+/// offline and while the address names another server. The page picks by it.
+#[test]
+fn the_last_sign_in_is_known_after_reopening() {
+    let world = World::new("last-login");
+    let server = world.server("server");
+    let other = world.server("other");
+    let (alex, kim) = {
+        let app = world.app();
+        app.set_account_server(&server.url()).unwrap();
+        let alex = join(&app, &server, "alex");
+        app.lock().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let kim = join(&app, &server, "kim");
+        app.lock().unwrap();
+        (alex, kim)
+    };
+    assert!(alex.last_login_at.is_some());
+    assert_eq!(newest(&world), "kim");
+
+    let unlock = |user: Uuid, wanted: Unlocked| {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let app = world.app();
+        assert_eq!(app.unlock(user, PASSWORD).unwrap(), wanted);
+        app.lock().unwrap();
+    };
+    unlock(alex.user_id, Unlocked::Online);
+    assert_eq!(newest(&world), "alex");
+
+    world.app().set_account_server(&other.url()).unwrap();
+    unlock(kim.user_id, Unlocked::OtherServer);
+    assert_eq!(newest(&world), "kim");
+
+    world.app().set_account_server(&server.url()).unwrap();
+    drop(server);
+    unlock(alex.user_id, Unlocked::Offline);
+    assert_eq!(newest(&world), "alex");
+}
+
 #[test]
 fn resume_account_opens_the_one_account() {
     let world = World::new("resume");

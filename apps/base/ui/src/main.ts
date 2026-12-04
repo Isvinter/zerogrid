@@ -508,6 +508,34 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
 }
 
+/** How often the accounts are read at start before the sign-in page says it failed. */
+const ACCOUNT_READS = 3;
+const ACCOUNT_READ_PAUSE_MS = 500;
+
+/**
+ * Reads whose entries the page may show. Until that is known, nothing behind
+ * the sign-in page is usable: after a few failed tries it says so and offers
+ * to try again.
+ */
+async function loadAccounts(): Promise<void> {
+  for (let read = 1; ; read++) {
+    try {
+      const accounts = await api.accountOverview();
+      accountGate.apply(accounts);
+      accountPanel.apply(accounts);
+      publish.setNoAccount(accounts.state === "no_accounts");
+      return;
+    } catch (e) {
+      if (read >= ACCOUNT_READS) {
+        api.log("error", `accounts: ${isCommandError(e) ? e.code : String(e)}`);
+        accountGate.unavailable(loadAccounts);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, ACCOUNT_READ_PAUSE_MS));
+    }
+  }
+}
+
 /** `newEdits()` when "Abmelden" stopped because of a failed save. */
 let lockWarnedAt: number | null = null;
 
@@ -652,14 +680,7 @@ async function start(): Promise<void> {
   await watchClose();
   // Before anything shows entries: nobody signed in, the sign-in page covers them.
   await events.onAccountChanged((overview) => void accountChanged(overview).catch(showError));
-  try {
-    const accounts = await api.accountOverview();
-    accountGate.apply(accounts);
-    accountPanel.apply(accounts);
-    publish.setNoAccount(accounts.state === "no_accounts");
-  } catch (e) {
-    showError(e);
-  }
+  await loadAccounts();
   fillSelect(
     $<HTMLSelectElement>("activity"),
     ACTIVITIES.map((a) => [a, t(`activity.${a}`)]),
@@ -785,6 +806,8 @@ async function start(): Promise<void> {
   // Files dropped on the window belong to "Touren" only.
   await getCurrentWebview().onDragDropEvent((e) => {
     const drop = e.payload;
+    // Nothing goes in behind the sign-in page.
+    if (accountGate.shown()) return;
     if (drop.type === "drop" && shell.current() === "tours") action(() => tours.importPaths(drop.paths))();
   });
 

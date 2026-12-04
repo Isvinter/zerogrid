@@ -381,6 +381,8 @@ export const de = {
   "account.invite_submit": "Einlösen",
   "account.cancel": "Abbrechen",
   "account.back": "Zurück",
+  "account.unavailable": "Die Konten konnten nicht gelesen werden.",
+  "account.retry": "Erneut versuchen",
   "account.menu": "Konto: {name}",
   "account.lock": "Abmelden",
   "account.working": "Einen Moment …",

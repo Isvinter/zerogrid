@@ -117,6 +117,15 @@ export function dropAccountQuestion(): void {
   answerQuestion(false);
 }
 
+/** The account opened last on this computer, else the first one; `null` without accounts. */
+export function lastSignedIn(accounts: AccountInfo[]): string | null {
+  let last: AccountInfo | null = null;
+  for (const account of accounts) {
+    if ((account.last_login_at ?? -Infinity) > (last?.last_login_at ?? -Infinity)) last = account;
+  }
+  return (last ?? accounts[0])?.user_id ?? null;
+}
+
 // --- the sign-in page ----------------------------------------------------------
 
 export interface AccountGateHost {
@@ -143,9 +152,9 @@ export class AccountGate {
   private voluntary = false;
   /** The account chosen on the page. */
   private picked: string | null = null;
-  /** The account signed in last in this session: chosen when the page opens. */
-  private last: string | null = null;
   private working = false;
+  /** The accounts could not be read: the page offers to try again. */
+  private retry: (() => Promise<void>) | null = null;
 
   constructor(private readonly host: AccountGateHost) {
     const enter = (id: string, run: () => void) =>
@@ -164,6 +173,7 @@ export class AccountGate {
     $("account-invite").addEventListener("click", () => this.setMode("invite"));
     $("account-back").addEventListener("click", () => this.setMode("unlock"));
     $("account-gate-cancel").addEventListener("click", () => this.leave());
+    $("account-retry").addEventListener("click", () => void this.tryAgain());
     // Keys go nowhere behind the page (photos, map): before anyone else hears them.
     window.addEventListener(
       "keydown",
@@ -190,10 +200,10 @@ export class AccountGate {
   apply(overview: AccountOverview): void {
     const wasShown = this.shown();
     this.overview = overview;
-    if (overview.current) this.last = overview.current.user_id;
+    this.retry = null;
     const ids = overview.accounts.map((account) => account.user_id);
     if (this.picked === null || !ids.includes(this.picked) || overview.current) {
-      this.picked = ids.find((id) => id === this.last) ?? ids[0] ?? null;
+      this.picked = lastSignedIn(overview.accounts);
     }
     if (overview.state === "signed_in" || (overview.state === "no_accounts" && !this.voluntary)) {
       this.voluntary = false;
@@ -208,6 +218,32 @@ export class AccountGate {
       }
     }
     this.show();
+  }
+
+  /**
+   * The accounts could not be read: whether anyone may see anything is not
+   * known, so the page covers everything and offers `retry`.
+   */
+  unavailable(retry: () => Promise<void>): void {
+    this.retry = retry;
+    this.voluntary = false;
+    this.show();
+    this.say(t("account.unavailable"), true);
+    $("account-retry").focus();
+  }
+
+  private async tryAgain(): Promise<void> {
+    const retry = this.retry;
+    if (retry === null || this.working) return;
+    this.working = true;
+    this.say(t("account.working"));
+    this.render();
+    try {
+      await retry();
+    } finally {
+      this.working = false;
+      if (this.shown()) this.render();
+    }
   }
 
   /** "Konto anmelden" or "Einladung einlösen" in "Karten → Server", while there is no account. */
@@ -271,15 +307,18 @@ export class AccountGate {
   private render(): void {
     const accounts = this.accounts();
     if (this.mode === "unlock" && accounts.length === 0) this.mode = "other";
+    const failed = this.retry !== null;
     const mode = this.mode;
-    $("account-server-field").hidden = (this.overview?.server ?? "") !== "";
-    $("account-unlock-part").hidden = mode !== "unlock";
-    $("account-other-form").hidden = mode !== "other";
-    $("account-invite-form").hidden = mode !== "invite";
-    $("account-other").hidden = mode === "other";
-    $("account-invite").hidden = mode === "invite";
-    $("account-back").hidden = mode === "unlock" || accounts.length === 0;
-    $("account-gate-cancel").hidden = !this.voluntary;
+    $("account-failed").hidden = !failed;
+    $("account-server-field").hidden = failed || (this.overview?.server ?? "") !== "";
+    $("account-unlock-part").hidden = failed || mode !== "unlock";
+    $("account-other-form").hidden = failed || mode !== "other";
+    $("account-invite-form").hidden = failed || mode !== "invite";
+    $("account-other").hidden = failed || mode === "other";
+    $("account-invite").hidden = failed || mode === "invite";
+    $("account-back").hidden = failed || mode === "unlock" || accounts.length === 0;
+    $("account-gate-cancel").hidden = failed || !this.voluntary;
+    $<HTMLButtonElement>("account-retry").disabled = this.working;
     $("account-picks").replaceChildren(
       ...accounts.map((account) => {
         const button = document.createElement("button");
@@ -299,7 +338,9 @@ export class AccountGate {
       }),
     );
     // The message stands under the fields of what is being done.
-    const part = { unlock: "account-unlock-part", other: "account-other-form", invite: "account-invite-form" }[mode];
+    const part = failed
+      ? "account-failed"
+      : { unlock: "account-unlock-part", other: "account-other-form", invite: "account-invite-form" }[mode];
     $(part).append($("account-message"));
     for (const id of ["account-unlock", "account-other-submit", "account-invite-submit"]) {
       $<HTMLButtonElement>(id).disabled = this.working;
@@ -417,6 +458,8 @@ export class AccountGate {
 
   private async redeem(): Promise<void> {
     if (this.working) return;
+    // The code stays in its field after a failed or cancelled try, for the
+    // next one; it goes when the page is hidden.
     const code = $<HTMLInputElement>("account-invite-code").value.trim();
     const fields = [$<HTMLInputElement>("account-invite-password"), $<HTMLInputElement>("account-invite-repeat")];
     const [password, repeat] = fields.map((field) => field.value);

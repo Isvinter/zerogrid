@@ -252,13 +252,17 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await until("closed port", () => text("publish-status") === t("publish.problem.unreachable"), 20_000);
       await openMenu("account-lock");
       await until("sign-in page", gateShown, 20_000);
+      // Signed in last, by the time the core keeps.
+      const preselected = pickChecked() === "Alex";
       await unlock(alexPassword);
       await until("signed in as alex", () => !gateShown() && menuName() === "Alex", 20_000);
       await openMenu("account-open");
       await until("notice", () => !$("account-notice").hidden);
-      const server = text("account-line").replace(/^.* · Server /, "");
+      // Where the account was made, written as the page writes addresses; never reported.
+      const made = /^https?:\/\//i.test(setup.address) ? setup.address : `http://${setup.address}`;
+      const server = made.replace(/\/$/, "");
       await until("tours of alex", () => listed() === 2);
-      return text("account-notice") === t("account.other_server", { server });
+      return preselected && text("account-notice") === t("account.other_server", { server });
     });
 
     report.ok = Object.values(steps).every((value) => value === true);
