@@ -1590,3 +1590,47 @@ fn pairing_needs_someone_signed_in() {
     let refused = world.receiver().start_pairing(ADDRESS, T0).unwrap_err();
     assert_eq!(refused.code(), "account_not_signed_in");
 }
+
+#[test]
+fn an_open_code_ends_when_the_scope_changes() {
+    let world = World::new("code-scope");
+    let server = common::accounts_server("receive-code-scope");
+    let no_devices = |world: &World| {
+        let devices = world.storage().transfer_devices_of_all_owners().unwrap();
+        assert_eq!(devices, []);
+    };
+    // Made without accounts, the first sign-in ends it.
+    let pairing = world.receiver().start_pairing(ADDRESS, T0).unwrap();
+    let phone = Phone::new(pairing.code);
+    let mut early = phone.connect(world.receiver(), T0).unwrap();
+    let kim = common::join(world.base(), &server, "kim");
+    assert_eq!(early.pair_as(world.receiver(), "iPhone", T0).status, 401);
+    assert_eq!(phone.refused(world.receiver(), T0).0, 401);
+    no_devices(&world);
+
+    // Made by kim, locking ends it; so does unlocking.
+    for change in ["lock", "unlock"] {
+        if change == "unlock" {
+            world.base().lock().unwrap();
+            world
+                .base()
+                .unlock(kim.user_id, common::ACCOUNT_PASSWORD)
+                .unwrap();
+        }
+        let pairing = world.receiver().start_pairing(ADDRESS, T0).unwrap();
+        let phone = Phone::new(pairing.code);
+        let mut early = phone.connect(world.receiver(), T0).unwrap();
+        match change {
+            "lock" => world.base().lock().unwrap(),
+            _ => {
+                world
+                    .base()
+                    .unlock(kim.user_id, common::ACCOUNT_PASSWORD)
+                    .unwrap();
+            }
+        }
+        let reply = early.pair_as(world.receiver(), "iPhone", T0);
+        assert_eq!(reply.status, 401, "{change}");
+        no_devices(&world);
+    }
+}

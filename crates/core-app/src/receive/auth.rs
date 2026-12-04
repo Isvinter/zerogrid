@@ -2,6 +2,7 @@
 //! signatures of requests. Codes and sessions are only in memory, the paired
 //! devices in the database.
 
+use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError};
 
 use core_storage::{DeviceRow, Scope, StorageError};
@@ -49,6 +50,8 @@ struct OpenPairing {
     expires_at_ms: i64,
     /// Whose the device becomes: the scope of the app when the code was made.
     scope: Scope,
+    /// `Shared::scope_changes` then: once the scope changed, the code is void.
+    scope_change: u64,
 }
 
 struct Session {
@@ -278,13 +281,20 @@ impl Receiver {
                 Access::Paired(device.key.into())
             }
             (Some(_), _) => Access::Taken,
-            (None, Some(open)) if open.device_id == device_id => Access::Open {
-                key: open.key.clone(),
-                expires_at_ms: open.expires_at_ms,
-                scope: open.scope,
-            },
+            (None, Some(open)) if open.device_id == device_id && self.unchanged(open) => {
+                Access::Open {
+                    key: open.key.clone(),
+                    expires_at_ms: open.expires_at_ms,
+                    scope: open.scope,
+                }
+            }
             (None, _) => Access::Unknown,
         })
+    }
+
+    /// Whether the scope of the app is still the one `open` was made in.
+    fn unchanged(&self, open: &OpenPairing) -> bool {
+        self.shared.scope_changes.load(Ordering::SeqCst) == open.scope_change
     }
 
     // --- pairing and devices ------------------------------------------------
@@ -298,7 +308,12 @@ impl Receiver {
         if !wire::is_address(address) {
             return Err(TransferError::PairCode.into());
         }
-        let scope = self.shared.inner().storage.scope();
+        let (scope, scope_change) = {
+            // Both under the lock under which the scope changes.
+            let inner = self.shared.inner();
+            let scope_change = self.shared.scope_changes.load(Ordering::SeqCst);
+            (inner.storage.scope(), scope_change)
+        };
         if scope == Scope::Nobody {
             return Err(AppError::NotSignedIn);
         }
@@ -317,6 +332,7 @@ impl Receiver {
             key: code.key.clone(),
             expires_at_ms,
             scope,
+            scope_change,
         });
         Ok(Pairing {
             code,
@@ -548,11 +564,15 @@ impl Receiver {
                         last_sent_at: None,
                         owner: None,
                     };
-                    let stored = self
-                        .shared
-                        .inner_as(Some(scope))
-                        .storage
-                        .save_transfer_device(&device);
+                    let mut inner = self.shared.inner_as(None);
+                    // The scope may have changed since the code was checked.
+                    let open = auth.open.as_ref();
+                    if !open.is_some_and(|open| self.unchanged(open)) {
+                        return Reply::refused(401);
+                    }
+                    inner.act_as(scope);
+                    let stored = inner.storage.save_transfer_device(&device);
+                    drop(inner);
                     if stored.is_err() {
                         return request.error(500, "internal");
                     }

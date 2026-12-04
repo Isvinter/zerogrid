@@ -149,6 +149,9 @@ pub(crate) struct Shared {
     pub(crate) guide_told: Mutex<()>,
     /// Numbers the guides started; a fix taken in by an older one is dropped.
     pub(crate) guide_generation: AtomicU64,
+    /// Counts the changes of the scope of the storage, which happen under
+    /// `inner`; a pairing code made before the last one is void.
+    pub(crate) scope_changes: AtomicU64,
     /// See `receive/uploads.rs`.
     pub(crate) upload_locks: IdLocks,
     /// See `receive/import.rs`.
@@ -541,6 +544,7 @@ impl App {
                 guide_turn: Mutex::new(()),
                 guide_told: Mutex::new(()),
                 guide_generation: AtomicU64::new(0),
+                scope_changes: AtomicU64::new(0),
                 upload_locks: IdLocks::default(),
                 imports: ImportQueue::default(),
                 sending: crate::transfer::Sending::default(),

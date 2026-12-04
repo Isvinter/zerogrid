@@ -163,6 +163,20 @@ fn tour(app: &core_app::App) -> Uuid {
     app.import_gpx(GPX, None).unwrap()[0].id
 }
 
+const T0: i64 = 1_800_000_000_000;
+
+fn fix(i: i64) -> core_location::Fix {
+    core_location::Fix {
+        lat: 47.0 + i as f64 * 5.0 / 111_195.08,
+        lon: 11.0,
+        ele: Some(700.0),
+        time_ms: T0 + i * 5000,
+        h_accuracy_m: Some(4.0),
+        speed_mps: None,
+        course_deg: None,
+    }
+}
+
 fn tours(app: &core_app::App) -> Vec<Uuid> {
     let tracks = app.list_tracks().unwrap();
     let mut ids: Vec<Uuid> = tracks.into_iter().map(|track| track.id).collect();
@@ -517,35 +531,128 @@ fn other_server_address() {
 fn publish_and_accounts_normalise_alike() {
     let world = World::new("normalise");
     let app = world.app();
+    let account_form = |input: &str| core_sync::text::normalize_address(input).unwrap();
+    // The forms of Task 1 without a path: the same string.
     for input in [
         "10.8.0.1:8770",
         "http://10.8.0.1:8770",
         " http://10.8.0.1:8770/ ",
+    ] {
+        let publish = app.set_publish_target(input, "").unwrap().address;
+        assert_eq!(publish, account_form(input), "{input:?}");
+        assert_eq!(app.account_server().unwrap(), publish, "{input:?}");
+        assert_eq!(app.set_account_server(input).unwrap(), publish, "{input:?}");
+        assert_eq!(app.publish_target().unwrap().address, publish);
+    }
+    // With a path, accounts take scheme and host of what publishing stored.
+    for input in [
         "http://10.8.0.1:8770/catalog.json",
-        "HTTP://Host:8770",
-        "https://example.org",
+        "https://maps.example/zerogrid//",
         "HTTPS://Example.ORG/Path",
     ] {
-        let accounts = core_sync::text::normalize_address(input).unwrap();
-        let publish = app.set_publish_target(input, "").unwrap().address;
-        assert_eq!(publish, accounts, "{input:?}");
-        assert_eq!(app.account_server().unwrap(), accounts, "{input:?}");
+        let stored = app.set_publish_target(input, "").unwrap().address;
         assert_eq!(
-            app.set_account_server(input).unwrap(),
-            accounts,
+            app.account_server().unwrap(),
+            account_form(&stored),
             "{input:?}"
         );
-        assert_eq!(app.publish_target().unwrap().address, accounts);
     }
+
+    // The same host for the accounts keeps the path of publishing.
+    app.set_publish_target("https://maps.example/zerogrid/", "")
+        .unwrap();
+    let written = app.set_account_server(" HTTPS://maps.example").unwrap();
+    assert_eq!(written, "https://maps.example/");
+    assert_eq!(
+        app.publish_target().unwrap().address,
+        "https://maps.example/zerogrid/"
+    );
+    // Another one is stored the way publishing stores it.
+    let written = app.set_account_server("10.8.0.2:8770").unwrap();
+    assert_eq!(written, "http://10.8.0.2:8770/");
+    assert_eq!(
+        app.publish_target().unwrap().address,
+        "http://10.8.0.2:8770/"
+    );
+
     for blank in ["", "   "] {
-        assert_eq!(app.set_publish_target(blank, "").unwrap().address, "");
         assert_eq!(app.set_account_server(blank).unwrap(), "");
+        assert_eq!(app.publish_target().unwrap().address, "");
     }
+    // Publishing takes what it took before; accounts do not use it.
+    app.set_publish_target("ftp://host", "").unwrap();
+    assert_eq!(app.publish_target().unwrap().address, "ftp://host/");
+    assert_eq!(app.account_server().unwrap(), "");
     for refused in ["http://user@host:8770", "ftp://host"] {
         let error = app.set_account_server(refused).unwrap_err();
         assert!(matches!(error, AppError::Sync(SyncError::BadAddress)));
-        assert!(app.set_publish_target(refused, "").is_err());
     }
+    assert_eq!(app.publish_target().unwrap().address, "ftp://host/");
+}
+
+#[test]
+fn scope_changes_keep_a_running_recording() {
+    let world = World::new("recording");
+    let server = world.server("server");
+    let app = world.app();
+    app.set_account_server(&server.url()).unwrap();
+    // The first sign-in takes the running recording over with the rest.
+    app.start_recording(Activity::Hike).unwrap();
+    app.handle_fix(fix(0));
+    let alex = join(&app, &server, "alex");
+    app.handle_fix(fix(1));
+    app.handle_fix(fix(2));
+    let first = app.stop_recording().unwrap().unwrap();
+    assert_eq!(tours(&app), vec![first.id]);
+    assert_eq!(app.track_detail(first.id).unwrap().line[0].len(), 3);
+
+    // Any other change of scope waits until it ends.
+    let kim = join(&app, &server, "kim");
+    app.lock().unwrap();
+    app.unlock(alex.user_id, PASSWORD).unwrap();
+    app.start_recording(Activity::Hike).unwrap();
+    app.handle_fix(fix(10));
+    let refused = |result: Result<(), AppError>| {
+        let error = result.unwrap_err();
+        assert!(matches!(error, AppError::RecordingActive), "{error:?}");
+    };
+    refused(app.lock());
+    refused(app.unlock(kim.user_id, PASSWORD).map(|_| ()));
+    refused(
+        app.sign_in(password("kim", PASSWORD), "Base", false)
+            .map(|_| ()),
+    );
+    // The same account again is no change.
+    app.unlock(alex.user_id, PASSWORD).unwrap();
+    let current = app.accounts().unwrap().current.unwrap();
+    assert_eq!(current.user_id, alex.user_id);
+    app.handle_fix(fix(11));
+    let second = app.stop_recording().unwrap().unwrap();
+    assert_eq!(app.track_detail(second.id).unwrap().line[0].len(), 2);
+    app.lock().unwrap();
+}
+
+#[test]
+fn sharing_works_while_signed_out() {
+    let (app, dir) = common::app_with_mini("accounts-sharing");
+    let server = Server::start(&dir);
+    app.set_account_server(&server.url()).unwrap();
+    let catalog = serde_json::to_string(&app.shared_catalog()).unwrap();
+    let region = app.shared_catalog().regions[0].id.clone();
+    let file = app.shared_region_file(&region, "manifest.json");
+    assert!(file.is_some());
+    let overview = app.regions().unwrap();
+    join(&app, &server, "alex");
+    app.lock().unwrap();
+    assert_eq!(app.accounts().unwrap().state, SessionState::SignedOut);
+    assert_eq!(
+        serde_json::to_string(&app.shared_catalog()).unwrap(),
+        catalog
+    );
+    assert_eq!(app.shared_region_file(&region, "manifest.json"), file);
+    assert_eq!(app.regions().unwrap(), overview);
+    // Routes are entries of an account, like tours.
+    assert!(app.shared_routes().unwrap().is_empty());
 }
 
 #[test]

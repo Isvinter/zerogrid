@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use argon2::password_hash::phc::PasswordHash;
@@ -28,7 +29,7 @@ use core_sync::wire::{
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::app::now_ms;
+use crate::app::{Inner, now_ms};
 use crate::{App, AppError};
 
 /// Argon2id cost of the local check value, the same as the server's: memory
@@ -203,14 +204,6 @@ fn address_in(storage: &Storage, kind: AppKind) -> Result<String, AppError> {
     Ok(normalize_address(&raw).unwrap_or_default())
 }
 
-/// `""` for blank input; [`SyncError::BadAddress`] for what is no address.
-pub(crate) fn normalised_or_blank(address: &str) -> Result<String, AppError> {
-    if address.trim().is_empty() {
-        return Ok(String::new());
-    }
-    normalize_address(address).ok_or(AppError::Sync(SyncError::BadAddress))
-}
-
 fn info(row: &AccountRow) -> AccountInfo {
     AccountInfo {
         user_id: row.user_id,
@@ -306,14 +299,28 @@ impl App {
         address_in(&inner.storage, inner.account_state.kind)
     }
 
-    /// Writes the address to the same setting [`App::account_server`] reads.
-    /// Returns it normalised; blank clears it.
+    /// Writes the address to the same setting [`App::account_server`] reads
+    /// and returns it as accounts use it (scheme and host); blank clears it.
+    /// If the setting already names that server, it stays as it is, so a
+    /// path publishing needs survives. Otherwise the address is stored the
+    /// way the setting's own page stores it.
     pub fn set_account_server(&self, address: &str) -> Result<String, AppError> {
-        let address = normalised_or_blank(address)?;
-        let mut inner = self.shared.inner();
-        let key = server_setting(inner.account_state.kind);
-        inner.storage.set_setting(key, &address, now_ms())?;
-        Ok(address)
+        let wanted = match address.trim() {
+            "" => String::new(),
+            address => normalize_address(address).ok_or(AppError::Sync(SyncError::BadAddress))?,
+        };
+        if !wanted.is_empty() && self.account_server()? == wanted {
+            return Ok(wanted);
+        }
+        let kind = self.shared.inner().account_state.kind;
+        match kind {
+            // An empty key keeps the stored one.
+            AppKind::Base => {
+                self.set_publish_target(address, "")?;
+            }
+            AppKind::Trail | AppKind::Sky => self.set_server_source(address)?,
+        }
+        Ok(wanted)
     }
 
     /// Signs this device in at the server and opens the account here.
@@ -429,6 +436,11 @@ impl App {
     ) -> Result<(AccountInfo, Option<AccountRow>), AppError> {
         let mut inner = self.shared.inner();
         let user = session.user.id;
+        // The first account takes over a running recording with the rest.
+        let claims_recording = inner.storage.scope() == Scope::Unowned;
+        if !claims_recording {
+            keeps_recording(&inner, Scope::Owner(user))?;
+        }
         let earlier = inner.storage.account(user)?;
         let now = now_ms();
         let row = AccountRow {
@@ -454,7 +466,7 @@ impl App {
             Ok(())
         });
         stored.map_err(|aborted| aborted.error)?;
-        inner.storage.set_scope(Scope::Owner(user));
+        self.switch_scope(&mut inner, Scope::Owner(user));
         inner.account_state.failures.remove(&user);
         Ok((info(&row), earlier))
     }
@@ -465,6 +477,7 @@ impl App {
             let mut inner = self.shared.inner();
             let row = inner.storage.account(user)?;
             let row = row.ok_or(StorageError::NotFound(user))?;
+            keeps_recording(&inner, Scope::Owner(user))?;
             inner.account_state.check_pause(user)?;
             let address = address_in(&inner.storage, inner.account_state.kind)?;
             (row, address)
@@ -473,12 +486,14 @@ impl App {
         {
             let mut inner = self.shared.inner();
             match &result {
-                Ok(_) => {
-                    inner.account_state.failures.remove(&user);
-                    inner.storage.set_scope(Scope::Owner(user));
-                }
+                // A recording may have begun meanwhile.
+                Ok(_) => keeps_recording(&inner, Scope::Owner(user))?,
                 Err(AppError::WrongPassword) => inner.account_state.failed(user),
                 Err(_) => {}
+            }
+            if result.is_ok() {
+                inner.account_state.failures.remove(&user);
+                self.switch_scope(&mut inner, Scope::Owner(user));
             }
         }
         if result.is_ok() {
@@ -550,10 +565,8 @@ impl App {
         if inner.storage.list_accounts()?.is_empty() {
             return Ok(());
         }
-        if inner.recording_track().is_some() {
-            return Err(AppError::RecordingActive);
-        }
-        inner.storage.set_scope(Scope::Nobody);
+        keeps_recording(&inner, Scope::Nobody)?;
+        self.switch_scope(&mut inner, Scope::Nobody);
         Ok(())
     }
 
@@ -564,7 +577,8 @@ impl App {
             let rows = inner.storage.list_accounts()?;
             let opened = match &rows[..] {
                 [row] if inner.storage.scope() != Scope::Owner(row.user_id) => {
-                    inner.storage.set_scope(Scope::Owner(row.user_id));
+                    keeps_recording(&inner, Scope::Owner(row.user_id))?;
+                    self.switch_scope(&mut inner, Scope::Owner(row.user_id));
                     true
                 }
                 _ => false,
@@ -664,6 +678,25 @@ impl App {
         let verifier = verifier(&new)?;
         self.change_account(access.row.user_id, |row| row.verifier = Some(verifier))
     }
+}
+
+impl App {
+    /// Sets the scope of the app; `inner` is its lock. Pairing codes shown
+    /// until now become invalid: the device would belong to whoever saw
+    /// the code before.
+    fn switch_scope(&self, inner: &mut Inner, scope: Scope) {
+        inner.storage.set_scope(scope);
+        self.shared.scope_changes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Refuses to change to another scope while a recording runs: its track
+/// would not be seen any more, and its next points would be lost.
+fn keeps_recording(inner: &Inner, scope: Scope) -> Result<(), AppError> {
+    if inner.recording_track().is_some() && inner.storage.scope() != scope {
+        return Err(AppError::RecordingActive);
+    }
+    Ok(())
 }
 
 /// Asks the server first whether it is one that has accounts and speaks this
