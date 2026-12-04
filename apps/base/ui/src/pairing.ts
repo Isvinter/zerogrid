@@ -81,6 +81,15 @@ export class PairingPanel {
     else $("device-list").replaceChildren();
   }
 
+  /**
+   * Another account is open, or none: the core ended an open code, so the
+   * dialog closes, and the list shows the devices of the account.
+   */
+  async accountChanged(): Promise<void> {
+    this.close();
+    if (!$("devices").hidden) await this.refreshDevices();
+  }
+
   private async open(): Promise<void> {
     if (this.dialog.open) return;
     this.session++;

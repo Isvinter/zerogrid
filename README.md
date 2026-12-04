@@ -130,6 +130,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
 | `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Karten → Server**: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
 | `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Karten → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), das Menü, **Konto** (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
@@ -598,6 +599,33 @@ setzt der Nutzer ein neues Passwort; angemeldete Geräte bleiben angemeldet.
 Fehler (unbekannter Name, Name vergeben, ungültiger Name, kein `data`) stehen als Satz auf
 stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht; der Platz je Nutzer
 in `user list` kommt später mit dem Abgleich.
+
+### Konten in Base
+
+Solange Base kein Konto kennt, arbeitet es wie bisher ohne Anmeldung. Hat der Server unter
+**Karten → Server** Konten, stehen unter der Statuszeile „Konto anmelden“ und „Einladung
+einlösen“. Die Adresse ist dieselbe wie zum Veröffentlichen; Konten nutzen davon nur Schema,
+Rechner und Port.
+
+- **Erste Anmeldung:** Liegen schon Touren, Routen oder Flüge auf dem Rechner, fragt Base, ob
+  sie künftig zu diesem Konto gehören („Übernehmen“). **Das lässt sich nicht zurücknehmen;
+  vorher den Datenordner sichern.** Ein zweites Konto übernimmt nichts.
+- **Anmeldeseite:** Sobald es ein Konto gibt, beginnt Base mit „Wer bist du?“: Konto wählen,
+  Passwort, Enter. Karte, Listen und Tasten dahinter sind gesperrt. „Anderes Konto anmelden“
+  (Anmeldename und Passwort) und „Einladung einlösen“ fügen weitere Konten hinzu.
+- **Wechseln:** Oben rechts steht der Name; das Menü hat „Konto“ und „Abmelden“. Abmelden
+  speichert vorher Notizen, Flugbuch und Namen wie beim Schließen und fragt, wenn eine geplante
+  Route nicht gespeichert ist. Danach ist niemand angemeldet; jeder sieht nur seine Touren,
+  Flüge, Routen, Rückfragen und gekoppelten Geräte.
+- **Ohne Server:** Ist der Server nicht erreichbar, prüft Base das Passwort mit dem bei der
+  letzten Anmeldung gespeicherten Prüfwert und sagt das unter **Konto**. Gehört das Konto zu
+  einer anderen Adresse als der eingestellten, prüft Base nur hier und nennt den anderen
+  Server.
+- **Konto:** Name, Server, die Geräte des Kontos (andere lassen sich abmelden), „Gerät
+  hinzufügen“ (QR-Code und Code für das Handy, gilt 10 Minuten) und „Passwort ändern“.
+
+**Das Passwort ist Sichtschutz:** Die Daten beider Nutzer liegen unverschlüsselt im selben
+Ordner. Wer die Dateien öffnen kann, sieht alles.
 
 ### Auf den Server veröffentlichen
 

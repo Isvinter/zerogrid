@@ -6,6 +6,7 @@ import {
   api,
   events,
   isCommandError,
+  type AccountOverview,
   type Activity,
   type LatLon,
   type AirspaceCollection,
@@ -34,6 +35,7 @@ import { Shell } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
+import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
 import "./style.css";
 
@@ -133,6 +135,10 @@ function describeError(e: unknown): string {
 }
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
+  "error.busy": true,
+  "error.bad_address": true,
+  "error.other_account_entry": true,
+  "error.not_signed_in": true,
   "error.storage": true,
   "error.gpx": true,
   "error.track": true,
@@ -429,6 +435,7 @@ const publish = new PublishPanel({
   changed: () => regions.redraw(),
   confirm: (text) => ask(text, { kind: "warning" }),
   showError,
+  openSignIn: (mode) => void accountGate.open(mode),
 });
 regions.publish = publish;
 const tours = new ToursPanel(view, {
@@ -471,6 +478,68 @@ const incoming = new IncomingPanel(tours, {
   },
 });
 
+// --- accounts ---------------------------------------------------------------
+
+const accountGate = new AccountGate({
+  serverChanged: () => void publish.refresh(),
+  unlocked: (how, user) => accountPanel.setUnlocked(how, user),
+});
+const accountPanel = new AccountPanel({
+  openSection: () => shell.show("account"),
+  lock: () => lockAccount().catch(showError),
+});
+
+/**
+ * Whose entries the page shows changed (`account-changed`): the sign-in page
+ * comes or goes first, then everything of the last account is reloaded or
+ * closed, so that nothing of it stays in sight.
+ */
+async function accountChanged(overview: AccountOverview): Promise<void> {
+  accountGate.apply(overview);
+  accountPanel.apply(overview);
+  publish.setNoAccount(overview.state === "no_accounts");
+  // A message may name a tour of the last account, and its button would open it.
+  showMessage("");
+  airspacePopup.hide();
+  if (shell.current() === "account" && overview.state !== "signed_in") shell.show(Shell.saved());
+  const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
+  for (const result of await Promise.allSettled(reloads)) {
+    if (result.status === "rejected") showError(result.reason);
+  }
+}
+
+/** `newEdits()` when "Abmelden" stopped because of a failed save. */
+let lockWarnedAt: number | null = null;
+
+/**
+ * "Abmelden": asks before a planned route that is not saved is dropped, saves
+ * what the page still holds back as closing does, then locks. If a save
+ * fails, nothing is locked once; the next try locks unless there was a new edit.
+ */
+async function lockAccount(): Promise<void> {
+  let unsaved = true;
+  try {
+    unsaved = await route.isUnsaved();
+  } catch (e) {
+    api.log("error", `locking: ${String(e)}`);
+  }
+  if (unsaved && !(await askAccount(t("account.route_unsaved"), t("account.lock")))) return;
+  const { result, unsaved: failed, times } = await flushAll(CLOSE_WAIT_MS);
+  if (result === "saved") lockWarnedAt = null;
+  if (result === "failed" && lockWarnedAt !== newEdits()) {
+    lockWarnedAt = newEdits();
+    const parts = failed ? [t("account.lock_failed")] : [];
+    if (times.length > 0) parts.push(t("account.lock_times", { names: times.join(", ") }));
+    showMessage(parts.join(" "), "error");
+    return;
+  }
+  try {
+    await api.accountLock();
+  } catch (e) {
+    showMessage(isCommandError(e) && e.code === "busy" ? t("error.busy") : describeError(e), "error");
+  }
+}
+
 // --- closing ----------------------------------------------------------------
 
 /** How long closing waits for everything being saved; shorter than the limit for the answer in close.rs. */
@@ -511,14 +580,19 @@ async function watchClose(): Promise<void> {
   await api.closeWatched();
 }
 
-async function answerClose(request: number): Promise<void> {
+/**
+ * Saves notes, flights and names, all at the same time, each waiting at most
+ * `timeoutMs`; also tells the flights whose typed times are not set. `result`
+ * counts those times as a failed save, `unsaved` does not.
+ */
+async function flushAll(timeoutMs: number): Promise<{ result: FlushResult; unsaved: boolean; times: string[] }> {
   const flushes = [
-    () => notes.flush(CLOSE_WAIT_MS),
-    () => flightLog.flush(CLOSE_WAIT_MS),
-    () => flushNames(CLOSE_WAIT_MS),
+    () => notes.flush(timeoutMs),
+    () => flightLog.flush(timeoutMs),
+    () => flushNames(timeoutMs),
   ];
   // At the same time as the saves: all have the same limit.
-  const checked = flightLog.unappliedTimes(CLOSE_WAIT_MS).catch((e) => {
+  const checked = flightLog.unappliedTimes(timeoutMs).catch((e) => {
     api.log("error", `closing: ${String(e)}`);
     return [];
   });
@@ -536,7 +610,11 @@ async function answerClose(request: number): Promise<void> {
   const times = await checked;
   const unsaved = worst(results) === "failed";
   if (times.length > 0) results.push("failed");
-  const result = worst(results);
+  return { result: worst(results), unsaved, times };
+}
+
+async function answerClose(request: number): Promise<void> {
+  const { result, unsaved, times } = await flushAll(CLOSE_WAIT_MS);
   if (result === "saved") warnedAt = null;
   const keep = result === "failed" && warnedAt !== newEdits();
   // The answer comes first: however long the message is read, the page does not count as hung.
@@ -572,6 +650,16 @@ async function start(): Promise<void> {
   // Show a section at once, so that a failure further down still leaves a usable panel.
   shell.show(Shell.saved());
   await watchClose();
+  // Before anything shows entries: nobody signed in, the sign-in page covers them.
+  await events.onAccountChanged((overview) => void accountChanged(overview).catch(showError));
+  try {
+    const accounts = await api.accountOverview();
+    accountGate.apply(accounts);
+    accountPanel.apply(accounts);
+    publish.setNoAccount(accounts.state === "no_accounts");
+  } catch (e) {
+    showError(e);
+  }
   fillSelect(
     $<HTMLSelectElement>("activity"),
     ACTIVITIES.map((a) => [a, t(`activity.${a}`)]),

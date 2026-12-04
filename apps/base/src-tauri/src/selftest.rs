@@ -6,8 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::DATA_DIR_ENV;
 use crate::commands::{
-    SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV, SELFTEST_FLIGHTS_ENV, SELFTEST_PUBLISH_ENV,
-    SELFTEST_TOURS_ENV,
+    SELFTEST_ACCOUNTS_ENV, SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV, SELFTEST_FLIGHTS_ENV,
+    SELFTEST_PUBLISH_ENV, SELFTEST_TOURS_ENV,
 };
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
@@ -41,6 +41,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_FLIGHTS_ENV,
         SELFTEST_FLIGHTMAP_ENV,
         SELFTEST_PUBLISH_ENV,
+        SELFTEST_ACCOUNTS_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -288,6 +289,19 @@ mod tests {
     fn publish_self_test_is_refused_without_folders_of_its_own() {
         assert_eq!(SELFTEST_PUBLISH_ENV, "OUTDOOR_SELFTEST_PUBLISH");
         assert!(asks_for_folders(|name| name == SELFTEST_PUBLISH_ENV));
+        let s = Scratch::new();
+        assert!(s.check(None, None).is_err());
+        assert!(s.check(Some("$S/test"), None).is_err());
+        assert!(
+            s.check(Some("$S/home/share/app"), Some("$S/test/data"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn accounts_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_ACCOUNTS_ENV, "OUTDOOR_SELFTEST_ACCOUNTS");
+        assert!(asks_for_folders(|name| name == SELFTEST_ACCOUNTS_ENV));
         let s = Scratch::new();
         assert!(s.check(None, None).is_err());
         assert!(s.check(Some("$S/test"), None).is_err());

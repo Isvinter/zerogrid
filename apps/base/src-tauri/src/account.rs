@@ -30,6 +30,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::commands::SELFTEST_ACCOUNTS_ENV;
 use crate::error::{CommandError, CommandResult};
 use crate::share::blocking;
 use crate::transfer::Transfer;
@@ -228,8 +229,12 @@ fn change_account<T>(
     result
 }
 
-/// The name Base has at the server: the computer's, else "Base".
+/// The name Base has at the server: the computer's, else "Base". The
+/// accounts self-test always says "Base": its pictures show no real names.
 fn device_name() -> String {
+    if std::env::var_os(SELFTEST_ACCOUNTS_ENV).is_some() {
+        return FALLBACK_DEVICE_NAME.to_owned();
+    }
     device_name_from(host_name().as_deref())
 }
 
@@ -565,7 +570,9 @@ mod tests {
         let long = "x".repeat(100);
         assert_eq!(device_name_from(Some(&long)).chars().count(), 64);
         assert_eq!(device_name_from(Some("bad\u{7}name")), "Base");
-        assert_eq!(device_name(), device_name_from(host_name().as_deref()));
+        if std::env::var_os(SELFTEST_ACCOUNTS_ENV).is_none() {
+            assert_eq!(device_name(), device_name_from(host_name().as_deref()));
+        }
     }
 
     #[test]

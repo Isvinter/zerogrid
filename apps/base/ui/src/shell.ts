@@ -4,6 +4,9 @@ import { t } from "./i18n";
 
 export type ViewName = "plan" | "tours" | "maps" | "settings";
 export const VIEWS: ViewName[] = ["plan", "tours", "maps", "settings"];
+/** The sections of the rail, and "Konto", which the user's menu opens. */
+export type Section = ViewName | "account";
+const SECTIONS: Section[] = [...VIEWS, "account"];
 
 const VIEW_KEY = "zerogrid.base.view";
 
@@ -13,9 +16,9 @@ export function initialView(saved: string | null): ViewName {
 }
 
 export class Shell {
-  private active: ViewName = "plan";
+  private active: Section = "plan";
 
-  constructor(private readonly onChange: (view: ViewName) => void) {
+  constructor(private readonly onChange: (view: Section) => void) {
     for (const view of VIEWS) {
       const button = this.button(view);
       button.innerHTML = ICONS[view];
@@ -30,18 +33,20 @@ export class Shell {
     return initialView(localStorage.getItem(VIEW_KEY));
   }
 
-  show(view: ViewName): void {
+  /** "Konto" is not remembered: it belongs to whoever is signed in. */
+  show(view: Section): void {
     this.active = view;
-    localStorage.setItem(VIEW_KEY, view);
-    for (const other of VIEWS) {
+    if (view !== "account") localStorage.setItem(VIEW_KEY, view);
+    for (const other of SECTIONS) {
       (document.getElementById(`view-${other}`) as HTMLElement).hidden = other !== view;
-      this.button(other).setAttribute("aria-pressed", String(other === view));
     }
-    (document.getElementById("view-title") as HTMLElement).textContent = t(`nav.${view}`);
+    for (const other of VIEWS) this.button(other).setAttribute("aria-pressed", String(other === view));
+    (document.getElementById("view-title") as HTMLElement).textContent =
+      view === "account" ? t("account.title") : t(`nav.${view}`);
     this.onChange(view);
   }
 
-  current(): ViewName {
+  current(): Section {
     return this.active;
   }
 

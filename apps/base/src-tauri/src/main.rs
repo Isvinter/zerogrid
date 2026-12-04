@@ -174,6 +174,7 @@ fn main() -> ExitCode {
             commands::selftest_flightmap_prepare,
             commands::selftest_publish,
             commands::selftest_publish_bump,
+            commands::selftest_accounts,
             close::close_watched,
             close::close_answer,
             commands::selftest_close,

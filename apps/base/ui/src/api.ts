@@ -607,6 +607,8 @@ export interface PublishStatus {
   regions: { id: string; state: PublishState; server_version: string | null }[];
   /** Regions the server lists that are not installed here. */
   server_only: { id: string; name: string; version: string; size: number }[];
+  /** The server has accounts: Base can sign in there. */
+  accounts: boolean;
   /** Regions waiting to be published, not the one running. */
   queue: string[];
   running: PublishProgress | null;
@@ -678,6 +680,64 @@ export interface SnapshotRequest {
 export interface CommandError {
   code: string;
   message: string;
+  /** With `claim_needed`: what a first sign-in would take over. */
+  claim?: OwnedCounts;
+  /** With `too_many_attempts`: seconds until the next try. */
+  retryAfterS?: number;
+}
+
+/** Entries on this computer that belong to no account. */
+export interface OwnedCounts {
+  tours: number;
+  routes: number;
+  flights: number;
+}
+
+export type SessionState = "no_accounts" | "signed_out" | "signed_in";
+
+export interface AccountInfo {
+  user_id: string;
+  login: string;
+  display: string;
+  /** The address of the server the account belongs to. */
+  server: string;
+  /** This computer still has its access to the server. */
+  connected: boolean;
+}
+
+/** What `account_overview` returns and `account-changed` carries. */
+export interface AccountOverview {
+  state: SessionState;
+  current: AccountInfo | null;
+  /** All accounts on this computer, the first added first. */
+  accounts: AccountInfo[];
+  /** What a first sign-in would take over; `null` if nothing. */
+  unowned: OwnedCounts | null;
+  /** The address accounts use (scheme and host); empty if none is set. */
+  server: string;
+}
+
+/** How `account_unlock` opened the account. */
+export type Unlocked = "online" | "offline" | "other_server";
+
+export type AppKind = "base" | "trail" | "sky";
+
+export interface AccountDevice {
+  id: string;
+  name: string;
+  app: AppKind;
+  created_at_ms: number;
+  last_seen_ms: number;
+  /** This computer. */
+  current: boolean;
+}
+
+/** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */
+export interface DeviceCode {
+  svg: string;
+  /** `XXXX-XXXX-XXXX`. */
+  code: string;
+  expiresInS: number;
 }
 
 export const api = {
@@ -806,6 +866,22 @@ export const api = {
   /** Returns once the answer is stored; "yes" is carried out afterwards. */
   transferAnswer: (uploadId: string, yes: boolean) => invoke<void>("transfer_answer", { uploadId, yes }),
 
+  accountOverview: () => invoke<AccountOverview>("account_overview"),
+  /** Stores the address of "Karten → Server"; returns it as accounts use it. Sends no event. */
+  accountSetServer: (address: string) => invoke<string>("account_set_server", { address }),
+  accountSignIn: (login: string, password: string, claim: boolean) =>
+    invoke<AccountInfo>("account_sign_in", { login, password, claim }),
+  accountRedeemInvite: (code: string, password: string, claim: boolean) =>
+    invoke<AccountInfo>("account_redeem_invite", { code, password, claim }),
+  accountUnlock: (userId: string, password: string) => invoke<Unlocked>("account_unlock", { userId, password }),
+  /** The page must save what it holds back first, as before closing. */
+  accountLock: () => invoke<void>("account_lock"),
+  accountDevices: () => invoke<AccountDevice[]>("account_devices"),
+  accountRemoveDevice: (deviceId: string) => invoke<void>("account_remove_device", { deviceId }),
+  accountDeviceCode: () => invoke<DeviceCode>("account_device_code"),
+  accountChangePassword: (old: string, next: string) =>
+    invoke<void>("account_change_password", { old, new: next }),
+
   snapshotRequest: () => invoke<SnapshotRequest | null>("snapshot_request"),
   snapshotSave: (png: number[]) => invoke<void>("snapshot_save", { png }),
   probeEnabled: () => invoke<boolean>("probe_enabled"),
@@ -839,6 +915,9 @@ export const events = {
     listen<TransferEvent>("transfer:event", (e) => handler(e.payload)),
   /** The share was started or failed to start with Base. */
   onShareChanged: (handler: () => void): Promise<UnlistenFn> => listen("share:changed", () => handler()),
+  /** The account may have changed: whose entries the page shows now. */
+  onAccountChanged: (handler: (overview: AccountOverview) => void): Promise<UnlistenFn> =>
+    listen<AccountOverview>("account-changed", (e) => handler(e.payload)),
   onError: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("app:error", (e) => handler(e.payload)),
 };

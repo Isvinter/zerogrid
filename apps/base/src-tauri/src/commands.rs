@@ -492,6 +492,53 @@ pub fn selftest_publish() -> Option<SelftestPublish> {
     Some(SelftestPublish { address, key })
 }
 
+/// Set to the address of a ZeroGrid server with accounts, with
+/// `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code>,<code>` invitations for `alex` and
+/// `kim`, to sign in, switch and lock through the page on start, report and
+/// exit (see README).
+pub(crate) const SELFTEST_ACCOUNTS_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS";
+const SELFTEST_ACCOUNTS_CODES_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_CODES";
+/// `signin` or `account`: which page the picture of `OUTDOOR_SNAPSHOT` shows.
+const SELFTEST_ACCOUNTS_SHOT_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_SHOT";
+
+/// What the accounts self-test types in and imports. Address and codes are
+/// never part of its report.
+#[derive(Serialize)]
+pub struct SelftestAccounts {
+    address: String,
+    codes: Vec<String>,
+    /// A tour package with a note and a GPX file: two tours without owner.
+    tours: Vec<String>,
+    shot: String,
+}
+
+#[tauri::command]
+pub fn selftest_accounts() -> CommandResult<Option<SelftestAccounts>> {
+    let Ok(address) = std::env::var(SELFTEST_ACCOUNTS_ENV) else {
+        return Ok(None);
+    };
+    crate::selftest::check().map_err(|reason| CommandError::task(&reason))?;
+    let codes = std::env::var(SELFTEST_ACCOUNTS_CODES_ENV).unwrap_or_default();
+    let codes: Vec<String> = codes
+        .split(',')
+        .map(|code| code.trim().to_owned())
+        .collect();
+    let fixtures = Path::new(FIXTURES);
+    let tours = [
+        fixtures.join("tours/zugspitze-mini.zip"),
+        fixtures.join("gpx/synthetic_two_segments.gpx"),
+    ];
+    Ok(Some(SelftestAccounts {
+        address,
+        codes,
+        tours: tours
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+        shot: std::env::var(SELFTEST_ACCOUNTS_SHOT_ENV).unwrap_or_else(|_| "account".into()),
+    }))
+}
+
 /// Copies `fixtures/regions/mini` into the regions folder of `data` before the
 /// core opens it, as `selftest_flightmap_region` does. Only in the publish self-test.
 pub fn selftest_publish_region(data: &Path) -> Result<(), String> {

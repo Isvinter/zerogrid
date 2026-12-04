@@ -86,6 +86,8 @@ pub struct PublishOverview {
     pub problem: Option<ServerProblem>,
     /// Free space the server reports.
     pub free_bytes: Option<u64>,
+    /// The server has accounts, so this device can sign in there.
+    pub accounts: bool,
     /// All installed regions, if the catalog of the server could be read.
     pub regions: Vec<PublishedRegion>,
     pub server_only: Vec<ServerOnlyRegion>,
@@ -152,6 +154,7 @@ impl App {
             key_set: !key.is_empty(),
             problem: None,
             free_bytes: None,
+            accounts: false,
             regions: Vec::new(),
             server_only: Vec::new(),
         };
@@ -160,7 +163,10 @@ impl App {
         }
         let server = Server::new(address, key);
         match server.status(&NEVER) {
-            Ok(free_bytes) => overview.free_bytes = free_bytes,
+            Ok(status) => {
+                overview.free_bytes = status.free_bytes;
+                overview.accounts = status.accounts;
+            }
             Err(problem) => {
                 overview.problem = Some(problem);
                 return Ok(overview);

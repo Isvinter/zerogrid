@@ -448,7 +448,11 @@ impl<'a, 'b> Upload<'a, 'b> {
             return AppError::PublishUnreachable;
         }
         // The server took the manifest, but could not store the files.
-        let free = self.server.status(self.cancel).ok().flatten();
+        let free = self
+            .server
+            .status(self.cancel)
+            .ok()
+            .and_then(|status| status.free_bytes);
         if self.cancel.load(Ordering::SeqCst) {
             return AppError::PublishCancelled;
         }

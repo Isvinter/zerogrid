@@ -210,6 +210,24 @@ fn unreachable_not_a_server_and_wrong_key_are_told_apart() {
     let overview = overview_of(&app);
     assert_eq!(overview.problem, None);
     assert!(overview.free_bytes.is_some_and(|free| free > 0));
+    // A server without `data` has no accounts.
+    assert!(!overview.accounts);
+}
+
+/// The overview tells whether the server has accounts; without an address,
+/// or with a server that cannot be reached, it does not.
+#[test]
+fn overview_tells_whether_the_server_has_accounts() {
+    let (app, dir) = open_app("accounts-flag");
+    assert!(!overview_of(&app).accounts);
+    let server = common::accounts_server("publish-accounts-flag");
+    app.set_publish_target(&server.url, "").unwrap();
+    let overview = overview_of(&app);
+    assert!(overview.accounts, "{overview:?}");
+    app.set_publish_target(&closed_port(), "").unwrap();
+    assert!(!overview_of(&app).accounts);
+    drop(app);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
