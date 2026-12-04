@@ -54,21 +54,32 @@ pub fn display_code(code: &str) -> String {
         .join("-")
 }
 
-/// `http://host:port/`: scheme added if missing, path dropped, one trailing slash. `None` if no host.
+/// `http://host:port/`: scheme added if missing, path dropped, one trailing slash.
+/// Scheme and host are lower-cased. `None` if there is no host, the scheme is not
+/// http or https, or the address carries a user name (`user@host`).
 pub fn normalize_address(input: &str) -> Option<String> {
     let trimmed = input.trim();
-    let (scheme, rest) = if let Some(rest) = trimmed.strip_prefix("http://") {
+    let (scheme, rest) = if let Some(rest) = strip_scheme(trimmed, "http://") {
         ("http", rest)
-    } else if let Some(rest) = trimmed.strip_prefix("https://") {
+    } else if let Some(rest) = strip_scheme(trimmed, "https://") {
         ("https", rest)
+    } else if trimmed.contains("://") {
+        return None;
     } else {
         ("http", trimmed)
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if host.is_empty() || host.chars().any(char::is_whitespace) {
+    if host.is_empty() || host.contains('@') || host.chars().any(char::is_whitespace) {
         return None;
     }
-    Some(format!("{scheme}://{host}/"))
+    Some(format!("{scheme}://{}/", host.to_lowercase()))
+}
+
+/// `input` without `prefix`, which may be written in any case.
+fn strip_scheme<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = input.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &input[prefix.len()..])
 }
 
 #[cfg(test)]
@@ -151,5 +162,24 @@ mod tests {
         );
         assert_eq!(normalize_address(""), None);
         assert_eq!(normalize_address("http://"), None);
+    }
+
+    #[test]
+    fn address_scheme_and_host_ignore_case() {
+        let want = Some("http://host:8770/".to_owned());
+        for form in ["HTTP://host:8770", "Http://Host:8770/", "http://HOST:8770"] {
+            assert_eq!(normalize_address(form), want, "{form}");
+        }
+        assert_eq!(
+            normalize_address("HTTPS://Example.ORG/Path").as_deref(),
+            Some("https://example.org/")
+        );
+    }
+
+    #[test]
+    fn address_with_userinfo_or_other_scheme_is_refused() {
+        assert_eq!(normalize_address("http://user@host:8770"), None);
+        assert_eq!(normalize_address("user:pw@host:8770/"), None);
+        assert_eq!(normalize_address("ftp://host"), None);
     }
 }
