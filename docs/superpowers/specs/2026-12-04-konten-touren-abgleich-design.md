@@ -1,6 +1,6 @@
 # Entwurf: Benutzerkonten und Abgleich von Touren, Routen und Flügen über den Server
 
-Stand: 2026-12-04 · Status: Entwurf, wartet auf Freigabe
+Stand: 2026-12-04 · Status: freigegeben (Nutzer, 2026-12-04)
 
 Baut auf dem Server für Kartenpakete auf
 (`2026-12-03-server-kartenbibliothek-design.md`), auf dem Senden an Base
@@ -213,6 +213,7 @@ Schnittstelle für Konten (alles unter `/api/v1`, JSON):
 | `GET /devices` (angemeldet) | Geräte des Nutzers |
 | `DELETE /devices/<id>` (angemeldet) | meldet ein Gerät ab; das eigene ist „Abmelden“ |
 | `POST /password` (angemeldet) – altes und neues Passwort | ändert das Passwort; die anderen Geräte bleiben angemeldet |
+| `POST /password/check` (angemeldet) – Passwort | prüft das Passwort, ohne ein Gerät anzulegen; Base nutzt das beim Wechsel (beim Planen ergänzt) |
 
 `GET /api/v1/status` nennt zusätzlich, ob Konten eingerichtet sind, damit die Apps den
 Abschnitt „Konto“ nur dann anbieten.
@@ -326,8 +327,10 @@ Welche Dateien ein Gerät hält:
 
 Eine neue Migration von `core-storage`, die nur ergänzt und nichts Vorhandenes ändert:
 
-- `tracks`, `routes` und `transfer_devices` bekommen eine Spalte für den Besitzer (Kennung
-  des Nutzers; leer heißt „noch keinem Konto zugeordnet“). Fotos, Notizen, Abschnitte,
+- `tracks`, `routes`, `flight_recordings`, `transfer_devices` und `transfer_uploads` bekommen
+  eine Spalte für den Besitzer (Kennung des Nutzers; leer heißt „noch keinem Konto
+  zugeordnet“). Aufzeichnungen und wartende Rückfragen brauchen ihn selbst, weil sie ohne
+  Track bestehen können (beim Planen ergänzt). Fotos, Notizen, Abschnitte,
   Punkte und Flugbuch-Einträge gehören dem Besitzer ihres Tracks.
 - Eine Tabelle der Konten auf diesem Gerät: Nutzer, Anmeldename, Anzeigename,
   Serveradresse, Zugang, die Nummer, bis zu der geholt wurde, und für Base ein lokaler
@@ -549,6 +552,17 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
 11. Dateien gelöschter Einträge verschwinden am Server nach 30 Tagen.
 12. Die Kartenbibliothek bleibt ohne Anmeldung lesbar.
 13. Anmeldung in Sky erst mit Meilenstein 4.
+
+## Beim Planen von Meilenstein 1 ergänzt (2026-12-04)
+
+- Das Entfernen der lokalen Daten eines Kontos („Dieses Konto von diesem Rechner
+  entfernen“ in Base, Wechsel des Kontos in Trail) kommt mit Meilenstein 2, weil erst dann
+  bekannt ist, was noch nicht am Server liegt. In Meilenstein 1 bleibt ein Konto auf dem
+  Gerät, und Trail lehnt die Anmeldung eines anderen Kontos mit einem Hinweis ab.
+- Die Tabellen für den Stand der Dateien und der Zähler für `flights` kommen als eigene
+  Migration mit Meilenstein 2 und 4.
+- Neuer freiwilliger Eintrag `public_url` in `server.toml`: die Adresse, unter der die
+  Geräte den Server erreichen. Ist er gesetzt, steht sie in der Zeile `zerogrid://invite?…`.
 
 ## Offene Punkte für später
 
