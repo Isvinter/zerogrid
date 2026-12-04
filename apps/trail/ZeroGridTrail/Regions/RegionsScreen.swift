@@ -42,6 +42,7 @@ struct RegionsScreen: View {
                     if let failure = regions.serverError {
                         serverUnreachable(failure)
                     }
+                    AccountEntry(account: regions.account, hasServer: !regions.serverSource.isEmpty)
                     ForEach(regions.offered, id: \.id) { entry in
                         offeredRow(entry)
                     }
@@ -61,6 +62,7 @@ struct RegionsScreen: View {
         }
         .onAppear {
             regions.refresh()
+            regions.account.refresh()
             transfer.refresh()
         }
         .alert(

@@ -4,11 +4,14 @@ import VisionKit
 
 /// The camera, looking for a QR code: by default the one the desktop shows beside
 /// its share. `found` gets what `accept` makes of the first code that is one;
-/// other codes are passed over. Where the camera cannot be used, it says why.
+/// other codes are passed over. A code of an account, outside the page "Konto",
+/// is sent there. Where the camera cannot be used, it says why.
 struct ScanSheet: View {
     let title: String
     let hint: String
     let foreignHint: String
+    /// The scanner of the page "Konto": codes of accounts are its own.
+    let forAccounts: Bool
     /// The other way when the camera cannot be used; nil where there is none.
     let typeInstead: String?
     let accept: (String) -> String?
@@ -24,12 +27,13 @@ struct ScanSheet: View {
     }
 
     init(
-        title: String, hint: String, foreignHint: String, typeInstead: String?,
+        title: String, hint: String, foreignHint: String, typeInstead: String?, forAccounts: Bool = false,
         accept: @escaping (String) -> String?, found: @escaping (String) -> Void
     ) {
         self.title = title
         self.hint = hint
         self.foreignHint = foreignHint
+        self.forAccounts = forAccounts
         self.typeInstead = typeInstead
         self.accept = accept
         self.found = found
@@ -43,8 +47,8 @@ struct ScanSheet: View {
     }
 
     @State private var camera = Camera.asking
-    /// A code was seen that is not the address of a share.
-    @State private var foreign = false
+    /// Why the code seen last was not taken; nil before one was refused.
+    @State private var refused: String?
 
     var body: some View {
         NavigationStack {
@@ -57,13 +61,15 @@ struct ScanSheet: View {
                         if let accepted = accept(text) {
                             found(accepted)
                             dismiss()
+                        } else if !forAccounts && AccountLink.looksLikeOne(text) {
+                            refused = AccountTexts.accountCodeElsewhere
                         } else {
-                            foreign = true
+                            refused = foreignHint
                         }
                     }
                     .ignoresSafeArea(edges: .bottom)
                     .overlay(alignment: .bottom) {
-                        Text(foreign ? foreignHint : hint)
+                        Text(refused ?? hint)
                             .font(.callout)
                             .padding(12)
                             .panelBackground(in: RoundedRectangle(cornerRadius: 12))

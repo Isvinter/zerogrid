@@ -4,7 +4,7 @@
 //! drops only the access, and the entries stay. Passwords and codes only pass
 //! through here: they are never kept, logged or put into an error.
 
-use core_app::{AccountsOverview, SessionState, SignIn};
+use core_app::{AccountsOverview, AppError, SessionState, SignIn};
 use core_sync::link::{CodeLink, parse_code_link};
 
 use crate::{CoreApp, CoreError};
@@ -136,6 +136,25 @@ impl CoreApp {
     /// `disconnected`, and a later sign-in of the same user connects it again.
     pub fn account_sign_out(&self) -> Result<(), CoreError> {
         Ok(self.app.sign_out_device()?)
+    }
+
+    /// Asks the server whether this phone's access still holds, for the page
+    /// "Konto" when it opens: an access the server no longer knows (the
+    /// phone was signed out in Base) is dropped here, and the status says
+    /// `disconnected`. Blocks until the server answered or failed.
+    ///
+    /// Without access, or when the server cannot be reached or answers
+    /// otherwise, the status comes back as it is; only a locked account and
+    /// a failure of the storage are errors.
+    pub fn account_check(&self) -> Result<AccountStatus, CoreError> {
+        match self.app.account_devices() {
+            Ok(_)
+            | Err(AppError::NotSignedIn)
+            | Err(AppError::AccountGone)
+            | Err(AppError::Sync(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.account_status()
     }
 
     /// What a scanned QR code or a pasted text is.
@@ -382,6 +401,57 @@ mod tests {
         // Clearing the address does not make the account lose its access.
         app.set_server_source(String::new()).unwrap();
         assert_eq!(app.account_status().unwrap().state, "signed_in");
+    }
+
+    #[test]
+    fn the_check_notices_a_phone_signed_out_elsewhere() {
+        let dir = Dir::new("check");
+        let server = server(&dir.sub("a"));
+        let phone = open(&dir.sub("phone"));
+        phone.set_server_source(server.url.clone()).unwrap();
+        let invite = invite(&server, "alex");
+        phone
+            .account_redeem_invite(invite, PASSWORD.into(), "Phone".into(), false)
+            .unwrap();
+        // Nothing changed at the server: the check keeps the access.
+        assert_eq!(phone.account_check().unwrap().state, "signed_in");
+
+        // Another device of the same user signs the phone out.
+        let other = open(&dir.sub("other"));
+        other.set_server_source(server.url.clone()).unwrap();
+        other
+            .account_sign_in("alex".into(), PASSWORD.into(), "Other".into(), false)
+            .unwrap();
+        let devices = other.app.account_devices().unwrap();
+        let theirs = devices.iter().find(|d| !d.current).unwrap();
+        other.app.remove_account_device(theirs.id).unwrap();
+
+        // The local status alone does not know yet; the check does.
+        assert_eq!(phone.account_status().unwrap().state, "signed_in");
+        let status = phone.account_check().unwrap();
+        assert_eq!(
+            (status.state.as_str(), status.login.as_str()),
+            ("disconnected", "alex")
+        );
+        // Without access, the check asks nobody and says the same.
+        assert_eq!(phone.account_check().unwrap().state, "disconnected");
+    }
+
+    #[test]
+    fn the_check_without_the_server_keeps_the_access() {
+        let dir = Dir::new("check-off");
+        let server = server(&dir.sub("a"));
+        let phone = open(&dir.sub("phone"));
+        phone.set_server_source(server.url.clone()).unwrap();
+        let invite = invite(&server, "alex");
+        phone
+            .account_redeem_invite(invite, PASSWORD.into(), "Phone".into(), false)
+            .unwrap();
+        drop(server);
+        assert_eq!(phone.account_check().unwrap().state, "signed_in");
+        // And without any account, too.
+        let empty = open(&dir.sub("empty"));
+        assert_eq!(empty.account_check().unwrap().state, "no_account");
     }
 
     fn fix(i: i64) -> crate::FixInput {
