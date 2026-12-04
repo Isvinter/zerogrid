@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use core_storage::{
-    DeviceRow, FlightFields, FlightRow, MediaKind, MediaSource, NewMedia, OwnedCounts,
+    AccountRow, DeviceRow, FlightFields, FlightRow, MediaKind, MediaSource, NewMedia, OwnedCounts,
     RecordingRow, Scope, Storage, StorageError, SyncedRoute, TrackState, UploadRow,
 };
 use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
@@ -690,6 +690,88 @@ fn claim_gives_everything_unowned_to_one() {
     assert!(db.is_apart(unowned.recording, unowned.flight).unwrap());
 
     assert_eq!(snapshot(&mut db, Scope::Owner(kim()), &kim_ids), kim_before);
+}
+
+fn account(user: Uuid) -> AccountRow {
+    AccountRow {
+        user_id: user,
+        login: "alex".into(),
+        display: "Alex".into(),
+        server: "http://192.0.2.1:8080".into(),
+        device_id: Uuid::from_u128(0xd1),
+        token: None,
+        verifier: None,
+        cursor: 0,
+        added_at: 1,
+        last_login_at: None,
+    }
+}
+
+/// Every create there is under the scope of `db`; all of them must fail with
+/// `NoOwner`.
+fn nothing_is_created(db: &mut Storage) {
+    let no_owner = |result: Result<(), StorageError>| {
+        assert!(matches!(result, Err(StorageError::NoOwner)), "{result:?}");
+    };
+    let created = db.create_track(None, Activity::Hike, TrackState::Finished, 1);
+    no_owner(created.map(|_| ()));
+    let (segments, track) = one_segment();
+    no_owner(
+        db.import_track(&track, Activity::Hike, &TrackStats::default(), 1)
+            .map(|_| ()),
+    );
+    no_owner(db.import_track_with_ids(
+        Uuid::now_v7(),
+        &segments,
+        &track,
+        Activity::Hike,
+        &TrackStats::default(),
+        1,
+    ));
+    no_owner(db.save_route("R", "hike", 1.0, None, "{}", 1).map(|_| ()));
+    no_owner(db.put_synced_route(Uuid::now_v7(), &synced_route(), 1));
+    no_owner(db.add_recording(&recording(Uuid::now_v7(), None)));
+    let device_id = Uuid::now_v7();
+    no_owner(db.save_transfer_device(&device(device_id)));
+    no_owner(db.save_transfer_upload(&upload(Uuid::now_v7(), device_id)));
+}
+
+#[test]
+fn with_an_account_nothing_is_created_without_owner() {
+    // Without accounts, creating without owner works: `world` does it.
+    let (mut db, _) = world();
+    db.save_account(&account(alex())).unwrap();
+    db.claim_unowned(alex()).unwrap();
+    let none = OwnedCounts {
+        tours: 0,
+        routes: 0,
+        flights: 0,
+    };
+    assert_eq!(db.unowned_counts().unwrap(), none);
+
+    // Such as an import that read its owner before the first sign-in.
+    db.set_scope(Scope::Unowned);
+    nothing_is_created(&mut db);
+    let inside = db.transaction(|db| {
+        nothing_is_created(db);
+        Ok::<_, StorageError>(())
+    });
+    assert!(inside.is_ok());
+    assert_eq!(db.unowned_counts().unwrap(), none);
+    assert!(
+        db.list_tracks().unwrap().is_empty(),
+        "something was created"
+    );
+    assert!(db.deleted_tracks().unwrap().is_empty());
+    assert!(db.list_routes().unwrap().is_empty());
+    assert!(db.recordings().unwrap().is_empty());
+    assert!(db.list_transfer_devices().unwrap().is_empty());
+    assert!(db.list_transfer_uploads().unwrap().is_empty());
+
+    // The account itself creates as before.
+    db.set_scope(Scope::Owner(alex()));
+    let route = db.save_route("R", "hike", 1.0, None, "{}", 2).unwrap();
+    assert!(db.list_routes().unwrap().iter().any(|r| r.id == route));
 }
 
 #[test]

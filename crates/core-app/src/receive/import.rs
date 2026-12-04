@@ -458,7 +458,8 @@ impl From<io::Error> for Failure {
 
 /// Imports an upload or carries out its answer, stores the result and tells
 /// the listener. If not even a failure can be stored, the upload stays as it
-/// is, and the next receiver opened tries again.
+/// is, and the next receiver opened tries again. One that the first sign-in
+/// took over while it was imported is tried again at once.
 fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
     let found = shared.inner().storage.transfer_upload(id);
     let upload = match found.and_then(|row| row.map(Upload::read).transpose()) {
@@ -471,17 +472,22 @@ fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
     let imported = catch_unwind(AssertUnwindSafe(|| {
         import(shared, free_space, &upload, owner)
     }));
-    let stored = imported
-        .unwrap_or_else(|_| {
-            let reason = "the import panicked";
-            Err(Failure::new(TransferError::Internal, reason))
-        })
-        .or_else(|failure| {
-            let reason = format!("something received was not imported: {}", failure.reason);
-            let stored = store_failure(shared, &upload, &failure, owner);
-            tell_error(shared, &reason);
-            stored
-        });
+    let imported = imported.unwrap_or_else(|_| {
+        let reason = "the import panicked";
+        Err(Failure::new(TransferError::Internal, reason))
+    });
+    if imported.is_err() && claimed_meanwhile(shared, &upload) {
+        // Nothing is created without owner after the first sign-in: tried
+        // again at once, for the owner it has now. That happens only once.
+        shared.imports.add(&upload);
+        return;
+    }
+    let stored = imported.or_else(|failure| {
+        let reason = format!("something received was not imported: {}", failure.reason);
+        let stored = store_failure(shared, &upload, &failure, owner);
+        tell_error(shared, &reason);
+        stored
+    });
     match stored {
         Ok(stored) => {
             if stored.ended {
@@ -497,6 +503,12 @@ fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
             tell_error(shared, &reason);
         }
     }
+}
+
+/// Whether the first sign-in gave `upload`, read without owner, one since.
+fn claimed_meanwhile(shared: &Shared, upload: &Upload) -> bool {
+    let now = shared.inner().storage.transfer_upload(upload.row.id);
+    upload.row.owner.is_none() && matches!(now, Ok(Some(row)) if row.owner.is_some())
 }
 
 /// What is left to do once a result is stored.
@@ -897,16 +909,20 @@ mod tests {
 
     /// Hands a package over to the import, like `finish`.
     fn hand_over(app: &App, tour: Uuid, zip: &Path, created_at: i64) -> Uuid {
-        let bytes = fs::read(zip).unwrap();
+        hand_over_bytes(app, "tour", tour, &fs::read(zip).unwrap(), created_at)
+    }
+
+    /// Hands a package of `kind` about `item` over to the import.
+    fn hand_over_bytes(app: &App, kind: &str, item: Uuid, bytes: &[u8], created_at: i64) -> Uuid {
         let mut upload = Upload {
             row: UploadRow {
                 id: Uuid::now_v7(),
                 device_id: Uuid::nil(),
                 device_name: "T".into(),
-                kind: "tour".into(),
-                item_id: tour,
+                kind: kind.into(),
+                item_id: item,
                 size: bytes.len() as u64,
-                sha256: crate::wire::sha256(&bytes),
+                sha256: crate::wire::sha256(bytes),
                 received: bytes.len() as u64,
                 state_json: String::new(),
                 answer: None,
@@ -934,6 +950,89 @@ mod tests {
     fn state(app: &App, id: Uuid) -> UploadState {
         let row = app.shared.inner().storage.transfer_upload(id).unwrap();
         Upload::read(row.unwrap()).unwrap().stored.state
+    }
+
+    const ALEX: Uuid = Uuid::from_u128(0xa1);
+
+    /// What the first sign-in of `user` stores, as `store_session` does.
+    fn claim(shared: &Shared, user: Uuid) {
+        let row = core_storage::AccountRow {
+            user_id: user,
+            login: "alex".into(),
+            display: "Alex".into(),
+            server: "http://192.0.2.1:8080".into(),
+            device_id: Uuid::from_u128(0xd1),
+            token: None,
+            verifier: None,
+            cursor: 0,
+            added_at: 1,
+            last_login_at: None,
+        };
+        let mut inner = shared.inner();
+        let claimed = inner.storage.transaction(|storage| {
+            storage.save_account(&row)?;
+            storage.claim_unowned(user)
+        });
+        claimed.unwrap();
+        inner.storage.set_scope(Scope::Owner(user));
+    }
+
+    fn unowned_tours_and_flights(app: &App) -> (u64, u64) {
+        let counts = app.shared.inner().storage.unowned_counts().unwrap();
+        (counts.tours, counts.flights)
+    }
+
+    #[test]
+    fn a_tour_received_while_the_first_account_claims_goes_to_it() {
+        let (trail, base) = (Dir::new("claim-trail"), Dir::new("claim-base"));
+        let (tour, zip) = package(&trail);
+        let app = base.open();
+        // No receiver: nothing works on it but this test.
+        let id = hand_over(&app, tour, &zip, 1);
+        let row = app.shared.inner().storage.transfer_upload(id).unwrap();
+        let upload = Upload::read(row.unwrap()).unwrap();
+        // As `work_on` and `import` do: the owner is read once, before the
+        // import ...
+        let owner = scope_of(upload.row.owner);
+        assert_eq!(owner, Scope::Unowned);
+        assert!(matches!(
+            supersede_others(&app.shared, &upload, owner),
+            Ok(true)
+        ));
+        // ... and the first sign-in claims while the files are copied.
+        claim(&app.shared, ALEX);
+        let package = app.shared.package_path(id);
+        let imported = import_tour_in(&app.shared, &package, ImportMode::Default, Some(owner));
+        assert_eq!(unowned_tours_and_flights(&app), (0, 0));
+        assert!(
+            matches!(imported, Err(AppError::Storage(StorageError::NoOwner))),
+            "{imported:?}"
+        );
+
+        // Tried again, it goes to the new owner.
+        work_on(&app.shared, &options().free_space, id);
+        assert_eq!(state(&app, id), UploadState::Done { missing: 0 });
+        assert!(app.list_tracks().unwrap().iter().any(|t| t.id == tour));
+        assert_eq!(unowned_tours_and_flights(&app), (0, 0));
+    }
+
+    #[test]
+    fn a_flight_received_while_the_first_account_claims_goes_to_it() {
+        const GAGGLE: &[u8] = include_bytes!("../../../../fixtures/flights/gaggle.igc");
+        let base = Dir::new("claim-flight-base");
+        let app = base.open();
+        let shared = Arc::clone(&app.shared);
+        // Between reading the upload's owner and storing the flight.
+        *app.shared.before_flight.lock().unwrap() = Some(Box::new(move || claim(&shared, ALEX)));
+        let receiver = app.receiver(options()).unwrap();
+        let recording = core_transfer::recording_id(&crate::wire::sha256(GAGGLE));
+        let id = hand_over_bytes(&app, KIND_FLIGHT, recording, GAGGLE, 1);
+        assert!(receiver.wait_idle(LONG));
+        assert!(app.shared.before_flight.lock().unwrap().is_none());
+        assert_eq!(unowned_tours_and_flights(&app), (0, 0));
+        assert_eq!(state(&app, id), UploadState::Done { missing: 0 });
+        let recordings = app.shared.inner().storage.recordings().unwrap();
+        assert!(recordings.iter().any(|row| row.id == recording));
     }
 
     #[test]

@@ -10,7 +10,8 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::scope::Scope;
+use crate::scope::{Scope, refuse_foreign};
+use crate::transaction::atomic;
 use crate::{Storage, StorageError};
 
 /// How a flight began.
@@ -320,12 +321,15 @@ impl Storage {
     /// Stores a recording at the end of the order; `row.seq` is ignored.
     /// [`StorageError::OtherOwner`] if the id is taken by another owner's one.
     pub fn add_recording(&mut self, row: &RecordingRow) -> Result<(), StorageError> {
-        let owner = self.scope.new_owner()?;
-        self.refuse_foreign("flight_recordings", row.id)?;
-        self.refuse_foreign_flight(row)?;
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "flight_recordings", row.id)?;
+        if let Some(track) = row.flight {
+            refuse_foreign(&tx, self.scope, "tracks", track)?;
+        }
         let values = recording_params(row);
         let owner: Box<dyn rusqlite::ToSql> = Box::new(owner);
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO flight_recordings (id, sha256, track_id, waiting, asked, deleted,
                  file_name, device, pilot, glider, damaged, first_ms, last_ms,
                  detected_start_ms, detected_end_ms, note, start_ms, end_ms, owner)
@@ -333,6 +337,7 @@ impl Storage {
                  ?17, ?18, ?19)",
             rusqlite::params_from_iter(values.iter().chain([&owner])),
         )?;
+        tx.commit()?;
         Ok(())
     }
 

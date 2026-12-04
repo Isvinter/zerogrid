@@ -18,7 +18,9 @@ pub enum StorageError {
     Corrupt(String),
     #[error("invalid request: {0}")]
     Invalid(String),
-    /// Nobody is signed in, so nothing can be created.
+    /// Nobody is signed in, so nothing can be created. Also for an entry
+    /// without owner on a device that has an account: its creator read the
+    /// scope before the first sign-in and may try again.
     #[error("no one is signed in")]
     NoOwner,
     /// The id is taken by an entry of another owner.

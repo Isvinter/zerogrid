@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::StorageError;
 use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
-use crate::scope::Scope;
+use crate::scope::{Scope, refuse_foreign};
 use crate::transaction::atomic;
 
 /// Life cycle of a track.
@@ -131,10 +131,11 @@ impl Storage {
         state: TrackState,
         now_ms: i64,
     ) -> Result<Uuid, StorageError> {
-        let owner = self.scope.new_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
         let id = Uuid::now_v7();
         let ended_at = (state == TrackState::Finished).then_some(now_ms);
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO tracks (id, name, activity, state, ended_at, created_at, updated_at, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
             params![
@@ -147,6 +148,7 @@ impl Storage {
                 owner
             ],
         )?;
+        tx.commit()?;
         Ok(id)
     }
 
@@ -177,9 +179,9 @@ impl Storage {
         now_ms: i64,
     ) -> Result<(), StorageError> {
         check_segment_ids(segment_ids, track)?;
-        let owner = self.scope.new_owner()?;
-        self.refuse_foreign("tracks", id)?;
         let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "tracks", id)?;
         tx.execute(
             "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, created_at,
                  updated_at, owner)
@@ -647,9 +649,10 @@ impl Storage {
         plan_json: &str,
         now_ms: i64,
     ) -> Result<Uuid, StorageError> {
-        let owner = self.scope.new_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
         let id = Uuid::now_v7();
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
                  updated_at, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
@@ -657,6 +660,7 @@ impl Storage {
                 id, name, profile, distance_m, ascent_m, plan_json, now_ms, owner
             ],
         )?;
+        tx.commit()?;
         Ok(id)
     }
 
@@ -779,9 +783,10 @@ impl Storage {
         route: &SyncedRoute<'_>,
         now_ms: i64,
     ) -> Result<(), StorageError> {
-        let owner = self.scope.new_owner()?;
-        self.refuse_foreign("routes", id)?;
-        self.conn.execute(
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "routes", id)?;
+        tx.execute(
             "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
                                  updated_at, rev, synced_rev, source_rev, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, 1, ?8, ?9)
@@ -803,6 +808,7 @@ impl Storage {
                 owner
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

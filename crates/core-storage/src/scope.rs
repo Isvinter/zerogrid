@@ -5,7 +5,7 @@
 //! Every query of these tables takes its condition from [`Scope::owns`] or
 //! [`Scope::owns_track`], the one place that turns a scope into SQL.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -14,7 +14,8 @@ use crate::{Storage, StorageError};
 /// Whose entries the storage sees and writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// Entries of no account: a device that never signed in.
+    /// Entries of no account: a device that never signed in. Creating fails
+    /// with `StorageError::NoOwner` once the device has an account.
     Unowned,
     Owner(Uuid),
     /// Signed out: reads find nothing, creating fails with `StorageError::NoOwner`.
@@ -53,10 +54,26 @@ impl Scope {
         )
     }
 
-    /// The owner new entries get.
-    pub(crate) fn new_owner(self) -> Result<Option<Uuid>, StorageError> {
+    /// The owner new entries get. `conn` is the transaction of the create.
+    ///
+    /// Once the device has an account, nothing more is created without
+    /// owner: the first sign-in gave all such entries to its account, and one
+    /// created after that would be nobody's and offered to the next account
+    /// that signs in. This is an import that read its owner before that sign-in
+    /// (`StorageError::NoOwner`); tried again, it reads the new one. Checked in
+    /// the transaction of the create, so a claim cannot come in between.
+    pub(crate) fn new_owner(self, conn: &Connection) -> Result<Option<Uuid>, StorageError> {
         match self {
-            Scope::Unowned => Ok(None),
+            Scope::Unowned => {
+                let accounts: bool =
+                    conn.query_row("SELECT EXISTS (SELECT 1 FROM accounts)", [], |row| {
+                        row.get(0)
+                    })?;
+                match accounts {
+                    true => Err(StorageError::NoOwner),
+                    false => Ok(None),
+                }
+            }
             Scope::Owner(user) => Ok(Some(user)),
             Scope::Nobody => Err(StorageError::NoOwner),
         }
@@ -147,17 +164,26 @@ impl Storage {
     /// Fails with [`StorageError::OtherOwner`] if `table` has a row `id` of
     /// another owner than the scope's. `table` is one of [`OWNED_TABLES`].
     pub(crate) fn refuse_foreign(&self, table: &str, id: Uuid) -> Result<(), StorageError> {
-        let sql = format!(
-            "SELECT 1 FROM {table} WHERE id = ?1 AND NOT ({})",
-            self.scope.owns("owner")
-        );
-        let foreign: Option<i64> = self
-            .conn
-            .query_row(&sql, params![id], |row| row.get(0))
-            .optional()?;
-        match foreign {
-            Some(_) => Err(StorageError::OtherOwner),
-            None => Ok(()),
-        }
+        refuse_foreign(&self.conn, self.scope, table, id)
+    }
+}
+
+/// [`Storage::refuse_foreign`] in `conn`, such as a transaction, for `scope`.
+pub(crate) fn refuse_foreign(
+    conn: &Connection,
+    scope: Scope,
+    table: &str,
+    id: Uuid,
+) -> Result<(), StorageError> {
+    let sql = format!(
+        "SELECT 1 FROM {table} WHERE id = ?1 AND NOT ({})",
+        scope.owns("owner")
+    );
+    let foreign: Option<i64> = conn
+        .query_row(&sql, params![id], |row| row.get(0))
+        .optional()?;
+    match foreign {
+        Some(_) => Err(StorageError::OtherOwner),
+        None => Ok(()),
     }
 }

@@ -13,6 +13,8 @@ use core_track::{Activity, SegmentReason};
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
+use crate::scope::refuse_foreign;
+use crate::transaction::atomic;
 use crate::{Storage, StorageError};
 
 /// A device (Trail) paired with this Base.
@@ -251,9 +253,10 @@ impl Storage {
     /// Stores a device of the scope, replacing the one with the same id.
     /// [`StorageError::OtherOwner`] if that one is another owner's.
     pub fn save_transfer_device(&mut self, device: &DeviceRow) -> Result<(), StorageError> {
-        let owner = self.scope.new_owner()?;
-        self.refuse_foreign("transfer_devices", device.id)?;
-        self.conn.execute(
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "transfer_devices", device.id)?;
+        tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO transfer_devices ({DEVICE_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
@@ -268,6 +271,7 @@ impl Storage {
                 owner
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -337,9 +341,10 @@ impl Storage {
     /// Stores an upload of the scope, replacing the one with the same id.
     /// [`StorageError::OtherOwner`] if that one is another owner's.
     pub fn save_transfer_upload(&mut self, upload: &UploadRow) -> Result<(), StorageError> {
-        let owner = self.scope.new_owner()?;
-        self.refuse_foreign("transfer_uploads", upload.id)?;
-        self.conn.execute(
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "transfer_uploads", upload.id)?;
+        tx.execute(
             &format!(
                 "INSERT OR REPLACE INTO transfer_uploads ({UPLOAD_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
@@ -360,6 +365,7 @@ impl Storage {
                 owner
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

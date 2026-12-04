@@ -12,7 +12,7 @@ use common::{open, temp_dir};
 use core_app::{
     AccountInfo, AppError, AppKind, OwnedCounts, SessionState, SignIn, SyncError, Unlocked,
 };
-use core_storage::Storage;
+use core_storage::{Scope, Storage};
 use core_sync::client::AccountClient;
 use core_sync::wire::{AppKind as WireApp, ChangePassword, Login, NewDevice, Session};
 use core_track::Activity;
@@ -708,6 +708,42 @@ fn sharing_works_while_signed_out() {
     assert_eq!(app.regions().unwrap(), overview);
     // Routes are entries of an account, like tours.
     assert!(app.shared_routes().unwrap().is_empty());
+}
+
+/// The home network share has no sign-in: it hands out the routes of the
+/// account signed in at Base, to any phone, and none while nobody is.
+#[test]
+fn sharing_hands_out_the_routes_of_the_signed_in_account() {
+    let world = World::new("sharing-routes");
+    let server = world.server("server");
+    let app = world.app();
+    app.set_account_server(&server.url()).unwrap();
+    let alex = join(&app, &server, "alex");
+    app.lock().unwrap();
+    let kim = join(&app, &server, "kim");
+    app.lock().unwrap();
+    let route = |user: Uuid, name: &str| {
+        let mut storage = Storage::open(&world.app_dir().join("app.sqlite")).unwrap();
+        storage.set_scope(Scope::Owner(user));
+        storage
+            .save_route(name, "hike", 1000.0, None, "{}", 1)
+            .unwrap()
+    };
+    let alex_route = route(alex.user_id, "Alex");
+    let kim_route = route(kim.user_id, "Kim");
+    let shared = || -> Vec<Uuid> {
+        let routes = app.shared_routes().unwrap();
+        routes.into_iter().map(|route| route.id).collect()
+    };
+    assert_eq!(shared(), Vec::<Uuid>::new());
+
+    app.unlock(alex.user_id, PASSWORD).unwrap();
+    assert_eq!(shared(), vec![alex_route]);
+    assert!(app.shared_route(kim_route).is_err());
+
+    app.lock().unwrap();
+    app.unlock(kim.user_id, PASSWORD).unwrap();
+    assert_eq!(shared(), vec![kim_route]);
 }
 
 #[test]
