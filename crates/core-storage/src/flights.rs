@@ -10,6 +10,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::scope::Scope;
 use crate::{Storage, StorageError};
 
 /// How a flight began.
@@ -95,8 +96,14 @@ const FLIGHT_COLUMNS: &str = "f.track_id, f.by_hand, f.confirmed, f.date, f.star
     f.pilot, f.glider, f.launch, f.launch_text, f.takeoff_site, f.landing_site, f.active,
     f.data_json, f.edited_at";
 
-const FLIGHT_LIVE: &str =
-    "FROM flights f JOIN tracks t ON t.id = f.track_id WHERE t.deleted_at IS NULL";
+/// The flights of live tracks of the scope.
+fn flight_live(scope: Scope) -> String {
+    format!(
+        "FROM flights f JOIN tracks t ON t.id = f.track_id
+         WHERE t.deleted_at IS NULL AND {}",
+        scope.owns("t.owner")
+    )
+}
 
 const RECORDING_COLUMNS: &str = "id, sha256, track_id, waiting, asked, deleted, file_name, device,
     pilot, glider, damaged, first_ms, last_ms, detected_start_ms, detected_end_ms, note,
@@ -226,8 +233,12 @@ fn recording_params(row: &RecordingRow) -> [Box<dyn rusqlite::ToSql + '_>; 18] {
 }
 
 impl Storage {
-    /// Stores a flight, replacing the row of the same track. The track must exist.
+    /// Stores a flight, replacing the row of the same track. The track must
+    /// exist and be of the scope, else [`StorageError::NotFound`].
     pub fn put_flight(&mut self, row: &FlightRow) -> Result<(), StorageError> {
+        if self.track_presence(row.track_id)? == crate::Presence::Absent {
+            return Err(StorageError::NotFound(row.track_id));
+        }
         let (launch, launch_text) = launch_columns(&row.fields.launch);
         let hand = row.hand.as_ref();
         self.conn.execute(
@@ -258,7 +269,8 @@ impl Storage {
 
     /// The flight of a track that is not deleted.
     pub fn flight(&self, track: Uuid) -> Result<Option<FlightRow>, StorageError> {
-        let sql = format!("SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE} AND f.track_id = ?1");
+        let live = flight_live(self.scope);
+        let sql = format!("SELECT {FLIGHT_COLUMNS} {live} AND f.track_id = ?1");
         self.conn
             .query_row(&sql, [track], flight_of)
             .optional()?
@@ -267,7 +279,8 @@ impl Storage {
 
     /// The flights whose tracks are not deleted.
     pub fn flights(&self) -> Result<Vec<FlightRow>, StorageError> {
-        let sql = format!("SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE} ORDER BY f.track_id");
+        let live = flight_live(self.scope);
+        let sql = format!("SELECT {FLIGHT_COLUMNS} {live} ORDER BY f.track_id");
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], flight_of)?;
         rows.map(|row| row?).collect()
@@ -275,7 +288,8 @@ impl Storage {
 
     /// Like [`Storage::flights`], without those whose row is damaged.
     pub fn readable_flights(&self) -> Result<Vec<FlightRow>, StorageError> {
-        let sql = format!("SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE} ORDER BY f.track_id");
+        let live = flight_live(self.scope);
+        let sql = format!("SELECT {FLIGHT_COLUMNS} {live} ORDER BY f.track_id");
         let mut stmt = self.conn.prepare(&sql)?;
         readable(stmt.query_map([], flight_of)?).collect()
     }
@@ -283,15 +297,19 @@ impl Storage {
     /// The greatest `edited_at` of all flights, deleted and damaged ones
     /// included, as far as it can be read.
     pub fn last_flight_edit(&self) -> Result<Option<i64>, StorageError> {
-        let sql = "SELECT MAX(edited_at) FROM flights WHERE typeof(edited_at) = 'integer'";
-        Ok(self.conn.query_row(sql, [], |row| row.get(0))?)
+        let sql = format!(
+            "SELECT MAX(edited_at) FROM flights WHERE typeof(edited_at) = 'integer' AND {}",
+            self.scope.owns_track("track_id")
+        );
+        Ok(self.conn.query_row(&sql, [], |row| row.get(0))?)
     }
 
     /// The flight edited last of those whose row can be read; of equal times
     /// the one with the greater track id.
     pub fn last_edited_flight(&self) -> Result<Option<FlightRow>, StorageError> {
+        let live = flight_live(self.scope);
         let sql = format!(
-            "SELECT {FLIGHT_COLUMNS} {FLIGHT_LIVE}
+            "SELECT {FLIGHT_COLUMNS} {live}
              ORDER BY f.edited_at DESC, f.track_id DESC"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -300,15 +318,19 @@ impl Storage {
     }
 
     /// Stores a recording at the end of the order; `row.seq` is ignored.
+    /// [`StorageError::OtherOwner`] if the id is taken by another owner's one.
     pub fn add_recording(&mut self, row: &RecordingRow) -> Result<(), StorageError> {
+        let owner = self.scope.new_owner()?;
+        self.refuse_foreign("flight_recordings", row.id)?;
         let values = recording_params(row);
+        let owner: Box<dyn rusqlite::ToSql> = Box::new(owner);
         self.conn.execute(
             "INSERT INTO flight_recordings (id, sha256, track_id, waiting, asked, deleted,
                  file_name, device, pilot, glider, damaged, first_ms, last_ms,
-                 detected_start_ms, detected_end_ms, note, start_ms, end_ms)
+                 detected_start_ms, detected_end_ms, note, start_ms, end_ms, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18)",
-            rusqlite::params_from_iter(values.iter()),
+                 ?17, ?18, ?19)",
+            rusqlite::params_from_iter(values.iter().chain([&owner])),
         )?;
         Ok(())
     }
@@ -317,11 +339,15 @@ impl Storage {
     pub fn update_recording(&mut self, row: &RecordingRow) -> Result<(), StorageError> {
         let values = recording_params(row);
         let changed = self.conn.execute(
-            "UPDATE flight_recordings SET sha256 = ?2, track_id = ?3, waiting = ?4, asked = ?5,
-                 deleted = ?6, file_name = ?7, device = ?8, pilot = ?9, glider = ?10,
-                 damaged = ?11, first_ms = ?12, last_ms = ?13, detected_start_ms = ?14,
-                 detected_end_ms = ?15, note = ?16, start_ms = ?17, end_ms = ?18
-             WHERE id = ?1",
+            &format!(
+                "UPDATE flight_recordings SET sha256 = ?2, track_id = ?3, waiting = ?4,
+                     asked = ?5, deleted = ?6, file_name = ?7, device = ?8, pilot = ?9,
+                     glider = ?10, damaged = ?11, first_ms = ?12, last_ms = ?13,
+                     detected_start_ms = ?14, detected_end_ms = ?15, note = ?16,
+                     start_ms = ?17, end_ms = ?18
+                 WHERE id = ?1 AND {}",
+                self.scope.owns("owner")
+            ),
             rusqlite::params_from_iter(values.iter()),
         )?;
         if changed == 0 {
@@ -332,7 +358,10 @@ impl Storage {
 
     /// A recording, also a deleted one.
     pub fn recording(&self, id: Uuid) -> Result<Option<RecordingRow>, StorageError> {
-        let sql = format!("SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE id = ?1");
+        let sql = format!(
+            "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE id = ?1 AND {}",
+            self.scope.owns("owner")
+        );
         self.conn
             .query_row(&sql, [id], recording_of)
             .optional()?
@@ -342,7 +371,9 @@ impl Storage {
     /// The recordings that are not deleted, in the order they were added.
     pub fn recordings(&self) -> Result<Vec<RecordingRow>, StorageError> {
         let sql = format!(
-            "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE deleted = 0 ORDER BY seq"
+            "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE deleted = 0 AND {}
+             ORDER BY seq",
+            self.scope.owns("owner")
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], recording_of)?;
@@ -352,7 +383,9 @@ impl Storage {
     /// Like [`Storage::recordings`], without those whose row is damaged.
     pub fn readable_recordings(&self) -> Result<Vec<RecordingRow>, StorageError> {
         let sql = format!(
-            "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE deleted = 0 ORDER BY seq"
+            "SELECT {RECORDING_COLUMNS} FROM flight_recordings WHERE deleted = 0 AND {}
+             ORDER BY seq",
+            self.scope.owns("owner")
         );
         let mut stmt = self.conn.prepare(&sql)?;
         readable(stmt.query_map([], recording_of)?).collect()
@@ -362,7 +395,8 @@ impl Storage {
     pub fn recordings_of(&self, flight: Uuid) -> Result<Vec<RecordingRow>, StorageError> {
         let sql = format!(
             "SELECT {RECORDING_COLUMNS} FROM flight_recordings
-             WHERE deleted = 0 AND track_id = ?1 ORDER BY seq"
+             WHERE deleted = 0 AND track_id = ?1 AND {} ORDER BY seq",
+            self.scope.owns("owner")
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([flight], recording_of)?;
@@ -373,9 +407,10 @@ impl Storage {
     /// its row. If one of these cannot be read, this is an error, so a
     /// recording that is missing here is certain to have no row.
     pub fn recording_states(&self) -> Result<HashMap<Uuid, bool>, StorageError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, deleted FROM flight_recordings")?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, deleted FROM flight_recordings WHERE {}",
+            self.scope.owns("owner")
+        ))?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.map(|row| match row? {
             (id, 0) => Ok((id, false)),
@@ -388,25 +423,35 @@ impl Storage {
     /// The ids of all recordings of a flight that can be read, also of damaged
     /// and deleted ones, in the order they were added.
     pub fn recording_ids_of(&self, flight: Uuid) -> Result<Vec<Uuid>, StorageError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM flight_recordings WHERE track_id = ?1 ORDER BY seq")?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id FROM flight_recordings WHERE track_id = ?1 AND {} ORDER BY seq",
+            self.scope.owns("owner")
+        ))?;
         readable(stmt.query_map([flight], |row| Ok(row.get(0).map_err(Into::into)))?).collect()
     }
 
     /// Remembers that the pilot said a recording is not of this flight.
+    /// Nothing for a track of another owner.
     pub fn set_apart(&mut self, recording: Uuid, track: Uuid) -> Result<(), StorageError> {
         self.conn.execute(
-            "INSERT OR IGNORE INTO flight_apart (recording_id, track_id) VALUES (?1, ?2)",
+            &format!(
+                "INSERT OR IGNORE INTO flight_apart (recording_id, track_id)
+                 SELECT ?1, ?2 WHERE {}",
+                self.scope.not_foreign_track("?2")
+            ),
             params![recording, track],
         )?;
         Ok(())
     }
 
-    /// Forgets all answers about a recording.
+    /// Forgets all answers about a recording, but those about tracks of
+    /// another owner.
     pub fn clear_apart(&mut self, recording: Uuid) -> Result<(), StorageError> {
         self.conn.execute(
-            "DELETE FROM flight_apart WHERE recording_id = ?1",
+            &format!(
+                "DELETE FROM flight_apart WHERE recording_id = ?1 AND {}",
+                self.scope.not_foreign_track("track_id")
+            ),
             [recording],
         )?;
         Ok(())
@@ -416,7 +461,10 @@ impl Storage {
         let found: Option<i64> = self
             .conn
             .query_row(
-                "SELECT 1 FROM flight_apart WHERE recording_id = ?1 AND track_id = ?2",
+                &format!(
+                    "SELECT 1 FROM flight_apart WHERE recording_id = ?1 AND track_id = ?2 AND {}",
+                    self.scope.not_foreign_track("track_id")
+                ),
                 params![recording, track],
                 |row| row.get(0),
             )
@@ -429,9 +477,10 @@ impl Storage {
     /// Tracks whose own activity cannot be read are left out.
     pub fn track_activities(&self) -> Result<HashMap<Uuid, Vec<Activity>>, StorageError> {
         let mut result = HashMap::new();
-        let mut tracks = self
-            .conn
-            .prepare("SELECT id, activity FROM tracks WHERE deleted_at IS NULL")?;
+        let mut tracks = self.conn.prepare(&format!(
+            "SELECT id, activity FROM tracks WHERE deleted_at IS NULL AND {}",
+            self.scope.owns("owner")
+        ))?;
         let own = tracks.query_map([], |row| Ok(Ok((row.get(0)?, row.get(1)?))))?;
         let own: Vec<(Uuid, String)> = readable(own).collect::<Result<_, _>>()?;
         let mut sections = self.conn.prepare(

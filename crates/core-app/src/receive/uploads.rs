@@ -672,6 +672,7 @@ impl Receiver {
                 answer: None,
                 created_at,
                 updated_at: now_ms,
+                owner: None,
             },
             stored: Stored {
                 state: UploadState::Receiving { offset: 0 },
@@ -919,6 +920,7 @@ pub(super) mod tests {
                 key: [1; 32],
                 paired_at: 0,
                 last_sent_at: None,
+                owner: None,
             };
             let upload = Upload {
                 row: UploadRow {
@@ -934,6 +936,7 @@ pub(super) mod tests {
                     answer: None,
                     created_at: 0,
                     updated_at: 0,
+                    owner: None,
                 },
                 stored: Stored {
                     state: UploadState::Receiving { offset: 0 },

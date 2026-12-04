@@ -890,6 +890,7 @@ mod tests {
                 answer: None,
                 created_at,
                 updated_at: 0,
+                owner: None,
             },
             stored: crate::receive::uploads::Stored {
                 state: UploadState::Importing,

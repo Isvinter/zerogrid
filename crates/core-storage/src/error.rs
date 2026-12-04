@@ -18,6 +18,12 @@ pub enum StorageError {
     Corrupt(String),
     #[error("invalid request: {0}")]
     Invalid(String),
+    /// Nobody is signed in, so nothing can be created.
+    #[error("no one is signed in")]
+    NoOwner,
+    /// The id is taken by an entry of another owner.
+    #[error("the id belongs to an entry of another account")]
+    OtherOwner,
 }
 
 impl StorageError {

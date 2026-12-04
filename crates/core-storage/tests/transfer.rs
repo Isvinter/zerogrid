@@ -63,15 +63,19 @@ fn migration_7_keeps_existing_data() {
          DROP TABLE transfer_sent;
          DROP TABLE flights;
          DROP TABLE flight_recordings;
-         DROP TABLE flight_apart;",
+         DROP TABLE flight_apart;
+         DROP INDEX tracks_owner;
+         ALTER TABLE tracks DROP COLUMN owner;
+         ALTER TABLE routes DROP COLUMN owner;
+         DROP TABLE accounts;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 6).unwrap();
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 8);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 8);
+    assert_eq!(db.schema_version().unwrap(), 9);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 9);
     let loaded = db.load_track(track).unwrap();
     assert_eq!(loaded.name.as_deref(), Some("Ride"));
     assert_eq!(loaded.segments[0].points, [TrackPoint::new(47.0, 11.0)]);
@@ -88,6 +92,7 @@ fn device(n: u128) -> DeviceRow {
         key: [n as u8; 32],
         paired_at: 1_000 + n as i64,
         last_sent_at: None,
+        owner: None,
     }
 }
 
@@ -105,6 +110,7 @@ fn upload(n: u128, device_id: Uuid) -> UploadRow {
         answer: None,
         created_at: 10,
         updated_at: 20,
+        owner: None,
     }
 }
 
@@ -205,6 +211,7 @@ fn secrets_are_redacted() {
         key,
         paired_at: 1_000,
         last_sent_at: None,
+        owner: None,
     };
     let base = PairedBaseRow {
         base_id: id(3),

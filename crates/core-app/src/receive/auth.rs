@@ -518,6 +518,7 @@ impl Receiver {
                         key: *key.as_bytes(),
                         paired_at: now_ms,
                         last_sent_at: None,
+                        owner: None,
                     };
                     let stored = self.shared.inner().storage.save_transfer_device(&device);
                     if stored.is_err() {

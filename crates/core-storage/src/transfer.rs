@@ -1,6 +1,11 @@
 //! What sending tours from Trail to Base keeps: on Base the paired devices and
 //! the uploads they make, on Trail the paired Base and what was sent to it.
 //! Both apps share one schema. Keys never show up in `Debug` output.
+//!
+//! Paired devices and uploads have an owner. Reading one by its id ignores
+//! the scope: receiving must find the device before it knows the owner.
+//! What Trail keeps (paired Base, what was sent, declined changes) has none:
+//! one account per device.
 
 use std::fmt;
 
@@ -19,6 +24,10 @@ pub struct DeviceRow {
     pub key: [u8; 32],
     pub paired_at: i64,
     pub last_sent_at: Option<i64>,
+    /// The account it belongs to, as read; `None` for no account. On save the
+    /// storage writes the owner of the current scope and ignores this field,
+    /// so `None` in a row to be saved is harmless.
+    pub owner: Option<Uuid>,
 }
 
 impl fmt::Debug for DeviceRow {
@@ -30,6 +39,7 @@ impl fmt::Debug for DeviceRow {
             .field("key", &"[redacted]")
             .field("paired_at", &self.paired_at)
             .field("last_sent_at", &self.last_sent_at)
+            .field("owner", &self.owner)
             .finish()
     }
 }
@@ -49,6 +59,10 @@ pub struct UploadRow {
     pub answer: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The account it belongs to, as read; `None` for no account. On save the
+    /// storage writes the owner of the current scope and ignores this field,
+    /// so `None` in a row to be saved is harmless.
+    pub owner: Option<Uuid>,
 }
 
 /// The Base this Trail is paired with.
@@ -102,9 +116,9 @@ fn db_count(value: u64, what: &str) -> Result<i64, StorageError> {
     i64::try_from(value).map_err(|_| StorageError::Invalid(format!("`{what}` is too large")))
 }
 
-type RawDevice = (Uuid, Uuid, String, Vec<u8>, i64, Option<i64>);
+type RawDevice = (Uuid, Uuid, String, Vec<u8>, i64, Option<i64>, Option<Uuid>);
 
-const DEVICE_COLUMNS: &str = "id, installation_id, name, key, paired_at, last_sent_at";
+const DEVICE_COLUMNS: &str = "id, installation_id, name, key, paired_at, last_sent_at, owner";
 
 fn read_device(row: &Row<'_>) -> rusqlite::Result<RawDevice> {
     Ok((
@@ -114,11 +128,12 @@ fn read_device(row: &Row<'_>) -> rusqlite::Result<RawDevice> {
         row.get(3)?,
         row.get(4)?,
         row.get(5)?,
+        row.get(6)?,
     ))
 }
 
 fn device_of(raw: RawDevice) -> Result<DeviceRow, StorageError> {
-    let (id, installation_id, name, key, paired_at, last_sent_at) = raw;
+    let (id, installation_id, name, key, paired_at, last_sent_at, owner) = raw;
     Ok(DeviceRow {
         id,
         installation_id,
@@ -126,6 +141,7 @@ fn device_of(raw: RawDevice) -> Result<DeviceRow, StorageError> {
         key: key_of(key, "key")?,
         paired_at,
         last_sent_at,
+        owner,
     })
 }
 
@@ -142,10 +158,11 @@ type RawUpload = (
     Option<String>,
     i64,
     i64,
+    Option<Uuid>,
 );
 
 const UPLOAD_COLUMNS: &str = "id, device_id, device_name, kind, item_id, size, sha256, received,
-    state_json, answer, created_at, updated_at";
+    state_json, answer, created_at, updated_at, owner";
 
 fn read_upload(row: &Row<'_>) -> rusqlite::Result<RawUpload> {
     Ok((
@@ -161,6 +178,7 @@ fn read_upload(row: &Row<'_>) -> rusqlite::Result<RawUpload> {
         row.get(9)?,
         row.get(10)?,
         row.get(11)?,
+        row.get(12)?,
     ))
 }
 
@@ -180,6 +198,7 @@ fn upload_of(raw: RawUpload) -> Result<UploadRow, StorageError> {
         answer: raw.9,
         created_at: raw.10,
         updated_at: raw.11,
+        owner: raw.12,
     })
 }
 
@@ -229,12 +248,15 @@ pub type SectionCount = (Uuid, Activity, SegmentReason, u64);
 impl Storage {
     // --- devices paired with this Base -------------------------------------
 
-    /// Stores a device, replacing the one with the same id.
+    /// Stores a device of the scope, replacing the one with the same id.
+    /// [`StorageError::OtherOwner`] if that one is another owner's.
     pub fn save_transfer_device(&mut self, device: &DeviceRow) -> Result<(), StorageError> {
+        let owner = self.scope.new_owner()?;
+        self.refuse_foreign("transfer_devices", device.id)?;
         self.conn.execute(
             &format!(
                 "INSERT OR REPLACE INTO transfer_devices ({DEVICE_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
             ),
             params![
                 device.id,
@@ -242,12 +264,14 @@ impl Storage {
                 device.name,
                 device.key.as_slice(),
                 device.paired_at,
-                device.last_sent_at
+                device.last_sent_at,
+                owner
             ],
         )?;
         Ok(())
     }
 
+    /// The device with this id, whoever owns it.
     pub fn transfer_device(&self, id: Uuid) -> Result<Option<DeviceRow>, StorageError> {
         let raw = self
             .conn
@@ -263,7 +287,8 @@ impl Storage {
     /// All devices, the first paired first.
     pub fn list_transfer_devices(&self) -> Result<Vec<DeviceRow>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {DEVICE_COLUMNS} FROM transfer_devices ORDER BY paired_at, id"
+            "SELECT {DEVICE_COLUMNS} FROM transfer_devices WHERE {} ORDER BY paired_at, id",
+            self.scope.owns("owner")
         ))?;
         let rows = stmt.query_map([], read_device)?;
         rows.map(|raw| device_of(raw?)).collect()
@@ -275,7 +300,10 @@ impl Storage {
         at_ms: i64,
     ) -> Result<(), StorageError> {
         self.conn.execute(
-            "UPDATE transfer_devices SET last_sent_at = ?2 WHERE id = ?1",
+            &format!(
+                "UPDATE transfer_devices SET last_sent_at = ?2 WHERE id = ?1 AND {}",
+                self.scope.owns("owner")
+            ),
             params![id, at_ms],
         )?;
         Ok(())
@@ -283,19 +311,27 @@ impl Storage {
 
     /// Removes a device; its uploads stay.
     pub fn delete_transfer_device(&mut self, id: Uuid) -> Result<(), StorageError> {
-        self.conn
-            .execute("DELETE FROM transfer_devices WHERE id = ?1", [id])?;
+        self.conn.execute(
+            &format!(
+                "DELETE FROM transfer_devices WHERE id = ?1 AND {}",
+                self.scope.owns("owner")
+            ),
+            [id],
+        )?;
         Ok(())
     }
 
     // --- uploads to this Base ----------------------------------------------
 
-    /// Stores an upload, replacing the one with the same id.
+    /// Stores an upload of the scope, replacing the one with the same id.
+    /// [`StorageError::OtherOwner`] if that one is another owner's.
     pub fn save_transfer_upload(&mut self, upload: &UploadRow) -> Result<(), StorageError> {
+        let owner = self.scope.new_owner()?;
+        self.refuse_foreign("transfer_uploads", upload.id)?;
         self.conn.execute(
             &format!(
                 "INSERT OR REPLACE INTO transfer_uploads ({UPLOAD_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
             ),
             params![
                 upload.id,
@@ -309,7 +345,8 @@ impl Storage {
                 upload.state_json,
                 upload.answer,
                 upload.created_at,
-                upload.updated_at
+                upload.updated_at,
+                owner
             ],
         )?;
         Ok(())
@@ -338,6 +375,7 @@ impl Storage {
         done
     }
 
+    /// The upload with this id, whoever owns it.
     pub fn transfer_upload(&self, id: Uuid) -> Result<Option<UploadRow>, StorageError> {
         let raw = self
             .conn
@@ -353,15 +391,21 @@ impl Storage {
     /// All uploads, the oldest first.
     pub fn list_transfer_uploads(&self) -> Result<Vec<UploadRow>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {UPLOAD_COLUMNS} FROM transfer_uploads ORDER BY created_at, id"
+            "SELECT {UPLOAD_COLUMNS} FROM transfer_uploads WHERE {} ORDER BY created_at, id",
+            self.scope.owns("owner")
         ))?;
         let rows = stmt.query_map([], read_upload)?;
         rows.map(|raw| upload_of(raw?)).collect()
     }
 
     pub fn delete_transfer_upload(&mut self, id: Uuid) -> Result<(), StorageError> {
-        self.conn
-            .execute("DELETE FROM transfer_uploads WHERE id = ?1", [id])?;
+        self.conn.execute(
+            &format!(
+                "DELETE FROM transfer_uploads WHERE id = ?1 AND {}",
+                self.scope.owns("owner")
+            ),
+            [id],
+        )?;
         Ok(())
     }
 
@@ -522,7 +566,10 @@ impl Storage {
         let stored: String = self
             .conn
             .query_row(
-                "SELECT activity FROM tracks WHERE id = ?1 AND deleted_at IS NULL",
+                &format!(
+                    "SELECT activity FROM tracks WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                    self.scope.owns("owner")
+                ),
                 [id],
                 |row| row.get(0),
             )
@@ -578,6 +625,7 @@ mod tests {
             answer: Some("recreate".into()),
             created_at: 6,
             updated_at: 7,
+            owner: None,
         };
         storage.save_transfer_upload_lasting(&upload).unwrap();
         assert_eq!(storage.transfer_upload(upload.id).unwrap(), Some(upload));
