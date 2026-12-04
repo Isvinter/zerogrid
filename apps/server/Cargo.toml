@@ -10,13 +10,16 @@ publish.workspace = true
 name = "zerogrid_server"
 
 [dependencies]
+argon2.workspace = true
 axum.workspace = true
 clap.workspace = true
 core-maps.workspace = true
+core-sync.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+rusqlite.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +29,7 @@ time.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

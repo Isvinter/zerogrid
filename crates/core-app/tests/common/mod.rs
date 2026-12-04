@@ -211,6 +211,8 @@ pub fn server(name: &str) -> (RunningServer, String) {
         upload_key: key.clone(),
         keep_old_hours: 24,
         min_free_mb: 0,
+        data: None,
+        public_url: None,
     };
     (spawn(config).unwrap(), key)
 }

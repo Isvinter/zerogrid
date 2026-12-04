@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use core_sync::text::normalize_address;
 use serde::Deserialize;
 
 /// Shortest accepted upload key, in characters.
@@ -31,6 +32,10 @@ pub struct Config {
     pub keep_old_hours: u64,
     /// Uploads are refused if less free space (MB) would remain.
     pub min_free_mb: u64,
+    /// Folder of the account database. Without it the server has no accounts.
+    pub data: Option<PathBuf>,
+    /// The address the server is reached at, as `http://host:port/`.
+    pub public_url: Option<String>,
 }
 
 // Written by hand so that `{:?}` never prints the upload key.
@@ -42,6 +47,8 @@ impl std::fmt::Debug for Config {
             .field("upload_key", &"<redacted>")
             .field("keep_old_hours", &self.keep_old_hours)
             .field("min_free_mb", &self.min_free_mb)
+            .field("data", &self.data)
+            .field("public_url", &self.public_url)
             .finish()
     }
 }
@@ -54,6 +61,8 @@ struct RawConfig {
     upload_key: Option<String>,
     keep_old_hours: Option<u64>,
     min_free_mb: Option<u64>,
+    data: Option<PathBuf>,
+    public_url: Option<String>,
 }
 
 impl Config {
@@ -66,6 +75,13 @@ impl Config {
         if upload_key.chars().count() < MIN_KEY_LEN {
             return Err(ConfigError::KeyTooShort);
         }
+        let public_url = raw
+            .public_url
+            .map(|url| {
+                normalize_address(&url)
+                    .ok_or_else(|| ConfigError::Invalid("public_url is not an address".into()))
+            })
+            .transpose()?;
         Ok(Config {
             listen: raw
                 .listen
@@ -74,6 +90,8 @@ impl Config {
             upload_key,
             keep_old_hours: raw.keep_old_hours.unwrap_or(24),
             min_free_mb: raw.min_free_mb.unwrap_or(1024),
+            data: raw.data,
+            public_url,
         })
     }
 
@@ -115,6 +133,25 @@ mod tests {
         assert_eq!((c.keep_old_hours, c.min_free_mb), (24, 1024));
         assert_eq!(c.library, PathBuf::from("/tmp/lib"));
         assert_eq!(c.upload_key, KEY);
+        assert_eq!((c.data, c.public_url), (None, None));
+    }
+
+    #[test]
+    fn data_and_public_url_are_read() {
+        let c = Config::parse(&with_key(
+            "data = \"/tmp/data\"\npublic_url = \"10.8.0.1:8770\"",
+        ))
+        .unwrap();
+        assert_eq!(c.data, Some(PathBuf::from("/tmp/data")));
+        assert_eq!(c.public_url.as_deref(), Some("http://10.8.0.1:8770/"));
+    }
+
+    #[test]
+    fn empty_public_url_is_invalid() {
+        assert!(matches!(
+            Config::parse(&with_key("public_url = \"\"")),
+            Err(ConfigError::Invalid(_))
+        ));
     }
 
     #[test]

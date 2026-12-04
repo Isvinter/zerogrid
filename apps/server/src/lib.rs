@@ -1,5 +1,6 @@
 //! The ZeroGrid map package server.
 
+pub mod accounts;
 pub mod config;
 mod http;
 pub mod library;
