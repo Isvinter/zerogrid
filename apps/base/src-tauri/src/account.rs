@@ -5,12 +5,19 @@
 //!
 //! Work of the account that was open stays its own: every command that
 //! writes tours, flights, routes or notes runs as a job (see
-//! [`Accounts::job`]), and a change of the account waits until the jobs that
-//! run are done. A job that comes after the change sees the new account.
+//! [`Accounts::job`]), and a change of the account waits up to two seconds
+//! for the jobs that run, else it answers `busy` and nothing changes. A job
+//! that comes after the change sees the new account. Reads are no jobs: they
+//! never wait for a change.
+//!
+//! Sign-in and unlock ask the server and switch the scope in one call of the
+//! core, so the change is held during that request, too; only jobs wait
+//! meanwhile, never reads.
 //!
 //! No password or code is logged, and none goes into an error.
 
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use core_app::{
     AccountDevice, AccountInfo, AccountsOverview, App, AppError, SessionState, SignIn, Unlocked,
@@ -92,8 +99,26 @@ impl Accounts {
     }
 
     /// Held while the account changes; waits for the jobs that run.
+    #[cfg(test)]
     fn change(&self) -> RwLockWriteGuard<'_, ()> {
         self.gate.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Like `change`, but waits at most `wait` for the jobs that run. It
+    /// only tries, so reads and new jobs never queue up behind it.
+    fn try_change(&self, wait: Duration) -> Option<RwLockWriteGuard<'_, ()>> {
+        let until = Instant::now() + wait;
+        loop {
+            match self.gate.try_write() {
+                Ok(guard) => return Some(guard),
+                Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) => {}
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(CHANGE_POLL);
+        }
     }
 }
 
@@ -121,28 +146,71 @@ fn account_error(e: AppError) -> CommandError {
     }
 }
 
-/// Runs `change` once the jobs that run are done, then tells the page
-/// whose entries it shows now. With another account, the route being
-/// planned goes, as it is the last one's and "save" would store it for the
-/// new one; and an open pairing code ends: the device would belong to
-/// whoever saw the code first.
+/// How long a change of the account waits for the jobs that run before it
+/// answers `busy`.
+const CHANGE_WAIT: Duration = Duration::from_secs(2);
+/// How often it tries meanwhile.
+const CHANGE_POLL: Duration = Duration::from_millis(20);
+
+/// Runs `operation`, a read, without regard to changes of the account: it
+/// never waits for one.
+pub(crate) fn run_read<T>(
+    app: &App,
+    operation: impl FnOnce(&App) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    operation(app)
+}
+
+/// Runs `operation`, which writes entries, as a job: the account stays until
+/// it is done.
+pub(crate) fn run_job<T>(
+    accounts: &Accounts,
+    app: &App,
+    operation: impl FnOnce(&App) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let _job = accounts.job();
+    operation(app)
+}
+
+/// Runs `change` once no job runs, waiting at most `wait`, else `busy` and
+/// nothing changes. Returns its result and whether the page shows another
+/// scope now. With another account, the route being planned goes, as it is
+/// the last one's and "save" would store it for the new one.
+fn switch<T>(
+    accounts: &Accounts,
+    app: &App,
+    wait: Duration,
+    change: impl FnOnce(&App) -> Result<T, AppError>,
+) -> (CommandResult<T>, bool) {
+    let Some(_change) = accounts.try_change(wait) else {
+        return (
+            Err(CommandError::new("busy", "entries are still being saved")),
+            false,
+        );
+    };
+    let before = accounts.viewer.scope();
+    let result = change(app);
+    accounts.viewer.refresh(app);
+    // After the core switched: from now on the events of the receiver
+    // are filtered for the new scope. Under the change, so no job runs
+    // in between.
+    let changed = accounts.viewer.scope() != before;
+    if changed {
+        app.start_new_route();
+    }
+    (result.map_err(account_error), changed)
+}
+
+/// Changes the account (see [`switch`]), then tells the page whose entries
+/// it shows now. An open pairing code ends with another account: the device
+/// would belong to whoever saw the code first.
 fn change_account<T>(
     handle: &AppHandle,
     change: impl FnOnce(&App) -> Result<T, AppError>,
 ) -> CommandResult<T> {
     let app = handle.state::<App>();
     let accounts = handle.state::<Accounts>();
-    let (result, changed) = {
-        let _change = accounts.change();
-        let before = accounts.viewer.scope();
-        let result = change(&app);
-        accounts.viewer.refresh(&app);
-        let changed = accounts.viewer.scope() != before;
-        if changed {
-            app.start_new_route();
-        }
-        (result, changed)
-    };
+    let (result, changed) = switch(&accounts, &app, CHANGE_WAIT, change);
     if changed {
         handle.state::<Transfer>().close_code();
     }
@@ -157,7 +225,7 @@ fn change_account<T>(
             Err(e) => eprintln!("error: cannot read the accounts: {e}"),
         }
     }
-    result.map_err(account_error)
+    result
 }
 
 /// The name Base has at the server: the computer's, else "Base".
@@ -248,8 +316,11 @@ pub async fn account_unlock(
     .await
 }
 
-/// Waits for notes and other entries being saved, then locks. Saves the page
-/// still holds back it must make before.
+/// Locks once the commands that save entries are done (`busy` if they take
+/// longer than two seconds, or while a recording runs). Saves the page still
+/// holds back are not seen here: the page flushes notes, the flight log and
+/// names before it calls this, as it does before closing (`answerClose` in
+/// `main.ts`).
 #[tauri::command]
 pub async fn account_lock(handle: AppHandle) -> CommandResult<()> {
     blocking(handle, |handle| change_account(handle, App::lock)).await
@@ -305,8 +376,12 @@ pub async fn account_change_password(
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
-    use std::time::Duration;
+
+    use core_app::{AppListener, RecordingStatus};
+    use core_location::{Fix, SourceStatus};
 
     use core_app::{OwnedCounts, SyncError, TransferEvent};
     use core_storage::StorageError;
@@ -510,5 +585,99 @@ mod tests {
         });
         // And a job after it runs.
         drop(accounts.job());
+    }
+
+    struct Quiet;
+
+    impl AppListener for Quiet {
+        fn on_position(&self, _: &Fix) {}
+        fn on_recording(&self, _: &RecordingStatus) {}
+        fn on_source_status(&self, _: &SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    fn open(name: &str) -> (App, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("base-account-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::open(&dir.join("outdoor.sqlite"), Arc::new(Quiet)).unwrap();
+        (app, dir)
+    }
+
+    #[test]
+    fn reads_never_wait_for_a_change_of_the_account() {
+        let (app, dir) = open("reads");
+        let accounts = Accounts::new(Arc::new(Viewer::new()));
+        let (sender, receiver) = mpsc::channel();
+        let read = std::thread::scope(|scope| {
+            let change = accounts.change();
+            scope.spawn(|| {
+                run_read(&app, |app| app.tours_overview()).unwrap();
+                sender.send(()).unwrap();
+            });
+            let read = receiver.recv_timeout(Duration::from_millis(500)).is_ok();
+            // Lets a read that waited go, so that the test ends.
+            drop(change);
+            read
+        });
+        assert!(read, "a read waited for the change");
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn jobs_wait_for_a_change_of_the_account() {
+        let (app, dir) = open("jobs");
+        let accounts = Accounts::new(Arc::new(Viewer::new()));
+        let (sender, receiver) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let change = accounts.change();
+            scope.spawn(|| {
+                run_job(&accounts, &app, |app| app.tours_overview()).unwrap();
+                sender.send(()).unwrap();
+            });
+            assert!(receiver.recv_timeout(Duration::from_millis(200)).is_err());
+            drop(change);
+            receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_while_a_job_runs_is_busy_and_changes_nothing() {
+        let (app, dir) = open("busy");
+        let accounts = Accounts::new(Arc::new(Viewer::new()));
+        accounts.viewer.refresh(&app);
+        let before = accounts.viewer.scope();
+        let called = AtomicBool::new(false);
+        let job = accounts.job();
+        let outcome = std::thread::scope(|scope| {
+            let attempt = scope.spawn(|| {
+                let started = Instant::now();
+                let (result, changed) =
+                    switch(&accounts, &app, Duration::from_millis(300), |app| {
+                        called.store(true, Ordering::SeqCst);
+                        app.lock()
+                    });
+                (result.map_err(|e| e.code), changed, started.elapsed())
+            });
+            // Bounded: should it wait for the job, it gets the lock after this.
+            std::thread::sleep(Duration::from_secs(2));
+            drop(job);
+            attempt.join().unwrap()
+        });
+        let (result, changed, took) = outcome;
+        assert_eq!(result, Err("busy"));
+        assert!(!changed);
+        assert!(!called.load(Ordering::SeqCst), "the change ran");
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert_eq!(accounts.viewer.scope(), before);
+        // Once the job is done, the change goes through.
+        let (result, _) = switch(&accounts, &app, Duration::from_millis(300), App::lock);
+        assert!(result.is_ok());
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

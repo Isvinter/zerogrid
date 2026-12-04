@@ -19,7 +19,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
-use crate::account::Accounts;
+use crate::account::{self, Accounts};
 use crate::error::{CommandError, CommandResult};
 use crate::publish::AppPublisher;
 
@@ -39,17 +39,34 @@ fn read_file(path: &str) -> CommandResult<String> {
     std::fs::read_to_string(path).map_err(|e| CommandError::io(path, &e))
 }
 
-/// Runs a long core operation (network, large files) on the blocking thread pool.
+/// Runs a long core operation (network, large files) on the blocking thread
+/// pool. For reads: it never waits for a change of the account.
 pub(crate) async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(move || {
-        // Most of these write entries: the account stays until they are done.
-        let accounts = handle.state::<Accounts>();
-        let _job = accounts.job();
-        operation(&handle.state::<App>())
+        account::run_read(&handle.state::<App>(), operation)
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+    .map_err(CommandError::from)
+}
+
+/// Like [`blocking`], for an operation that writes entries: it runs as a
+/// job, so the account stays until it is done (see `account.rs`).
+pub(crate) async fn blocking_job<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        account::run_job(
+            &handle.state::<Accounts>(),
+            &handle.state::<App>(),
+            operation,
+        )
     })
     .await
     .map_err(|e| CommandError::task(&e))?

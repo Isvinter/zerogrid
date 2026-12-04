@@ -10,7 +10,7 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::account::Accounts;
-use crate::commands::blocking;
+use crate::commands::blocking_job;
 use crate::error::CommandResult;
 use crate::media;
 
@@ -48,7 +48,7 @@ pub async fn tour_import(
     path: String,
     mode: ImportMode,
 ) -> CommandResult<TourImport> {
-    blocking(handle, move |app| app.import_tour(Path::new(&path), mode)).await
+    blocking_job(handle, move |app| app.import_tour(Path::new(&path), mode)).await
 }
 
 /// `local_offset_min`: minutes east of UTC of the computer's zone at the track's
@@ -60,7 +60,7 @@ pub async fn tour_add_photos(
     paths: Vec<String>,
     local_offset_min: i32,
 ) -> CommandResult<AddedPhotos> {
-    blocking(handle, move |app| {
+    blocking_job(handle, move |app| {
         Ok(add_photos(app, track, &paths, local_offset_min))
     })
     .await
