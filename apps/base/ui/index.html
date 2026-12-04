@@ -244,7 +244,7 @@
       </div>
 
       <div class="view" id="view-maps" hidden>
-        <section>
+        <section id="regions-section">
           <h2 data-i18n="maps.regions"></h2>
           <div id="build">
             <h3 data-i18n="maps.build.title"></h3>
@@ -313,6 +313,25 @@
             <div id="devices" hidden>
               <h3 id="devices-title" data-i18n="devices.title"></h3>
               <ul id="device-list"></ul>
+            </div>
+          </div>
+          <div id="publish">
+            <h3 data-i18n="publish.title"></h3>
+            <label class="stacked">
+              <span data-i18n="publish.address"></span>
+              <input id="publish-address" type="text" spellcheck="false" autocomplete="off" />
+            </label>
+            <label class="stacked">
+              <span data-i18n="publish.key"></span>
+              <input id="publish-key" type="password" autocomplete="off" />
+            </label>
+            <div class="row">
+              <button id="publish-check" data-i18n="publish.check"></button>
+            </div>
+            <p id="publish-status" class="hint"></p>
+            <div id="publish-server-only" hidden>
+              <h3 data-i18n="publish.server_only"></h3>
+              <ul id="publish-server-only-list"></ul>
             </div>
           </div>
         </section>

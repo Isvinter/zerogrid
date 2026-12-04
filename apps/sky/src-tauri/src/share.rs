@@ -1,5 +1,7 @@
-//! Regions over the home network: ZeroGrid Base on the desktop shares its regions
-//! (its `core-share` server), and this app downloads them into its `maps` folder.
+//! Regions over the network: ZeroGrid Base on the desktop shares its regions
+//! (its `core-share` server) in the home network, the user's ZeroGrid Server offers
+//! them over a VPN, and this app downloads them into its `maps` folder. The region
+//! list merges both catalogs; each region comes from whichever offers the newest.
 //!
 //! The server offers `catalog.json` (the regions with version and size) and the files
 //! of each region. Downloading, resuming, checking the SHA-256 checksums and switching
@@ -9,17 +11,23 @@
 //! Downloads run on their own thread and report through the event `region-download`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_maps::{DefaultFetcher, Fetcher, MapsError, Progress, RegionStore};
+use core_maps::{
+    CATALOG_CONNECT_TIMEOUT, DefaultFetcher, Fetcher, MapsError, Offers, Progress, RegionStore,
+    read_offers,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// File in the config folder holding the address of the desktop's share.
 const SOURCE_FILE_NAME: &str = "map-source.txt";
+/// File in the config folder holding the address of the ZeroGrid Server. Never used
+/// for pairing or sending flights: those go to Base only.
+const SERVER_FILE_NAME: &str = "map-server.txt";
 
 /// Name of the event that reports download progress and the end of a download.
 pub const DOWNLOAD_EVENT: &str = "region-download";
@@ -31,11 +39,11 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RegionState {
-    /// Offered by the desktop, not on this device.
+    /// Offered by Base or the server, not on this device.
     Available,
-    /// On this device and not newer on the desktop (or the desktop is not reachable).
+    /// On this device and not newer at Base or the server (or neither is reachable).
     Installed,
-    /// On this device, and the desktop has a newer version.
+    /// On this device, and Base or the server has a newer version.
     UpdateAvailable,
     /// Being downloaded right now.
     Downloading,
@@ -49,7 +57,8 @@ pub struct RegionEntry {
     pub name: String,
     /// Size of the installed region, or of the offered one if not installed.
     pub size_bytes: u64,
-    /// The newest known version: the desktop's if it offers one.
+    /// The newest known version: the newest Base or the server offers, else the
+    /// installed one.
     pub version: String,
     pub installed_version: Option<String>,
     pub state: RegionState,
@@ -63,8 +72,12 @@ pub struct RegionEntry {
 pub struct RegionList {
     /// The address of the share; empty if none is set.
     pub source: String,
-    /// Why the desktop's catalog could not be read; installed regions are listed anyway.
+    /// Why Base's catalog could not be read; the other regions are listed anyway.
     pub catalog_error: Option<String>,
+    /// The address of the ZeroGrid Server; empty if none is set.
+    pub server_source: String,
+    /// Why the server's catalog could not be read; the other regions are listed anyway.
+    pub server_error: Option<String>,
     /// Ordered by id.
     pub regions: Vec<RegionEntry>,
 }
@@ -162,13 +175,35 @@ fn check_source(source: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Installed regions merged with what the catalog at `source` offers.
+/// The addresses to read: Base, then the server. The same address twice counts as
+/// Base only.
+fn base_and_server<'a>(sources: &[&'a str]) -> (&'a str, &'a str) {
+    let base = sources.first().copied().unwrap_or_default();
+    let server = sources.get(1).copied().unwrap_or_default();
+    (base, if server == base { "" } else { server })
+}
+
+/// Why `source` could not be read, if it is set and failed.
+fn error_of(offers: &Offers, source: &str) -> Option<String> {
+    if source.trim().is_empty() {
+        return None;
+    }
+    offers
+        .errors
+        .iter()
+        .find(|error| error.source == source.trim())
+        .map(|error| error.reason.clone())
+}
+
+/// Installed regions merged with what the catalogs at `sources` (Base, then the
+/// server; empty ones are skipped) offer.
 pub fn list(
     store: &RegionStore,
-    source: &str,
+    sources: &[&str],
     fetcher: &dyn Fetcher,
     downloading: &[String],
 ) -> RegionList {
+    let (base, server) = base_and_server(sources);
     let mut regions: Vec<RegionEntry> = store
         .installed()
         .into_iter()
@@ -182,32 +217,27 @@ pub fn list(
             enabled: region.enabled,
         })
         .collect();
-    let mut catalog_error = None;
-    if !source.is_empty() {
-        match store.catalog(source, fetcher) {
-            Ok(catalog) => {
-                for offered in catalog.regions {
-                    match regions.iter_mut().find(|region| region.id == offered.id) {
-                        // Versions are build times like `202611181120`; newer is greater.
-                        Some(region) => {
-                            if offered.version > region.version {
-                                region.version = offered.version;
-                                region.state = RegionState::UpdateAvailable;
-                            }
-                        }
-                        None => regions.push(RegionEntry {
-                            id: offered.id,
-                            name: offered.name,
-                            size_bytes: offered.size,
-                            version: offered.version,
-                            installed_version: None,
-                            state: RegionState::Available,
-                            enabled: true,
-                        }),
-                    }
+    let offers = read_offers(&[base, server], fetcher);
+    let catalog_error = error_of(&offers, base);
+    let server_error = error_of(&offers, server);
+    for offered in offers.regions.into_iter().map(|offer| offer.entry) {
+        match regions.iter_mut().find(|region| region.id == offered.id) {
+            // Versions are build times like `202611181120`; newer is greater.
+            Some(region) => {
+                if offered.version > region.version {
+                    region.version = offered.version;
+                    region.state = RegionState::UpdateAvailable;
                 }
             }
-            Err(error) => catalog_error = Some(error.to_string()),
+            None => regions.push(RegionEntry {
+                id: offered.id,
+                name: offered.name,
+                size_bytes: offered.size,
+                version: offered.version,
+                installed_version: None,
+                state: RegionState::Available,
+                enabled: true,
+            }),
         }
     }
     for region in &mut regions {
@@ -217,10 +247,29 @@ pub fn list(
     }
     regions.sort_by(|a, b| a.id.cmp(&b.id));
     RegionList {
-        source: source.to_owned(),
+        source: base.to_owned(),
         catalog_error,
+        server_source: sources.get(1).copied().unwrap_or_default().to_owned(),
+        server_error,
         regions,
     }
+}
+
+/// The source to download region `id` from: the one offering its newest version. If
+/// no source offers it and one could not be read, that one may have it: its read
+/// error is the answer, Base's first. "Unknown region" only when all were read.
+fn source_for(sources: &[&str], id: &str, fetcher: &dyn Fetcher) -> Result<String, String> {
+    let (base, server) = base_and_server(sources);
+    if base.trim().is_empty() && server.trim().is_empty() {
+        return Err("no address set for Base or the server".to_owned());
+    }
+    let offers = read_offers(&[base, server], fetcher);
+    if let Some(offer) = offers.regions.iter().find(|offer| offer.entry.id == id) {
+        return Ok(offer.source.clone());
+    }
+    let failed =
+        error_of(&offers, base).or_else(|| offers.errors.first().map(|e| e.reason.clone()));
+    Err(failed.unwrap_or_else(|| MapsError::UnknownRegion(id.to_owned()).to_string()))
 }
 
 /// Downloads region `id` from `source` into the store in `dir`. Blocks until done.
@@ -241,59 +290,114 @@ pub fn install(
         .map(|_| ())
 }
 
+/// The address saved in `file`; empty if none.
+fn load_address(file: &Path) -> String {
+    std::fs::read_to_string(file)
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Saves an address into `file` and returns it as stored; blank clears it.
+fn save_address(file: PathBuf, source: &str) -> Result<String, String> {
+    let source = normalise_source(source);
+    check_source(&source)?;
+    crate::settings::write_file(file, &source)?;
+    Ok(source)
+}
+
+/// The saved address of the share in the config folder `config`; empty if none.
+fn load_source_in(config: &Path) -> String {
+    load_address(&config.join(SOURCE_FILE_NAME))
+}
+
+fn save_source_in(config: &Path, source: &str) -> Result<String, String> {
+    save_address(config.join(SOURCE_FILE_NAME), source)
+}
+
+/// The saved address of the server in the config folder `config`; empty if none.
+fn load_server_in(config: &Path) -> String {
+    load_address(&config.join(SERVER_FILE_NAME))
+}
+
+fn save_server_in(config: &Path, source: &str) -> Result<String, String> {
+    save_address(config.join(SERVER_FILE_NAME), source)
+}
+
+fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())
+}
+
 /// The saved address of the share; empty if none.
 pub fn load_source(app: &AppHandle) -> String {
-    crate::settings::config_file(app, SOURCE_FILE_NAME)
-        .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|text| text.trim().to_owned())
+    config_dir(app)
+        .map(|config| load_source_in(&config))
         .unwrap_or_default()
 }
 
 /// Saves the address of the share and returns it as stored.
 pub fn save_source(app: &AppHandle, source: &str) -> Result<String, String> {
-    let source = normalise_source(source);
-    check_source(&source)?;
-    crate::settings::write_file(
-        crate::settings::config_file(app, SOURCE_FILE_NAME)?,
-        &source,
-    )?;
-    Ok(source)
+    save_source_in(&config_dir(app)?, source)
 }
 
-fn maps_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+/// The saved address of the ZeroGrid Server; empty if none.
+pub fn load_server(app: &AppHandle) -> String {
+    config_dir(app)
+        .map(|config| load_server_in(&config))
+        .unwrap_or_default()
+}
+
+/// Saves the address of the ZeroGrid Server and returns it as stored; blank clears it.
+pub fn save_server(app: &AppHandle, source: &str) -> Result<String, String> {
+    save_server_in(&config_dir(app)?, source)
+}
+
+fn maps_dir(app: &AppHandle) -> Result<PathBuf, String> {
     crate::maps::dir(app).ok_or_else(|| "no maps folder".to_owned())
 }
 
-/// The region list. With `catalog`, the desktop's catalog is read too, which blocks
-/// (up to the connect timeout of 20 s if the desktop is not reachable); without it the
-/// list holds only the installed regions and comes at once.
+/// The region list. With `catalog`, the catalogs of Base and the server are read too,
+/// at the same time, which blocks (up to `CATALOG_CONNECT_TIMEOUT`, 5 s, if one is not
+/// reachable); without it the list holds only the installed regions and comes at once.
 pub fn regions(app: &AppHandle, catalog: bool) -> Result<RegionList, String> {
     let store = RegionStore::open(&maps_dir(app)?).map_err(|error| error.to_string())?;
     let downloading = app.state::<Downloads>().ids();
-    let source = load_source(app);
-    let mut list = list(
-        &store,
-        if catalog { &source } else { "" },
-        &DefaultFetcher::new(),
-        &downloading,
-    );
+    let (source, server) = (load_source(app), load_server(app));
+    let sources: [&str; 2] = if catalog {
+        [&source, &server]
+    } else {
+        ["", ""]
+    };
+    let mut list = list(&store, &sources, &catalog_fetcher(), &downloading);
     list.source = source;
+    list.server_source = server;
     Ok(list)
 }
 
-/// Starts downloading region `id` on its own thread and returns at once. Progress and
-/// the end go out as [`DOWNLOAD_EVENT`].
+/// Reads catalogs; gives up on an unreachable source sooner than downloads do.
+fn catalog_fetcher() -> DefaultFetcher {
+    DefaultFetcher::with_connect_timeout(CATALOG_CONNECT_TIMEOUT)
+}
+
+/// Starts downloading region `id` on its own thread and returns once the source is
+/// known (the catalogs are read for that). Progress and the end go out as
+/// [`DOWNLOAD_EVENT`].
 pub fn start_download(app: &AppHandle, id: String) -> Result<(), String> {
     let dir = maps_dir(app)?;
-    let source = load_source(app);
-    if source.is_empty() {
-        return Err("no desktop address set".to_owned());
-    }
+    // Before reading the catalogs: a second tap answers at once.
     let cancel = app
         .state::<Downloads>()
         .begin(&id)
         .ok_or_else(|| format!("region {id} is already being downloaded"))?;
+    let (base, server) = (load_source(app), load_server(app));
+    let source = match source_for(&[&base, &server], &id, &catalog_fetcher()) {
+        Ok(source) => source,
+        Err(error) => {
+            app.state::<Downloads>().end(&id);
+            return Err(error);
+        }
+    };
     let thread_app = app.clone();
     let thread_id = id.clone();
     let spawned = std::thread::Builder::new()
@@ -385,7 +489,6 @@ mod tests {
     use super::*;
     use core_maps::{ArchiveInfo, CatalogEntry, Layer, RegionFile, RegionManifest, TileType};
     use sha2::{Digest, Sha256};
-    use std::path::PathBuf;
 
     const BBOX: [f64; 4] = [11.35, 47.35, 11.95, 47.8];
 
@@ -507,7 +610,7 @@ mod tests {
     fn list_merges_installed_and_offered_regions() {
         let (desktop, phone) = setup("list");
         let store = RegionStore::open(&phone).unwrap();
-        let list = list(&store, &source(&desktop), &DefaultFetcher::new(), &[]);
+        let list = list(&store, &[&source(&desktop)], &DefaultFetcher::new(), &[]);
         assert_eq!(list.catalog_error, None);
         assert_eq!(
             states(&list),
@@ -529,7 +632,7 @@ mod tests {
         let (desktop, phone) = setup("hide");
         set_enabled_in(&phone, "a", false).unwrap();
         let store = RegionStore::open(&phone).unwrap();
-        let list = list(&store, &source(&desktop), &DefaultFetcher::new(), &[]);
+        let list = list(&store, &[&source(&desktop)], &DefaultFetcher::new(), &[]);
         let enabled: Vec<(&str, bool)> = list
             .regions
             .iter()
@@ -563,12 +666,17 @@ mod tests {
     fn list_without_desktop_shows_installed_regions() {
         let (desktop, phone) = setup("unreachable");
         let store = RegionStore::open(&phone).unwrap();
-        let none = list(&store, "", &DefaultFetcher::new(), &[]);
+        let none = list(&store, &[], &DefaultFetcher::new(), &[]);
         assert_eq!(none.catalog_error, None);
         assert_eq!(states(&none), [("a", RegionState::Installed)]);
 
         let missing = format!("{}/", desktop.join("missing").display());
-        let failed = list(&store, &missing, &DefaultFetcher::new(), &["a".to_owned()]);
+        let failed = list(
+            &store,
+            &[&missing],
+            &DefaultFetcher::new(),
+            &["a".to_owned()],
+        );
         assert!(failed.catalog_error.is_some());
         assert_eq!(states(&failed), [("a", RegionState::Downloading)]);
     }
@@ -593,7 +701,7 @@ mod tests {
         assert!(reports.last().is_some_and(|(done, total)| done == total));
 
         let store = RegionStore::open(&phone).unwrap();
-        let list = list(&store, &source(&desktop), &DefaultFetcher::new(), &[]);
+        let list = list(&store, &[&source(&desktop)], &DefaultFetcher::new(), &[]);
         assert_eq!(
             states(&list),
             [("a", RegionState::Installed), ("b", RegionState::Installed)]
@@ -650,6 +758,178 @@ mod tests {
                 .iter()
                 .all(|region| region.manifest.id != "b")
         );
+    }
+
+    /// A server offering the given regions (id, version), as a catalog folder.
+    fn server_with(name: &str, regions: &[(&str, &str)]) -> PathBuf {
+        let server = temp_dir(&format!("{name}-server"));
+        let manifests: Vec<RegionManifest> = regions
+            .iter()
+            .map(|(id, version)| write_package(&server, id, version))
+            .collect();
+        write_catalog(&server, &manifests.iter().collect::<Vec<_>>());
+        server
+    }
+
+    #[test]
+    fn list_adds_regions_only_the_server_offers() {
+        let (desktop, phone) = setup("server-only");
+        let server = server_with("server-only", &[("c", "202612010000")]);
+        let store = RegionStore::open(&phone).unwrap();
+        let list = list(
+            &store,
+            &[&source(&desktop), &source(&server)],
+            &DefaultFetcher::new(),
+            &[],
+        );
+        assert_eq!(list.catalog_error, None);
+        assert_eq!(list.server_error, None);
+        assert_eq!(list.source, source(&desktop));
+        assert_eq!(list.server_source, source(&server));
+        assert_eq!(
+            states(&list),
+            [
+                ("a", RegionState::UpdateAvailable),
+                ("b", RegionState::Available),
+                ("c", RegionState::Available)
+            ]
+        );
+        // Only the server: Base is not set.
+        let alone = super::list(&store, &["", &source(&server)], &DefaultFetcher::new(), &[]);
+        assert_eq!(alone.source, "");
+        assert_eq!(
+            states(&alone),
+            [("a", RegionState::Installed), ("c", RegionState::Available)]
+        );
+        assert_eq!(
+            source_for(&["", &source(&server)], "c", &DefaultFetcher::new()),
+            Ok(source(&server))
+        );
+    }
+
+    #[test]
+    fn the_newer_version_on_the_server_wins() {
+        let (desktop, phone) = setup("server-newer");
+        let server = server_with("server-newer", &[("b", "202612010000")]);
+        let store = RegionStore::open(&phone).unwrap();
+        let sources = [source(&desktop), source(&server)];
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        let list = list(&store, &sources, &DefaultFetcher::new(), &[]);
+        assert_eq!(list.regions[1].id, "b");
+        assert_eq!(list.regions[1].version, "202612010000");
+        // `a` is offered by Base only.
+        assert_eq!(
+            source_for(&sources, "a", &DefaultFetcher::new()),
+            Ok(source(&desktop))
+        );
+        assert_eq!(
+            source_for(&sources, "b", &DefaultFetcher::new()),
+            Ok(source(&server))
+        );
+
+        // The download comes from the server.
+        let cancel = AtomicBool::new(false);
+        let from = source_for(&sources, "b", &DefaultFetcher::new()).unwrap();
+        install(
+            &phone,
+            &from,
+            "b",
+            &DefaultFetcher::new(),
+            &mut |_| {},
+            &cancel,
+        )
+        .unwrap();
+        let store = RegionStore::open(&phone).unwrap();
+        let installed = store
+            .installed()
+            .into_iter()
+            .find(|region| region.manifest.id == "b")
+            .unwrap();
+        assert_eq!(installed.manifest.version, "202612010000");
+    }
+
+    #[test]
+    fn a_missing_source_sets_its_own_error() {
+        let (desktop, phone) = setup("source-missing");
+        let server = server_with("source-missing", &[("c", "202612010000")]);
+        let missing = format!("{}/", desktop.join("missing").display());
+        let store = RegionStore::open(&phone).unwrap();
+
+        // Base down, server up: the server's regions are listed.
+        let list_a = list(
+            &store,
+            &[&missing, &source(&server)],
+            &DefaultFetcher::new(),
+            &[],
+        );
+        assert!(list_a.catalog_error.is_some());
+        assert_eq!(list_a.server_error, None);
+        assert_eq!(
+            states(&list_a),
+            [("a", RegionState::Installed), ("c", RegionState::Available)]
+        );
+
+        // Base up, server down.
+        let list_b = list(
+            &store,
+            &[&source(&desktop), &missing],
+            &DefaultFetcher::new(),
+            &[],
+        );
+        assert_eq!(list_b.catalog_error, None);
+        assert!(list_b.server_error.is_some());
+        assert_eq!(list_b.regions.len(), 2);
+
+        // The same address twice counts as Base only.
+        let same = list(&store, &[&missing, &missing], &DefaultFetcher::new(), &[]);
+        assert!(same.catalog_error.is_some());
+        assert_eq!(same.server_error, None);
+    }
+
+    #[test]
+    fn a_region_offered_nowhere_reports_why() {
+        let (desktop, _phone) = setup("nowhere");
+        let server = server_with("nowhere", &[("c", "202612010000")]);
+        let missing = format!("{}/", desktop.join("missing").display());
+        let fetcher = DefaultFetcher::new();
+
+        // All sources read: the region is unknown.
+        let unknown = source_for(&[&source(&desktop), &source(&server)], "x", &fetcher);
+        assert_eq!(
+            unknown,
+            Err(MapsError::UnknownRegion("x".to_owned()).to_string())
+        );
+        // A source down may be the one that has it: its read error is the answer,
+        // Base's first.
+        let down = source_for(&[&missing, &source(&server)], "x", &fetcher).unwrap_err();
+        assert!(down.contains("missing"), "{down}");
+        let server_down = source_for(&[&source(&desktop), &missing], "x", &fetcher).unwrap_err();
+        assert!(server_down.contains("missing"), "{server_down}");
+        // No source at all.
+        assert!(source_for(&["", ""], "a", &fetcher).is_err());
+    }
+
+    #[test]
+    fn server_address_is_saved_apart_from_the_base_address() {
+        let config = temp_dir("config");
+        assert_eq!(load_server_in(&config), "");
+        assert_eq!(
+            save_source_in(&config, "192.168.1.20:8765"),
+            Ok("http://192.168.1.20:8765/".to_owned())
+        );
+        assert_eq!(
+            save_server_in(&config, " 10.8.0.1:8770 "),
+            Ok("http://10.8.0.1:8770/".to_owned())
+        );
+        assert!(config.join("map-server.txt").is_file());
+        assert_eq!(load_server_in(&config), "http://10.8.0.1:8770/");
+        assert_eq!(load_source_in(&config), "http://192.168.1.20:8765/");
+        assert!(save_server_in(&config, "my server").is_err());
+        assert_eq!(load_server_in(&config), "http://10.8.0.1:8770/");
+        // Blank clears the server, Base stays.
+        assert_eq!(save_server_in(&config, "  "), Ok(String::new()));
+        assert_eq!(load_server_in(&config), "");
+        assert_eq!(load_source_in(&config), "http://192.168.1.20:8765/");
     }
 
     #[test]

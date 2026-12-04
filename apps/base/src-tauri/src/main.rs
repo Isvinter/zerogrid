@@ -10,6 +10,7 @@ mod events;
 mod flights;
 mod heif;
 mod media;
+mod publish;
 mod selftest;
 mod share;
 mod tiles;
@@ -76,6 +77,7 @@ fn main() -> ExitCode {
             let listener = Arc::new(events::EventForwarder::new(app.handle().clone()));
             let dir = data_dir(app)?;
             commands::selftest_flightmap_region(&dir)?;
+            commands::selftest_publish_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             app.manage(core);
             app.manage(build::Builds::new(&dir));
@@ -83,6 +85,9 @@ fn main() -> ExitCode {
             app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));
             app.manage(airspace::AirspaceStore::new(&dir));
             app.manage(whisper::Whisper::default());
+            app.manage(publish::AppPublisher::new(publish::TauriWorker::new(
+                app.handle().clone(),
+            )));
             app.manage(close::Closing::default());
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
@@ -160,6 +165,8 @@ fn main() -> ExitCode {
             commands::selftest_flight_file,
             commands::selftest_flightmap,
             commands::selftest_flightmap_prepare,
+            commands::selftest_publish,
+            commands::selftest_publish_bump,
             close::close_watched,
             close::close_answer,
             commands::selftest_close,
@@ -203,6 +210,11 @@ fn main() -> ExitCode {
             build::region_build_start,
             build::region_build_cancel,
             build::selftest_build,
+            publish::publish_overview,
+            publish::publish_set_target,
+            publish::publish_start,
+            publish::publish_cancel,
+            publish::publish_remove,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,
@@ -236,6 +248,7 @@ fn main() -> ExitCode {
                 if let tauri::RunEvent::ExitRequested { .. } = event {
                     share::stop(handle);
                     build::shutdown(handle);
+                    publish::shutdown(handle);
                 }
             });
             ExitCode::SUCCESS

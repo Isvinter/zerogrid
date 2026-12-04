@@ -38,6 +38,11 @@
  *    for flights, report, exit, see flightmap-selftest.ts.
  *  - OUTDOOR_SELFTEST_CLOSE=<zip>;<mode>: type into a note and close the
  *    window at once, see `closeSelfTest`.
+ *  - OUTDOOR_SELFTEST_PUBLISH=<address> with OUTDOOR_SELFTEST_PUBLISH_KEY=<key>:
+ *    publish the test region to a ZeroGrid server, update and remove it, try a
+ *    wrong key and a closed port, all with real clicks in "Karten", report, exit.
+ *    The report holds neither address nor key. Together with OUTDOOR_SNAPSHOT the
+ *    picture shows the region list and the "Server" part.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
@@ -47,7 +52,7 @@ import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
 import type { AirspacePanel } from "./airspace";
 import type { RegionsPanel } from "./regions";
-import { t } from "./i18n";
+import { t, type MessageKey } from "./i18n";
 import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
@@ -55,6 +60,7 @@ import { fitPhotoSize, freeMiddleOffset, parseWanted, PHOTO_SIZE_KEY, type Box, 
 import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
 import type { PairingPanel } from "./pairing";
+import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
 import { initialView, VIEWS, type ViewName } from "./shell";
 
@@ -581,6 +587,186 @@ async function shareSelfTest(shot: boolean): Promise<void> {
     report.error = String(e);
     report.message = text("message");
   }
+  if (shot) {
+    api.log("info", JSON.stringify(report));
+    await api.snapshotSave(png);
+  } else {
+    await api.probeReport(report);
+  }
+}
+
+/**
+ * Publishes the region `mini` to the server at `target.address` through the
+ * "Server" part of "Karten" with real clicks: connect, publish, update after a
+ * newer version, remove, then a wrong key and a closed port. Neither address
+ * nor key, nor any message that could hold them, goes into the report.
+ */
+async function publishSelfTest(
+  regions: RegionsPanel,
+  panel: PublishPanel,
+  target: { address: string; key: string },
+  shot: boolean,
+): Promise<void> {
+  const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const ID = "mini";
+  const steps: Record<string, unknown> = {};
+  const report: Record<string, unknown> = { steps };
+  const run = async (name: string, check: () => Promise<unknown>) => {
+    try {
+      steps[name] = await check();
+    } catch (e) {
+      steps[name] = errorCode(e);
+    }
+  };
+  const row = () => document.querySelector<HTMLElement>(`#region-list li[data-id="${CSS.escape(ID)}"]`);
+  const rowText = () => row()?.querySelector(".publish-text")?.textContent ?? "";
+  const rowButton = () => row()?.querySelector<HTMLButtonElement>(".publish-button") ?? null;
+  const deleteButton = () =>
+    [...(row()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (button) => button.textContent === t("maps.delete"),
+    ) ?? null;
+  const status = () => text("publish-status");
+  /** Types like a person: into the focused field. */
+  const typeInto = (input: HTMLInputElement, value: string) => {
+    input.focus();
+    input.select();
+    document.execCommand(value === "" ? "delete" : "insertText", false, value);
+  };
+  const connect = async (address: string, key: string, wanted: string) => {
+    typeInto(el<HTMLInputElement>("publish-address"), address);
+    typeInto(el<HTMLInputElement>("publish-key"), key);
+    clickElement(el("publish-check"));
+    const checked = () => !el<HTMLButtonElement>("publish-check").disabled && status().startsWith(wanted);
+    await until("status after check", checked, 20_000);
+  };
+  const rowIs = (state: string, timeoutMs = 30_000) =>
+    until(`row ${state.replace(/_/g, " ")}`, () => rowText() === t(`publish.state.${state}` as MessageKey), timeoutMs);
+  const base = /^https?:\/\//.test(target.address) ? target.address : `http://${target.address}`;
+  const catalog = async () => {
+    const url = `${base.replace(/\/?$/, "/")}catalog.json`;
+    const listed = JSON.parse(await invoke<string>("selftest_fetch", { url })) as {
+      regions: { id: string; version: string }[];
+    };
+    return listed.regions.find((region) => region.id === ID) ?? null;
+  };
+  /**
+   * Watches the row from a click until it says "aktuell": it must never go back to
+   * the state before the upload with a button that works. Returns the states seen.
+   */
+  const stale: string[] = [];
+  const watchRow = (before: string) => {
+    const look = () => {
+      const button = rowButton();
+      if (rowText() === t(`publish.state.${before}` as MessageKey) && button !== null && !button.disabled) {
+        stale.push(before);
+      }
+    };
+    const observer = new MutationObserver(look);
+    observer.observe(el("region-list"), { subtree: true, childList: true, characterData: true, attributes: true });
+    return () => observer.disconnect();
+  };
+  const asked: string[] = [];
+  panel.autoConfirm = (question) => {
+    asked.push(question);
+    return true;
+  };
+  let png: number[] = [];
+  try {
+    await openView("maps");
+    await until("region mini", () => row() !== null);
+    await until("server overview", () => panel.loaded());
+    await run("no_column_without_address", async () => !row()!.querySelector(".publish-row") && status() === "");
+
+    await run("connected", async () => {
+      await connect(target.address, target.key, t("publish.connected"));
+      const key = el<HTMLInputElement>("publish-key");
+      const hidden = key.value === "" && key.placeholder === t("publish.key_saved");
+      return hidden && rowText() === t("publish.state.not_published");
+    });
+
+    await run("published", async () => {
+      const stopWatching = watchRow("not_published");
+      clickElement(rowButton()!);
+      // Before the core answers, the region waits and must stay as it is.
+      const waiting = rowText() === t("publish.waiting") && rowButton()?.textContent === t("publish.cancel");
+      const locked = deleteButton()?.disabled === true;
+      report.waiting_shown = waiting;
+      report.delete_locked = locked;
+      await rowIs("current");
+      stopWatching();
+      const unlocked = deleteButton()?.disabled === false;
+      return waiting && locked && unlocked && row()!.querySelector(".publish-error") === null;
+    });
+
+    await run("catalog_lists_mini", async () => (await catalog()) !== null);
+
+    let bumped = "";
+    await run("server_older", async () => {
+      bumped = await invoke<string>("selftest_publish_bump");
+      await regions.refresh();
+      await rowIs("server_older");
+      return rowButton()?.textContent === t("publish.update");
+    });
+
+    await run("row_one_line", async () => {
+      // As high as the name of the region: one line.
+      const name = row()!.querySelector<HTMLElement>(".name")!.getBoundingClientRect();
+      const words = row()!.querySelector<HTMLElement>(".publish-text")!.getBoundingClientRect();
+      const ours = rowButton()!.getBoundingClientRect();
+      const theirs = deleteButton()!.getBoundingClientRect();
+      report.layout_problems = layoutProblems();
+      report.row_heights = [Math.round(words.height), Math.round(name.height)];
+      // The button starts at the left edge like the other buttons of the region and is as high.
+      const start = row()!.querySelector<HTMLElement>(".row")!.getBoundingClientRect().left;
+      const placed = Math.abs(ours.height - theirs.height) < 1 && Math.abs(ours.left - start) < 1;
+      return words.height <= name.height + 0.5 && placed && (report.layout_problems as string[]).length === 0;
+    });
+    if (shot) png = await elementPng("regions-section");
+
+    await run("updated", async () => {
+      const stopWatching = watchRow("server_older");
+      clickElement(rowButton()!);
+      await rowIs("current");
+      stopWatching();
+      return (await catalog())?.version === bumped;
+    });
+
+    await run("no_stale_button_after_done", async () => stale.length === 0 || stale.join(" "));
+
+    await run("removed", async () => {
+      clickElement(rowButton()!);
+      await rowIs("not_published");
+      const name = row()!.querySelector(".name")?.textContent ?? "";
+      return (
+        asked.length === 1 &&
+        asked[0] === t("publish.remove_confirm", { name }) &&
+        (await catalog()) === null &&
+        rowButton()?.textContent === t("publish.publish")
+      );
+    });
+
+    const blocked = (wanted: string) => {
+      const button = rowButton();
+      return button !== null && button.disabled && button.title === wanted;
+    };
+    await run("wrong_key", async () => {
+      const wanted = t("publish.problem.wrong_key");
+      await connect(target.address, "not-the-key", wanted);
+      return status() === wanted && blocked(wanted) && el<HTMLInputElement>("publish-key").value === "";
+    });
+
+    await run("unreachable", async () => {
+      const wanted = t("publish.problem.unreachable");
+      // Port 1 of this machine: nothing listens there.
+      await connect("127.0.0.1:1", "", wanted);
+      return status() === wanted && blocked(wanted);
+    });
+    report.ok = Object.values(steps).every((value) => value === true);
+  } catch (e) {
+    report.ok = false;
+    report.error = errorCode(e);
+  }
+  panel.autoConfirm = null;
   if (shot) {
     api.log("info", JSON.stringify(report));
     await api.snapshotSave(png);
@@ -4588,6 +4774,7 @@ export async function runDiagnostics(
   flightLog: FlightLog,
   regions: RegionsPanel,
   airspace: AirspacePanel,
+  publish: PublishPanel,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -4605,6 +4792,8 @@ export async function runDiagnostics(
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();
   if (await invoke<boolean>("selftest_share")) return shareSelfTest(shot !== null);
+  const publishTarget = await invoke<{ address: string; key: string } | null>("selftest_publish");
+  if (publishTarget) return publishSelfTest(regions, publish, publishTarget, shot !== null);
   const route = await invoke<string | null>("selftest_route");
   if (route) await routeSelfTest(view, route, shot === null);
   if (shot) await snapshot(view, shot.view, shot.style);

@@ -1,0 +1,20 @@
+[Unit]
+Description=ZeroGrid map package server
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+User=zerogrid
+Group=zerogrid
+ExecStart=/usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# The map library; must match `library` in server.toml.
+ReadWritePaths=/var/lib/zerogrid
+
+[Install]
+WantedBy=multi-user.target

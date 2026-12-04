@@ -108,3 +108,75 @@ impl FileServer {
         FileServer { url, requests }
     }
 }
+
+/// What [`ScriptedFetcher`] answers for one source address.
+pub enum Answer {
+    /// A catalog listing `(id, version)` pairs.
+    Catalog(Vec<(&'static str, &'static str)>),
+    /// A failed download.
+    Failure,
+}
+
+/// Fetcher for tests: answers the catalog of each source address as scripted,
+/// optionally after a delay, and counts the requests per address.
+#[derive(Default)]
+pub struct ScriptedFetcher {
+    answers: std::collections::HashMap<String, (Answer, std::time::Duration)>,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl ScriptedFetcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with(mut self, source: &str, answer: Answer, delay: std::time::Duration) -> Self {
+        self.answers.insert(source.to_string(), (answer, delay));
+        self
+    }
+
+    /// How often the catalog of `source` was requested.
+    pub fn calls_to(&self, source: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s == source)
+            .count()
+    }
+}
+
+impl core_maps::Fetcher for ScriptedFetcher {
+    fn open(
+        &self,
+        location: &str,
+        _offset: u64,
+    ) -> Result<core_maps::Fetched, core_maps::MapsError> {
+        let source = location.strip_suffix("/catalog.json").unwrap_or(location);
+        self.calls.lock().unwrap().push(source.to_string());
+        let fail = || core_maps::MapsError::Download {
+            location: location.to_string(),
+            reason: "scripted failure".into(),
+        };
+        let (answer, delay) = self.answers.get(source).ok_or_else(fail)?;
+        std::thread::sleep(*delay);
+        match answer {
+            Answer::Failure => Err(fail()),
+            Answer::Catalog(regions) => {
+                let regions: Vec<String> = regions
+                    .iter()
+                    .map(|(id, version)| {
+                        format!(
+                            r#"{{"id":"{id}","name":"{id}","bbox":[11.0,47.0,12.0,48.0],"version":"{version}","size":1,"path":"{id}"}}"#
+                        )
+                    })
+                    .collect();
+                let json = format!(r#"{{"format":1,"regions":[{}]}}"#, regions.join(","));
+                Ok(core_maps::Fetched {
+                    offset: 0,
+                    body: Box::new(std::io::Cursor::new(json.into_bytes())),
+                })
+            }
+        }
+    }
+}

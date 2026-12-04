@@ -19,6 +19,8 @@ enum AppStart {
         var project: [[Double]] = []
         /// `-catalogSource <url>`: the address of the desktop's share.
         var catalogSource: String?
+        /// `-serverSource <url>`: the address of the map package server.
+        var serverSource: String?
         /// `-replayGPX <path>`: the points of this GPX file stand in for the GPS.
         var replayGPX: String?
         /// `-replaySpeed <n>`: how many times as fast as recorded (10 without it).
@@ -57,6 +59,9 @@ enum AppStart {
             }
             if let flag = arguments.firstIndex(of: "-catalogSource"), flag + 1 < arguments.count {
                 catalogSource = arguments[flag + 1]
+            }
+            if let flag = arguments.firstIndex(of: "-serverSource"), flag + 1 < arguments.count {
+                serverSource = arguments[flag + 1]
             }
             if let flag = arguments.firstIndex(of: "-replayGPX"), flag + 1 < arguments.count {
                 replayGPX = arguments[flag + 1]
@@ -120,6 +125,9 @@ enum AppStart {
         host.core.setValhallaEngine(engine: engine)
         if let source = options.catalogSource {
             _ = try host.core.setCatalogSource(source: source)
+        }
+        if let source = options.serverSource {
+            _ = try host.core.setServerSource(source: source)
         }
         if let fixture = options.importFixture {
             let source = URL(fileURLWithPath: fixture)

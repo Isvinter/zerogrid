@@ -359,7 +359,8 @@ pub async fn selftest_fetch(url: String) -> CommandResult<String> {
         code: "unknown",
         message,
     };
-    if !selftest_share() {
+    // The publish self-test reads the catalog of the server, which a page cannot.
+    if !selftest_share() && crate::commands::selftest_publish().is_none() {
         return Err(fail(format!("{SELFTEST_SHARE_ENV} is not set")));
     }
     tauri::async_runtime::spawn_blocking(move || {

@@ -25,7 +25,7 @@ pub enum MapsError {
     UnknownRegion(String),
     #[error("region {0} is not installed")]
     NotInstalled(String),
-    #[error("region {0} is already being downloaded")]
+    #[error("region {0} is busy")]
     Busy(String),
     #[error(
         "region {region} is installed with template {installed}; the new package has template {package} and was not installed"

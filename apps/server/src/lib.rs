@@ -1,0 +1,100 @@
+//! The ZeroGrid map package server.
+
+pub mod config;
+mod http;
+pub mod library;
+
+pub use config::{Config, ConfigError, KeyError, new_key};
+pub use http::serve;
+
+/// A server on its own thread, for tests of this and other crates.
+#[doc(hidden)]
+pub mod testing {
+    use std::io;
+    use std::net::SocketAddr;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::thread::JoinHandle;
+
+    use tokio::sync::oneshot;
+
+    use crate::config::Config;
+    use crate::http::{self, Log};
+    use crate::library::Library;
+
+    /// Stops the server when dropped.
+    pub struct RunningServer {
+        /// `http://127.0.0.1:<port>/`
+        pub url: String,
+        library: Arc<Library>,
+        log: Arc<Mutex<Vec<String>>>,
+        stop: Option<oneshot::Sender<()>>,
+        thread: Option<JoinHandle<io::Result<()>>>,
+    }
+
+    /// Opens the library of `config` and serves it on a free port of the
+    /// address in `config.listen`, with its own Tokio runtime. Request lines
+    /// are kept in memory instead of printed.
+    pub fn spawn(config: Config) -> io::Result<RunningServer> {
+        let library = Arc::new(http::open_library(&config)?);
+        let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), 0))?;
+        listener.set_nonblocking(true)?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let (stop, stopped) = oneshot::channel::<()>();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (served, sink, key) = (
+            library.clone(),
+            Log::Memory(log.clone()),
+            http::key_hash(&config.upload_key),
+        );
+        let thread = std::thread::Builder::new()
+            .name("zerogrid-server".into())
+            .spawn(move || {
+                runtime.block_on(async move {
+                    let listener = tokio::net::TcpListener::from_std(listener)?;
+                    let shutdown = async move {
+                        let _ = stopped.await;
+                    };
+                    http::run(served, key, sink, listener, shutdown).await
+                })
+            })?;
+        Ok(RunningServer {
+            url,
+            library,
+            log,
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+
+    impl RunningServer {
+        pub fn library(&self) -> Arc<Library> {
+            self.library.clone()
+        }
+
+        /// The request lines logged so far.
+        pub fn log_lines(&self) -> Vec<String> {
+            self.log
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+
+        /// Stops the server and waits until it is gone.
+        pub fn stop(self) {}
+    }
+
+    impl Drop for RunningServer {
+        fn drop(&mut self) {
+            if let Some(stop) = self.stop.take() {
+                let _ = stop.send(());
+            }
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+}

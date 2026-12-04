@@ -73,7 +73,9 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   Zeitraum filtern, Summe ansehen (siehe [Flugbuch](#flugbuch)).
 - **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
   herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen und
-  Routen im Heimnetz freigeben (siehe [Im Heimnetz freigeben](#im-heimnetz-freigeben)).
+  Routen im Heimnetz freigeben (siehe [Im Heimnetz freigeben](#im-heimnetz-freigeben)), Regionen
+  auf den eigenen Server veröffentlichen (siehe
+  [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)).
 - **Einstellungen → Werkzeuge**
   - **Aufzeichnung → Start / Pause / Fortsetzen / Stopp.** Jeder Punkt wird sofort
     gespeichert. Wird die App während einer Aufzeichnung beendet, bietet sie beim nächsten
@@ -126,6 +128,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
+| `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Karten → Server**: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
 | `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
@@ -254,7 +257,16 @@ Netz funktionieren. Ein Paket besteht aus Basiskarte, Outdoor-Overlay (Wege mit
 Schwierigkeit, markierte Wander-/Rad-/MTB-Routen, Pisten, Gipfel, Hütten), Höhendaten,
 Hangneigung, Höhenlinien (für die Handy-Apps) und Routingdaten.
 Einen öffentlichen Server mit fertigen Paketen gibt es noch nicht (Phase 3) – Pakete werden
-lokal gebaut und aus einem Ordner (oder von einem eigenen Webserver) geladen.
+lokal gebaut und aus einem Ordner (oder von einem eigenen Webserver) geladen. Für das private
+Netz gibt es ein eigenes Programm, den [ZeroGrid Server](#zerogrid-server); Base veröffentlicht
+Regionen dorthin (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)).
+Trail und Sky haben dafür neben der Adresse von Base ein zweites Feld **Server** (Trail: unter
+„Regionen“, Sky: „ZeroGrid Server“ in den Einstellungen; getippt, z. B. `10.8.0.1:8770`, ohne
+QR-Code und ohne Schlüssel, leer entfernt es die Adresse). Die Regionsliste zeigt dann die
+Angebote beider zusammen; bieten beide eine Region an, wird die neuere Version geladen, bei
+gleicher die von Base. Ist eine der beiden nicht erreichbar, steht das unter der Liste („Server
+nicht erreichbar.“), die Angebote der anderen bleiben ladbar. Routen, Koppeln, Touren und Flüge
+gehen weiter nur an Base.
 
 ### Lufträume
 
@@ -451,6 +463,188 @@ einem Stil braucht einen Eintrag in der Palette, sonst schlägt der Test fehl. B
 Kartendaten: © OpenStreetMap-Mitwirkende (ODbL), Schema © OpenMapTiles (CC BY), Höhendaten
 über Mapterhorn (u. a. Bayerische Vermessungsverwaltung, geoland.at, Copernicus); die genauen
 Angaben stehen im Manifest jeder Region und in der Karte unten rechts.
+
+## ZeroGrid Server
+
+`zerogrid-server` ist ein eigenes Programm (`apps/server`), das fertige Regionspakete aus einem
+Ordner ausliefert und Uploads annimmt. Es ist für ein **privates Netz** gedacht (Heimnetz oder
+VPN) und läuft später auf einem eigenen Rechner. Die Apps laden den Katalog und die Pakete wie
+bei „Im Heimnetz freigeben“ (`catalog.json`, `packages/<id>/<version>/…`). Base veröffentlicht
+Regionen dorthin (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)); Trail
+und Sky laden sie über ihr Feld **Server** (siehe [Offline-Karten](#offline-karten)). Daneben lässt
+sich der Server mit `curl` bedienen.
+
+**Nicht ins Internet stellen.** Der Server hat kein TLS, Lesen braucht keinen Schlüssel, und
+er beendet keine Verbindung, deren Gegenstelle nichts mehr liest (kein Schreib-Zeitlimit). Das
+Standard-`listen` ist deshalb `127.0.0.1:8770`. Für den Betrieb wird die Adresse des VPNs oder
+Heimnetzes eingetragen, nie eine öffentliche. Der Schlüssel (`Authorization: Bearer …`) geht
+unverschlüsselt über das Netz, wie alles andere auch.
+
+### Bauen
+
+Eine einzelne, statisch gebundene Datei, die auch auf einem frischen Debian 13 läuft
+(braucht auf dem Rechner zum Bauen `musl-tools` und das Rust-Ziel):
+
+```bash
+sudo apt install musl-tools
+rustup target add x86_64-unknown-linux-musl
+cargo build --release -p zerogrid-server --target x86_64-unknown-linux-musl
+file target/x86_64-unknown-linux-musl/release/zerogrid-server   # static-pie linked
+```
+
+Die Datei liegt im Cargo-Zielordner unter `x86_64-unknown-linux-musl/release/` (hier etwa
+2,7 MB). Ohne `--target` entsteht eine normale Datei für den eigenen Rechner. Schlägt der Bau
+an `ring` fehl, hilft `CC_x86_64_unknown_linux_musl=musl-gcc` vor dem `cargo build`; bei der
+Prüfung dieses Meilensteins war das nicht nötig.
+
+### Konfiguration
+
+TOML-Datei, Vorlage `apps/server/server.example.toml`; Pfad mit `--config`:
+
+| Eintrag | Bedeutung | Standard |
+|---|---|---|
+| `listen` | Adresse und Port | `127.0.0.1:8770` |
+| `library` | Ordner der Bibliothek (wird angelegt) | – (Pflicht) |
+| `upload_key` | Schlüssel für Hochladen und Löschen | – (Pflicht, mindestens 32 Zeichen) |
+| `keep_old_hours` | wie lange eine ersetzte oder entfernte Version noch ausgeliefert wird | `24` |
+| `min_free_mb` | Platz, der auf dem Datenträger frei bleiben muss | `1024` |
+
+Der Schlüssel in der Vorlage ist absichtlich zu kurz; der Server startet damit nicht. Einen
+echten gibt der Server aus:
+
+```bash
+zerogrid-server new-key        # 64 Zeichen, in die Konfiguration als upload_key eintragen
+```
+
+Fehlt ein Pflichteintrag oder ist der Ordner nicht beschreibbar, startet der Server nicht und
+nennt den Grund. Der Schlüssel erscheint nie im Protokoll.
+
+### Starten
+
+```bash
+zerogrid-server --config /etc/zerogrid/server.toml
+```
+
+`SIGTERM` oder Strg-C beenden ihn sauber. Das Protokoll steht auf der Standardausgabe: eine
+Zeile pro Anfrage (Zeit, Methode, Pfad, Status, Bytes, Dauer in ms), ohne Kopfzeilen.
+
+Als Dienst unter systemd (Benutzer `zerogrid`, Bibliothek `/var/lib/zerogrid`):
+
+```bash
+sudo useradd --system --home /var/lib/zerogrid --create-home --shell /usr/sbin/nologin zerogrid
+sudo install -m 0755 zerogrid-server /usr/local/bin/
+sudo install -d /etc/zerogrid
+sudo install -m 0640 -g zerogrid server.toml /etc/zerogrid/
+sudo install -m 0644 apps/server/zerogrid-server.service /etc/systemd/system/
+sudo systemctl enable --now zerogrid-server
+```
+
+Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`); steht `library` woanders,
+muss die Zeile angepasst werden. Beim Start und stündlich löscht der Server Versionen, die
+länger als `keep_old_hours` ersetzt oder entfernt sind, und Uploads, an denen sieben Tage
+nichts passiert ist.
+Die Unit startet erst nach `time-sync.target`: Mit leerer Uhrenbatterie bootet der Rechner mit
+einer Uhr in der Vergangenheit, und der Sprung beim Stellen der Uhr ließe ersetzte Versionen
+sofort statt nach `keep_old_hours` löschen und offene Uploads veraltet aussehen. Bis die Uhr
+wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-time-wait-sync`.
+
+### Auf den Server veröffentlichen
+
+**Karten → Server** (unter „Im Heimnetz freigeben“): Adresse des Servers (z. B.
+`http://10.8.0.1:8770` oder kurz `10.8.0.1:8770`) und den Schlüssel aus der Konfiguration
+(`upload_key`) eintragen, dann **Verbindung prüfen**. Das speichert beides und fragt den Server;
+die Zeile darunter sagt „✓ verbunden · … frei“, „Server nicht erreichbar“, „Unter dieser Adresse
+antwortet kein ZeroGrid-Server“ oder „Schlüssel falsch“. Base speichert den Schlüssel im
+Klartext in seiner Datenbank und zeigt ihn danach nicht mehr: Das Feld bleibt leer mit dem
+Hinweis „gespeichert“. Ein leeres Feld behält den gespeicherten Schlüssel, ein neuer ersetzt ihn.
+Die Adresse gilt nur fürs Veröffentlichen; sie hat nichts mit dem Katalog von Base zu tun.
+
+Ist eine Adresse eingetragen, steht in jeder installierten Region, was der Server von ihr hat:
+
+| Zeile | Knopf |
+|---|---|
+| Nicht auf dem Server | **Veröffentlichen** |
+| Auf dem Server: aktuell | **Vom Server entfernen** (fragt nach; die Region in Base bleibt) |
+| Auf dem Server: ältere Version | **Aktualisieren** |
+| Auf dem Server: neuere Version | **Veröffentlichen** (fragt „Auf dem Server liegt eine neuere Version. Ersetzen?“) |
+| Wird hochgeladen … 43 % | **Abbrechen** |
+| Server prüft … | – |
+| Wartet … | **Abbrechen** |
+
+Der Upload läuft im Hintergrund; es läuft immer einer, weitere warten. Nach Abbruch,
+Netzverlust oder Neustart von Base setzt das nächste „Veröffentlichen“ dort fort, wo der Server
+steht. Solange eine Region hochgeladen wird oder wartet, sind ihre Knöpfe „Neu bauen“,
+„Aktualisieren“ und „Löschen“ ausgegraut; umgekehrt lässt sich eine Region, die gerade gebaut
+oder geladen wird, nicht veröffentlichen. Fehler stehen in der Zeile der Region, z. B. „Auf dem
+Server ist nicht genug Platz“. Ist der Server nicht erreichbar oder der Schlüssel falsch, sind
+die Knöpfe ausgegraut; die Maus darauf nennt den Grund. Regionen ohne Dateien lassen sich nicht
+veröffentlichen, ausgeblendete schon. Regionen, die nur noch auf dem Server liegen (in Base
+gelöscht), stehen unter **Nur auf dem Server** mit „Vom Server entfernen“.
+
+Zum Ausprobieren auf einem Rechner, mit Wegwerf-Ordnern:
+
+```sh
+cargo build -p zerogrid-server
+L=$(mktemp -d); K=$(target/debug/zerogrid-server new-key)
+printf 'library = "%s"\nupload_key = "%s"\nlisten = "127.0.0.1:8770"\n' "$L" "$K" > "$L/server.toml"
+target/debug/zerogrid-server --config "$L/server.toml" &
+echo "$K"   # in Base als Schlüssel eintragen, Adresse 127.0.0.1:8770
+```
+
+(`target/` steht für den Zielordner von Cargo, siehe `cargo metadata`.)
+
+### Anfragen mit `curl`
+
+Mit `U=http://127.0.0.1:8770` und `KEY=<der Schlüssel aus der Konfiguration>`.
+
+Lesen, ohne Schlüssel:
+
+```bash
+curl $U/api/v1/status        # {"api":1,"free_bytes":…,"server":"0.1.0"}
+curl $U/catalog.json
+curl -O $U/packages/<id>/<version>/<datei>
+curl -r 100- -o rest.bin $U/packages/<id>/<version>/<datei>   # ab Byte 100
+```
+
+Geliefert werden nur `manifest.json` und die Dateien, die das Manifest nennt. `Range:
+bytes=<n>-` gibt `206` ab `n`; liegt `n` hinter dem Ende, kommt `416`. Andere Range-Formen
+werden mit der ganzen Datei beantwortet.
+
+Schreiben, nur mit Schlüssel (ohne: `401 unauthorized`):
+
+```bash
+H="Authorization: Bearer $KEY"
+# 1. Upload beginnen oder fortsetzen; das Manifest Byte für Byte, so wie es in der Region liegt
+curl -X POST -H "$H" $U/api/v1/uploads --data-binary @manifest.json
+# 2. Jede Datei ab dem Stand "received" (am Anfang 0) anhängen
+curl -X PUT -H "$H" "$U/api/v1/uploads/<id>/<version>/<datei>?offset=0" --data-binary @<datei>
+# 3. Prüfen und veröffentlichen
+curl -X POST -H "$H" $U/api/v1/uploads/<id>/<version>/commit
+# Upload abbrechen / Region aus dem Katalog nehmen
+curl -X DELETE -H "$H" $U/api/v1/uploads/<id>/<version>
+curl -X DELETE -H "$H" $U/api/v1/packages/<id>
+```
+
+Die Antworten:
+
+| Anfrage | Antwort |
+|---|---|
+| `POST /api/v1/uploads` | `200` mit `{"id","version","files":[{"name","received"}]}` – je Datei, wie viele Bytes schon da sind; so setzt ein unterbrochener Upload fort. `400 invalid_manifest` (mit `reason`, auch für eine Datei der Größe 0), `409 already_published`, `507 no_space` (mit `needed_bytes`, `free_bytes`), `413 too_large` (Manifest über 1 MB) |
+| `PUT …/<datei>?offset=<n>` | `200 {"received":…}`. `n` muss gleich der Zahl der schon vorhandenen Bytes sein, sonst `409 wrong_offset` mit der richtigen Zahl in `received`. Mehr Bytes, als das Manifest nennt: `413 too_large`. Läuft für dieselbe Datei noch ein `PUT`: `409 upload_busy`. Kommt 60 Sekunden lang kein Byte: `408 timeout`. Unbekannter Upload oder Datei: `404 unknown_upload` / `unknown_file`. Bis dahin geschriebene Bytes bleiben |
+| `POST …/commit` | Der Server prüft Größe und SHA-256 jeder Datei. `200 {"published":true}`, die Version liegt dann unter `packages/` und im Katalog. Stimmt eine Datei nicht: `422 files_rejected` mit den Namen; die Dateien werden gelöscht, der Upload bleibt offen. Bei großen Paketen dauert das Prüfen spürbar |
+| `DELETE …/uploads/<id>/<version>` | `204`; `404 unknown_upload` |
+| `DELETE …/packages/<id>` | `204`: Die Region verschwindet aus dem Katalog, ihre Dateien bleiben `keep_old_hours` lang abrufbar. `404 unknown_package` |
+
+Pro `id` steht genau eine Version im Katalog; eine neuere ersetzt die alte, die noch
+`keep_old_hours` lang abrufbar bleibt. Ein Upload derselben Version, die schon veröffentlicht
+ist, wird mit `409 already_published` abgelehnt. Liegt die Version noch als ersetzte oder
+entfernte Kopie auf dem Server, gilt: bei gleichem Manifest erscheint sie wieder im Katalog
+(Antwort trotzdem `409`, mit `"same_manifest": true`); bei anderem Manifest bleibt es bei `409`
+mit `"same_manifest": false`, bis die Kopie nach `keep_old_hours` gelöscht ist.
+
+**Bekannte Grenzen:** kein TLS, Lesen ohne Anmeldung, kein Schreib-Zeitlimit für Leser, die
+nichts mehr abnehmen; höchstens 64 gleichzeitige Verbindungen, Kopfzeilen bis 16 KB, ein
+Anfragekopf muss binnen 30 Sekunden eintreffen. Genau deshalb nur im privaten Netz.
 
 ## Routenplanung
 
@@ -662,6 +856,11 @@ Netzwerk und auf die Kamera.
   Region aus Karte, Höhen und Routing heraus, ohne sie zu löschen, auch über ein Update
   hinweg. „Aktualisieren“ erscheint, wenn der Desktop eine neuere Fassung hat. Wischen nach
   links bietet „Löschen“, mit Rückfrage.
+- **Server:** Unter der Zeile für Base nimmt **„Adresse eingeben“** die Adresse des eigenen
+  [ZeroGrid Servers](#zerogrid-server) (z. B. `10.8.0.1:8770`, über das VPN; leer entfernt
+  sie). Seine Regionen stehen mit denen von Base unter „Vom Desktop und vom Server“; geladen
+  wird jeweils die neueste Version. Ist er nicht erreichbar, steht „Server nicht erreichbar.“
+  mit dem Grund da. Routen und Touren gehen weiter nur an Base.
 - Den Katalog liest die App nur, wenn „Regionen“ geöffnet oder die Liste heruntergezogen
   wird. Der Start und die Karte brauchen nie ein Netz.
 

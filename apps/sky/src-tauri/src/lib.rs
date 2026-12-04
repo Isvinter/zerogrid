@@ -367,16 +367,30 @@ fn set_map_source(app: AppHandle, source: String) -> Result<String, String> {
     share::save_source(&app, &source)
 }
 
-/// Regions on this device and, with `catalog`, on offer from the desktop. `async`:
-/// reading the desktop's catalog can take a while.
+/// The address of the ZeroGrid Server; empty if none is set.
+#[tauri::command]
+fn get_map_server(app: AppHandle) -> String {
+    share::load_server(&app)
+}
+
+/// Saves the address of the ZeroGrid Server and returns it as stored; blank clears it.
+#[tauri::command]
+fn set_map_server(app: AppHandle, source: String) -> Result<String, String> {
+    share::save_server(&app, &source)
+}
+
+/// Regions on this device and, with `catalog`, on offer from the desktop and the
+/// server. `async`: reading the catalogs can take a while.
 #[tauri::command]
 async fn map_regions(app: AppHandle, catalog: bool) -> Result<share::RegionList, String> {
     share::regions(&app, catalog)
 }
 
-/// Starts downloading a region from the desktop; progress comes as events.
+/// Starts downloading a region from the desktop or the server, whichever offers the
+/// newest version; progress comes as events. `async`: finding the source reads the
+/// catalogs, which can take a while.
 #[tauri::command]
-fn download_region(app: AppHandle, id: String) -> Result<(), String> {
+async fn download_region(app: AppHandle, id: String) -> Result<(), String> {
     share::start_download(&app, id)
 }
 
@@ -637,6 +651,8 @@ pub fn run() {
             get_map_source,
             set_map_source,
             scan_map_source,
+            get_map_server,
+            set_map_server,
             map_regions,
             download_region,
             cancel_region_download,

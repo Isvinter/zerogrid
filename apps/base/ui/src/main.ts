@@ -26,6 +26,7 @@ import { autoStyle, lineInBounds, type AutoState } from "./flight-map";
 import { FlightLog } from "./flight-log";
 import { FlightPane } from "./flight-pane";
 import { SharePanel } from "./share";
+import { PublishPanel } from "./publish";
 import { renderLegend } from "./legend";
 import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
@@ -170,6 +171,10 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.region_not_installed": true,
   "error.region_busy": true,
   "error.region_template": true,
+  "error.publish_no_server": true,
+  "error.publish_unreachable": true,
+  "error.publish_not_a_server": true,
+  "error.publish_wrong_key": true,
   "error.route_too_few_waypoints": true,
   "error.route_not_found": true,
   "error.routing_unavailable": true,
@@ -363,7 +368,12 @@ const regions = new RegionsPanel(view, {
       JSON.stringify(next.dem_regions) !== JSON.stringify(overview?.dem_regions) ||
       shownRegions(next) !== shownRegions(overview);
     const first = overview === null;
+    // What the server has is compared with the installed versions.
+    const installed = (o: RegionsOverview | null) =>
+      JSON.stringify(o?.regions.filter((r) => r.installed_version !== null).map((r) => [r.id, r.installed_version]));
+    const versionsChanged = !first && installed(next) !== installed(overview);
     overview = next;
+    if (versionsChanged) void publish.refresh();
     $("about-attribution").replaceChildren(
       ...next.attribution.map((line) => {
         const item = document.createElement("li");
@@ -415,6 +425,12 @@ const pairing = new PairingPanel({
   confirm: (text) => ask(text, { kind: "warning" }),
 });
 const share = new SharePanel({ showMessage, showError }, pairing);
+const publish = new PublishPanel({
+  changed: () => regions.redraw(),
+  confirm: (text) => ask(text, { kind: "warning" }),
+  showError,
+});
+regions.publish = publish;
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
@@ -690,11 +706,14 @@ async function start(): Promise<void> {
   search.start();
   await share.listen();
   await share.refresh();
+  await publish.listen();
+  // Asking the server may take a few seconds; nothing waits for it.
+  void publish.refresh();
   await speech.start();
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish);
 }
 
 start().catch(showError);

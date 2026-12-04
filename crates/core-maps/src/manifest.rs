@@ -186,6 +186,22 @@ pub struct CatalogEntry {
     pub group: Option<String>,
 }
 
+impl CatalogEntry {
+    /// The catalog entry for a package whose directory is `path`.
+    pub fn of(manifest: &RegionManifest, path: String) -> CatalogEntry {
+        CatalogEntry {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            bbox: manifest.bbox,
+            version: manifest.version.clone(),
+            size: manifest.size,
+            path,
+            template: manifest.template.clone(),
+            group: manifest.group.clone(),
+        }
+    }
+}
+
 /// `catalog.json`: the regions a server (or a directory) offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
@@ -227,7 +243,7 @@ fn check_format(format: u32) -> Result<(), String> {
 }
 
 /// Lower-case letters, digits, `-` and `_`; must start with a letter or digit.
-fn is_plain_name(name: &str) -> bool {
+pub fn is_plain_name(name: &str) -> bool {
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
     name.len() <= 64
         && name.chars().all(allowed)
@@ -288,5 +304,46 @@ impl FromStr for TilePath {
             None => Ok(TilePath { layer, z, x, y }),
             Some(_) => Err(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(template: Option<&str>, group: Option<&str>) -> RegionManifest {
+        RegionManifest {
+            format: FORMAT,
+            id: "saxony".into(),
+            name: "Saxony".into(),
+            bbox: [11.8, 50.1, 15.1, 51.7],
+            version: "2026-12-01".into(),
+            attribution: vec![],
+            routing: None,
+            template: template.map(String::from),
+            group: group.map(String::from),
+            search: None,
+            files: vec![],
+            size: 1234,
+        }
+    }
+
+    #[test]
+    fn catalog_entry_takes_over_the_manifest() {
+        let entry = CatalogEntry::of(&manifest(Some("outdoor"), Some("de")), "saxony/v1".into());
+        assert_eq!(entry.id, "saxony");
+        assert_eq!(entry.name, "Saxony");
+        assert_eq!(entry.bbox, [11.8, 50.1, 15.1, 51.7]);
+        assert_eq!(entry.version, "2026-12-01");
+        assert_eq!(entry.size, 1234);
+        assert_eq!(entry.path, "saxony/v1");
+        assert_eq!(entry.template.as_deref(), Some("outdoor"));
+        assert_eq!(entry.group.as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn catalog_entry_keeps_missing_template_and_group_missing() {
+        let entry = CatalogEntry::of(&manifest(None, None), "saxony".into());
+        assert_eq!((entry.template, entry.group), (None, None));
     }
 }

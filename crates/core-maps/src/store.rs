@@ -91,7 +91,8 @@ struct Region {
 pub struct RegionStore {
     dir: PathBuf,
     regions: RwLock<BTreeMap<String, Region>>,
-    /// Regions with a download in progress.
+    /// Regions that are being downloaded, installed, deleted or read by
+    /// someone holding a [`RegionLock`].
     busy: Mutex<HashSet<String>>,
     /// Decoded elevation tiles, most recently used first.
     dem_cache: Mutex<DemCache>,
@@ -150,7 +151,7 @@ impl RegionStore {
         progress: &mut dyn FnMut(Progress),
         cancel: &AtomicBool,
     ) -> Result<InstalledRegion, MapsError> {
-        let _guard = BusyGuard::acquire(&self.busy, id)?;
+        let _lock = self.lock_region(id)?;
         let base = catalog_base(source);
         let catalog = self.catalog(source, fetcher)?;
         let entry: &CatalogEntry = catalog
@@ -264,7 +265,7 @@ impl RegionStore {
             fs::read_to_string(&manifest_path).map_err(MapsError::io(&manifest_path))?;
         let manifest = RegionManifest::parse(&manifest_json, &manifest_path.to_string_lossy())?;
         let id = manifest.id.as_str();
-        let _guard = BusyGuard::acquire(&self.busy, id)?;
+        let _lock = self.lock_region(id)?;
 
         for file in &manifest.files {
             let path = package.join(&file.name);
@@ -349,8 +350,17 @@ impl RegionStore {
         Ok(info)
     }
 
+    /// Reserves region `id` for as long as the lock lives: meanwhile it is
+    /// not downloaded, installed, deleted, enabled or disabled, and a second
+    /// lock fails, all with [`MapsError::Busy`]. Take it before any other
+    /// lock of the store.
+    pub fn lock_region(&self, id: &str) -> Result<RegionLock<'_>, MapsError> {
+        RegionLock::acquire(&self.busy, id)
+    }
+
     /// Removes an installed region and its files.
     pub fn delete(&self, id: &str) -> Result<(), MapsError> {
+        let _lock = self.lock_region(id)?;
         let mut regions = self.regions.write().unwrap_or_else(PoisonError::into_inner);
         let region = regions
             .get_mut(id)
@@ -378,6 +388,7 @@ impl RegionStore {
     /// Enables or disables an installed region. The choice survives restarts
     /// and updates of the region.
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), MapsError> {
+        let _lock = self.lock_region(id)?;
         let mut regions = self.regions.write().unwrap_or_else(PoisonError::into_inner);
         let region = regions
             .get_mut(id)
@@ -604,20 +615,21 @@ impl RegionStore {
     }
 }
 
-/// Marks a region as being downloaded for as long as it lives.
-struct BusyGuard<'a> {
+/// Marks a region as busy for as long as it lives; see
+/// [`RegionStore::lock_region`].
+pub struct RegionLock<'a> {
     busy: &'a Mutex<HashSet<String>>,
     id: String,
 }
 
-impl<'a> BusyGuard<'a> {
+impl<'a> RegionLock<'a> {
     fn acquire(busy: &'a Mutex<HashSet<String>>, id: &str) -> Result<Self, MapsError> {
         if busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.to_string())
         {
-            Ok(BusyGuard {
+            Ok(RegionLock {
                 busy,
                 id: id.to_string(),
             })
@@ -627,7 +639,7 @@ impl<'a> BusyGuard<'a> {
     }
 }
 
-impl Drop for BusyGuard<'_> {
+impl Drop for RegionLock<'_> {
     fn drop(&mut self) {
         self.busy
             .lock()

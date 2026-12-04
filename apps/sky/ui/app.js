@@ -1476,12 +1476,13 @@ function showAirspaceCategories() {
 // ---- Regions: installed and on offer from ZeroGrid Base ----
 //
 // The list comes from Rust in two steps: at once with only the installed regions, then
-// with the desktop's catalog, which can take up to 20 s if the desktop is not reachable.
+// with the catalogs of the desktop and the server, read at the same time, which can
+// take up to 5 s if one of them is not reachable.
 // Downloads run in Rust; their progress comes as the event "region-download".
 
-let regionList = { source: "", catalogError: null, regions: [] };
+let regionList = { source: "", catalogError: null, serverSource: "", serverError: null, regions: [] };
 let regionRequest = 0; // answers to older requests are dropped
-let catalogShown = false; // the list already holds what the desktop offers
+let catalogShown = false; // the list already holds what Base or the server offers
 const downloadProgress = new Map(); // region id -> { done, total }
 const progressViews = new Map(); // region id -> { bar, text } of the shown list
 
@@ -1498,13 +1499,21 @@ async function refreshRegions(withCatalog = true) {
   const request = ++regionRequest;
   // Without the catalog only the first time: later the list would shrink for a moment.
   for (const catalog of catalogShown ? [true] : [false, true]) {
-    if (catalog && (!withCatalog || !regionList.source)) break;
-    if (catalog) $("regions-message").textContent = "Suche den Desktop …";
+    if (catalog && (!withCatalog || !(regionList.source || regionList.serverSource))) break;
+    if (catalog) {
+      $("regions-message").textContent =
+        regionList.source && regionList.serverSource ? "Suche Desktop und Server …"
+        : regionList.source ? "Suche den Desktop …" : "Suche den Server …";
+    }
     try {
       const list = await invoke("map_regions", { catalog });
       if (request !== regionRequest) return;
       regionList = list;
-      if (catalog) catalogShown = !list.catalogError;
+      // Shown once at least one source was read: away from home Base is down while
+      // the server answers, and its offers must not vanish on every refresh.
+      if (catalog) {
+        catalogShown = (!!list.source && !list.catalogError) || (!!list.serverSource && !list.serverError);
+      }
       showRegionList();
     } catch (error) {
       if (request !== regionRequest) return;
@@ -1515,23 +1524,30 @@ async function refreshRegions(withCatalog = true) {
 }
 
 function showRegionList() {
-  const { regions, source, catalogError } = regionList;
+  const { regions, source, catalogError, serverSource, serverError } = regionList;
   progressViews.clear();
   $("regions").replaceChildren(...regions.map(regionElement));
   $("regions-none").hidden = regions.length > 0;
   let message = "";
   if (catalogError) {
     message = "Desktop nicht erreichbar. Läuft die Freigabe in ZeroGrid Base? (" + catalogError + ")";
-  } else if (source && !regions.some((region) => region.state !== "installed")) {
-    message = "Verbunden. Der Desktop bietet keine neueren Regionen an.";
+  } else if (source && !serverError && !regions.some((region) => region.state !== "installed")) {
+    message = serverSource
+      ? "Verbunden. Desktop und Server bieten keine neueren Regionen an."
+      : "Verbunden. Der Desktop bietet keine neueren Regionen an.";
+  } else if (serverSource && !source && !serverError &&
+             !regions.some((region) => region.state !== "installed")) {
+    message = "Verbunden. Der Server bietet keine neueren Regionen an.";
   }
   $("regions-message").textContent = message;
+  $("server-message").hidden = !serverError;
+  $("server-message").textContent = serverError ? "Server nicht erreichbar. (" + serverError + ")" : "";
 }
 
 const STATE_TEXT = {
-  available: "auf dem Desktop",
+  available: "verfügbar",
   installed: "installiert",
-  updateAvailable: "Update auf dem Desktop",
+  updateAvailable: "Update verfügbar",
   downloading: "wird geladen",
 };
 
@@ -1624,11 +1640,24 @@ function deleteButton(region) {
   return button;
 }
 
+// Finding the source reads the catalogs again, which takes up to 5 s when one of them
+// is not reachable: the row shows "wird geladen" at once and goes back if that fails.
 async function startDownload(region) {
-  await invoke("download_region", { id: region.id });
+  const before = region.state;
   downloadProgress.set(region.id, { done: 0, total: region.sizeBytes });
   region.state = "downloading";
   showRegionList();
+  try {
+    await invoke("download_region", { id: region.id });
+  } catch (error) {
+    // A download of this region already runs: the row rightly says so.
+    if (String(error).includes("already being downloaded")) return;
+    downloadProgress.delete(region.id);
+    const shown = regionList.regions.find((r) => r.id === region.id);
+    if (shown && shown.state === "downloading") shown.state = before;
+    showRegionList();
+    throw error;
+  }
 }
 
 function showProgress(id) {
@@ -1642,7 +1671,7 @@ function showProgress(id) {
 }
 
 const DOWNLOAD_ERRORS = {
-  region_download: "Verbindung zum Desktop unterbrochen. Nochmal laden setzt den Download fort.",
+  region_download: "Verbindung unterbrochen. Nochmal laden setzt den Download fort.",
   region_checksum: "Eine Datei kam beschädigt an und wurde verworfen. Bitte nochmal laden.",
   region_io: "Konnte nicht gespeichert werden (Speicher voll?).",
 };
@@ -1688,6 +1717,20 @@ async function connectMapSource() {
 }
 
 $("connect-map-source").addEventListener("click", connectMapSource);
+
+// The server has no QR code: its address is typed. Blank removes it.
+$("connect-map-server").addEventListener("click", async () => {
+  try {
+    const source = await invoke("set_map_server", { source: $("set-map-server").value });
+    $("set-map-server").value = source;
+    regionList.serverSource = source;
+    regionList.serverError = null;
+    catalogShown = false;
+    refreshRegions();
+  } catch (error) {
+    $("regions-message").textContent = "Server nicht übernommen: " + error;
+  }
+});
 
 $("scan-map-source").addEventListener("click", async () => {
   $("scan-map-source").disabled = true;
@@ -1750,6 +1793,7 @@ async function init() {
   onlineStyleUrl = await invoke("get_map_style");
   $("set-map-style").value = onlineStyleUrl;
   $("set-map-source").value = await invoke("get_map_source");
+  $("set-map-server").value = await invoke("get_map_server");
   mapLook = await invoke("get_map_look");
   showMapLook();
   showQrScanner();

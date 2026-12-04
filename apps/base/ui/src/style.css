@@ -60,7 +60,7 @@ section.grow { flex: 1 0 auto; min-height: 200px; display: flex; flex-direction:
 .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .check { display: flex; align-items: center; gap: 6px; }
 .hint { color: var(--muted); margin: 4px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
-button, select, textarea, input[type="text"], input[type="number"], input[type="date"], input[type="time"] {
+button, select, textarea, input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="time"] {
   font: inherit; color: inherit; padding: 6px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg);
 }
@@ -70,14 +70,14 @@ select {
 }
 select option { background: var(--surface); color: var(--text); }
 input[type="checkbox"] { accent-color: var(--accent); }
-input[type="text"]:focus, input[type="number"]:focus, input[type="date"]:focus, input[type="time"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, input[type="date"]:focus, input[type="time"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 button.danger { color: var(--danger); }
 button[hidden] { display: none; }
-input[type="text"] { width: 100%; margin-bottom: 8px; }
+input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 8px 0 0; }
 .stats div { display: flex; flex-direction: column; }
 .stats dt { color: var(--muted); font-size: 12px; }
@@ -288,6 +288,20 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #device-list .name { display: block; overflow-wrap: anywhere; }
 #device-list .meta { display: block; color: var(--muted); font-size: 12px; }
 #device-list button { flex: none; }
+#publish [hidden] { display: none; }
+#publish { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+#publish h3 { font-size: 1em; margin: 4px 0 8px; }
+#publish .row { margin: 0; }
+#publish-server-only h3 { margin: 8px 0 6px; }
+#publish-server-only-list { list-style: none; margin: 0; padding: 0; }
+#publish-server-only-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+#publish-server-only-list .text { flex: 1; min-width: 0; }
+#publish-server-only-list .name { display: block; overflow-wrap: anywhere; }
+#publish-server-only-list .meta { display: block; color: var(--muted); font-size: 12px; }
+#publish-server-only-list button { flex: none; }
+#region-list .publish-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+#region-list .publish-text { color: var(--muted); margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+.publish-error { display: block; color: var(--danger); margin: 4px 0 0; overflow-wrap: anywhere; }
 #pair-dialog {
   max-width: 340px; padding: 16px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);

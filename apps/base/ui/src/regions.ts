@@ -14,6 +14,7 @@ import {
 import { bytes } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { MapView } from "./map";
+import type { PublishPanel } from "./publish";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -58,6 +59,8 @@ export class RegionsPanel {
   private estimate: number | null = null;
   /** Output of the last failed build, by region. */
   private readonly failures = new Map<string, string>();
+  /** What the server has of each installed region; set once both panels exist. */
+  publish: PublishPanel | null = null;
 
   constructor(
     private readonly view: MapView,
@@ -325,6 +328,11 @@ export class RegionsPanel {
             : [t("maps.build.adjust_hint"), name === "" ? t("maps.build.name_hint") : ""].join(" ").trim();
   }
 
+  /** Draws the list again, as when what the server has changed. */
+  redraw(): void {
+    this.render();
+  }
+
   private render(): void {
     this.renderForm();
     const overview = this.overview;
@@ -358,6 +366,9 @@ export class RegionsPanel {
         item.append(name, meta);
 
         const build = this.building?.region === region.id ? this.building : null;
+        const publish = region.installed_version !== null ? (this.publish?.stateOf(region.id) ?? null) : null;
+        // While it is published or waits for it, the region must stay as it is.
+        const publishing = publish?.busy === true;
         if (build) {
           meta.textContent =
             build.index === 0
@@ -393,7 +404,7 @@ export class RegionsPanel {
           buttons.append(this.button(t("maps.download"), () => void this.install(region), "primary"));
         } else {
           if (region.state === "update_available") {
-            buttons.append(this.button(t("maps.update"), () => void this.install(region), "primary"));
+            buttons.append(this.button(t("maps.update"), () => void this.install(region), "primary", publishing));
           }
           buttons.append(this.enabledSwitch(region));
           buttons.append(this.button(t("maps.zoom"), () => this.host.showRegion(region)));
@@ -407,11 +418,11 @@ export class RegionsPanel {
                     region.name,
                   ),
                 "",
-                !canBuild,
+                !canBuild || publishing,
               ),
             );
           }
-          buttons.append(this.button(t("maps.delete"), () => void this.remove(region), "danger"));
+          buttons.append(this.button(t("maps.delete"), () => void this.remove(region), "danger", publishing));
         }
 
         const failure = this.failures.get(region.id);
@@ -430,6 +441,9 @@ export class RegionsPanel {
           meta.textContent += ` · ${t("maps.hidden")}`;
         }
         item.append(buttons);
+        // Only once installed, and not while it is built or downloaded again.
+        const settled = !build && (region.state === "installed" || region.state === "update_available");
+        if (publish && this.publish && settled) item.append(this.publish.element(region, publish));
         return item;
       }),
     );

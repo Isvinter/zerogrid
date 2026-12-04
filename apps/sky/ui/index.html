@@ -135,12 +135,13 @@
       <h3>Regionen</h3>
       <div id="regions"></div>
       <p id="regions-none" class="hint">
-        Keine Region installiert. Regionen vom Desktop laden (unten) oder als Ordner mit
+        Keine Region installiert. Regionen von ZeroGrid Base oder vom Server laden (unten) oder als Ordner mit
         <code>manifest.json</code> aus ZeroGrid Base in den Ordner <b>maps</b> der
         App kopieren: am Mac im Finder iPhone wählen → Dateien → ZeroGrid Sky. Sind Regionen
         da, zeigt die Karte sie offline; außerhalb davon bleibt sie leer.
       </p>
       <p id="regions-message" class="hint"></p>
+      <p id="server-message" class="hint" hidden></p>
       <div class="setting">
         <label for="set-map-source">ZeroGrid Base im WLAN</label>
         <input id="set-map-source" type="text" inputmode="url" placeholder="192.168.1.20:8765"
@@ -167,6 +168,19 @@
           Zum Senden der Flüge an das Flugbuch: in ZeroGrid Base „Gerät koppeln“ wählen
           und den Code scannen. Gesendet wird auf der Seite „Flüge“.
         </small>
+      </div>
+      <div class="setting">
+        <label for="set-map-server">ZeroGrid Server</label>
+        <input id="set-map-server" type="text" inputmode="url" placeholder="10.8.0.1:8770"
+          autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <small>
+          Der eigene ZeroGrid Server, erreichbar über das VPN. Seine Regionen stehen mit
+          denen von Base in der Liste; geladen wird jeweils die neueste. Leer lassen und
+          „Verbinden“ drücken entfernt ihn. Flüge gehen weiter nur an Base.
+        </small>
+      </div>
+      <div class="row">
+        <button id="connect-map-server" class="button">Verbinden</button>
       </div>
       <h3>Thermikkarte</h3>
       <div class="setting">

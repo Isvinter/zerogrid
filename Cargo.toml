@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/*", "apps/base/src-tauri", "apps/sky/src-tauri", "apps/sky/plugins/*"]
+members = ["crates/*", "tools/*", "apps/server", "apps/base/src-tauri", "apps/sky/src-tauri", "apps/sky/plugins/*"]
 # Plain `cargo test` leaves out the Sky app: it is an iOS app, built on the Mac.
-default-members = ["crates/*", "tools/*", "apps/base/src-tauri"]
+default-members = ["crates/*", "tools/*", "apps/server", "apps/base/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,16 +29,25 @@ sensor-bridge = { path = "crates/sensor-bridge" }
 sensor-sim = { path = "crates/sensor-sim" }
 vario-audio = { path = "crates/vario-audio" }
 vario-engine = { path = "crates/vario-engine" }
+zerogrid-server = { path = "apps/server" }
 
+# Only what the server needs: HTTP/1 over plain TCP, no TLS, no HTTP/2.
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 flate2 = "1.1"
 getrandom = "0.4"
 hmac = "0.13"
+http-body-util = "0.1"
+hyper = { version = "1.12", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 if-addrs = "0.15"
 image-webp = "0.2"
 png = "0.18"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rayon = "1.12"
 sha2 = "0.11"
+tempfile = "3.27"
+tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
 clap = { version = "4.6", features = ["derive"] }
@@ -49,6 +58,7 @@ rusqlite = { version = "0.42", features = ["bundled", "uuid"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
+toml = "1.2"
 unicode-normalization = "0.1"
 uniffi = "0.32.2"
 uuid = { version = "1.29", features = ["v7", "serde"] }
