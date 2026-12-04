@@ -82,3 +82,21 @@ kein `search.sqlite`). Trail meldete zu Recht „nicht durchsuchbar, neu bauen�
 - **VPN** (Trail und Sky, je Schritt 7): Klartext-HTTP über eine VPN-Adresse, App Transport
   Security bei einem Rechnernamen, Berechtigung „lokales Netz“ über das VPN. Ungeprüft, bis ein
   VPN steht.
+
+## Behoben auf Linux und Nachtest (Stand `9931c91`)
+
+- **Fund 1:** `DefaultFetcher` liest den Körper einer Antwort auf einem eigenen Thread
+  (`IdleReader`, `crates/core-maps/src/fetch.rs`); kommt 30 s lang kein Byte, endet der Download
+  mit `region_download` („Verbindung unterbrochen“). Test `crates/core-maps/tests/fetch_idle.rs`.
+- Am Mac: `cargo fmt`, `clippy -D warnings` und die Tests von `core-maps`, `core-app`, `core-ffi`,
+  `vario-app` bestanden; Trail 171 Unit-Tests und die 7 UI-Tests der Regionen (unterbrochenes
+  Laden gegen das gebremste `share-serve`) bestanden. Trail und Sky neu gebaut und auf das iPhone
+  gespielt.
+- Auf dem iPhone: **Fund 1 und Fund 2 nachgetestet, bestanden** (WLAN aus/an beim Laden vom
+  Server; kein dauerhaftes Stehenbleiben mehr, Fortsetzen an der alten Stelle, kein grundloses
+  „Server nicht erreichbar.“).
+- **Trail Schritt 8 nachgeholt:** Server mitten im Laden beendet (vom Mac aus): „Laden
+  fehlgeschlagen – Verbindung unterbrochen (…)“ sofort; damit bestanden.
+- Nicht eigens geprüft: „Abbrechen“ während eines Hängers. Der Kern prüft das Abbrechen nur
+  zwischen zwei Datenstücken, im Hänger greift es also erst nach höchstens 30 s (vorher nie).
+- Offen bleibt nur das **VPN** (Trail und Sky, je Schritt 7).
