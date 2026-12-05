@@ -6,7 +6,7 @@
 //! `Debug` output.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard};
 
 use argon2::password_hash::phc::PasswordHash;
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
@@ -20,6 +20,8 @@ use core_sync::wire::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+use crate::db::{Db, DbError};
 
 /// How long an invite code can be redeemed.
 pub const INVITE_VALID_MS: i64 = 7 * 24 * 3600 * 1000;
@@ -35,40 +37,6 @@ const SALT_LEN: usize = 16;
 const LAST_SEEN_STEP_MS: i64 = 60_000;
 /// Hashed for a login name that does not exist, so it takes as long as a real one.
 const DUMMY_PASSWORD: &str = "no such user, same effort";
-
-const SCHEMA_VERSION: i64 = 1;
-const SCHEMA: &str = "
-CREATE TABLE users (
-    id BLOB PRIMARY KEY,
-    login TEXT NOT NULL UNIQUE,
-    display TEXT NOT NULL,
-    password_hash TEXT,
-    disabled INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
-) STRICT;
-CREATE TABLE invites (
-    code_hash BLOB PRIMARY KEY,
-    user_id BLOB NOT NULL REFERENCES users(id),
-    created_at INTEGER NOT NULL,
-    used_at INTEGER
-) STRICT;
-CREATE TABLE device_codes (
-    code_hash BLOB PRIMARY KEY,
-    user_id BLOB NOT NULL REFERENCES users(id),
-    created_at INTEGER NOT NULL,
-    used_at INTEGER
-) STRICT;
-CREATE TABLE devices (
-    id BLOB PRIMARY KEY,
-    user_id BLOB NOT NULL REFERENCES users(id),
-    name TEXT NOT NULL,
-    app TEXT NOT NULL,
-    token_hash BLOB NOT NULL UNIQUE,
-    created_at INTEGER NOT NULL,
-    last_seen INTEGER NOT NULL
-) STRICT;
-CREATE INDEX devices_by_user ON devices(user_id);
-";
 
 /// What can go wrong. No variant holds a password, token or code.
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +70,20 @@ pub enum AccountsError {
     Io(#[from] std::io::Error),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
+    #[error("database schema {found} is newer than this program knows ({supported})")]
+    SchemaTooNew { found: i64, supported: i64 },
+}
+
+impl From<DbError> for AccountsError {
+    fn from(e: DbError) -> Self {
+        match e {
+            DbError::Io(e) => AccountsError::Io(e),
+            DbError::Sql(e) => AccountsError::Db(e),
+            DbError::TooNew { found, supported } => {
+                AccountsError::SchemaTooNew { found, supported }
+            }
+        }
+    }
 }
 
 /// Who a request comes from, as returned by `authenticate`.
@@ -120,9 +102,9 @@ pub struct UserRow {
     pub password_set: bool,
 }
 
-/// The account database `<data>/zerogrid.sqlite`.
+/// Users and devices in the server's database.
 pub struct Accounts {
-    db: Mutex<Connection>,
+    db: Arc<Db>,
 }
 
 type Result<T> = std::result::Result<T, AccountsError>;
@@ -237,12 +219,12 @@ impl CodeKind {
 /// while unused. One issued in the future (the clock jumped) is `InvalidCode`
 /// for now and stays in the table. Unknown, or of the other kind, is
 /// `InvalidCode`; known but used or too old is `ExpiredCode`.
-fn usable_code(tx: &Transaction<'_>, kind: CodeKind, code: &str, now_ms: i64) -> Result<Uuid> {
+fn usable_code(conn: &Connection, kind: CodeKind, code: &str, now_ms: i64) -> Result<Uuid> {
     let sql = format!(
         "SELECT user_id, created_at, used_at FROM {} WHERE code_hash = ?1",
         kind.table()
     );
-    let found: Option<(Uuid, i64, Option<i64>)> = tx
+    let found: Option<(Uuid, i64, Option<i64>)> = conn
         .query_row(&sql, [sha256(code).as_slice()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
@@ -359,27 +341,23 @@ fn device_name(device: &NewDevice) -> Result<String> {
 }
 
 impl Accounts {
-    /// Creates `<data>` and the database; migrates by `PRAGMA user_version`.
-    pub fn open(data: &Path) -> Result<Accounts> {
-        std::fs::create_dir_all(data)?;
-        let mut conn = Connection::open(data.join("zerogrid.sqlite"))?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < SCHEMA_VERSION {
-            tx.execute_batch(SCHEMA)?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
-        tx.commit()?;
-        Ok(Accounts {
-            db: Mutex::new(conn),
-        })
+    pub fn new(db: Arc<Db>) -> Accounts {
+        Accounts { db }
     }
 
+    /// `Db::open` and `new` in one: creates `<data>` and the database.
+    pub fn open(data: &Path) -> Result<Accounts> {
+        Ok(Accounts::new(Db::open(data)?))
+    }
+
+    /// The database, to share with the other parts of the server.
+    pub fn db(&self) -> Arc<Db> {
+        self.db.clone()
+    }
+
+    /// Never held while a password is hashed, so `authenticate` never waits for one.
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.db.lock().unwrap_or_else(PoisonError::into_inner)
+        self.db.lock()
     }
 
     /// A new user without password; returns the invite code (not formatted).
@@ -450,20 +428,28 @@ impl Accounts {
 
     /// Sets the password, keeps existing devices, and adds the new one. The
     /// code is used up only if the whole thing succeeds.
+    ///
+    /// The password is hashed without the lock; the write then checks the code
+    /// again, so of two redeems of one code the second gets `ExpiredCode`.
     pub fn redeem_invite(&self, request: &RedeemInvite, now_ms: i64) -> Result<Session> {
         let code = normalize_code(&request.code).ok_or(AccountsError::InvalidCode)?;
+        let user_id = usable_code(&self.lock(), CodeKind::Invite, &code, now_ms)?;
+        let name = device_name(&request.device)?;
+        let password = normalize_password(&request.password).ok_or(AccountsError::WeakPassword)?;
+        if user_by_id(&self.lock(), user_id)?.disabled {
+            return Err(AccountsError::Disabled);
+        }
+        let hash = hash_password(&password)?;
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let user_id = usable_code(&tx, CodeKind::Invite, &code, now_ms)?;
-        let name = device_name(&request.device)?;
-        let password = normalize_password(&request.password).ok_or(AccountsError::WeakPassword)?;
         let user = user_by_id(&tx, user_id)?;
         if user.disabled {
             return Err(AccountsError::Disabled);
         }
         tx.execute(
             "UPDATE users SET password_hash = ?2 WHERE id = ?1",
-            params![user_id, hash_password(&password)?],
+            params![user_id, hash],
         )?;
         use_code(&tx, CodeKind::Invite, &code, now_ms)?;
         let session = create_session(&tx, user.info, &request.device, &name, now_ms)?;
@@ -471,12 +457,12 @@ impl Accounts {
         Ok(session)
     }
 
+    /// Checks the password without the lock; the write then checks that the
+    /// password hash read before is still the one stored.
     pub fn login(&self, request: &Login, now_ms: i64) -> Result<Session> {
         let name = device_name(&request.device)?;
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found = match normalize_login(&request.login) {
-            Some(login) => user_by_login(&tx, &login)?,
+            Some(login) => user_by_login(&self.lock(), &login)?,
             None => None,
         };
         let (Some(user), Some(password)) = (found, normalize_password(&request.password)) else {
@@ -491,7 +477,19 @@ impl Accounts {
         if user.disabled {
             return Err(AccountsError::Disabled);
         }
-        let session = create_session(&tx, user.info, &request.device, &name, now_ms)?;
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = user_by_id(&tx, user.info.id).map_err(|e| match e {
+            AccountsError::Unauthorized => AccountsError::WrongCredentials,
+            e => e,
+        })?;
+        if now.password_hash.as_deref() != Some(stored) {
+            return Err(AccountsError::WrongCredentials);
+        }
+        if now.disabled {
+            return Err(AccountsError::Disabled);
+        }
+        let session = create_session(&tx, now.info, &request.device, &name, now_ms)?;
         tx.commit()?;
         Ok(session)
     }
@@ -610,7 +608,8 @@ impl Accounts {
         Ok(())
     }
 
-    fn verify_caller_password(&self, caller: &Caller, password: &str) -> Result<()> {
+    /// Hashes without the lock; returns the stored hash that matched.
+    fn verify_caller_password(&self, caller: &Caller, password: &str) -> Result<String> {
         let stored: Option<Option<String>> = self
             .lock()
             .query_row(
@@ -623,23 +622,33 @@ impl Accounts {
             return Err(burn_hash());
         };
         if password_matches(&password, &stored) {
-            Ok(())
+            Ok(stored)
         } else {
             Err(AccountsError::WrongCredentials)
         }
     }
 
     pub fn check_password(&self, caller: &Caller, password: &str) -> Result<()> {
-        self.verify_caller_password(caller, password)
+        self.verify_caller_password(caller, password).map(|_| ())
     }
 
+    /// Hashes without the lock; the write then checks that the old password is
+    /// still the one stored, so of two changes at once the second fails as it
+    /// would have after the first.
     pub fn change_password(&self, caller: &Caller, request: &ChangePassword) -> Result<()> {
-        self.verify_caller_password(caller, &request.old)?;
+        let old = self.verify_caller_password(caller, &request.old)?;
         let new = normalize_password(&request.new).ok_or(AccountsError::WeakPassword)?;
-        self.lock().execute(
-            "UPDATE users SET password_hash = ?2 WHERE id = ?1",
-            params![caller.user.id, hash_password(&new)?],
+        let hash = hash_password(&new)?;
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ?3",
+            params![caller.user.id, hash, old],
         )?;
+        if changed == 0 {
+            return Err(AccountsError::WrongCredentials);
+        }
+        tx.commit()?;
         Ok(())
     }
 }

@@ -1,0 +1,365 @@
+//! The items a user synchronises. The server understands only the envelope of
+//! `core_sync::items`; `data` is JSON it keeps as it is.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use core_sync::items::{
+    Changes, FileRef, Item, PushOutcome, ServerItem, reason, same_content, sha_from_hex,
+};
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::access::{Access, allowed};
+use crate::accounts::Caller;
+use crate::db::Db;
+
+/// Items in a page of `changes` without a limit, and at most.
+pub const PAGE_DEFAULT: usize = 200;
+pub const PAGE_MAX: usize = 500;
+/// Items in one `push`.
+pub const PUSH_MAX: usize = 100;
+/// Bytes of the JSON text of an item's `data`.
+pub const DATA_MAX: usize = 256 << 10;
+/// How far a device's clock may be ahead of the server's.
+pub const CLOCK_AHEAD_MS: i64 = 24 * 3600 * 1000;
+
+const FILES_MAX: usize = 8;
+const KIND_MAX: usize = 32;
+const ROLE_MAX: usize = 16;
+
+const COLUMNS: &str = "id, kind, parent, updated_at, deleted, format, data, files, seq";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ItemsError {
+    #[error("forbidden")]
+    Forbidden,
+    #[error("too many items in one push")]
+    TooMany,
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
+}
+
+/// A file as kept in `items.files`; `present` comes from the table `files`.
+#[derive(Serialize, Deserialize)]
+struct StoredFile {
+    role: String,
+    sha256: String,
+    size: u64,
+}
+
+/// The items of all users in the server's database.
+pub struct Items {
+    db: Arc<Db>,
+}
+
+/// 1 to `max` of `a-z` and `_`.
+fn is_name(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+/// Rule 1 without the stored item: the envelope as sent is well-formed.
+fn well_formed(item: &Item) -> bool {
+    is_name(&item.kind, KIND_MAX)
+        && item.files.len() <= FILES_MAX
+        && item
+            .files
+            .iter()
+            .all(|f| is_name(&f.role, ROLE_MAX) && sha_from_hex(&f.sha256).is_some())
+        && item.data.to_string().len() <= DATA_MAX
+}
+
+/// The item as it is kept: a deleted one has no content and no files.
+fn kept(item: &Item) -> Item {
+    let mut item = item.clone();
+    if item.deleted {
+        item.data = serde_json::Value::Null;
+        item.files.clear();
+    }
+    for file in &mut item.files {
+        file.present = false;
+    }
+    item
+}
+
+fn read_row(r: &Row<'_>) -> rusqlite::Result<ServerItem> {
+    let data: String = r.get(6)?;
+    let data = serde_json::from_str(&data)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(e)))?;
+    let files: String = r.get(7)?;
+    let files: Vec<StoredFile> = serde_json::from_str(&files)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, Type::Text, Box::new(e)))?;
+    Ok(ServerItem {
+        item: Item {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            parent: r.get(2)?,
+            updated_at_ms: r.get(3)?,
+            deleted: r.get::<_, i64>(4)? != 0,
+            format: r.get(5)?,
+            data,
+            files: files
+                .into_iter()
+                .map(|f| FileRef {
+                    role: f.role,
+                    sha256: f.sha256,
+                    size: f.size,
+                    present: false,
+                })
+                .collect(),
+        },
+        seq: r.get(8)?,
+    })
+}
+
+/// Sets `present` of each file from the table `files`.
+fn mark_present(conn: &Connection, user: Uuid, files: &mut [FileRef]) -> rusqlite::Result<()> {
+    let mut statement =
+        conn.prepare_cached("SELECT 1 FROM files WHERE user_id = ?1 AND sha256 = ?2")?;
+    for file in files {
+        file.present = statement.exists(params![user, file.sha256])?;
+    }
+    Ok(())
+}
+
+/// The stored item `id` of `user`, its files marked.
+fn stored(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<Option<ServerItem>> {
+    let found = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM items WHERE user_id = ?1 AND id = ?2"),
+            params![user, id],
+            read_row,
+        )
+        .optional()?;
+    let Some(mut found) = found else {
+        return Ok(None);
+    };
+    mark_present(conn, user, &mut found.item.files)?;
+    Ok(Some(found))
+}
+
+fn exists(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT 1 FROM items WHERE user_id = ?1 AND id = ?2")?
+        .exists(params![user, id])
+}
+
+fn next_seq(conn: &Connection, user: Uuid) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "INSERT INTO sync_seq (user_id, last) VALUES (?1, 1)
+         ON CONFLICT (user_id) DO UPDATE SET last = last + 1
+         RETURNING last",
+        [user],
+        |r| r.get(0),
+    )
+}
+
+/// The SHAs of the files of the children of `parent`.
+fn child_files(conn: &Connection, user: Uuid, parent: Uuid) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT item_files.sha256 FROM item_files
+         JOIN items ON items.user_id = item_files.user_id AND items.id = item_files.item_id
+         WHERE item_files.user_id = ?1 AND items.parent = ?2",
+    )?
+    .query_map(params![user, parent], |r| r.get(0))?
+    .collect()
+}
+
+/// Writes `item` (already `kept`) with the number `seq`, and which files it needs.
+fn store(conn: &Connection, user: Uuid, item: &Item, seq: i64) -> rusqlite::Result<()> {
+    let files: Vec<StoredFile> = item
+        .files
+        .iter()
+        .map(|f| StoredFile {
+            role: f.role.clone(),
+            sha256: f.sha256.clone(),
+            size: f.size,
+        })
+        .collect();
+    let files = serde_json::to_string(&files)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    conn.execute(
+        "INSERT INTO items (user_id, id, kind, parent, updated_at, deleted, format, data, files, seq)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT (user_id, id) DO UPDATE SET
+             kind = excluded.kind, parent = excluded.parent, updated_at = excluded.updated_at,
+             deleted = excluded.deleted, format = excluded.format, data = excluded.data,
+             files = excluded.files, seq = excluded.seq",
+        params![
+            user,
+            item.id,
+            item.kind,
+            item.parent,
+            item.updated_at_ms,
+            item.deleted,
+            item.format,
+            item.data.to_string(),
+            files,
+            seq
+        ],
+    )?;
+    conn.execute(
+        "DELETE FROM item_files WHERE user_id = ?1 AND item_id = ?2",
+        params![user, item.id],
+    )?;
+    let mut insert = conn.prepare_cached(
+        "INSERT OR IGNORE INTO item_files (user_id, item_id, sha256) VALUES (?1, ?2, ?3)",
+    )?;
+    for file in &item.files {
+        insert.execute(params![user, item.id, file.sha256])?;
+    }
+    Ok(())
+}
+
+/// A file has a living item if an item names it that is not deleted and whose
+/// parent, if any, is not deleted. Sets `unneeded_since` to `now_ms` when it
+/// was empty and no living item is left, clears it otherwise.
+fn update_need(conn: &Connection, user: Uuid, sha256: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.prepare_cached(
+        "UPDATE files SET unneeded_since = CASE WHEN EXISTS (
+             SELECT 1 FROM item_files
+             JOIN items AS item ON item.user_id = item_files.user_id
+                 AND item.id = item_files.item_id
+             LEFT JOIN items AS parent ON parent.user_id = item.user_id
+                 AND parent.id = item.parent
+             WHERE item_files.user_id = ?1 AND item_files.sha256 = ?2
+                 AND item.deleted = 0 AND COALESCE(parent.deleted, 0) = 0
+         ) THEN NULL ELSE COALESCE(unneeded_since, ?3) END
+         WHERE user_id = ?1 AND sha256 = ?2",
+    )?
+    .execute(params![user, sha256, now_ms])?;
+    Ok(())
+}
+
+fn rejected(reason: &str) -> PushOutcome {
+    PushOutcome::Rejected {
+        reason: reason.into(),
+    }
+}
+
+/// The rules of the spec for one item, in this order.
+fn push_one(
+    conn: &Connection,
+    user: Uuid,
+    item: &Item,
+    now_ms: i64,
+) -> rusqlite::Result<PushOutcome> {
+    let current = stored(conn, user, item.id)?;
+    let other_kind = current.as_ref().is_some_and(|c| c.item.kind != item.kind);
+    if !well_formed(item) || other_kind {
+        return Ok(rejected(reason::INVALID));
+    }
+    if item.updated_at_ms > now_ms.saturating_add(CLOCK_AHEAD_MS) {
+        return Ok(rejected(reason::CLOCK_AHEAD));
+    }
+    if let Some(parent) = item.parent
+        && !exists(conn, user, parent)?
+    {
+        return Ok(rejected(reason::UNKNOWN_PARENT));
+    }
+    let mut item = kept(item);
+    match current {
+        Some(current) if item.updated_at_ms < current.item.updated_at_ms => {
+            Ok(PushOutcome::Stale { current })
+        }
+        Some(current) if item.updated_at_ms == current.item.updated_at_ms => {
+            if same_content(&item, &current.item) {
+                Ok(PushOutcome::Accepted {
+                    seq: current.seq,
+                    files: current.item.files,
+                })
+            } else {
+                Ok(PushOutcome::Stale { current })
+            }
+        }
+        old => {
+            let seq = next_seq(conn, user)?;
+            store(conn, user, &item, seq)?;
+            let mut affected: BTreeSet<String> =
+                item.files.iter().map(|f| f.sha256.clone()).collect();
+            if let Some(old) = old {
+                affected.extend(old.item.files.into_iter().map(|f| f.sha256));
+            }
+            affected.extend(child_files(conn, user, item.id)?);
+            for sha256 in &affected {
+                update_need(conn, user, sha256, now_ms)?;
+            }
+            mark_present(conn, user, &mut item.files)?;
+            Ok(PushOutcome::Accepted {
+                seq,
+                files: item.files,
+            })
+        }
+    }
+}
+
+impl Items {
+    pub fn new(db: Arc<Db>) -> Items {
+        Items { db }
+    }
+
+    /// The items of the caller with a number above `since`, in order. `limit`
+    /// 0 is `PAGE_DEFAULT`; above `PAGE_MAX` it is `PAGE_MAX`.
+    pub fn changes(
+        &self,
+        caller: &Caller,
+        since: i64,
+        limit: usize,
+    ) -> Result<Changes, ItemsError> {
+        let user = caller.user.id;
+        if !allowed(caller, user, Access::Read) {
+            return Err(ItemsError::Forbidden);
+        }
+        let limit = match limit {
+            0 => PAGE_DEFAULT,
+            n => n.min(PAGE_MAX),
+        };
+        let conn = self.db.lock();
+        let mut items = conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM items WHERE user_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3"
+            ))?
+            .query_map(
+                params![
+                    user,
+                    since,
+                    i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1)
+                ],
+                read_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = items.len() > limit;
+        items.truncate(limit);
+        for item in &mut items {
+            mark_present(&conn, user, &mut item.item.files)?;
+        }
+        let next = items.last().map_or(since, |i| i.seq);
+        Ok(Changes { items, next, more })
+    }
+
+    /// Takes the caller's changes, one outcome per item in the order sent,
+    /// all in one transaction.
+    pub fn push(
+        &self,
+        caller: &Caller,
+        items: &[Item],
+        now_ms: i64,
+    ) -> Result<Vec<PushOutcome>, ItemsError> {
+        let user = caller.user.id;
+        if !allowed(caller, user, Access::Write) {
+            return Err(ItemsError::Forbidden);
+        }
+        if items.len() > PUSH_MAX {
+            return Err(ItemsError::TooMany);
+        }
+        let mut conn = self.db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let outcomes = items
+            .iter()
+            .map(|item| push_one(&tx, user, item, now_ms))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(outcomes)
+    }
+}

@@ -102,7 +102,10 @@ fn accounts_error(e: AccountsError) -> Response {
         AccountsError::Disabled => error(StatusCode::FORBIDDEN, code::DISABLED),
         AccountsError::UnknownDevice => error(StatusCode::NOT_FOUND, "not_found"),
         // None of these holds a secret.
-        AccountsError::Random | AccountsError::Io(_) | AccountsError::Db(_) => {
+        AccountsError::Random
+        | AccountsError::Io(_)
+        | AccountsError::Db(_)
+        | AccountsError::SchemaTooNew { .. } => {
             eprintln!("zerogrid-server: accounts: {e}");
             error(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }

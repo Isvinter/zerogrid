@@ -442,3 +442,69 @@ fn errors_and_rows_do_not_print_secrets() {
     assert!(!shown.contains("deadbeef"));
     assert!(!format!("{:?}", accounts.users().unwrap()).contains(&session.token));
 }
+
+#[test]
+fn authenticate_does_not_wait_for_a_login() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let (_dir, accounts) = open();
+    let session = user(&accounts, "alex");
+    let started = AtomicBool::new(false);
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            started.store(true, Ordering::SeqCst);
+            for _ in 0..8 {
+                let result = accounts.login(&login("alex", "wrong password"), T);
+                assert!(matches!(result, Err(AccountsError::WrongCredentials)));
+            }
+            done.store(true, Ordering::SeqCst);
+        });
+        while !started.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        let mut during_login = 0;
+        for _ in 0..50 {
+            let busy = !done.load(Ordering::SeqCst);
+            let begin = Instant::now();
+            accounts.authenticate(&session.token, T).unwrap();
+            let took = begin.elapsed();
+            assert!(took < Duration::from_millis(50), "took {took:?}");
+            if busy {
+                during_login += 1;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(during_login > 0, "no authenticate ran during a login");
+    });
+}
+
+#[test]
+fn two_redeems_of_one_code_give_one_session() {
+    use std::sync::Barrier;
+
+    let (_dir, accounts) = open();
+    let code = accounts.add_user("alex", "Alex", T).unwrap();
+    let barrier = Barrier::new(2);
+    let results: Vec<Result<Session, AccountsError>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    accounts.redeem_invite(&redeem(&code, PASSWORD), T)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| matches!(r, Err(AccountsError::ExpiredCode)))
+            .count(),
+        1
+    );
+    assert_eq!(accounts.users().unwrap()[0].devices, 1);
+}
