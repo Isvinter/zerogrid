@@ -873,3 +873,128 @@ fn stale_child_of_a_tour_missing_here_does_not_loop() {
     let kept = media_detail(&world.b, tour.id, tour.note);
     assert_eq!(kept.record.text.as_deref(), Some("Changed in Base"));
 }
+
+#[test]
+fn removed_audio_that_was_never_fetched_reaches_the_server() {
+    let world = World::new("audio-gone");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    let name = format!("{}.m4a", Uuid::now_v7());
+    std::fs::write(world.b.media_dir().join(&name), b"spoken words").unwrap();
+    let input = MediaInput {
+        kind: MediaKind::Voice,
+        source: MediaSource::Spoken,
+        file: Some(format!("media/{name}")),
+        text: Some("Spoken words".into()),
+        time_ms: None,
+        lat: None,
+        lon: None,
+    };
+    let id = world
+        .b
+        .add_track_media(tour.id, None, input)
+        .unwrap()
+        .record
+        .id;
+    world.round(&world.b);
+    world.round(&world.a);
+    assert_eq!(
+        media_detail(&world.a, tour.id, id).file_state,
+        FileState::OnDemand
+    );
+    let b_audio = world.b.media_path(id).unwrap();
+    assert!(b_audio.exists());
+
+    world.a.delete_media_audio(id).unwrap();
+    assert_eq!(world.round(&world.a).pushed, 1);
+    let item = world.server_item(id).unwrap();
+    assert_eq!(item.files, vec![]);
+    assert_eq!(item.data["ext"], serde_json::Value::Null);
+    assert_eq!(item.data["text"], "Spoken words");
+
+    world.round(&world.b);
+    for app in [&world.a, &world.b] {
+        let note = media_detail(app, tour.id, id);
+        assert_eq!(note.record.file, None);
+        assert_eq!(note.record.text.as_deref(), Some("Spoken words"));
+        assert_eq!(note.file_state, FileState::Here);
+    }
+    assert!(!b_audio.exists());
+    world.round(&world.a);
+    assert_eq!(world.round(&world.a), quiet());
+    assert_eq!(world.round(&world.b), quiet());
+}
+
+/// Puts `files` into the server's stored entry `id` of the user, as a newer
+/// state with the next number.
+fn put_files_at_the_server(world: &World, id: Uuid, files: serde_json::Value) {
+    let path = world.dir.join("server/data/zerogrid.sqlite");
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let user = world.user;
+    conn.execute(
+        "UPDATE sync_seq SET last = last + 1 WHERE user_id = ?1",
+        [user],
+    )
+    .unwrap();
+    let changed = conn
+        .execute(
+            "UPDATE items SET files = ?3, updated_at = updated_at + 1000,
+                 seq = (SELECT last FROM sync_seq WHERE user_id = ?1)
+             WHERE user_id = ?1 AND id = ?2",
+            rusqlite::params![user, id, files.to_string()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+#[test]
+fn a_file_with_a_broken_sha_is_not_taken() {
+    let world = World::new("broken-sha");
+    let tour = world.record(b"photo kept");
+    world.round(&world.a);
+    world.round(&world.b);
+    let broken = json!([{ "role": "file", "sha256": "not a sha", "size": 10 }]);
+    put_files_at_the_server(&world, tour.photo, broken);
+
+    let report = world.round(&world.b);
+    assert_eq!(report.taken, 0);
+    let photo = media_detail(&world.b, tour.id, tour.photo);
+    assert_eq!(photo.file_state, FileState::Here);
+    assert_eq!(file_of(&world.b, tour.photo).unwrap(), b"photo kept");
+    assert_eq!(world.round(&world.b), quiet());
+}
+
+#[test]
+fn stale_entry_of_a_newer_format_does_not_loop() {
+    let world = World::new("newer-format");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    world.round(&world.b);
+
+    world
+        .b
+        .set_media_text(tour.note, "Changed in Base")
+        .unwrap();
+    let at = world
+        .b_storage()
+        .sync_mark(SyncKind::Media, tour.note)
+        .unwrap()
+        .unwrap()
+        .updated_at_ms;
+    // A newer app wrote the note at the same time in a format this one cannot read.
+    let mut note = world.server_item(tour.note).unwrap();
+    note.updated_at_ms = at;
+    note.format = 2;
+    note.data["text"] = json!("Changed by a newer app");
+    let outcomes = world.client().push(&[note]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+
+    let first = world.round(&world.b);
+    assert_eq!(first.stale, 1);
+    assert_eq!(world.round(&world.b), quiet());
+    let kept = media_detail(&world.b, tour.id, tour.note);
+    assert_eq!(kept.record.text.as_deref(), Some("Changed in Base"));
+    assert_eq!(world.server_item(tour.note).unwrap().format, 2);
+}

@@ -2,6 +2,7 @@
 //! (`Store::changed`) and the server's state written into the rows
 //! (`Store::take`).
 
+use std::path::Path;
 use std::str::FromStr;
 
 use core_storage::{
@@ -9,7 +10,9 @@ use core_storage::{
     SyncMark, SyncMedia, SyncTrack, TrackState,
 };
 use core_sync::content::{MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TrackData};
-use core_sync::items::{FileRef, Item, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::items::{
+    FileRef, Item, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS, sha_from_hex,
+};
 use core_sync::store::{LocalItem, Took};
 use core_track::Activity;
 use uuid::Uuid;
@@ -36,6 +39,7 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 /// The entry of a changed track or medium as it goes to the server.
 pub(super) fn draft(
     storage: &mut Storage,
+    data_dir: &Path,
     kind: SyncKind,
     id: Uuid,
 ) -> Result<Draft, StorageError> {
@@ -44,7 +48,7 @@ pub(super) fn draft(
         .ok_or(StorageError::NotFound(id))?;
     match kind {
         SyncKind::Track => draft_track(storage, id, mark),
-        SyncKind::Media => draft_media(storage, id, mark),
+        SyncKind::Media => draft_media(storage, data_dir, id, mark),
     }
 }
 
@@ -124,7 +128,12 @@ pub(super) fn held_file(
     }
 }
 
-fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft, StorageError> {
+fn draft_media(
+    storage: &mut Storage,
+    data_dir: &Path,
+    id: Uuid,
+    mark: SyncMark,
+) -> Result<Draft, StorageError> {
     let SyncMedia { record, deleted } = storage.sync_media(id)?;
     let mut item = Item {
         kind: KIND_MEDIA.into(),
@@ -155,10 +164,16 @@ fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
     };
     item.data = serde_json::to_value(data).map_err(corrupt)?;
     let prev = storage.sync_file(id, ROLE_FILE)?;
+    // A medium whose file is not fetched names where it will lie; nothing
+    // lies there yet. `None` is a file removed here.
+    let unfetched = record
+        .file
+        .as_deref()
+        .is_some_and(|file| !(is_media_path(file) && data_dir.join(file).exists()));
     match (record.file, prev) {
         // Not fetched here (yet): the entry names the file it has, so that
         // a change of the text does not tell the server the file is gone.
-        (_, Some(prev)) if !prev.held => {
+        (Some(_), Some(prev)) if !prev.held && unfetched => {
             item.files
                 .push(file_ref(ROLE_FILE, &prev.sha256, prev.size));
             Ok(Draft::Ready(LocalItem { item, rev }))
@@ -168,7 +183,7 @@ fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
             path,
             prev,
         }),
-        // Its file was removed here (the audio of a voice note).
+        // Its file was removed here (the audio of a voice note), fetched or not.
         (None, Some(_)) => {
             storage.delete_sync_file(id, ROLE_FILE)?;
             Ok(Draft::Ready(LocalItem { item, rev }))
@@ -230,6 +245,24 @@ fn skipped_if_refused(
     }
 }
 
+/// The server's state cannot be taken here (`Skipped`). A change made here
+/// would be sent and answered "stale" in every round: the server's state
+/// holds there, the one here stays as it is and counts as synchronised.
+/// Nothing is deleted.
+pub(super) fn not_taken(
+    storage: &mut Storage,
+    kind: SyncKind,
+    id: Uuid,
+    mark: Option<SyncMark>,
+) -> Result<Taken, StorageError> {
+    if let Some(mark) = mark
+        && mark.rev > mark.synced_rev
+    {
+        storage.set_synced(kind, id, mark.rev)?;
+    }
+    Ok(Taken::only(Took::Skipped))
+}
+
 fn took(put: PutSynced) -> Took {
     match put {
         PutSynced::Done => Took::Done,
@@ -237,6 +270,18 @@ fn took(put: PutSynced) -> Took {
         PutSynced::Revived => Took::Revived,
     }
 }
+
+/// Runs `work` in one transaction: the entry and the rows of its files are
+/// written together or not at all.
+fn atomically<T>(
+    storage: &mut Storage,
+    work: impl FnOnce(&mut Storage) -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    storage.transaction(work).map_err(|aborted| aborted.error)
+}
+
+/// What one transaction of `take_*` did: `None` if writing was refused.
+type Written = Option<(PutSynced, Vec<String>)>;
 
 /// Takes the server's state of a track whose `rev` here is `seen`, checked by the caller.
 pub(super) fn take_track(
@@ -247,6 +292,7 @@ pub(super) fn take_track(
 ) -> Result<Taken, StorageError> {
     let id = remote.id;
     let seen = mark.map(|m| m.rev);
+    // Never sent from here either.
     if !may_take_track(storage, cx, id)? {
         return Ok(Taken::only(Took::Skipped));
     }
@@ -262,10 +308,10 @@ pub(super) fn take_track(
         }
     } else {
         let Ok(data) = serde_json::from_value::<TrackData>(remote.data.clone()) else {
-            return Ok(Taken::only(Took::Skipped));
+            return not_taken(storage, SyncKind::Track, id, mark);
         };
         if data.activity == Activity::Flight {
-            return Ok(Taken::only(Took::Skipped));
+            return not_taken(storage, SyncKind::Track, id, mark);
         }
         SyncTrack {
             id,
@@ -285,14 +331,19 @@ pub(super) fn take_track(
     };
 
     if !remote.deleted {
-        let put = skipped_if_refused(storage.put_synced_track(&track, seen))?;
-        let Some(put) = put else {
-            return Ok(Taken::only(Took::Skipped));
+        let written: Written = atomically(storage, |storage| {
+            let Some(put) = skipped_if_refused(storage.put_synced_track(&track, seen))? else {
+                return Ok(None);
+            };
+            if put == PutSynced::Changed {
+                return Ok(Some((put, Vec::new())));
+            }
+            let remove = take_files(storage, cx, id, ROLE_POINTS, &remote.files, None)?;
+            Ok(Some((put, remove)))
+        })?;
+        let Some((put, remove)) = written else {
+            return not_taken(storage, SyncKind::Track, id, mark);
         };
-        if put == PutSynced::Changed {
-            return Ok(Taken::only(Took::Changed));
-        }
-        let remove = take_files(storage, cx, id, ROLE_POINTS, &remote.files, None)?;
         return Ok(Taken {
             took: took(put),
             remove,
@@ -309,17 +360,19 @@ pub(super) fn take_track(
     // Lasting: the files must not be gone if the track comes back after a
     // power failure.
     let put = storage.lasting(|storage| {
-        let put = skipped_if_refused(storage.put_synced_track(&track, seen))?;
-        if put.is_some_and(|put| put != PutSynced::Changed) && was_live {
-            storage.delete_transfer_sent_for(id)?;
-            for m in &media {
-                not_held(storage, m.id)?;
+        atomically(storage, |storage| {
+            let put = skipped_if_refused(storage.put_synced_track(&track, seen))?;
+            if put.is_some_and(|put| put != PutSynced::Changed) && was_live {
+                storage.delete_transfer_sent_for(id)?;
+                for m in &media {
+                    not_held(storage, m.id)?;
+                }
             }
-        }
-        Ok::<_, StorageError>(put)
+            Ok(put)
+        })
     })?;
     let Some(put) = put else {
-        return Ok(Taken::only(Took::Skipped));
+        return not_taken(storage, SyncKind::Track, id, mark);
     };
     if put == PutSynced::Changed || !was_live {
         return Ok(Taken::only(took(put)));
@@ -344,7 +397,8 @@ pub(super) fn take_media(
         Some(_) => Some(storage.sync_media(id)?),
         None => None,
     };
-    // A medium of a flight here (moved there with the rest of a tour) stays.
+    // A medium of a flight here (moved there with the rest of a tour) stays;
+    // it is never sent from here either.
     if let Some(local) = &local
         && !may_take_track(storage, cx, local.record.track_id)?
     {
@@ -357,16 +411,9 @@ pub(super) fn take_media(
         }
         None => false,
     };
+    // The server's state cannot be written without its tour.
     if !parent_here {
-        // The server's state cannot be written without its tour. A change
-        // made here would be sent and answered "stale" in every round: the
-        // server's state holds, and the one here stays as it is.
-        if let Some(mark) = mark
-            && mark.rev > mark.synced_rev
-        {
-            storage.set_synced(SyncKind::Media, id, mark.rev)?;
-        }
-        return Ok(Taken::only(Took::Skipped));
+        return not_taken(storage, SyncKind::Media, id, mark);
     }
     let media = match (&local, remote.deleted) {
         (None, true) => return Ok(Taken::only(Took::Skipped)),
@@ -383,32 +430,37 @@ pub(super) fn take_media(
                 record,
                 deleted: false,
             },
-            None => return Ok(Taken::only(Took::Skipped)),
+            None => return not_taken(storage, SyncKind::Media, id, mark),
         },
     };
-    let put = skipped_if_refused(storage.put_synced_media(&media, seen))?;
-    let Some(put) = put else {
-        return Ok(Taken::only(Took::Skipped));
-    };
-    if put == PutSynced::Changed {
-        return Ok(Taken::only(Took::Changed));
-    }
-    let remove = if remote.deleted {
-        let was_live = local.as_ref().is_some_and(|l| !l.deleted);
-        match (was_live, local.and_then(|l| l.record.file)) {
-            (true, Some(file)) => {
-                not_held(storage, id)?;
-                vec![file]
-            }
-            _ => Vec::new(),
+    let ext = remote
+        .data
+        .get("ext")
+        .and_then(|ext| ext.as_str())
+        .and_then(|ext| safe_ext(&format!("x.{ext}")));
+    let written: Written = atomically(storage, |storage| {
+        let Some(put) = skipped_if_refused(storage.put_synced_media(&media, seen))? else {
+            return Ok(None);
+        };
+        if put == PutSynced::Changed {
+            return Ok(Some((put, Vec::new())));
         }
-    } else {
-        let ext = remote
-            .data
-            .get("ext")
-            .and_then(|ext| ext.as_str())
-            .and_then(|ext| safe_ext(&format!("x.{ext}")));
-        take_files(storage, cx, id, ROLE_FILE, &remote.files, ext.as_deref())?
+        let remove = if remote.deleted {
+            let was_live = local.as_ref().is_some_and(|l| !l.deleted);
+            match (was_live, local.as_ref().and_then(|l| l.record.file.clone())) {
+                (true, Some(file)) => {
+                    not_held(storage, id)?;
+                    vec![file]
+                }
+                _ => Vec::new(),
+            }
+        } else {
+            take_files(storage, cx, id, ROLE_FILE, &remote.files, ext.as_deref())?
+        };
+        Ok(Some((put, remove)))
+    })?;
+    let Some((put, remove)) = written else {
+        return not_taken(storage, SyncKind::Media, id, mark);
     };
     Ok(Taken {
         took: took(put),
@@ -440,6 +492,12 @@ fn media_of(remote: &Item) -> Option<MediaRecord> {
     })
 }
 
+/// Whether every file the server's state names has a SHA this version can
+/// read; an entry with one it cannot is not taken.
+pub(super) fn well_formed_files(item: &Item) -> bool {
+    item.files.iter().all(|f| sha_from_hex(&f.sha256).is_some())
+}
+
 /// Brings the row of the file `role` of entry `id` in line with what the
 /// server's state names. Returns the files to remove.
 ///
@@ -456,40 +514,44 @@ fn take_files(
     files: &[FileRef],
     ext: Option<&str>,
 ) -> Result<Vec<String>, StorageError> {
-    let named = files.iter().find(|f| f.role == role);
     let prev = storage.sync_file(id, role)?;
-    let named_sha = named.and_then(|f| core_sync::items::sha_from_hex(&f.sha256));
     let mut remove = Vec::new();
-    match (named, named_sha) {
-        (Some(named), Some(sha256)) => match prev {
-            Some(prev) if prev.sha256 == sha256 => {
-                if prev.at_server != named.present {
+    match files.iter().find(|f| f.role == role) {
+        Some(named) => {
+            // Refused before: see `well_formed_files`.
+            let Some(sha256) = sha_from_hex(&named.sha256) else {
+                return Ok(remove);
+            };
+            match prev {
+                Some(prev) if prev.sha256 == sha256 => {
+                    if prev.at_server != named.present {
+                        storage.put_sync_file(&SyncFile {
+                            at_server: named.present,
+                            ..prev
+                        })?;
+                    }
+                }
+                prev => {
+                    let wanted = u8::from(role == ROLE_POINTS || cx.fetch_all);
                     storage.put_sync_file(&SyncFile {
+                        item: id,
+                        role: role.to_owned(),
+                        sha256,
+                        size: named.size,
+                        held: false,
                         at_server: named.present,
-                        ..prev
+                        wanted: prev.map_or(wanted, |prev| prev.wanted.max(wanted)),
+                        failed: false,
                     })?;
+                    if role == ROLE_FILE {
+                        remove.extend(storage.sync_media(id)?.record.file);
+                        let name = media_name(id, ext);
+                        storage.set_synced_media_file(id, Some(&name))?;
+                    }
                 }
             }
-            prev => {
-                let wanted = u8::from(role == ROLE_POINTS || cx.fetch_all);
-                storage.put_sync_file(&SyncFile {
-                    item: id,
-                    role: role.to_owned(),
-                    sha256,
-                    size: named.size,
-                    held: false,
-                    at_server: named.present,
-                    wanted: prev.map_or(wanted, |prev| prev.wanted.max(wanted)),
-                    failed: false,
-                })?;
-                if role == ROLE_FILE {
-                    remove.extend(storage.sync_media(id)?.record.file);
-                    let name = media_name(id, ext);
-                    storage.set_synced_media_file(id, Some(&name))?;
-                }
-            }
-        },
-        _ => {
+        }
+        None => {
             if prev.is_some() {
                 storage.delete_sync_file(id, role)?;
             }

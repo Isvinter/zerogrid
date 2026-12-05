@@ -102,26 +102,24 @@ impl AppStore {
         ids: &[(SyncKind, Uuid)],
         dropped: &mut Vec<Uuid>,
     ) -> Result<Vec<LocalItem>, StoreError> {
-        let drafts = {
-            let mut inner = self.inner();
-            let mut drafts = Vec::new();
-            for (kind, id) in ids {
-                match entry::draft(&mut inner.storage, *kind, *id) {
-                    Ok(draft) => drafts.push(draft),
-                    Err(StorageError::NotFound(_)) => dropped.push(*id),
-                    Err(e) => return Err(err(e)),
-                }
-            }
-            drafts
-        };
         let mut out = Vec::new();
-        for draft in drafts {
+        for (kind, id) in ids {
+            // One entry at a time under the lock, read at the `rev` it is sent with.
+            let draft = {
+                let mut inner = self.inner();
+                entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+            };
             let (mut local, path, prev) = match draft {
-                Draft::Ready(local) => {
+                Ok(Draft::Ready(local)) => {
                     out.push(local);
                     continue;
                 }
-                Draft::Hash { local, path, prev } => (local, path, prev),
+                Ok(Draft::Hash { local, path, prev }) => (local, path, prev),
+                Err(StorageError::NotFound(_)) => {
+                    dropped.push(*id);
+                    continue;
+                }
+                Err(e) => return Err(err(e)),
             };
             // Without the lock: a file may be large.
             let hashed = match is_media_path(&path) {
@@ -322,6 +320,7 @@ impl Store for AppStore {
 
     fn take(&mut self, item: &ServerItem, seen: Option<i64>) -> Result<Took, StoreError> {
         let remote = &item.item;
+        // No entry here has a kind this version does not know.
         let Some(kind) = kind_of(&remote.kind) else {
             return Ok(Took::Skipped);
         };
@@ -329,20 +328,20 @@ impl Store for AppStore {
             SyncKind::Track => TRACK_FORMAT,
             SyncKind::Media => MEDIA_FORMAT,
         };
-        if remote.format > known {
-            return Ok(Took::Skipped);
-        }
         let shared = Arc::clone(&self.shared);
         let mut inner = self.inner();
         let mark = inner.storage.sync_mark(kind, remote.id).map_err(err)?;
         if mark.map(|mark| mark.rev) != seen {
             return Ok(Took::Changed);
         }
+        let readable =
+            remote.format <= known && (remote.deleted || entry::well_formed_files(remote));
         let cx = Context {
             fetch_all: self.fetch_all,
             recording: inner.recording_track(),
         };
         let taken = match kind {
+            _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
             SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
         };
