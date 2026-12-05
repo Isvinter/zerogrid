@@ -5,6 +5,7 @@ pub mod content;
 pub mod error;
 pub mod items;
 pub mod link;
+pub mod plan_file;
 pub mod points;
 pub mod round;
 pub mod store;

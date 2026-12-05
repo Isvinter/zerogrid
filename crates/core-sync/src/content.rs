@@ -1,4 +1,4 @@
-//! The `data` of track and media items, for `format == 1`.
+//! The `data` of track, media and route items, for `format == 1`.
 
 use core_track::{Activity, SegmentReason, TrackStats};
 use serde::{Deserialize, Serialize};
@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub const TRACK_FORMAT: u32 = 1;
 pub const MEDIA_FORMAT: u32 = 1;
+pub const ROUTE_FORMAT: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectionData {
@@ -40,6 +41,16 @@ pub struct MediaData {
     pub created_at_ms: i64,
     /// Lower-case extension of its file without the dot; `None` without a file.
     pub ext: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteData {
+    pub name: String,
+    /// The profiles of the route joined by `+`, as stored.
+    pub profile: String,
+    pub distance_m: f64,
+    pub ascent_m: Option<f64>,
+    pub created_at_ms: i64,
 }
 
 #[cfg(test)]
@@ -88,6 +99,25 @@ mod tests {
         }
     }
 
+    fn route() -> RouteData {
+        RouteData {
+            name: "Lake loop".into(),
+            profile: "bike+hike".into(),
+            distance_m: 0.1 + 0.2,
+            ascent_m: None,
+            created_at_ms: 1_700_000_000_000,
+        }
+    }
+
+    #[test]
+    fn route_data_round_trips() {
+        let data = route();
+        let text = serde_json::to_string(&data).unwrap();
+        let back: RouteData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
+        assert_eq!(back.distance_m.to_bits(), (0.1f64 + 0.2).to_bits());
+    }
+
     #[test]
     fn track_data_round_trips() {
         let data = track();
@@ -117,5 +147,10 @@ mod tests {
         value["rating"] = 5.into();
         let back: MediaData = serde_json::from_value(value).unwrap();
         assert_eq!(back, media());
+
+        let mut value = serde_json::to_value(route()).unwrap();
+        value["newer_field"] = true.into();
+        let back: RouteData = serde_json::from_value(value).unwrap();
+        assert_eq!(back, route());
     }
 }
