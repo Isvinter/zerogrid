@@ -107,6 +107,12 @@ final class TracksController: ObservableObject {
         }
         guard let view = try? core.trackDetail(id: open.summary.id) else { return }
         reloaded(view, before: open)
+        // A photo or voice note added on another device while the tour is
+        // looked at: it is wanted like those that were there on opening.
+        // Once asked for, a file is "fetching", so this asks once for each.
+        if view.media.contains(where: { $0.fileState == "on_demand" }) {
+            try? core.syncFetchTrack(id: view.summary.id)
+        }
     }
 
     /// The account changed (signed in, out, or its tours deleted from the
