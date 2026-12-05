@@ -1,7 +1,10 @@
 //! Wire types, text rules and code links of the account interface, and its client.
 
 pub mod client;
+pub mod content;
 pub mod error;
+pub mod items;
 pub mod link;
+pub mod points;
 pub mod text;
 pub mod wire;

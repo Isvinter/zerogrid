@@ -95,6 +95,9 @@ pub struct Status {
     pub free_bytes: u64,
     #[serde(default)]
     pub accounts: bool,
+    /// The server has a data folder and synchronises items.
+    #[serde(default)]
+    pub sync: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +118,12 @@ pub mod code {
     pub const DISABLED: &str = "disabled";
     pub const ACCOUNTS_OFF: &str = "accounts_off";
     pub const BAD_REQUEST: &str = "bad_request";
+    pub const NOT_FOUND: &str = "not_found";
+    pub const WRONG_OFFSET: &str = "wrong_offset";
+    pub const CHECKSUM: &str = "checksum_mismatch";
+    pub const INCOMPLETE: &str = "incomplete";
+    pub const TOO_LARGE: &str = "too_large";
+    pub const NO_SPACE: &str = "no_space";
 }
 
 /// `Debug` for the types that carry a secret: the secret fields print as `<redacted>`.
@@ -156,6 +165,13 @@ mod tests {
             serde_json::from_str(r#"{"api":1,"server":"0.1.0","free_bytes":5}"#).unwrap();
         assert!(!status.accounts);
         assert_eq!(status.free_bytes, 5);
+    }
+
+    #[test]
+    fn status_without_sync_reads_as_false() {
+        let status: Status =
+            serde_json::from_str(r#"{"api":1,"server":"0.1.0","free_bytes":5}"#).unwrap();
+        assert!(!status.sync);
     }
 
     #[test]
