@@ -26,6 +26,8 @@ impl CoreListener for Collect {
     }
     fn on_recording(&self, _status: RecordingInfo) {}
     fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
+    fn on_sync(&self, _status: outdoor_core::SyncInfo) {}
+    fn on_tours_changed(&self, _tracks: Vec<String>) {}
 }
 
 struct Quiet;

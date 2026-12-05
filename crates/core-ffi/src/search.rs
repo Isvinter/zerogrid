@@ -216,6 +216,8 @@ mod tests {
         fn on_region_progress(&self, _region: String, _done: u64, _total: u64) {}
         fn on_recording(&self, _status: crate::RecordingInfo) {}
         fn on_guidance(&self, _status: Option<crate::GuidanceInfo>) {}
+        fn on_sync(&self, _status: crate::SyncInfo) {}
+        fn on_tours_changed(&self, _tracks: Vec<String>) {}
     }
 
     fn rocket() -> RouteFrom {

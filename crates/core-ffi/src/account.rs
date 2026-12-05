@@ -1,7 +1,7 @@
 //! Accounts for Trail: the sign-in page's calls, as types the bindings carry.
 //!
-//! A phone has one account. It is opened when the core opens, signing out
-//! drops only the access, and the entries stay. Passwords and codes only pass
+//! A phone has one account. It is opened when the core opens; signing out
+//! drops the access and keeps the entries, or removes the account with them. Passwords and codes only pass
 //! through here: they are never kept, logged or put into an error.
 
 use core_app::{AccountsOverview, AppError, SessionState, SignIn};
@@ -132,10 +132,14 @@ impl CoreApp {
     }
 
     /// Tells the server to forget this phone (if it can be reached) and drops
-    /// the access here. The entries and the account stay: the status is
-    /// `disconnected`, and a later sign-in of the same user connects it again.
-    pub fn account_sign_out(&self) -> Result<(), CoreError> {
-        Ok(self.app.sign_out_device(true)?)
+    /// the access here. With `keep_entries` the entries and the account
+    /// stay: the status is `disconnected`, and a later sign-in of the same
+    /// user connects it again. Without, the account is removed from the phone
+    /// with all its tours, photos, notes and routes, and the status is
+    /// `no_account` (not while recording: `recording_active`). Ask first,
+    /// with `account_unsynced`. A running round stops.
+    pub fn account_sign_out(&self, keep_entries: bool) -> Result<(), CoreError> {
+        Ok(self.app.sign_out_device(keep_entries)?)
     }
 
     /// Asks the server whether this phone's access still holds, for the page
@@ -168,7 +172,7 @@ impl CoreApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -176,23 +180,27 @@ mod tests {
     use zerogrid_server::Config;
     use zerogrid_server::testing::{RunningServer, spawn};
 
-    use crate::{CoreApp, CoreError, CoreListener, GuidanceInfo, RecordingInfo, ScannedCode};
+    use crate::{
+        CoreApp, CoreError, CoreListener, GuidanceInfo, RecordingInfo, ScannedCode, SyncInfo,
+    };
 
-    const PASSWORD: &str = "correct horse";
+    pub(crate) const PASSWORD: &str = "correct horse";
 
-    struct Quiet;
+    pub(crate) struct Quiet;
     impl CoreListener for Quiet {
         fn on_error(&self, _message: String) {}
         fn on_region_progress(&self, _region: String, _done: u64, _total: u64) {}
         fn on_recording(&self, _status: RecordingInfo) {}
         fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
+        fn on_sync(&self, _status: SyncInfo) {}
+        fn on_tours_changed(&self, _tracks: Vec<String>) {}
     }
 
     /// A throwaway folder, removed again at the end.
-    struct Dir(PathBuf);
+    pub(crate) struct Dir(PathBuf);
 
     impl Dir {
-        fn new(name: &str) -> Dir {
+        pub(crate) fn new(name: &str) -> Dir {
             let dir =
                 std::env::temp_dir().join(format!("core-ffi-acc-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -200,7 +208,7 @@ mod tests {
             Dir(dir)
         }
 
-        fn sub(&self, name: &str) -> PathBuf {
+        pub(crate) fn sub(&self, name: &str) -> PathBuf {
             let dir = self.0.join(name);
             std::fs::create_dir_all(&dir).unwrap();
             dir
@@ -213,11 +221,11 @@ mod tests {
         }
     }
 
-    fn open(data: &Path) -> Arc<CoreApp> {
+    pub(crate) fn open(data: &Path) -> Arc<CoreApp> {
         CoreApp::open(data.display().to_string(), Arc::new(Quiet)).unwrap()
     }
 
-    fn server(dir: &Path) -> RunningServer {
+    pub(crate) fn server(dir: &Path) -> RunningServer {
         spawn(Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             library: dir.join("library"),
@@ -235,7 +243,7 @@ mod tests {
         i64::try_from(elapsed.as_millis()).unwrap()
     }
 
-    fn invite(server: &RunningServer, login: &str) -> String {
+    pub(crate) fn invite(server: &RunningServer, login: &str) -> String {
         let display = format!("{}{}", login[..1].to_uppercase(), &login[1..]);
         server
             .accounts()
@@ -263,7 +271,10 @@ mod tests {
         assert_eq!(status.unowned_tours, 0);
         assert_eq!(status.unowned_routes, 0);
         // Signing out without an account is an error, not a crash.
-        assert_eq!(code(app.account_sign_out().unwrap_err()), "not_signed_in");
+        assert_eq!(
+            code(app.account_sign_out(true).unwrap_err()),
+            "not_signed_in"
+        );
     }
 
     #[test]
@@ -321,7 +332,7 @@ mod tests {
         assert_eq!(status.display, "Alex");
         assert!(status.server.starts_with("http://127.0.0.1:"));
 
-        app.account_sign_out().unwrap();
+        app.account_sign_out(true).unwrap();
         assert_eq!(app.account_status().unwrap().state, "disconnected");
         assert_eq!(app.account_status().unwrap().login, "alex");
 
@@ -454,7 +465,7 @@ mod tests {
         assert_eq!(empty.account_check().unwrap().state, "no_account");
     }
 
-    fn fix(i: i64) -> crate::FixInput {
+    pub(crate) fn fix(i: i64) -> crate::FixInput {
         crate::FixInput {
             lat: 47.572 + i as f64 * 0.0002,
             lon: 11.543 + i as f64 * 0.0002,
@@ -505,7 +516,7 @@ mod tests {
             app.handle_fix(fix(i));
         }
         app.stop_recording().unwrap();
-        app.account_sign_out().unwrap();
+        app.account_sign_out(true).unwrap();
         drop(app);
 
         let app = open(&data);
@@ -517,6 +528,41 @@ mod tests {
         // The entries are still there and the app records as before.
         assert_eq!(app.list_tracks().unwrap().len(), 1);
         app.start_recording("hike".into()).unwrap();
+    }
+
+    #[test]
+    fn sign_out_without_keeping_empties_the_phone() {
+        let dir = Dir::new("empty");
+        let server = server(&dir.sub("a"));
+        let data = dir.sub("app");
+        let app = open(&data);
+        app.set_server_source(server.url.clone()).unwrap();
+        let invite = invite(&server, "alex");
+        app.account_redeem_invite(invite, PASSWORD.into(), "Phone".into(), false)
+            .unwrap();
+        app.start_recording("hike".into()).unwrap();
+        for i in 0..20 {
+            app.handle_fix(fix(i));
+        }
+        app.stop_recording().unwrap().unwrap();
+        assert_eq!(app.list_tracks().unwrap().len(), 1);
+        assert_eq!(app.account_unsynced().unwrap().tours, 1);
+
+        app.account_sign_out(false).unwrap();
+        // The account and its tours are gone; the server forgot the phone.
+        assert_eq!(app.account_status().unwrap().state, "no_account");
+        assert!(app.list_tracks().unwrap().is_empty());
+        assert_eq!(app.sync_status().unwrap().phase, "off");
+        assert!(
+            server.log_lines().iter().any(|l| l.contains("DELETE")),
+            "{:?}",
+            server.log_lines()
+        );
+        // And so after opening again.
+        drop(app);
+        let app = open(&data);
+        assert_eq!(app.account_status().unwrap().state, "no_account");
+        assert!(app.list_tracks().unwrap().is_empty());
     }
 
     #[test]
@@ -564,6 +610,7 @@ mod tests {
             (AppError::Sync(SyncError::NotAServer), "not_a_server"),
             (AppError::Sync(SyncError::AccountsOff), "accounts_off"),
             (AppError::Sync(SyncError::BadAddress), "bad_address"),
+            (AppError::NotFetchedYet, "not_fetched_yet"),
         ] {
             assert_eq!(CoreError::from(error).code(), expected);
         }

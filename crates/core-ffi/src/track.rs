@@ -8,6 +8,7 @@ use core_track::{Activity, RestParams, SegmentReason, TrackStats};
 use uuid::Uuid;
 
 use crate::media::{MediaItem, media_item};
+use crate::sync::state_name;
 use crate::{CoreApp, CoreError, LatLon};
 
 /// A position of the receiver.
@@ -59,6 +60,10 @@ pub struct TrackSummary {
     pub distance_m: f64,
     pub moving_s: f64,
     pub ascent_m: Option<f64>,
+    /// Its synchronisation: empty if it is not synchronised (no account, a
+    /// flight, not finished), else `synced`, `waiting` (something is still to
+    /// send), `incomplete` (a file is neither here nor fetched yet) or `error`.
+    pub sync: String,
 }
 
 /// A stored track with its geometry.
@@ -178,6 +183,7 @@ fn summary(record: &TrackRecord, stats: Option<&TrackStats>) -> TrackSummary {
         distance_m: stats.map_or(0.0, |s| s.distance_m),
         moving_s: stats.map_or(0.0, |s| s.moving_time_s),
         ascent_m: stats.map(|s| s.ascent_m),
+        sync: String::new(),
     }
 }
 
@@ -195,31 +201,48 @@ pub(crate) fn track_id(id: &str) -> Result<Uuid, CoreError> {
     })
 }
 
-fn finished(record: Option<TrackRecord>) -> Option<TrackSummary> {
-    record.map(|r| summary(&r, r.stats.as_ref()))
-}
+impl CoreApp {
+    /// The `sync` of the summary of `track`. Empty if the states cannot be
+    /// read: the call it belongs to has already done its work.
+    fn sync_of(&self, track: Uuid) -> String {
+        let states = self.app.sync_states().unwrap_or_default();
+        states
+            .get(&track)
+            .map_or_else(String::new, |s| state_name(*s))
+    }
 
-/// A track for the detail view; statistics use the terrain model's elevations
-/// where it covers the track.
-fn track_view(detail: TrackDetail) -> TrackView {
-    let stats = detail.dem_stats.as_ref().or(detail.record.stats.as_ref());
-    TrackView {
-        summary: summary(&detail.record, stats),
-        segments: detail
-            .line
-            .iter()
-            .map(|segment| {
-                segment
-                    .iter()
-                    .map(|&[lon, lat]| LatLon { lat, lon })
-                    .collect()
-            })
-            .collect(),
-        descent_m: stats.map(|s| s.descent_m),
-        max_ele_m: stats.and_then(|s| s.max_ele_m),
-        elapsed_s: stats.map_or(0.0, |s| s.total_time_s),
-        sections: detail.sections.iter().map(TrackSection::from).collect(),
-        media: detail.media.iter().map(media_item).collect(),
+    fn finished(&self, record: Option<TrackRecord>) -> Option<TrackSummary> {
+        record.map(|r| TrackSummary {
+            sync: self.sync_of(r.id),
+            ..summary(&r, r.stats.as_ref())
+        })
+    }
+
+    /// A track for the detail view; statistics use the terrain model's
+    /// elevations where it covers the track.
+    fn track_view(&self, detail: TrackDetail) -> TrackView {
+        let stats = detail.dem_stats.as_ref().or(detail.record.stats.as_ref());
+        TrackView {
+            summary: TrackSummary {
+                sync: self.sync_of(detail.record.id),
+                ..summary(&detail.record, stats)
+            },
+            segments: detail
+                .line
+                .iter()
+                .map(|segment| {
+                    segment
+                        .iter()
+                        .map(|&[lon, lat]| LatLon { lat, lon })
+                        .collect()
+                })
+                .collect(),
+            descent_m: stats.map(|s| s.descent_m),
+            max_ele_m: stats.and_then(|s| s.max_ele_m),
+            elapsed_s: stats.map_or(0.0, |s| s.total_time_s),
+            sections: detail.sections.iter().map(TrackSection::from).collect(),
+            media: detail.media.iter().map(media_item).collect(),
+        }
     }
 }
 
@@ -267,7 +290,7 @@ impl CoreApp {
 
     /// Ends the recording; `None` if it recorded nothing worth keeping.
     pub fn stop_recording(&self) -> Result<Option<TrackSummary>, CoreError> {
-        Ok(finished(self.app.stop_recording()?))
+        Ok(self.finished(self.app.stop_recording()?))
     }
 
     pub fn recording_status(&self) -> RecordingInfo {
@@ -301,22 +324,28 @@ impl CoreApp {
     }
 
     pub fn finish_interrupted(&self) -> Result<Option<TrackSummary>, CoreError> {
-        Ok(finished(self.app.finish_interrupted()?))
+        Ok(self.finished(self.app.finish_interrupted()?))
     }
 
     pub fn list_tracks(&self) -> Result<Vec<TrackSummary>, CoreError> {
+        let states = self.app.sync_states()?;
         Ok(self
             .app
             .list_tracks()?
             .iter()
-            .map(|r| summary(r, r.stats.as_ref()))
+            .map(|r| TrackSummary {
+                sync: states
+                    .get(&r.id)
+                    .map_or_else(String::new, |s| state_name(*s)),
+                ..summary(r, r.stats.as_ref())
+            })
             .collect())
     }
 
     /// A track with its geometry; statistics use the terrain model's
     /// elevations where it covers the track.
     pub fn track_detail(&self, id: String) -> Result<TrackView, CoreError> {
-        Ok(track_view(self.app.track_detail(track_id(&id)?)?))
+        Ok(self.track_view(self.app.track_detail(track_id(&id)?)?))
     }
 
     /// Sets the activity of one section of a finished track (not of a rest:
@@ -331,7 +360,7 @@ impl CoreApp {
         let detail =
             self.app
                 .set_section_activity(track_id(&id)?, index, parse_activity(&activity)?)?;
-        Ok(track_view(detail))
+        Ok(self.track_view(detail))
     }
 
     /// Sets the activity of a finished track ("bike", "mtb", "hike",
@@ -344,7 +373,10 @@ impl CoreApp {
         let record = self
             .app
             .set_track_activity(track_id(&id)?, parse_activity(&activity)?)?;
-        Ok(summary(&record, record.stats.as_ref()))
+        Ok(TrackSummary {
+            sync: self.sync_of(record.id),
+            ..summary(&record, record.stats.as_ref())
+        })
     }
 
     pub fn rename_track(&self, id: String, name: String) -> Result<(), CoreError> {

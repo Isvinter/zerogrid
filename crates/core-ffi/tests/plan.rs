@@ -18,6 +18,8 @@ impl CoreListener for Quiet {
     fn on_region_progress(&self, _region: String, _done: u64, _total: u64) {}
     fn on_recording(&self, _status: RecordingInfo) {}
     fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
+    fn on_sync(&self, _status: outdoor_core::SyncInfo) {}
+    fn on_tours_changed(&self, _tracks: Vec<String>) {}
 }
 
 fn repo() -> PathBuf {
