@@ -100,10 +100,12 @@ export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, 
       return (
         backlog(1) ===
           "1 Änderung wird hochgeladen · 1 Datei wird hochgeladen · 1 Datei wird noch geholt · " +
-            "1 Datei fehlt noch (auf einem anderen Gerät noch nicht hochgeladen)" &&
+            "1 Datei fehlt noch (auf einem anderen Gerät noch nicht hochgeladen) · " +
+            "1 Eintrag mit Problem – „Jetzt abgleichen“ versucht es erneut" &&
         backlog(2) ===
           "2 Änderungen werden hochgeladen · 2 Dateien werden hochgeladen · 2 Dateien werden noch geholt · " +
-            "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen)" &&
+            "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen) · " +
+            "2 Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut" &&
         warning(1) ===
           "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route (wird noch nicht abgeglichen), " +
             "1 Flug (wird noch nicht abgeglichen). Das geht dabei verloren." &&

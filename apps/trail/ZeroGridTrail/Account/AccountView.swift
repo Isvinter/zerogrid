@@ -76,6 +76,8 @@ struct AccountView: View {
         .navigationBarTitleDisplayMode(.inline)
         .disabled(account.working)
         .onAppear { account.check() }
+        // A second question left over from an earlier visit is not asked later.
+        .onDisappear { account.dropRemovalQuestion() }
         // A scanned invitation: the code is there, the new password is missing.
         .onChange(of: account.scannedInvite) { code in
             guard let code else { return }
@@ -131,10 +133,8 @@ struct AccountView: View {
                 .accessibilityIdentifier("account-sign-out-delete")
             Button("Abbrechen", role: .cancel) { account.signOutQuestion = nil }
         } message: { question in
-            // What is not at the server yet stands before "Vom iPhone löschen".
-            if !question.warning.isEmpty {
-                Text(question.warning)
-            }
+            // What is not at the server yet stands before "Vom iPhone löschen"; empty if nothing.
+            Text(question.warning)
         }
         .alert(
             "Wirklich vom iPhone löschen?",

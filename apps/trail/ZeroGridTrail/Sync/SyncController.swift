@@ -65,6 +65,12 @@ enum SyncTexts {
                     ? "1 Datei fehlt noch (auf einem anderen Gerät noch nicht hochgeladen)"
                     : "\(status.elsewhere) Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen)")
         }
+        if status.problems > 0 {
+            parts.append(
+                status.problems == 1
+                    ? "1 Eintrag mit Problem – „Jetzt abgleichen“ versucht es erneut"
+                    : "\(status.problems) Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -118,7 +124,10 @@ final class SyncController: ObservableObject {
     @Published private(set) var mobileData = false
     /// Whether the network is free of charge (Wi-Fi); nil until the monitor reported it once.
     @Published private(set) var unmetered: Bool?
-    /// Photos and voice notes for which "Jetzt laden" was tapped.
+    /// Whether there is a network at all; nil until the monitor reported it once.
+    @Published private(set) var connected: Bool?
+    /// Photos and voice notes for which "Jetzt laden" was tapped; dropped
+    /// when a round ends, so that one that failed offers the button again.
     @Published private(set) var requested: Set<String> = []
     @Published var error: String?
 
@@ -143,9 +152,10 @@ final class SyncController: ObservableObject {
         changes.sink { [weak self] status in self?.told(status) }.store(in: &watches)
         tours.sink { [weak self] ids in self?.onToursChanged?(ids) }.store(in: &watches)
         monitor.pathUpdateHandler = { [weak self] path in
-            let free = path.status == .satisfied && !path.isExpensive
+            let online = path.status == .satisfied
+            let free = online && !path.isExpensive
             DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.networkChanged(unmetered: free) }
+                MainActor.assumeIsolated { self?.networkChanged(unmetered: free, connected: online) }
             }
         }
         // Runs as long as the app: one controller per app start.
@@ -160,7 +170,10 @@ final class SyncController: ObservableObject {
 
     private func told(_ status: SyncInfo) {
         self.status = status
-        if status.phase != "running" { onSettled?() }
+        guard status.phase != "running" else { return }
+        // The round ended: what was fetched is here now; one that failed may be tapped again.
+        requested.removeAll()
+        onSettled?()
     }
 
     // MARK: Foreground and network
@@ -178,7 +191,8 @@ final class SyncController: ObservableObject {
         core.syncPause()
     }
 
-    private func networkChanged(unmetered free: Bool) {
+    private func networkChanged(unmetered free: Bool, connected online: Bool) {
+        connected = online
         guard free != unmetered else { return }
         unmetered = free
         if foreground && !resumed {
@@ -212,10 +226,11 @@ final class SyncController: ObservableObject {
     }
 
     /// Whether a photo or voice note at the server waits for "Jetzt laden":
-    /// on mobile data with the switch off, until it was tapped.
+    /// on mobile data with the switch off, until it was tapped. Without any
+    /// network there is nothing to tap.
     func waitsForTap(_ item: MediaItem) -> Bool {
-        ["on_demand", "fetching"].contains(item.fileState) && unmetered == false && !mobileData
-            && !requested.contains(item.id)
+        ["on_demand", "fetching"].contains(item.fileState) && connected == true && unmetered == false
+            && !mobileData && !requested.contains(item.id)
     }
 
     /// "Jetzt laden": fetched also over mobile data. An item gone meanwhile is

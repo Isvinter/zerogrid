@@ -287,6 +287,7 @@ final class AccountController: ObservableObject {
             switch result {
             case .success(let status):
                 self.status = status
+                removalQuestion = nil
                 onChanged?()
             case .failure(CoreError.ClaimNeeded(let tours, let routes, let flights, _)):
                 self.claim = ClaimQuestion(
@@ -355,8 +356,20 @@ final class AccountController: ObservableObject {
         } else if question.warning.isEmpty {
             signOut(keepEntries: false)
         } else {
-            removalQuestion = question
+            // One turn later: the first question is still closing, and an alert
+            // asked for meanwhile may not be shown at all.
+            let login = status?.login
+            Task { @MainActor [weak self] in
+                // Not if the account changed meanwhile.
+                guard let self, self.status?.login == login else { return }
+                self.removalQuestion = question
+            }
         }
+    }
+
+    /// The page closed or the account changed: a second question not answered is not asked later.
+    func dropRemovalQuestion() {
+        removalQuestion = nil
     }
 
     /// The second answer before deleting what is not at the server yet.
@@ -390,6 +403,7 @@ final class AccountController: ObservableObject {
                 refresh()
             }
             // Also after a failure: part of it may have happened.
+            removalQuestion = nil
             onChanged?()
         }
     }

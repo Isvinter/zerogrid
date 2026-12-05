@@ -18,9 +18,12 @@ export function syncStatusText(s: SyncStatus, now = Date.now()): string {
   return s.last_ok_ms === null ? t("sync.never") : t("sync.done", { when: relativeTime(s.last_ok_ms, now) });
 }
 
-/** The second line: what is still to be done, parts of 0 left out; empty if nothing is. */
+/**
+ * The second line: what is still to be done, and entries with a problem, parts
+ * of 0 left out; empty if nothing is. It shows also under "✓ abgeglichen …".
+ */
 export function syncBacklogText(backlog: SyncBacklog): string {
-  return (["entries", "uploads", "downloads", "elsewhere"] as const)
+  return (["entries", "uploads", "downloads", "elsewhere", "problems"] as const)
     .filter((part) => backlog[part] > 0)
     .map((part) => t(`sync.backlog.${part}.${backlog[part] === 1 ? "one" : "many"}`, { n: backlog[part] }))
     .join(" · ");

@@ -27,6 +27,9 @@ pub struct SyncInfo {
     pub downloads: u64,
     /// Files neither here nor at the server (another device has to upload them).
     pub elsewhere: u64,
+    /// Entries the server refused and files that could not be fetched;
+    /// "Jetzt abgleichen" tries them again.
+    pub problems: u64,
     /// Photos and voice notes that wait for Wi-Fi.
     pub held_back: u64,
 }
@@ -73,6 +76,7 @@ pub(crate) fn sync_info(status: &SyncStatus) -> SyncInfo {
         uploads: status.backlog.uploads,
         downloads: status.backlog.downloads,
         elsewhere: status.backlog.elsewhere,
+        problems: status.backlog.problems,
         held_back: status.held_back,
     }
 }
@@ -214,7 +218,10 @@ mod tests {
             (status.entries, status.uploads, status.downloads),
             (0, 0, 0)
         );
-        assert_eq!((status.elsewhere, status.held_back), (0, 0));
+        assert_eq!(
+            (status.elsewhere, status.problems, status.held_back),
+            (0, 0, 0)
+        );
         assert!(!app.sync_mobile_data().unwrap());
         app.set_sync_mobile_data(true).unwrap();
         assert!(app.sync_mobile_data().unwrap());

@@ -85,9 +85,10 @@ final class TracksController: ObservableObject {
     }
 
     /// A tour of the account whose points are not on this iPhone yet: no
-    /// line on the map, no export, no sending to Base until they are.
+    /// line on the map, no export, no sending to Base until they are. The
+    /// core tells; a synchronised tour that has no points is not missing any.
     nonisolated static func pointsMissing(_ view: TrackView) -> Bool {
-        !view.summary.sync.isEmpty && !view.segments.contains { !$0.isEmpty }
+        !view.pointsHere
     }
 
     // MARK: Synchronisation

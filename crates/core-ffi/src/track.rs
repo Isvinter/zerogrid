@@ -78,6 +78,9 @@ pub struct TrackView {
     pub sections: Vec<TrackSection>,
     /// Its photos and notes, by time.
     pub media: Vec<MediaItem>,
+    /// False while the points of a synchronised tour are not fetched yet
+    /// ("Track wird geholt …"); a tour that has no points says true.
+    pub points_here: bool,
 }
 
 /// A section of a stored track.
@@ -242,6 +245,7 @@ impl CoreApp {
             elapsed_s: stats.map_or(0.0, |s| s.total_time_s),
             sections: detail.sections.iter().map(TrackSection::from).collect(),
             media: detail.media.iter().map(media_item).collect(),
+            points_here: detail.points_here,
         }
     }
 }

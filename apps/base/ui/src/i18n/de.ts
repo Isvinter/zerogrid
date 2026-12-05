@@ -475,6 +475,8 @@ export const de = {
   "sync.backlog.downloads.many": "{n} Dateien werden noch geholt",
   "sync.backlog.elsewhere.one": "{n} Datei fehlt noch (auf einem anderen Gerät noch nicht hochgeladen)",
   "sync.backlog.elsewhere.many": "{n} Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen)",
+  "sync.backlog.problems.one": "{n} Eintrag mit Problem – „Jetzt abgleichen“ versucht es erneut",
+  "sync.backlog.problems.many": "{n} Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut",
   "sync.problem.unreachable": "Server nicht erreichbar – nächster Versuch von selbst",
   "sync.problem.not_a_server": "Unter dieser Adresse antwortet kein ZeroGrid-Server",
   "sync.problem.no_sync": "Der Server ist zu alt für den Abgleich. Bitte den Server aktualisieren.",
