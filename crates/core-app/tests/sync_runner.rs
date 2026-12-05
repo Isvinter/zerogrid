@@ -1139,3 +1139,69 @@ fn tours_of_a_round_are_not_told_to_another_account() {
         "alex's tours told while kim is open"
     );
 }
+
+#[test]
+fn kept_points_go_up_without_waiting_for_the_regular_round() {
+    let world = World::new("kept-points");
+    world.add_user("alex");
+    let (heard_a, heard_b) = (heard(), heard());
+    let phone = world.app("trail", AppKind::Trail, &heard_a);
+    let base = world.app("base", AppKind::Base, &heard_b);
+    quick(&phone);
+
+    // Recorded on the phone and sent to Base directly before signing in.
+    phone.start_recording(Activity::Hike).unwrap();
+    let start = now_ms() - 600_000;
+    for i in 0..5 {
+        phone.handle_fix(Fix {
+            lat: 47.0 + i as f64 * 0.001,
+            lon: 11.0,
+            ele: Some(500.0),
+            time_ms: start + i * 10_000,
+            h_accuracy_m: Some(4.0),
+            speed_mps: Some(1.2),
+            course_deg: None,
+        });
+    }
+    let tour = phone.stop_recording().unwrap().unwrap().id;
+    let package = world.dir.join("tour.zip");
+    phone.export_tour(tour, &package, 60).unwrap();
+    // Later by the clock than the recording.
+    std::thread::sleep(Duration::from_millis(5));
+    base.import_tour(&package, core_app::ImportMode::Default)
+        .unwrap();
+    let original = {
+        let mut storage = Storage::open(&world.app_dir("trail").join("app.sqlite")).unwrap();
+        storage.set_scope(Scope::Unowned);
+        let track = storage.load_track(tour).unwrap();
+        let sections: Vec<&[core_track::TrackPoint]> =
+            track.segments.iter().map(|s| s.points.as_slice()).collect();
+        let bytes = core_sync::points::encode_points(&sections);
+        sha_hex(&Sha256::digest(&bytes).into())
+    };
+    let points = |item: &Item| {
+        let file = item.files.iter().find(|f| f.role == "points").cloned();
+        file.map(|f| (f.sha256, f.present))
+    };
+
+    // Base goes first: the server names its rounded copy.
+    sign_in(&base, "alex", "Base");
+    wait_until("Base's copy at the server", || {
+        world
+            .item("alex", tour)
+            .and_then(|item| points(&item))
+            .is_some_and(|(sha, present)| sha != original && present)
+            && idle(&base)
+    });
+
+    // Signing in starts one round of the phone: it keeps its points, and
+    // they go up by themselves, without another request.
+    phone.sync_resume();
+    sign_in(&phone, "alex", "Trail");
+    wait_until("the phone's points at the server", || {
+        world
+            .item("alex", tour)
+            .and_then(|item| points(&item))
+            .is_some_and(|(sha, present)| sha == original && present)
+    });
+}

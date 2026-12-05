@@ -245,7 +245,7 @@ sehen war).
     - Ergebnis:
 13. Tour mit Foto, die schon vor dem Anmelden auf iPhone und in Base lag: nach dem ersten Abgleich auf beiden noch da, das Foto auf dem iPhone ohne erneutes Laden zu sehen.
     - Ergebnis:
-14. Eine vor dem Anmelden direkt an Base gesendete Tour: nach dem ersten Abgleich zeigt Trail dieselben Punkte wie zuvor (Tempo je Punkt im Export vorhanden), und Base hat sie ebenfalls.
+14. Eine vor dem Anmelden direkt an Base gesendete Tour: vor dem ersten Abgleich in Trail als GPX exportieren und die Datei aufheben; nach dem ersten Abgleich (beide Geräte, Trail dabei etwa eine halbe Minute offen lassen) noch einmal exportieren – beide Dateien sind gleich. In Base zeigt die Tour danach dieselbe Länge und dieselben Höhenmeter wie in Trail.
     - Ergebnis:
 15. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.

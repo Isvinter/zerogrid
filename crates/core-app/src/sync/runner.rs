@@ -549,6 +549,11 @@ impl Runner {
         self.wake(state);
     }
 
+    /// Whether a round was asked for since the last call; forgets it.
+    pub(super) fn take_asked(&self) -> bool {
+        self.state().due.take().is_some()
+    }
+
     pub(super) fn set_timing(&self, timing: SyncTiming) {
         let mut state = self.state();
         state.timing = timing;

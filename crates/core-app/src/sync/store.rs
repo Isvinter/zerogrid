@@ -252,6 +252,7 @@ impl AppStore {
         let sections = std::fs::read(part)
             .ok()
             .and_then(|bytes| decode_points(&bytes).ok());
+        let mut kept_any = false;
         for row in rows {
             let id = row.item;
             let (rev, local) = {
@@ -282,7 +283,7 @@ impl AppStore {
                     .sync_mark(SyncKind::Track, id)?
                     .is_none_or(|mark| mark.rev != rev)
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 if let Some((sha256, size)) = kept {
                     // The points here are what the entry names now, a local
@@ -294,7 +295,8 @@ impl AppStore {
                         size,
                         Some(row),
                     ))?;
-                    return storage.touch_synced(SyncKind::Track, id, now_ms());
+                    storage.touch_synced(SyncKind::Track, id, now_ms())?;
+                    return Ok(true);
                 }
                 let replaced = match &sections {
                     Some(sections) => storage.replace_synced_points(id, sections),
@@ -312,12 +314,19 @@ impl AppStore {
                     },
                     Err(e) => return Err(e),
                 };
-                storage.put_sync_file(&row)
+                storage.put_sync_file(&row)?;
+                Ok(false)
             });
             match written.map_err(|aborted| aborted.error) {
-                Ok(()) | Err(StorageError::NotFound(_)) => {}
+                Ok(kept) => kept_any |= kept,
+                Err(StorageError::NotFound(_)) => {}
                 Err(e) => return Err(err(e)),
             }
+        }
+        if kept_any {
+            // They go up in a round soon after, as a change made here would,
+            // not only at the next regular one.
+            self.shared.changed_locally();
         }
         Ok(())
     }

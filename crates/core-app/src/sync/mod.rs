@@ -353,6 +353,11 @@ pub(crate) fn set_manual(app: &App, manual: bool) {
     app.shared.sync.set_manual(manual);
 }
 
+/// Tests: whether a round was asked for since the last call; forgets it.
+pub(crate) fn take_asked(app: &App) -> bool {
+    app.shared.sync.take_asked()
+}
+
 /// Tests: other waiting times.
 pub(crate) fn set_timing(app: &App, timing: SyncTiming) {
     app.shared.sync.set_timing(timing);

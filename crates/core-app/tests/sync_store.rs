@@ -1281,9 +1281,16 @@ fn assert_settled(world: &World) {
         assert_eq!(changed, vec![]);
         assert_eq!(storage.sync_backlog().unwrap(), SyncBacklog::default());
     }
+    for app in [&world.a, &world.b] {
+        core_app::testing::take_sync_asked(app);
+    }
     let start = world.server.log_lines().len();
     assert_eq!(world.round(&world.a), quiet());
     assert_eq!(world.round(&world.b), quiet());
+    // Nor does either ask for a round of its own.
+    for app in [&world.a, &world.b] {
+        assert!(!core_app::testing::take_sync_asked(app));
+    }
     let requests = world.requests_since(start);
     assert!(
         !requests
@@ -1306,7 +1313,12 @@ fn first_sync_keeps_the_original_points_in(phone_first: bool) {
     let created = world.a_storage().sync_track(id).unwrap().created_at_ms;
     assert!(world.b_storage().sync_track(id).unwrap().created_at_ms > created);
 
+    for app in [&world.a, &world.b] {
+        core_app::testing::take_sync_asked(app);
+    }
     first_rounds(&world, &before, phone_first);
+    // The phone kept its points and asked for a round to send them.
+    assert!(core_app::testing::take_sync_asked(&world.a));
     assert_same_points(
         &points_of(&world.a_storage(), id),
         &before.phone_points,

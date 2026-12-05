@@ -97,6 +97,12 @@ pub mod testing {
         crate::sync::set_manual(app, manual);
     }
 
+    /// Whether the app asked itself for a round since the last call (a
+    /// local change, or points kept by a round); forgets it.
+    pub fn take_sync_asked(app: &App) -> bool {
+        crate::sync::take_asked(app)
+    }
+
     /// How long the app waits for what before and between rounds.
     pub fn set_sync_timing(app: &App, timing: SyncTiming) {
         crate::sync::set_timing(app, timing);
