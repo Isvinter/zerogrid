@@ -377,6 +377,108 @@ fn put_replaces_sections() {
     assert!(matches!(wrong, Err(StorageError::Invalid(_))), "{wrong:?}");
 }
 
+/// Lives again from the server; returns the ids of its live media.
+fn revive(db: &mut Storage, id: Uuid, updated_at_ms: i64) -> HashSet<Uuid> {
+    let mut live = remote(id, &[], updated_at_ms);
+    live.sections = db.sync_track(id).unwrap().sections;
+    let seen = Some(rev(db, SyncKind::Track, id));
+    assert_eq!(
+        db.put_synced_track(&live, seen).unwrap(),
+        PutSynced::Revived
+    );
+    db.list_media(id).unwrap().iter().map(|m| m.id).collect()
+}
+
+#[test]
+fn deleted_again_at_the_server_keeps_its_media_tied() {
+    let mut db = db();
+    let (id, _) = tour(&mut db, 10);
+    let one = db.add_media(&photo(id, None, "media/a.jpg"), 11).unwrap();
+    let two = db.add_media(&photo(id, None, "media/b.jpg"), 12).unwrap();
+    let earlier = db.add_media(&photo(id, None, "media/c.jpg"), 13).unwrap();
+    db.delete_media(earlier, 15).unwrap();
+    sync_all(&mut db);
+    db.delete_track(id, 20).unwrap();
+
+    let mut gone = remote(id, &[], 30);
+    gone.sections = db.sync_track(id).unwrap().sections;
+    gone.deleted = true;
+    let seen = Some(rev(&db, SyncKind::Track, id));
+    assert_eq!(db.put_synced_track(&gone, seen).unwrap(), PutSynced::Done);
+    assert_eq!(db.deleted_tracks().unwrap(), [(id, 30)]);
+
+    assert_eq!(revive(&mut db, id, 40), HashSet::from([one, two]));
+    assert!(db.sync_media(earlier).unwrap().deleted);
+    assert!(changed(&db).is_empty());
+}
+
+#[test]
+fn restamped_deletion_keeps_its_media_tied() {
+    let mut db = db();
+    let now = 1_000_000_000;
+    let ahead = now + 2 * 86_400_000;
+    // Recorded while the clock was a day ahead.
+    let (id, _) = tour(&mut db, ahead);
+    let early = db
+        .add_media(&photo(id, None, "media/a.jpg"), ahead)
+        .unwrap();
+    let earlier = db
+        .add_media(&photo(id, None, "media/c.jpg"), ahead)
+        .unwrap();
+    db.delete_media(earlier, ahead).unwrap();
+    sync_all(&mut db);
+    // After the clock was corrected.
+    let late = db.add_media(&photo(id, None, "media/b.jpg"), now).unwrap();
+    db.delete_track(id, now + 5).unwrap();
+    let late_mark = db.sync_mark(SyncKind::Media, late).unwrap().unwrap();
+    assert_eq!(late_mark.updated_at_ms, now + 5);
+
+    assert_eq!(db.restamp_future(now + 10).unwrap(), 2);
+    assert_eq!(db.deleted_tracks().unwrap(), [(id, now + 10)]);
+    // Not restamped itself: no change.
+    assert_eq!(
+        db.sync_mark(SyncKind::Media, late).unwrap(),
+        Some(late_mark)
+    );
+
+    assert_eq!(revive(&mut db, id, now + 20), HashSet::from([early, late]));
+    assert!(db.sync_media(earlier).unwrap().deleted);
+    assert!(changed(&db).is_empty());
+}
+
+#[test]
+fn files_of_deleted_entries_are_not_uploaded() {
+    let mut db = db();
+    let (id, picture) = synced_tour(&mut db);
+    let (_, alone) = synced_tour(&mut db);
+    let unsent = |item, role| SyncFile {
+        at_server: false,
+        ..file(item, role, 1)
+    };
+    for f in [
+        unsent(id, "points"),
+        unsent(picture, "photo"),
+        unsent(alone, "photo"),
+    ] {
+        db.put_sync_file(&f).unwrap();
+    }
+    assert_eq!(db.sync_uploads().unwrap().len(), 3);
+    assert_eq!(db.sync_backlog().unwrap().uploads, 3);
+
+    db.delete_media(alone, 20).unwrap();
+    db.delete_track(id, 21).unwrap();
+    assert!(db.sync_uploads().unwrap().is_empty());
+    assert_eq!(db.sync_backlog().unwrap().uploads, 0);
+
+    revive(&mut db, id, 30);
+    let mut items: Vec<Uuid> = db.sync_uploads().unwrap().iter().map(|f| f.item).collect();
+    items.sort();
+    let mut expected = vec![id, picture];
+    expected.sort();
+    assert_eq!(items, expected);
+    assert_eq!(db.sync_backlog().unwrap().uploads, 2);
+}
+
 #[test]
 fn remote_delete_keeps_media_rows_and_revive_brings_them_back() {
     let mut db = db();
@@ -1121,6 +1223,11 @@ fn purge_owner_removes_one_owner() {
     let (of_kim, _) = fill(&mut db, Scope::Owner(kim()), "media/kim.jpg");
     db.save_account(&account(alex())).unwrap();
     db.save_account(&account(kim())).unwrap();
+    // A pair of a recording of alex and a track of kim hangs on alex's recording.
+    let kim_track = of_kim[0];
+    db.with_scope(Scope::Owner(kim()), |db| {
+        db.set_apart(alex_recording, kim_track).unwrap();
+    });
     of_alex.push(alex());
 
     let conn = rusqlite::Connection::open(&path).unwrap();
@@ -1165,12 +1272,22 @@ fn purge_owner_removes_one_owner() {
         assert_eq!(after[table], kept, "{table}");
         assert!(after[table].iter().all(|r| !of(&of_alex, r)), "{table}");
     }
+    let pair = format!(
+        "{},{}",
+        hex(alex_recording.as_bytes()),
+        hex(kim_track.as_bytes())
+    );
+    assert!(before["flight_apart"].contains(&pair));
+    assert!(!after["flight_apart"].contains(&pair));
     // The others' entries are still there, row by row.
     for ids in [&unowned, &of_kim] {
         for id in ids.iter() {
             let hex = hex(id.as_bytes());
             let count = |dump: &BTreeMap<String, Vec<String>>| {
-                dump.values().flatten().filter(|r| r.contains(&hex)).count()
+                dump.values()
+                    .flatten()
+                    .filter(|r| r.contains(&hex) && !of(&of_alex, r))
+                    .count()
             };
             assert_eq!(count(&after), count(&before));
             assert!(count(&after) > 0);

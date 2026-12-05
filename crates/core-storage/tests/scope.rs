@@ -217,6 +217,12 @@ fn fill(db: &mut Storage, scope: Scope, edited_at: i64) -> Ids {
             db.put_sync_file(&sync_file(track, "points")).unwrap();
             db.put_sync_file(&sync_file(media, "photo")).unwrap();
             db.set_sync_problem(media, 1, "clock_ahead").unwrap();
+            let failed = SyncFile {
+                sha256: [2; 32],
+                failed: true,
+                ..sync_file(track, "failed")
+            };
+            db.put_sync_file(&failed).unwrap();
         }
         Ids {
             track,
@@ -290,6 +296,7 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.sync_media(ids.media)),
             out(db.sync_file(ids.track, "points")),
             out(db.sync_file(ids.media, "photo")),
+            out(db.sync_file(ids.track, "failed")),
             out(db.sync_files_by_sha(&[1; 32])),
             out(db.sync_uploads()),
             out(db.sync_downloads()),
@@ -524,6 +531,15 @@ const CASES: &[Case] = &[
     }),
     ("set_sync_problem", |db, t, _| {
         out(db.set_sync_problem(t.media, 1, "invalid"))
+    }),
+    // Not of one id: what matters is that no other owner's row changes.
+    (
+        "clear_failed_files",
+        |db, _, _| out(db.clear_failed_files()),
+    ),
+    ("restamp_future", |db, _, _| {
+        // Every entry is more than a day after this time.
+        out(db.restamp_future(-100_000_000).map(|_| ()))
     }),
     ("delete_track", |db, t, _| out(db.delete_track(t.track, 50))),
     ("purge_track", |db, t, _| out(db.purge_track(t.flight))),

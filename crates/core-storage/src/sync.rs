@@ -439,8 +439,8 @@ impl Storage {
                         deleted_at
                     ],
                 )?;
-                match (was_deleted, track.deleted) {
-                    (Some(was_deleted), false) => {
+                match (was_deleted, deleted_at) {
+                    (Some(was_deleted), None) => {
                         tx.execute(
                             "UPDATE track_media SET deleted_at = NULL, synced_rev = rev
                              WHERE track_id = ?1 AND deleted_at = ?2",
@@ -448,7 +448,13 @@ impl Storage {
                         )?;
                         PutSynced::Revived
                     }
-                    _ => PutSynced::Done,
+                    (Some(was_deleted), Some(deleted_at)) => {
+                        // Still deleted, at another time: the media deleted
+                        // with it keep its time, so that they live again with it.
+                        tx.execute(TIE_MEDIA, params![track.id, was_deleted, deleted_at])?;
+                        PutSynced::Done
+                    }
+                    (None, _) => PutSynced::Done,
                 }
             }
             _ => return Ok(PutSynced::Changed),
@@ -695,8 +701,9 @@ impl Storage {
     }
 
     /// Files this device holds and the server lacks.
+    /// Files of deleted entries are left out; they come back with their entry.
     pub fn sync_uploads(&self) -> Result<Vec<SyncFile>, StorageError> {
-        self.files_where("held <> 0 AND at_server = 0", [])
+        self.files_where(&uploads(self.scope), [])
     }
 
     /// Files wanted here that the server holds and that did not fail.
@@ -787,25 +794,42 @@ impl Storage {
     }
 
     /// Entries whose time is more than a day after `now_ms` get `now_ms` and count as changed.
-    /// Only entries not sent since their last change; a deleted one gets it
-    /// as its time of deletion too. Returns how many there were.
+    /// Only entries not sent since their last change. A deleted track gets it
+    /// as its time of deletion too, and so do the media deleted with it
+    /// (without a change); a medium deleted on its own keeps its time of
+    /// deletion, which only serves to tell these apart. Returns how many
+    /// entries were restamped.
     pub fn restamp_future(&mut self, now_ms: i64) -> Result<u64, StorageError> {
         let scope = self.scope;
         let limit = now_ms.saturating_add(DAY_MS);
-        let set = "updated_at = ?1, rev = rev + 1,
-            deleted_at = CASE WHEN deleted_at IS NULL THEN NULL ELSE ?1 END
-            WHERE rev > synced_rev AND updated_at > ?2";
+        let ahead = "rev > synced_rev AND updated_at > ?2";
         let tx = atomic(&mut self.conn)?;
-        let tracks = tx.execute(
+        // First the media deleted with a track whose time of deletion moves:
+        // they keep the track's, so that they live again with it.
+        tx.execute(
             &format!(
-                "UPDATE tracks SET {set} AND id IN ({})",
+                "UPDATE track_media SET deleted_at = ?1 WHERE deleted_at IS NOT NULL AND EXISTS
+                     (SELECT 1 FROM tracks t WHERE t.id = track_media.track_id
+                      AND t.deleted_at = track_media.deleted_at
+                      AND t.rev > t.synced_rev AND t.updated_at > ?2 AND t.id IN ({}))",
                 synced_tracks(scope)
             ),
             params![now_ms, limit],
         )?;
+        let tracks = tx.execute(
+            &format!(
+                "UPDATE tracks SET updated_at = ?1, rev = rev + 1,
+                     deleted_at = CASE WHEN deleted_at IS NULL THEN NULL ELSE ?1 END
+                 WHERE {ahead} AND id IN ({})",
+                synced_tracks(scope)
+            ),
+            params![now_ms, limit],
+        )?;
+        // The time of deletion of a medium only ever follows its track's.
         let media = tx.execute(
             &format!(
-                "UPDATE track_media SET {set} AND track_id IN ({})",
+                "UPDATE track_media SET updated_at = ?1, rev = rev + 1
+                 WHERE {ahead} AND track_id IN ({})",
                 synced_tracks(scope)
             ),
             params![now_ms, limit],
@@ -916,7 +940,7 @@ impl Storage {
         )?;
         Ok(SyncBacklog {
             entries: entries(changed_tracks(scope))? + entries(changed_media(scope))?,
-            uploads: files("held <> 0 AND at_server = 0")?,
+            uploads: files(&uploads(scope))?,
             downloads: files(DOWNLOADS)?,
             elsewhere: files(&format!(
                 "held = 0 AND at_server = 0 AND {}",
@@ -997,7 +1021,10 @@ impl Storage {
             ),
             format!("DELETE FROM transfer_sent WHERE tour_id IN ({tracks})"),
             format!("DELETE FROM transfer_declined WHERE tour_id IN ({tracks})"),
-            format!("DELETE FROM flight_apart WHERE track_id IN ({tracks})"),
+            format!(
+                "DELETE FROM flight_apart WHERE track_id IN ({tracks})
+                     OR recording_id IN (SELECT id FROM flight_recordings WHERE owner = ?1)"
+            ),
             format!("DELETE FROM flights WHERE track_id IN ({tracks})"),
             format!("DELETE FROM track_media WHERE track_id IN ({tracks})"),
             format!(
@@ -1018,6 +1045,19 @@ impl Storage {
         tx.commit()?;
         Ok((files, recordings))
     }
+}
+
+/// Moves the media of track `?1` deleted with it at `?2` to its new time of
+/// deletion `?3`, without a change.
+const TIE_MEDIA: &str =
+    "UPDATE track_media SET deleted_at = ?3 WHERE track_id = ?1 AND deleted_at = ?2";
+
+/// SQL condition of files held here, not at the server, of live entries.
+fn uploads(scope: Scope) -> String {
+    format!(
+        "held <> 0 AND at_server = 0 AND {}",
+        live_item(scope, "item_id")
+    )
 }
 
 /// Files wanted here that the server holds and that did not fail.
