@@ -270,6 +270,10 @@ fn main() -> ExitCode {
         Ok(app) => {
             app.run(|handle, event| {
                 if let tauri::RunEvent::ExitRequested { .. } = event {
+                    // Tauri may leave without dropping the app: end the round here.
+                    if let Some(core) = handle.try_state::<App>() {
+                        core.sync_shutdown();
+                    }
                     share::stop(handle);
                     build::shutdown(handle);
                     publish::shutdown(handle);

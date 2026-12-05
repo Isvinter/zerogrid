@@ -75,6 +75,14 @@ impl App {
         self.shared.sync.sync_now();
     }
 
+    /// The app is closing: cancels the running round, waits for it at most
+    /// five seconds and ends the thread of the synchronisation. Afterwards
+    /// nothing starts a round or a thread again. May be called more than
+    /// once and before the `App` is dropped, which does the same.
+    pub fn sync_shutdown(&self) {
+        self.shared.sync.close();
+    }
+
     /// Trail: the app is in the foreground (again); rounds may run.
     pub fn sync_resume(&self) {
         self.shared.sync.resume();

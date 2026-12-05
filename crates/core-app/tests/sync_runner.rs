@@ -653,6 +653,52 @@ fn lock_stops_a_running_round() {
 }
 
 #[test]
+fn shutdown_stops_a_running_round_and_stays_down() {
+    let world = World::new("shutdown");
+    world.add_user("alex");
+    let heard = heard();
+    let app = world.app("base", AppKind::Base, &heard);
+    quick(&app);
+    sign_in(&app, "alex", "Base");
+    wait_until("the first round", || idle(&app));
+
+    let bytes = large_bytes();
+    let hex = sha_hex(&Sha256::digest(&bytes).into());
+    let server = Arc::clone(world.server());
+    let piece = hex.clone();
+    heard.stop_when(move |s| s.phase == SyncPhase::Running && first_piece_in(&server, &piece));
+    let tour = import(&app);
+    photo(&app, tour, &bytes);
+    heard.wait_stopped();
+
+    let took = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            heard.open();
+        });
+        let start = Instant::now();
+        app.sync_shutdown();
+        start.elapsed()
+    });
+    assert!(took < Duration::from_secs(6), "{took:?}");
+    let log = world.log();
+    assert!(!log.iter().any(|l| l.contains(&format!("{hex}/commit"))));
+
+    // Nothing starts again: not by a request, nor by a local change.
+    let quiet = world.log().len();
+    app.sync_now();
+    note(&app, tour, "after the shutdown");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(world.log().len(), quiet, "{:#?}", world.log());
+
+    // Again, and with the drop of the app, nothing hangs.
+    let start = Instant::now();
+    app.sync_shutdown();
+    drop(app);
+    assert!(start.elapsed() < Duration::from_secs(6));
+}
+
+#[test]
 fn pause_and_resume() {
     let world = World::new("pause");
     world.add_user("alex");
