@@ -561,7 +561,7 @@ fn wrong_offset_is_followed_only_three_times() {
 }
 
 #[test]
-fn empty_file_downloads_without_a_part() {
+fn empty_file_downloads_to_an_empty_part() {
     let server = Server::start(true);
     let session = server.user("alex");
     let client = server.client(&session);

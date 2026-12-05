@@ -15,7 +15,7 @@ use core_sync::client::AccountClient;
 use core_sync::error::SyncError;
 use core_sync::items::{FileRef, Item, KIND_MEDIA, KIND_TRACK, PushOutcome, sha_from_hex};
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
-use core_sync::store::Store;
+use core_sync::store::{MAX_FILE_BYTES, Store};
 use core_sync::sync_client::SyncClient;
 use core_sync::wire::{AppKind, Login, NewDevice, RedeemInvite};
 use serde_json::json;
@@ -34,7 +34,8 @@ struct Device {
 
 struct World {
     running: RunningServer,
-    _dir: TempDir,
+    dir: TempDir,
+    user: Uuid,
     a: Device,
     b: Device,
 }
@@ -101,9 +102,20 @@ impl World {
         World {
             a: device(&first.token),
             b: device(&second.token),
+            user: first.user.id,
             running,
-            _dir: dir,
+            dir,
         }
+    }
+
+    /// Where the server keeps a complete file of alex.
+    fn stored(&self, file: &FileRef) -> std::path::PathBuf {
+        self.dir
+            .path()
+            .join("data/files")
+            .join(self.user.to_string())
+            .join(&file.sha256[..2])
+            .join(&file.sha256)
     }
 
     fn log_len(&self) -> usize {
@@ -453,13 +465,96 @@ fn damaged_local_file_does_not_loop() {
     w.a.store.edit(photo(2, 1, at, bad.clone()));
     w.a.store.edit(photo(3, 1, at, good.clone()));
     w.a.store.corrupt(&sha(&bad));
+    // Like a store that hashes again: the failed file is offered again at once.
+    w.a.store.relist_failed = true;
 
     let ra = sync(&mut w.a);
     assert_eq!((ra.failed_files, ra.uploaded), (1, 1));
     assert_eq!(w.a.store.upload_failed, vec![sha(&bad)]);
+    // The next round tries once more, once.
     let again = sync(&mut w.a);
-    assert_eq!((again.failed_files, again.uploaded), (0, 0));
-    assert_eq!(w.a.store.upload_failed.len(), 1);
+    assert_eq!((again.failed_files, again.uploaded), (1, 0));
+    assert_eq!(w.a.store.upload_failed, vec![sha(&bad); 2]);
+}
+
+#[test]
+fn damaged_server_file_does_not_loop() {
+    let mut w = World::new();
+    let at = t0();
+    let bad = w.a.store.add_file(&bytes(13, 3000));
+    let good = w.a.store.add_file(&bytes(14, 3000));
+    w.a.store.edit(tour(1, at, "Ridge"));
+    w.a.store.edit(photo(2, 1, at, bad.clone()));
+    w.a.store.edit(photo(3, 1, at, good.clone()));
+    sync(&mut w.a);
+    let mut damaged = bytes(13, 3000);
+    damaged[0] ^= 0xff;
+    std::fs::write(w.stored(&bad), damaged).unwrap();
+    w.b.store.relist_failed = true;
+
+    let start = w.log_len();
+    let rb = sync(&mut w.b);
+    assert_eq!((rb.failed_files, rb.downloaded), (1, 1));
+    assert_eq!(w.b.store.download_failed, vec![sha(&bad)]);
+    assert!(w.b.store.holds(&sha(&good)) && !w.b.store.holds(&sha(&bad)));
+    // One try and one more from the start, no further.
+    let gets = w
+        .log_since(start)
+        .iter()
+        .filter(|l| l.contains(&format!("GET /api/v1/files/{} ", bad.sha256)))
+        .count();
+    assert_eq!(gets, 2);
+}
+
+#[test]
+fn file_above_the_limit_is_never_sent() {
+    let mut w = World::new();
+    let at = t0();
+    let mut huge = w.a.store.add_file(&bytes(15, 100));
+    huge.size = MAX_FILE_BYTES + 1;
+    let fine = w.a.store.add_file(&bytes(16, 3000));
+    w.a.store.edit(tour(1, at, "Ridge"));
+    w.a.store.edit(photo(2, 1, at, huge));
+    w.a.store.edit(photo(3, 1, at, fine));
+
+    let start = w.log_len();
+    let ra = sync(&mut w.a);
+    assert_eq!((ra.failed_files, ra.uploaded), (1, 1));
+    // Only the fine file began an upload.
+    let begins = w
+        .log_since(start)
+        .iter()
+        .filter(|l| l.contains("POST /api/v1/files "))
+        .count();
+    assert_eq!(begins, 1);
+}
+
+#[test]
+fn a_push_never_exceeds_one_hundred() {
+    let mut w = World::new();
+    let at = t0();
+    for n in 1..=250 {
+        w.a.store.edit(tour(n, at, "Many"));
+    }
+    w.a.store.ignore_limit = true;
+    let start = w.log_len();
+    assert_eq!(sync(&mut w.a).pushed, 250);
+    for line in w.log_since(start) {
+        if line.contains("POST /api/v1/sync/items") {
+            assert!(line.contains(" 200 "), "{line}");
+        }
+    }
+    let mut since = 0;
+    let mut at_server = 0;
+    loop {
+        let page = w.a.client.changes(since).unwrap();
+        at_server += page.items.len();
+        since = page.next;
+        if !page.more {
+            break;
+        }
+    }
+    assert_eq!(at_server, 250);
 }
 
 #[test]

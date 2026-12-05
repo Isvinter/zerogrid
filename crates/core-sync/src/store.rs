@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use crate::items::{FileRef, Item, ServerItem};
 
+/// The largest file the server takes; it refuses larger ones.
+pub const MAX_FILE_BYTES: u64 = 1 << 30;
+
 /// A failure of the store. Never holds a secret.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[error("local store: {0}")]
@@ -74,6 +77,8 @@ pub trait Store {
     ) -> Result<(), StoreError>;
     fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StoreError>;
     /// Files this device holds and the server lacks, without those in `skip`.
+    /// Never a file above `MAX_FILE_BYTES`: the store marks such a file as a
+    /// problem itself.
     fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError>;
     fn open_file(&mut self, sha256: &[u8; 32]) -> Result<Box<dyn ReadSeek>, StoreError>;
     fn uploaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError>;

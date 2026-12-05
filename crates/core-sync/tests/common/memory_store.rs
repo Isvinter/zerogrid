@@ -30,6 +30,10 @@ pub struct MemoryStore {
     pub drop_accepted: u32,
     /// Switch: files the user asked for.
     pub force: HashSet<[u8; 32]>,
+    /// Switch: `changed` returns all changed entries, whatever `limit` says.
+    pub ignore_limit: bool,
+    /// Switch: failed files are offered again, as by a store that re-hashes.
+    pub relist_failed: bool,
     pub upload_failed: Vec<[u8; 32]>,
     pub download_failed: Vec<[u8; 32]>,
     pub rejected: Vec<(Uuid, String)>,
@@ -55,6 +59,8 @@ impl MemoryStore {
             server_has: HashSet::new(),
             drop_accepted: 0,
             force: HashSet::new(),
+            ignore_limit: false,
+            relist_failed: false,
             upload_failed: Vec::new(),
             download_failed: Vec::new(),
             rejected: Vec::new(),
@@ -222,7 +228,9 @@ impl Store for MemoryStore {
             })
             .collect();
         found.sort_by_key(|l| l.item.parent.is_some());
-        found.truncate(limit);
+        if !self.ignore_limit {
+            found.truncate(limit);
+        }
         Ok(found)
     }
 
@@ -257,7 +265,9 @@ impl Store for MemoryStore {
 
     fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
         Ok(self.jobs(skip, |sha| {
-            self.holds(sha) && !self.server_has.contains(sha) && !self.upload_failed.contains(sha)
+            self.holds(sha)
+                && !self.server_has.contains(sha)
+                && (self.relist_failed || !self.upload_failed.contains(sha))
         }))
     }
 
@@ -277,7 +287,9 @@ impl Store for MemoryStore {
 
     fn downloads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
         Ok(self.jobs(skip, |sha| {
-            !self.holds(sha) && self.server_has.contains(sha) && !self.download_failed.contains(sha)
+            !self.holds(sha)
+                && self.server_has.contains(sha)
+                && (self.relist_failed || !self.download_failed.contains(sha))
         }))
     }
 

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::error::SyncError;
 use crate::items::{Item, PushOutcome, ServerItem, reason};
-use crate::store::{FileJob, LocalItem, LocalState, Store, StoreError, Took};
+use crate::store::{FileJob, LocalItem, LocalState, MAX_FILE_BYTES, Store, StoreError, Took};
 use crate::sync_client::SyncClient;
 use crate::wire::API;
 
@@ -225,10 +225,13 @@ fn push(
     loop {
         check(cancel)?;
         // Ends: every pass adds at least one new id to `skip`, or stops.
+        // At most `PUSH_BATCH`, whatever the store returns; lazily, so that
+        // ids not sent stay out of `skip`.
         let batch: Vec<LocalItem> = store
             .changed(PUSH_BATCH, &skip)?
             .into_iter()
             .filter(|local| skip.insert(local.item.id))
+            .take(PUSH_BATCH)
             .collect();
         if batch.is_empty() {
             return Ok(revived);
@@ -338,6 +341,12 @@ fn upload_files(
                 report.held_back += 1;
                 continue;
             }
+            if job.size > MAX_FILE_BYTES {
+                // The server would refuse it: no request at all. A store
+                // should not offer it; it is in `skip` for this round.
+                report.failed_files += 1;
+                continue;
+            }
             check(cancel)?;
             let Ok(mut source) = store.open_file(&job.sha256) else {
                 store.upload_failed(&job.sha256)?;
@@ -368,7 +377,7 @@ fn upload_files(
                     store.upload_failed(&job.sha256)?;
                     report.failed_files += 1;
                 }
-                // Above what the server takes: another try would not help.
+                // A server with a lower limit: another try would not help.
                 Err(SyncError::TooLarge) => report.failed_files += 1,
                 Err(e) => return Err(e.into()),
             }
