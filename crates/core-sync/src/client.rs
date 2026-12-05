@@ -21,7 +21,7 @@ use crate::wire::{
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_ANSWER: u64 = 1 << 20;
+pub(crate) const MAX_ANSWER: u64 = 1 << 20;
 
 pub struct AccountClient {
     /// `http://host:port/`, as `normalize_address` writes it.
@@ -37,6 +37,12 @@ impl fmt::Debug for AccountClient {
 }
 
 fn config() -> Config {
+    agent_config(Some(REQUEST_TIMEOUT), None)
+}
+
+/// `global` is the time of a whole call, `idle` the time without a byte
+/// moving in either direction; `None` is no limit.
+pub(crate) fn agent_config(global: Option<Duration>, idle: Option<Duration>) -> Config {
     Agent::config_builder()
         // A redirect is an answer like any other; it must not take the token elsewhere.
         .max_redirects(0)
@@ -46,15 +52,19 @@ fn config() -> Config {
         .proxy(None)
         .timeout_resolve(Some(CONNECT_TIMEOUT))
         .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_global(Some(REQUEST_TIMEOUT))
+        .timeout_global(global)
+        .timeout_per_read(idle)
+        .timeout_per_write(idle)
         .max_idle_connections(0)
         .build()
 }
 
 /// What a call hands over: nothing, or a JSON body.
-enum Payload<'a> {
+pub(crate) enum Payload<'a> {
     Empty,
     Json(&'a [u8]),
+    /// Raw bytes of a file.
+    Bytes(&'a [u8]),
 }
 
 impl AccountClient {
@@ -170,9 +180,6 @@ impl AccountClient {
         }
     }
 
-    /// The status and the body of the answer, whatever the status is. A
-    /// `Retry-After` header is carried into the body of a `429` that lacks
-    /// the field.
     fn send(
         &self,
         method: &str,
@@ -180,54 +187,86 @@ impl AccountClient {
         token: Option<&str>,
         payload: Payload<'_>,
     ) -> Result<(u16, Vec<u8>), SyncError> {
-        let url = format!("{}{path}", self.address);
-        let authorization = token.map(|token| format!("Bearer {token}"));
-        let result = match (method, payload) {
-            ("GET" | "DELETE", _) => {
-                let mut request = if method == "GET" {
-                    self.agent.get(&url)
-                } else {
-                    self.agent.delete(&url)
-                };
-                if let Some(value) = &authorization {
-                    request = request.header("Authorization", value);
-                }
-                request.call()
-            }
-            (_, Payload::Json(body)) => {
-                let mut request = self.agent.post(&url);
-                if let Some(value) = &authorization {
-                    request = request.header("Authorization", value);
-                }
-                request
-                    .header("Content-Type", "application/json")
-                    .send(body)
-            }
-            (_, Payload::Empty) => {
-                let mut request = self.agent.post(&url);
-                if let Some(value) = &authorization {
-                    request = request.header("Authorization", value);
-                }
-                request.send_empty()
-            }
-        };
-        let mut response = result.map_err(transport_error)?;
-        let status = response.status().as_u16();
-        let retry_after = retry_after(&response);
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_ANSWER)
-            .read_to_vec()
-            .map_err(transport_error)?;
-        if status == 429 {
-            return Ok((status, with_retry_after(bytes, retry_after)));
-        }
-        Ok((status, bytes))
+        call(&self.agent, &self.address, method, path, token, payload)
     }
 }
 
-fn to_json(value: &impl Serialize) -> Result<Vec<u8>, SyncError> {
+/// The status and the body of the answer, whatever the status is. A
+/// `Retry-After` header is carried into the body of a `429` that lacks
+/// the field.
+pub(crate) fn call(
+    agent: &Agent,
+    address: &str,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    payload: Payload<'_>,
+) -> Result<(u16, Vec<u8>), SyncError> {
+    let url = format!("{address}{path}");
+    let authorization = token.map(|token| format!("Bearer {token}"));
+    let result = match (method, payload) {
+        ("GET" | "DELETE", _) => {
+            let mut request = if method == "GET" {
+                agent.get(&url)
+            } else {
+                agent.delete(&url)
+            };
+            if let Some(value) = &authorization {
+                request = request.header("Authorization", value);
+            }
+            request.call()
+        }
+        (_, Payload::Json(body)) => {
+            let mut request = agent.post(&url);
+            if let Some(value) = &authorization {
+                request = request.header("Authorization", value);
+            }
+            request
+                .header("Content-Type", "application/json")
+                .send(body)
+        }
+        (_, Payload::Bytes(body)) => {
+            let mut request = if method == "PUT" {
+                agent.put(&url)
+            } else {
+                agent.post(&url)
+            };
+            if let Some(value) = &authorization {
+                request = request.header("Authorization", value);
+            }
+            request
+                .header("Content-Type", "application/octet-stream")
+                .send(body)
+        }
+        (_, Payload::Empty) => {
+            let mut request = agent.post(&url);
+            if let Some(value) = &authorization {
+                request = request.header("Authorization", value);
+            }
+            request.send_empty()
+        }
+    };
+    let mut response = result.map_err(transport_error)?;
+    let status = response.status().as_u16();
+    let retry_after = retry_after(&response);
+    let bytes = read_answer(&mut response)?;
+    if status == 429 {
+        return Ok((status, with_retry_after(bytes, retry_after)));
+    }
+    Ok((status, bytes))
+}
+
+/// The small body of an answer, capped.
+pub(crate) fn read_answer(response: &mut Response<Body>) -> Result<Vec<u8>, SyncError> {
+    response
+        .body_mut()
+        .with_config()
+        .limit(MAX_ANSWER)
+        .read_to_vec()
+        .map_err(transport_error)
+}
+
+pub(crate) fn to_json(value: &impl Serialize) -> Result<Vec<u8>, SyncError> {
     // Plain structs of strings cannot fail to serialise.
     serde_json::to_vec(value).map_err(|_| SyncError::BadAddress)
 }
@@ -253,7 +292,7 @@ fn with_retry_after(bytes: Vec<u8>, header: Option<u64>) -> Vec<u8> {
 
 /// No connection and no answer in time are `Unreachable`; an answer that
 /// cannot be one of a ZeroGrid server is `NotAServer`.
-fn transport_error(error: ureq::Error) -> SyncError {
+pub(crate) fn transport_error(error: ureq::Error) -> SyncError {
     use ureq::Error::{BadUri, BodyExceedsLimit, Http, Protocol, RedirectFailed, TooManyRedirects};
     match error {
         BodyExceedsLimit(_) | Protocol(_) | Http(_) | RedirectFailed | TooManyRedirects => {
@@ -265,7 +304,7 @@ fn transport_error(error: ureq::Error) -> SyncError {
 }
 
 /// The error of a refusal, by status and the `error` of its body.
-fn refusal(status: u16, bytes: &[u8]) -> SyncError {
+pub(crate) fn refusal(status: u16, bytes: &[u8]) -> SyncError {
     let Ok(body) = serde_json::from_slice::<ErrorBody>(bytes) else {
         // A redirect, a router page, anything but our error body.
         return SyncError::NotAServer;
@@ -279,6 +318,9 @@ fn refusal(status: u16, bytes: &[u8]) -> SyncError {
         (400, code::EXPIRED_CODE) => SyncError::ExpiredCode,
         (400, code::WEAK_PASSWORD) => SyncError::WeakPassword,
         (403, code::DISABLED) => SyncError::Disabled,
+        (413, code::TOO_LARGE) => SyncError::TooLarge,
+        (422, code::CHECKSUM) => SyncError::ChecksumMismatch,
+        (507, code::NO_SPACE) => SyncError::ServerFull,
         (429, code::TOO_MANY_ATTEMPTS) => SyncError::TooManyAttempts {
             retry_after_s: body.retry_after_s.unwrap_or(1).max(1),
         },

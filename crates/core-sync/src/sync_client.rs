@@ -1,0 +1,376 @@
+//! The client of the synchronisation interface: items, and the files that
+//! belong to them. Blocking, one request per call; the device token goes
+//! only to the address this client was made for, redirects are never
+//! followed. Which items to send and which files to fetch is the caller's
+//! business.
+
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use ureq::Agent;
+
+use crate::client::{Payload, agent_config, call, read_answer, refusal, to_json, transport_error};
+use crate::error::SyncError;
+use crate::items::sha_hex;
+use crate::items::{BeginFile, Changes, FileState, Item, PushItems, PushOutcome, PushResult};
+use crate::text::normalize_address;
+use crate::wire::{API, ErrorBody, Status, code};
+
+/// Size of the pieces a file is sent in.
+pub const UPLOAD_CHUNK: usize = 4 << 20;
+
+/// A whole call of `changes`, `push`, `status` or `commit`.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A transfer of a file ends when no byte moves for this long.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often an upload goes on at the offset the server names.
+const MAX_RESYNC: u32 = 3;
+/// Time for the other device to finish its piece of the same file.
+const RESYNC_PAUSE: Duration = Duration::from_millis(300);
+/// Bytes between two looks at `cancel` while a file comes in.
+const DOWNLOAD_STEP: usize = 64 << 10;
+
+pub struct SyncClient {
+    /// `http://host:port/`, as `normalize_address` writes it.
+    address: String,
+    token: String,
+    /// For the small calls.
+    agent: Agent,
+    /// For the bytes of files: no total time, but no standstill either.
+    file_agent: Agent,
+}
+
+// By hand: neither the token nor the address may show up in a log.
+impl fmt::Debug for SyncClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncClient").finish_non_exhaustive()
+    }
+}
+
+#[derive(Deserialize)]
+struct Received {
+    received: u64,
+}
+
+impl SyncClient {
+    pub fn new(address: &str, token: &str) -> Result<SyncClient, SyncError> {
+        let address = normalize_address(address).ok_or(SyncError::BadAddress)?;
+        Ok(SyncClient {
+            address,
+            token: token.to_owned(),
+            agent: Agent::new_with_config(agent_config(Some(CALL_TIMEOUT), Some(IDLE_TIMEOUT))),
+            file_agent: Agent::new_with_config(agent_config(None, Some(IDLE_TIMEOUT))),
+        })
+    }
+
+    pub fn status(&self) -> Result<Status, SyncError> {
+        let (status, bytes) = call(
+            &self.agent,
+            &self.address,
+            "GET",
+            "api/v1/status",
+            None,
+            Payload::Empty,
+        )?;
+        if status != 200 {
+            return Err(refusal(status, &bytes));
+        }
+        let status: Status = serde_json::from_slice(&bytes).map_err(|_| SyncError::NotAServer)?;
+        if status.api == API {
+            Ok(status)
+        } else {
+            Err(SyncError::Unsupported)
+        }
+    }
+
+    /// One page of the changes after `since`; the caller goes on with `next`
+    /// while `more` is set.
+    pub fn changes(&self, since: i64) -> Result<Changes, SyncError> {
+        self.json(
+            "GET",
+            &format!("api/v1/sync/changes?since={since}"),
+            Payload::Empty,
+            true,
+        )
+    }
+
+    /// At most 100 items and 8 MiB per call. The outcomes come in the order of `items`.
+    pub fn push(&self, items: &[Item]) -> Result<Vec<PushOutcome>, SyncError> {
+        let body = to_json(&PushItems {
+            items: items.to_vec(),
+        })?;
+        let result: PushResult =
+            self.json("POST", "api/v1/sync/items", Payload::Json(&body), true)?;
+        if result.results.len() == items.len() {
+            Ok(result.results)
+        } else {
+            Err(SyncError::NotAServer)
+        }
+    }
+
+    /// Uploads what the server lacks of `source` and commits. `progress(done, total)` after every chunk.
+    pub fn upload(
+        &self,
+        sha: &[u8; 32],
+        size: u64,
+        source: &mut (impl Read + Seek),
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), SyncError> {
+        let hex = sha_hex(sha);
+        let begin = to_json(&BeginFile {
+            sha256: hex.clone(),
+            size,
+        })?;
+        let state: FileState = self.json("POST", "api/v1/files", Payload::Json(&begin), true)?;
+        if state.complete {
+            return Ok(());
+        }
+        if state.received > size {
+            return Err(SyncError::NotAServer);
+        }
+        let mut offset = state.received;
+        let mut resyncs = 0;
+        let mut chunk = Vec::new();
+        while offset < size {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(SyncError::Cancelled);
+            }
+            let len = (size - offset).min(UPLOAD_CHUNK as u64);
+            chunk.clear();
+            read_chunk(source, offset, len, &mut chunk)?;
+            let (status, bytes) = call(
+                &self.file_agent,
+                &self.address,
+                "PUT",
+                &format!("api/v1/files/{hex}?offset={offset}"),
+                Some(&self.token),
+                Payload::Bytes(&chunk),
+            )?;
+            match status {
+                200 => {
+                    let answer: Received =
+                        serde_json::from_slice(&bytes).map_err(|_| SyncError::NotAServer)?;
+                    if answer.received != offset + len {
+                        return Err(SyncError::NotAServer);
+                    }
+                    offset = answer.received;
+                    progress(offset, size);
+                }
+                409 if is_error(&bytes, code::WRONG_OFFSET) => {
+                    // Another piece of this file is on its way, or this one
+                    // arrived after all: go on where the server stands.
+                    resyncs += 1;
+                    let known: Received =
+                        serde_json::from_slice(&bytes).map_err(|_| SyncError::NotAServer)?;
+                    if resyncs > MAX_RESYNC || known.received > size {
+                        return Err(SyncError::Server(409));
+                    }
+                    offset = known.received;
+                    thread::sleep(RESYNC_PAUSE);
+                }
+                _ => return Err(refusal(status, &bytes)),
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SyncError::Cancelled);
+        }
+        let (status, bytes) = call(
+            &self.agent,
+            &self.address,
+            "POST",
+            &format!("api/v1/files/{hex}/commit"),
+            Some(&self.token),
+            Payload::Empty,
+        )?;
+        match status {
+            204 => Ok(()),
+            200..=299 => Err(SyncError::NotAServer),
+            _ => Err(refusal(status, &bytes)),
+        }
+    }
+
+    /// Continues `part` (its length is where to go on), checks the SHA-256 of the whole file.
+    /// A part that is too long is dropped. The finished, checked file stays at `part`.
+    pub fn download(
+        &self,
+        sha: &[u8; 32],
+        size: u64,
+        part: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), SyncError> {
+        let mut have = match fs::metadata(part) {
+            Ok(meta) => meta.len(),
+            Err(e) if e.kind() == ErrorKind::NotFound => 0,
+            Err(_) => return Err(SyncError::LocalFile),
+        };
+        if have > size {
+            fs::remove_file(part).map_err(|_| SyncError::LocalFile)?;
+            have = 0;
+        }
+        if have < size {
+            self.fetch(sha, size, part, have, cancel, progress)?;
+        }
+        verify(sha, part, cancel)
+    }
+
+    /// Appends the bytes from `have` on to `part`.
+    fn fetch(
+        &self,
+        sha: &[u8; 32],
+        size: u64,
+        part: &Path,
+        have: u64,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), SyncError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SyncError::Cancelled);
+        }
+        let url = format!("{}api/v1/files/{}", self.address, sha_hex(sha));
+        let mut request = self
+            .file_agent
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.token));
+        if have > 0 {
+            request = request.header("Range", format!("bytes={have}-"));
+        }
+        let mut response = request.call().map_err(transport_error)?;
+        let status = response.status().as_u16();
+        let mut done = have;
+        let mut file = match (status, have) {
+            (206, 1..) => append_to(part)?,
+            // The server sent all of it, whatever was asked for.
+            (200, _) => {
+                done = 0;
+                create(part)?
+            }
+            _ => {
+                let bytes = read_answer(&mut response)?;
+                return Err(refusal(status, &bytes));
+            }
+        };
+        let mut body = response.into_body().into_reader().take(size - done);
+        let mut buffer = vec![0u8; DOWNLOAD_STEP];
+        while done < size {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(SyncError::Cancelled);
+            }
+            let n = match body.read(&mut buffer) {
+                Ok(0) => return Err(SyncError::Unreachable),
+                Ok(n) => n,
+                Err(_) => return Err(SyncError::Unreachable),
+            };
+            file.write_all(&buffer[..n])
+                .map_err(|_| SyncError::LocalFile)?;
+            done += n as u64;
+            progress(done, size);
+        }
+        file.flush().map_err(|_| SyncError::LocalFile)
+    }
+
+    /// A call answered with `200` and a JSON body. `sync_route`: a `404` that
+    /// is not `accounts_off` means the server does not know the route.
+    fn json<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Payload<'_>,
+        sync_route: bool,
+    ) -> Result<T, SyncError> {
+        let (status, bytes) = call(
+            &self.agent,
+            &self.address,
+            method,
+            path,
+            Some(&self.token),
+            payload,
+        )?;
+        if status != 200 {
+            return Err(if sync_route && status == 404 {
+                missing_route(&bytes)
+            } else {
+                refusal(status, &bytes)
+            });
+        }
+        serde_json::from_slice(&bytes).map_err(|_| SyncError::NotAServer)
+    }
+}
+
+/// A `404` on a route every server with sync has: this one is older.
+fn missing_route(bytes: &[u8]) -> SyncError {
+    match serde_json::from_slice::<ErrorBody>(bytes) {
+        Ok(body) if body.error == code::ACCOUNTS_OFF => SyncError::AccountsOff,
+        Ok(_) => SyncError::NoSync,
+        Err(_) => SyncError::NotAServer,
+    }
+}
+
+fn is_error(bytes: &[u8], wanted: &str) -> bool {
+    serde_json::from_slice::<ErrorBody>(bytes).is_ok_and(|body| body.error == wanted)
+}
+
+/// `len` bytes of `source` from `offset` on, appended to `chunk`.
+fn read_chunk(
+    source: &mut (impl Read + Seek),
+    offset: u64,
+    len: u64,
+    chunk: &mut Vec<u8>,
+) -> Result<(), SyncError> {
+    source
+        .seek(SeekFrom::Start(offset))
+        .map_err(|_| SyncError::LocalFile)?;
+    source
+        .take(len)
+        .read_to_end(chunk)
+        .map_err(|_| SyncError::LocalFile)?;
+    if chunk.len() as u64 == len {
+        Ok(())
+    } else {
+        Err(SyncError::LocalFile)
+    }
+}
+
+fn append_to(part: &Path) -> Result<File, SyncError> {
+    OpenOptions::new()
+        .append(true)
+        .open(part)
+        .map_err(|_| SyncError::LocalFile)
+}
+
+fn create(part: &Path) -> Result<File, SyncError> {
+    File::create(part).map_err(|_| SyncError::LocalFile)
+}
+
+/// The SHA-256 of all of `part` is `sha`; if not, `part` is deleted.
+fn verify(sha: &[u8; 32], part: &Path, cancel: &AtomicBool) -> Result<(), SyncError> {
+    let mut file = File::open(part).map_err(|_| SyncError::LocalFile)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0u8; DOWNLOAD_STEP];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SyncError::Cancelled);
+        }
+        let n = file.read(&mut buffer).map_err(|_| SyncError::LocalFile)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    let found: [u8; 32] = hash.finalize().into();
+    if &found == sha {
+        return Ok(());
+    }
+    drop(file);
+    let _ = fs::remove_file(part);
+    Err(SyncError::ChecksumMismatch)
+}

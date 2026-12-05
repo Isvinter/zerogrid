@@ -208,6 +208,13 @@ fn sync_code(error: &SyncError) -> &'static str {
         SyncError::NotFound => "sync_not_found",
         SyncError::Unsupported => "sync_unsupported",
         SyncError::Server(_) => "sync_server",
+        SyncError::NoSync => "sync_no_sync",
+        SyncError::ClockAhead => "sync_clock_ahead",
+        SyncError::ChecksumMismatch => "sync_checksum_mismatch",
+        SyncError::ServerFull => "sync_server_full",
+        SyncError::TooLarge => "sync_too_large",
+        SyncError::Cancelled => "sync_cancelled",
+        SyncError::LocalFile => "sync_local_file",
     }
 }
 
