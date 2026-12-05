@@ -55,9 +55,19 @@ pub mod testing {
 
     /// `spawn` with other timeouts, for tests of them.
     pub fn spawn_with(config: Config, timeouts: Timeouts) -> io::Result<RunningServer> {
+        spawn_on(config, timeouts, 0)
+    }
+
+    /// `spawn` on `port` of the address in `config.listen`, such as the port
+    /// of a server stopped before, for tests of a server that comes back.
+    pub fn spawn_at_port(config: Config, port: u16) -> io::Result<RunningServer> {
+        spawn_on(config, Timeouts::default(), port)
+    }
+
+    fn spawn_on(config: Config, timeouts: Timeouts, port: u16) -> io::Result<RunningServer> {
         let library = Arc::new(http::open_library(&config)?);
         let stores = http::open_data(&config)?;
-        let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), 0))?;
+        let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), port))?;
         listener.set_nonblocking(true)?;
         let url = format!("http://{}/", listener.local_addr()?);
         let runtime = tokio::runtime::Builder::new_multi_thread()

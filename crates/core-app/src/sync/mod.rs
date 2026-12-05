@@ -1,24 +1,43 @@
 //! Synchronisation of tours with the server of the account: the store a
-//! round of `core_sync` works on, see `store.rs`.
+//! round of `core_sync` works on (`store.rs`), the thread that runs the
+//! rounds by itself (`runner.rs`), what the app tells of it (`status.rs`),
+//! and removing an account from the device (`remove.rs`).
 
 mod entry;
 mod files;
+mod remove;
+mod runner;
+mod status;
 mod store;
 
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
-use core_storage::{Storage, StorageError};
-use core_sync::items::ROLE_POINTS;
-use core_sync::round::{Policy, Report, RoundError, run_round};
+use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
+use core_sync::error::SyncError;
+use core_sync::items::{KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
 use core_sync::sync_client::SyncClient;
 use core_sync::wire::AppKind;
 use uuid::Uuid;
 
+pub(crate) use runner::Runner;
+pub use runner::SyncTiming;
+use runner::{Outcome, Then};
+pub use status::{SyncPhase, SyncProblem, SyncStatus};
+use status::{problem_of, status_now};
 pub(crate) use store::AppStore;
 
-use crate::App;
+use crate::accounts::address_in;
+use crate::app::{Shared, now_ms};
+use crate::{App, AppError};
+
+/// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
+const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
 
 /// Whether the points of a tour are not on this device yet: the server's
 /// state of it names points this device does not hold.
@@ -28,30 +47,289 @@ pub(crate) fn points_not_here(storage: &Storage, track: Uuid) -> Result<bool, St
         .is_some_and(|row| !row.held))
 }
 
-impl App {
-    /// One round for the account `user` with its stored access, whoever is
-    /// signed in; files above `max_file_bytes` count as too large. For tests,
-    /// until the app runs rounds itself.
-    #[doc(hidden)]
-    pub fn sync_round_for_tests(
-        &self,
-        user: Uuid,
-        policy: Policy,
-        max_file_bytes: u64,
-    ) -> Result<Report, RoundError> {
-        let (row, kind) = {
-            let inner = self.shared.inner();
-            (inner.storage.account(user), inner.account_state.kind())
-        };
-        let row = row.map_err(|e| StoreError(e.to_string()))?;
-        let row = row.ok_or_else(|| StoreError("the account is not on this device".into()))?;
-        let token = row
-            .token
-            .ok_or_else(|| StoreError("the account has no access".into()))?;
-        let client = SyncClient::new(&row.server, &token)?;
-        let mut store = AppStore::new(Arc::clone(&self.shared), user, kind == AppKind::Base)
-            .with_file_limit(max_file_bytes);
-        let cancel = AtomicBool::new(false);
-        run_round(&client, &mut store, policy, &cancel, &mut |_| {})
+fn mobile_data(storage: &Storage) -> Result<bool, StorageError> {
+    Ok(storage.setting(MOBILE_DATA_SETTING)?.as_deref() == Some("true"))
+}
+
+impl Shared {
+    /// Something of the open account changed here: a round follows soon.
+    pub(crate) fn changed_locally(&self) {
+        self.sync.local_change();
     }
+}
+
+impl App {
+    pub fn sync_status(&self) -> Result<SyncStatus, AppError> {
+        status_now(&self.shared)
+    }
+
+    /// The state of each tour of the open account.
+    pub fn sync_states(&self) -> Result<HashMap<Uuid, SyncState>, AppError> {
+        Ok(self.shared.inner().storage.sync_states()?)
+    }
+
+    /// A round as soon as possible; also retries files that failed.
+    pub fn sync_now(&self) {
+        // What cannot be cleared stays as it is; the round runs all the same.
+        let _ = self.shared.inner().storage.clear_failed_files();
+        self.shared.sync.sync_now();
+    }
+
+    /// Trail: the app is in the foreground (again); rounds may run.
+    pub fn sync_resume(&self) {
+        self.shared.sync.resume();
+    }
+
+    /// Trail: the app leaves the foreground; a running round stops at the next step.
+    pub fn sync_pause(&self) {
+        self.shared.sync.pause();
+    }
+
+    /// Trail: whether the connection is free of charge (Wi-Fi). Base never calls it (always true).
+    pub fn sync_set_unmetered(&self, unmetered: bool) {
+        self.shared.sync.set_unmetered(unmetered);
+    }
+
+    /// Whether photos and voice notes go over mobile data too; off unless switched on.
+    pub fn sync_mobile_data(&self) -> Result<bool, AppError> {
+        Ok(mobile_data(&self.shared.inner().storage)?)
+    }
+
+    pub fn set_sync_mobile_data(&self, on: bool) -> Result<(), AppError> {
+        let value = if on { "true" } else { "false" };
+        self.shared
+            .inner()
+            .storage
+            .set_setting(MOBILE_DATA_SETTING, value, now_ms())?;
+        if on {
+            // What waited for Wi-Fi may go now.
+            self.shared.sync.ask_now();
+        }
+        Ok(())
+    }
+
+    /// Trail: the tour was opened; its photos and voice notes are wanted. `force`: also over mobile data.
+    pub fn sync_fetch_track(&self, track: Uuid, force: bool) -> Result<(), AppError> {
+        {
+            let mut inner = self.shared.inner();
+            inner.storage.track(track)?;
+            inner
+                .storage
+                .want_track_files(track, if force { 2 } else { 1 })?;
+        }
+        self.shared.sync.ask_now();
+        Ok(())
+    }
+
+    /// "Jetzt laden" at a photo or voice note: fetched also over mobile data,
+    /// also if it failed before.
+    pub fn sync_fetch_media(&self, media: Uuid) -> Result<(), AppError> {
+        {
+            let mut inner = self.shared.inner();
+            inner.storage.media(media)?;
+            if let Some(row) = inner.storage.sync_file(media, ROLE_FILE)? {
+                inner.storage.put_sync_file(&SyncFile {
+                    wanted: 2,
+                    failed: false,
+                    ..row
+                })?;
+            }
+        }
+        self.shared.sync.ask_now();
+        Ok(())
+    }
+
+    /// What of the open account is not at the server yet.
+    pub fn account_unsynced(&self) -> Result<Unsynced, AppError> {
+        let inner = self.shared.inner();
+        if !matches!(inner.storage.scope(), Scope::Owner(_)) {
+            return Err(AppError::NotSignedIn);
+        }
+        Ok(inner.storage.unsynced()?)
+    }
+}
+
+/// Tells the listener the status, with no lock held: when phase or problem
+/// changed, or `always`.
+pub(super) fn publish(shared: &Shared, always: bool) {
+    let Ok(status) = status_now(shared) else {
+        return;
+    };
+    let changed = shared.sync.told(status.phase, status.problem);
+    if changed || always {
+        let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync(&status)));
+        drop(told);
+    }
+}
+
+/// The open account, ready for a round.
+struct Ready {
+    user: Uuid,
+    server: String,
+    token: String,
+    /// Base holds every file.
+    fetch_all: bool,
+    mobile_data: bool,
+}
+
+/// Who is signed in, with access, at the address set: read anew for each
+/// round. `Err(problem)`: no round, and no request at all.
+fn ready(shared: &Shared) -> Result<Result<Ready, Option<SyncProblem>>, AppError> {
+    let inner = shared.inner();
+    let Scope::Owner(user) = inner.storage.scope() else {
+        return Ok(Err(None));
+    };
+    let Some(row) = inner.storage.account(user)? else {
+        return Ok(Err(None));
+    };
+    let Some(token) = row.token else {
+        return Ok(Err(Some(SyncProblem::SignedOut)));
+    };
+    let kind = inner.account_state.kind();
+    // The access goes to nobody but the server it was issued by.
+    let address = address_in(&inner.storage, kind)?;
+    if address.is_empty() {
+        return Ok(Err(Some(SyncProblem::NoServerAddress)));
+    }
+    if address != row.server {
+        return Ok(Err(Some(SyncProblem::OtherServer)));
+    }
+    Ok(Ok(Ready {
+        user,
+        server: row.server,
+        token,
+        fetch_all: kind == AppKind::Base,
+        mobile_data: mobile_data(&inner.storage)?,
+    }))
+}
+
+/// One round of the runner, if one may run.
+fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Outcome {
+    let ready = match ready(shared) {
+        Ok(Ok(ready)) => ready,
+        Ok(Err(problem)) => return Outcome::new(SyncPhase::Off, problem, Then::Again),
+        Err(_) => {
+            let problem = Some(SyncProblem::Internal);
+            return Outcome::new(SyncPhase::Retrying, problem, Then::Retry);
+        }
+    };
+    let user = ready.user;
+    shared.sync.round_of(user);
+    shared.sync.set_running();
+    publish(shared, false);
+    let mut store = AppStore::new(Arc::clone(shared), user, ready.fetch_all);
+    let policy = Policy {
+        large_files: unmetered || ready.mobile_data,
+    };
+    let every = shared.sync.timing().progress_every;
+    let mut last: Option<Instant> = None;
+    let mut progress = |_: Progress| {
+        if last.is_none_or(|at| at.elapsed() >= every) {
+            last = Some(Instant::now());
+            publish(shared, true);
+        }
+    };
+    let result = SyncClient::new(&ready.server, &ready.token)
+        .map_err(RoundError::from)
+        .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
+    match result {
+        Ok(report) => finished(shared, user, &report),
+        Err(RoundError::Sync(SyncError::Cancelled)) => {
+            Outcome::new(SyncPhase::Idle, None, Then::Again)
+        }
+        Err(RoundError::Sync(SyncError::SignedOut)) => {
+            drop_access(shared, user, &ready.token);
+            let problem = Some(SyncProblem::SignedOut);
+            Outcome::new(SyncPhase::Off, problem, Then::Wait)
+        }
+        Err(RoundError::Sync(SyncError::Disabled)) => {
+            let problem = Some(SyncProblem::Disabled);
+            Outcome::new(SyncPhase::Off, problem, Then::Wait)
+        }
+        Err(error) => Outcome::new(SyncPhase::Retrying, Some(problem_of(&error)), Then::Retry),
+    }
+}
+
+/// A round that went well: when, and which tours it took.
+fn finished(shared: &Shared, user: Uuid, report: &Report) -> Outcome {
+    let tours = {
+        let mut inner = shared.inner_as(None);
+        let open = inner.storage.scope() == Scope::Owner(user);
+        inner.act_as(Scope::Owner(user));
+        // Only for the status; the round's work is stored.
+        let _ = inner.storage.set_account_synced_at(user, now_ms());
+        match open {
+            true => tours_of(&inner.storage, report),
+            false => Vec::new(),
+        }
+    };
+    let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
+    Outcome {
+        held_back: Some(u64::from(report.held_back)),
+        tours,
+        ..Outcome::new(SyncPhase::Idle, problem, Then::Done)
+    }
+}
+
+/// The tours the round took or revived, media as their tour, each once.
+fn tours_of(storage: &Storage, report: &Report) -> Vec<Uuid> {
+    let mut tours: Vec<Uuid> = report
+        .touched
+        .iter()
+        .filter_map(|(kind, id)| match kind.as_str() {
+            KIND_TRACK => Some(*id),
+            KIND_MEDIA => storage.sync_media(*id).ok().map(|m| m.record.track_id),
+            _ => None,
+        })
+        .collect();
+    tours.sort_unstable();
+    tours.dedup();
+    tours
+}
+
+/// The server no longer knows this device: its access goes here too, unless
+/// it was replaced meanwhile by a new sign-in.
+fn drop_access(shared: &Shared, user: Uuid, token: &str) {
+    let mut inner = shared.inner();
+    if let Ok(Some(mut row)) = inner.storage.account(user)
+        && row.token.as_deref() == Some(token)
+    {
+        row.token = None;
+        let _ = inner.storage.save_account(&row);
+    }
+}
+
+/// One round for the account `user` with its stored access, whoever is
+/// signed in and wherever the runner is; files above `max_file_bytes` count
+/// as too large. See [`crate::testing`].
+pub(crate) fn round_by_hand(
+    app: &App,
+    user: Uuid,
+    policy: Policy,
+    max_file_bytes: u64,
+) -> Result<Report, RoundError> {
+    let (row, kind) = {
+        let inner = app.shared.inner();
+        (inner.storage.account(user), inner.account_state.kind())
+    };
+    let row = row.map_err(|e| StoreError(e.to_string()))?;
+    let row = row.ok_or_else(|| StoreError("the account is not on this device".into()))?;
+    let token = row
+        .token
+        .ok_or_else(|| StoreError("the account has no access".into()))?;
+    let client = SyncClient::new(&row.server, &token)?;
+    let mut store = AppStore::new(Arc::clone(&app.shared), user, kind == AppKind::Base)
+        .with_file_limit(max_file_bytes);
+    let cancel = AtomicBool::new(false);
+    run_round(&client, &mut store, policy, &cancel, &mut |_| {})
+}
+
+/// Tests: whether rounds start by itself.
+pub(crate) fn set_manual(app: &App, manual: bool) {
+    app.shared.sync.set_manual(manual);
+}
+
+/// Tests: other waiting times.
+pub(crate) fn set_timing(app: &App, timing: SyncTiming) {
+    app.shared.sync.set_timing(timing);
 }

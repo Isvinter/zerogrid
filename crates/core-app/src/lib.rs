@@ -26,7 +26,7 @@ pub use accounts::{AccountInfo, AccountsOverview, SessionState, SignIn, Unlocked
 pub use app::{
     App, AppListener, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail,
 };
-pub use core_storage::OwnedCounts;
+pub use core_storage::{OwnedCounts, SyncBacklog, SyncState, Unsynced};
 pub use core_sync::error::SyncError;
 pub use core_sync::wire::{AppKind, DeviceInfo as AccountDevice};
 pub use error::{AppError, TransferError};
@@ -64,8 +64,46 @@ pub use search_routes::{ROUTE_LIMIT_M, RouteFrom};
 pub use share::{
     ImportOutcome, ImportedRoute, RemoteRoute, RemoteRouteState, SharedRoute, SharedRouteInfo,
 };
+pub use sync::{SyncPhase, SyncProblem, SyncStatus};
 pub use tour_import::{ImportMode, TourImport};
 pub use transfer::{
     PairedBase, SectionMark, SendControl, SendPhase, SendProgress, SendStatus, SendSummary,
     SentTour, TourMarks, TourToSend, TourTransfer, wire,
 };
+
+/// Switches for tests of this crate and of the apps; not part of the API.
+#[doc(hidden)]
+pub mod testing {
+    use core_sync::round::{Policy, Report, RoundError};
+    use uuid::Uuid;
+
+    use crate::App;
+    pub use crate::sync::SyncTiming;
+
+    /// One round for the account `user` with its stored access, on the
+    /// caller's thread, whoever is signed in; files above `max_file_bytes`
+    /// count as too large.
+    pub fn sync_round(
+        app: &App,
+        user: Uuid,
+        policy: Policy,
+        max_file_bytes: u64,
+    ) -> Result<Report, RoundError> {
+        crate::sync::round_by_hand(app, user, policy, max_file_bytes)
+    }
+
+    /// With `true`, the app starts no round by itself.
+    pub fn set_sync_manual(app: &App, manual: bool) {
+        crate::sync::set_manual(app, manual);
+    }
+
+    /// How long the app waits for what before and between rounds.
+    pub fn set_sync_timing(app: &App, timing: SyncTiming) {
+        crate::sync::set_timing(app, timing);
+    }
+
+    /// Moves the clock of every app of this process by `offset_ms`.
+    pub fn set_clock_offset_ms(offset_ms: i64) {
+        crate::app::CLOCK_OFFSET_MS.store(offset_ms, std::sync::atomic::Ordering::Relaxed);
+    }
+}

@@ -101,6 +101,7 @@ impl App {
                 return Err(e.into());
             }
         }
+        self.shared.changed_locally();
         let inner = self.shared.inner();
         let record = inner.storage.media(added.record.id)?;
         Ok(MediaDetail { record, ..added })

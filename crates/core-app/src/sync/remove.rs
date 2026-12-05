@@ -1,0 +1,96 @@
+//! Removing an account with everything it owns from this device.
+//!
+//! In this order: the round stops, the server forgets this device (if it can
+//! be reached, and only at the account's own address), then the rows go in
+//! one transaction with the account and the scope changes under the same
+//! lock, then the files that only those rows named. If it fails before the
+//! transaction, nothing is removed and it can be repeated. Once the rows are
+//! gone, a file that could not be deleted stays behind unnamed; nothing else
+//! of the account is left to repeat it for.
+
+use std::fs;
+
+use core_storage::Scope;
+use core_sync::client::AccountClient;
+
+use super::files::SYNC_DIR;
+use crate::accounts::address_in;
+use crate::flights::files;
+use crate::media::remove_media_files_named;
+use crate::{App, AppError};
+
+impl App {
+    /// Removes the open account with everything it owns from this device and signs the device out
+    /// at the server (best effort). Afterwards nobody is signed in. Not while a recording runs:
+    /// [`AppError::RecordingActive`].
+    pub fn remove_account_from_device(&self) -> Result<(), AppError> {
+        let user = {
+            let inner = self.shared.inner();
+            let Scope::Owner(user) = inner.storage.scope() else {
+                return Err(AppError::NotSignedIn);
+            };
+            if inner.recording_track().is_some() {
+                return Err(AppError::RecordingActive);
+            }
+            user
+        };
+        // No round starts until the account is gone; a running one stops.
+        let _hold = self.shared.sync.hold();
+        let (row, address) = {
+            let inner = self.shared.inner();
+            let row = inner.storage.account(user)?.ok_or(AppError::NotSignedIn)?;
+            (row, address_in(&inner.storage, inner.account_state.kind())?)
+        };
+        // Not to an address the access was not issued for.
+        if let Some(token) = &row.token
+            && row.server == address
+            && let Ok(client) = AccountClient::new(&row.server)
+        {
+            let _ = client.remove_device(token, row.device_id);
+        }
+
+        let data_dir = &self.shared.data_dir;
+        {
+            let _files = self.shared.flight_files();
+            let mut inner = self.shared.inner();
+            // Changed meanwhile: whoever is open now stays.
+            if inner.storage.scope() != Scope::Owner(user) {
+                return Err(AppError::NotSignedIn);
+            }
+            if inner.recording_track().is_some() {
+                return Err(AppError::RecordingActive);
+            }
+            let tracks = inner.storage.list_tracks()?;
+            let (media, recordings) = inner.storage.purge_owner(user)?;
+            let scope = match inner.storage.list_accounts()?.is_empty() {
+                true => Scope::Unowned,
+                false => Scope::Nobody,
+            };
+            self.switch_scope(&mut inner, scope);
+            // Only once no row names them.
+            remove_media_files_named(data_dir, &media);
+            files::remove_unused(data_dir, &mut inner.storage, &recordings);
+            for track in &tracks {
+                self.shared.delete_package(track.id);
+            }
+        }
+        remove_partial_downloads(&data_dir.join(SYNC_DIR));
+        Ok(())
+    }
+}
+
+/// Deletes the files of downloads not yet complete: `.part` files and their copies.
+fn remove_partial_downloads(dir: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.as_encoded_bytes();
+        let partial = name.ends_with(b".part") || name.ends_with(b".copy");
+        // Not what a link points to.
+        if partial && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}

@@ -490,6 +490,8 @@ fn work_on(shared: &Shared, free_space: &FreeSpace, id: Uuid) {
     });
     match stored {
         Ok(stored) => {
+            // What came in goes on to the server (after a failure the round finds nothing).
+            shared.changed_locally();
             if stored.ended {
                 // What is left of it is deleted when Base cleans up.
                 let _ = shared.delete_files(&[id]);

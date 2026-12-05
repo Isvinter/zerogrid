@@ -1,6 +1,6 @@
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,7 @@ use crate::flights::{self, FlightDetail, files};
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, not_held, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
+use crate::sync::SyncStatus;
 
 /// Recording updates are sent to the listener at most this often.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(250);
@@ -122,6 +123,10 @@ pub trait AppListener: Send + Sync {
     /// Something happened while receiving tours (see [`crate::Receiver`]).
     /// Called without any lock held.
     fn on_transfer(&self, _event: &TransferEvent) {}
+    /// The state of the synchronisation changed. Called without any lock held.
+    fn on_sync(&self, _status: &SyncStatus) {}
+    /// A round took these tours from the server (changed, new, deleted or files arrived).
+    fn on_sync_tours(&self, _tracks: &[Uuid]) {}
 }
 
 /// The application. One instance per database.
@@ -164,6 +169,8 @@ pub(crate) struct Shared {
     pub(crate) media_parts: RwLock<()>,
     /// See `flights/files.rs`. Taken before `inner`, never while it is held.
     flight_files: Mutex<()>,
+    /// Runs the rounds of synchronisation; see `sync/runner.rs` for the locking.
+    pub(crate) sync: crate::sync::Runner,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
@@ -259,10 +266,15 @@ const IDLE: RecordingStatus = RecordingStatus {
     appended: Vec::new(),
 };
 
+/// Moves the clock of every app of this process, for tests of a device
+/// whose clock is wrong; see [`crate::testing`].
+pub(crate) static CLOCK_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+
 pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    now.saturating_add(CLOCK_OFFSET_MS.load(Ordering::Relaxed))
 }
 
 fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
@@ -532,11 +544,12 @@ impl App {
             recording: None,
             rest_detection: None,
         };
+        let maps = crate::regions::Maps::open(&regions_dir, &definitions_dir)?;
         let app = Self {
-            shared: Arc::new(Shared {
+            shared: Arc::new_cyclic(|shared| Shared {
                 inner: Mutex::new(inner),
                 data_dir: data_dir.to_path_buf(),
-                maps: crate::regions::Maps::open(&regions_dir, &definitions_dir)?,
+                maps,
                 routing: crate::routes::Routing::default(),
                 source: Mutex::new(None),
                 listener,
@@ -550,6 +563,7 @@ impl App {
                 sending: crate::transfer::Sending::default(),
                 media_parts: RwLock::default(),
                 flight_files: Mutex::default(),
+                sync: crate::sync::Runner::new(shared.clone()),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
                 #[cfg(test)]
@@ -722,6 +736,7 @@ impl App {
             let record = inner.finish(rec.track_id, rec.recorder.track())?;
             (record, std::mem::take(&mut rec.pending))
         };
+        self.shared.changed_locally();
         self.shared.listener.on_recording(&RecordingStatus {
             appended: last_points,
             ..IDLE
@@ -833,7 +848,9 @@ impl App {
             })
             .ok_or(AppError::NothingInterrupted)?;
         let track = inner.storage.load_track(record.id)?;
-        inner.finish(record.id, &track)
+        let finished = inner.finish(record.id, &track)?;
+        self.shared.changed_locally();
+        Ok(finished)
     }
 
     // --- tracks -----------------------------------------------------------
@@ -934,6 +951,7 @@ impl App {
         // Rest sections keep theirs; without sections the track takes it all the same.
         track.activity = Some(activity);
         inner.store_stats(id, &track, now)?;
+        self.shared.changed_locally();
         Ok(inner.storage.track(id)?)
     }
 
@@ -967,6 +985,7 @@ impl App {
             track.segments[index].activity = Some(activity);
             inner.store_stats(id, &track, now)?;
         }
+        self.shared.changed_locally();
         self.track_detail(id)
     }
 
@@ -975,9 +994,11 @@ impl App {
         let mut inner = self.shared.inner();
         let renamed = inner.storage.transaction(|storage| {
             flights::edited(storage, id)?;
-            Ok(storage.rename_track(id, name, now_ms())?)
+            Ok::<_, AppError>(storage.rename_track(id, name, now_ms())?)
         });
-        renamed.map_err(|aborted| aborted.error)
+        renamed.map_err(|aborted| aborted.error)?;
+        self.shared.changed_locally();
+        Ok(())
     }
 
     /// Deletes a track with its photos and notes and their files, the original
@@ -1006,6 +1027,7 @@ impl App {
         remove_media_files(&self.shared.data_dir, &media);
         files::remove_unused(&self.shared.data_dir, &mut inner.storage, &recordings);
         self.shared.delete_package(id);
+        self.shared.changed_locally();
         Ok(())
     }
 
@@ -1048,6 +1070,7 @@ impl App {
                 .import_track(track, activity, &stats, now_ms())?;
             records.push(inner.storage.track(id)?);
         }
+        self.shared.changed_locally();
         Ok(records)
     }
 
@@ -1078,7 +1101,8 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         // The source's thread holds a reference to the shared state; stop it so
-        // both can go away.
+        // both can go away. So does the thread of synchronisation.
         self.stop_location_source();
+        self.shared.sync.close();
     }
 }

@@ -7,10 +7,11 @@
 //! so, a row says so only once its file is in place, and a file the row does
 //! not name is at worst left over in the media folder.
 
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,6 +32,11 @@ use crate::app::{ScopedInner, Shared, now_ms};
 use crate::media::{is_media_path, remove_media_files_named};
 use crate::receive::sync_dir;
 
+/// The text of the error of a store whose disk is full.
+pub(super) const DEVICE_FULL: &str = "no space left on this device";
+/// The text of the error of a store whose account was removed from the device.
+const GONE: &str = "the account is not on this device";
+
 /// The reason of a problem of an entry whose file cannot be read.
 const MISSING_FILE: &str = "missing_file";
 /// The reason of a problem of an entry whose file the server would not take.
@@ -47,8 +53,22 @@ pub(crate) struct AppStore {
     max_file_bytes: u64,
 }
 
-fn err(e: impl Display) -> StoreError {
-    StoreError(e.to_string())
+/// A store error for a full disk says only that, so that the runner can tell it.
+fn err<E: Display + 'static>(e: E) -> StoreError {
+    let any: &dyn Any = &e;
+    let full = any
+        .downcast_ref::<StorageError>()
+        .is_some_and(StorageError::is_full)
+        || any.downcast_ref::<io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+            )
+        });
+    match full {
+        true => StoreError(DEVICE_FULL.into()),
+        false => StoreError(e.to_string()),
+    }
 }
 
 fn kind_of(kind: &str) -> Option<SyncKind> {
@@ -85,8 +105,17 @@ impl AppStore {
         }
     }
 
-    fn inner(&self) -> ScopedInner<'_> {
-        self.shared.inner_as(Some(Scope::Owner(self.user)))
+    /// The lock of the app, seeing the entries of `user`. Refused once the
+    /// account is no longer on this device: a round that goes on after the
+    /// account was removed writes nothing. Checked under the lock the caller
+    /// then writes with.
+    fn inner(&self) -> Result<ScopedInner<'_>, StoreError> {
+        let inner = self.shared.inner_as(Some(Scope::Owner(self.user)));
+        match inner.storage.account(self.user) {
+            Ok(Some(_)) => Ok(inner),
+            Ok(None) => Err(StoreError(GONE.into())),
+            Err(e) => Err(err(e)),
+        }
     }
 
     fn data_dir(&self) -> &Path {
@@ -106,7 +135,7 @@ impl AppStore {
         for (kind, id) in ids {
             // One entry at a time under the lock, read at the `rev` it is sent with.
             let draft = {
-                let mut inner = self.inner();
+                let mut inner = self.inner()?;
                 entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
             };
             let (mut local, path, prev) = match draft {
@@ -127,7 +156,7 @@ impl AppStore {
                 false => None,
             };
             let id = local.item.id;
-            let mut inner = self.inner();
+            let mut inner = self.inner()?;
             // Changed meanwhile: read again by the next call.
             let mark = inner.storage.sync_mark(SyncKind::Media, id).map_err(err)?;
             if mark.is_none_or(|mark| mark.rev != local.rev) {
@@ -183,7 +212,7 @@ impl AppStore {
 
     /// The rows of `sha256` that are held (`true`) or not, of live entries.
     fn rows(&self, sha256: &[u8; 32], held: bool) -> Result<Vec<SyncFile>, StoreError> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         let mut rows = Vec::new();
         for row in inner.storage.sync_files_by_sha(sha256).map_err(err)? {
             if row.held == held && Self::alive(&inner.storage, &row).map_err(err)? {
@@ -198,7 +227,7 @@ impl AppStore {
         let sections = std::fs::read(part)
             .ok()
             .and_then(|bytes| decode_points(&bytes).ok());
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         for row in rows {
             let replaced = match &sections {
                 Some(sections) => inner.storage.replace_synced_points(row.item, sections),
@@ -241,7 +270,16 @@ impl AppStore {
         }
         sources.push(part.to_path_buf());
         let data_dir = self.data_dir();
-        let mut inner = self.inner();
+        let mut inner = match self.inner() {
+            Ok(inner) => inner,
+            Err(e) => {
+                // The copies; the part itself goes with the account or stays for the next round.
+                for copy in &sources[..sources.len() - 1] {
+                    let _ = std::fs::remove_file(copy);
+                }
+                return Err(e);
+            }
+        };
         let mut result = Ok(());
         for (row, source) in rows.iter().zip(&sources) {
             let record = match inner.storage.sync_media(row.item) {
@@ -293,13 +331,13 @@ impl AppStore {
 
 impl Store for AppStore {
     fn cursor(&mut self) -> Result<i64, StoreError> {
-        let row = self.inner().storage.account(self.user).map_err(err)?;
+        let row = self.inner()?.storage.account(self.user).map_err(err)?;
         row.map(|row| row.cursor)
-            .ok_or_else(|| StoreError("the account is not on this device".into()))
+            .ok_or_else(|| StoreError(GONE.into()))
     }
 
     fn set_cursor(&mut self, seq: i64) -> Result<(), StoreError> {
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         inner
             .storage
             .set_account_cursor(self.user, seq)
@@ -310,7 +348,7 @@ impl Store for AppStore {
         let Some(kind) = kind_of(kind) else {
             return Ok(None);
         };
-        let mark = self.inner().storage.sync_mark(kind, id).map_err(err)?;
+        let mark = self.inner()?.storage.sync_mark(kind, id).map_err(err)?;
         Ok(mark.map(|mark| LocalState {
             rev: mark.rev,
             changed: mark.rev > mark.synced_rev,
@@ -329,7 +367,7 @@ impl Store for AppStore {
             SyncKind::Media => MEDIA_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         let mark = inner.storage.sync_mark(kind, remote.id).map_err(err)?;
         if mark.map(|mark| mark.rev) != seen {
             return Ok(Took::Changed);
@@ -366,7 +404,7 @@ impl Store for AppStore {
         let mut skip = skip.clone();
         loop {
             let ids = {
-                let mut inner = self.inner();
+                let mut inner = self.inner()?;
                 inner.storage.restamp_future(now_ms()).map_err(err)?;
                 inner.storage.sync_changed(limit, &skip).map_err(err)?
             };
@@ -390,7 +428,7 @@ impl Store for AppStore {
         let Some(kind) = kind_of(kind) else {
             return Ok(());
         };
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         match inner.storage.set_synced(kind, id, rev) {
             Ok(()) => {}
             Err(StorageError::NotFound(_)) => return Ok(()),
@@ -421,7 +459,7 @@ impl Store for AppStore {
         if kind_of(kind).is_none() {
             return Ok(());
         }
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         match inner.storage.set_sync_problem(id, rev, reason) {
             Ok(()) | Err(StorageError::NotFound(_)) => Ok(()),
             Err(e) => Err(err(e)),
@@ -429,7 +467,7 @@ impl Store for AppStore {
     }
 
     fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         let rows = inner.storage.sync_uploads().map_err(err)?;
         let mut seen = HashSet::new();
         let mut jobs = Vec::new();
@@ -470,13 +508,13 @@ impl Store for AppStore {
             if row.role == ROLE_POINTS {
                 // Encoded anew; if the points changed, the round finds the
                 // file does not fit and the entry is hashed again.
-                let bytes = track_points(&self.inner().storage, row.item).map_err(err)?;
+                let bytes = track_points(&self.inner()?.storage, row.item).map_err(err)?;
                 if &sha_of(&bytes) == sha256 {
                     return Ok(Box::new(Cursor::new(bytes)));
                 }
                 continue;
             }
-            let record = match self.inner().storage.sync_media(row.item) {
+            let record = match self.inner()?.storage.sync_media(row.item) {
                 Ok(media) => media.record,
                 Err(StorageError::NotFound(_)) => continue,
                 Err(e) => return Err(err(e)),
@@ -492,7 +530,7 @@ impl Store for AppStore {
     }
 
     fn uploaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         for row in inner.storage.sync_files_by_sha(sha256).map_err(err)? {
             if !row.at_server {
                 inner
@@ -508,7 +546,7 @@ impl Store for AppStore {
     }
 
     fn upload_failed(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
-        let mut inner = self.inner();
+        let mut inner = self.inner()?;
         let rows = inner.storage.sync_files_by_sha(sha256).map_err(err)?;
         // Both or neither: a row gone without a change would never be hashed again.
         let failed = inner.storage.transaction(|storage| {
@@ -526,7 +564,7 @@ impl Store for AppStore {
     }
 
     fn downloads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         let mut jobs: Vec<FileJob> = Vec::new();
         let mut index: HashMap<[u8; 32], usize> = HashMap::new();
         for row in inner.storage.sync_downloads().map_err(err)? {
@@ -573,7 +611,7 @@ impl Store for AppStore {
 
     fn download_failed(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
         {
-            let mut inner = self.inner();
+            let mut inner = self.inner()?;
             for row in inner.storage.sync_files_by_sha(sha256).map_err(err)? {
                 if !row.held && !row.failed {
                     inner

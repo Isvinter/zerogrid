@@ -1,6 +1,6 @@
 //! The store of a sync round on the app's storage and media folder: a Trail
 //! (`a`) and a Base (`b`) of the same user in throw-away folders, a real test
-//! server, rounds run by hand.
+//! server, rounds run by hand: the apps start none by themselves.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
@@ -88,6 +88,8 @@ impl World {
 
         let b_dir = ramp_routing_dir(&format!("sync-store-{name}-b"));
         let b = open(&b_dir);
+        // Rounds run by hand only.
+        core_app::testing::set_sync_manual(&b, true);
         b.set_account_server(&server.url).unwrap();
         let way = SignIn::Invite {
             code,
@@ -97,6 +99,7 @@ impl World {
 
         std::fs::create_dir_all(dir.join("a")).unwrap();
         let a = open(&dir.join("a"));
+        core_app::testing::set_sync_manual(&a, true);
         a.set_app_kind(AppKind::Trail);
         a.set_account_server(&server.url).unwrap();
         let way = SignIn::Password {
@@ -123,8 +126,7 @@ impl World {
     }
 
     fn round_with(&self, app: &App, policy: Policy, max_file_bytes: u64) -> Report {
-        app.sync_round_for_tests(self.user, policy, max_file_bytes)
-            .unwrap()
+        core_app::testing::sync_round(app, self.user, policy, max_file_bytes).unwrap()
     }
 
     /// The database of an app, seen from outside, with alex's entries.

@@ -131,7 +131,7 @@ impl CoreApp {
             && account.connected
             && account.server != new
         {
-            self.app.sign_out_device()?;
+            self.app.sign_out_device(true)?;
         }
         Ok(())
     }

@@ -298,7 +298,9 @@ impl App {
     /// outcomes and [`ImportMode`] for the choices. A package that cannot be
     /// read is refused with [`AppError::TourPackage`] and nothing is stored.
     pub fn import_tour(&self, zip: &Path, mode: ImportMode) -> Result<TourImport, AppError> {
-        import_tour_in(&self.shared, zip, mode, None)
+        let imported = import_tour_in(&self.shared, zip, mode, None)?;
+        self.shared.changed_locally();
+        Ok(imported)
     }
 }
 

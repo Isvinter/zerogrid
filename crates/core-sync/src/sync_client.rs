@@ -280,12 +280,11 @@ impl SyncClient {
                 Ok(n) => n,
                 Err(_) => return Err(SyncError::Unreachable),
             };
-            file.write_all(&buffer[..n])
-                .map_err(|_| SyncError::LocalFile)?;
+            file.write_all(&buffer[..n]).map_err(write_error)?;
             done += n as u64;
             progress(done, size);
         }
-        file.flush().map_err(|_| SyncError::LocalFile)
+        file.flush().map_err(write_error)
     }
 
     /// A call answered with `200` and a JSON body. `sync_route`: a `404` that
@@ -358,11 +357,19 @@ fn append_to(part: &Path) -> Result<File, SyncError> {
     OpenOptions::new()
         .append(true)
         .open(part)
-        .map_err(|_| SyncError::LocalFile)
+        .map_err(write_error)
 }
 
 fn create(part: &Path) -> Result<File, SyncError> {
-    File::create(part).map_err(|_| SyncError::LocalFile)
+    File::create(part).map_err(write_error)
+}
+
+/// What a failed write of a fetched file means: a full disk stops the round.
+fn write_error(error: std::io::Error) -> SyncError {
+    match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => SyncError::DeviceFull,
+        _ => SyncError::LocalFile,
+    }
 }
 
 /// The SHA-256 of all of `part` is `sha`; if not, `part` is deleted.

@@ -220,7 +220,8 @@ fn sync_code(e: &SyncError) -> &'static str {
         | SyncError::ServerFull
         | SyncError::TooLarge
         | SyncError::Cancelled
-        | SyncError::LocalFile => "server_error",
+        | SyncError::LocalFile
+        | SyncError::DeviceFull => "server_error",
     }
 }
 

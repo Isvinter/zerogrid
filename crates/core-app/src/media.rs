@@ -258,6 +258,7 @@ impl App {
             },
             now_ms(),
         )?;
+        self.shared.changed_locally();
         detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
@@ -298,6 +299,7 @@ impl App {
             },
             now_ms(),
         )?;
+        self.shared.changed_locally();
         detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
@@ -314,6 +316,7 @@ impl App {
         inner
             .storage
             .set_media_text(id, text, record.transcribed, now_ms())?;
+        self.shared.changed_locally();
         detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
@@ -331,6 +334,7 @@ impl App {
         inner
             .storage
             .set_media_text(id, text, text.is_some(), now_ms())?;
+        self.shared.changed_locally();
         detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
@@ -364,6 +368,7 @@ impl App {
         }
         inner.storage.clear_media_file(id, now_ms())?;
         remove_media_files(&self.shared.data_dir, std::slice::from_ref(&record));
+        self.shared.changed_locally();
         detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
@@ -378,6 +383,7 @@ impl App {
         });
         deleted.map_err(|aborted| aborted.error)?;
         remove_media_files(&self.shared.data_dir, std::slice::from_ref(&record));
+        self.shared.changed_locally();
         Ok(())
     }
 }

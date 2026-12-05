@@ -219,6 +219,7 @@ fn sync_code(error: &SyncError) -> &'static str {
         SyncError::TooLarge => "sync_too_large",
         SyncError::Cancelled => "sync_cancelled",
         SyncError::LocalFile => "sync_local_file",
+        SyncError::DeviceFull => "sync_device_full",
     }
 }
 

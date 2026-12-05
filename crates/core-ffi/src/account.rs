@@ -135,7 +135,7 @@ impl CoreApp {
     /// the access here. The entries and the account stay: the status is
     /// `disconnected`, and a later sign-in of the same user connects it again.
     pub fn account_sign_out(&self) -> Result<(), CoreError> {
-        Ok(self.app.sign_out_device()?)
+        Ok(self.app.sign_out_device(true)?)
     }
 
     /// Asks the server whether this phone's access still holds, for the page

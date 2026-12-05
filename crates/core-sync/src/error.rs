@@ -53,4 +53,7 @@ pub enum SyncError {
     /// A local file could not be read or written.
     #[error("a local file could not be read or written")]
     LocalFile,
+    /// A fetched file could not be written: this device has no space left.
+    #[error("this device has no space left")]
+    DeviceFull,
 }
