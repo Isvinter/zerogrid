@@ -100,6 +100,8 @@ pub struct UserRow {
     pub disabled: bool,
     pub devices: u32,
     pub password_set: bool,
+    /// Sum of the sizes of the user's complete files.
+    pub used_bytes: u64,
 }
 
 /// Users and devices in the server's database.
@@ -398,7 +400,8 @@ impl Accounts {
         let conn = self.lock();
         let mut statement = conn.prepare(
             "SELECT id, login, display, disabled, password_hash IS NOT NULL,
-                    (SELECT COUNT(*) FROM devices WHERE devices.user_id = users.id)
+                    (SELECT COUNT(*) FROM devices WHERE devices.user_id = users.id),
+                    (SELECT COALESCE(SUM(size), 0) FROM files WHERE files.user_id = users.id)
              FROM users ORDER BY login",
         )?;
         let rows = statement
@@ -408,6 +411,7 @@ impl Accounts {
                     disabled: r.get::<_, i64>(3)? != 0,
                     password_set: r.get::<_, i64>(4)? != 0,
                     devices: r.get(5)?,
+                    used_bytes: u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

@@ -145,7 +145,7 @@ fn exists(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<bool> {
         .exists(params![user, id])
 }
 
-fn next_seq(conn: &Connection, user: Uuid) -> rusqlite::Result<i64> {
+pub(crate) fn next_seq(conn: &Connection, user: Uuid) -> rusqlite::Result<i64> {
     conn.query_row(
         "INSERT INTO sync_seq (user_id, last) VALUES (?1, 1)
          ON CONFLICT (user_id) DO UPDATE SET last = last + 1
@@ -215,7 +215,12 @@ fn store(conn: &Connection, user: Uuid, item: &Item, seq: i64) -> rusqlite::Resu
 /// A file has a living item if an item names it that is not deleted and whose
 /// parent, if any, is not deleted. Sets `unneeded_since` to `now_ms` when it
 /// was empty and no living item is left, clears it otherwise.
-fn update_need(conn: &Connection, user: Uuid, sha256: &str, now_ms: i64) -> rusqlite::Result<()> {
+pub(crate) fn update_need(
+    conn: &Connection,
+    user: Uuid,
+    sha256: &str,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
     conn.prepare_cached(
         "UPDATE files SET unneeded_since = CASE WHEN EXISTS (
              SELECT 1 FROM item_files

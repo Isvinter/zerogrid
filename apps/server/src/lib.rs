@@ -4,6 +4,7 @@ pub mod access;
 pub mod accounts;
 pub mod config;
 pub mod db;
+pub mod files;
 mod http;
 mod http_accounts;
 pub mod items;
