@@ -39,7 +39,6 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 /// The entry of a changed track or medium as it goes to the server.
 pub(super) fn draft(
     storage: &mut Storage,
-    data_dir: &Path,
     kind: SyncKind,
     id: Uuid,
 ) -> Result<Draft, StorageError> {
@@ -48,7 +47,7 @@ pub(super) fn draft(
         .ok_or(StorageError::NotFound(id))?;
     match kind {
         SyncKind::Track => draft_track(storage, id, mark),
-        SyncKind::Media => draft_media(storage, data_dir, id, mark),
+        SyncKind::Media => draft_media(storage, id, mark),
     }
 }
 
@@ -128,12 +127,7 @@ pub(super) fn held_file(
     }
 }
 
-fn draft_media(
-    storage: &mut Storage,
-    data_dir: &Path,
-    id: Uuid,
-    mark: SyncMark,
-) -> Result<Draft, StorageError> {
+fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft, StorageError> {
     let SyncMedia { record, deleted } = storage.sync_media(id)?;
     let mut item = Item {
         kind: KIND_MEDIA.into(),
@@ -164,16 +158,14 @@ fn draft_media(
     };
     item.data = serde_json::to_value(data).map_err(corrupt)?;
     let prev = storage.sync_file(id, ROLE_FILE)?;
-    // A medium whose file is not fetched names where it will lie; nothing
-    // lies there yet. `None` is a file removed here.
-    let unfetched = record
-        .file
-        .as_deref()
-        .is_some_and(|file| !(is_media_path(file) && data_dir.join(file).exists()));
+    // `None` is a file removed here.
     match (record.file, prev) {
         // Not fetched here (yet): the entry names the file it has, so that
         // a change of the text does not tell the server the file is gone.
-        (Some(_), Some(prev)) if !prev.held && unfetched => {
+        // The row tells, not the disk: the old file of a medium whose file
+        // was replaced elsewhere may still lie here until the new one
+        // arrives, and is never sent as the entry's file.
+        (Some(_), Some(prev)) if !prev.held => {
             item.files
                 .push(file_ref(ROLE_FILE, &prev.sha256, prev.size));
             Ok(Draft::Ready(LocalItem { item, rev }))
@@ -193,10 +185,62 @@ fn draft_media(
 }
 
 /// What taking the server's state needs besides the storage.
-pub(super) struct Context {
+pub(super) struct Context<'a> {
     pub fetch_all: bool,
     /// The track being recorded, which is never touched.
     pub recording: Option<Uuid>,
+    /// The folder of the database.
+    pub data_dir: &'a Path,
+    /// The file a medium names here, hashed without the lock: see [`file_to_check`].
+    pub hashed: Option<Hashed>,
+}
+
+/// A medium's file as it lies here: its name and what it hashed to.
+pub(super) struct Hashed {
+    pub path: String,
+    pub sha256: [u8; 32],
+    pub size: u64,
+}
+
+/// Whether the file a medium names here lies in the media folder.
+fn lies_here(data_dir: &Path, file: Option<&str>) -> bool {
+    file.is_some_and(|file| is_media_path(file) && data_dir.join(file).is_file())
+}
+
+/// The file of the medium `remote` names here, if it is to be hashed before
+/// the server's state is taken: it lies here, its row says it is held (or
+/// there is none yet, as for every medium before the first round), and the
+/// server names another file than the row. If it is the server's file, it is
+/// kept instead of fetched again.
+pub(super) fn file_to_check(
+    storage: &Storage,
+    data_dir: &Path,
+    remote: &Item,
+) -> Result<Option<String>, StorageError> {
+    if remote.kind != KIND_MEDIA || remote.deleted {
+        return Ok(None);
+    }
+    let Some(sha256) = remote
+        .files
+        .iter()
+        .find(|f| f.role == ROLE_FILE)
+        .and_then(|f| sha_from_hex(&f.sha256))
+    else {
+        return Ok(None);
+    };
+    let record = match storage.sync_media(remote.id) {
+        Ok(media) => media.record,
+        Err(StorageError::NotFound(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !lies_here(data_dir, record.file.as_deref()) {
+        return Ok(None);
+    }
+    let check = match storage.sync_file(remote.id, ROLE_FILE)? {
+        None => true,
+        Some(row) => row.held && row.sha256 != sha256,
+    };
+    Ok(record.file.filter(|_| check))
 }
 
 /// What became of a taken entry, and what is left to do once the rows are written.
@@ -220,7 +264,7 @@ impl Taken {
 
 /// Whether the track `id` is one that is synchronised here, or absent: not
 /// the one being recorded, nor an unfinished one or a flight.
-fn may_take_track(storage: &Storage, cx: &Context, id: Uuid) -> Result<bool, StorageError> {
+fn may_take_track(storage: &Storage, cx: &Context<'_>, id: Uuid) -> Result<bool, StorageError> {
     if cx.recording == Some(id) || storage.stored_activity(id)? == Some(Activity::Flight) {
         return Ok(false);
     }
@@ -286,7 +330,7 @@ type Written = Option<(PutSynced, Vec<String>)>;
 /// Takes the server's state of a track whose `rev` here is `seen`, checked by the caller.
 pub(super) fn take_track(
     storage: &mut Storage,
-    cx: &Context,
+    cx: &Context<'_>,
     remote: &Item,
     mark: Option<SyncMark>,
 ) -> Result<Taken, StorageError> {
@@ -387,7 +431,7 @@ pub(super) fn take_track(
 /// Takes the server's state of a medium whose `rev` here is `seen`, checked by the caller.
 pub(super) fn take_media(
     storage: &mut Storage,
-    cx: &Context,
+    cx: &Context<'_>,
     remote: &Item,
     mark: Option<SyncMark>,
 ) -> Result<Taken, StorageError> {
@@ -501,14 +545,16 @@ pub(super) fn well_formed_files(item: &Item) -> bool {
 /// Brings the row of the file `role` of entry `id` in line with what the
 /// server's state names. Returns the files to remove.
 ///
-/// The same file: only whether the server has it. Another or a new one: not
-/// held here, wanted as this device wants such files (points always, a
-/// medium's file if it fetches all), and the old bytes of a medium go; it
-/// names `media/<id>.<ext>` from now on, where the file will lie. No file
-/// any more: the row and the file go.
+/// The same file: only whether the server has it. A medium's file that lies
+/// here and hashed to the server's (`Context::hashed`): held here, kept. Another
+/// or a new one: not held here, wanted as this device wants such files
+/// (points always, a medium's file if it fetches all); the old bytes of a
+/// medium stay until the new ones arrive, and without them it names
+/// `media/<id>.<ext>`, where the file will lie. No file any more: the row and
+/// the file go.
 fn take_files(
     storage: &mut Storage,
-    cx: &Context,
+    cx: &Context<'_>,
     id: Uuid,
     role: &str,
     files: &[FileRef],
@@ -522,6 +568,17 @@ fn take_files(
             let Some(sha256) = sha_from_hex(&named.sha256) else {
                 return Ok(remove);
             };
+            let file = match role {
+                ROLE_FILE => storage.sync_media(id)?.record.file,
+                _ => None,
+            };
+            // The file here, hashed just before, is the server's: kept.
+            let same_here = role == ROLE_FILE
+                && cx.hashed.as_ref().is_some_and(|hashed| {
+                    hashed.sha256 == sha256
+                        && hashed.size == named.size
+                        && file.as_deref() == Some(hashed.path.as_str())
+                });
             match prev {
                 Some(prev) if prev.sha256 == sha256 => {
                     if prev.at_server != named.present {
@@ -530,6 +587,12 @@ fn take_files(
                             ..prev
                         })?;
                     }
+                }
+                prev if same_here => {
+                    storage.put_sync_file(&SyncFile {
+                        at_server: named.present,
+                        ..held_file(id, role, sha256, named.size, prev.as_ref())
+                    })?;
                 }
                 prev => {
                     let wanted = u8::from(role == ROLE_POINTS || cx.fetch_all);
@@ -543,8 +606,10 @@ fn take_files(
                         wanted: prev.map_or(wanted, |prev| prev.wanted.max(wanted)),
                         failed: false,
                     })?;
-                    if role == ROLE_FILE {
-                        remove.extend(storage.sync_media(id)?.record.file);
+                    // A file that lies here stays, readable, until the new
+                    // one arrives and takes its place (see `file_arrived`);
+                    // otherwise the medium names where the new one will lie.
+                    if role == ROLE_FILE && !lies_here(cx.data_dir, file.as_deref()) {
                         let name = media_name(id, ext);
                         storage.set_synced_media_file(id, Some(&name))?;
                     }

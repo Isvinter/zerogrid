@@ -26,7 +26,7 @@ use core_sync::store::{
 };
 use uuid::Uuid;
 
-use super::entry::{self, Context, Draft, Taken};
+use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::media::{is_media_path, remove_media_files_named};
@@ -122,6 +122,24 @@ impl AppStore {
         &self.shared.data_dir
     }
 
+    /// Called at the start of each round: while the account has never
+    /// completed a round on this device, deletions never sent count as
+    /// synchronised and stay here (see
+    /// [`Storage::mark_unsent_deletions_synced`]). What another device still
+    /// has comes back instead of being deleted there.
+    pub(crate) fn before_round(&self) -> Result<(), StoreError> {
+        let mut inner = self.inner()?;
+        let first = inner
+            .storage
+            .account(self.user)
+            .map_err(err)?
+            .is_some_and(|row| row.last_sync_at.is_none());
+        if first {
+            inner.storage.mark_unsent_deletions_synced().map_err(err)?;
+        }
+        Ok(())
+    }
+
     /// The entries of the changed ones in `ids` as they go to the server,
     /// files hashed. One whose file cannot be read gets a problem and is
     /// left out, as are those that vanished meanwhile; their ids are added
@@ -136,7 +154,7 @@ impl AppStore {
             // One entry at a time under the lock, read at the `rev` it is sent with.
             let draft = {
                 let mut inner = self.inner()?;
-                entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+                entry::draft(&mut inner.storage, *kind, *id)
             };
             let (mut local, path, prev) = match draft {
                 Ok(Draft::Ready(local)) => {
@@ -367,6 +385,17 @@ impl Store for AppStore {
             SyncKind::Media => MEDIA_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
+        let data_dir = shared.data_dir.as_path();
+        // A file of the medium that lies here is hashed without the lock: if
+        // it is the one the server names, it is kept, not fetched again.
+        let check = {
+            let inner = self.inner()?;
+            entry::file_to_check(&inner.storage, data_dir, remote).map_err(err)?
+        };
+        let hashed = check.and_then(|path| {
+            let (sha256, size) = hash_file(&data_dir.join(&path)).ok()?;
+            Some(Hashed { path, sha256, size })
+        });
         let mut inner = self.inner()?;
         let mark = inner.storage.sync_mark(kind, remote.id).map_err(err)?;
         if mark.map(|mark| mark.rev) != seen {
@@ -377,6 +406,8 @@ impl Store for AppStore {
         let cx = Context {
             fetch_all: self.fetch_all,
             recording: inner.recording_track(),
+            data_dir,
+            hashed,
         };
         let taken = match kind {
             _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),

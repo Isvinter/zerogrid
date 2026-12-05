@@ -226,6 +226,10 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     shared.sync.set_running();
     publish(shared, false);
     let mut store = AppStore::new(Arc::clone(shared), user, ready.fetch_all);
+    if let Err(e) = store.before_round() {
+        let problem = problem_of(&RoundError::Store(e));
+        return Outcome::new(SyncPhase::Retrying, Some(problem), Then::Retry);
+    }
     let policy = Policy {
         large_files: unmetered || ready.mobile_data,
     };
@@ -328,8 +332,13 @@ pub(crate) fn round_by_hand(
     let client = SyncClient::new(&row.server, &token)?;
     let mut store = AppStore::new(Arc::clone(&app.shared), user, kind == AppKind::Base)
         .with_file_limit(max_file_bytes);
+    store.before_round()?;
     let cancel = AtomicBool::new(false);
-    run_round(&client, &mut store, policy, &cancel, &mut |_| {})
+    let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {})?;
+    // As after a round of the runner.
+    let mut inner = app.shared.inner_as(Some(Scope::Owner(user)));
+    let _ = inner.storage.set_account_synced_at(user, now_ms());
+    Ok(report)
 }
 
 /// Tests: whether rounds start by itself.

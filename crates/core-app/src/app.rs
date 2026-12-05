@@ -79,6 +79,9 @@ pub struct TrackDetail {
     pub media: Vec<MediaDetail>,
     /// `None` for a tour.
     pub flight: Option<FlightDetail>,
+    /// False while the points of the server's state of a synchronised tour
+    /// are not on this device yet; `line` is then empty or outdated.
+    pub points_here: bool,
 }
 
 /// A section of a stored track: a segment with its own activity.
@@ -861,7 +864,7 @@ impl App {
     }
 
     pub fn track_detail(&self, id: Uuid) -> Result<TrackDetail, AppError> {
-        let (record, media, flight, track) = {
+        let (record, media, flight, track, points_here) = {
             let inner = self.shared.inner();
             let track = inner.storage.load_track(id)?;
             (
@@ -869,6 +872,7 @@ impl App {
                 media_details(&inner.storage, &self.shared.data_dir, id)?,
                 flights::flight_detail(&inner.storage, id, &track)?,
                 track,
+                !crate::sync::points_not_here(&inner.storage, id)?,
             )
         };
         // Up in the air, the elevation of the terrain is not that of the track.
@@ -890,6 +894,7 @@ impl App {
             sections: sections_of(&track, section_stats),
             media,
             flight,
+            points_here,
         })
     }
 

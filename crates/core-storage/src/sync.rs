@@ -441,8 +441,13 @@ impl Storage {
                 )?;
                 match (was_deleted, deleted_at) {
                     (Some(was_deleted), None) => {
+                        // The deletion raised `rev` by one; a medium with no
+                        // other unsent change counts as synchronised, one
+                        // changed before (or added and never sent) still goes up.
                         tx.execute(
-                            "UPDATE track_media SET deleted_at = NULL, synced_rev = rev
+                            "UPDATE track_media SET deleted_at = NULL,
+                                 synced_rev = CASE WHEN synced_rev = rev - 1
+                                     THEN rev ELSE synced_rev END
                              WHERE track_id = ?1 AND deleted_at = ?2",
                             params![track.id, was_deleted],
                         )?;
@@ -726,19 +731,31 @@ impl Storage {
         rows.map(|raw| file_of(raw?)).collect()
     }
 
-    /// Wants the files of a track's media (Trail: the tour was opened), `wanted` at least `level`.
-    /// Returns how many were raised; deleted media are left out.
+    /// Wants the files of a track's media (Trail: the tour was opened), `wanted` at least `level`;
+    /// those that failed, and the track's points if they failed, are tried again.
+    /// Returns how many rows were raised or cleared; deleted media are left out.
     pub fn want_track_files(&mut self, track: Uuid, level: u8) -> Result<u64, StorageError> {
-        let raised = self.conn.execute(
+        let tx = atomic(&mut self.conn)?;
+        let raised = tx.execute(
             &format!(
-                "UPDATE sync_files SET wanted = ?2 WHERE wanted < ?2 AND item_id IN
+                "UPDATE sync_files SET wanted = MAX(wanted, ?2), failed = 0
+                 WHERE (wanted < ?2 OR failed <> 0) AND item_id IN
                      (SELECT id FROM track_media
                       WHERE track_id = ?1 AND deleted_at IS NULL AND {})",
                 self.scope.syncs_track("track_id")
             ),
             params![track, level],
         )?;
-        Ok(raised as u64)
+        let points = tx.execute(
+            &format!(
+                "UPDATE sync_files SET failed = 0
+                 WHERE failed <> 0 AND item_id = ?1 AND role = 'points' AND {}",
+                self.scope.syncs_item("item_id")
+            ),
+            [track],
+        )?;
+        tx.commit()?;
+        Ok((raised + points) as u64)
     }
 
     /// Remembers that the server refused an entry at `rev`, and why.
@@ -779,6 +796,43 @@ impl Storage {
             0 => Err(StorageError::NotFound(id)),
             _ => Ok(()),
         }
+    }
+
+    /// Before the first round of an account on this device: deletions never
+    /// sent count as synchronised and are not sent. These are deleted tracks
+    /// and media with `synced_rev` 0, and all media of such tracks. A tour
+    /// deleted here before the account was used comes back from another
+    /// device that still has it, instead of being deleted there. No `rev`
+    /// and no time changes. [`StorageError::NoOwner`] without an owner.
+    pub fn mark_unsent_deletions_synced(&mut self) -> Result<(), StorageError> {
+        self.scope.sync_owner()?;
+        let synced = synced_tracks(self.scope);
+        let tx = atomic(&mut self.conn)?;
+        // The media first: afterwards their track no longer reads as unsent.
+        tx.execute(
+            &format!(
+                "UPDATE track_media SET synced_rev = rev WHERE synced_rev <> rev AND track_id IN
+                     (SELECT id FROM tracks WHERE deleted_at IS NOT NULL AND synced_rev = 0
+                      AND id IN ({synced}))"
+            ),
+            [],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE track_media SET synced_rev = rev
+                 WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND track_id IN ({synced})"
+            ),
+            [],
+        )?;
+        tx.execute(
+            &format!(
+                "UPDATE tracks SET synced_rev = rev
+                 WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND id IN ({synced})"
+            ),
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Lets every failed file be tried again.
@@ -825,10 +879,15 @@ impl Storage {
             ),
             params![now_ms, limit],
         )?;
-        // The time of deletion of a medium only ever follows its track's.
+        // The time of deletion of a medium only ever follows its track's. One
+        // deleted with its track is not sent on its own: its `rev` stays, so
+        // that a revival can still tell its deletion was its only change.
         let media = tx.execute(
             &format!(
-                "UPDATE track_media SET updated_at = ?1, rev = rev + 1
+                "UPDATE track_media SET updated_at = ?1, rev = rev + CASE
+                     WHEN deleted_at IS NOT NULL AND deleted_at =
+                         (SELECT t.deleted_at FROM tracks t WHERE t.id = track_media.track_id)
+                     THEN 0 ELSE 1 END
                  WHERE {ahead} AND track_id IN ({})",
                 synced_tracks(scope)
             ),

@@ -258,6 +258,17 @@ impl Storage {
             return Ok(());
         }
         let tx = atomic(&mut self.conn)?;
+        // What the synchronisation stored of it and of its media would name
+        // files of the purged entries.
+        for table in ["sync_files", "sync_problems"] {
+            tx.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE item_id = ?1
+                         OR item_id IN (SELECT id FROM track_media WHERE track_id = ?1)"
+                ),
+                [id],
+            )?;
+        }
         tx.execute("DELETE FROM track_media WHERE track_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM track_points WHERE segment_id IN

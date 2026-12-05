@@ -443,7 +443,8 @@ fn restamped_deletion_keeps_its_media_tied() {
 
     assert_eq!(revive(&mut db, id, now + 20), HashSet::from([early, late]));
     assert!(db.sync_media(earlier).unwrap().deleted);
-    assert!(changed(&db).is_empty());
+    // Restamping did not count as a change of `early`; `late` was never sent.
+    assert_eq!(changed(&db), vec![(SyncKind::Media, late)]);
 }
 
 #[test]
@@ -1315,4 +1316,143 @@ fn purge_owner_removes_one_owner() {
     drop(conn);
     drop(db);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn deletions_never_sent_count_as_synchronised() {
+    let mut db = db();
+    // Deleted before the first round: the tour with its media, and a photo on its own.
+    let (gone, _) = tour(&mut db, 10);
+    let with_it = db.add_media(&photo(gone, None, "media/a.jpg"), 11).unwrap();
+    let (kept, _) = tour(&mut db, 12);
+    let alone = db.add_media(&photo(kept, None, "media/b.jpg"), 13).unwrap();
+    let live = db.add_media(&photo(kept, None, "media/c.jpg"), 14).unwrap();
+    db.delete_track(gone, 20).unwrap();
+    db.delete_media(alone, 21).unwrap();
+    // Deleted after it was sent: that deletion still goes up.
+    let (sent, _) = tour(&mut db, 15);
+    db.set_synced(SyncKind::Track, sent, 1).unwrap();
+    db.delete_track(sent, 22).unwrap();
+    let marks = |db: &Storage| {
+        [
+            (SyncKind::Track, gone),
+            (SyncKind::Media, with_it),
+            (SyncKind::Media, alone),
+        ]
+        .map(|(kind, id)| db.sync_mark(kind, id).unwrap().unwrap())
+    };
+    let before = marks(&db);
+
+    db.mark_unsent_deletions_synced().unwrap();
+    for (mark, then) in marks(&db).iter().zip(before) {
+        assert_eq!(mark.synced_rev, mark.rev);
+        // No change: neither `rev` nor time.
+        assert_eq!(
+            (mark.rev, mark.updated_at_ms),
+            (then.rev, then.updated_at_ms)
+        );
+    }
+    let mut left = changed(&db);
+    left.sort_by_key(|(_, id)| *id);
+    let mut expected = vec![
+        (SyncKind::Track, kept),
+        (SyncKind::Track, sent),
+        (SyncKind::Media, live),
+    ];
+    expected.sort_by_key(|(_, id)| *id);
+    assert_eq!(left, expected);
+
+    // Without an owner nothing is written.
+    db.set_scope(Scope::Unowned);
+    assert!(matches!(
+        db.mark_unsent_deletions_synced(),
+        Err(StorageError::NoOwner)
+    ));
+}
+
+#[test]
+fn revival_keeps_an_unsent_change_of_a_medium() {
+    let mut db = db();
+    let (id, _) = tour(&mut db, 10);
+    let plain = db.add_media(&photo(id, None, "media/a.jpg"), 11).unwrap();
+    let edited = db.add_media(&photo(id, None, "media/b.jpg"), 12).unwrap();
+    sync_all(&mut db);
+    db.set_media_text(edited, Some("Edited, never sent"), false, 15)
+        .unwrap();
+    let added = db.add_media(&photo(id, None, "media/c.jpg"), 16).unwrap();
+    db.delete_track(id, 20).unwrap();
+    // A deletion raises the `rev` of each medium by exactly one.
+    let plain_mark = db.sync_mark(SyncKind::Media, plain).unwrap().unwrap();
+    assert_eq!(plain_mark.rev, plain_mark.synced_rev + 1);
+
+    revive(&mut db, id, 30);
+    let mut left = changed(&db);
+    left.sort_by_key(|(_, id)| *id);
+    let mut expected = vec![(SyncKind::Media, edited), (SyncKind::Media, added)];
+    expected.sort_by_key(|(_, id)| *id);
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn want_track_files_tries_failed_ones_again() {
+    let mut db = db();
+    let (id, picture) = synced_tour(&mut db);
+    let failed = |item, role| SyncFile {
+        held: false,
+        wanted: 1,
+        failed: true,
+        ..file(item, role, 3)
+    };
+    db.put_sync_file(&failed(picture, "photo")).unwrap();
+    db.put_sync_file(&failed(id, "points")).unwrap();
+    assert_eq!(db.sync_downloads().unwrap(), vec![]);
+
+    assert_eq!(db.want_track_files(id, 1).unwrap(), 2);
+    assert!(!db.sync_file(picture, "photo").unwrap().unwrap().failed);
+    assert!(!db.sync_file(id, "points").unwrap().unwrap().failed);
+    assert_eq!(db.sync_downloads().unwrap().len(), 2);
+    assert_eq!(db.want_track_files(id, 1).unwrap(), 0);
+}
+
+#[test]
+fn purging_a_track_forgets_its_files_and_problems() {
+    let mut db = db();
+    let (id, picture) = synced_tour(&mut db);
+    let (other, other_picture) = synced_tour(&mut db);
+    for (item, role) in [
+        (id, "points"),
+        (picture, "photo"),
+        (other, "points"),
+        (other_picture, "photo"),
+    ] {
+        db.put_sync_file(&file(item, role, 4)).unwrap();
+        db.set_sync_problem(item, 1, "invalid").unwrap();
+    }
+    assert_eq!(db.sync_backlog().unwrap().problems, 4);
+    db.delete_track(id, 30).unwrap();
+    db.purge_track(id).unwrap();
+    assert_eq!(db.sync_files_by_sha(&[4; 32]).unwrap().len(), 2);
+    assert!(db.sync_file(other, "points").unwrap().is_some());
+    assert!(db.sync_file(other_picture, "photo").unwrap().is_some());
+
+    // Created anew under its id, at `rev` 1: nothing old holds it back.
+    let track = db.load_track(other).unwrap();
+    let sections = db.segment_ids(other).unwrap();
+    db.import_track_with_ids(
+        id,
+        &sections_like(&sections),
+        &track,
+        Activity::Hike,
+        &TrackStats::default(),
+        40,
+    )
+    .unwrap();
+    assert_eq!(db.sync_file(id, "points").unwrap(), None);
+    assert!(changed(&db).contains(&(SyncKind::Track, id)));
+    assert_eq!(db.sync_backlog().unwrap().problems, 2);
+}
+
+/// New ids, as many as `sections`.
+fn sections_like(sections: &[Uuid]) -> Vec<Uuid> {
+    sections.iter().map(|_| Uuid::now_v7()).collect()
 }

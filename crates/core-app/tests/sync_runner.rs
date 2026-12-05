@@ -1064,3 +1064,78 @@ fn maps_download_runs_during_a_round() {
     });
     wait_until("the round done", || idle(&trail));
 }
+
+#[test]
+fn another_account_does_not_see_the_last_ones_problem() {
+    let mut world = World::new("switch-problem");
+    let kim = world.add_user("kim");
+    world.add_user("alex");
+    let heard = heard();
+    let app = world.app("base", AppKind::Base, &heard);
+    sign_in(&app, "kim", "Base");
+    app.lock().unwrap();
+    sign_in(&app, "alex", "Base");
+    wait_until("the first round", || idle(&app));
+
+    let server = world.server.take().unwrap();
+    Arc::try_unwrap(server).ok().unwrap().stop();
+    app.sync_now();
+    wait_until("the server missed", || {
+        status(&app).problem == Some(SyncProblem::Unreachable)
+    });
+    // No round of kim's runs: what is shown is what the switch left.
+    core_app::testing::set_sync_manual(&app, true);
+    app.lock().unwrap();
+    app.unlock(kim, PASSWORD).unwrap();
+    let shown = status(&app);
+    assert_eq!(shown.problem, None, "{shown:?}");
+    assert_ne!(shown.phase, SyncPhase::Retrying, "{shown:?}");
+    assert_eq!(shown.held_back, 0);
+}
+
+#[test]
+fn tours_of_a_round_are_not_told_to_another_account() {
+    let world = World::new("switch-tours");
+    let kim = world.add_user("kim");
+    world.add_user("alex");
+    let heard = heard();
+    let base = world.app("base", AppKind::Base, &heard);
+    quick(&base);
+    sign_in(&base, "kim", "Base");
+    base.lock().unwrap();
+    sign_in(&base, "alex", "Base");
+    wait_until("the first round", || idle(&base));
+
+    let trail = world.app("trail", AppKind::Trail, &self::heard());
+    quick(&trail);
+    trail.sync_resume();
+    sign_in(&trail, "alex", "Trail");
+    let tour = import(&trail);
+    wait_until("the tour at the server", || {
+        world.item("alex", tour).is_some()
+    });
+
+    // Base's round takes it; the listener hears of its end only after the switch.
+    heard.clear_tours();
+    heard.stop_when(|s| s.phase == SyncPhase::Idle);
+    base.sync_now();
+    heard.wait_stopped();
+    assert_eq!(tracks(&base), vec![tour]);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            base.lock().unwrap();
+            base.unlock(kim, PASSWORD).unwrap();
+            heard.open();
+        });
+    });
+    let told = heard.count();
+    base.sync_now();
+    wait_until("a round of kim's told", || {
+        heard.count() > told && idle(&base)
+    });
+    assert_eq!(
+        heard.tours(),
+        Vec::<Uuid>::new(),
+        "alex's tours told while kim is open"
+    );
+}

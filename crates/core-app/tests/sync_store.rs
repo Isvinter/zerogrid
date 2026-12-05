@@ -65,10 +65,19 @@ impl Drop for World {
     }
 }
 
-impl World {
-    /// A server with `alex`, signed in on a Trail and on a Base whose region
-    /// has a terrain model.
-    fn new(name: &str) -> World {
+/// A Trail (`a`) and a Base (`b`) that are not signed in yet, and a server
+/// with `alex`, invited by `code`.
+struct Unsigned {
+    dir: PathBuf,
+    b_dir: PathBuf,
+    server: RunningServer,
+    code: String,
+    a: App,
+    b: App,
+}
+
+impl Unsigned {
+    fn new(name: &str) -> Unsigned {
         let dir = temp_dir(&format!("sync-store-{name}"));
         let config = Config {
             listen: "127.0.0.1:0".parse().unwrap(),
@@ -91,17 +100,38 @@ impl World {
         // Rounds run by hand only.
         core_app::testing::set_sync_manual(&b, true);
         b.set_account_server(&server.url).unwrap();
-        let way = SignIn::Invite {
-            code,
-            password: PASSWORD.into(),
-        };
-        let user = b.sign_in(way, "Base", true).unwrap().user_id;
 
         std::fs::create_dir_all(dir.join("a")).unwrap();
         let a = open(&dir.join("a"));
         core_app::testing::set_sync_manual(&a, true);
         a.set_app_kind(AppKind::Trail);
         a.set_account_server(&server.url).unwrap();
+        Unsigned {
+            dir,
+            b_dir,
+            server,
+            code,
+            a,
+            b,
+        }
+    }
+
+    /// Signs in on Base with the invitation, then on Trail; both keep what
+    /// they hold.
+    fn sign_in(self) -> World {
+        let Unsigned {
+            dir,
+            b_dir,
+            server,
+            code,
+            a,
+            b,
+        } = self;
+        let way = SignIn::Invite {
+            code,
+            password: PASSWORD.into(),
+        };
+        let user = b.sign_in(way, "Base", true).unwrap().user_id;
         let way = SignIn::Password {
             login: "alex".into(),
             password: PASSWORD.into(),
@@ -115,6 +145,14 @@ impl World {
             a,
             b,
         }
+    }
+}
+
+impl World {
+    /// A server with `alex`, signed in on a Trail and on a Base whose region
+    /// has a terrain model.
+    fn new(name: &str) -> World {
+        Unsigned::new(name).sign_in()
     }
 
     fn a_dir(&self) -> PathBuf {
@@ -173,37 +211,7 @@ impl World {
 
     /// Records a tour in `a` whose photo has `photo_bytes`.
     fn record(&self, photo_bytes: &[u8]) -> Tour {
-        let a = &self.a;
-        let start = now_ms() - 3_600_000;
-        a.start_recording(Activity::Hike).unwrap();
-        for i in 0..5 {
-            a.handle_fix(fix(start, i));
-        }
-        let name = format!("{}.jpg", Uuid::now_v7());
-        std::fs::write(a.media_dir().join(&name), photo_bytes).unwrap();
-        let file = format!("media/{name}");
-        let photo = a
-            .add_recording_media(MediaKind::Photo, MediaSource::Camera, Some(&file), None)
-            .unwrap()
-            .record
-            .id;
-        a.switch_recording_activity(Activity::Bike).unwrap();
-        for i in 5..10 {
-            a.handle_fix(fix(start, i));
-        }
-        let note = a
-            .add_recording_media(
-                MediaKind::Text,
-                MediaSource::Typed,
-                None,
-                Some("At the hut"),
-            )
-            .unwrap()
-            .record
-            .id;
-        let id = a.stop_recording().unwrap().unwrap().id;
-        a.rename_track(id, "Morning round").unwrap();
-        Tour { id, photo, note }
+        record(&self.a, photo_bytes)
     }
 
     /// Changes the time of a track in the database of `a`, as a clock would have.
@@ -231,6 +239,40 @@ impl World {
     fn requests_since(&self, start: usize) -> Vec<String> {
         self.server.log_lines()[start..].to_vec()
     }
+}
+
+/// Records a tour in the Trail `a` whose photo has `photo_bytes`.
+fn record(a: &App, photo_bytes: &[u8]) -> Tour {
+    let start = now_ms() - 3_600_000;
+    a.start_recording(Activity::Hike).unwrap();
+    for i in 0..5 {
+        a.handle_fix(fix(start, i));
+    }
+    let name = format!("{}.jpg", Uuid::now_v7());
+    std::fs::write(a.media_dir().join(&name), photo_bytes).unwrap();
+    let file = format!("media/{name}");
+    let photo = a
+        .add_recording_media(MediaKind::Photo, MediaSource::Camera, Some(&file), None)
+        .unwrap()
+        .record
+        .id;
+    a.switch_recording_activity(Activity::Bike).unwrap();
+    for i in 5..10 {
+        a.handle_fix(fix(start, i));
+    }
+    let note = a
+        .add_recording_media(
+            MediaKind::Text,
+            MediaSource::Typed,
+            None,
+            Some("At the hut"),
+        )
+        .unwrap()
+        .record
+        .id;
+    let id = a.stop_recording().unwrap().unwrap().id;
+    a.rename_track(id, "Morning round").unwrap();
+    Tour { id, photo, note }
 }
 
 /// A fix inside the terrain model of `b`, every 10 s.
@@ -797,6 +839,8 @@ fn tour_without_points_opens_but_does_not_export() {
         world.b.track_detail(id).unwrap().record.name
     );
     assert!(detail.line.iter().all(Vec::is_empty));
+    assert!(!detail.points_here);
+    assert!(world.b.track_detail(id).unwrap().points_here);
     assert!(matches!(
         world.a.export_gpx(id),
         Err(AppError::NotFetchedYet)
@@ -999,4 +1043,355 @@ fn stale_entry_of_a_newer_format_does_not_loop() {
     let kept = media_detail(&world.b, tour.id, tour.note);
     assert_eq!(kept.record.text.as_deref(), Some("Changed in Base"));
     assert_eq!(world.server_item(tour.note).unwrap().format, 2);
+}
+
+/// What both devices held before they were signed in: a tour recorded on
+/// the phone and sent to Base directly, with a photo, a second photo and a
+/// note; a second tour sent the same way; on the phone the second tour and
+/// the second photo deleted since, a caption edited on the device that
+/// rounds first.
+struct Before {
+    tour: Tour,
+    second_photo: Uuid,
+    other: Tour,
+    caption: &'static str,
+    /// Every photo file a device held, with its bytes and what tells the
+    /// file itself apart from one put in its place.
+    files: Vec<(&'static str, PathBuf, Vec<u8>, Option<u64>)>,
+    phone_points: Vec<Vec<core_track::TrackPoint>>,
+}
+
+fn before_first_sync(name: &str, phone_first: bool) -> (World, Before) {
+    let unsigned = Unsigned::new(name);
+    let (a, b) = (&unsigned.a, &unsigned.b);
+    let tour = record(a, b"photo of the first tour");
+    let input = photo_input(a, b"second photo of the first tour", "jpg");
+    let second_photo = a
+        .add_track_media(tour.id, Some(1), input)
+        .unwrap()
+        .record
+        .id;
+    let other = record(a, b"photo of the other tour");
+    for id in [tour.id, other.id] {
+        let package = unsigned.dir.join(format!("{id}.zip"));
+        a.export_tour(id, &package, 60).unwrap();
+        b.import_tour(&package, ImportMode::Default).unwrap();
+    }
+    // Later by the clock than the import.
+    std::thread::sleep(Duration::from_millis(5));
+    a.delete_track(other.id).unwrap();
+    a.delete_media(second_photo).unwrap();
+    let caption = "Summit in the fog";
+    let first = if phone_first { a } else { b };
+    first.set_media_text(tour.photo, caption).unwrap();
+
+    let mut files = Vec::new();
+    for (side, app, ids) in [
+        ("phone", a, vec![tour.photo]),
+        ("base", b, vec![tour.photo, second_photo, other.photo]),
+    ] {
+        for id in ids {
+            let path = app.media_path(id).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let inode = inode(&path);
+            files.push((side, path, bytes, inode));
+        }
+    }
+    // Before signing in, the tour has no owner.
+    let mut storage = Storage::open(&unsigned.dir.join("a/app.sqlite")).unwrap();
+    storage.set_scope(Scope::Unowned);
+    let track = storage.load_track(tour.id).unwrap();
+    let phone_points = track.segments.into_iter().map(|s| s.points).collect();
+    let world = unsigned.sign_in();
+    let before = Before {
+        tour,
+        second_photo,
+        other,
+        caption,
+        files,
+        phone_points,
+    };
+    (world, before)
+}
+
+/// The number of the file on its disk; a file removed and fetched again
+/// under the same name has another one.
+fn inode(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|m| m.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Rounds in turn, first device first, until all is quiet; every photo file a
+/// device held is checked after each round. Base, which held every photo,
+/// fetches none.
+fn first_rounds(world: &World, before: &Before, phone_first: bool) {
+    let order = match phone_first {
+        true => [&world.a, &world.b],
+        false => [&world.b, &world.a],
+    };
+    for _ in 0..3 {
+        for app in order {
+            let report = world.round(app);
+            if std::ptr::eq(app, &world.b) {
+                assert_eq!(report.downloaded, 0, "{report:?}");
+            }
+            for (side, path, bytes, number) in &before.files {
+                let read = std::fs::read(path);
+                assert_eq!(read.ok().as_ref(), Some(bytes), "{side}: {path:?}");
+                assert_eq!(&inode(path), number, "{side}: {path:?} was replaced");
+            }
+        }
+    }
+}
+
+fn first_sync_of_existing_data(phone_first: bool) {
+    let name = format!("first-sync-{}", if phone_first { "phone" } else { "base" });
+    let (world, before) = before_first_sync(&name, phone_first);
+    first_rounds(&world, &before, phone_first);
+    let Before {
+        tour,
+        second_photo,
+        other,
+        caption,
+        ..
+    } = &before;
+
+    // Both tours live in Base with every photo and note.
+    let media_of = |app: &App, track: Uuid| {
+        let detail = app.track_detail(track).unwrap();
+        let mut ids: Vec<Uuid> = detail.media.iter().map(|m| m.record.id).collect();
+        ids.sort();
+        ids
+    };
+    let mut expected = vec![tour.photo, tour.note, *second_photo];
+    expected.sort();
+    assert_eq!(media_of(&world.b, tour.id), expected);
+    let mut expected = vec![other.photo, other.note];
+    expected.sort();
+    assert_eq!(media_of(&world.b, other.id), expected);
+    let photo = media_detail(&world.b, tour.id, tour.photo);
+    assert_eq!(photo.record.text.as_deref(), Some(*caption));
+    assert_eq!(photo.file_state, FileState::Here);
+    let photo = media_detail(&world.a, tour.id, tour.photo);
+    assert_eq!(photo.record.text.as_deref(), Some(*caption));
+    assert_eq!(photo.file_state, FileState::Here);
+
+    // The same sections and as many points on both devices.
+    for id in [tour.id, other.id] {
+        let (a_track, b_track) = (
+            world.a_storage().load_track(id).unwrap(),
+            world.b_storage().load_track(id).unwrap(),
+        );
+        let count = |t: &core_track::Track| {
+            t.segments
+                .iter()
+                .map(|s| s.points.len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(count(&a_track), count(&b_track), "{id}");
+        assert_eq!(
+            world.a.section_ids(id).unwrap(),
+            world.b.section_ids(id).unwrap()
+        );
+    }
+
+    // Nothing is changed any more, and a further round moves nothing.
+    for storage in [world.a_storage(), world.b_storage()] {
+        assert_eq!(
+            storage
+                .sync_changed(100, &std::collections::HashSet::new())
+                .unwrap(),
+            vec![]
+        );
+    }
+    assert_eq!(
+        world.b_storage().sync_backlog().unwrap(),
+        SyncBacklog::default()
+    );
+    assert_eq!(world.round(&world.a), quiet());
+    assert_eq!(world.round(&world.b), quiet());
+}
+
+#[test]
+fn first_sync_of_existing_data_loses_nothing() {
+    first_sync_of_existing_data(true);
+    first_sync_of_existing_data(false);
+}
+
+#[test]
+#[ignore = "open decision: which copy of a recording wins"]
+fn first_sync_keeps_the_original_points() {
+    let (world, before) = before_first_sync("first-sync-points", true);
+    first_rounds(&world, &before, true);
+    let track = world.a_storage().load_track(before.tour.id).unwrap();
+    let points: Vec<Vec<core_track::TrackPoint>> =
+        track.segments.into_iter().map(|s| s.points).collect();
+    assert_eq!(points.len(), before.phone_points.len());
+    for (now, then) in points.iter().zip(&before.phone_points) {
+        assert_eq!(now.len(), then.len());
+        for (p, q) in now.iter().zip(then) {
+            assert_eq!(p.lat.to_bits(), q.lat.to_bits());
+            assert_eq!(p.lon.to_bits(), q.lon.to_bits());
+            assert_eq!(p.ele.map(f64::to_bits), q.ele.map(f64::to_bits));
+            assert_eq!(p.time_ms, q.time_ms);
+            assert_eq!(p.h_accuracy_m, q.h_accuracy_m);
+            assert_eq!(p.speed_mps, q.speed_mps);
+        }
+    }
+}
+
+#[test]
+fn a_replaced_file_stays_until_the_new_one_arrives() {
+    use sha2::{Digest, Sha256};
+    let world = World::new("replaced");
+    let tour = world.record(b"old bytes of the photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    let old = world.b.media_path(tour.photo).unwrap();
+
+    // Another device replaced the file; its bytes are not uploaded yet.
+    let new: &[u8] = b"new bytes of the photo";
+    let sha: [u8; 32] = Sha256::digest(new).into();
+    let hex = core_sync::items::sha_hex(&sha);
+    let files = json!([{ "role": "file", "sha256": hex, "size": new.len() }]);
+    put_files_at_the_server(&world, tour.photo, files);
+    assert_eq!(world.round(&world.b).taken, 1);
+    let photo = media_detail(&world.b, tour.id, tour.photo);
+    assert_eq!(photo.file_state, FileState::NotUploaded);
+    assert_eq!(world.b.media_path(tour.photo).unwrap(), old);
+    assert_eq!(std::fs::read(&old).unwrap(), b"old bytes of the photo");
+
+    // A caption written meanwhile names the new file, never the old bytes.
+    world.b.set_media_text(tour.photo, "Replaced").unwrap();
+    assert_eq!(world.round(&world.b).pushed, 1);
+    let item = world.server_item(tour.photo).unwrap();
+    assert_eq!(item.files.len(), 1);
+    assert_eq!(item.files[0].sha256, hex);
+
+    // Once uploaded, the new file arrives and takes the old one's place.
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut source = std::io::Cursor::new(new);
+    world
+        .client()
+        .upload(&sha, new.len() as u64, &mut source, &cancel, &mut |_, _| {})
+        .unwrap();
+    assert_eq!(world.round(&world.b).downloaded, 1);
+    assert_eq!(file_of(&world.b, tour.photo).unwrap(), new);
+    assert!(!old.exists());
+    let photo = media_detail(&world.b, tour.id, tour.photo);
+    assert_eq!(photo.file_state, FileState::Here);
+    assert_eq!(photo.record.text.as_deref(), Some("Replaced"));
+    world.round(&world.b);
+    assert_eq!(world.round(&world.b), quiet());
+}
+
+#[test]
+fn a_tour_revived_elsewhere_arrives_with_its_photos() {
+    let world = World::new("revived-unseen");
+    let tour = world.record(b"photo of the revived tour");
+    world.round(&world.a);
+    // What a third device still has.
+    let mut live = world.server_item(tour.id).unwrap();
+    world.a.delete_track(tour.id).unwrap();
+    world.round(&world.a);
+    // Base signs in while the tour is deleted: it has nothing of it.
+    world.round(&world.b);
+    assert!(world.b.track_detail(tour.id).is_err());
+
+    // The third device edits it after the deletion: the tour lives again.
+    live.updated_at_ms = now_ms();
+    live.data["name"] = json!("Revived");
+    let outcomes = world.client().push(&[live]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+
+    world.round(&world.b);
+    let detail = world.b.track_detail(tour.id).unwrap();
+    assert_eq!(detail.record.name.as_deref(), Some("Revived"));
+    let mut media: Vec<Uuid> = detail.media.iter().map(|m| m.record.id).collect();
+    media.sort();
+    let mut expected = vec![tour.photo, tour.note];
+    expected.sort();
+    assert_eq!(media, expected);
+    assert_eq!(
+        file_of(&world.b, tour.photo).unwrap(),
+        b"photo of the revived tour"
+    );
+}
+
+#[test]
+fn a_revival_uploads_files_the_server_dropped_meanwhile() {
+    let world = World::new("revived-dropped");
+    let tour = world.record(b"photo kept by Base only");
+    world.round(&world.a);
+    world.round(&world.b);
+    let photo = world.server_item(tour.photo).unwrap().files[0].clone();
+    world.a.delete_track(tour.id).unwrap();
+    world.round(&world.a);
+    // Thirty days later the server dropped the file of the deleted tour.
+    let conn = rusqlite::Connection::open(world.dir.join("server/data/zerogrid.sqlite")).unwrap();
+    let dropped = conn
+        .execute(
+            "DELETE FROM files WHERE user_id = ?1 AND sha256 = ?2",
+            rusqlite::params![world.user, photo.sha256],
+        )
+        .unwrap();
+    assert_eq!(dropped, 1);
+    std::fs::remove_file(world.stored(&photo)).unwrap();
+
+    // Base renamed the tour after it was deleted elsewhere: it lives again.
+    std::thread::sleep(Duration::from_millis(5));
+    world.b.rename_track(tour.id, "Still wanted").unwrap();
+    world.round(&world.b);
+    assert!(!world.server_item(tour.id).unwrap().deleted);
+    // The next round learns the file is gone and brings it up again.
+    let report = world.round(&world.b);
+    assert_eq!(report.uploaded, 1, "{report:?}");
+    assert!(world.stored(&photo).exists());
+    let unsynced = world.b_storage().unsynced().unwrap();
+    assert_eq!((unsynced.tours, unsynced.media), (0, 0));
+}
+
+#[test]
+fn importing_the_points_of_a_tour_hashes_them_anew() {
+    let world = World::new("import-points");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    let item = world.server_item(tour.id).unwrap();
+    let points = item.files.iter().find(|f| f.role == ROLE_POINTS).unwrap();
+    std::fs::remove_file(world.stored(points)).unwrap();
+    // Base has the tour without its points.
+    assert_eq!(world.round(&world.b).failed_files, 1);
+    assert!(
+        !world
+            .b_storage()
+            .sync_file(tour.id, ROLE_POINTS)
+            .unwrap()
+            .unwrap()
+            .held
+    );
+
+    let package = world.dir.join("with-points.zip");
+    world.a.export_tour(tour.id, &package, 60).unwrap();
+    world
+        .b
+        .import_tour(&package, ImportMode::ReplaceTrack)
+        .unwrap();
+    assert_eq!(
+        world.b_storage().sync_file(tour.id, ROLE_POINTS).unwrap(),
+        None
+    );
+    let report = world.round(&world.b);
+    // The tour, its photo moved to the new section, and the points.
+    assert_eq!((report.pushed, report.uploaded), (2, 1), "{report:?}");
+    let states = world.b_storage().sync_states().unwrap();
+    assert_eq!(states.get(&tour.id), Some(&SyncState::Synced));
+    assert!(world.b.export_gpx(tour.id).unwrap().contains("<trkpt"));
 }

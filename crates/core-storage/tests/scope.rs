@@ -541,6 +541,9 @@ const CASES: &[Case] = &[
         // Every entry is more than a day after this time.
         out(db.restamp_future(-100_000_000).map(|_| ()))
     }),
+    ("mark_unsent_deletions_synced", |db, _, _| {
+        out(db.mark_unsent_deletions_synced())
+    }),
     ("delete_track", |db, t, _| out(db.delete_track(t.track, 50))),
     ("purge_track", |db, t, _| out(db.purge_track(t.flight))),
 ];

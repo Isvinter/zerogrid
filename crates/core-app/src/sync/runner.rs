@@ -106,6 +106,8 @@ impl Outcome {
 struct Round {
     /// Whose; `None` until the round has read who is signed in.
     user: Option<Uuid>,
+    /// Who was signed in when it started, as `State::owner`.
+    owner: Option<Uuid>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -140,6 +142,8 @@ struct State {
     regular_at: Option<Instant>,
     /// No round by itself until asked (the account is disabled).
     stalled: bool,
+    /// Who is signed in, as told by `scope_changed`.
+    owner: Option<Uuid>,
     running: Option<Round>,
     phase: SyncPhase,
     problem: Option<SyncProblem>,
@@ -225,6 +229,7 @@ impl Runner {
                 retry_delay: timing.retry_first,
                 regular_at: None,
                 stalled: false,
+                owner: None,
                 running: None,
                 phase: SyncPhase::Off,
                 problem: None,
@@ -309,6 +314,14 @@ impl Runner {
             && (round.user.is_none() || round.user != owner)
         {
             round.cancel();
+        }
+        if state.owner != owner {
+            // What the last account's rounds left is not the new one's.
+            state.owner = owner;
+            state.phase = SyncPhase::Off;
+            state.problem = None;
+            state.held_back = 0;
+            state.told = None;
         }
         state.reset_retry();
         state.ask(Instant::now());
@@ -436,6 +449,7 @@ impl Runner {
         let cancel = Arc::new(AtomicBool::new(false));
         state.running = Some(Round {
             user: None,
+            owner: state.owner,
             cancel: Arc::clone(&cancel),
         });
         Some((cancel, state.unmetered))
@@ -453,10 +467,18 @@ impl Runner {
         self.state().phase = SyncPhase::Running;
     }
 
-    /// Takes in how the round ended; returns the tours it took.
-    fn finish(&self, outcome: Outcome) -> Vec<Uuid> {
+    /// Takes in how the round ended; returns whose round it was and the
+    /// tours it took. `None`: another account was signed in meanwhile, and
+    /// the outcome is dropped.
+    fn finish(&self, outcome: Outcome) -> Option<(Option<Uuid>, Vec<Uuid>)> {
         let mut state = self.state();
-        state.running = None;
+        let round = state.running.take();
+        let owner = round.and_then(|round| round.owner);
+        if owner != state.owner {
+            drop(state);
+            self.changed.notify_all();
+            return None;
+        }
         state.phase = outcome.phase;
         state.problem = outcome.problem;
         if let Some(held_back) = outcome.held_back {
@@ -481,7 +503,12 @@ impl Runner {
         }
         drop(state);
         self.changed.notify_all();
-        outcome.tours
+        Some((owner, outcome.tours))
+    }
+
+    /// Whether `owner` is still the one signed in.
+    fn is_open(&self, owner: Option<Uuid>) -> bool {
+        self.state().owner == owner
     }
 
     /// Phase, problem and photos waiting for Wi-Fi, as the runner keeps them.
@@ -533,9 +560,14 @@ fn run(shared: Arc<Shared>) {
                 Then::Retry,
             )
         });
-        let tours = runner.finish(outcome);
-        super::publish(&shared, true);
-        if !tours.is_empty() {
+        // Each told only while the round's account is still the one signed in.
+        let Some((owner, tours)) = runner.finish(outcome) else {
+            continue;
+        };
+        if runner.is_open(owner) {
+            super::publish(&shared, true);
+        }
+        if !tours.is_empty() && runner.is_open(owner) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_tours(&tours)));
             drop(told);
         }
