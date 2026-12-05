@@ -7,10 +7,12 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use core_app::{App, AppError, AppListener, GuideStatus, RecordingStatus};
+use core_app::{App, AppError, AppKind, AppListener, GuideStatus, RecordingStatus, SyncError};
 use core_location::{Fix, SourceStatus};
 use core_maps::{Contours, Layer, StyleOptions, TilePath};
+use core_storage::StorageError;
 
+mod account;
 mod guide;
 mod media;
 mod plan;
@@ -19,6 +21,7 @@ mod share;
 mod track;
 mod transfer;
 
+pub use account::{AccountStatus, ScannedCode};
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use media::{MediaInput, MediaItem};
 pub use plan::{
@@ -56,16 +59,51 @@ pub trait CoreListener: Send + Sync {
     fn on_guidance(&self, status: Option<GuidanceInfo>);
 }
 
-/// A failure, with a stable code for a translated message.
+/// A failure, with a stable code for a translated message. The codes of the
+/// accounts are those Base uses.
 #[derive(Debug, uniffi::Error)]
 pub enum CoreError {
-    Failed { code: String, message: String },
+    Failed {
+        code: String,
+        message: String,
+    },
+    /// `claim_needed`: entries without owner would become the account's;
+    /// ask first, then call again with `claim`.
+    ClaimNeeded {
+        tours: u64,
+        routes: u64,
+        flights: u64,
+        message: String,
+    },
+    /// `too_many_attempts`: the account waits this many seconds.
+    TooManyAttempts {
+        retry_after_s: u64,
+        message: String,
+    },
+}
+
+impl CoreError {
+    /// The stable code of the failure.
+    pub fn code(&self) -> &str {
+        match self {
+            CoreError::Failed { code, .. } => code,
+            CoreError::ClaimNeeded { .. } => "claim_needed",
+            CoreError::TooManyAttempts { .. } => "too_many_attempts",
+        }
+    }
+
+    fn message(&self) -> &str {
+        match self {
+            CoreError::Failed { message, .. }
+            | CoreError::ClaimNeeded { message, .. }
+            | CoreError::TooManyAttempts { message, .. } => message,
+        }
+    }
 }
 
 impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let CoreError::Failed { code, message } = self;
-        write!(f, "{code}: {message}")
+        write!(f, "{}: {}", self.code(), self.message())
     }
 }
 
@@ -73,10 +111,107 @@ impl std::error::Error for CoreError {}
 
 impl From<AppError> for CoreError {
     fn from(error: AppError) -> Self {
-        CoreError::Failed {
-            code: error.code().into(),
-            message: error.to_string(),
+        let message = error.to_string();
+        match error {
+            AppError::ClaimNeeded(counts) => CoreError::ClaimNeeded {
+                tours: counts.tours,
+                routes: counts.routes,
+                flights: counts.flights,
+                message,
+            },
+            AppError::Sync(SyncError::TooManyAttempts { retry_after_s }) => {
+                CoreError::TooManyAttempts {
+                    retry_after_s,
+                    message,
+                }
+            }
+            error => CoreError::Failed {
+                code: code_of(&error).into(),
+                message,
+            },
         }
+    }
+}
+
+/// The code the app knows `e` by, the same as in Base. Every variant is
+/// named, so that a new one cannot go without a code: the accounts and the
+/// server have codes of their own here, the rest keep those of the core.
+fn code_of(e: &AppError) -> &'static str {
+    match e {
+        AppError::Storage(StorageError::NoOwner) | AppError::NotSignedIn => "not_signed_in",
+        AppError::Storage(StorageError::OtherOwner) => "other_account_entry",
+        AppError::ClaimNeeded(_) => "claim_needed",
+        AppError::OtherAccountOnDevice => "other_account_on_device",
+        AppError::NoServerAddress => "no_server_address",
+        AppError::AccountGone => "account_gone",
+        AppError::AccountDisabled => "account_disabled",
+        AppError::WrongPassword => "wrong_password",
+        AppError::NoLocalPassword => "no_local_password",
+        AppError::Sync(e) => sync_code(e),
+        // Unlike Base, a missing entry keeps the code `storage` the app
+        // already knows it by.
+        AppError::Storage(_)
+        | AppError::Gpx(_)
+        | AppError::Track(_)
+        | AppError::Location(_)
+        | AppError::Maps(_)
+        | AppError::Routing(_)
+        | AppError::RoutePlan(_)
+        | AppError::RouteImport(_)
+        | AppError::NoRoutePlanned
+        | AppError::NoCatalog
+        | AppError::NoRecording
+        | AppError::RecordingActive
+        | AppError::NothingInterrupted
+        | AppError::ActivityRequired
+        | AppError::FlightActivity
+        | AppError::FlightInvalid(_)
+        | AppError::FlightRecording(_)
+        | AppError::FlightTooLarge
+        | AppError::FlightQuestionChanged
+        | AppError::FlightFile(_)
+        | AppError::FlightExportFolder
+        | AppError::InvalidSection
+        | AppError::InvalidMedia
+        | AppError::MediaFile(_)
+        | AppError::MediaNoSpace(_)
+        | AppError::MediaEntry(_)
+        | AppError::ExportNoSpace
+        | AppError::Export(_)
+        | AppError::TourPackage(_)
+        | AppError::SearchCategory(_)
+        | AppError::Transfer(_)
+        | AppError::PublishNoServer
+        | AppError::PublishUnreachable
+        | AppError::PublishNotAServer
+        | AppError::PublishWrongKey
+        | AppError::PublishServerNewer
+        | AppError::PublishNoSpace { .. }
+        | AppError::PublishRegionChanged(_)
+        | AppError::PublishRejected(_)
+        | AppError::PublishCancelled
+        | AppError::PublishEmptyRegion
+        | AppError::PublishVersionBlocked => e.code(),
+    }
+}
+
+/// What the account server answered.
+fn sync_code(e: &SyncError) -> &'static str {
+    match e {
+        SyncError::BadAddress => "bad_address",
+        SyncError::Unreachable => "unreachable",
+        SyncError::NotAServer => "not_a_server",
+        SyncError::AccountsOff => "accounts_off",
+        SyncError::WrongCredentials => "wrong_credentials",
+        SyncError::InvalidCode => "invalid_code",
+        SyncError::ExpiredCode => "expired_code",
+        SyncError::WeakPassword => "weak_password",
+        SyncError::TooManyAttempts { .. } => "too_many_attempts",
+        SyncError::SignedOut => "signed_out",
+        SyncError::Disabled => "disabled",
+        SyncError::NotFound => "server_not_found",
+        SyncError::Unsupported => "server_unsupported",
+        SyncError::Server(_) => "server_error",
     }
 }
 
@@ -150,6 +285,9 @@ impl CoreApp {
     pub fn open(data_dir: String, listener: Arc<dyn CoreListener>) -> Result<Arc<Self>, CoreError> {
         let db = Path::new(&data_dir).join("outdoor.sqlite");
         let app = App::open(&db, Arc::new(Listener(listener)))?;
+        // The account of this phone, if any, is open from the start.
+        app.set_app_kind(AppKind::Trail);
+        app.resume_account()?;
         Ok(Arc::new(CoreApp {
             app,
             transfer: transfer::Gate::default(),

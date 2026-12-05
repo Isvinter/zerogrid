@@ -43,11 +43,16 @@
  *    wrong key and a closed port, all with real clicks in "Karten", report, exit.
  *    The report holds neither address nor key. Together with OUTDOOR_SNAPSHOT the
  *    picture shows the region list and the "Server" part.
+ *  - OUTDOOR_SELFTEST_ACCOUNTS=<address> with OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code>,<code>:
+ *    sign in, switch and lock with real input, see account-selftest.ts. With
+ *    OUTDOOR_SNAPSHOT a picture of the section "Konto", or with
+ *    OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin one of the sign-in page.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
 import { api, events, type Bbox, type TransferEvent } from "./api";
 import type { FlightLog } from "./flight-log";
+import { accountSelfTest, type AccountSelftestSetup } from "./account-selftest";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
 import type { AirspacePanel } from "./airspace";
@@ -486,7 +491,7 @@ export function clickElement(el: HTMLElement): void {
  * Draws the element `id` with the page's style sheets into a PNG through an
  * SVG image, since the snapshot of the map does not show the sidebar.
  */
-async function elementPng(id: string): Promise<number[]> {
+export async function elementPng(id: string): Promise<number[]> {
   const source = document.getElementById(id);
   if (!source) return [];
   const copy = source.cloneNode(true) as HTMLElement;
@@ -780,7 +785,7 @@ async function publishSelfTest(
  * error, or the fixed name of a step that timed out. Never a message, which can
  * hold folders, addresses or what the page shows.
  */
-function errorCode(e: unknown): string {
+export function errorCode(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   if (typeof code === "string" && /^[a-z_]+$/.test(code)) return code;
   const message = e instanceof Error ? e.message : "";
@@ -4778,6 +4783,8 @@ export async function runDiagnostics(
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
+  const accounts = await invoke<AccountSelftestSetup | null>("selftest_accounts");
+  if (accounts) return accountSelfTest(toursPanel, accounts, (await api.snapshotRequest()) !== null);
   const tours = await invoke<string | null>("selftest_tours");
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
   const flights = await invoke<string | null>("selftest_flights");

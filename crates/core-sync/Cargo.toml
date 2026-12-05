@@ -1,0 +1,22 @@
+[package]
+name = "core-sync"
+description = "Wire types and text rules of the account interface, shared by the server and the apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+zerogrid-server.workspace = true
+
+[lints]
+workspace = true

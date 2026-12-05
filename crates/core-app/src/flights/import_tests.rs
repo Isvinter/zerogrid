@@ -620,3 +620,30 @@ fn known_needs_a_lasting_file() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_same_file_in_a_second_account_is_refused_and_kept() {
+    let (app, dir) = new("second-account");
+    let alex = core_storage::Scope::Owner(Uuid::from_u128(0xa1));
+    let kim = core_storage::Scope::Owner(Uuid::from_u128(0xb2));
+    app.shared.inner().storage.set_scope(alex);
+    let flight = imported(&app);
+    app.shared.inner().storage.set_scope(kim);
+    for missing in [false, true] {
+        if missing {
+            // Even if the file is gone, the one of the first account stays.
+            fs::remove_file(original(&dir)).unwrap();
+        }
+        let refused = import(&app, FlightMode::Default).unwrap_err();
+        assert_eq!(refused.code(), "other_account_entry", "{refused}");
+        assert!(original(&dir).exists());
+        assert!(app.tours_overview().unwrap().flights.is_empty());
+    }
+    app.shared.inner().storage.set_scope(alex);
+    let row = app.shared.inner().storage.recording(id()).unwrap().unwrap();
+    assert_eq!(row.flight, Some(flight));
+    assert_eq!(fs::read(original(&dir)).unwrap(), GAGGLE);
+    app.export_igc(flight).unwrap();
+    drop(app);
+    fs::remove_dir_all(&dir).unwrap();
+}

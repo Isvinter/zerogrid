@@ -74,6 +74,8 @@ export class RoutePanel {
   /** Counts the runs of "Route hierher": an answer of an older one is dropped. */
   private hereRun = 0;
   private hereTimer: number | undefined;
+  /** Counts the reads of the saved routes: only the newest one is shown. */
+  private listReads = 0;
 
   constructor(
     private readonly view: MapView,
@@ -177,6 +179,28 @@ export class RoutePanel {
   }
 
   /** Ends "Route hierher" where it stands; later answers and positions do nothing. */
+  /** Whether a route is being planned that is not saved as it is. */
+  async isUnsaved(): Promise<boolean> {
+    if (this.waypoints.length === 0) return false;
+    return api.routeIsUnsaved({ waypoints: this.waypoints, legs: this.legs, stage_ends: this.stageEnds });
+  }
+
+  /**
+   * Another account is open, or none: the core dropped the route being
+   * planned, so the page does too, and lists the routes of the account.
+   */
+  async accountChanged(): Promise<void> {
+    this.setPicking(false);
+    this.cancelRouteHere();
+    delete $<HTMLInputElement>("route-name").dataset.auto;
+    $<HTMLInputElement>("route-name").value = "";
+    this.waypoints = [];
+    this.legs = [];
+    this.stageEnds = [];
+    this.changed();
+    await this.refreshList();
+  }
+
   /** Leaving the "plan" section ends waypoint picking and a pending "Route hierher". */
   setActive(active: boolean): void {
     this.view.setWaypointsEditable(active);
@@ -577,12 +601,16 @@ export class RoutePanel {
   }
 
   private async refreshList(): Promise<void> {
+    const read = ++this.listReads;
     let records: RouteRecord[] = [];
     try {
       records = await api.routesList();
     } catch (e) {
+      if (read !== this.listReads) return;
       this.host.showError(e);
     }
+    // An older answer, perhaps for the account before, must not replace a newer one.
+    if (read !== this.listReads) return;
     const list = $("route-list");
     if (records.length === 0) {
       const empty = document.createElement("li");

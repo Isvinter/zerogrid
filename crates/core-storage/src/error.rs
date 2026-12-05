@@ -18,6 +18,14 @@ pub enum StorageError {
     Corrupt(String),
     #[error("invalid request: {0}")]
     Invalid(String),
+    /// Nobody is signed in, so nothing can be created. Also for an entry
+    /// without owner on a device that has an account: its creator read the
+    /// scope before the first sign-in and may try again.
+    #[error("no one is signed in")]
+    NoOwner,
+    /// The id is taken by an entry of another owner.
+    #[error("the id belongs to an entry of another account")]
+    OtherOwner,
 }
 
 impl StorageError {
@@ -27,9 +35,10 @@ impl StorageError {
     }
 
     /// Whether the data to be stored was refused, e.g. because one of its ids
-    /// is taken. Trying again cannot help.
+    /// is taken, also by an entry of another owner. Trying again cannot help.
     pub fn is_refusal(&self) -> bool {
-        matches!(self, StorageError::Invalid(_)) || self.has_code(ErrorCode::ConstraintViolation)
+        matches!(self, StorageError::Invalid(_) | StorageError::OtherOwner)
+            || self.has_code(ErrorCode::ConstraintViolation)
     }
 
     /// Whether a stored value cannot be read, not the database itself.

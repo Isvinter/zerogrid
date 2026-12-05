@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use core_gpx::parse_gpx;
-use core_storage::{MediaKind, NewMedia, Presence, Storage, TrackRecord};
+use core_storage::{MediaKind, NewMedia, Presence, Scope, Storage, TrackRecord};
 use core_track::{Activity, StatsParams, Track, compute_section_stats};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -298,15 +298,17 @@ impl App {
     /// outcomes and [`ImportMode`] for the choices. A package that cannot be
     /// read is refused with [`AppError::TourPackage`] and nothing is stored.
     pub fn import_tour(&self, zip: &Path, mode: ImportMode) -> Result<TourImport, AppError> {
-        import_tour_in(&self.shared, zip, mode)
+        import_tour_in(&self.shared, zip, mode, None)
     }
 }
 
-/// What [`App::import_tour`] does.
+/// What [`App::import_tour`] does, seeing the entries of `owner`; `None`:
+/// those of the scope of the app.
 pub(crate) fn import_tour_in(
     shared: &Shared,
     zip: &Path,
     mode: ImportMode,
+    owner: Option<Scope>,
 ) -> Result<TourImport, AppError> {
     let mut package = open_package(zip)?;
     let id = package.manifest.tour.id;
@@ -315,7 +317,7 @@ pub(crate) fn import_tour_in(
 
     // Which files are likely needed; decided for good below with the lock held.
     let wanted: Vec<Uuid> = {
-        let inner = shared.inner();
+        let inner = shared.inner_as(owner);
         if inner.recording_track() == Some(id) {
             return Err(AppError::RecordingActive);
         }
@@ -353,7 +355,7 @@ pub(crate) fn import_tour_in(
         }
         Ok(())
     })();
-    let result = copied.and_then(|()| store_tour(shared, &package, mode, &staged));
+    let result = copied.and_then(|()| store_tour(shared, &package, mode, &staged, owner));
     // Whatever was not placed under its final name.
     for s in &staged {
         let _ = std::fs::remove_file(data_dir.join(&s.temp));
@@ -370,9 +372,10 @@ fn store_tour(
     package: &Package,
     mode: ImportMode,
     staged: &[Staged],
+    owner: Option<Scope>,
 ) -> Result<TourImport, AppError> {
     let data_dir = &shared.data_dir;
-    let mut inner = shared.inner();
+    let mut inner = shared.inner_as(owner);
     let mut placed: Vec<(Uuid, String)> = Vec::new();
     let mut kept = HashSet::new();
     let result = inner.storage.transaction(|storage| {

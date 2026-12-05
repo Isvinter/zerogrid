@@ -10,10 +10,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use core_app::{
     App, AppError, AppListener, DeviceInfo, ImportMode, MediaInput, Pairing, Question, Receiver,
-    RecordingStatus, SendControl, TourToSend,
+    RecordingStatus, SendControl, TourToSend, TransferEvent,
 };
 use core_share::qr_svg;
-use core_storage::{MediaKind, MediaSource};
+use core_storage::{MediaKind, MediaSource, Scope};
 use core_track::Activity;
 use core_transfer::flight_out::{FlightFile, FlightOutbox, FlightSendStatus};
 use serde::Serialize;
@@ -45,6 +45,24 @@ fn now_ms() -> i64 {
 }
 
 // --- the receiver -------------------------------------------------------------
+
+/// Whether the page, showing the entries of `viewer`, hears of `event`. What
+/// came for another account is not lost: its tours and questions are in the
+/// database and show once that account is open.
+pub fn shown(event: &TransferEvent, viewer: Scope) -> bool {
+    let owner = match event {
+        // Only say that a list changed; the lists follow the account.
+        TransferEvent::Devices | TransferEvent::Questions => return true,
+        TransferEvent::Received { owner, .. }
+        | TransferEvent::FlightReceived { owner, .. }
+        | TransferEvent::Failed { owner, .. } => *owner,
+    };
+    match viewer {
+        Scope::Unowned => owner.is_none(),
+        Scope::Owner(user) => owner == Some(user),
+        Scope::Nobody => false,
+    }
+}
 
 enum Slot {
     /// Not made yet: the window is built first.

@@ -76,6 +76,12 @@ export class IncomingPanel {
     await this.readQuestions();
   }
 
+  /** Another account is open, or none: its questions, and no message of the last one. */
+  async accountChanged(): Promise<void> {
+    this.queue = Promise.resolve();
+    await this.readQuestions();
+  }
+
   private onEvent(event: TransferEvent): void {
     if (event.kind === "questions" || event.kind === "failed" || this.readFailed) void this.readQuestions();
     if (event.kind === "received" || event.kind === "flight_received" || event.kind === "failed") {

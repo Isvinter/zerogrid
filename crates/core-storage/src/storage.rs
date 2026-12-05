@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::StorageError;
 use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
+use crate::scope::{Scope, refuse_foreign};
 use crate::transaction::atomic;
 
 /// Life cycle of a track.
@@ -72,6 +73,8 @@ pub enum Presence {
 /// Handle to the application database.
 pub struct Storage {
     pub(crate) conn: Connection,
+    /// Whose entries are seen, see [`Scope`].
+    pub(crate) scope: Scope,
 }
 
 const TRACK_COLUMNS: &str = "
@@ -79,10 +82,12 @@ const TRACK_COLUMNS: &str = "
     (SELECT MIN(p.time_ms) FROM track_points p
        JOIN track_segments s ON s.id = p.segment_id WHERE s.track_id = t.id)";
 
-fn finished_tracks() -> String {
+fn finished_tracks(scope: Scope) -> String {
     format!(
-        "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.deleted_at IS NULL AND t.state = 'finished'
-         ORDER BY t.created_at DESC, t.id DESC"
+        "SELECT {TRACK_COLUMNS} FROM tracks t
+         WHERE t.deleted_at IS NULL AND t.state = 'finished' AND {}
+         ORDER BY t.created_at DESC, t.id DESC",
+        scope.owns("t.owner")
     )
 }
 
@@ -107,7 +112,10 @@ impl Storage {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            scope: Scope::Unowned,
+        })
     }
 
     pub fn schema_version(&self) -> Result<u32, StorageError> {
@@ -123,20 +131,24 @@ impl Storage {
         state: TrackState,
         now_ms: i64,
     ) -> Result<Uuid, StorageError> {
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
         let id = Uuid::now_v7();
         let ended_at = (state == TrackState::Finished).then_some(now_ms);
-        self.conn.execute(
-            "INSERT INTO tracks (id, name, activity, state, ended_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        tx.execute(
+            "INSERT INTO tracks (id, name, activity, state, ended_at, created_at, updated_at, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
             params![
                 id,
                 name,
                 activity.as_str(),
                 state.as_str(),
                 ended_at,
-                now_ms
+                now_ms,
+                owner
             ],
         )?;
+        tx.commit()?;
         Ok(id)
     }
 
@@ -156,6 +168,7 @@ impl Storage {
 
     /// Stores a complete track as finished under the given ids, e.g. from an
     /// imported package. `segment_ids` holds one id per segment of `track`.
+    /// [`StorageError::OtherOwner`] if the id is taken by another owner's track.
     pub fn import_track_with_ids(
         &mut self,
         id: Uuid,
@@ -167,9 +180,12 @@ impl Storage {
     ) -> Result<(), StorageError> {
         check_segment_ids(segment_ids, track)?;
         let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "tracks", id)?;
         tx.execute(
-            "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, created_at,
+                 updated_at, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
             params![
                 id,
                 track.name,
@@ -177,7 +193,8 @@ impl Storage {
                 TrackState::Finished.as_str(),
                 last_point_time(track),
                 stats_to_json(stats)?,
-                now_ms
+                now_ms,
+                owner
             ],
         )?;
         for (seq, (segment, segment_id)) in track.segments.iter().zip(segment_ids).enumerate() {
@@ -189,10 +206,21 @@ impl Storage {
 
     /// Whether a track with this id is stored, deleted (tombstone) or not.
     pub fn track_presence(&self, id: Uuid) -> Result<Presence, StorageError> {
+        self.presence_where(id, &self.scope.owns("owner"))
+    }
+
+    /// Like [`Storage::track_presence`], for a track of any owner, whatever the
+    /// scope. For housekeeping only, such as keeping the files a track of
+    /// another owner still needs: never for what is shown or sent.
+    pub fn track_presence_of_all_owners(&self, id: Uuid) -> Result<Presence, StorageError> {
+        self.presence_where(id, "1")
+    }
+
+    fn presence_where(&self, id: Uuid, condition: &str) -> Result<Presence, StorageError> {
         let deleted: Option<bool> = self
             .conn
             .query_row(
-                "SELECT deleted_at IS NOT NULL FROM tracks WHERE id = ?1",
+                &format!("SELECT deleted_at IS NOT NULL FROM tracks WHERE id = ?1 AND {condition}"),
                 [id],
                 |row| row.get(0),
             )
@@ -209,16 +237,25 @@ impl Storage {
     pub fn stored_activity(&self, id: Uuid) -> Result<Option<Activity>, StorageError> {
         let stored: Option<String> = self
             .conn
-            .query_row("SELECT activity FROM tracks WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                &format!(
+                    "SELECT activity FROM tracks WHERE id = ?1 AND {}",
+                    self.scope.owns("owner")
+                ),
+                [id],
+                |row| row.get(0),
+            )
             .optional()?;
         Ok(stored.and_then(|a| Activity::from_str(&a).ok()))
     }
 
     /// Removes a track with its segments, points and media for good, leaving
-    /// no tombstone. Only meant to create it anew under the same id.
+    /// no tombstone. Only meant to create it anew under the same id. Does
+    /// nothing to a track of another owner.
     pub fn purge_track(&mut self, id: Uuid) -> Result<(), StorageError> {
+        if self.track_presence(id)? == Presence::Absent {
+            return Ok(());
+        }
         let tx = atomic(&mut self.conn)?;
         tx.execute("DELETE FROM track_media WHERE track_id = ?1", [id])?;
         tx.execute(
@@ -246,9 +283,12 @@ impl Storage {
         check_segment_ids(segment_ids, new)?;
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
-            "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4,
-             activity = COALESCE(?5, activity), rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4,
+                 activity = COALESCE(?5, activity), rev = rev + 1
+                 WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![
                 track,
                 stats_to_json(stats)?,
@@ -328,10 +368,13 @@ impl Storage {
         activity: Activity,
         now_ms: i64,
     ) -> Result<(), StorageError> {
+        let owns = self.scope.owns("owner");
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
-            "UPDATE track_segments SET activity = ?3 WHERE track_id = ?1 AND seq = ?2
-             AND EXISTS (SELECT 1 FROM tracks WHERE id = ?1 AND deleted_at IS NULL)",
+            &format!(
+                "UPDATE track_segments SET activity = ?3 WHERE track_id = ?1 AND seq = ?2
+                 AND EXISTS (SELECT 1 FROM tracks WHERE id = ?1 AND deleted_at IS NULL AND {owns})"
+            ),
             params![track, seq as i64, activity.as_str()],
         )?;
         if changed == 0 {
@@ -356,11 +399,14 @@ impl Storage {
         segment: Uuid,
         points: &[TrackPoint],
     ) -> Result<(), StorageError> {
+        let owns = self.scope.owns_track("s.track_id");
         let tx = atomic(&mut self.conn)?;
         let next_seq: Option<i64> = tx
             .query_row(
-                "SELECT (SELECT COALESCE(MAX(seq), -1) + 1 FROM track_points WHERE segment_id = s.id)
-                 FROM track_segments s WHERE s.id = ?1",
+                &format!(
+                    "SELECT (SELECT COALESCE(MAX(seq), -1) + 1 FROM track_points WHERE segment_id = s.id)
+                     FROM track_segments s WHERE s.id = ?1 AND {owns}"
+                ),
                 [segment],
                 |row| row.get(0),
             )
@@ -380,8 +426,11 @@ impl Storage {
         let ended_at = (state == TrackState::Finished).then_some(now_ms);
         self.update_track(
             track,
-            "UPDATE tracks SET state = ?2, ended_at = ?3, updated_at = ?4, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE tracks SET state = ?2, ended_at = ?3, updated_at = ?4, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![track, state.as_str(), ended_at, now_ms],
         )
     }
@@ -394,8 +443,11 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.update_track(
             track,
-            "UPDATE tracks SET stats_json = ?2, updated_at = ?3, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE tracks SET stats_json = ?2, updated_at = ?3, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![track, stats_to_json(stats)?, now_ms],
         )
     }
@@ -410,8 +462,11 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.update_track(
             track,
-            "UPDATE tracks SET activity = ?2, stats_json = ?3, updated_at = ?4, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE tracks SET activity = ?2, stats_json = ?3, updated_at = ?4, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![track, activity.as_str(), stats_to_json(stats)?, now_ms],
         )
     }
@@ -424,8 +479,11 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.update_track(
             track,
-            "UPDATE tracks SET name = ?2, updated_at = ?3, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE tracks SET name = ?2, updated_at = ?3, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![track, name, now_ms],
         )
     }
@@ -433,10 +491,13 @@ impl Storage {
     /// Marks a track as deleted. The row stays as a tombstone for synchronisation.
     /// Its photos and notes and the recordings of a flight are marked deleted with it.
     pub fn delete_track(&mut self, track: Uuid, now_ms: i64) -> Result<(), StorageError> {
+        let owns = self.scope.owns("owner");
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
-            "UPDATE tracks SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE tracks SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+                 WHERE id = ?1 AND deleted_at IS NULL AND {owns}"
+            ),
             params![track, now_ms],
         )?;
         if changed == 0 {
@@ -458,16 +519,19 @@ impl Storage {
 
     /// Ids and deletion times of deleted tracks.
     pub fn deleted_tracks(&self) -> Result<Vec<(Uuid, i64)>, StorageError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, deleted_at FROM tracks WHERE deleted_at IS NOT NULL ORDER BY deleted_at",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, deleted_at FROM tracks WHERE deleted_at IS NOT NULL AND {}
+             ORDER BY deleted_at",
+            self.scope.owns("owner")
+        ))?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn track(&self, id: Uuid) -> Result<TrackRecord, StorageError> {
         let sql = format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id = ?1 AND t.deleted_at IS NULL"
+            "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id = ?1 AND t.deleted_at IS NULL AND {}",
+            self.scope.owns("t.owner")
         );
         let raw = self.conn.query_row(&sql, [id], RawTrack::read).optional()?;
         raw.ok_or(StorageError::NotFound(id))?.into_record()
@@ -475,7 +539,7 @@ impl Storage {
 
     /// All tracks that are not deleted, newest first.
     pub fn list_tracks(&self) -> Result<Vec<TrackRecord>, StorageError> {
-        let mut stmt = self.conn.prepare(&finished_tracks())?;
+        let mut stmt = self.conn.prepare(&finished_tracks(self.scope))?;
         let rows = stmt.query_map([], RawTrack::read)?;
         rows.map(|raw| raw?.into_record()).collect()
     }
@@ -483,7 +547,7 @@ impl Storage {
     /// Like [`Storage::list_tracks`], but names and statistics that cannot be
     /// read are `None`, and tracks with other such values are left out.
     pub fn readable_tracks(&self) -> Result<Vec<TrackRecord>, StorageError> {
-        let mut stmt = self.conn.prepare(&finished_tracks())?;
+        let mut stmt = self.conn.prepare(&finished_tracks(self.scope))?;
         let rows = stmt.query_map([], |row| {
             Ok(RawTrack::read_required(row)?.into_readable(row))
         })?;
@@ -494,8 +558,9 @@ impl Storage {
     pub fn open_recording(&self) -> Result<Option<TrackRecord>, StorageError> {
         let sql = format!(
             "SELECT {TRACK_COLUMNS} FROM tracks t
-             WHERE t.deleted_at IS NULL AND t.state <> 'finished'
-             ORDER BY t.created_at DESC LIMIT 1"
+             WHERE t.deleted_at IS NULL AND t.state <> 'finished' AND {}
+             ORDER BY t.created_at DESC LIMIT 1",
+            self.scope.owns("t.owner")
         );
         let raw = self.conn.query_row(&sql, [], RawTrack::read).optional()?;
         raw.map(RawTrack::into_record).transpose()
@@ -548,7 +613,10 @@ impl Storage {
         let found: Option<i64> = self
             .conn
             .query_row(
-                "SELECT 1 FROM tracks WHERE id = ?1 AND deleted_at IS NULL",
+                &format!(
+                    "SELECT 1 FROM tracks WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                    self.scope.owns("owner")
+                ),
                 [id],
                 |row| row.get(0),
             )
@@ -581,12 +649,18 @@ impl Storage {
         plan_json: &str,
         now_ms: i64,
     ) -> Result<Uuid, StorageError> {
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
         let id = Uuid::now_v7();
-        self.conn.execute(
-            "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-            params![id, name, profile, distance_m, ascent_m, plan_json, now_ms],
+        tx.execute(
+            "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
+                 updated_at, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+            params![
+                id, name, profile, distance_m, ascent_m, plan_json, now_ms, owner
+            ],
         )?;
+        tx.commit()?;
         Ok(id)
     }
 
@@ -604,19 +678,23 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.update_route(
             id,
-            "UPDATE routes SET name = ?2, profile = ?3, distance_m = ?4, ascent_m = ?5, plan_json = ?6,
-                 updated_at = ?7, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE routes SET name = ?2, profile = ?3, distance_m = ?4, ascent_m = ?5,
+                     plan_json = ?6, updated_at = ?7, rev = rev + 1
+                 WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![id, name, profile, distance_m, ascent_m, plan_json, now_ms],
         )
     }
 
     /// The saved routes, newest first.
     pub fn list_routes(&self) -> Result<Vec<RouteRecord>, StorageError> {
-        let mut statement = self.conn.prepare(
+        let mut statement = self.conn.prepare(&format!(
             "SELECT id, name, profile, distance_m, ascent_m, created_at, updated_at, rev FROM routes
-             WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC",
-        )?;
+             WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC, id DESC",
+            self.scope.owns("owner")
+        ))?;
         let rows = statement.query_map([], |row| {
             Ok(RouteRecord {
                 id: row.get(0)?,
@@ -636,7 +714,10 @@ impl Storage {
     pub fn route_plan(&self, id: Uuid) -> Result<String, StorageError> {
         self.conn
             .query_row(
-                "SELECT plan_json FROM routes WHERE id = ?1 AND deleted_at IS NULL",
+                &format!(
+                    "SELECT plan_json FROM routes WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                    self.scope.owns("owner")
+                ),
                 [id],
                 |row| row.get(0),
             )
@@ -647,7 +728,11 @@ impl Storage {
     pub fn rename_route(&mut self, id: Uuid, name: &str, now_ms: i64) -> Result<(), StorageError> {
         self.update_route(
             id,
-            "UPDATE routes SET name = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE routes SET name = ?2, updated_at = ?3, rev = rev + 1
+                 WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![id, name, now_ms],
         )
     }
@@ -656,7 +741,11 @@ impl Storage {
     pub fn delete_route(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
         self.update_route(
             id,
-            "UPDATE routes SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE routes SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+                 WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
             params![id, now_ms],
         )
     }
@@ -666,7 +755,11 @@ impl Storage {
         Ok(self
             .conn
             .query_row(
-                "SELECT rev, synced_rev, source_rev, deleted_at IS NOT NULL FROM routes WHERE id = ?1",
+                &format!(
+                    "SELECT rev, synced_rev, source_rev, deleted_at IS NOT NULL FROM routes
+                     WHERE id = ?1 AND {}",
+                    self.scope.owns("owner")
+                ),
                 [id],
                 |row| {
                     Ok(RouteSync {
@@ -682,17 +775,21 @@ impl Storage {
 
     /// Stores a route taken over from another device under its id: inserted
     /// at `rev` 1, or replaced (and restored if deleted) with `rev` bumped.
-    /// Afterwards it counts as synchronised.
+    /// Afterwards it counts as synchronised. [`StorageError::OtherOwner`] if
+    /// the id is taken by another owner's route.
     pub fn put_synced_route(
         &mut self,
         id: Uuid,
         route: &SyncedRoute<'_>,
         now_ms: i64,
     ) -> Result<(), StorageError> {
-        self.conn.execute(
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "routes", id)?;
+        tx.execute(
             "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
-                                 updated_at, rev, synced_rev, source_rev)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, 1, ?8)
+                                 updated_at, rev, synced_rev, source_rev, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, 1, ?8, ?9)
              ON CONFLICT (id) DO UPDATE SET
                  name = excluded.name, profile = excluded.profile,
                  distance_m = excluded.distance_m, ascent_m = excluded.ascent_m,
@@ -707,9 +804,11 @@ impl Storage {
                 route.ascent_m,
                 route.plan_json,
                 now_ms,
-                route.source_rev
+                route.source_rev,
+                owner
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

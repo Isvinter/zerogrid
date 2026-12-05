@@ -211,6 +211,8 @@ pub fn server(name: &str) -> (RunningServer, String) {
         upload_key: key.clone(),
         keep_old_hours: 24,
         min_free_mb: 0,
+        data: None,
+        public_url: None,
     };
     (spawn(config).unwrap(), key)
 }
@@ -246,4 +248,41 @@ pub fn closed_port() -> String {
     let address = listener.local_addr().unwrap();
     drop(listener);
     format!("http://{address}/")
+}
+
+/// The password of the accounts made by [`join`].
+pub const ACCOUNT_PASSWORD: &str = "correct horse";
+
+/// A server with accounts, in a throwaway folder.
+pub fn accounts_server(name: &str) -> RunningServer {
+    let dir = temp_dir(&format!("{name}-accounts"));
+    let config = Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        library: dir.join("library"),
+        upload_key: zerogrid_server::new_key().unwrap(),
+        keep_old_hours: 24,
+        min_free_mb: 0,
+        data: Some(dir.join("data")),
+        public_url: None,
+    };
+    spawn(config).unwrap()
+}
+
+/// Makes `login` a user of `server` and signs it in on `app`, which takes
+/// over what has no owner yet.
+pub fn join(app: &App, server: &RunningServer, login: &str) -> core_app::AccountInfo {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let accounts = server.accounts().unwrap();
+    let code = accounts
+        .add_user(login, login, i64::try_from(now).unwrap())
+        .unwrap();
+    app.set_account_server(&server.url).unwrap();
+    let way = core_app::SignIn::Invite {
+        code,
+        password: ACCOUNT_PASSWORD.into(),
+    };
+    app.sign_in(way, "Base", true).unwrap()
 }

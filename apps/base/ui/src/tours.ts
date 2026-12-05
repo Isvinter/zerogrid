@@ -344,6 +344,21 @@ export class ToursPanel {
     await this.showOnMap();
   }
 
+  /**
+   * Another account is open, or none: nothing of the last one stays shown,
+   * neither the selection, the ticks, the filters nor what was loaded of its
+   * tours. A read that began before is not applied.
+   */
+  async accountChanged(): Promise<void> {
+    this.reads.changed();
+    for (const id of [...this.ticked]) this.untick(id);
+    this.details.clear();
+    this.lastSelected = null;
+    this.resetFilters();
+    await this.select(null);
+    await this.refresh();
+  }
+
   /** Takes over what was read (at once after the read, nothing waits). */
   private applyOverview(overview: ToursOverview): void {
     const flights = new Map(overview.flights.map((flight) => [flight.id, flight]));

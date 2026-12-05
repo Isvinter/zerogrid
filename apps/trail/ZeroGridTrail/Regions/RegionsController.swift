@@ -41,6 +41,8 @@ final class RegionsController: ObservableObject {
     private let engine: ValhallaMobileEngine
     private let map: MapController
     private let plan: PlanController
+    /// The account of this iPhone; it uses the server's address.
+    let account: AccountController
 
     /// The regions on the iPhone, active or not.
     @Published private(set) var installed: [RegionSummary]
@@ -70,15 +72,20 @@ final class RegionsController: ObservableObject {
 
     init(
         host: CoreHost, engine: ValhallaMobileEngine, map: MapController, plan: PlanController,
-        installed: [RegionSummary]
+        account: AccountController, installed: [RegionSummary]
     ) {
         self.host = host
         self.engine = engine
         self.map = map
         self.plan = plan
+        self.account = account
         self.installed = installed
         source = (try? host.core.catalogSource()) ?? ""
         serverSource = (try? host.core.serverSource()) ?? ""
+        // A scanned code of an account that names another server.
+        account.useServer = { [weak self] address in
+            await self?.saveServerSource(address) ?? false
+        }
         host.watchRegionProgress { [weak self] region, done, total in
             DispatchQueue.main.async { self?.progress(region, done: done, total: total) }
         }
@@ -144,12 +151,29 @@ final class RegionsController: ObservableObject {
     /// Stores the address of the map package server (the core puts it into
     /// shape; blank removes it) and reads the catalogs again.
     func setServerSource(_ text: String) {
-        do {
-            serverSource = try host.core.setServerSource(source: text)
+        Task { await saveServerSource(text) }
+    }
+
+    /// The same, for whoever waits for it; false if the address was not
+    /// stored. Off the main thread: an account of another address is signed
+    /// out first, which waits for its server.
+    @discardableResult
+    func saveServerSource(_ text: String) async -> Bool {
+        let core = host.core
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try core.setServerSource(source: text) }
+        }.value
+        // The account may have lost its access with it.
+        account.refresh()
+        switch result {
+        case .success(let stored):
+            serverSource = stored
             list = nil
             refresh()
-        } catch {
+            return true
+        case .failure(let error):
             self.error = RegionTexts.error(error)
+            return false
         }
     }
 
@@ -280,6 +304,7 @@ final class RegionsController: ObservableObject {
         if let start = lastDownload?.startPercent {
             parts.append("download_start_pct=\(start)")
         }
+        parts.append("account=\(account.status?.state ?? "-")")
         return parts
     }
 }

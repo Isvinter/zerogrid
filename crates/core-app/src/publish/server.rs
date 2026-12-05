@@ -60,6 +60,13 @@ impl Answer {
     }
 }
 
+/// What `GET api/v1/status` tells.
+pub(super) struct ServerStatus {
+    pub(super) free_bytes: Option<u64>,
+    /// The server has accounts.
+    pub(super) accounts: bool,
+}
+
 /// Why there is no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Failed {
@@ -262,15 +269,19 @@ impl Server {
         self.send(method, path, Payload::None, timeout, cancel, &mut |_| {})
     }
 
-    /// The free bytes the server reports, if it is a ZeroGrid server.
-    pub(super) fn status(&self, cancel: &AtomicBool) -> Result<Option<u64>, ServerProblem> {
+    /// What the server reports of itself, if it is a ZeroGrid server.
+    pub(super) fn status(&self, cancel: &AtomicBool) -> Result<ServerStatus, ServerProblem> {
         let answer = self
             .get("GET", "api/v1/status", cancel)
             .map_err(|_| ServerProblem::Unreachable)?;
         if answer.status != 200 || answer.number("api") != Some(1) {
             return Err(ServerProblem::NotAServer);
         }
-        Ok(answer.number("free_bytes"))
+        Ok(ServerStatus {
+            free_bytes: answer.number("free_bytes"),
+            // Older servers do not say: they have none.
+            accounts: answer.json.get("accounts").and_then(Value::as_bool) == Some(true),
+        })
     }
 
     /// Asks to delete an upload that cannot exist: with the right key that

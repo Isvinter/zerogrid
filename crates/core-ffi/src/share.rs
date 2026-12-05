@@ -5,6 +5,8 @@
 
 use core_app::{ImportOutcome, RegionInfo, RegionState, RemoteRoute, RemoteRouteState};
 
+use core_sync::text::normalize_address;
+
 use crate::plan::PlanResult;
 use crate::{CoreApp, CoreError, RegionSummary};
 
@@ -114,6 +116,27 @@ fn normalise_source(source: &str) -> String {
     out
 }
 
+impl CoreApp {
+    /// An account's access is good for the server it was issued by only. If
+    /// `source` names another one, the phone signs out first, while the
+    /// setting still names the old server: that one is told, the new one
+    /// hears nothing. Blank or unusable addresses change nothing.
+    fn leave_account_server(&self, source: &str) -> Result<(), CoreError> {
+        let Some(new) = normalize_address(source) else {
+            return Ok(());
+        };
+        // The one account of the phone, as in `account_status`.
+        let overview = self.app.accounts()?;
+        if let Some(account) = overview.accounts.first()
+            && account.connected
+            && account.server != new
+        {
+            self.app.sign_out_device()?;
+        }
+        Ok(())
+    }
+}
+
 #[uniffi::export]
 impl CoreApp {
     pub fn catalog_source(&self) -> Result<String, CoreError> {
@@ -136,6 +159,7 @@ impl CoreApp {
     /// returns what was stored.
     pub fn set_server_source(&self, source: String) -> Result<String, CoreError> {
         let source = normalise_source(&source);
+        self.leave_account_server(&source)?;
         self.app.set_server_source(&source)?;
         Ok(source)
     }

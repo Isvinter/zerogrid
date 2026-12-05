@@ -19,6 +19,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+use crate::account::{self, Accounts};
 use crate::error::{CommandError, CommandResult};
 use crate::publish::AppPublisher;
 
@@ -38,16 +39,38 @@ fn read_file(path: &str) -> CommandResult<String> {
     std::fs::read_to_string(path).map_err(|e| CommandError::io(path, &e))
 }
 
-/// Runs a long core operation (network, large files) on the blocking thread pool.
+/// Runs a long core operation (network, large files) on the blocking thread
+/// pool. For reads: it never waits for a change of the account.
 pub(crate) async fn blocking<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(move || operation(&handle.state::<App>()))
-        .await
-        .map_err(|e| CommandError::task(&e))?
-        .map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        account::run_read(&handle.state::<App>(), operation)
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+    .map_err(CommandError::from)
+}
+
+/// Like [`blocking`], for an operation that writes entries: it runs as a
+/// job, so the account stays until it is done (see `account.rs`).
+pub(crate) async fn blocking_job<T, F>(handle: AppHandle, operation: F) -> CommandResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        account::run_job(
+            &handle.state::<Accounts>(),
+            &handle.state::<App>(),
+            operation,
+        )
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+    .map_err(CommandError::from)
 }
 
 // --- map regions ------------------------------------------------------------
@@ -168,12 +191,22 @@ pub async fn route_new(app: State<'_, App>) -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub async fn route_save(app: State<'_, App>, name: String) -> CommandResult<RouteRecord> {
+pub async fn route_save(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    name: String,
+) -> CommandResult<RouteRecord> {
+    let _job = accounts.job();
     Ok(app.save_planned_route(&name)?)
 }
 
 #[tauri::command]
-pub async fn route_save_new(app: State<'_, App>, name: String) -> CommandResult<RouteRecord> {
+pub async fn route_save_new(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    name: String,
+) -> CommandResult<RouteRecord> {
+    let _job = accounts.job();
     Ok(app.save_planned_route_as_new(&name)?)
 }
 
@@ -189,7 +222,12 @@ pub async fn route_load(app: State<'_, App>, id: Uuid) -> CommandResult<RoutePla
 }
 
 #[tauri::command]
-pub async fn route_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+pub async fn route_delete(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(app.delete_route(id)?)
 }
 
@@ -276,21 +314,34 @@ pub async fn track_detail(app: State<'_, App>, id: Uuid) -> CommandResult<TrackD
 }
 
 #[tauri::command]
-pub async fn track_rename(app: State<'_, App>, id: Uuid, name: String) -> CommandResult<()> {
+pub async fn track_rename(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+    name: String,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(app.rename_track(id, &name)?)
 }
 
 #[tauri::command]
-pub async fn track_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+pub async fn track_delete(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(crate::media::delete_tour(&app, id)?)
 }
 
 #[tauri::command]
 pub async fn track_import_gpx(
     app: State<'_, App>,
+    accounts: State<'_, Accounts>,
     path: String,
     activity: Option<Activity>,
 ) -> CommandResult<Vec<TrackRecord>> {
+    let _job = accounts.job();
     Ok(app.import_gpx(&read_file(&path)?, activity)?)
 }
 
@@ -439,6 +490,53 @@ pub fn selftest_publish() -> Option<SelftestPublish> {
     let address = std::env::var(SELFTEST_PUBLISH_ENV).ok()?;
     let key = std::env::var(SELFTEST_PUBLISH_KEY_ENV).unwrap_or_default();
     Some(SelftestPublish { address, key })
+}
+
+/// Set to the address of a ZeroGrid server with accounts, with
+/// `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code>,<code>` invitations for `alex` and
+/// `kim`, to sign in, switch and lock through the page on start, report and
+/// exit (see README).
+pub(crate) const SELFTEST_ACCOUNTS_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS";
+const SELFTEST_ACCOUNTS_CODES_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_CODES";
+/// `signin` or `account`: which page the picture of `OUTDOOR_SNAPSHOT` shows.
+const SELFTEST_ACCOUNTS_SHOT_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_SHOT";
+
+/// What the accounts self-test types in and imports. Address and codes are
+/// never part of its report.
+#[derive(Serialize)]
+pub struct SelftestAccounts {
+    address: String,
+    codes: Vec<String>,
+    /// A tour package with a note and a GPX file: two tours without owner.
+    tours: Vec<String>,
+    shot: String,
+}
+
+#[tauri::command]
+pub fn selftest_accounts() -> CommandResult<Option<SelftestAccounts>> {
+    let Ok(address) = std::env::var(SELFTEST_ACCOUNTS_ENV) else {
+        return Ok(None);
+    };
+    crate::selftest::check().map_err(|reason| CommandError::task(&reason))?;
+    let codes = std::env::var(SELFTEST_ACCOUNTS_CODES_ENV).unwrap_or_default();
+    let codes: Vec<String> = codes
+        .split(',')
+        .map(|code| code.trim().to_owned())
+        .collect();
+    let fixtures = Path::new(FIXTURES);
+    let tours = [
+        fixtures.join("tours/zugspitze-mini.zip"),
+        fixtures.join("gpx/synthetic_two_segments.gpx"),
+    ];
+    Ok(Some(SelftestAccounts {
+        address,
+        codes,
+        tours: tours
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+        shot: std::env::var(SELFTEST_ACCOUNTS_SHOT_ENV).unwrap_or_else(|_| "account".into()),
+    }))
 }
 
 /// Copies `fixtures/regions/mini` into the regions folder of `data` before the

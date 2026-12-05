@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use core_maps::RegionStore;
-use core_storage::{Aborted, FlightRow, RecordingRow, Storage, StorageError};
+use core_storage::{Aborted, FlightRow, RecordingRow, Scope, Storage, StorageError};
 use core_track::{Activity, Segment, Track, TrackPoint, TrackStats};
 use flight_core::flight_data::{FlightData, altitude_source, flight_data};
 use flight_core::flight_recording::FlightRecording;
@@ -90,7 +90,7 @@ impl App {
         file_name: &str,
         mode: FlightMode,
     ) -> Result<FlightImport, AppError> {
-        import_flight_in(&self.shared, bytes, file_name, mode)
+        import_flight_in(&self.shared, bytes, file_name, mode, None)
     }
 
     /// The original file of the recording that gives a flight its track.
@@ -124,12 +124,16 @@ impl App {
     }
 }
 
-/// What [`App::import_flight_bytes`] does.
+/// What [`App::import_flight_bytes`] does, seeing the entries of `owner`;
+/// `None`: those of the scope of the app. A file whose recording is one of
+/// another owner is refused (`StorageError::OtherOwner`), and nothing of it
+/// is deleted.
 pub(crate) fn import_flight_in(
     shared: &Shared,
     bytes: &[u8],
     file_name: &str,
     mode: FlightMode,
+    owner: Option<Scope>,
 ) -> Result<FlightImport, AppError> {
     if bytes.len() as u64 > MAX_IGC_BYTES {
         return Err(AppError::FlightTooLarge);
@@ -142,14 +146,15 @@ pub(crate) fn import_flight_in(
     let data_dir = &shared.data_dir;
 
     let _files = shared.flight_files();
-    let known = shared.inner().storage.recording(id)?;
+    let known = shared.inner_as(owner).storage.recording(id)?;
     if let Some(known) = &known
         && let Some(import) = without_change(known, &row, mode)?
     {
         if !known.deleted && files::load(data_dir, known).is_err() {
             files::store(data_dir, id, bytes)?;
             // It may have waited for its original.
-            let storage = &mut shared.inner().storage;
+            let mut inner = shared.inner_as(owner);
+            let storage = &mut inner.storage;
             settled(data_dir, storage, |_| Ok(()))?;
             let now = storage.recording(id)?.filter(|now| !now.deleted);
             let flight = now.and_then(|now| now.flight);
@@ -169,13 +174,13 @@ pub(crate) fn import_flight_in(
         error,
         rolled_back: true,
     });
-    let stored = stored.and_then(|()| store_row(shared, &row, &recording, known.is_some()));
+    let stored = stored.and_then(|()| store_row(shared, &row, &recording, known.is_some(), owner));
     let unused = match &stored {
         Ok(import) => matches!(import, FlightImport::Deleted { .. }),
         Err(aborted) => is_new_file && aborted.rolled_back,
     };
     if unused {
-        files::remove_unused(data_dir, &mut shared.inner().storage, &[id]);
+        files::remove_unused(data_dir, &mut shared.inner_as(owner).storage, &[id]);
     }
     stored.map_err(|aborted| aborted.error)
 }
@@ -263,6 +268,7 @@ fn store_row(
     row: &RecordingRow,
     recording: &FlightRecording,
     recreate: bool,
+    owner: Option<Scope>,
 ) -> Result<FlightImport, Aborted<AppError>> {
     let mode = if recreate {
         FlightMode::Recreate
@@ -276,7 +282,7 @@ fn store_row(
             hook();
         }
     }
-    let mut inner = shared.inner();
+    let mut inner = shared.inner_as(owner);
     let store = |storage: &mut Storage| {
         if let Some(known) = storage.recording(row.id)? {
             if let Some(import) = without_change(&known, row, mode)? {

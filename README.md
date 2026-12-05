@@ -130,6 +130,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
 | `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Karten → Server**: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
 | `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Karten → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), das Menü, **Konto** (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
@@ -508,6 +509,8 @@ TOML-Datei, Vorlage `apps/server/server.example.toml`; Pfad mit `--config`:
 | `upload_key` | Schlüssel für Hochladen und Löschen | – (Pflicht, mindestens 32 Zeichen) |
 | `keep_old_hours` | wie lange eine ersetzte oder entfernte Version noch ausgeliefert wird | `24` |
 | `min_free_mb` | Platz, der auf dem Datenträger frei bleiben muss | `1024` |
+| `data` | Ordner der Konten-Datenbank (wird angelegt); ohne ihn gibt es keine Konten | – (aus) |
+| `public_url` | Adresse, unter der die Apps den Server erreichen, z. B. `http://10.8.0.1:8770`; kommt in die Einladungslinks | – |
 
 Der Schlüssel in der Vorlage ist absichtlich zu kurz; der Server startet damit nicht. Einen
 echten gibt der Server aus:
@@ -519,6 +522,12 @@ zerogrid-server new-key        # 64 Zeichen, in die Konfiguration als upload_key
 Fehlt ein Pflichteintrag oder ist der Ordner nicht beschreibbar, startet der Server nicht und
 nennt den Grund. Der Schlüssel erscheint nie im Protokoll.
 
+Beim Start nimmt der Server eine Sperre auf `<library>/.lock`. Läuft schon ein Server auf
+derselben Bibliothek, beendet sich der zweite mit Code 2 und
+„another zerogrid-server already serves this library“. Ist `listen` weder Loopback noch eine
+private Adresse (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16, `fc00::/7`, `fe80::/10`),
+schreibt er eine Warnung nach stderr; das gilt auch für `0.0.0.0` und `::`.
+
 ### Starten
 
 ```bash
@@ -528,7 +537,10 @@ zerogrid-server --config /etc/zerogrid/server.toml
 `SIGTERM` oder Strg-C beenden ihn sauber. Das Protokoll steht auf der Standardausgabe: eine
 Zeile pro Anfrage (Zeit, Methode, Pfad, Status, Bytes, Dauer in ms), ohne Kopfzeilen.
 
-Als Dienst unter systemd (Benutzer `zerogrid`, Bibliothek `/var/lib/zerogrid`):
+Als Dienst unter systemd (Benutzer `zerogrid`, Bibliothek `/var/lib/zerogrid`). Das Programm
+`zerogrid-server` ist die unter [Bauen](#bauen) entstandene Datei (aus
+`target/x86_64-unknown-linux-musl/release/`), `server.toml` eine Kopie von
+`apps/server/server.example.toml` mit eigenem `upload_key` und eigenem `listen`:
 
 ```bash
 sudo useradd --system --home /var/lib/zerogrid --create-home --shell /usr/sbin/nologin zerogrid
@@ -539,7 +551,8 @@ sudo install -m 0644 apps/server/zerogrid-server.service /etc/systemd/system/
 sudo systemctl enable --now zerogrid-server
 ```
 
-Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`); steht `library` woanders,
+Die Unit schreibt nur nach `/var/lib/zerogrid` (`ReadWritePaths=`). Dort liegen `library`
+und, wie in der Vorlage, `data` (`/var/lib/zerogrid/data`); steht einer der beiden woanders,
 muss die Zeile angepasst werden. Beim Start und stündlich löscht der Server Versionen, die
 länger als `keep_old_hours` ersetzt oder entfernt sind, und Uploads, an denen sieben Tage
 nichts passiert ist.
@@ -547,6 +560,91 @@ Die Unit startet erst nach `time-sync.target`: Mit leerer Uhrenbatterie bootet d
 einer Uhr in der Vergangenheit, und der Sprung beim Stellen der Uhr ließe ersetzte Versionen
 sofort statt nach `keep_old_hours` löschen und offene Uploads veraltet aussehen. Bis die Uhr
 wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-time-wait-sync`.
+
+### Konten
+
+Mit dem Eintrag `data` richtet der Server Konten ein; ohne ihn bleibt er eine reine
+Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank `zerogrid.sqlite`. **Zu sichern
+ist dieser Ordner `data`** (am sichersten kopiert man ihn, während der Server gestoppt ist).
+Unter systemd muss er innerhalb von `ReadWritePaths=` der Unit liegen, wie in der Vorlage
+`/var/lib/zerogrid/data`; die Bibliothek fasst dort nur ihre Ordner `packages` und `uploads`
+an. Am Server liegen von Passwörtern, Gerätezugängen und Codes nur Hashes.
+
+**Den Ordner `data` nie verlieren oder ersetzen.** Die Konten in Base und Trail hängen an den
+Nutzern in diesem Ordner. Startet der Server unter derselben Adresse mit einem anderen oder
+leeren `data`, kennt er die Geräte nicht mehr: Base verliert den Zugang, und eine neue
+Anmeldung legt einen neuen Nutzer mit anderer Kennung an. Was Base unter dem alten Konto
+übernommen hat, lässt sich dann in der App nicht mehr öffnen. Für bestehende Konten deshalb nie
+mit einem frischen `data` unter derselben Adresse starten, sondern die Sicherung zurückspielen.
+Zum Ausprobieren einen Testserver nehmen, dessen `data` danach weggeworfen wird, und dazu eine
+Kopie des Datenordners von Base.
+
+**Auch Konten gehören nicht ins Internet.** Passwörter und Zugänge gehen ohne TLS über das
+Netz; der Server gehört nur ins Heimnetz oder ins VPN.
+
+Konten verwaltet der Betreiber auf der Kommandozeile, auch während der Server läuft:
+
+```bash
+zerogrid-server --config /etc/zerogrid/server.toml user add alex --display Alex
+# ABCD-EFGH-JKLM
+# zerogrid://invite?v=1&server=http%3A%2F%2F10.8.0.1%3A8770%2F&code=ABCDEFGHJKLM
+# valid for 7 days
+```
+
+Die erste Zeile ist der Einladungscode, die zweite derselbe Code als Link (mit der Adresse aus
+`public_url`, falls gesetzt). Der Code gilt einmal und sieben Tage. Alex gibt ihn in der App
+unter **Konto** zusammen mit einem selbst gewählten Passwort (mindestens 8 Zeichen) ein; dabei
+entsteht das erste Gerät. Ohne `--display` ist der Anzeigename der Anmeldename (`a-z`, `0-9`,
+`.`, `_`, `-`, 2 bis 32 Zeichen).
+
+| Befehl | Wirkung |
+|---|---|
+| `user add <name> [--display <Name>]` | legt das Konto an und gibt Code und Link aus |
+| `user invite <name>` | neuer Code; frühere offene Codes des Kontos enden |
+| `user list` | je Konto eine Zeile, durch Tabulator getrennt: Anmeldename, Anzeigename, Zahl der Geräte, `disabled` und/oder `no password` |
+| `user disable <name>` / `user enable <name>` | sperrt alle Zugänge des Kontos bzw. gibt sie wieder frei; gelöscht wird nichts |
+
+**Passwort vergessen:** `user invite <name>` und den neuen Code weitergeben. Beim Einlösen
+setzt der Nutzer ein neues Passwort; angemeldete Geräte bleiben angemeldet.
+
+Fehler (unbekannter Name, Name vergeben, ungültiger Name, kein `data`) stehen als Satz auf
+stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht; der Platz je Nutzer
+in `user list` kommt später mit dem Abgleich.
+
+### Konten in Base
+
+Solange Base kein Konto kennt, arbeitet es wie bisher ohne Anmeldung. Hat der Server unter
+**Karten → Server** Konten, stehen unter der Statuszeile „Konto anmelden“ und „Einladung
+einlösen“. Die Adresse ist dieselbe wie zum Veröffentlichen; Konten nutzen davon nur Schema,
+Rechner und Port.
+
+- **Erste Anmeldung:** Liegen schon Touren, Routen oder Flüge auf dem Rechner, fragt Base, ob
+  sie künftig zu diesem Konto gehören („Übernehmen“). **Das lässt sich nicht zurücknehmen;
+  vorher den Datenordner sichern.** Ein zweites Konto übernimmt nichts.
+- **Anmeldeseite:** Sobald es ein Konto gibt, beginnt Base mit „Wer bist du?“: Konto wählen,
+  Passwort, Enter. Karte, Listen und Tasten dahinter sind gesperrt. „Anderes Konto anmelden“
+  (Anmeldename und Passwort) und „Einladung einlösen“ fügen weitere Konten hinzu.
+- **Wechseln:** Oben rechts steht der Name; das Menü hat „Konto“ und „Abmelden“. Abmelden
+  speichert vorher Notizen, Flugbuch und Namen wie beim Schließen und fragt, wenn eine geplante
+  Route nicht gespeichert ist. Danach ist niemand angemeldet; jeder sieht nur seine Touren,
+  Flüge, Routen, Rückfragen und gekoppelten Geräte.
+- **Ohne Server:** Ist der Server nicht erreichbar, prüft Base das Passwort mit dem bei der
+  letzten Anmeldung gespeicherten Prüfwert und sagt das unter **Konto**. Gehört das Konto zu
+  einer anderen Adresse als der eingestellten, prüft Base nur hier und nennt den anderen
+  Server.
+- **Konto:** Name, Server, die Geräte des Kontos (andere lassen sich abmelden), „Gerät
+  hinzufügen“ (QR-Code und Code für das Handy, gilt 10 Minuten) und „Passwort ändern“.
+
+**Das Passwort ist Sichtschutz:** Die Daten beider Nutzer liegen unverschlüsselt im selben
+Ordner. Wer die Dateien öffnen kann, sieht alles.
+
+**Heimnetz-Freigabe:** Die [Freigabe im Heimnetz](#im-heimnetz-freigeben) fragt nach keiner
+Anmeldung. Jedes Handy im Heimnetz bekommt die Routen des Kontos, das gerade in Base angemeldet
+ist, auch das Handy des anderen Nutzers. Ist niemand angemeldet, etwa nach jedem Start von
+Base, bekommt es keine Routen. Karten gibt die Freigabe immer an alle.
+
+Die Konten in Base hängen am Ordner `data` des Servers: Geht er verloren oder wird er ersetzt,
+lässt sich das Übernommene nicht mehr öffnen (siehe [Konten](#konten)).
 
 ### Auf den Server veröffentlichen
 

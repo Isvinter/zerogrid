@@ -1,3 +1,5 @@
+use core_storage::{OwnedCounts, StorageError};
+use core_sync::error::SyncError;
 pub use core_transfer::TransferError;
 use flight_core::flight_recording::RecordingError;
 use thiserror::Error;
@@ -96,12 +98,37 @@ pub enum AppError {
     /// deletes it after its waiting time.
     #[error("the server still keeps another package of this version")]
     PublishVersionBlocked,
+    /// The entries without owner would become those of the account; the
+    /// user has to agree first.
+    #[error("{} tours, {} routes and {} flights would be taken over", .0.tours, .0.routes, .0.flights)]
+    ClaimNeeded(OwnedCounts),
+    #[error("another account is signed in on this device")]
+    OtherAccountOnDevice,
+    #[error("no server address is set")]
+    NoServerAddress,
+    #[error("no account is signed in")]
+    NotSignedIn,
+    /// The server signed this device out of the account.
+    #[error("this device was signed out at the server")]
+    AccountGone,
+    #[error("the account is disabled")]
+    AccountDisabled,
+    #[error("wrong password")]
+    WrongPassword,
+    /// The server cannot be reached, and the password was never checked on
+    /// this device.
+    #[error("the password cannot be checked without the server")]
+    NoLocalPassword,
+    #[error(transparent)]
+    Sync(SyncError),
 }
 
 impl AppError {
     /// Stable identifier, used by user interfaces to pick a translated message.
     pub fn code(&self) -> &'static str {
         match self {
+            AppError::Storage(StorageError::NoOwner) => "account_not_signed_in",
+            AppError::Storage(StorageError::OtherOwner) => "other_account_entry",
             AppError::Storage(_) => "storage",
             AppError::Gpx(_) => "gpx",
             AppError::Track(_) => "track",
@@ -151,7 +178,36 @@ impl AppError {
             AppError::PublishCancelled => "publish_cancelled",
             AppError::PublishEmptyRegion => "publish_empty_region",
             AppError::PublishVersionBlocked => "publish_version_blocked",
+            AppError::ClaimNeeded(_) => "account_claim_needed",
+            AppError::OtherAccountOnDevice => "account_other_on_device",
+            AppError::NoServerAddress => "account_no_server",
+            AppError::NotSignedIn => "account_not_signed_in",
+            AppError::AccountGone => "account_gone",
+            AppError::AccountDisabled => "account_disabled",
+            AppError::WrongPassword => "account_wrong_password",
+            AppError::NoLocalPassword => "account_no_local_password",
+            AppError::Sync(e) => sync_code(e),
         }
+    }
+}
+
+/// Codes of what the server answered: `sync_` and the kind.
+fn sync_code(error: &SyncError) -> &'static str {
+    match error {
+        SyncError::BadAddress => "sync_bad_address",
+        SyncError::Unreachable => "sync_unreachable",
+        SyncError::NotAServer => "sync_not_a_server",
+        SyncError::AccountsOff => "sync_accounts_off",
+        SyncError::WrongCredentials => "sync_wrong_credentials",
+        SyncError::InvalidCode => "sync_invalid_code",
+        SyncError::ExpiredCode => "sync_expired_code",
+        SyncError::WeakPassword => "sync_weak_password",
+        SyncError::TooManyAttempts { .. } => "sync_too_many_attempts",
+        SyncError::SignedOut => "sync_signed_out",
+        SyncError::Disabled => "sync_disabled",
+        SyncError::NotFound => "sync_not_found",
+        SyncError::Unsupported => "sync_unsupported",
+        SyncError::Server(_) => "sync_server",
     }
 }
 

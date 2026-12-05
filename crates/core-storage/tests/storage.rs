@@ -387,7 +387,11 @@ fn migration_4_keeps_old_segments() {
          DROP TABLE transfer_sent;
          DROP TABLE flights;
          DROP TABLE flight_recordings;
-         DROP TABLE flight_apart;",
+         DROP TABLE flight_apart;
+         DROP INDEX tracks_owner;
+         ALTER TABLE tracks DROP COLUMN owner;
+         ALTER TABLE routes DROP COLUMN owner;
+         DROP TABLE accounts;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 3).unwrap();

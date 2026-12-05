@@ -452,7 +452,8 @@ impl Shared {
     }
 
     /// Deletes the packages without an upload and the unfinished ones. Nobody
-    /// may be sending.
+    /// may be sending. Whose the tours are does not matter: a package stays
+    /// while its tour is there, also while nobody is signed in.
     pub(super) fn delete_leftovers(&self) -> Result<(), AppError> {
         let files = match fs::read_dir(self.outbox_dir()) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -463,7 +464,8 @@ impl Shared {
         let mut needed = HashSet::new();
         if let Some(base) = storage.paired_base()? {
             for row in storage.list_transfer_sent(base.base_id)? {
-                let live = storage.track_presence(row.tour_id)? == Presence::Live;
+                let presence = storage.track_presence_of_all_owners(row.tour_id)?;
+                let live = presence == Presence::Live;
                 if live && Entry::read(Some(&row)).upload.is_some() {
                     needed.insert(row.tour_id);
                 }
@@ -768,9 +770,59 @@ pub(super) fn statuses(shared: &Shared, tours: &[Uuid]) -> Result<Vec<TourTransf
 
 #[cfg(test)]
 mod tests {
+    use core_storage::{PairedBaseRow, Scope, TrackState};
     use core_track::Activity;
 
     use super::*;
+
+    struct Quiet;
+
+    impl crate::AppListener for Quiet {
+        fn on_position(&self, _: &core_location::Fix) {}
+        fn on_recording(&self, _: &crate::RecordingStatus) {}
+        fn on_source_status(&self, _: &core_location::SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    #[test]
+    fn leftovers_keep_the_packages_of_every_owner() {
+        let dir = std::env::temp_dir().join(format!("core-app-outbox-owners-{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let app = crate::App::open(&dir.join("app.sqlite"), Arc::new(Quiet)).unwrap();
+        let shared = &app.shared;
+        let alex = Scope::Owner(Uuid::from_u128(0xa1));
+        let tour = {
+            let mut inner = shared.inner_as(Some(alex));
+            let storage = &mut inner.storage;
+            let tour = storage
+                .create_track(None, Activity::Hike, TrackState::Finished, 1)
+                .unwrap();
+            let base = PairedBaseRow {
+                base_id: Uuid::now_v7(),
+                device_id: Uuid::now_v7(),
+                key: [1; 32],
+                address: "http://127.0.0.1:1/".into(),
+                paired_at: 0,
+            };
+            storage.save_paired_base(&base).unwrap();
+            let row = entry().to_row(base.base_id, tour).unwrap();
+            storage.save_transfer_sent(&row).unwrap();
+            tour
+        };
+        fs::create_dir_all(shared.outbox_dir()).unwrap();
+        fs::write(shared.package_of(tour), b"x").unwrap();
+        for scope in [Scope::Nobody, Scope::Owner(Uuid::from_u128(0xb2)), alex] {
+            shared.inner().storage.set_scope(scope);
+            shared.delete_leftovers().unwrap();
+            assert!(shared.package_of(tour).exists(), "{scope:?}");
+        }
+        shared.inner().storage.delete_track(tour, 2).unwrap();
+        shared.inner().storage.set_scope(Scope::Nobody);
+        shared.delete_leftovers().unwrap();
+        assert!(!shared.package_of(tour).exists());
+        drop(app);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn marks(media: &[u128]) -> TourMarks {
         TourMarks {

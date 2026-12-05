@@ -1,3 +1,4 @@
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
@@ -5,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use core_gpx::{GpxDocument, parse_gpx, write_gpx};
 use core_location::{Fix, FixSink, LocationConfig, LocationSource, SourceStatus};
-use core_storage::{Storage, TrackRecord, TrackState};
+use core_storage::{Scope, Storage, TrackRecord, TrackState};
 use core_track::{
     Activity, Recorder, RecorderState, RestParams, SegmentReason, StatsParams, Track, TrackStats,
     compute_section_stats,
@@ -148,6 +149,9 @@ pub(crate) struct Shared {
     pub(crate) guide_told: Mutex<()>,
     /// Numbers the guides started; a fix taken in by an older one is dropped.
     pub(crate) guide_generation: AtomicU64,
+    /// Counts the changes of the scope of the storage, which happen under
+    /// `inner`; a pairing code made before the last one is void.
+    pub(crate) scope_changes: AtomicU64,
     /// See `receive/uploads.rs`.
     pub(crate) upload_locks: IdLocks,
     /// See `receive/import.rs`.
@@ -178,7 +182,9 @@ pub(crate) type BeforeCommit = Box<dyn FnOnce(&mut Storage) + Send>;
 pub(crate) type LastingHook = Box<dyn FnOnce() -> Result<(), AppError> + Send>;
 
 pub(crate) struct Inner {
+    /// Its scope is whose entries the app sees, see `accounts.rs`.
     pub(crate) storage: Storage,
+    pub(crate) account_state: crate::accounts::AccountState,
     pub(crate) last_fix: Option<Fix>,
     recording: Option<ActiveRecording>,
     /// Rest detection for recordings; off unless the app turns it on.
@@ -267,9 +273,62 @@ fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
         .collect()
 }
 
+/// [`Shared::inner`] whose storage sees another scope until this is dropped.
+pub(crate) struct ScopedInner<'a> {
+    guard: MutexGuard<'a, Inner>,
+    /// The scope to restore; `None` if it was not changed.
+    old: Option<Scope>,
+}
+
+impl ScopedInner<'_> {
+    /// Sees `scope` from now on, until dropped.
+    pub(crate) fn act_as(&mut self, scope: Scope) {
+        let old = self.guard.storage.scope();
+        self.old.get_or_insert(old);
+        self.guard.storage.set_scope(scope);
+    }
+}
+
+impl Deref for ScopedInner<'_> {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.guard
+    }
+}
+
+impl DerefMut for ScopedInner<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.guard
+    }
+}
+
+impl Drop for ScopedInner<'_> {
+    fn drop(&mut self) {
+        if let Some(old) = self.old {
+            self.guard.storage.set_scope(old);
+        }
+    }
+}
+
 impl Shared {
     pub(crate) fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Like `inner`, seeing the entries of `scope` while it is held, such as
+    /// those of the owner of a device that sends something; `None` is the
+    /// scope of the app. Nobody else sees the change: it is undone before
+    /// the lock is free.
+    pub(crate) fn inner_as(&self, scope: Option<Scope>) -> ScopedInner<'_> {
+        let mut inner = ScopedInner {
+            guard: self.inner(),
+            old: None,
+        };
+        if let Some(scope) = scope {
+            inner.act_as(scope);
+        }
+        inner
     }
 
     /// Held by whoever reads or changes the files of flights or the rows of
@@ -461,8 +520,14 @@ impl App {
             .map_err(|e| AppError::MediaFile(format!("cannot create the media folder: {e}")))?;
         let regions_dir = data_dir.join("regions");
         let definitions_dir = data_dir.join("region-defs");
+        let mut storage = Storage::open(db_path)?;
+        // With accounts on the device, nobody is signed in after opening.
+        if !storage.list_accounts()?.is_empty() {
+            storage.set_scope(Scope::Nobody);
+        }
         let inner = Inner {
-            storage: Storage::open(db_path)?,
+            storage,
+            account_state: crate::accounts::AccountState::default(),
             last_fix: None,
             recording: None,
             rest_detection: None,
@@ -479,6 +544,7 @@ impl App {
                 guide_turn: Mutex::new(()),
                 guide_told: Mutex::new(()),
                 guide_generation: AtomicU64::new(0),
+                scope_changes: AtomicU64::new(0),
                 upload_locks: IdLocks::default(),
                 imports: ImportQueue::default(),
                 sending: crate::transfer::Sending::default(),

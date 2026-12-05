@@ -23,6 +23,8 @@ export interface PublishPanelHost {
   changed(): void;
   confirm(text: string): Promise<boolean>;
   showError(error: unknown): void;
+  /** "Konto anmelden" or "Einladung einlösen" while this computer has no account. */
+  openSignIn(mode: "other" | "invite"): void;
 }
 
 /** What the row of an installed region shows of the server; see `stateOf`. */
@@ -82,11 +84,22 @@ export class PublishPanel {
   /** Being removed from the server. */
   private readonly removing = new Set<string>();
 
+  /** This computer has no account yet: the server may offer to sign in. */
+  private noAccount = false;
+
   /** In self-tests: answers the questions instead of a dialog. */
   autoConfirm: ((question: string) => boolean) | null = null;
 
   constructor(private readonly host: PublishPanelHost) {
     $("publish-check").addEventListener("click", () => void this.check());
+    $("account-first-login").addEventListener("click", () => this.host.openSignIn("other"));
+    $("account-first-invite").addEventListener("click", () => this.host.openSignIn("invite"));
+  }
+
+  /** Whether this computer has no account; only then are the links to sign in shown. */
+  setNoAccount(none: boolean): void {
+    this.noAccount = none;
+    this.renderSection();
   }
 
   async listen(): Promise<void> {
@@ -337,6 +350,8 @@ export class PublishPanel {
     key.placeholder = this.status?.key_set ? t("publish.key_saved") : "";
     $<HTMLButtonElement>("publish-check").disabled = this.checking;
     $("publish-status").textContent = this.checking ? t("publish.checking") : this.statusText();
+    const offered = this.status !== null && this.status.address !== "" && this.status.accounts;
+    $("account-first").hidden = this.checking || !this.noAccount || !offered;
     this.renderServerOnly();
   }
 

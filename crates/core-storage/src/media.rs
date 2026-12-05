@@ -149,6 +149,8 @@ impl Storage {
     }
 
     /// Stores a medium under a given id, e.g. from an imported package.
+    /// [`StorageError::OtherOwner`] if the id is taken by a medium of another
+    /// owner's track.
     pub fn add_media_with_id(
         &mut self,
         id: Uuid,
@@ -160,6 +162,9 @@ impl Storage {
         self.require_track(media.track_id)?;
         if let Some(segment) = media.segment_id {
             self.require_segment_of(segment, media.track_id)?;
+        }
+        if self.media_of_any(id)? && !self.media_known(id)? {
+            return Err(StorageError::OtherOwner);
         }
         self.conn.execute(
             "INSERT INTO track_media (id, track_id, segment_id, kind, source, time_ms, lat, lon,
@@ -198,6 +203,19 @@ impl Storage {
 
     /// Whether a medium with this id exists, deleted ones (tombstones) included.
     pub fn media_known(&self, id: Uuid) -> Result<bool, StorageError> {
+        let sql = format!(
+            "SELECT 1 FROM track_media WHERE id = ?1 AND {}",
+            self.scope.owns_track("track_id")
+        );
+        let found: Option<i64> = self
+            .conn
+            .query_row(&sql, [id], |row| row.get(0))
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Like [`Storage::media_known`], whoever owns it.
+    fn media_of_any(&self, id: Uuid) -> Result<bool, StorageError> {
         let found: Option<i64> = self
             .conn
             .query_row("SELECT 1 FROM track_media WHERE id = ?1", [id], |row| {
@@ -220,8 +238,11 @@ impl Storage {
         }
         self.update_track(
             id,
-            "UPDATE track_media SET segment_id = ?2, updated_at = ?3, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET segment_id = ?2, updated_at = ?3, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns_track("track_id")
+            ),
             params![id, segment, now_ms],
         )
     }
@@ -230,9 +251,12 @@ impl Storage {
     pub fn move_media(&mut self, from: Uuid, to: Uuid, now_ms: i64) -> Result<(), StorageError> {
         self.require_track(to)?;
         self.conn.execute(
-            "UPDATE track_media SET track_id = ?2, segment_id = NULL, updated_at = ?3,
-                 rev = rev + 1
-             WHERE track_id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET track_id = ?2, segment_id = NULL, updated_at = ?3,
+                     rev = rev + 1
+                 WHERE track_id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns_track("track_id")
+            ),
             params![from, to, now_ms],
         )?;
         Ok(())
@@ -242,8 +266,11 @@ impl Storage {
     pub fn clear_media_file(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
         self.update_track(
             id,
-            "UPDATE track_media SET file = NULL, updated_at = ?2, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET file = NULL, updated_at = ?2, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns_track("track_id")
+            ),
             params![id, now_ms],
         )
     }
@@ -252,16 +279,21 @@ impl Storage {
     pub fn set_media_original_name(&mut self, id: Uuid, name: &str) -> Result<(), StorageError> {
         self.update_track(
             id,
-            "UPDATE track_media SET original_name = ?2, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET original_name = ?2, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns_track("track_id")
+            ),
             params![id, name],
         )
     }
 
     /// A medium that is not deleted.
     pub fn media(&self, id: Uuid) -> Result<MediaRecord, StorageError> {
-        let sql =
-            format!("SELECT {MEDIA_COLUMNS} FROM track_media WHERE id = ?1 AND deleted_at IS NULL");
+        let sql = format!(
+            "SELECT {MEDIA_COLUMNS} FROM track_media WHERE id = ?1 AND deleted_at IS NULL AND {}",
+            self.scope.owns_track("track_id")
+        );
         let raw = self.conn.query_row(&sql, [id], RawMedia::read).optional()?;
         raw.ok_or(StorageError::NotFound(id))?.into_record()
     }
@@ -269,8 +301,10 @@ impl Storage {
     /// The media of a track that are not deleted, by time; those without a time last.
     pub fn list_media(&self, track: Uuid) -> Result<Vec<MediaRecord>, StorageError> {
         let sql = format!(
-            "SELECT {MEDIA_COLUMNS} FROM track_media WHERE track_id = ?1 AND deleted_at IS NULL
-             ORDER BY time_ms IS NULL, time_ms, created_at, id"
+            "SELECT {MEDIA_COLUMNS} FROM track_media
+             WHERE track_id = ?1 AND deleted_at IS NULL AND {}
+             ORDER BY time_ms IS NULL, time_ms, created_at, id",
+            self.scope.owns_track("track_id")
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([track], RawMedia::read)?;
@@ -287,8 +321,11 @@ impl Storage {
     ) -> Result<(), StorageError> {
         self.update_track(
             id,
-            "UPDATE track_media SET text = ?2, transcribed = ?3, updated_at = ?4, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET text = ?2, transcribed = ?3, updated_at = ?4, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns_track("track_id")
+            ),
             params![id, text, transcribed, now_ms],
         )
     }
@@ -297,8 +334,11 @@ impl Storage {
     pub fn delete_media(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
         self.update_track(
             id,
-            "UPDATE track_media SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
-             WHERE id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns_track("track_id")
+            ),
             params![id, now_ms],
         )
     }
@@ -306,9 +346,10 @@ impl Storage {
     /// The ids of the segments of a track, in order; the position is the
     /// index of the section, as in [`Storage::load_track`].
     pub fn segment_ids(&self, track: Uuid) -> Result<Vec<Uuid>, StorageError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM track_segments WHERE track_id = ?1 ORDER BY seq")?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id FROM track_segments WHERE track_id = ?1 AND {} ORDER BY seq",
+            self.scope.owns_track("track_id")
+        ))?;
         let rows = stmt.query_map([track], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

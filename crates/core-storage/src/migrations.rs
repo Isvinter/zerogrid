@@ -207,6 +207,22 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (recording_id, track_id)
     ) STRICT;
     ",
+    // 9: owners. NULL is no account: entries of a device that never signed in.
+    // What hangs on a track (sections, points, media, flights) belongs to the
+    // track's owner. `accounts` are those that signed in on this device.
+    "
+    ALTER TABLE tracks ADD COLUMN owner BLOB;
+    ALTER TABLE routes ADD COLUMN owner BLOB;
+    ALTER TABLE flight_recordings ADD COLUMN owner BLOB;
+    ALTER TABLE transfer_devices ADD COLUMN owner BLOB;
+    ALTER TABLE transfer_uploads ADD COLUMN owner BLOB;
+    CREATE INDEX tracks_owner ON tracks (owner);
+    CREATE TABLE accounts (
+        user_id BLOB PRIMARY KEY NOT NULL, login TEXT NOT NULL, display TEXT NOT NULL,
+        server TEXT NOT NULL, device_id BLOB NOT NULL, token TEXT, verifier TEXT,
+        cursor INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL, last_login_at INTEGER
+    ) STRICT;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -214,12 +230,19 @@ pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
 }
 
 pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
+    migrate_to(conn, MIGRATIONS.len())
+}
+
+/// Migrates up to schema version `target`, which tests of older migrations
+/// stop at.
+fn migrate_to(conn: &mut Connection, target: usize) -> Result<(), StorageError> {
     let supported = MIGRATIONS.len() as u32;
     let found = schema_version(conn)?;
     if found > supported {
         return Err(StorageError::SchemaTooNew { found, supported });
     }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(found as usize) {
+    let steps = MIGRATIONS.iter().enumerate().take(target);
+    for (index, sql) in steps.skip(found as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", index as u32 + 1)?;
@@ -305,7 +328,7 @@ mod tests {
             assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
         }
 
-        migrate(&mut conn).unwrap();
+        migrate_to(&mut conn, 8).unwrap();
         assert_eq!(schema_version(&conn).unwrap(), 8);
         let after = snapshot(&conn);
         for row in &before {
@@ -322,5 +345,80 @@ mod tests {
         }
         // Only new tables and what SQLite makes for them: no row of an old table.
         assert!(added.iter().all(|r| !r.contains(": ")), "{added:?}");
+    }
+
+    #[test]
+    fn migration_9_only_adds() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (index, sql) in MIGRATIONS.iter().take(8).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", index as u32 + 1)
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO tracks (id, name, activity, state, created_at, updated_at)
+                 VALUES (x'01', 'Flight', 'flight', 'finished', 5, 6);
+             INSERT INTO track_media (id, track_id, kind, source, file, created_at, updated_at)
+                 VALUES (x'03', x'01', 'photo', 'camera', 'media/a.jpg', 5, 6);
+             INSERT INTO routes (id, name, profile, distance_m, plan_json, created_at, updated_at)
+                 VALUES (x'04', 'Route', 'hike', 1.5, '{}', 5, 6);
+             INSERT INTO flights (track_id, by_hand, confirmed, edited_at)
+                 VALUES (x'01', 0, 1, 7);
+             INSERT INTO flight_recordings (id, sha256, track_id, waiting, deleted, file_name,
+                     damaged, first_ms, last_ms, detected_start_ms, detected_end_ms, note)
+                 VALUES (x'05', x'aa', x'01', 0, 0, 'a.igc', 0, 1, 9, 2, 8, '');
+             INSERT INTO transfer_devices (id, installation_id, name, key, paired_at)
+                 VALUES (x'06', x'07', 'Phone', x'bb', 5);
+             INSERT INTO transfer_uploads (id, device_id, device_name, kind, item_id, size,
+                     sha256, received, state_json, created_at, updated_at)
+                 VALUES (x'08', x'06', 'Phone', 'tour', x'01', 3, x'cc', 3, '{}', 5, 6);
+             INSERT INTO settings (key, value, updated_at) VALUES ('unit', 'metric', 5);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+        let owned = [
+            "tracks",
+            "routes",
+            "flight_recordings",
+            "transfer_devices",
+            "transfer_uploads",
+        ];
+        for table in owned.iter().chain(&["flights", "track_media", "settings"]) {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 9);
+        let after = snapshot(&conn);
+        let mut expected = Vec::new();
+        for row in &before {
+            let table = owned
+                .iter()
+                .find(|t| row.starts_with(&format!("table|{t}|")));
+            if let Some(table) = table {
+                // The statement SQLite keeps names the new column, nothing else changed.
+                let altered = after
+                    .iter()
+                    .find(|r| r.starts_with(&format!("table|{table}|")))
+                    .unwrap();
+                assert_eq!(&altered.replacen(", owner BLOB", "", 1), row, "{table}");
+                expected.push(altered.clone());
+            } else if owned.iter().any(|t| row.starts_with(&format!("{t}: "))) {
+                // An old row keeps its values; it has no owner yet.
+                expected.push(format!("{row},Null"));
+            } else {
+                expected.push(row.clone());
+            }
+        }
+        for row in &expected {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+        let mut added: Vec<String> = after
+            .iter()
+            .filter(|r| !expected.contains(r))
+            .map(|r| r.split('|').take(2).collect::<Vec<_>>().join("|"))
+            .collect();
+        added.sort_unstable();
+        assert_eq!(added, ["index|tracks_owner", "table|accounts"]);
     }
 }

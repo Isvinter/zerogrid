@@ -1,83 +1,160 @@
-use core_app::AppError;
+use core_app::{AppError, OwnedCounts, SyncError};
 use core_storage::StorageError;
 use serde::Serialize;
 
 /// Error as the frontend sees it: a stable code for translation plus details.
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandError {
     pub code: &'static str,
     pub message: String,
+    /// With `claim_needed`: what a first sign-in would take over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim: Option<OwnedCounts>,
+    /// With `too_many_attempts`: seconds until the next try.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_s: Option<u64>,
 }
 
 impl From<AppError> for CommandError {
     fn from(e: AppError) -> Self {
-        let code = match e {
-            // Not trouble with the database: the page reads its list again.
-            AppError::Storage(StorageError::NotFound(_)) => "not_found",
-            _ => e.code(),
-        };
-        Self {
-            code,
-            message: e.to_string(),
+        let mut error = Self::new(code_of(&e), e.to_string());
+        match e {
+            AppError::ClaimNeeded(counts) => error.claim = Some(counts),
+            AppError::Sync(SyncError::TooManyAttempts { retry_after_s }) => {
+                error.retry_after_s = Some(retry_after_s);
+            }
+            _ => {}
         }
+        error
+    }
+}
+
+/// The code the page knows `e` by. Every variant is named, so that a new one
+/// cannot go without a code of its own: the accounts and the server have
+/// codes for the page here, the rest keep those of the core.
+fn code_of(e: &AppError) -> &'static str {
+    match e {
+        // Not trouble with the database: the page reads its list again.
+        AppError::Storage(StorageError::NotFound(_)) => "not_found",
+        AppError::Storage(StorageError::NoOwner) | AppError::NotSignedIn => "not_signed_in",
+        AppError::Storage(StorageError::OtherOwner) => "other_account_entry",
+        AppError::ClaimNeeded(_) => "claim_needed",
+        AppError::OtherAccountOnDevice => "other_account_on_device",
+        AppError::NoServerAddress => "no_server_address",
+        AppError::AccountGone => "account_gone",
+        AppError::AccountDisabled => "account_disabled",
+        AppError::WrongPassword => "wrong_password",
+        AppError::NoLocalPassword => "no_local_password",
+        AppError::Sync(e) => sync_code(e),
+        AppError::Storage(_)
+        | AppError::Gpx(_)
+        | AppError::Track(_)
+        | AppError::Location(_)
+        | AppError::Maps(_)
+        | AppError::Routing(_)
+        | AppError::RoutePlan(_)
+        | AppError::RouteImport(_)
+        | AppError::NoRoutePlanned
+        | AppError::NoCatalog
+        | AppError::NoRecording
+        | AppError::RecordingActive
+        | AppError::NothingInterrupted
+        | AppError::ActivityRequired
+        | AppError::FlightActivity
+        | AppError::FlightInvalid(_)
+        | AppError::FlightRecording(_)
+        | AppError::FlightTooLarge
+        | AppError::FlightQuestionChanged
+        | AppError::FlightFile(_)
+        | AppError::FlightExportFolder
+        | AppError::InvalidSection
+        | AppError::InvalidMedia
+        | AppError::MediaFile(_)
+        | AppError::MediaNoSpace(_)
+        | AppError::MediaEntry(_)
+        | AppError::ExportNoSpace
+        | AppError::Export(_)
+        | AppError::TourPackage(_)
+        | AppError::SearchCategory(_)
+        | AppError::Transfer(_)
+        | AppError::PublishNoServer
+        | AppError::PublishUnreachable
+        | AppError::PublishNotAServer
+        | AppError::PublishWrongKey
+        | AppError::PublishServerNewer
+        | AppError::PublishNoSpace { .. }
+        | AppError::PublishRegionChanged(_)
+        | AppError::PublishRejected(_)
+        | AppError::PublishCancelled
+        | AppError::PublishEmptyRegion
+        | AppError::PublishVersionBlocked => e.code(),
+    }
+}
+
+/// What the account server answered.
+fn sync_code(e: &SyncError) -> &'static str {
+    match e {
+        SyncError::BadAddress => "bad_address",
+        SyncError::Unreachable => "unreachable",
+        SyncError::NotAServer => "not_a_server",
+        SyncError::AccountsOff => "accounts_off",
+        SyncError::WrongCredentials => "wrong_credentials",
+        SyncError::InvalidCode => "invalid_code",
+        SyncError::ExpiredCode => "expired_code",
+        SyncError::WeakPassword => "weak_password",
+        SyncError::TooManyAttempts { .. } => "too_many_attempts",
+        SyncError::SignedOut => "signed_out",
+        SyncError::Disabled => "disabled",
+        SyncError::NotFound => "server_not_found",
+        SyncError::Unsupported => "server_unsupported",
+        SyncError::Server(_) => "server_error",
     }
 }
 
 impl From<region_builder::BuildError> for CommandError {
     fn from(e: region_builder::BuildError) -> Self {
-        Self {
-            code: e.code(),
-            message: e.to_string(),
-        }
+        Self::new(e.code(), e.to_string())
     }
 }
 
 impl CommandError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            claim: None,
+            retry_after_s: None,
+        }
+    }
+
     /// A background task of a command did not run to completion.
     pub fn task(e: &dyn std::fmt::Display) -> Self {
-        Self {
-            code: "unknown",
-            message: e.to_string(),
-        }
+        Self::new("unknown", e.to_string())
     }
 
     /// The share server cannot listen on `port`, mostly because it is taken.
     pub fn share(port: u16, e: &std::io::Error) -> Self {
-        Self {
-            code: "share",
-            message: format!("Port {port}: {e}"),
-        }
+        Self::new("share", format!("Port {port}: {e}"))
     }
 
     /// Pairing needs sharing that runs.
     pub fn share_off() -> Self {
-        Self {
-            code: "share_off",
-            message: "the share is off".to_owned(),
-        }
+        Self::new("share_off", "the share is off")
     }
 
     /// Pairing needs an address to show.
     pub fn no_address() -> Self {
-        Self {
-            code: "share_no_address",
-            message: "no home network address".to_owned(),
-        }
+        Self::new("share_no_address", "no home network address")
     }
 
     /// Base cannot receive tours: the receiver could not be made.
     pub fn unavailable(reason: &str) -> Self {
-        Self {
-            code: "transfer_unavailable",
-            message: reason.to_owned(),
-        }
+        Self::new("transfer_unavailable", reason)
     }
 
     pub fn io(path: &str, e: &std::io::Error) -> Self {
-        Self {
-            code: "io",
-            message: format!("{path}: {e}"),
-        }
+        Self::new("io", format!("{path}: {e}"))
     }
 }
 
@@ -92,5 +169,33 @@ mod tests {
         let code = |e: StorageError| CommandError::from(AppError::from(e)).code;
         assert_eq!(code(StorageError::NotFound(uuid::Uuid::nil())), "not_found");
         assert_eq!(code(StorageError::Corrupt(String::new())), "storage");
+    }
+
+    #[test]
+    fn the_numbers_go_with_the_code() {
+        let counts = OwnedCounts {
+            tours: 3,
+            routes: 2,
+            flights: 1,
+        };
+        let claim = serde_json::to_value(CommandError::from(AppError::ClaimNeeded(counts)));
+        assert_eq!(
+            claim.unwrap(),
+            serde_json::json!({
+                "code": "claim_needed",
+                "message": "3 tours, 2 routes and 1 flights would be taken over",
+                "claim": { "tours": 3, "routes": 2, "flights": 1 },
+            })
+        );
+        let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });
+        let wait = serde_json::to_value(CommandError::from(wait)).unwrap();
+        assert_eq!(wait["code"], "too_many_attempts");
+        assert_eq!(wait["retryAfterS"], 30);
+        // Other errors look as before.
+        let other = serde_json::to_value(CommandError::from(AppError::NoRecording)).unwrap();
+        assert_eq!(
+            other,
+            serde_json::json!({ "code": "no_recording", "message": "no recording is in progress" })
+        );
     }
 }

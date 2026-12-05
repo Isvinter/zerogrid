@@ -24,6 +24,7 @@ core-location.workspace = true
 core-maps.workspace = true
 core-routing.workspace = true
 core-storage.workspace = true
+core-sync.workspace = true
 core-track.workspace = true
 serde_json.workspace = true
 uniffi.workspace = true
@@ -32,6 +33,7 @@ uuid.workspace = true
 [dev-dependencies]
 core-share.workspace = true
 sha2.workspace = true
+zerogrid-server.workspace = true
 
 # Not the workspace lints: the code UniFFI generates needs `unsafe`, and the
 # workspace forbids it, which a crate cannot lift locally.

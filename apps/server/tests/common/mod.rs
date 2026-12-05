@@ -61,6 +61,8 @@ impl TestServer {
             upload_key: zerogrid_server::new_key().unwrap(),
             keep_old_hours: 24,
             min_free_mb: 0,
+            data: None,
+            public_url: None,
         };
         let server = testing::spawn(config.clone()).unwrap();
         TestServer {

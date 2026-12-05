@@ -9,7 +9,8 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
-use crate::commands::blocking;
+use crate::account::Accounts;
+use crate::commands::blocking_job;
 use crate::error::CommandResult;
 use crate::media;
 
@@ -47,7 +48,7 @@ pub async fn tour_import(
     path: String,
     mode: ImportMode,
 ) -> CommandResult<TourImport> {
-    blocking(handle, move |app| app.import_tour(Path::new(&path), mode)).await
+    blocking_job(handle, move |app| app.import_tour(Path::new(&path), mode)).await
 }
 
 /// `local_offset_min`: minutes east of UTC of the computer's zone at the track's
@@ -59,7 +60,7 @@ pub async fn tour_add_photos(
     paths: Vec<String>,
     local_offset_min: i32,
 ) -> CommandResult<AddedPhotos> {
-    blocking(handle, move |app| {
+    blocking_job(handle, move |app| {
         Ok(add_photos(app, track, &paths, local_offset_min))
     })
     .await
@@ -68,10 +69,12 @@ pub async fn tour_add_photos(
 #[tauri::command]
 pub async fn note_add(
     app: State<'_, App>,
+    accounts: State<'_, Accounts>,
     track: Uuid,
     section: Option<usize>,
     text: String,
 ) -> CommandResult<MediaDetail> {
+    let _job = accounts.job();
     Ok(app.add_track_media(
         track,
         section,
@@ -90,19 +93,31 @@ pub async fn note_add(
 #[tauri::command]
 pub async fn media_set_text(
     app: State<'_, App>,
+    accounts: State<'_, Accounts>,
     id: Uuid,
     text: String,
 ) -> CommandResult<MediaDetail> {
+    let _job = accounts.job();
     Ok(app.set_media_text(id, &text)?)
 }
 
 #[tauri::command]
-pub async fn media_delete(app: State<'_, App>, id: Uuid) -> CommandResult<()> {
+pub async fn media_delete(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let _job = accounts.job();
     Ok(media::delete_photo(&app, id)?)
 }
 
 #[tauri::command]
-pub async fn media_delete_audio(app: State<'_, App>, id: Uuid) -> CommandResult<MediaDetail> {
+pub async fn media_delete_audio(
+    app: State<'_, App>,
+    accounts: State<'_, Accounts>,
+    id: Uuid,
+) -> CommandResult<MediaDetail> {
+    let _job = accounts.job();
     Ok(app.delete_media_audio(id)?)
 }
 

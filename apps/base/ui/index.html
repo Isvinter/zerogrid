@@ -13,7 +13,16 @@
       <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
     </nav>
     <aside id="sidebar">
-      <header><h1 id="view-title"></h1></header>
+      <header>
+        <h1 id="view-title"></h1>
+        <div id="account-menu-box" hidden>
+          <button id="account-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-list"></button>
+          <div id="account-menu-list" role="menu" hidden>
+            <button id="account-open" type="button" role="menuitem" data-i18n="account.title"></button>
+            <button id="account-lock" type="button" role="menuitem" data-i18n="account.lock"></button>
+          </div>
+        </div>
+      </header>
 
       <section id="recovery" hidden>
         <h2 data-i18n="recovery.title"></h2>
@@ -329,6 +338,10 @@
               <button id="publish-check" data-i18n="publish.check"></button>
             </div>
             <p id="publish-status" class="hint"></p>
+            <div id="account-first" class="row" hidden>
+              <button id="account-first-login" type="button" class="link" data-i18n="account.first_login"></button>
+              <button id="account-first-invite" type="button" class="link" data-i18n="account.first_invite"></button>
+            </div>
             <div id="publish-server-only" hidden>
               <h3 data-i18n="publish.server_only"></h3>
               <ul id="publish-server-only-list"></ul>
@@ -408,6 +421,47 @@
           <p class="hint" data-i18n="about.slope"></p>
         </details>
 
+      </div>
+
+      <div class="view" id="view-account" hidden>
+        <section id="account-panel">
+          <p id="account-notice" hidden></p>
+          <p id="account-line"></p>
+          <h3 data-i18n="account.devices"></h3>
+          <ul id="account-devices"></ul>
+          <p id="account-devices-error" class="hint" hidden></p>
+          <div class="row">
+            <button id="account-add-device" type="button" data-i18n="account.add_device"></button>
+          </div>
+          <div id="account-device-code" hidden>
+            <div id="account-device-qr"></div>
+            <code id="account-device-code-text"></code>
+            <p class="hint" data-i18n="account.device_code.valid"></p>
+            <button id="account-device-code-close" type="button" data-i18n="account.device_code.close"></button>
+          </div>
+          <div class="row">
+            <button id="account-change-password" type="button" data-i18n="account.change_password"></button>
+          </div>
+          <div id="account-password-form" hidden>
+            <label class="stacked">
+              <span data-i18n="account.password_old"></span>
+              <input id="account-password-old" type="password" autocomplete="current-password" />
+            </label>
+            <label class="stacked">
+              <span data-i18n="account.password_new"></span>
+              <input id="account-password-new" type="password" autocomplete="new-password" />
+            </label>
+            <label class="stacked">
+              <span data-i18n="account.password_repeat"></span>
+              <input id="account-password-repeat" type="password" autocomplete="new-password" />
+            </label>
+            <div class="row">
+              <button id="account-password-save" type="button" class="primary" data-i18n="account.save"></button>
+              <button id="account-password-cancel" type="button" data-i18n="account.cancel"></button>
+            </div>
+          </div>
+          <p id="account-panel-message" class="hint" role="status"></p>
+        </section>
       </div>
 
       <p id="message" role="status"></p>
@@ -502,6 +556,73 @@
       <p id="pair-done" hidden><span id="pair-done-text"></span></p>
       <div class="row dialog-buttons">
         <button id="pair-close" data-i18n="pair.close"></button>
+      </div>
+    </dialog>
+    <div id="account-gate" role="dialog" aria-modal="true" aria-labelledby="account-gate-title" hidden>
+      <div class="gate-card">
+        <h1 class="gate-brand">ZeroGrid Base</h1>
+        <div id="account-failed" class="gate-part" hidden>
+          <button id="account-retry" type="button" class="primary" data-i18n="account.retry"></button>
+        </div>
+        <label class="stacked" id="account-server-field" hidden>
+          <span data-i18n="account.server"></span>
+          <input id="account-server" type="text" spellcheck="false" autocomplete="off" />
+        </label>
+        <div id="account-unlock-part" class="gate-part">
+          <h2 id="account-gate-title" data-i18n="account.who"></h2>
+          <div id="account-picks" class="row" role="radiogroup"></div>
+          <label class="gate-label" for="account-password" data-i18n="account.password"></label>
+          <div class="gate-line">
+            <input id="account-password" type="password" autocomplete="current-password" />
+            <button id="account-unlock" type="button" class="primary" data-i18n="account.unlock"></button>
+          </div>
+        </div>
+        <div id="account-other-form" class="gate-part" hidden>
+          <h2 data-i18n="account.other"></h2>
+          <label class="stacked">
+            <span data-i18n="account.login"></span>
+            <input id="account-login" type="text" spellcheck="false" autocomplete="username" />
+          </label>
+          <label class="stacked">
+            <span data-i18n="account.password"></span>
+            <input id="account-other-password" type="password" autocomplete="current-password" />
+          </label>
+          <div class="row">
+            <button id="account-other-submit" type="button" class="primary" data-i18n="account.unlock"></button>
+          </div>
+        </div>
+        <div id="account-invite-form" class="gate-part" hidden>
+          <h2 data-i18n="account.invite"></h2>
+          <label class="stacked">
+            <span data-i18n="account.code"></span>
+            <input id="account-invite-code" type="text" spellcheck="false" autocomplete="off" />
+          </label>
+          <label class="stacked">
+            <span data-i18n="account.password_new"></span>
+            <input id="account-invite-password" type="password" autocomplete="new-password" />
+          </label>
+          <label class="stacked">
+            <span data-i18n="account.password_repeat"></span>
+            <input id="account-invite-repeat" type="password" autocomplete="new-password" />
+          </label>
+          <div class="row">
+            <button id="account-invite-submit" type="button" class="primary" data-i18n="account.invite_submit"></button>
+          </div>
+        </div>
+        <p id="account-message" role="status"></p>
+        <div class="gate-links">
+          <button id="account-back" type="button" class="link" data-i18n="account.back" hidden></button>
+          <button id="account-other" type="button" class="link" data-i18n="account.other"></button>
+          <button id="account-invite" type="button" class="link" data-i18n="account.invite"></button>
+          <button id="account-gate-cancel" type="button" class="link" data-i18n="account.cancel" hidden></button>
+        </div>
+      </div>
+    </div>
+    <dialog id="account-confirm" aria-labelledby="account-confirm-text">
+      <p id="account-confirm-text"></p>
+      <div class="row dialog-buttons">
+        <button id="account-confirm-no" type="button" data-i18n="account.cancel"></button>
+        <button id="account-confirm-yes" type="button" class="primary"></button>
       </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

@@ -46,10 +46,7 @@ pub struct WhisperConfig {
 }
 
 fn failed(message: impl Into<String>) -> CommandError {
-    CommandError {
-        code: "transcribe_failed",
-        message: message.into(),
-    }
+    CommandError::new("transcribe_failed", message.into())
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -138,19 +135,17 @@ fn transcribe(app: &App, id: Uuid, config: &WhisperConfig) -> Result<MediaDetail
         .program
         .as_ref()
         .filter(|p| is_executable(p))
-        .ok_or_else(|| CommandError {
-            code: "whisper_missing",
-            message: format!("{DEFAULT_PROGRAM} not found"),
+        .ok_or_else(|| {
+            CommandError::new("whisper_missing", format!("{DEFAULT_PROGRAM} not found"))
         })?;
     if !config.model.is_file() {
-        return Err(CommandError {
-            code: "whisper_model_missing",
-            message: config.model.display().to_string(),
-        });
+        return Err(CommandError::new(
+            "whisper_model_missing",
+            config.model.display().to_string(),
+        ));
     }
-    let audio = app.media_path(id).ok_or_else(|| CommandError {
-        code: "media_no_audio",
-        message: "the note has no audio file".to_owned(),
+    let audio = app.media_path(id).ok_or_else(|| {
+        CommandError::new("media_no_audio", "the note has no audio file".to_owned())
     })?;
     let wav = Temp::wav();
     run(
@@ -191,10 +186,7 @@ enum Download {
 }
 
 fn download_error(message: impl Into<String>) -> CommandError {
-    CommandError {
-        code: "whisper_download",
-        message: message.into(),
-    }
+    CommandError::new("whisper_download", message.into())
 }
 
 /// Downloads `url` to `model` through `model.part`: a download that fails or is
@@ -454,6 +446,9 @@ pub fn selftest_model_download() -> bool {
 #[tauri::command]
 pub async fn media_transcribe(handle: AppHandle, id: Uuid) -> CommandResult<MediaDetail> {
     tauri::async_runtime::spawn_blocking(move || {
+        // The text goes to the note of the account that asked for it.
+        let accounts = handle.state::<crate::account::Accounts>();
+        let _job = accounts.job();
         let app = handle.state::<App>();
         transcribe(&app, id, &config(&app)?)
     })

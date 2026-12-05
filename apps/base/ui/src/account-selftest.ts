@@ -1,0 +1,279 @@
+/**
+ * The self-test of accounts (`OUTDOOR_SELFTEST_ACCOUNTS`): signs in with an
+ * invitation from "Karten → Server", takes over two tours, looks at the
+ * section "Konto", locks right after typing into a note, tries a wrong
+ * password, redeems a second invitation, switches back, and unlocks while
+ * the address points elsewhere — all with real mouse and keyboard events.
+ * The report holds only `true` or an error code per step: no address, code,
+ * password or text of the page. The passwords are made up for this run.
+ */
+import { api } from "./api";
+import { claimWhat } from "./account";
+import { clickElement, elementPng, errorCode, layoutProblems, openView, text, until, untilCore } from "./diagnostics";
+import { t } from "./i18n";
+import type { ToursPanel } from "./tours";
+
+export interface AccountSelftestSetup {
+  address: string;
+  /** Invitations for `alex` and `kim`. */
+  codes: string[];
+  /** Files with two tours, imported before anyone signs in. */
+  tours: string[];
+  /** Which picture `OUTDOOR_SNAPSHOT` takes: `signin` or `account`. */
+  shot: string;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** A password nobody knows: never part of the code or the report. */
+function newPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return `Pw-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Types like a person: into the focused field, as one input. */
+function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  input.focus();
+  input.select();
+  document.execCommand(value === "" ? "delete" : "insertText", false, value);
+}
+
+/** Presses Enter in the focused field. */
+function pressEnter(input: HTMLElement): void {
+  input.focus();
+  const init = { key: "Enter", code: "Enter", bubbles: true, cancelable: true };
+  input.dispatchEvent(new KeyboardEvent("keydown", init));
+  input.dispatchEvent(new KeyboardEvent("keyup", init));
+}
+
+/** A real click at this point of the window: it lands on whatever lies on top there. */
+function clickAt(x: number, y: number): Element | null {
+  const target = document.elementFromPoint(x, y);
+  if (!target) return null;
+  const init = { clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0 };
+  target.dispatchEvent(new MouseEvent("mousedown", { ...init, buttons: 1 }));
+  target.dispatchEvent(new MouseEvent("mouseup", init));
+  target.dispatchEvent(new MouseEvent("click", init));
+  return target;
+}
+
+const gateShown = () => !$("account-gate").hidden;
+const menuName = () => ($("account-menu-box").hidden ? "" : text("account-menu"));
+const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
+const confirmOpen = () => $<HTMLDialogElement>("account-confirm").open;
+
+export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestSetup, shot: boolean): Promise<void> {
+  const steps: Record<string, unknown> = {};
+  const report: Record<string, unknown> = { steps };
+  const run = async (name: string, check: () => Promise<boolean>) => {
+    try {
+      steps[name] = await check();
+    } catch (e) {
+      steps[name] = errorCode(e);
+    }
+  };
+  const alexPassword = newPassword();
+  const kimPassword = newPassword();
+  const [alexCode = "", kimCode = ""] = setup.codes;
+  // Every question of the page is counted.
+  let questions = 0;
+  new MutationObserver(() => {
+    if (confirmOpen()) questions++;
+  }).observe($("account-confirm"), { attributes: true, attributeFilter: ["open"] });
+  const openMenu = async (entry: "account-open" | "account-lock") => {
+    clickElement($("account-menu"));
+    await until("menu open", () => !$("account-menu-list").hidden);
+    clickElement($(entry));
+  };
+  const redeem = async (code: string, password: string) => {
+    typeInto($<HTMLInputElement>("account-invite-code"), code);
+    typeInto($<HTMLInputElement>("account-invite-password"), password);
+    typeInto($<HTMLInputElement>("account-invite-repeat"), password);
+    clickElement($("account-invite-submit"));
+  };
+  const unlock = async (password: string) => {
+    typeInto($<HTMLInputElement>("account-password"), password);
+    pressEnter($("account-password"));
+  };
+  const pickChecked = () =>
+    document.querySelector<HTMLElement>('#account-picks .account-pick[aria-checked="true"]')?.textContent ?? "";
+  const noteTour = async () => {
+    for (const li of document.querySelectorAll<HTMLElement>("#track-list li[data-id]")) {
+      const detail = await api.trackDetail(li.dataset.id!);
+      if (detail.media.some((media) => media.record.kind === "text")) return li.dataset.id!;
+    }
+    throw new Error("timed out waiting for a tour with a note");
+  };
+  const typed = `Vor dem Abmelden getippt ${Date.now()}`;
+  let png: number[] = [];
+  try {
+    await run("seeded_without_owner", async () => {
+      await openView("tours");
+      await tours.importPaths(setup.tours);
+      await until("two tours", () => listed() === 2);
+      return !gateShown() && $("account-menu-box").hidden === true;
+    });
+
+    await run("server_offers_accounts", async () => {
+      await openView("maps");
+      await until("server overview", () => !$<HTMLButtonElement>("publish-check").disabled);
+      const offeredBefore = !$("account-first").hidden;
+      typeInto($<HTMLInputElement>("publish-address"), setup.address);
+      clickElement($("publish-check"));
+      await until("links to sign in", () => !$("account-first").hidden, 20_000);
+      return !offeredBefore;
+    });
+
+    await run("claim_asked", async () => {
+      clickElement($("account-first-invite"));
+      await until("invitation form", () => gateShown() && !$("account-invite-form").hidden);
+      const cancelShown = !$("account-gate-cancel").hidden;
+      await redeem(alexCode, alexPassword);
+      await until("question to take over", confirmOpen, 20_000);
+      const wanted = t("account.claim.invite", { what: claimWhat({ tours: 2, routes: 0, flights: 0 }) });
+      return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren");
+    });
+
+    await run("signed_in_as_alex", async () => {
+      clickElement($("account-confirm-yes"));
+      await until("signed in", () => !gateShown() && menuName() === "Alex", 20_000);
+      await openView("tours");
+      await until("tours of alex", () => listed() === 2);
+      return $("account-first").hidden === true;
+    });
+
+    await run("account_section", async () => {
+      await openMenu("account-open");
+      await until("devices", () => document.querySelectorAll("#account-devices li").length > 0, 20_000);
+      const rows = [...document.querySelectorAll("#account-devices li")];
+      const here = rows[0]?.querySelector(".this")?.textContent ?? "";
+      const line = text("account-line");
+      // The menu stands at the top right of the sidebar, beside the title, in the real window.
+      const menu = $("account-menu").getBoundingClientRect();
+      const title = $("view-title").getBoundingClientRect();
+      const header = $("view-title").parentElement!.getBoundingClientRect();
+      const placed = menu.left > title.left && Math.abs(menu.right - header.right) < 1 && menu.top < title.bottom;
+      report.layout_problems = layoutProblems();
+      return (
+        placed &&
+        (report.layout_problems as string[]).length === 0 &&
+        !$("view-account").hidden &&
+        rows.length === 1 &&
+        here === t("account.device.this") &&
+        rows[0]?.querySelector("button") === null &&
+        line.startsWith("Alex (alex) · Server ")
+      );
+    });
+    if (shot && setup.shot === "account") png = await elementPng("sidebar");
+
+    await run("device_code", async () => {
+      clickElement($("account-add-device"));
+      await until("device code", () => !$("account-device-code").hidden, 20_000);
+      const code = text("account-device-code-text");
+      const svg = $("account-device-qr").querySelector("svg") !== null;
+      const format = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(code);
+      clickElement($("account-device-code-close"));
+      return svg && format && text("account-device-code-text") === "";
+    });
+
+    let noteTourId = "";
+    await run("locked_right_after_typing", async () => {
+      await openView("tours");
+      noteTourId = await noteTour();
+      clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${CSS.escape(noteTourId)}"]`)!);
+      await until("tour open", () => tours.selected()?.record.id === noteTourId);
+      clickElement($("tab-button-notes"));
+      clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
+      await until("note editor", () => !$("note-editor").hidden);
+      typeInto($<HTMLTextAreaElement>("note-text"), typed);
+      // At once, without waiting for the note to be saved.
+      await openMenu("account-lock");
+      await until("sign-in page", gateShown, 20_000);
+      await until("nothing of alex behind", () => listed() === 0);
+      return menuName() === "" && tours.selected() === null && pickChecked() === "Alex";
+    });
+
+    await run("list_behind_is_covered", async () => {
+      const list = $("track-list").getBoundingClientRect();
+      const x = list.left + list.width / 2;
+      const y = list.top + Math.min(list.height, 40) / 2;
+      const target = clickAt(x, y);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const keys = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(keys);
+      return (
+        target !== null &&
+        $("account-gate").contains(target) &&
+        $("sidebar").inert &&
+        $("main-column").inert &&
+        keys.defaultPrevented &&
+        tours.selected() === null
+      );
+    });
+
+    await run("wrong_password", async () => {
+      await unlock(`${alexPassword}-falsch`);
+      await until("message", () => text("account-message") === t("account.error.wrong_password"), 20_000);
+      return gateShown() && $<HTMLInputElement>("account-password").value === "";
+    });
+
+    await run("kim_without_claim", async () => {
+      const asked = questions;
+      clickElement($("account-invite"));
+      await until("invitation form", () => !$("account-invite-form").hidden);
+      await redeem(kimCode, kimPassword);
+      await until("signed in as kim", () => !gateShown() && menuName() === "Kim", 20_000);
+      await until("no tours of alex", () => tours.selected() === null && listed() === 0);
+      return questions === asked && $("account-gate-cancel").hidden === true;
+    });
+
+    await run("alex_again_with_note", async () => {
+      await openMenu("account-lock");
+      await until("sign-in page", gateShown, 20_000);
+      const picks = [...document.querySelectorAll<HTMLElement>("#account-picks .account-pick")];
+      const alex = picks.find((pick) => pick.textContent === "Alex");
+      const both = picks.map((pick) => pick.textContent).join(",") === "Alex,Kim" && pickChecked() === "Kim";
+      if (shot && setup.shot === "signin") png = await elementPng("account-gate");
+      clickElement(alex!);
+      await until("alex chosen", () => pickChecked() === "Alex");
+      await unlock(alexPassword);
+      await until("signed in as alex", () => !gateShown() && menuName() === "Alex", 20_000);
+      await until("tours of alex", () => listed() === 2);
+      const saved = async () => (await api.trackDetail(noteTourId)).media.some((media) => media.record.text === typed);
+      await untilCore("typed note saved", saved, 5000);
+      return both;
+    });
+
+    await run("other_server_unlocks_here", async () => {
+      await openView("maps");
+      // Port 1 of this machine: nothing listens there.
+      typeInto($<HTMLInputElement>("publish-address"), "127.0.0.1:1");
+      clickElement($("publish-check"));
+      await until("closed port", () => text("publish-status") === t("publish.problem.unreachable"), 20_000);
+      await openMenu("account-lock");
+      await until("sign-in page", gateShown, 20_000);
+      // Signed in last, by the time the core keeps.
+      const preselected = pickChecked() === "Alex";
+      await unlock(alexPassword);
+      await until("signed in as alex", () => !gateShown() && menuName() === "Alex", 20_000);
+      await openMenu("account-open");
+      await until("notice", () => !$("account-notice").hidden);
+      // Where the account was made, written as the page writes addresses; never reported.
+      const made = /^https?:\/\//i.test(setup.address) ? setup.address : `http://${setup.address}`;
+      const server = made.replace(/\/$/, "");
+      await until("tours of alex", () => listed() === 2);
+      return preselected && text("account-notice") === t("account.other_server", { server });
+    });
+
+    report.ok = Object.values(steps).every((value) => value === true);
+  } catch (e) {
+    report.ok = false;
+    report.error = errorCode(e);
+  }
+  if (shot) {
+    api.log("info", JSON.stringify(report));
+    await api.snapshotSave(png);
+  } else {
+    await api.probeReport(report);
+  }
+}

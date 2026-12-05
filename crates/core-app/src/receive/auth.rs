@@ -2,15 +2,17 @@
 //! signatures of requests. Codes and sessions are only in memory, the paired
 //! devices in the database.
 
+use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError};
 
-use core_storage::{DeviceRow, StorageError};
+use core_storage::{DeviceRow, Scope, StorageError};
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::import::tell;
 use super::uploads::delete_partials;
 use super::{Pairing, Receiver, Reply, TransferEvent, error_body};
+use crate::accounts::scope_of;
 use crate::transfer::wire::{
     self, Handshake, Hello, HelloReply, PairCode, PairRequest, RequestParts, ResponseParts, Secret,
 };
@@ -46,6 +48,10 @@ struct OpenPairing {
     device_id: Uuid,
     key: Secret,
     expires_at_ms: i64,
+    /// Whose the device becomes: the scope of the app when the code was made.
+    scope: Scope,
+    /// `Shared::scope_changes` then: once the scope changed, the code is void.
+    scope_change: u64,
 }
 
 struct Session {
@@ -130,8 +136,13 @@ impl AuthState {
 enum Access {
     /// Everything: it is the paired device with this key.
     Paired(Secret),
-    /// Only pair, with the code being shown, until it expires.
-    Open { key: Secret, expires_at_ms: i64 },
+    /// Only pair, with the code being shown, until it expires; the device
+    /// then belongs to `scope`.
+    Open {
+        key: Secret,
+        expires_at_ms: i64,
+        scope: Scope,
+    },
     /// Nothing: another installation used the code.
     Taken,
     /// Nothing: there is no such device (any more) and no such code.
@@ -270,22 +281,41 @@ impl Receiver {
                 Access::Paired(device.key.into())
             }
             (Some(_), _) => Access::Taken,
-            (None, Some(open)) if open.device_id == device_id => Access::Open {
-                key: open.key.clone(),
-                expires_at_ms: open.expires_at_ms,
-            },
+            (None, Some(open)) if open.device_id == device_id && self.unchanged(open) => {
+                Access::Open {
+                    key: open.key.clone(),
+                    expires_at_ms: open.expires_at_ms,
+                    scope: open.scope,
+                }
+            }
             (None, _) => Access::Unknown,
         })
+    }
+
+    /// Whether the scope of the app is still the one `open` was made in.
+    fn unchanged(&self, open: &OpenPairing) -> bool {
+        self.shared.scope_changes.load(Ordering::SeqCst) == open.scope_change
     }
 
     // --- pairing and devices ------------------------------------------------
 
     /// Makes a code for one device, valid for ten minutes. `address` is where
     /// devices reach this Base. A code made earlier becomes invalid unless a
-    /// device has used it.
+    /// device has used it. The device becomes the signed-in account's, so
+    /// with accounts on this Base someone must be signed in
+    /// ([`AppError::NotSignedIn`]).
     pub fn start_pairing(&self, address: &str, now_ms: i64) -> Result<Pairing, AppError> {
         if !wire::is_address(address) {
             return Err(TransferError::PairCode.into());
+        }
+        let (scope, scope_change) = {
+            // Both under the lock under which the scope changes.
+            let inner = self.shared.inner();
+            let scope_change = self.shared.scope_changes.load(Ordering::SeqCst);
+            (inner.storage.scope(), scope_change)
+        };
+        if scope == Scope::Nobody {
+            return Err(AppError::NotSignedIn);
         }
         let code = PairCode {
             address: address.to_owned(),
@@ -301,6 +331,8 @@ impl Receiver {
             device_id: code.device_id,
             key: code.key.clone(),
             expires_at_ms,
+            scope,
+            scope_change,
         });
         Ok(Pairing {
             code,
@@ -316,11 +348,16 @@ impl Receiver {
 
     /// Removes a device with its key, its sessions and its unfinished uploads;
     /// it can send nothing from now on, and cannot use its code again. What it
-    /// sent completely stays.
+    /// sent completely stays. Only a device of the signed-in account, like
+    /// those [`Receiver::devices`] lists: [`StorageError::NotFound`] for others.
     pub fn remove_device(&self, id: Uuid) -> Result<(), AppError> {
         let partials = {
             let mut auth = self.auth();
             let mut inner = self.shared.inner();
+            let device = inner.storage.transfer_device(id)?;
+            if device.is_some_and(|device| scope_of(device.owner) != inner.storage.scope()) {
+                return Err(StorageError::NotFound(id).into());
+            }
             inner.storage.delete_transfer_device(id)?;
             auth.used.retain(|(device_id, _)| *device_id != id);
             auth.sessions.retain(|s| s.device_id != id);
@@ -340,15 +377,16 @@ impl Receiver {
         self.auth().sessions.clear();
     }
 
-    /// Whether anyone could send something: there is a paired device or a
-    /// valid code. If the devices cannot be read, nobody can.
+    /// Whether anyone could send something: there is a paired device, of
+    /// any account, or a valid code. If the devices cannot be read, nobody can.
     pub fn active(&self, now_ms: i64) -> bool {
         let open = self
             .auth()
             .open
             .as_ref()
             .is_some_and(|open| now_ms < open.expires_at_ms);
-        open || self.devices().is_ok_and(|devices| !devices.is_empty())
+        let devices = self.shared.inner().storage.transfer_devices_of_all_owners();
+        open || devices.is_ok_and(|devices| !devices.is_empty())
     }
 
     // --- sessions -----------------------------------------------------------
@@ -390,7 +428,9 @@ impl Receiver {
         let mut auth = self.auth();
         let key = match self.access(&auth, hello.device_id, hello.installation_id)? {
             Access::Paired(key) => key,
-            Access::Open { key, expires_at_ms } if now_ms < expires_at_ms => key,
+            Access::Open {
+                key, expires_at_ms, ..
+            } if now_ms < expires_at_ms => key,
             Access::Open { .. } => return Ok(Reply::refused_with(403, "pair_expired")),
             Access::Taken => return Ok(Reply::refused_with(403, "pair_used")),
             Access::Unknown => return Ok(Reply::refused(401)),
@@ -510,7 +550,11 @@ impl Receiver {
                 return Reply::refused(401);
             }
             match self.access(&auth, request.device_id, request.installation_id) {
-                Ok(Access::Open { key, expires_at_ms }) if now_ms < expires_at_ms => {
+                Ok(Access::Open {
+                    key,
+                    expires_at_ms,
+                    scope,
+                }) if now_ms < expires_at_ms => {
                     let device = DeviceRow {
                         id: request.device_id,
                         installation_id: request.installation_id,
@@ -518,8 +562,17 @@ impl Receiver {
                         key: *key.as_bytes(),
                         paired_at: now_ms,
                         last_sent_at: None,
+                        owner: None,
                     };
-                    let stored = self.shared.inner().storage.save_transfer_device(&device);
+                    let mut inner = self.shared.inner_as(None);
+                    // The scope may have changed since the code was checked.
+                    let open = auth.open.as_ref();
+                    if !open.is_some_and(|open| self.unchanged(open)) {
+                        return Reply::refused(401);
+                    }
+                    inner.act_as(scope);
+                    let stored = inner.storage.save_transfer_device(&device);
+                    drop(inner);
                     if stored.is_err() {
                         return request.error(500, "internal");
                     }

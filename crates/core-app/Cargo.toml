@@ -11,12 +11,14 @@ publish.workspace = true
 valhalla = ["core-routing/valhalla"]
 
 [dependencies]
+argon2.workspace = true
 core-gpx.workspace = true
 core-location.workspace = true
 core-maps.workspace = true
 core-routing.workspace = true
 core-search.workspace = true
 core-storage.workspace = true
+core-sync.workspace = true
 core-track.workspace = true
 core-transfer.workspace = true
 flight-core.workspace = true

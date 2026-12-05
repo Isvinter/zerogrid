@@ -70,8 +70,10 @@ private struct RootView: View {
                 centre: start.options.startCenter)
             let plan = PlanController(core: start.host.core, map: map)
             plan.failPlansAfter = start.options.failPlansAfter
+            let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name)
             let regions = RegionsController(
-                host: start.host, engine: start.engine, map: map, plan: plan, installed: start.regions)
+                host: start.host, engine: start.engine, map: map, plan: plan, account: account,
+                installed: start.regions)
             let search = SearchController(
                 backend: SearchBackend(core: start.host.core), map: map.searchOverlay,
                 routeFrom: { [weak location, weak plan] in

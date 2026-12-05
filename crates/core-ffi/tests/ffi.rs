@@ -232,7 +232,11 @@ fn recording_round_trip_over_ffi() {
 fn unknown_activity_is_an_error() {
     let (data, _) = setup("activity");
     let core = open(&data);
-    let CoreError::Failed { code, .. } = core.start_recording("swim".into()).unwrap_err();
+    let code = core
+        .start_recording("swim".into())
+        .unwrap_err()
+        .code()
+        .to_owned();
     assert_eq!(code, "unknown_activity");
     assert_eq!(core.recording_status().phase, "idle");
 }
@@ -341,7 +345,11 @@ fn recording_info_has_resting() {
     assert!(!core.recording_status().resting);
     let switched = core.switch_recording_activity("hike".into()).unwrap();
     assert_eq!(switched.activity.as_deref(), Some("hike"));
-    let CoreError::Failed { code, .. } = core.switch_recording_activity("swim".into()).unwrap_err();
+    let code = core
+        .switch_recording_activity("swim".into())
+        .unwrap_err()
+        .code()
+        .to_owned();
     assert_eq!(code, "unknown_activity");
 
     core.set_rest_detection(None);
@@ -408,14 +416,16 @@ fn track_view_has_sections() {
         .unwrap();
     assert_eq!(changed.sections[2].activity, "mtb");
     assert_eq!(changed.summary.activity, "bike");
-    let CoreError::Failed { code, .. } =
-        core.set_section_activity(id, 1, "hike".into()).unwrap_err();
+    let code = core
+        .set_section_activity(id, 1, "hike".into())
+        .unwrap_err()
+        .code()
+        .to_owned();
     assert_eq!(code, "invalid_section");
 }
 
 fn code(error: CoreError) -> String {
-    let CoreError::Failed { code, .. } = error;
-    code
+    error.code().to_owned()
 }
 
 #[test]

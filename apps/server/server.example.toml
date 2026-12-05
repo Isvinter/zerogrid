@@ -16,3 +16,17 @@ keep_old_hours = 24
 
 # Uploads are refused if less free space (in MB) would remain.
 min_free_mb = 1024
+
+# Directory of the account database; created if missing. Without it the server
+# only serves the map library, and the `user` commands are not available.
+# Back this directory up: it holds all accounts. Never start the server with an
+# empty one at the same address while devices are signed in: they lose their
+# access, and the entries an app holds under the old accounts can no longer be
+# opened. Under systemd it must lie inside the unit's ReadWritePaths
+# (/var/lib/zerogrid); the library only touches its folders `packages` and
+# `uploads`.
+# data = "/var/lib/zerogrid/data"
+
+# The address the apps reach this server at. It is put into the invite links
+# printed by `zerogrid-server user add`, so that a phone needs no typing.
+# public_url = "http://10.8.0.1:8770"

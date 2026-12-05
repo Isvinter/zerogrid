@@ -352,6 +352,7 @@ fn a_sent_flight_is_imported_like_a_file() {
             flight: Some(flight),
             start_ms: base.start_ms(&gaggle()),
             device: SKY.into(),
+            owner: None,
         }]
     );
     assert!(!base.package(id).exists());
@@ -418,6 +419,7 @@ fn a_damaged_file_fails_without_question() {
     let failure = TransferEvent::Failed {
         device: SKY.into(),
         code: "flight_no_date".into(),
+        owner: None,
     };
     assert!(base.events().contains(&failure));
     assert!(base.receiver().questions().unwrap().is_empty());
@@ -443,6 +445,7 @@ fn same_flight_does_not_make_the_device_wait() {
         flight: None,
         start_ms: base.start_ms(&second()),
         device: SKY.into(),
+        owner: None,
     };
     assert!(events.contains(&received), "{events:?}");
     assert!(events.contains(&TransferEvent::Questions), "{events:?}");
@@ -519,6 +522,7 @@ fn a_deleted_flight_is_asked_about() {
         flight: Some(new),
         start_ms,
         device: SKY.into(),
+        owner: None,
     };
     assert_eq!(received, [expected]);
     assert!(base.receiver().questions().unwrap().is_empty());
@@ -662,4 +666,46 @@ fn trail_and_sky_send_at_the_same_time() {
     let tracks = base.app().list_tracks().unwrap();
     assert!(tracks.iter().any(|track| track.id == tour));
     assert_eq!(tracks.len(), 2);
+}
+
+// --- accounts -------------------------------------------------------------------
+
+#[test]
+fn flight_goes_to_who_paired_the_phone() {
+    let base = Base::new("owner");
+    let server = common::accounts_server("flights-owner");
+    let kim = common::join(base.app(), &server, "kim");
+    let sky = base.sky();
+    base.app().lock().unwrap();
+    let alex = common::join(base.app(), &server, "alex");
+
+    let (id, state) = base.deliver(&sky, &gaggle());
+    assert_eq!(state, done());
+    assert!(base.flights().is_empty());
+    let received = base.flights_received();
+    let [TransferEvent::FlightReceived { owner, .. }] = &received[..] else {
+        panic!("{received:?}");
+    };
+    assert_eq!(*owner, Some(kim.user_id));
+    assert_eq!(base.row(id).owner, Some(kim.user_id));
+    assert_eq!(base.has(&sky, &gaggle()), "complete");
+
+    base.app().lock().unwrap();
+    let password = common::ACCOUNT_PASSWORD;
+    base.app().unlock(kim.user_id, password).unwrap();
+    assert_eq!(base.flights().len(), 1);
+    assert_eq!(fs::read(base.original(&gaggle())).unwrap(), gaggle());
+
+    // The same file from a phone of another account is refused; nothing of
+    // the first is lost.
+    base.app().lock().unwrap();
+    base.app().unlock(alex.user_id, password).unwrap();
+    let alex_sky = base.phone("iPhone von A");
+    let (_, state) = base.deliver(&alex_sky, &gaggle());
+    assert_eq!(state["kind"], "failed", "{state}");
+    assert!(base.flights().is_empty());
+    assert_eq!(fs::read(base.original(&gaggle())).unwrap(), gaggle());
+    base.app().lock().unwrap();
+    base.app().unlock(kim.user_id, password).unwrap();
+    assert_eq!(base.flights().len(), 1);
 }

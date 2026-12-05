@@ -24,6 +24,7 @@ core-storage = { path = "crates/core-storage" }
 core-transfer = { path = "crates/core-transfer" }
 core-ffi = { path = "crates/core-ffi" }
 core-share = { path = "crates/core-share" }
+core-sync = { path = "crates/core-sync" }
 flight-core = { path = "crates/flight-core" }
 sensor-bridge = { path = "crates/sensor-bridge" }
 sensor-sim = { path = "crates/sensor-sim" }
@@ -32,6 +33,7 @@ vario-engine = { path = "crates/vario-engine" }
 zerogrid-server = { path = "apps/server" }
 
 # Only what the server needs: HTTP/1 over plain TCP, no TLS, no HTTP/2.
+argon2 = "0.6"
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 flate2 = "1.1"
 getrandom = "0.4"

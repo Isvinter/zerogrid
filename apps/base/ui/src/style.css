@@ -431,3 +431,65 @@ button.icon svg { display: block; margin: auto; }
 .airspace-explain { margin-top: 2px; }
 .airspace-footer { margin-top: 8px; color: #666; font-size: 11px; }
 .airspace-item + .airspace-footer { padding-top: 6px; border-top: 1px solid #ddd; }
+
+/* Accounts: the user's menu in the header of the sidebar, the section "Konto",
+   and the sign-in page over everything. */
+#sidebar > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#sidebar > header h1 { min-width: 0; }
+#account-menu-box { position: relative; flex: none; }
+#account-menu-box[hidden] { display: none; }
+#account-menu { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#account-menu-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 140px;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+}
+#account-menu-list[hidden] { display: none; }
+#account-menu-list button { border: none; background: none; text-align: left; }
+#account-menu-list button:hover { background: var(--line); }
+#account-first { margin: 6px 0 0; }
+#account-first[hidden] { display: none; }
+#account-panel h3 { font-size: 1em; margin: 12px 0 6px; }
+#account-line { margin: 0; overflow-wrap: anywhere; }
+#account-notice { margin: 0 0 8px; padding: 8px; border-radius: 8px; border: 1px solid var(--warn-line); background: var(--warn-bg); }
+#account-notice[hidden] { display: none; }
+#account-devices { list-style: none; margin: 0 0 8px; padding: 0; }
+#account-devices li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+#account-devices .text { flex: 1; min-width: 0; }
+#account-devices .name { display: block; overflow-wrap: anywhere; }
+#account-devices .meta { display: block; color: var(--muted); font-size: 12px; }
+#account-devices .this { flex: none; color: var(--muted); font-size: 12px; }
+#account-devices button { flex: none; }
+#account-devices-error[hidden], #account-device-code[hidden], #account-password-form[hidden] { display: none; }
+#account-device-code { margin: 0 0 8px; padding: 8px; border-radius: 8px; background: var(--bg); text-align: center; }
+#account-device-qr { width: 200px; height: 200px; margin: 0 auto 8px; }
+#account-device-qr svg { display: block; width: 200px; height: 200px; }
+#account-device-code-text { display: block; font-size: 18px; letter-spacing: 0.08em; }
+#account-panel-message.error, #account-message.error { color: var(--danger); }
+#account-gate {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow-y: auto;
+  background: var(--panel);
+}
+#account-gate[hidden] { display: none; }
+#account-gate .gate-card { width: min(440px, calc(100% - 32px)); padding: 20px 22px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+#account-gate .gate-brand { text-align: center; margin: 0 0 16px; }
+#account-gate h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0 0 10px; }
+#account-gate .gate-part[hidden], #account-gate .stacked[hidden] { display: none; }
+#account-gate .stacked { margin-bottom: 8px; }
+#account-gate .stacked span, #account-gate .gate-label { color: var(--muted); font-size: 12px; }
+#account-gate .stacked input { margin: 0; }
+#account-picks { margin-bottom: 12px; }
+#account-picks .account-pick { border-radius: 999px; padding: 6px 16px; }
+#account-picks .account-pick[aria-checked="true"] { background: var(--selected); border-color: var(--accent); color: var(--selected-text); font-weight: 600; }
+#account-gate .gate-line { display: flex; gap: 8px; margin-top: 4px; }
+#account-gate .gate-line input { margin: 0; flex: 1; min-width: 0; }
+#account-message { min-height: 1.4em; margin: 6px 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+#account-gate .gate-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+#account-gate .gate-links [hidden] { display: none; }
+#account-confirm {
+  max-width: 420px; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+#account-confirm::backdrop { background: rgba(0, 0, 0, 0.5); }
+#account-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#account-confirm .dialog-buttons { justify-content: flex-end; margin: 8px 0 0; }
