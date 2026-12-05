@@ -51,7 +51,6 @@ struct AccountView: View {
     /// The code the scanner found, used once the scanner is gone: a question
     /// it raises cannot be shown while the scanner is still closing.
     @State private var scannedText: String?
-    @State private var confirmSignOut = false
 
     var body: some View {
         List {
@@ -120,11 +119,34 @@ struct AccountView: View {
             Text("Die Adresse wird unter „Server“ eingetragen.")
         }
         .confirmationDialog(
-            "Abmelden? Deine Touren bleiben auf diesem iPhone.", isPresented: $confirmSignOut,
-            titleVisibility: .visible
-        ) {
-            Button("Abmelden", role: .destructive) { account.signOut() }
-            Button("Abbrechen", role: .cancel) {}
+            "Sollen deine Touren auf diesem iPhone bleiben?",
+            isPresented: Binding(
+                get: { account.signOutQuestion != nil }, set: { if !$0 { account.signOutQuestion = nil } }),
+            titleVisibility: .visible,
+            presenting: account.signOutQuestion
+        ) { question in
+            Button("Behalten") { account.answerSignOut(question, keep: true) }
+                .accessibilityIdentifier("account-sign-out-keep")
+            Button("Vom iPhone löschen", role: .destructive) { account.answerSignOut(question, keep: false) }
+                .accessibilityIdentifier("account-sign-out-delete")
+            Button("Abbrechen", role: .cancel) { account.signOutQuestion = nil }
+        } message: { question in
+            // What is not at the server yet stands before "Vom iPhone löschen".
+            if !question.warning.isEmpty {
+                Text(question.warning)
+            }
+        }
+        .alert(
+            "Wirklich vom iPhone löschen?",
+            isPresented: Binding(
+                get: { account.removalQuestion != nil }, set: { if !$0 { account.removalQuestion = nil } }),
+            presenting: account.removalQuestion
+        ) { question in
+            Button("Vom iPhone löschen", role: .destructive) { account.answerRemoval(question, yes: true) }
+                .accessibilityIdentifier("account-remove-confirm")
+            Button("Abbrechen", role: .cancel) { account.answerRemoval(question, yes: false) }
+        } message: { question in
+            Text(question.warning)
         }
     }
 
@@ -193,12 +215,20 @@ struct AccountView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .accessibilityIdentifier("account-server")
-                if account.working {
-                    ProgressView()
-                } else {
-                    Button("Abmelden", role: .destructive) { confirmSignOut = true }
-                        .accessibilityIdentifier("account-sign-out")
-                }
+            }
+            SyncSection(sync: account.sync)
+            signOutSection
+        }
+    }
+
+    /// "Abmelden", with the question whether the tours stay on this iPhone.
+    @ViewBuilder private var signOutSection: some View {
+        Section {
+            if account.working {
+                ProgressView()
+            } else {
+                Button("Abmelden", role: .destructive) { account.askSignOut() }
+                    .accessibilityIdentifier("account-sign-out")
             }
         }
     }
@@ -232,6 +262,8 @@ struct AccountView: View {
                     account.signIn(login: status.login, password: takePassword())
                 }
             }
+            // The way to another account: sign out and delete the tours from the iPhone.
+            signOutSection
         }
     }
 
@@ -258,5 +290,50 @@ struct AccountView: View {
         let typed = password
         password = ""
         return typed
+    }
+}
+
+/// The synchronisation on the page "Konto": its status, what is still to be
+/// done, "Jetzt abgleichen" and the switch for mobile data. Only with an account.
+private struct SyncSection: View {
+    @ObservedObject var sync: SyncController
+
+    var body: some View {
+        Section {
+            if let status = sync.status {
+                // "vor 1 Minute" becomes "vor 2 Minuten" without anything happening.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text(SyncTexts.status(status, now: context.date))
+                        .foregroundStyle(SyncTexts.isProblem(status) ? Color.orange : Color.primary)
+                        .accessibilityIdentifier("sync-status")
+                }
+                let backlog = SyncTexts.backlog(status)
+                if !backlog.isEmpty {
+                    Text(backlog)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("sync-backlog")
+                }
+                let held = SyncTexts.heldBack(status.heldBack)
+                if !held.isEmpty {
+                    Text(held)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("sync-held-back")
+                }
+                Button(SyncTexts.now) { sync.syncNow() }
+                    .disabled(status.phase == "running")
+                    .accessibilityIdentifier("sync-now")
+            }
+            Toggle(SyncTexts.mobileData, isOn: Binding(get: { sync.mobileData }, set: { sync.setMobileData($0) }))
+                .accessibilityIdentifier("sync-mobile-data")
+            if let error = sync.error {
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .onTapGesture { sync.error = nil }
+            }
+        }
+        .onAppear { sync.refresh() }
     }
 }

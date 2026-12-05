@@ -12,6 +12,7 @@ struct MapScreen: View {
     @ObservedObject var guide: GuideController
     @ObservedObject var media: MediaController
     @ObservedObject var transfer: TransferController
+    @ObservedObject var sync: SyncController
     let start: AppStart.Ready
     @State private var detent = PlanSheet.collapsed
 
@@ -52,7 +53,7 @@ struct MapScreen: View {
                 if recording.active {
                     RecordingBar(recording: recording, media: media)
                     if case .recording = tracks.selectedSection, let section = tracks.recordingSection {
-                        RecordingSectionCard(tracks: tracks, media: media, section: section)
+                        RecordingSectionCard(tracks: tracks, media: media, sync: sync, section: section)
                     }
                 } else if recording.choosingActivity {
                     StartRecordingPanel(recording: recording)
@@ -141,7 +142,7 @@ struct MapScreen: View {
         .sheet(isPresented: .constant(true)) {
             PlanSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
-                detent: $detent)
+                sync: sync, detent: $detent)
                 .presentationDetents(PlanSheet.detents, selection: $detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
@@ -368,6 +369,7 @@ struct MapModeSwitch: View {
 private struct RecordingSectionCard: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
+    @ObservedObject var sync: SyncController
     let section: TrackSection
     @StateObject private var player = VoicePlayer()
 
@@ -377,7 +379,7 @@ private struct RecordingSectionCard: View {
             if let view = tracks.recordingView {
                 let index = Int(section.index)
                 MediaList(
-                    tracks: tracks, media: media, player: player, trackId: view.summary.id,
+                    tracks: tracks, media: media, sync: sync, player: player, trackId: view.summary.id,
                     items: TracksController.media(of: view, section: index), section: index, editing: true)
             }
         }

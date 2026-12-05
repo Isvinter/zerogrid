@@ -564,6 +564,30 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
 - Neuer freiwilliger Eintrag `public_url` in `server.toml`: die Adresse, unter der die
   Geräte den Server erreichen. Ist er gesetzt, steht sie in der Zeile `zerogrid://invite?…`.
 
+## Beim Planen von Meilenstein 2 ergänzt (2026-12-05)
+
+1. **Fotos einer gelöschten Tour gehen nicht einzeln als Löschung hoch**; lebt die Tour durch eine
+   spätere Änderung wieder auf, leben sie mit auf (Review Focus 1).
+2. **Bei gleicher Zeit und verschiedenem Inhalt gilt der Stand des Servers.**
+3. **Eine lokale Änderung ist immer später als der Stand davor** (mindestens eine Millisekunde),
+   auch wenn die Uhr des Geräts nachgeht.
+4. **Flüge werden in diesem Meilenstein nicht abgeglichen**, auch nicht als Track; sie kommen mit
+   Meilenstein 4.
+5. Der Server meldet eine fertig hochgeladene Datei den anderen Geräten, indem er den Einträgen,
+   die sie nennen, eine neue Nummer gibt.
+6. Am Server verschwinden nach 30 Tagen auch Dateien, die durch eine neuere ersetzt wurden
+   (geänderter Track), nicht nur die gelöschter Einträge.
+7. „Konto von diesem Rechner entfernen“ fragt das Passwort ab und zählt in diesem Meilenstein alle
+   Routen und Flüge als „noch nicht am Server“.
+8. Trail fragt beim Abmelden „Behalten / Vom iPhone löschen“; ein anderes Konto geht erst nach dem
+   Löschen.
+9. Ändert sich die Löschzeit einer gelöschten Tour (Stand des Servers, korrigierte Uhr), wandern
+   ihre mitgelöschten Fotos und Notizen mit, damit sie beim Wiederaufleben zurückkommen.
+10. Eine Datei über 1 GiB wird nie gesendet; der Eintrag geht hoch, die Tour zeigt einen Fehler.
+11. Ein lokal geänderter Eintrag, dessen Stand am Server dieses Gerät nicht übernehmen kann (Tour
+    fehlt hier, neueres Format, unlesbar), gilt als abgeglichen; gelöscht wird nichts.
+12. Base beendet beim Schließen die laufende Runde ausdrücklich und wartet höchstens 5 s.
+
 ## Offene Punkte für später
 
 - Teilen, Punkt senden, Standort (eigene Vorhaben; die Prüfung „darf dieser Nutzer diesen

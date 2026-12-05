@@ -9,8 +9,9 @@ enum ImportResult {
 }
 
 /// Background failures of the core end up in the log; the progress of a
-/// download goes to whoever watches it. Recording and guidance go to the
-/// main thread, always later than the call that caused them.
+/// download goes to whoever watches it. Recording, guidance and the
+/// synchronisation go to the main thread, always later than the call that
+/// caused them.
 private final class Listener: CoreListener, @unchecked Sendable {
     typealias Progress = @Sendable (_ region: String, _ done: UInt64, _ total: UInt64) -> Void
 
@@ -20,6 +21,8 @@ private final class Listener: CoreListener, @unchecked Sendable {
     /// Only sent to on the main thread.
     let recording = PassthroughSubject<RecordingInfo, Never>()
     let guidance = PassthroughSubject<GuidanceInfo?, Never>()
+    let sync = PassthroughSubject<SyncInfo, Never>()
+    let toursChanged = PassthroughSubject<[String], Never>()
 
     var progress: Progress? {
         get { lock.withLock { watcher } }
@@ -44,6 +47,17 @@ private final class Listener: CoreListener, @unchecked Sendable {
     /// stops the guidance or feeds a fix back from inside it.
     func onGuidance(status: GuidanceInfo?) {
         DispatchQueue.main.async { self.guidance.send(status) }
+    }
+
+    /// From the synchronisation's thread, with no lock held; nothing calls
+    /// back into the core from inside it.
+    func onSync(status: SyncInfo) {
+        DispatchQueue.main.async { self.sync.send(status) }
+    }
+
+    /// A round took these tours from the server (changed, new, deleted, or files arrived).
+    func onToursChanged(tracks: [String]) {
+        DispatchQueue.main.async { self.toursChanged.send(tracks) }
     }
 }
 
@@ -117,6 +131,12 @@ final class CoreHost {
 
     /// Every change of the guidance on the main thread; nil when it ended.
     var guidanceChanges: AnyPublisher<GuidanceInfo?, Never> { listener.guidance.eraseToAnyPublisher() }
+
+    /// Every status of the synchronisation the core tells, on the main thread.
+    var syncChanges: AnyPublisher<SyncInfo, Never> { listener.sync.eraseToAnyPublisher() }
+
+    /// The ids of the tours a round of the synchronisation took from the server, on the main thread.
+    var toursChanges: AnyPublisher<[String], Never> { listener.toursChanged.eraseToAnyPublisher() }
 
     /// The routing data of a region, as the core names it to the engine
     /// (`<regions>/<id>/routing.tar`).

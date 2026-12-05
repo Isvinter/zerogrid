@@ -26,7 +26,8 @@ private struct RootView: View {
         case starting
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
-            RecordingController, TracksController, GuideController, MediaController, TransferController)
+            RecordingController, TracksController, GuideController, MediaController, TransferController,
+            SyncController)
         case failed(String)
     }
 
@@ -39,13 +40,23 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media, let transfer):
+            let tracks, let guide, let media, let transfer, let sync):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
-                recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, start: start)
-                // A send that runs gets the time iOS grants in the background, then pauses.
+                recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
+                start: start)
                 .onChange(of: scenePhase) { scene in
-                    if scene == .background { transfer.enteredBackground() }
+                    switch scene {
+                    case .active:
+                        sync.enteredForeground()
+                    case .background:
+                        // A send that runs gets the time iOS grants in the background, then pauses.
+                        transfer.enteredBackground()
+                        // The synchronisation runs in the foreground only.
+                        sync.enteredBackground()
+                    default:
+                        break
+                    }
                 }
         case .failed(let message):
             Text("Die App kann nicht starten: \(message)")
@@ -70,7 +81,10 @@ private struct RootView: View {
                 centre: start.options.startCenter)
             let plan = PlanController(core: start.host.core, map: map)
             plan.failPlansAfter = start.options.failPlansAfter
-            let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name)
+            // Runs no round before it knows the network and the app is in the foreground.
+            let sync = SyncController(
+                core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges)
+            let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
                 installed: start.regions)
@@ -175,7 +189,19 @@ private struct RootView: View {
             if let code = start.options.pairCode {
                 Task { await transfer.pair(code) }
             }
-            phase = .ready(start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer)
+            // What a round took from the server shows in the list and in the tour looked at;
+            // the signs of the tours follow each round.
+            sync.onToursChanged = { [weak tracks] ids in tracks?.toursSynced(ids) }
+            sync.onSettled = { [weak tracks] in tracks?.refresh() }
+            account.onChanged = { [weak tracks, weak sync] in
+                sync?.refresh()
+                tracks?.accountChanged()
+            }
+            phase = .ready(
+                start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync)
+            // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
+            // change to `.active` may have come before the map screen was there to see it.
+            if scenePhase != .background { sync.enteredForeground() }
         case .failure(let error):
             phase = .failed(describe(error))
         }

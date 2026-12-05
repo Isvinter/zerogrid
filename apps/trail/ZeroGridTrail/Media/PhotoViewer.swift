@@ -10,12 +10,15 @@ struct ViewedPhoto: Identifiable {
     var id: String { item.id }
 }
 
-/// One photo, full screen, in full size.
+/// One photo, full screen, in full size. Opened only for a photo whose file
+/// is on this iPhone; one that cannot be read says so.
 struct PhotoViewer: View {
     let photo: ViewedPhoto
     let close: () -> Void
     let delete: () -> Void
     @State private var image: UIImage?
+    /// The file could not be read (gone from this iPhone meanwhile).
+    @State private var unreadable = false
     @State private var asking = false
 
     var body: some View {
@@ -28,6 +31,10 @@ struct PhotoViewer: View {
                         .scaledToFit()
                         .accessibilityIdentifier("photo-full")
                         .accessibilityLabel("Foto")
+                } else if unreadable {
+                    Text(SyncTexts.fileMissing)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("photo-missing")
                 } else {
                     ProgressView()
                 }
@@ -51,6 +58,7 @@ struct PhotoViewer: View {
         .task {
             let url = photo.url
             image = await Task.detached { UIImage(contentsOfFile: url.path) }.value
+            unreadable = image == nil
         }
         .alert("Foto löschen?", isPresented: $asking) {
             Button("Löschen", role: .destructive, action: delete)

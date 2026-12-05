@@ -10,6 +10,7 @@ struct PlanSheet: View {
     @ObservedObject var guide: GuideController
     @ObservedObject var media: MediaController
     @ObservedObject var transfer: TransferController
+    @ObservedObject var sync: SyncController
     @Environment(\.colorScheme) private var colorScheme
     @Binding var detent: PresentationDetent
     @State private var showingRemoteRoutes = false
@@ -36,7 +37,7 @@ struct PlanSheet: View {
                 // A list, for the swipe actions of the saved routes.
                 List {
                     if let track = tracks.selected {
-                        TrackDetailView(tracks: tracks, media: media, transfer: transfer, track: track)
+                        TrackDetailView(tracks: tracks, media: media, transfer: transfer, sync: sync, track: track)
                             .listRowSeparator(.hidden)
                     } else {
                         Section {

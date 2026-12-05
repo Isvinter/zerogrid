@@ -34,7 +34,7 @@ private final class FakeMediaCore: MediaCore {
         if failing { throw Refused() }
         return MediaItem(
             id: UUID().uuidString, section: 0, kind: kind, source: source, timeMs: nil, lat: nil, lon: nil, file: file,
-            text: text, transcribed: false, updatedMs: 0)
+            text: text, transcribed: false, updatedMs: 0, fileState: "here")
     }
 }
 

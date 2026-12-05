@@ -7,6 +7,7 @@ struct TrackDetailView: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
     @ObservedObject var transfer: TransferController
+    @ObservedObject var sync: SyncController
     let track: TrackView
     @StateObject private var player = VoicePlayer()
     @State private var renaming = false
@@ -27,6 +28,16 @@ struct TrackDetailView: View {
             Text(TracksController.title(track.summary))
                 .font(.headline)
                 .accessibilityIdentifier("track-title")
+            // A tour of the account whose points are still at the server: no line on the map yet.
+            if pointsMissing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(SyncTexts.trackFetching)
+                        .foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                .accessibilityIdentifier("track-fetching")
+            }
             VStack(spacing: 4) {
                 ForEach(rows, id: \.0) { row in
                     HStack {
@@ -52,14 +63,14 @@ struct TrackDetailView: View {
                         let index = Int(section.index)
                         SectionRow(tracks: tracks, section: section)
                         MediaList(
-                            tracks: tracks, media: media, player: player, trackId: track.summary.id,
+                            tracks: tracks, media: media, sync: sync, player: player, trackId: track.summary.id,
                             items: TracksController.media(of: track, section: index), section: index,
                             editing: tracks.editing && tracks.selectedSection == .track(index))
                     }
                 }
             }
             // Sending and exporting do not lock each other.
-            SendTourButton(transfer: transfer, track: track.summary)
+            SendTourButton(transfer: transfer, track: track.summary, blocked: pointsMissing)
             Button {
                 Task { await tracks.exportTour() }
             } label: {
@@ -74,7 +85,7 @@ struct TrackDetailView: View {
                 .frame(maxWidth: .infinity, minHeight: 56)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(tracks.exporting)
+            .disabled(tracks.exporting || pointsMissing)
             .accessibilityIdentifier("tour-export")
             if let file = tracks.shareFile {
                 ShareLink(item: file) {
@@ -138,10 +149,12 @@ struct TrackDetailView: View {
             }
             .padding(.horizontal, 6)
             MediaList(
-                tracks: tracks, media: media, player: player, trackId: track.summary.id, items: items, section: nil,
-                editing: tracks.editing)
+                tracks: tracks, media: media, sync: sync, player: player, trackId: track.summary.id, items: items,
+                section: nil, editing: tracks.editing)
         }
     }
+
+    private var pointsMissing: Bool { TracksController.pointsMissing(track) }
 
     private var rows: [(String, String)] {
         let summary = track.summary
