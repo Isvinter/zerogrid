@@ -6,6 +6,8 @@ pub mod error;
 pub mod items;
 pub mod link;
 pub mod points;
+pub mod round;
+pub mod store;
 pub mod sync_client;
 pub mod text;
 pub mod wire;

@@ -219,6 +219,9 @@ impl SyncClient {
         }
         if have < size {
             self.fetch(sha, size, part, have, cancel, progress)?;
+        } else if size == 0 {
+            // Nothing to fetch, but the empty file must be there to be checked.
+            create(part)?;
         }
         verify(sha, part, cancel)
     }
@@ -254,6 +257,13 @@ impl SyncClient {
                 done = 0;
                 create(part)?
             }
+            // The server's file is not longer than the part: that part is
+            // not a beginning of it. Start that file over.
+            (416, 1..) => {
+                let _ = read_answer(&mut response);
+                fs::remove_file(part).map_err(|_| SyncError::LocalFile)?;
+                return Err(SyncError::ChecksumMismatch);
+            }
             _ => {
                 let bytes = read_answer(&mut response)?;
                 return Err(refusal(status, &bytes));
@@ -279,7 +289,10 @@ impl SyncClient {
     }
 
     /// A call answered with `200` and a JSON body. `sync_route`: a `404` that
-    /// is not `accounts_off` means the server does not know the route.
+    /// is not `accounts_off` means the server does not know the route. A
+    /// server of the previous milestone answers unknown routes with `401`
+    /// instead (`SignedOut`): whether a server synchronises is told by
+    /// `status().sync`, which a caller asks first.
     fn json<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -306,7 +319,8 @@ impl SyncClient {
     }
 }
 
-/// A `404` on a route every server with sync has: this one is older.
+/// A `404` on a route every server with sync has: the server does not know
+/// it. Not the way to recognise an older server; see `json`.
 fn missing_route(bytes: &[u8]) -> SyncError {
     match serde_json::from_slice::<ErrorBody>(bytes) {
         Ok(body) if body.error == code::ACCOUNTS_OFF => SyncError::AccountsOff,

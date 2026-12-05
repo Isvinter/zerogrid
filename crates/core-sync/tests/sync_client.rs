@@ -559,3 +559,43 @@ fn wrong_offset_is_followed_only_three_times() {
     let result = client.upload(&[1; 32], 5, source, &no_cancel(), &mut |_, _| {});
     assert_eq!(result.unwrap_err(), SyncError::Server(409));
 }
+
+#[test]
+fn empty_file_downloads_without_a_part() {
+    let server = Server::start(true);
+    let session = server.user("alex");
+    let client = server.client(&session);
+    let empty = sha(&[]);
+    client
+        .upload(
+            &empty,
+            0,
+            &mut Cursor::new(Vec::new()),
+            &no_cancel(),
+            &mut |_, _| {},
+        )
+        .unwrap();
+    let part = server.dir.path().join("empty.part");
+    client
+        .download(&empty, 0, &part, &no_cancel(), &mut |_, _| {})
+        .unwrap();
+    assert_eq!(fs::read(&part).unwrap(), Vec::<u8>::new());
+}
+
+#[test]
+fn unsatisfiable_resume_starts_the_file_over() {
+    // The server's file is shorter than the part: no range can follow it.
+    let url = fake(|method, _| match method {
+        "GET" => (416, r#"{"error":"range_not_satisfiable"}"#),
+        _ => (404, r#"{"error":"not_found"}"#),
+    });
+    let client = SyncClient::new(&url, "t").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("long.part");
+    fs::write(&part, bytes(10)).unwrap();
+    let err = client
+        .download(&[1; 32], 20, &part, &no_cancel(), &mut |_, _| {})
+        .unwrap_err();
+    assert_eq!(err, SyncError::ChecksumMismatch);
+    assert!(!part.exists());
+}
