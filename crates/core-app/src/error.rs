@@ -121,6 +121,9 @@ pub enum AppError {
     NoLocalPassword,
     #[error(transparent)]
     Sync(SyncError),
+    /// The points of this tour are not on this device yet.
+    #[error("the points of this tour are not on this device yet")]
+    NotFetchedYet,
 }
 
 impl AppError {
@@ -187,6 +190,7 @@ impl AppError {
             AppError::WrongPassword => "account_wrong_password",
             AppError::NoLocalPassword => "account_no_local_password",
             AppError::Sync(e) => sync_code(e),
+            AppError::NotFetchedYet => "not_fetched_yet",
         }
     }
 }

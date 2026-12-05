@@ -155,6 +155,11 @@ struct Failures {
 }
 
 impl AccountState {
+    /// Which app this is, see [`App::set_app_kind`].
+    pub(crate) fn kind(&self) -> AppKind {
+        self.kind
+    }
+
     /// Refuses while the account waits after too many wrong passwords.
     fn check_pause(&mut self, user: Uuid) -> Result<(), AppError> {
         let Some(failures) = self.failures.get_mut(&user) else {

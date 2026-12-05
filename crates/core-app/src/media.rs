@@ -5,7 +5,10 @@
 
 use std::path::{Component, Path};
 
-use core_storage::{MediaKind, MediaRecord, MediaSource, NewMedia, Storage};
+use core_storage::{
+    MediaKind, MediaRecord, MediaSource, NewMedia, Storage, StorageError, SyncFile,
+};
+use core_sync::items::ROLE_FILE;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -32,6 +35,22 @@ pub struct MediaInput {
     pub lon: Option<f64>,
 }
 
+/// Where the file of a medium is, as far as this device knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileState {
+    /// No file belongs to it, or it is here.
+    Here,
+    /// Will come by itself.
+    Fetching,
+    /// Lies at the server; this device fetches it when asked.
+    OnDemand,
+    /// No device has uploaded it yet.
+    NotUploaded,
+    /// Should be here and is not.
+    Missing,
+}
+
 /// A stored photo or note with the section it belongs to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaDetail {
@@ -39,43 +58,104 @@ pub struct MediaDetail {
     /// Index of its section as in [`crate::SectionDetail::index`]; `None` for
     /// the whole track.
     pub section: Option<usize>,
+    pub file_state: FileState,
 }
 
 /// The media of a track with the indexes of their sections.
-pub(crate) fn media_details(storage: &Storage, track: Uuid) -> Result<Vec<MediaDetail>, AppError> {
+pub(crate) fn media_details(
+    storage: &Storage,
+    data_dir: &Path,
+    track: Uuid,
+) -> Result<Vec<MediaDetail>, AppError> {
     let segments = storage.segment_ids(track)?;
-    Ok(storage
+    storage
         .list_media(track)?
         .into_iter()
-        .map(|record| detail(&segments, record))
-        .collect())
+        .map(|record| detail(storage, data_dir, &segments, record))
+        .collect()
 }
 
-fn detail(segments: &[Uuid], record: MediaRecord) -> MediaDetail {
+fn detail(
+    storage: &Storage,
+    data_dir: &Path,
+    segments: &[Uuid],
+    record: MediaRecord,
+) -> Result<MediaDetail, AppError> {
     let section = record
         .segment_id
         .and_then(|id| segments.iter().position(|&s| s == id));
-    MediaDetail { record, section }
+    // Without an account nothing is synchronised and there is no row.
+    let synced = storage.sync_file(record.id, ROLE_FILE)?;
+    let file_state = file_state(data_dir, &record, synced.as_ref());
+    Ok(MediaDetail {
+        record,
+        section,
+        file_state,
+    })
 }
 
-fn detail_of(storage: &Storage, id: Uuid) -> Result<MediaDetail, AppError> {
+fn detail_of(storage: &Storage, data_dir: &Path, id: Uuid) -> Result<MediaDetail, AppError> {
     let record = storage.media(id)?;
     let segments = storage.segment_ids(record.track_id)?;
-    Ok(detail(&segments, record))
+    detail(storage, data_dir, &segments, record)
+}
+
+/// Whether the file a medium names lies in the media folder.
+pub(crate) fn file_is_here(data_dir: &Path, record: &MediaRecord) -> bool {
+    record
+        .file
+        .as_deref()
+        .is_some_and(|file| is_media_path(file) && data_dir.join(file).is_file())
+}
+
+/// A file this device does not hold is told by its row; otherwise it is
+/// here, or missing if the medium names one that is not there.
+fn file_state(data_dir: &Path, record: &MediaRecord, synced: Option<&SyncFile>) -> FileState {
+    match synced {
+        Some(row) if !row.held => match (row.at_server, row.wanted > 0) {
+            (true, true) => FileState::Fetching,
+            (true, false) => FileState::OnDemand,
+            (false, _) => FileState::NotUploaded,
+        },
+        _ if record.file.is_none() || file_is_here(data_dir, record) => FileState::Here,
+        _ => FileState::Missing,
+    }
+}
+
+/// The rows of the file of the medium `id` say it is not here any more, so
+/// that it is fetched again if the medium lives again. No row: nothing to do.
+pub(crate) fn not_held(storage: &mut Storage, id: Uuid) -> Result<(), StorageError> {
+    if let Some(row) = storage.sync_file(id, ROLE_FILE)?
+        && row.held
+    {
+        storage.put_sync_file(&SyncFile { held: false, ..row })?;
+    }
+    Ok(())
 }
 
 /// Removes the files of media; one already gone is no error, nor one that
 /// cannot be removed (the records are deleted already).
 pub(crate) fn remove_media_files(data_dir: &Path, media: &[MediaRecord]) {
     for file in media.iter().filter_map(|m| m.file.as_deref()) {
-        if is_media_path(file) {
-            let _ = std::fs::remove_file(data_dir.join(file));
-        }
+        remove_media_file(data_dir, file);
+    }
+}
+
+/// Like [`remove_media_files`], for files named relative to `data_dir`.
+pub(crate) fn remove_media_files_named(data_dir: &Path, files: &[String]) {
+    for file in files {
+        remove_media_file(data_dir, file);
+    }
+}
+
+fn remove_media_file(data_dir: &Path, file: &str) {
+    if is_media_path(file) {
+        let _ = std::fs::remove_file(data_dir.join(file));
     }
 }
 
 /// Whether `file` is `media/<name>`: nothing outside the media folder, no subfolders.
-fn is_media_path(file: &str) -> bool {
+pub(crate) fn is_media_path(file: &str) -> bool {
     let mut parts = Path::new(file).components();
     matches!(
         (parts.next(), parts.next(), parts.next()),
@@ -178,7 +258,7 @@ impl App {
             },
             now_ms(),
         )?;
-        detail_of(&inner.storage, id)
+        detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
     /// Adds a photo or note to section `section` of a track (`None`: the whole
@@ -218,7 +298,7 @@ impl App {
             },
             now_ms(),
         )?;
-        detail_of(&inner.storage, id)
+        detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
     /// Sets the text of a photo or note; it keeps whether it was transcribed.
@@ -234,7 +314,7 @@ impl App {
         inner
             .storage
             .set_media_text(id, text, record.transcribed, now_ms())?;
-        detail_of(&inner.storage, id)
+        detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
     /// Sets the text transcribed from a voice note; other media have no voice:
@@ -251,7 +331,7 @@ impl App {
         inner
             .storage
             .set_media_text(id, text, text.is_some(), now_ms())?;
-        detail_of(&inner.storage, id)
+        detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
     /// The language voice notes are transcribed in: `de` (default) or `auto`.
@@ -284,7 +364,7 @@ impl App {
         }
         inner.storage.clear_media_file(id, now_ms())?;
         remove_media_files(&self.shared.data_dir, std::slice::from_ref(&record));
-        detail_of(&inner.storage, id)
+        detail_of(&inner.storage, &self.shared.data_dir, id)
     }
 
     /// Deletes a photo or note and its file (only the app's copy; one already
@@ -292,7 +372,11 @@ impl App {
     pub fn delete_media(&self, id: Uuid) -> Result<(), AppError> {
         let mut inner = self.shared.inner();
         let record = inner.storage.media(id)?;
-        inner.storage.delete_media(id, now_ms())?;
+        let deleted = inner.storage.transaction(|storage| {
+            storage.delete_media(id, now_ms())?;
+            not_held(storage, id)
+        });
+        deleted.map_err(|aborted| aborted.error)?;
         remove_media_files(&self.shared.data_dir, std::slice::from_ref(&record));
         Ok(())
     }

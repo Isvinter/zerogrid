@@ -18,6 +18,7 @@ mod routes;
 mod search;
 mod search_routes;
 mod share;
+mod sync;
 mod tour_import;
 mod transfer;
 
@@ -39,7 +40,7 @@ pub use guide::{
     NextWaypoint, OffNetwork, Projection, Remaining, RouteLine, TurnHint, WayBack, WayBackRouter,
     WayBackTarget,
 };
-pub use media::{MediaDetail, MediaInput};
+pub use media::{FileState, MediaDetail, MediaInput};
 pub use package::{
     Elevation, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, SectionInfo, TourInfo, TourManifest,
     notes_markdown, package_path, tour_manifest,

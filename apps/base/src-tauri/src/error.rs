@@ -88,7 +88,8 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishRejected(_)
         | AppError::PublishCancelled
         | AppError::PublishEmptyRegion
-        | AppError::PublishVersionBlocked => e.code(),
+        | AppError::PublishVersionBlocked
+        | AppError::NotFetchedYet => e.code(),
     }
 }
 

@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::flights::{self, FlightDetail, files};
 use crate::guide::{ActiveGuide, GuideStatus};
-use crate::media::{MediaDetail, media_details, remove_media_files};
+use crate::media::{MediaDetail, media_details, not_held, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
 
 /// Recording updates are sent to the listener at most this often.
@@ -849,7 +849,7 @@ impl App {
             let track = inner.storage.load_track(id)?;
             (
                 inner.storage.track(id)?,
-                media_details(&inner.storage, id)?,
+                media_details(&inner.storage, &self.shared.data_dir, id)?,
                 flights::flight_detail(&inner.storage, id, &track)?,
                 track,
             )
@@ -997,6 +997,10 @@ impl App {
             let files = (storage.list_media(id)?, storage.recording_ids_of(id)?);
             storage.delete_track(id, now_ms())?;
             storage.delete_transfer_sent_for(id)?;
+            // Their files are fetched again if the tour lives again.
+            for media in &files.0 {
+                not_held(storage, media.id)?;
+            }
             Ok(files)
         })?;
         remove_media_files(&self.shared.data_dir, &media);
@@ -1048,9 +1052,18 @@ impl App {
     }
 
     /// Serialises a stored track as GPX 1.1; not flights, whose original is
-    /// the IGC file: [`AppError::FlightActivity`].
+    /// the IGC file: [`AppError::FlightActivity`]. A tour whose points are
+    /// not on this device yet:
+    /// [`AppError::NotFetchedYet`].
     pub fn export_gpx(&self, id: Uuid) -> Result<String, AppError> {
-        let track = self.shared.inner().storage.load_track(id)?;
+        let track = {
+            let inner = self.shared.inner();
+            let track = inner.storage.load_track(id)?;
+            if crate::sync::points_not_here(&inner.storage, id)? {
+                return Err(AppError::NotFetchedYet);
+            }
+            track
+        };
         if track.activity == Some(Activity::Flight) {
             return Err(AppError::FlightActivity);
         }

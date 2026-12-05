@@ -1,0 +1,508 @@
+//! Entries between the storage and the server: an entry built from its row
+//! (`Store::changed`) and the server's state written into the rows
+//! (`Store::take`).
+
+use std::str::FromStr;
+
+use core_storage::{
+    MediaKind, MediaRecord, MediaSource, PutSynced, Storage, StorageError, SyncFile, SyncKind,
+    SyncMark, SyncMedia, SyncTrack, TrackState,
+};
+use core_sync::content::{MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TrackData};
+use core_sync::items::{FileRef, Item, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::store::{LocalItem, Took};
+use core_track::Activity;
+use uuid::Uuid;
+
+use super::files::{file_ref, media_name, safe_ext, sha_of, track_points};
+use crate::media::{is_media_path, not_held};
+
+/// An entry to send, built under the lock.
+pub(super) enum Draft {
+    Ready(LocalItem),
+    /// Its file, `path` relative to the folder of the database, is hashed
+    /// without the lock; `prev` is its row as it was.
+    Hash {
+        local: LocalItem,
+        path: String,
+        prev: Option<SyncFile>,
+    },
+}
+
+fn corrupt(e: serde_json::Error) -> StorageError {
+    StorageError::Corrupt(e.to_string())
+}
+
+/// The entry of a changed track or medium as it goes to the server.
+pub(super) fn draft(
+    storage: &mut Storage,
+    kind: SyncKind,
+    id: Uuid,
+) -> Result<Draft, StorageError> {
+    let mark = storage
+        .sync_mark(kind, id)?
+        .ok_or(StorageError::NotFound(id))?;
+    match kind {
+        SyncKind::Track => draft_track(storage, id, mark),
+        SyncKind::Media => draft_media(storage, id, mark),
+    }
+}
+
+fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft, StorageError> {
+    let track = storage.sync_track(id)?;
+    let mut item = Item {
+        kind: KIND_TRACK.into(),
+        id,
+        parent: None,
+        updated_at_ms: track.updated_at_ms,
+        deleted: track.deleted,
+        format: TRACK_FORMAT,
+        data: serde_json::Value::Null,
+        files: Vec::new(),
+    };
+    if !track.deleted {
+        let data = TrackData {
+            name: track.name,
+            activity: track.activity,
+            ended_at_ms: track.ended_at_ms,
+            created_at_ms: track.created_at_ms,
+            stats: track.stats,
+            sections: track
+                .sections
+                .into_iter()
+                .map(|(id, activity, reason)| SectionData {
+                    id,
+                    activity,
+                    reason,
+                })
+                .collect(),
+        };
+        item.data = serde_json::to_value(data).map_err(corrupt)?;
+        item.files.push(points_ref(storage, id)?);
+    }
+    Ok(Draft::Ready(LocalItem {
+        item,
+        rev: mark.rev,
+    }))
+}
+
+/// The points file of a track: encoded anew and kept as held, unless the
+/// points of the server's state are not here yet; then those are named, so
+/// that a change of the name does not take the points away.
+fn points_ref(storage: &mut Storage, id: Uuid) -> Result<FileRef, StorageError> {
+    let prev = storage.sync_file(id, ROLE_POINTS)?;
+    if let Some(prev) = prev.as_ref().filter(|prev| !prev.held) {
+        return Ok(file_ref(ROLE_POINTS, &prev.sha256, prev.size));
+    }
+    let bytes = track_points(storage, id)?;
+    let sha256 = sha_of(&bytes);
+    let size = bytes.len() as u64;
+    storage.put_sync_file(&held_file(id, ROLE_POINTS, sha256, size, prev.as_ref()))?;
+    Ok(file_ref(ROLE_POINTS, &sha256, size))
+}
+
+/// The row of a file this device holds, hashed just now. It stays at the
+/// server if it is the same file; held files of this device are wanted, so
+/// that they come back if their entry lives again after being deleted here.
+pub(super) fn held_file(
+    item: Uuid,
+    role: &str,
+    sha256: [u8; 32],
+    size: u64,
+    prev: Option<&SyncFile>,
+) -> SyncFile {
+    let same = prev.is_some_and(|prev| prev.sha256 == sha256);
+    SyncFile {
+        item,
+        role: role.to_owned(),
+        sha256,
+        size,
+        held: true,
+        at_server: same && prev.is_some_and(|prev| prev.at_server),
+        wanted: prev.map_or(1, |prev| prev.wanted.max(1)),
+        failed: false,
+    }
+}
+
+fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft, StorageError> {
+    let SyncMedia { record, deleted } = storage.sync_media(id)?;
+    let mut item = Item {
+        kind: KIND_MEDIA.into(),
+        id,
+        parent: Some(record.track_id),
+        updated_at_ms: record.updated_at_ms,
+        deleted,
+        format: MEDIA_FORMAT,
+        data: serde_json::Value::Null,
+        files: Vec::new(),
+    };
+    let rev = mark.rev;
+    if deleted {
+        return Ok(Draft::Ready(LocalItem { item, rev }));
+    }
+    let data = MediaData {
+        kind: record.kind.as_str().into(),
+        source: record.source.as_str().into(),
+        time_ms: record.time_ms,
+        lat: record.lat,
+        lon: record.lon,
+        section_id: record.segment_id,
+        text: record.text.clone(),
+        transcribed: record.transcribed,
+        original_name: record.original_name.clone(),
+        created_at_ms: record.created_at_ms,
+        ext: record.file.as_deref().and_then(safe_ext),
+    };
+    item.data = serde_json::to_value(data).map_err(corrupt)?;
+    let prev = storage.sync_file(id, ROLE_FILE)?;
+    match (record.file, prev) {
+        // Not fetched here (yet): the entry names the file it has, so that
+        // a change of the text does not tell the server the file is gone.
+        (_, Some(prev)) if !prev.held => {
+            item.files
+                .push(file_ref(ROLE_FILE, &prev.sha256, prev.size));
+            Ok(Draft::Ready(LocalItem { item, rev }))
+        }
+        (Some(path), prev) => Ok(Draft::Hash {
+            local: LocalItem { item, rev },
+            path,
+            prev,
+        }),
+        // Its file was removed here (the audio of a voice note).
+        (None, Some(_)) => {
+            storage.delete_sync_file(id, ROLE_FILE)?;
+            Ok(Draft::Ready(LocalItem { item, rev }))
+        }
+        (None, None) => Ok(Draft::Ready(LocalItem { item, rev })),
+    }
+}
+
+/// What taking the server's state needs besides the storage.
+pub(super) struct Context {
+    pub fetch_all: bool,
+    /// The track being recorded, which is never touched.
+    pub recording: Option<Uuid>,
+}
+
+/// What became of a taken entry, and what is left to do once the rows are written.
+pub(super) struct Taken {
+    pub took: Took,
+    /// Files to remove, relative to the folder of the database.
+    pub remove: Vec<String>,
+    /// The track whose package for sending is to be removed.
+    pub package: Option<Uuid>,
+}
+
+impl Taken {
+    fn only(took: Took) -> Taken {
+        Taken {
+            took,
+            remove: Vec::new(),
+            package: None,
+        }
+    }
+}
+
+/// Whether the track `id` is one that is synchronised here, or absent: not
+/// the one being recorded, nor an unfinished one or a flight.
+fn may_take_track(storage: &Storage, cx: &Context, id: Uuid) -> Result<bool, StorageError> {
+    if cx.recording == Some(id) || storage.stored_activity(id)? == Some(Activity::Flight) {
+        return Ok(false);
+    }
+    match storage.track(id) {
+        Ok(track) => Ok(track.state == TrackState::Finished),
+        // Deleted or absent.
+        Err(StorageError::NotFound(_)) => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writing refused for this entry, as nothing here may take it: skipped.
+fn skipped_if_refused(
+    put: Result<PutSynced, StorageError>,
+) -> Result<Option<PutSynced>, StorageError> {
+    match put {
+        Ok(put) => Ok(Some(put)),
+        Err(StorageError::OtherOwner | StorageError::Invalid(_) | StorageError::NotFound(_)) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn took(put: PutSynced) -> Took {
+    match put {
+        PutSynced::Done => Took::Done,
+        PutSynced::Changed => Took::Changed,
+        PutSynced::Revived => Took::Revived,
+    }
+}
+
+/// Takes the server's state of a track whose `rev` here is `seen`, checked by the caller.
+pub(super) fn take_track(
+    storage: &mut Storage,
+    cx: &Context,
+    remote: &Item,
+    mark: Option<SyncMark>,
+) -> Result<Taken, StorageError> {
+    let id = remote.id;
+    let seen = mark.map(|m| m.rev);
+    if !may_take_track(storage, cx, id)? {
+        return Ok(Taken::only(Took::Skipped));
+    }
+    let track = if remote.deleted {
+        // Nothing to delete here.
+        if mark.is_none() {
+            return Ok(Taken::only(Took::Skipped));
+        }
+        SyncTrack {
+            deleted: true,
+            updated_at_ms: remote.updated_at_ms,
+            ..storage.sync_track(id)?
+        }
+    } else {
+        let Ok(data) = serde_json::from_value::<TrackData>(remote.data.clone()) else {
+            return Ok(Taken::only(Took::Skipped));
+        };
+        if data.activity == Activity::Flight {
+            return Ok(Taken::only(Took::Skipped));
+        }
+        SyncTrack {
+            id,
+            name: data.name,
+            activity: data.activity,
+            ended_at_ms: data.ended_at_ms,
+            stats: data.stats,
+            created_at_ms: data.created_at_ms,
+            updated_at_ms: remote.updated_at_ms,
+            deleted: false,
+            sections: data
+                .sections
+                .into_iter()
+                .map(|s| (s.id, s.activity, s.reason))
+                .collect(),
+        }
+    };
+
+    if !remote.deleted {
+        let put = skipped_if_refused(storage.put_synced_track(&track, seen))?;
+        let Some(put) = put else {
+            return Ok(Taken::only(Took::Skipped));
+        };
+        if put == PutSynced::Changed {
+            return Ok(Taken::only(Took::Changed));
+        }
+        let remove = take_files(storage, cx, id, ROLE_POINTS, &remote.files, None)?;
+        return Ok(Taken {
+            took: took(put),
+            remove,
+            package: None,
+        });
+    }
+
+    // Deleted: its media and their files go as by `App::delete_track`.
+    let was_live = mark.is_some_and(|m| !m.deleted);
+    let media = match was_live {
+        true => storage.list_media(id)?,
+        false => Vec::new(),
+    };
+    // Lasting: the files must not be gone if the track comes back after a
+    // power failure.
+    let put = storage.lasting(|storage| {
+        let put = skipped_if_refused(storage.put_synced_track(&track, seen))?;
+        if put.is_some_and(|put| put != PutSynced::Changed) && was_live {
+            storage.delete_transfer_sent_for(id)?;
+            for m in &media {
+                not_held(storage, m.id)?;
+            }
+        }
+        Ok::<_, StorageError>(put)
+    })?;
+    let Some(put) = put else {
+        return Ok(Taken::only(Took::Skipped));
+    };
+    if put == PutSynced::Changed || !was_live {
+        return Ok(Taken::only(took(put)));
+    }
+    Ok(Taken {
+        took: took(put),
+        remove: media.into_iter().filter_map(|m| m.file).collect(),
+        package: Some(id),
+    })
+}
+
+/// Takes the server's state of a medium whose `rev` here is `seen`, checked by the caller.
+pub(super) fn take_media(
+    storage: &mut Storage,
+    cx: &Context,
+    remote: &Item,
+    mark: Option<SyncMark>,
+) -> Result<Taken, StorageError> {
+    let id = remote.id;
+    let seen = mark.map(|m| m.rev);
+    let local = match mark {
+        Some(_) => Some(storage.sync_media(id)?),
+        None => None,
+    };
+    // A medium of a flight here (moved there with the rest of a tour) stays.
+    if let Some(local) = &local
+        && !may_take_track(storage, cx, local.record.track_id)?
+    {
+        return Ok(Taken::only(Took::Skipped));
+    }
+    let parent_here = match remote.parent {
+        Some(parent) => {
+            storage.sync_mark(SyncKind::Track, parent)?.is_some()
+                && may_take_track(storage, cx, parent)?
+        }
+        None => false,
+    };
+    if !parent_here {
+        // The server's state cannot be written without its tour. A change
+        // made here would be sent and answered "stale" in every round: the
+        // server's state holds, and the one here stays as it is.
+        if let Some(mark) = mark
+            && mark.rev > mark.synced_rev
+        {
+            storage.set_synced(SyncKind::Media, id, mark.rev)?;
+        }
+        return Ok(Taken::only(Took::Skipped));
+    }
+    let media = match (&local, remote.deleted) {
+        (None, true) => return Ok(Taken::only(Took::Skipped)),
+        (Some(local), true) => {
+            let mut record = local.record.clone();
+            record.updated_at_ms = remote.updated_at_ms;
+            SyncMedia {
+                record,
+                deleted: true,
+            }
+        }
+        (_, false) => match media_of(remote) {
+            Some(record) => SyncMedia {
+                record,
+                deleted: false,
+            },
+            None => return Ok(Taken::only(Took::Skipped)),
+        },
+    };
+    let put = skipped_if_refused(storage.put_synced_media(&media, seen))?;
+    let Some(put) = put else {
+        return Ok(Taken::only(Took::Skipped));
+    };
+    if put == PutSynced::Changed {
+        return Ok(Taken::only(Took::Changed));
+    }
+    let remove = if remote.deleted {
+        let was_live = local.as_ref().is_some_and(|l| !l.deleted);
+        match (was_live, local.and_then(|l| l.record.file)) {
+            (true, Some(file)) => {
+                not_held(storage, id)?;
+                vec![file]
+            }
+            _ => Vec::new(),
+        }
+    } else {
+        let ext = remote
+            .data
+            .get("ext")
+            .and_then(|ext| ext.as_str())
+            .and_then(|ext| safe_ext(&format!("x.{ext}")));
+        take_files(storage, cx, id, ROLE_FILE, &remote.files, ext.as_deref())?
+    };
+    Ok(Taken {
+        took: took(put),
+        remove,
+        package: None,
+    })
+}
+
+/// The record of a medium from the server's state; `None` if this version
+/// cannot read it. Its file is left as it is.
+fn media_of(remote: &Item) -> Option<MediaRecord> {
+    let data: MediaData = serde_json::from_value(remote.data.clone()).ok()?;
+    Some(MediaRecord {
+        id: remote.id,
+        track_id: remote.parent?,
+        segment_id: data.section_id,
+        kind: MediaKind::from_str(&data.kind).ok()?,
+        source: MediaSource::from_str(&data.source).ok()?,
+        time_ms: data.time_ms,
+        lat: data.lat,
+        lon: data.lon,
+        file: None,
+        text: data.text,
+        transcribed: data.transcribed,
+        created_at_ms: data.created_at_ms,
+        updated_at_ms: remote.updated_at_ms,
+        rev: 0,
+        original_name: data.original_name,
+    })
+}
+
+/// Brings the row of the file `role` of entry `id` in line with what the
+/// server's state names. Returns the files to remove.
+///
+/// The same file: only whether the server has it. Another or a new one: not
+/// held here, wanted as this device wants such files (points always, a
+/// medium's file if it fetches all), and the old bytes of a medium go; it
+/// names `media/<id>.<ext>` from now on, where the file will lie. No file
+/// any more: the row and the file go.
+fn take_files(
+    storage: &mut Storage,
+    cx: &Context,
+    id: Uuid,
+    role: &str,
+    files: &[FileRef],
+    ext: Option<&str>,
+) -> Result<Vec<String>, StorageError> {
+    let named = files.iter().find(|f| f.role == role);
+    let prev = storage.sync_file(id, role)?;
+    let named_sha = named.and_then(|f| core_sync::items::sha_from_hex(&f.sha256));
+    let mut remove = Vec::new();
+    match (named, named_sha) {
+        (Some(named), Some(sha256)) => match prev {
+            Some(prev) if prev.sha256 == sha256 => {
+                if prev.at_server != named.present {
+                    storage.put_sync_file(&SyncFile {
+                        at_server: named.present,
+                        ..prev
+                    })?;
+                }
+            }
+            prev => {
+                let wanted = u8::from(role == ROLE_POINTS || cx.fetch_all);
+                storage.put_sync_file(&SyncFile {
+                    item: id,
+                    role: role.to_owned(),
+                    sha256,
+                    size: named.size,
+                    held: false,
+                    at_server: named.present,
+                    wanted: prev.map_or(wanted, |prev| prev.wanted.max(wanted)),
+                    failed: false,
+                })?;
+                if role == ROLE_FILE {
+                    remove.extend(storage.sync_media(id)?.record.file);
+                    let name = media_name(id, ext);
+                    storage.set_synced_media_file(id, Some(&name))?;
+                }
+            }
+        },
+        _ => {
+            if prev.is_some() {
+                storage.delete_sync_file(id, role)?;
+            }
+            if role == ROLE_FILE {
+                let file = storage.sync_media(id)?.record.file;
+                if file.is_some() {
+                    storage.set_synced_media_file(id, None)?;
+                    remove.extend(file);
+                }
+            }
+        }
+    }
+    // Never a file outside the media folder, whatever a row says.
+    remove.retain(|file| is_media_path(file));
+    Ok(remove)
+}
