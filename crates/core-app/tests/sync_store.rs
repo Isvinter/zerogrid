@@ -1607,3 +1607,49 @@ fn importing_the_points_of_a_tour_hashes_them_anew() {
     assert_eq!(states.get(&tour.id), Some(&SyncState::Synced));
     assert!(world.b.export_gpx(tour.id).unwrap().contains("<trkpt"));
 }
+
+#[test]
+#[ignore = "open decision: where the extension of a replacement file is kept until it arrives"]
+fn a_replacement_file_arrives_under_its_own_extension() {
+    use sha2::{Digest, Sha256};
+    let world = World::new("replaced-ext");
+    let tour = world.record(b"old bytes of the photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    let old = world.b.media_path(tour.photo).unwrap();
+    assert_eq!(old.extension().unwrap(), "jpg");
+
+    // Another device replaced the photo by one of another kind.
+    let new: &[u8] = b"new bytes of the photo, as heic";
+    let sha: [u8; 32] = Sha256::digest(new).into();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut source = std::io::Cursor::new(new);
+    world
+        .client()
+        .upload(&sha, new.len() as u64, &mut source, &cancel, &mut |_, _| {})
+        .unwrap();
+    let mut item = world.server_item(tour.photo).unwrap();
+    item.files = vec![FileRef {
+        role: "file".into(),
+        sha256: core_sync::items::sha_hex(&sha),
+        size: new.len() as u64,
+        present: true,
+    }];
+    item.data["ext"] = json!("heic");
+    item.updated_at_ms = now_ms();
+    let outcomes = world.client().push(&[item]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+
+    assert_eq!(world.round(&world.b).downloaded, 1);
+    let placed = world.b.media_path(tour.photo).unwrap();
+    assert_eq!(placed.extension().unwrap(), "heic", "{placed:?}");
+    assert_eq!(std::fs::read(&placed).unwrap(), new);
+    assert!(!old.exists());
+
+    // An edit afterwards names the new file with its own extension.
+    world.b.set_media_text(tour.photo, "Replaced").unwrap();
+    assert_eq!(world.round(&world.b).pushed, 1);
+    let item = world.server_item(tour.photo).unwrap();
+    assert_eq!(item.data["ext"], "heic");
+    assert_eq!(item.files[0].sha256, core_sync::items::sha_hex(&sha));
+}

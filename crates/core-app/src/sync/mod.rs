@@ -224,7 +224,10 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     };
     let user = ready.user;
     shared.sync.round_of(user);
-    shared.sync.set_running();
+    if !shared.sync.set_running() {
+        // Another account was signed in meanwhile; its own round follows.
+        return Outcome::new(SyncPhase::Idle, None, Then::Again);
+    }
     publish(shared, false);
     let mut store = AppStore::new(Arc::clone(shared), user, ready.fetch_all);
     if let Err(e) = store.before_round() {
@@ -269,7 +272,10 @@ fn finished(shared: &Shared, user: Uuid, report: &Report) -> Outcome {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
         inner.act_as(Scope::Owner(user));
-        // Only for the status; the round's work is stored.
+        // For the status, and it ends the first round of the account here:
+        // only before it are deletions never sent kept (see
+        // `AppStore::before_round`). If this write fails, that rule runs once
+        // more at the next round, which affects only deletions never sent.
         let _ = inner.storage.set_account_synced_at(user, now_ms());
         match open {
             true => tours_of(&inner.storage, report),

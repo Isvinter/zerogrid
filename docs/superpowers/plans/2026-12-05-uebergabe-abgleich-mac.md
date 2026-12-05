@@ -53,7 +53,7 @@ Touren, die schon vor der Anmeldung auf iPhone und Base lagen (direkt gesendet):
     value 'section' was never used“ in `select`) steht in einer Zeile, die dieser Task nicht
     geändert hat.
   - Die deutschen Texte (`SyncTexts`: Stand, was noch zu tun ist, „warten auf WLAN“, Warnung vor
-    dem Löschen, „vor 5 Minuten“ usw.) wurden unter Linux übersetzt und mit 22 Beispielen
+    dem Löschen, „vor 5 Minuten“ usw.) wurden unter Linux übersetzt und mit 24 Beispielen
     ausgeführt, Einzahl und Mehrzahl, Teile mit 0: alle wie erwartet.
   - Alle geänderten Dateien, auch `AccountView.swift`, `TracksList.swift` (Ansicht),
     `TrackDetailView.swift`, `MediaList.swift`, `PhotoViewer.swift`, `TransferViews.swift`,

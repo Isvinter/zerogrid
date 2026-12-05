@@ -463,8 +463,19 @@ impl Runner {
         }
     }
 
-    pub(super) fn set_running(&self) {
-        self.state().phase = SyncPhase::Running;
+    /// Shows the running round, if it is still the one of who is signed in;
+    /// returns whether it is. If not, the round ends without doing anything:
+    /// its phase would be shown for another account.
+    pub(super) fn set_running(&self) -> bool {
+        let mut state = self.state();
+        let open = state
+            .running
+            .as_ref()
+            .is_some_and(|round| round.owner == state.owner && !round.cancelled());
+        if open {
+            state.phase = SyncPhase::Running;
+        }
+        open
     }
 
     /// Takes in how the round ended; returns whose round it was and the
@@ -571,5 +582,39 @@ fn run(shared: Arc<Shared>) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_tours(&tours)));
             drop(told);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A runner without an app: it starts no thread, rounds are begun by hand.
+    fn runner_of(owner: Uuid) -> Runner {
+        let runner = Runner::new(Weak::new());
+        runner.scope_changed(Scope::Owner(owner));
+        runner
+    }
+
+    #[test]
+    fn a_round_of_the_open_account_shows_as_running() {
+        let alex = Uuid::now_v7();
+        let runner = runner_of(alex);
+        assert!(runner.next_round().is_some());
+        runner.round_of(alex);
+        assert!(runner.set_running());
+        assert_eq!(runner.snapshot().0, SyncPhase::Running);
+    }
+
+    #[test]
+    fn an_old_round_does_not_show_as_running_for_another_account() {
+        let (alex, kim) = (Uuid::now_v7(), Uuid::now_v7());
+        let runner = runner_of(alex);
+        assert!(runner.next_round().is_some());
+        runner.round_of(alex);
+        // Kim signs in before alex's round shows itself.
+        runner.scope_changed(Scope::Owner(kim));
+        assert!(!runner.set_running());
+        assert_eq!(runner.snapshot().0, SyncPhase::Off);
     }
 }
