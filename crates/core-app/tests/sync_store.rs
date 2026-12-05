@@ -1608,10 +1608,42 @@ fn importing_the_points_of_a_tour_hashes_them_anew() {
     assert!(world.b.export_gpx(tour.id).unwrap().contains("<trkpt"));
 }
 
-#[test]
-#[ignore = "open decision: where the extension of a replacement file is kept until it arrives"]
-fn a_replacement_file_arrives_under_its_own_extension() {
+/// Makes the server's entry of medium `id` name `bytes` with extension
+/// `ext`, as another device that replaced the file; not uploaded yet.
+fn replace_file_at_the_server(world: &World, id: Uuid, bytes: &[u8], ext: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
+    let sha: [u8; 32] = Sha256::digest(bytes).into();
+    let mut item = world.server_item(id).unwrap();
+    item.files = vec![FileRef {
+        role: "file".into(),
+        sha256: core_sync::items::sha_hex(&sha),
+        size: bytes.len() as u64,
+        present: false,
+    }];
+    item.data["ext"] = json!(ext);
+    item.updated_at_ms = now_ms();
+    let outcomes = world.client().push(&[item]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+    sha
+}
+
+fn upload(world: &World, sha: &[u8; 32], bytes: &[u8]) {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut source = std::io::Cursor::new(bytes);
+    world
+        .client()
+        .upload(
+            sha,
+            bytes.len() as u64,
+            &mut source,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_replacement_file_arrives_under_its_own_extension() {
     let world = World::new("replaced-ext");
     let tour = world.record(b"old bytes of the photo");
     world.round(&world.a);
@@ -1621,30 +1653,35 @@ fn a_replacement_file_arrives_under_its_own_extension() {
 
     // Another device replaced the photo by one of another kind.
     let new: &[u8] = b"new bytes of the photo, as heic";
-    let sha: [u8; 32] = Sha256::digest(new).into();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let mut source = std::io::Cursor::new(new);
-    world
-        .client()
-        .upload(&sha, new.len() as u64, &mut source, &cancel, &mut |_, _| {})
-        .unwrap();
-    let mut item = world.server_item(tour.photo).unwrap();
-    item.files = vec![FileRef {
-        role: "file".into(),
-        sha256: core_sync::items::sha_hex(&sha),
-        size: new.len() as u64,
-        present: true,
-    }];
-    item.data["ext"] = json!("heic");
-    item.updated_at_ms = now_ms();
-    let outcomes = world.client().push(&[item]).unwrap();
-    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+    let sha = replace_file_at_the_server(&world, tour.photo, new, "heic");
+    assert_eq!(world.round(&world.b).taken, 1);
+    // Until it arrives, the old bytes stay readable under a name with the new extension.
+    let waiting = world.b.media_path(tour.photo).unwrap();
+    assert_eq!(waiting.extension().unwrap(), "heic", "{waiting:?}");
+    assert_eq!(std::fs::read(&waiting).unwrap(), b"old bytes of the photo");
+    assert!(!old.exists());
+    let photo = media_detail(&world.b, tour.id, tour.photo);
+    assert_ne!(photo.file_state, FileState::Here);
 
+    // An edit before it arrives names the server's file and extension.
+    world.b.set_media_text(tour.photo, "Before").unwrap();
+    assert_eq!(world.round(&world.b).pushed, 1);
+    let item = world.server_item(tour.photo).unwrap();
+    assert_eq!(item.data["ext"], "heic");
+    assert_eq!(item.files[0].sha256, core_sync::items::sha_hex(&sha));
+
+    upload(&world, &sha, new);
     assert_eq!(world.round(&world.b).downloaded, 1);
     let placed = world.b.media_path(tour.photo).unwrap();
     assert_eq!(placed.extension().unwrap(), "heic", "{placed:?}");
     assert_eq!(std::fs::read(&placed).unwrap(), new);
     assert!(!old.exists());
+    assert!(placed == waiting || !waiting.exists());
+    let names: Vec<_> = std::fs::read_dir(world.b.media_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
 
     // An edit afterwards names the new file with its own extension.
     world.b.set_media_text(tour.photo, "Replaced").unwrap();
@@ -1652,4 +1689,19 @@ fn a_replacement_file_arrives_under_its_own_extension() {
     let item = world.server_item(tour.photo).unwrap();
     assert_eq!(item.data["ext"], "heic");
     assert_eq!(item.files[0].sha256, core_sync::items::sha_hex(&sha));
+    world.round(&world.b);
+    assert_eq!(world.round(&world.b), quiet());
+}
+
+#[test]
+fn a_replacement_file_of_the_same_extension_keeps_the_old_name() {
+    let world = World::new("replaced-same-ext");
+    let tour = world.record(b"old bytes of the photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    let old = world.b.media_path(tour.photo).unwrap();
+    replace_file_at_the_server(&world, tour.photo, b"new jpg bytes", "jpg");
+    assert_eq!(world.round(&world.b).taken, 1);
+    assert_eq!(world.b.media_path(tour.photo).unwrap(), old);
+    assert_eq!(std::fs::read(&old).unwrap(), b"old bytes of the photo");
 }

@@ -17,8 +17,9 @@ use core_sync::store::{LocalItem, Took};
 use core_track::Activity;
 use uuid::Uuid;
 
-use super::files::{file_ref, media_name, safe_ext, sha_of, track_points};
-use crate::media::{is_media_path, not_held};
+use super::files::{file_ref, media_name, place, safe_ext, sha_of, track_points};
+use crate::media::{MEDIA_DIR, is_media_path, not_held};
+use crate::receive::sync_dir;
 
 /// An entry to send, built under the lock.
 pub(super) enum Draft {
@@ -392,7 +393,7 @@ pub(super) fn take_track(
             if put == PutSynced::Changed {
                 return Ok(Some((put, Vec::new())));
             }
-            let remove = take_files(storage, cx, id, ROLE_POINTS, &remote.files, None)?;
+            let remove = take_files(storage, cx, id, ROLE_POINTS, &remote.files, None, &mut None)?;
             Ok(Some((put, remove)))
         })?;
         let Some((put, remove)) = written else {
@@ -492,7 +493,10 @@ pub(super) fn take_media(
         .get("ext")
         .and_then(|ext| ext.as_str())
         .and_then(|ext| safe_ext(&format!("x.{ext}")));
-    let written: Written = atomically(storage, |storage| {
+    // The old file moved to the name of the new one's extension, until the
+    // transaction holds; moved back if it does not.
+    let mut renamed = None;
+    let written: Result<Written, StorageError> = atomically(storage, |storage| {
         let Some(put) = skipped_if_refused(storage.put_synced_media(&media, seen))? else {
             return Ok(None);
         };
@@ -509,10 +513,20 @@ pub(super) fn take_media(
                 _ => Vec::new(),
             }
         } else {
-            take_files(storage, cx, id, ROLE_FILE, &remote.files, ext.as_deref())?
+            let (files, ext) = (&remote.files, ext.as_deref());
+            take_files(storage, cx, id, ROLE_FILE, files, ext, &mut renamed)?
         };
         Ok(Some((put, remove)))
-    })?;
+    });
+    let written = match written {
+        Ok(written) => written,
+        Err(e) => {
+            if let Some((old, placeholder)) = renamed {
+                let _ = std::fs::rename(cx.data_dir.join(placeholder), cx.data_dir.join(old));
+            }
+            return Err(e);
+        }
+    };
     let Some((put, remove)) = written else {
         return not_taken(storage, SyncKind::Media, id, mark);
     };
@@ -559,9 +573,10 @@ pub(super) fn well_formed_files(item: &Item) -> bool {
 /// here and hashed to the server's (`Context::hashed`): held here, kept. Another
 /// or a new one: not held here, wanted as this device wants such files
 /// (points always, a medium's file if it fetches all); the old bytes of a
-/// medium stay until the new ones arrive, and without them it names
-/// `media/<id>.<ext>`, where the file will lie. No file any more: the row and
-/// the file go.
+/// medium stay until the new ones arrive (moved to `media/<id>.<ext>` if the
+/// new file has another extension `ext`, recorded in `renamed`), and without
+/// them it names `media/<id>.<ext>`, where the file will lie. No file any
+/// more: the row and the file go.
 fn take_files(
     storage: &mut Storage,
     cx: &Context<'_>,
@@ -569,6 +584,7 @@ fn take_files(
     role: &str,
     files: &[FileRef],
     ext: Option<&str>,
+    renamed: &mut Option<(String, String)>,
 ) -> Result<Vec<String>, StorageError> {
     let prev = storage.sync_file(id, role)?;
     let mut remove = Vec::new();
@@ -622,6 +638,25 @@ fn take_files(
                     if role == ROLE_FILE && !lies_here(cx.data_dir, file.as_deref()) {
                         let name = media_name(id, ext);
                         storage.set_synced_media_file(id, Some(&name))?;
+                    } else if role == ROLE_FILE
+                        && let Some(old) = file
+                        && ext.is_some()
+                        && safe_ext(&old).as_deref() != ext
+                    {
+                        // The new one has another extension: the old bytes
+                        // move to a name with it, so that the name tells the
+                        // new file's extension until it arrives. Failing
+                        // that, the old name stays.
+                        let source = cx.data_dir.join(&old);
+                        if let Ok(placeholder) = place(cx.data_dir, &source, id, ext) {
+                            // Lasting before the row names it. After a crash
+                            // before that, the state is taken again and the
+                            // medium names `media/<id>.<ext>`, where the old
+                            // bytes now lie, until the new file arrives.
+                            let _ = sync_dir(&cx.data_dir.join(MEDIA_DIR));
+                            *renamed = Some((old, placeholder.clone()));
+                            storage.set_synced_media_file(id, Some(&placeholder))?;
+                        }
                     }
                 }
             }
