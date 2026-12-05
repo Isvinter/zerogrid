@@ -56,7 +56,7 @@ pub struct SyncTiming {
 impl Default for SyncTiming {
     fn default() -> Self {
         SyncTiming {
-            regular: Duration::from_secs(5 * 60),
+            regular: Duration::from_secs(60),
             retry_first: Duration::from_secs(30),
             retry_max: Duration::from_secs(15 * 60),
             after_change: Duration::from_secs(3),

@@ -658,7 +658,7 @@ lässt sich das Übernommene nicht mehr öffnen (siehe [Konten](#konten)).
 
 ### Abgleich
 
-Ist ein Konto angemeldet, gleicht Base dessen Touren von selbst mit dem Server ab: alle 5 Minuten,
+Ist ein Konto angemeldet, gleicht Base dessen Touren von selbst mit dem Server ab: jede Minute,
 3 Sekunden nach einer Änderung hier und ohne Server alle 30 Sekunden bis 15 Minuten wieder. Was
 ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hierher und umgekehrt.
 
