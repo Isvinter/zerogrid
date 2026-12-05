@@ -563,9 +563,13 @@ wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-tim
 
 ### Konten
 
-Mit dem Eintrag `data` richtet der Server Konten ein; ohne ihn bleibt er eine reine
-Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank `zerogrid.sqlite`. **Zu sichern
-ist dieser Ordner `data`** (am sichersten kopiert man ihn, während der Server gestoppt ist).
+Mit dem Eintrag `data` richtet der Server Konten und den Abgleich der Touren ein; ohne ihn
+bleibt er eine reine Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank
+`zerogrid.sqlite` mit Nutzern, Geräten und den abgeglichenen Einträgen (Touren, Fotos, Notizen).
+Unter `data/files/<Nutzer>/` liegen die Dateien dazu (Trackpunkte, Fotos), benannt nach ihrer
+SHA-256; unter `data/incoming/` liegen angefangene Uploads. Datenbank und Dateien gehören
+zusammen: **Zu sichern ist der Ordner `data` als Ganzes**, nie nur die Datenbank oder nur die
+Dateien (am sichersten kopiert man ihn, während der Server gestoppt ist).
 Unter systemd muss er innerhalb von `ReadWritePaths=` der Unit liegen, wie in der Vorlage
 `/var/lib/zerogrid/data`; die Bibliothek fasst dort nur ihre Ordner `packages` und `uploads`
 an. Am Server liegen von Passwörtern, Gerätezugängen und Codes nur Hashes.
@@ -601,15 +605,19 @@ entsteht das erste Gerät. Ohne `--display` ist der Anzeigename der Anmeldename 
 |---|---|
 | `user add <name> [--display <Name>]` | legt das Konto an und gibt Code und Link aus |
 | `user invite <name>` | neuer Code; frühere offene Codes des Kontos enden |
-| `user list` | je Konto eine Zeile, durch Tabulator getrennt: Anmeldename, Anzeigename, Zahl der Geräte, `disabled` und/oder `no password` |
+| `user list` | je Konto eine Zeile, durch Tabulator getrennt: Anmeldename, Anzeigename, Zahl der Geräte, belegter Platz der Dateien (dezimal, z. B. `12.3 MB`, ohne Dateien `0 B`), `disabled` und/oder `no password` |
 | `user disable <name>` / `user enable <name>` | sperrt alle Zugänge des Kontos bzw. gibt sie wieder frei; gelöscht wird nichts |
 
 **Passwort vergessen:** `user invite <name>` und den neuen Code weitergeben. Beim Einlösen
 setzt der Nutzer ein neues Passwort; angemeldete Geräte bleiben angemeldet.
 
 Fehler (unbekannter Name, Name vergeben, ungültiger Name, kein `data`) stehen als Satz auf
-stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht; der Platz je Nutzer
-in `user list` kommt später mit dem Abgleich.
+stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht.
+
+**Aufräumen:** Einmal in der Stunde löscht der Server Dateien, die seit 30 Tagen keine Tour und
+kein Foto mehr braucht (etwa die Fotos einer gelöschten Tour), und Uploads, die vor 7 Tagen
+begonnen und nicht abgeschlossen wurden. Wer eine gelöschte Tour samt Fotos wiederhaben will,
+spielt innerhalb dieser 30 Tage eine Sicherung von `data` zurück.
 
 ### Konten in Base
 

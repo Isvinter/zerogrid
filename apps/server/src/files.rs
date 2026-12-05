@@ -6,10 +6,11 @@
 //! hashed or copied. Moving a file in place and writing its row happen under
 //! the lock, so `cleanup` never sees one without the other.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use core_sync::items::{FileState, sha_from_hex, sha_hex};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -61,6 +62,35 @@ pub enum FilesError {
 pub struct Files {
     db: Arc<Db>,
     data: PathBuf,
+    /// The uploads being appended to, as user and SHA. Never the database lock.
+    appending: Arc<Mutex<HashSet<(Uuid, String)>>>,
+    /// Runs once in `commit` between checking the file and taking the lock
+    /// again. Only tests set it, to change the upload in that moment.
+    after_commit_check: Mutex<Option<CommitHook>>,
+}
+
+/// See [`Files::after_commit_check`].
+type CommitHook = Box<dyn FnOnce(&Files) + Send>;
+
+/// The right to append to one upload, from the offset check until dropped.
+/// Another append to the same upload meanwhile is a wrong offset.
+#[derive(Debug)]
+pub struct Append {
+    /// The `.part` file to append to.
+    pub path: PathBuf,
+    /// Bytes that may still come.
+    pub remaining: u64,
+    appending: Arc<Mutex<HashSet<(Uuid, String)>>>,
+    key: (Uuid, String),
+}
+
+impl Drop for Append {
+    fn drop(&mut self) {
+        self.appending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
 }
 
 /// Sizes are at most `MAX_FILE_BYTES` and fit.
@@ -125,6 +155,8 @@ impl Files {
         Files {
             db,
             data: data.to_path_buf(),
+            appending: Arc::default(),
+            after_commit_check: Mutex::new(None),
         }
     }
 
@@ -172,9 +204,9 @@ impl Files {
         }
         let same = incoming_size(&conn, user, &hex)? == Some(size);
         let mut received = if same { file_len(&part)? } else { 0 };
-        if !same || received > size {
-            // Another size, a leftover without its row or too many bytes:
-            // start over.
+        if !same || received > size || !part.is_file() {
+            // Another size, a leftover without its row, too many bytes or a
+            // `.part` lost after a crash: start over.
             received = 0;
             if let Some(dir) = part.parent() {
                 fs::create_dir_all(dir)?;
@@ -195,27 +227,55 @@ impl Files {
         })
     }
 
-    /// The `.part` file to append to at `offset`, which must be its length.
+    /// The `.part` file to append to at `offset`, which must be its length,
+    /// and how many bytes may still come. See `claim_append`.
     pub fn append_target(
         &self,
         caller: &Caller,
         sha: [u8; 32],
         offset: u64,
     ) -> Result<(PathBuf, u64), FilesError> {
+        let append = self.claim_append(caller, sha, offset)?;
+        Ok((append.path.clone(), append.remaining))
+    }
+
+    /// `append_target` that keeps the upload to itself until the returned
+    /// `Append` is dropped: an append of another device at the same time
+    /// gets `WrongOffset` instead of writing too.
+    pub fn claim_append(
+        &self,
+        caller: &Caller,
+        sha: [u8; 32],
+        offset: u64,
+    ) -> Result<Append, FilesError> {
         let user = caller.user.id;
         if !allowed(caller, user, Access::Write) {
             return Err(FilesError::Forbidden);
         }
         let hex = sha_hex(&sha);
         let part = self.part_path(user, &hex);
-        let conn = self.db.lock();
-        let size = incoming_size(&conn, user, &hex)?.ok_or(FilesError::NotFound)?;
+        let size = incoming_size(&self.db.lock(), user, &hex)?.ok_or(FilesError::NotFound)?;
+        let key = (user, hex);
+        let claimed = self
+            .appending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.clone());
         let received = file_len(&part)?;
-        drop(conn);
+        if !claimed {
+            return Err(FilesError::WrongOffset { received });
+        }
+        // From here on, dropping `append` gives the upload free again.
+        let append = Append {
+            path: part,
+            remaining: size.saturating_sub(received),
+            appending: self.appending.clone(),
+            key,
+        };
         if offset != received {
             return Err(FilesError::WrongOffset { received });
         }
-        Ok((part, size.saturating_sub(received)))
+        Ok(append)
     }
 
     /// Checks size and SHA-256, moves the file in place, bumps the numbers of the items that name it.
@@ -240,13 +300,25 @@ impl Files {
         if received < size {
             return Err(FilesError::Incomplete { received });
         }
-        if received > size || hash_and_sync(&part)? != hex {
+        let wrong = received > size || hash_and_sync(&part)? != hex;
+        let hook = self
+            .after_commit_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook(self);
+        }
+        if wrong {
             let conn = self.db.lock();
-            conn.execute(
+            let removed = conn.execute(
                 "DELETE FROM incoming WHERE user_id = ?1 AND sha256 = ?2 AND size = ?3",
                 params![user, hex, sql_size(size)],
             )?;
-            remove(&part)?;
+            // Begun again with another size meanwhile: that `.part` is new.
+            if removed > 0 {
+                remove(&part)?;
+            }
             return Err(FilesError::Checksum);
         }
         let Some(dir) = target.parent() else {
@@ -300,6 +372,16 @@ impl Files {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Runs `hook` once in the next `commit`, after the file was checked and
+    /// before the lock is taken again. For tests.
+    #[doc(hidden)]
+    pub fn after_commit_check(&self, hook: impl FnOnce(&Files) + Send + 'static) {
+        *self
+            .after_commit_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     pub fn open(&self, caller: &Caller, sha: [u8; 32]) -> Result<(File, u64), FilesError> {

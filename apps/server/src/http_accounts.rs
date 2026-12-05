@@ -131,7 +131,7 @@ pub(crate) async fn require_device(
     Ok(next.run(request).await)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
@@ -139,23 +139,33 @@ fn now_ms() -> i64 {
         })
 }
 
-fn accounts_of(app: &App) -> Result<Arc<Accounts>, Refused> {
+pub(crate) fn accounts_of(app: &App) -> Result<Arc<Accounts>, Refused> {
     app.accounts
         .clone()
         .ok_or(Refused::Error(StatusCode::NOT_FOUND, code::ACCOUNTS_OFF))
 }
 
 /// The JSON body, at most 16 KiB.
-async fn json_body<T: DeserializeOwned>(
+pub(crate) async fn json_body<T: DeserializeOwned>(
     app: &App,
     headers: &HeaderMap,
     body: Body,
 ) -> Result<T, Refused> {
+    json_body_up_to(app, headers, body, MAX_BODY_LEN).await
+}
+
+/// The JSON body, at most `limit` bytes.
+pub(crate) async fn json_body_up_to<T: DeserializeOwned>(
+    app: &App,
+    headers: &HeaderMap,
+    body: Body,
+    limit: usize,
+) -> Result<T, Refused> {
     let too_large = Refused::Error(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
-    if content_length(headers).is_some_and(|len| len > MAX_BODY_LEN as u64) {
+    if content_length(headers).is_some_and(|len| len > limit as u64) {
         return Err(too_large);
     }
-    let bytes = read_body(body, MAX_BODY_LEN, app.body_idle)
+    let bytes = read_body(body, limit, app.body_idle)
         .await
         .map_err(|e| match e {
             BodyError::TooLarge => too_large,
@@ -166,11 +176,11 @@ async fn json_body<T: DeserializeOwned>(
         .map_err(|_| Refused::Error(StatusCode::BAD_REQUEST, code::BAD_REQUEST))
 }
 
-fn ok_json(value: &impl Serialize) -> Answer {
+pub(crate) fn ok_json(value: &impl Serialize) -> Answer {
     Ok((StatusCode::OK, Json(value)).into_response())
 }
 
-fn no_content() -> Answer {
+pub(crate) fn no_content() -> Answer {
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

@@ -741,6 +741,14 @@ Konsequenzen schon jetzt:
 > unten ab: SQLite statt PostgreSQL und ein langlebiger Zugang je Gerät statt Zugriffs- und
 > Erneuerungs-Token. Siehe
 > `docs/superpowers/specs/2026-12-04-konten-touren-abgleich-design.md`.
+>
+> **Stand (2026-12-05):** Der Server gleicht Einträge und Dateien ab (Meilenstein 2, Plan
+> `docs/superpowers/plans/2026-12-05-touren-abgleich-meilenstein-2.md`). Einträge (`items`) sind
+> Touren, Fotos und Notizen mit Kennung, Zeit der Änderung und laufender Nummer je Nutzer; der
+> Server liefert „alles seit Nummer N“ (`GET /api/v1/sync/changes`) und nimmt Änderungen nach
+> „spätere Änderung gewinnt“ an (`POST /api/v1/sync/items`). Dateien (Trackpunkte, Fotos) liegen
+> je Nutzer nach SHA-256 und gehen fortsetzbar hoch und herunter (`/api/v1/files`). Regeln und
+> Grenzen: Spec, Abschnitt „Regeln des Abgleichs“.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

@@ -1,6 +1,7 @@
 //! The HTTP interface: packages are read without a key, uploaded and removed
-//! with it; accounts (see `http_accounts`) need a device token. One accept
-//! loop limits the connections; every request is logged as one line.
+//! with it; accounts (see `http_accounts`) and synchronisation (see
+//! `http_sync`) need a device token. One accept loop limits the connections;
+//! every request is logged as one line.
 
 use std::future::Future;
 use std::io::{self, SeekFrom, Write};
@@ -33,9 +34,12 @@ use tokio_util::io::ReaderStream;
 
 use crate::accounts::{Accounts, AccountsError};
 use crate::config::Config;
-use crate::http_accounts;
+use crate::db::Db;
+use crate::files::Files;
+use crate::items::Items;
 use crate::library::{Library, LibraryError};
 use crate::limiter::Limiter;
+use crate::{http_accounts, http_sync};
 
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client has to send a request head, also while a connection idles.
@@ -75,12 +79,12 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let key = key_hash(&config.upload_key);
-    let (library, accounts) = tokio::task::spawn_blocking(move || {
-        Ok::<_, io::Error>((open_library(&config)?, open_accounts(&config)?))
+    let (library, stores) = tokio::task::spawn_blocking(move || {
+        Ok::<_, io::Error>((open_library(&config)?, open_data(&config)?))
     })
     .await
     .map_err(io::Error::other)??;
-    let app = App::new(Arc::new(library), accounts.map(Arc::new), key, Log::Stdout);
+    let app = App::new(Arc::new(library), stores, key, Log::Stdout);
     run(app, Timeouts::default(), listener, shutdown).await
 }
 
@@ -94,15 +98,28 @@ pub(crate) fn open_library(config: &Config) -> io::Result<Library> {
     })
 }
 
-/// The account database in `config.data`, if that is set.
-pub(crate) fn open_accounts(config: &Config) -> io::Result<Option<Accounts>> {
+/// Accounts, items and files in `config.data`, on one database.
+#[derive(Clone)]
+pub(crate) struct Stores {
+    pub(crate) accounts: Arc<Accounts>,
+    pub(crate) items: Arc<Items>,
+    pub(crate) files: Arc<Files>,
+}
+
+/// The stores in `config.data`, if that is set.
+pub(crate) fn open_data(config: &Config) -> io::Result<Option<Stores>> {
     let Some(data) = &config.data else {
         return Ok(None);
     };
-    Accounts::open(data).map(Some).map_err(|e| match e {
+    let db = Db::open(data).map_err(|e| match AccountsError::from(e) {
         AccountsError::Io(e) => e,
         other => io::Error::other(other),
-    })
+    })?;
+    Ok(Some(Stores {
+        accounts: Arc::new(Accounts::new(db.clone())),
+        items: Arc::new(Items::new(db.clone())),
+        files: Arc::new(Files::new(db, data)),
+    }))
 }
 
 /// Only the hash of the key is kept, so no server state holds the key itself.
@@ -136,6 +153,9 @@ pub(crate) struct App {
     pub(crate) library: Arc<Library>,
     /// `None` without `data`: every account route is `404 accounts_off`.
     pub(crate) accounts: Option<Arc<Accounts>>,
+    /// Set together with `accounts`.
+    pub(crate) items: Option<Arc<Items>>,
+    pub(crate) files: Option<Arc<Files>>,
     pub(crate) limiter: Arc<Limiter>,
     key_hash: [u8; 32],
     log: Log,
@@ -145,13 +165,15 @@ pub(crate) struct App {
 impl App {
     pub(crate) fn new(
         library: Arc<Library>,
-        accounts: Option<Arc<Accounts>>,
+        stores: Option<Stores>,
         key_hash: [u8; 32],
         log: Log,
     ) -> App {
         App {
             library,
-            accounts,
+            accounts: stores.as_ref().map(|s| s.accounts.clone()),
+            items: stores.as_ref().map(|s| s.items.clone()),
+            files: stores.map(|s| s.files),
             limiter: Arc::new(Limiter::new()),
             key_hash,
             log,
@@ -172,6 +194,7 @@ pub(crate) async fn run(
 ) -> io::Result<()> {
     app.body_idle = timeouts.body_idle;
     let library = app.library.clone();
+    let files = app.files.clone();
     let service = TowerToHyperService::new(router(app));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -193,9 +216,15 @@ pub(crate) async fn run(
             () = &mut shutdown => break,
             _ = cleanup.tick() => {
                 let library = library.clone();
+                let files = files.clone();
                 tokio::task::spawn_blocking(move || {
                     if let Err(e) = library.cleanup(SystemTime::now()) {
                         eprintln!("zerogrid-server: cleanup failed: {e}");
+                    }
+                    if let Some(files) = files
+                        && let Err(e) = files.cleanup(http_accounts::now_ms())
+                    {
+                        eprintln!("zerogrid-server: cleanup of files failed: {e}");
                     }
                 });
             }
@@ -258,10 +287,12 @@ fn router(app: App) -> Router {
         .route("/api/v1/uploads/{id}/{version}/{file}", put(put_file))
         .route("/api/v1/packages/{id}", delete(remove_package))
         .route_layer(middleware::from_fn_with_state(app.clone(), require_key));
-    let device = http_accounts::device_routes().route_layer(middleware::from_fn_with_state(
-        app.clone(),
-        http_accounts::require_device,
-    ));
+    let device = http_accounts::device_routes()
+        .merge(http_sync::routes())
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            http_accounts::require_device,
+        ));
     open.merge(keyed)
         .merge(device)
         .fallback(not_found)
@@ -351,6 +382,7 @@ async fn status(State(app): State<App>) -> Response {
                 "server": env!("CARGO_PKG_VERSION"),
                 "free_bytes": free_bytes,
                 "accounts": app.accounts.is_some(),
+                "sync": app.files.is_some(),
             }),
         ),
         Err(e) => library_error(e),
@@ -374,7 +406,7 @@ async fn package_file(
         Err(e) => return io_error(io::Error::other(e)),
     };
     // Cleanup may delete a retired version in between: that is a 404 too.
-    let mut file = match tokio::fs::File::open(&path).await {
+    let file = match tokio::fs::File::open(&path).await {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return error(StatusCode::NOT_FOUND, "not_found");
@@ -385,17 +417,25 @@ async fn package_file(
         Ok(meta) => meta.len(),
         Err(e) => return io_error(e),
     };
-    let start = range_start(&headers);
+    let content_type = if is_manifest {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+    send_file(file, len, &headers, content_type).await
+}
+
+/// Streams `len` bytes of `file`, from `n` with `Range: bytes=<n>-`.
+pub(crate) async fn send_file(
+    mut file: tokio::fs::File,
+    len: u64,
+    headers: &HeaderMap,
+    content_type: &'static str,
+) -> Response {
+    let start = range_start(headers);
     let response = Response::builder()
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(
-            header::CONTENT_TYPE,
-            if is_manifest {
-                "application/json"
-            } else {
-                "application/octet-stream"
-            },
-        );
+        .header(header::CONTENT_TYPE, content_type);
     let (response, from) = match start {
         None => (response.status(StatusCode::OK), 0),
         // Also `from == len`: an empty range cannot be described.
@@ -462,8 +502,8 @@ async fn begin_upload(State(app): State<App>, headers: HeaderMap, body: Body) ->
 }
 
 #[derive(Deserialize)]
-struct Offset {
-    offset: u64,
+pub(crate) struct Offset {
+    pub(crate) offset: u64,
 }
 
 async fn put_file(
@@ -519,7 +559,7 @@ async fn put_file(
     }
 }
 
-enum PutError {
+pub(crate) enum PutError {
     TooLarge,
     Idle,
     Body,
@@ -528,7 +568,7 @@ enum PutError {
 
 /// Appends the body to `file`, never more than `remaining` bytes; returns
 /// how many bytes were written.
-async fn append(
+pub(crate) async fn append(
     library: &Library,
     file: &mut tokio::fs::File,
     mut body: Body,
@@ -696,7 +736,7 @@ fn library_error(e: LibraryError) -> Response {
 }
 
 /// A full disk is 507; anything else is logged and answered without details.
-fn io_error(e: io::Error) -> Response {
+pub(crate) fn io_error(e: io::Error) -> Response {
     match e.kind() {
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
             error(StatusCode::INSUFFICIENT_STORAGE, "no_space")

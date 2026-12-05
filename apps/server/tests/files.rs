@@ -505,3 +505,84 @@ fn used_bytes_in_user_rows() {
     assert_eq!(used("alex"), 123);
     assert_eq!(used("kim"), 0);
 }
+
+#[test]
+fn two_devices_never_append_at_once() {
+    let setup = Setup::new();
+    let alex = setup.caller("alex");
+    let laptop = Caller {
+        user: alex.user.clone(),
+        device: Uuid::now_v7(),
+    };
+    let content = bytes(30);
+    let sha = sha_of(&content);
+    setup.files.begin(&alex, sha, 30, T).unwrap();
+
+    // The phone passed the offset check and is still appending.
+    let phone = setup.files.claim_append(&alex, sha, 0).unwrap();
+    assert_eq!(phone.remaining, 30);
+    match setup.files.claim_append(&laptop, sha, 0) {
+        Err(FilesError::WrongOffset { received: 0 }) => {}
+        other => panic!("laptop could append as well: {other:?}"),
+    }
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&phone.path)
+        .unwrap()
+        .write_all(&content[..12])
+        .unwrap();
+    drop(phone);
+
+    match setup.files.claim_append(&laptop, sha, 0) {
+        Err(FilesError::WrongOffset { received: 12 }) => {}
+        other => panic!("not a wrong offset: {other:?}"),
+    }
+    let laptop_turn = setup.files.claim_append(&laptop, sha, 12).unwrap();
+    assert_eq!(laptop_turn.remaining, 18);
+    drop(laptop_turn);
+    setup.append(&laptop, sha, 12, &content[12..]);
+    setup.files.commit(&laptop, sha, T).unwrap();
+    assert_eq!(setup.read(&alex, sha), content);
+}
+
+#[test]
+fn begin_again_recreates_a_missing_part() {
+    let setup = Setup::new();
+    let alex = setup.caller("alex");
+    let content = bytes(20);
+    let sha = sha_of(&content);
+    setup.files.begin(&alex, sha, 20, T).unwrap();
+    // A crash between creating the row and the file, or a hand that removed it.
+    std::fs::remove_file(setup.part_path(&alex, sha)).unwrap();
+
+    let state = setup.files.begin(&alex, sha, 20, T).unwrap();
+    assert_eq!(state.received, 0);
+    assert!(setup.part_path(&alex, sha).is_file());
+    setup.append(&alex, sha, 0, &content);
+    setup.files.commit(&alex, sha, T).unwrap();
+    assert_eq!(setup.read(&alex, sha), content);
+}
+
+#[test]
+fn failed_check_keeps_an_upload_begun_again_meanwhile() {
+    let setup = Setup::new();
+    let alex = setup.caller("alex");
+    let content = bytes(20);
+    let sha = sha_of(&content);
+    setup.files.begin(&alex, sha, 20, T).unwrap();
+    setup.append(&alex, sha, 0, &[7u8; 20]);
+    // While the wrong bytes are hashed, another device begins the upload with
+    // another size.
+    let again = alex.clone();
+    setup.files.after_commit_check(move |files| {
+        files.begin(&again, sha, 21, T).unwrap();
+    });
+    match setup.files.commit(&alex, sha, T) {
+        Err(FilesError::Checksum) => {}
+        other => panic!("not a checksum error: {other:?}"),
+    }
+    assert!(setup.part_path(&alex, sha).is_file());
+    assert_eq!(setup.count("incoming", &alex), 1);
+    let (_, remaining) = setup.files.append_target(&alex, sha, 0).unwrap();
+    assert_eq!(remaining, 21);
+}
