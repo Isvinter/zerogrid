@@ -1717,3 +1717,40 @@ fn a_replacement_file_of_the_same_extension_keeps_the_old_name() {
     assert_eq!(world.b.media_path(tour.photo).unwrap(), old);
     assert_eq!(std::fs::read(&old).unwrap(), b"old bytes of the photo");
 }
+
+#[test]
+fn refusing_the_same_points_again_asks_for_no_near_round() {
+    let world = World::new("refused-again");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    world.round(&world.a);
+    // The same recording without accuracy and speed, named by a state whose
+    // time is more than a day after this device's clock: the phone's own
+    // state, stamped by its clock, never wins against it.
+    let mut poorer = points_of(&world.a_storage(), tour.id);
+    for p in poorer.iter_mut().flatten() {
+        p.h_accuracy_m = None;
+        p.speed_mps = None;
+    }
+    put_points_at_the_server(&world, tour.id, &poorer);
+    let conn = rusqlite::Connection::open(world.dir.join("server/data/zerogrid.sqlite")).unwrap();
+    let changed = conn
+        .execute(
+            "UPDATE items SET updated_at = ?3 WHERE user_id = ?1 AND id = ?2",
+            rusqlite::params![world.user, tour.id, now_ms() + 2 * DAY_MS],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    core_app::testing::take_sync_asked(&world.a);
+
+    // The first refusal of this file asks for a round soon after.
+    let report = world.round(&world.a);
+    assert_eq!(report.downloaded, 1, "{report:?}");
+    assert!(core_app::testing::take_sync_asked(&world.a));
+    // Its push loses against the later state and the same file is refused
+    // again: no further near round, only the regular one.
+    let report = world.round(&world.a);
+    assert_eq!((report.stale, report.downloaded), (1, 1), "{report:?}");
+    assert!(!core_app::testing::take_sync_asked(&world.a));
+}

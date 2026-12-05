@@ -252,7 +252,7 @@ impl AppStore {
         let sections = std::fs::read(part)
             .ok()
             .and_then(|bytes| decode_points(&bytes).ok());
-        let mut kept_any = false;
+        let mut refused = Vec::new();
         for row in rows {
             let id = row.item;
             let (rev, local) = {
@@ -318,15 +318,16 @@ impl AppStore {
                 Ok(false)
             });
             match written.map_err(|aborted| aborted.error) {
-                Ok(kept) => kept_any |= kept,
+                Ok(true) => refused.push((id, row.sha256)),
+                Ok(false) => {}
                 Err(StorageError::NotFound(_)) => {}
                 Err(e) => return Err(err(e)),
             }
         }
-        if kept_any {
-            // They go up in a round soon after, as a change made here would,
-            // not only at the next regular one.
-            self.shared.changed_locally();
+        // They go up in a round soon after, as a change made here would, not
+        // only at the next regular one; once for each refused file.
+        for (track, sha256) in refused {
+            self.shared.sync.refused_points(track, sha256);
         }
         Ok(())
     }

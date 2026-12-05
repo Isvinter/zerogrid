@@ -23,6 +23,7 @@
 //! `SyncTiming::cancel_wait`, and does not wait at all on the runner's own
 //! thread: a listener may call back into the app.
 
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -151,6 +152,9 @@ struct State {
     /// What the listener heard last.
     told: Option<(SyncPhase, Option<SyncProblem>)>,
     timing: SyncTiming,
+    /// Server points files this device refused for a track, keeping its own,
+    /// and asked a near round for: each pair asks once. In memory only.
+    refused: HashSet<(Uuid, [u8; 32])>,
 }
 
 impl State {
@@ -236,6 +240,7 @@ impl Runner {
                 held_back: 0,
                 told: None,
                 timing,
+                refused: HashSet::new(),
             }),
             changed: Condvar::new(),
         }
@@ -322,6 +327,7 @@ impl Runner {
             state.problem = None;
             state.held_back = 0;
             state.told = None;
+            state.refused.clear();
         }
         state.reset_retry();
         state.ask(Instant::now());
@@ -547,6 +553,19 @@ impl Runner {
         let mut state = self.state();
         state.manual = manual;
         self.wake(state);
+    }
+
+    /// This device refused the server's points file `sha256` for `track` and
+    /// keeps its own: a round soon after, but only the first time for this
+    /// pair, so that a push that keeps losing (a clock far behind) repeats
+    /// only with the regular rounds.
+    pub(super) fn refused_points(&self, track: Uuid, sha256: [u8; 32]) {
+        let mut state = self.state();
+        if !state.refused.insert((track, sha256)) {
+            return;
+        }
+        drop(state);
+        self.local_change();
     }
 
     /// Whether a round was asked for since the last call; forgets it.
