@@ -131,6 +131,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Karten → Server**: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
 | `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
 | `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Karten → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), das Menü, **Konto** (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
+| `OUTDOOR_SELFTEST_SYNC=<adresse>` | mit `OUTDOOR_SELFTEST_SYNC_CODE=<einladung für alex>` (ein Server mit Konten und Abgleich): prüft den [Abgleich](#abgleich) mit einem zweiten Gerät, einer zweiten App der Art Trail im Unterordner `peer` des Datenordners, die sich mit dem im Test getippten Passwort am selben Konto anmeldet. Mit echten Maus- und Tastatureingaben: Adresse eintragen und Einladung einlösen, **Konto** zeigt „Noch nicht abgeglichen“ oder „✓ abgeglichen …“; eine Tour mit Foto vom zweiten Gerät erscheint ohne Neuladen mit dem Zeichen „Am Server“, das Foto ist kurz danach zu sehen; Umbenennen und eine neue Notiz in Base kommen beim zweiten Gerät an; benennt das zweite Gerät die Tour um, während in Base in ihre Notiz getippt wird, ändert sich der Name, und der getippte Text bleibt mit Cursor und Fokus (und kommt danach beim zweiten Gerät an); löscht es die Tour, verschwindet sie mit dem Hinweis „Diese Tour wurde auf einem anderen Gerät gelöscht.“; „Jetzt abgleichen“ (danach „✓ abgeglichen gerade eben“); zuletzt eine Tour in Base anlegen, bis sie am Server ist, und „Dieses Konto von diesem Rechner entfernen“, erst mit falschem Passwort („Passwort falsch“), dann mit dem richtigen: Base ist ohne Konto, die Liste leer, und das zweite Gerät hat die Tour. In diesem Test gleichen beide jede Sekunde ab statt alle 5 Minuten. Das Ergebnis (JSON) enthält weder Adresse noch Code noch Passwort; die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_SYNC=127.0.0.1:18773 OUTDOOR_SELFTEST_SYNC_CODE="$C" …` (siehe [Abgleich](#abgleich)). Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto** mit dem Stand, mit zusätzlich `OUTDOOR_SELFTEST_SYNC_SHOT=tours` eines der Tourliste mit den Zeichen |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
@@ -640,8 +641,9 @@ Rechner und Port.
   letzten Anmeldung gespeicherten Prüfwert und sagt das unter **Konto**. Gehört das Konto zu
   einer anderen Adresse als der eingestellten, prüft Base nur hier und nennt den anderen
   Server.
-- **Konto:** Name, Server, die Geräte des Kontos (andere lassen sich abmelden), „Gerät
-  hinzufügen“ (QR-Code und Code für das Handy, gilt 10 Minuten) und „Passwort ändern“.
+- **Konto:** Name, Server, der Stand des [Abgleichs](#abgleich), die Geräte des Kontos (andere
+  lassen sich abmelden), „Gerät hinzufügen“ (QR-Code und Code für das Handy, gilt 10 Minuten),
+  „Passwort ändern“ und „Dieses Konto von diesem Rechner entfernen“.
 
 **Das Passwort ist Sichtschutz:** Die Daten beider Nutzer liegen unverschlüsselt im selben
 Ordner. Wer die Dateien öffnen kann, sieht alles.
@@ -653,6 +655,51 @@ Base, bekommt es keine Routen. Karten gibt die Freigabe immer an alle.
 
 Die Konten in Base hängen am Ordner `data` des Servers: Geht er verloren oder wird er ersetzt,
 lässt sich das Übernommene nicht mehr öffnen (siehe [Konten](#konten)).
+
+### Abgleich
+
+Ist ein Konto angemeldet, gleicht Base dessen Touren von selbst mit dem Server ab: alle 5 Minuten,
+3 Sekunden nach einer Änderung hier und ohne Server alle 30 Sekunden bis 15 Minuten wieder. Was
+ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hierher und umgekehrt.
+
+- **Was abgeglichen wird:** Touren mit Namen, Track, Abschnitten, Fotos und Notizen (auch
+  Sprachnotizen), auch das Löschen. Base holt alle Fotos und Sprachnotizen selbst.
+- **Was noch nicht:** Routen und Flüge bleiben auf diesem Rechner und haben kein Zeichen.
+- **Konto:** Unter Name und Server steht der Stand, z. B. „✓ abgeglichen vor 5 Minuten“,
+  „Abgleich läuft …“ oder „Server nicht erreichbar – nächster Versuch von selbst“, darunter, was
+  noch zu tun ist („2 Dateien werden noch geholt“ …). **Jetzt abgleichen** gleicht sofort ab und
+  versucht dabei auch Dateien wieder, die nicht geholt werden konnten.
+- **Zeichen in der Liste:** rechts in der Zeile jeder Tour, mit Tooltip: Haken „Am Server“, Pfeil
+  nach oben „Wird hochgeladen“, Wolke mit Pfeil „Dateien noch nicht vollständig“, Ausrufezeichen
+  „Abgleich fehlgeschlagen – siehe Konto“. Ohne Konto gibt es keine Zeichen.
+- **Gleichzeitig geändert:** Eine Tour lädt sich in der Liste und in der Ansicht neu, ohne dass
+  Auswahl, Scrollposition oder Filter verloren gehen. Ein Text, der gerade in eine Notiz oder in
+  den Namen getippt wird, bleibt; sein Speichern gilt als die spätere Änderung. Wurde die offene
+  Tour auf einem anderen Gerät gelöscht, schließt sie sich mit einem Hinweis.
+- **Fotos, die noch fehlen:** Statt des Bilds steht „Foto wird geholt …“, „Foto noch nicht
+  hochgeladen“ (kein Gerät hat es bisher hochgeladen) oder „Datei fehlt auf diesem Rechner“; die
+  große Fotoansicht öffnet für sie nicht. Eine Tour, deren Track noch nicht geholt ist, lässt sich
+  noch nicht exportieren („Diese Tour ist noch nicht vollständig geholt.“).
+- **Konto entfernen:** **Konto → Dieses Konto von diesem Rechner entfernen** fragt nach dem
+  Passwort und löscht dann alle Touren, Routen und Flüge des Kontos von diesem Rechner; was am
+  Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog vorher, was dabei
+  verloren geht (Routen und Flüge immer, sie werden noch nicht abgeglichen).
+
+Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos auf den Server; dort muss
+genug Platz sein.
+
+Selbsttest mit einem Testserver (nur Debug-Programme, eigene Wegwerf-Ordner, freier Port):
+
+```sh
+cargo build -p zerogrid-base -p zerogrid-server
+D=$(mktemp -d); K=$(target/debug/zerogrid-server new-key)
+printf 'library = "%s/lib"\ndata = "%s/data"\nupload_key = "%s"\nlisten = "127.0.0.1:18773"\n' "$D" "$D" "$K" > "$D/server.toml"
+target/debug/zerogrid-server --config "$D/server.toml" &
+C=$(target/debug/zerogrid-server --config "$D/server.toml" user add alex --display Alex | head -1)
+T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" \
+  OUTDOOR_SELFTEST_SYNC=127.0.0.1:18773 OUTDOOR_SELFTEST_SYNC_CODE="$C" target/debug/zerogrid-base
+kill %1
+```
 
 ### Auf den Server veröffentlichen
 

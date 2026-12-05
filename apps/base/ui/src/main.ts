@@ -37,6 +37,7 @@ import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
+import { SyncStatusLine } from "./sync";
 import "./style.css";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -128,13 +129,19 @@ function describeError(e: unknown): string {
     const key = `error.${e.code}` as MessageKey;
     const known = key in errorKeys;
     api.log("error", `${e.code}: ${e.message}`);
+    // These say all there is; the core's text would add nothing for the user.
+    if (PLAIN_ERRORS.has(e.code)) return t(key);
     return `${known ? t(key) : t("error.unknown")} (${e.message})`;
   }
   api.log("error", String(e));
   return `${t("error.unknown")} (${String(e)})`;
 }
 
+/** Errors whose text is shown without the core's message. */
+const PLAIN_ERRORS = new Set(["not_fetched_yet"]);
+
 const errorKeys: Partial<Record<MessageKey, true>> = {
+  "error.not_fetched_yet": true,
   "error.busy": true,
   "error.bad_address": true,
   "error.other_account_entry": true,
@@ -485,9 +492,26 @@ const accountGate = new AccountGate({
   unlocked: (how, user) => accountPanel.setUnlocked(how, user),
 });
 const accountPanel = new AccountPanel({
-  openSection: () => shell.show("account"),
+  openSection: () => {
+    shell.show("account");
+    void syncLine.refresh();
+  },
   lock: () => lockAccount().catch(showError),
+  // Whatever fails here goes with the account.
+  save: () => flushAll(CLOSE_WAIT_MS).then(
+    () => undefined,
+    (e) => api.log("error", `removing: ${String(e)}`),
+  ),
 });
+const syncLine = new SyncStatusLine($("account-sync"));
+
+/** The account whose synchronisation the page shows; `null` while none is open. */
+function syncedAccount(overview: AccountOverview): string | null {
+  return overview.state === "signed_in" ? (overview.current?.user_id ?? null) : null;
+}
+
+/** Tours that a round took from the server, one batch after the other. */
+let syncedTours: Promise<void> = Promise.resolve();
 
 /**
  * Whose entries the page shows changed (`account-changed`): the sign-in page
@@ -498,6 +522,10 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   accountGate.apply(overview);
   accountPanel.apply(overview);
   publish.setNoAccount(overview.state === "no_accounts");
+  syncLine.setAccount(syncedAccount(overview));
+  tours.setSyncing(syncedAccount(overview) !== null);
+  // What a round of the last account took is not shown for this one.
+  syncedTours = Promise.resolve();
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
   airspacePopup.hide();
@@ -524,6 +552,8 @@ async function loadAccounts(): Promise<void> {
       accountGate.apply(accounts);
       accountPanel.apply(accounts);
       publish.setNoAccount(accounts.state === "no_accounts");
+      syncLine.setAccount(syncedAccount(accounts));
+      tours.setSyncing(syncedAccount(accounts) !== null);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -731,6 +761,14 @@ async function start(): Promise<void> {
   await events.onSourceStatus(renderSourceStatus);
   await events.onError((message) => showMessage(message, "error"));
   await events.onRegionProgress((progress) => regions.onProgress(progress));
+  await events.onSyncStatus((status) => {
+    syncLine.apply(status);
+    // A round ended: what it sent shows in the signs of the list.
+    if (status.phase !== "running") tours.refreshStates();
+  });
+  await events.onSyncTours((tracks) => {
+    syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
+  });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
 
   $("rec-start").addEventListener(

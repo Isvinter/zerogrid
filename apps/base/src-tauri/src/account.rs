@@ -32,6 +32,7 @@ use uuid::Uuid;
 
 use crate::commands::SELFTEST_ACCOUNTS_ENV;
 use crate::error::{CommandError, CommandResult};
+use crate::selftest::SELFTEST_SYNC_ENV;
 use crate::share::blocking;
 use crate::transfer::Transfer;
 
@@ -230,9 +231,11 @@ fn change_account<T>(
 }
 
 /// The name Base has at the server: the computer's, else "Base". The
-/// accounts self-test always says "Base": its pictures show no real names.
+/// accounts and sync self-tests always say "Base": their pictures show no real names.
 fn device_name() -> String {
-    let selftest = std::env::var_os(SELFTEST_ACCOUNTS_ENV).is_some();
+    let selftest = [SELFTEST_ACCOUNTS_ENV, SELFTEST_SYNC_ENV]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some());
     device_name_from(selftest, host_name().as_deref())
 }
 

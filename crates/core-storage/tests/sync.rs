@@ -480,6 +480,25 @@ fn files_of_deleted_entries_are_not_uploaded() {
 }
 
 #[test]
+fn files_of_deleted_entries_are_not_counted_as_downloads() {
+    let mut db = db();
+    let (id, picture) = synced_tour(&mut db);
+    let unfetched = SyncFile {
+        held: false,
+        wanted: 1,
+        ..file(picture, "photo", 1)
+    };
+    db.put_sync_file(&unfetched).unwrap();
+    assert_eq!(db.sync_backlog().unwrap().downloads, 1);
+
+    db.delete_track(id, 21).unwrap();
+    assert_eq!(db.sync_backlog().unwrap().downloads, 0);
+
+    revive(&mut db, id, 30);
+    assert_eq!(db.sync_backlog().unwrap().downloads, 1);
+}
+
+#[test]
 fn remote_delete_keeps_media_rows_and_revive_brings_them_back() {
     let mut db = db();
     let (id, section) = tour(&mut db, 10);

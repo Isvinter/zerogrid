@@ -14,6 +14,7 @@ import {
   type MediaDetail,
   type SectionDetail,
   type StartValue,
+  type SyncStates,
   type TourImport,
   type ToursOverview,
   type TrackDetail,
@@ -24,6 +25,7 @@ import { currentLocale, t } from "./i18n";
 import type { MapView } from "./map";
 import { ListReads } from "./list-reads";
 import { RenameQueue } from "./renames";
+import { syncBadge } from "./sync";
 import { SELECTED_TOUR_COLOR, TickedColors } from "./tour-colors";
 import {
   beginOf,
@@ -91,6 +93,14 @@ interface ImportResult {
   failed: string[];
   /** Why tour files failed. */
   reasons: string[];
+}
+
+/** What one read of the list brings: the tours and flights, and the sync state of the tours. */
+interface ListRead {
+  overview: ToursOverview;
+  states: SyncStates;
+  /** The number of the read of the states, see `ToursPanel.statesRead`. */
+  statesRead: number;
 }
 
 /** Image files that `importPaths` adds as photos to the selected tour. */
@@ -215,10 +225,22 @@ export class ToursPanel {
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
   );
-  private readonly reads = new ListReads<ToursOverview>(
-    () => api.toursOverview(),
-    (overview) => this.applyOverview(overview),
+  private readonly reads = new ListReads<ListRead>(
+    async () => {
+      const [overview, states] = await Promise.all([api.toursOverview(), this.readStates()]);
+      return { overview, ...states };
+    },
+    (read) => this.applyRead(read),
   );
+  /** Whether an account is open: only then do tours have a sign of their sync state. */
+  private syncing = false;
+  /** The sync state of each tour of the open account, read with the list. */
+  private states: SyncStates = {};
+  /** Numbers the reads of the states; an older one does not replace a newer one. */
+  private statesRead = 0;
+  private statesShown = 0;
+  /** Counts the changes of the account: what began for the last one is not applied. */
+  private accountEpoch = 0;
   private readonly overviewListeners: ((overview: ToursOverview) => void)[] = [];
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
   private readonly deleteHandlers: DeleteHandler[] = [];
@@ -337,6 +359,11 @@ export class ToursPanel {
    */
   async refresh(): Promise<void> {
     await this.reads.refresh();
+    await this.afterRead();
+  }
+
+  /** Shows the list that was read, and on the map what of it is shown. */
+  private async afterRead(): Promise<void> {
     // Only the drawing waits for anything but the read; it cannot hold up another read.
     if (this.selectedId && !this.knows(this.selectedId)) await this.select(null);
     this.renderList();
@@ -350,6 +377,7 @@ export class ToursPanel {
    * tours. A read that began before is not applied.
    */
   async accountChanged(): Promise<void> {
+    this.accountEpoch++;
     this.reads.changed();
     for (const id of [...this.ticked]) this.untick(id);
     this.details.clear();
@@ -359,7 +387,81 @@ export class ToursPanel {
     await this.refresh();
   }
 
+  /** Whether the open account syncs its tours: without one, no tour has a sign. */
+  setSyncing(on: boolean): void {
+    if (on === this.syncing) return;
+    this.syncing = on;
+    this.states = {};
+    this.statesShown = ++this.statesRead;
+    this.renderList();
+  }
+
+  /** Reads the sync states of the tours, one call for the whole list; none without an account. */
+  private async readStates(): Promise<{ states: SyncStates; statesRead: number }> {
+    const statesRead = ++this.statesRead;
+    if (!this.syncing) return { states: {}, statesRead };
+    try {
+      return { states: await api.syncStates(), statesRead };
+    } catch (e) {
+      // Without them the list is shown all the same, only without signs.
+      api.log("error", `sync states: ${isCommandError(e) ? e.code : String(e)}`);
+      return { states: {}, statesRead };
+    }
+  }
+
+  /** Takes over states that are newer than the ones shown. */
+  private takeStates(states: SyncStates, statesRead: number): boolean {
+    if (statesRead < this.statesShown) return false;
+    this.statesShown = statesRead;
+    this.states = states;
+    return true;
+  }
+
+  /** A round ended: the signs are read again, the list stays as it is. */
+  refreshStates(): void {
+    if (!this.syncing) return;
+    void this.readStates().then(({ states, statesRead }) => {
+      const keys = Object.keys(states);
+      const same =
+        keys.length === Object.keys(this.states).length && keys.every((id) => states[id] === this.states[id]);
+      // Unchanged, the list stays as it is: nothing under the pointer is replaced.
+      if (this.takeStates(states, statesRead) && !same) this.renderList();
+    });
+  }
+
+  /**
+   * A round took these tours from the server. The list is read again without
+   * a message; selection, scroll position and filters stay. A tour on the map
+   * is loaded again, but what the user is typing stays, see `received`. If
+   * the selected tour was deleted, its view closes with a notice.
+   */
+  async synced(ids: string[]): Promise<void> {
+    const epoch = this.accountEpoch;
+    const open = this.selectedId;
+    await this.reads.refresh();
+    if (epoch !== this.accountEpoch) return;
+    const gone = ids.filter((id) => !this.knows(id));
+    for (const id of gone) {
+      this.untick(id);
+      this.details.delete(id);
+      this.names.forget(id);
+      if (this.nameOf === id) this.typed = false;
+      // What was typed for it goes with it, before nothing is selected, which would save it.
+      for (const handler of this.deleteHandlers) handler.after(id);
+    }
+    const closed = open !== null && gone.includes(open) && this.selectedId === open;
+    await this.afterRead();
+    if (closed) this.notice(t("sync.deleted_elsewhere"));
+    const loads = await Promise.allSettled(ids.filter((id) => this.knows(id)).map((id) => this.loadAgain(id)));
+    for (const load of loads) if (load.status === "rejected") throw load.reason;
+  }
+
   /** Takes over what was read (at once after the read, nothing waits). */
+  private applyRead({ overview, states, statesRead }: ListRead): void {
+    this.takeStates(states, statesRead);
+    this.applyOverview(overview);
+  }
+
   private applyOverview(overview: ToursOverview): void {
     const flights = new Map(overview.flights.map((flight) => [flight.id, flight]));
     this.items = overview.tracks
@@ -1130,6 +1232,9 @@ export class ToursPanel {
         text.className = "text";
         text.append(title, meta);
         line.append(text);
+        // Flights are not synced yet: they have no sign.
+        const badge = isFlight(item.record) ? null : syncBadge(this.states[id]);
+        if (badge) line.append(badge);
         line.addEventListener("click", this.action(() => this.select(id)));
         if (!this.hasBox(item)) {
           line.classList.add("no-track");

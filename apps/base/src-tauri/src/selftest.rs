@@ -1,8 +1,21 @@
 //! Keeps the self-tests that import, change and delete tours, start a
 //! build or publish regions, away from real data. Checked before anything is opened.
+//!
+//! Also the second device of the sync self-test (`OUTDOOR_SELFTEST_SYNC`): a
+//! second app of the kind Trail in a folder of its own, which the page drives
+//! through `selftest_peer`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use core_app::testing::{SyncTiming, set_sync_timing};
+use core_app::{App, AppKind, AppListener, MediaInput, RecordingStatus, SignIn};
+use core_storage::{MediaKind, MediaSource};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
 
 use crate::DATA_DIR_ENV;
 use crate::commands::{
@@ -10,7 +23,21 @@ use crate::commands::{
     SELFTEST_PUBLISH_ENV, SELFTEST_TOURS_ENV,
 };
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
+use crate::error::{CommandError, CommandResult};
+use crate::share::blocking;
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
+
+/// Set to the address of a ZeroGrid server with accounts and sync, with
+/// `OUTDOOR_SELFTEST_SYNC_CODE=<code>` an invitation for `alex`, to run the
+/// sync self-test on start, report and exit (see README).
+pub(crate) const SELFTEST_SYNC_ENV: &str = "OUTDOOR_SELFTEST_SYNC";
+const SELFTEST_SYNC_CODE_ENV: &str = "OUTDOOR_SELFTEST_SYNC_CODE";
+/// `account` or `tours`: which part the picture of `OUTDOOR_SNAPSHOT` shows.
+const SELFTEST_SYNC_SHOT_ENV: &str = "OUTDOOR_SELFTEST_SYNC_SHOT";
+/// The fixtures of the repository this program was compiled in.
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
+/// The login of the account of the sync self-test, see README.
+const PEER_LOGIN: &str = "alex";
 
 /// Where the build script keeps its files, see `region-builder`.
 const BUILD_DATA_ENV: &str = "OUTDOOR_DATA";
@@ -42,6 +69,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_FLIGHTMAP_ENV,
         SELFTEST_PUBLISH_ENV,
         SELFTEST_ACCOUNTS_ENV,
+        SELFTEST_SYNC_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -208,6 +236,264 @@ fn resolve(path: &Path, current_dir: &Path) -> Option<PathBuf> {
     Some(done)
 }
 
+// --- the sync self-test ----------------------------------------------------------
+
+/// Rounds of the sync self-test: every second, soon after a change. Without
+/// them a tour of the other device would come only after five minutes.
+fn quick_timing() -> SyncTiming {
+    SyncTiming {
+        regular: Duration::from_secs(1),
+        retry_first: Duration::from_secs(1),
+        retry_max: Duration::from_secs(2),
+        after_change: Duration::from_millis(300),
+        ..SyncTiming::default()
+    }
+}
+
+/// Only in the sync self-test: Base syncs every second, see [`quick_timing`].
+pub fn quick_sync_for_selftest(app: &App) {
+    if std::env::var_os(SELFTEST_SYNC_ENV).is_some() {
+        set_sync_timing(app, quick_timing());
+    }
+}
+
+/// What the sync self-test types in and imports. Address and code are never
+/// part of its report.
+#[derive(Serialize)]
+pub struct SelftestSync {
+    address: String,
+    code: String,
+    /// A tour package to make a tour in Base, as `OUTDOOR_SELFTEST_TOURS` does.
+    tour: String,
+    shot: String,
+}
+
+#[tauri::command]
+pub fn selftest_sync() -> CommandResult<Option<SelftestSync>> {
+    let Ok(address) = std::env::var(SELFTEST_SYNC_ENV) else {
+        return Ok(None);
+    };
+    check().map_err(|reason| CommandError::task(&reason))?;
+    let tour = Path::new(FIXTURES).join("tours/zugspitze-mini.zip");
+    Ok(Some(SelftestSync {
+        address,
+        code: std::env::var(SELFTEST_SYNC_CODE_ENV).unwrap_or_default(),
+        tour: tour.to_string_lossy().into_owned(),
+        shot: std::env::var(SELFTEST_SYNC_SHOT_ENV).unwrap_or_else(|_| "account".into()),
+    }))
+}
+
+fn sync_selftest_allowed() -> CommandResult<()> {
+    if std::env::var_os(SELFTEST_SYNC_ENV).is_none() {
+        let reason = format!("{SELFTEST_SYNC_ENV} is not set");
+        return Err(CommandError::task(&reason));
+    }
+    check().map_err(|reason| CommandError::task(&reason))
+}
+
+struct PeerListener;
+
+impl AppListener for PeerListener {
+    fn on_position(&self, _: &core_location::Fix) {}
+    fn on_recording(&self, _: &RecordingStatus) {}
+    fn on_source_status(&self, _: &core_location::SourceStatus) {}
+    fn on_error(&self, _: &str) {}
+}
+
+/// The second device of the sync self-test: an app of the kind Trail in a
+/// folder of its own, made on first use, in the foreground all the time.
+pub struct Peer {
+    dir: PathBuf,
+    app: Mutex<Option<Arc<App>>>,
+}
+
+impl Peer {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            app: Mutex::new(None),
+        }
+    }
+
+    /// The lock is not held afterwards: nothing that uses the network holds it.
+    fn app(&self) -> CommandResult<Arc<App>> {
+        let mut app = self.app.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(app) = app.as_ref() {
+            return Ok(Arc::clone(app));
+        }
+        std::fs::create_dir_all(self.dir.join("media"))
+            .map_err(|e| CommandError::io("peer", &e))?;
+        let made = Arc::new(App::open(
+            &self.dir.join("outdoor.sqlite"),
+            Arc::new(PeerListener),
+        )?);
+        made.set_app_kind(AppKind::Trail);
+        set_sync_timing(&made, quick_timing());
+        *app = Some(Arc::clone(&made));
+        Ok(made)
+    }
+
+    /// Ends the rounds of the peer when Base closes.
+    pub fn shutdown(&self) {
+        let app = self.app.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(app) = app.as_ref() {
+            app.sync_shutdown();
+        }
+    }
+}
+
+/// What the page asks of the second device.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PeerRequest {
+    /// Signs in at `address` to `alex` with the password the test typed in Base.
+    SignIn {
+        address: String,
+        password: String,
+    },
+    /// A new tour of its own with one photo; answers its id.
+    RecordTour {
+        name: String,
+    },
+    Rename {
+        tour: Uuid,
+        name: String,
+    },
+    AddPhoto {
+        tour: Uuid,
+    },
+    Delete {
+        tour: Uuid,
+    },
+    /// Its tours with their names and notes.
+    State,
+}
+
+#[derive(Serialize)]
+pub struct PeerTour {
+    id: Uuid,
+    name: Option<String>,
+    notes: Vec<String>,
+    photos: usize,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum PeerAnswer {
+    Done,
+    Tour { id: Uuid },
+    State { tours: Vec<PeerTour> },
+}
+
+/// A tour of two points in a corner of the Alps, recorded at a fixed time.
+fn peer_gpx(name: &str) -> String {
+    let name = name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
+ xmlns="http://www.topografix.com/GPX/1/1"><trk><name>{name}</name><type>hike</type>
+ <trkseg><trkpt lat="47.42" lon="10.98"><time>2026-08-15T08:00:00Z</time></trkpt>
+ <trkpt lat="47.421" lon="10.981"><time>2026-08-15T08:05:00Z</time></trkpt>
+ <trkpt lat="47.422" lon="10.983"><time>2026-08-15T08:10:00Z</time></trkpt></trkseg>
+ </trk></gpx>"#
+    )
+}
+
+fn add_peer_photo(peer: &App, tour: Uuid) -> CommandResult<()> {
+    let source = Path::new(FIXTURES).join("tours/src/a.jpg");
+    let name = format!("{}.jpg", Uuid::now_v7());
+    std::fs::copy(&source, peer.media_dir().join(&name))
+        .map_err(|e| CommandError::io("photo", &e))?;
+    peer.add_track_media(
+        tour,
+        Some(0),
+        MediaInput {
+            kind: MediaKind::Photo,
+            source: MediaSource::Camera,
+            file: Some(format!("media/{name}")),
+            text: None,
+            time_ms: None,
+            lat: None,
+            lon: None,
+        },
+    )?;
+    Ok(())
+}
+
+fn peer_state(peer: &App) -> CommandResult<Vec<PeerTour>> {
+    let mut tours = Vec::new();
+    for record in peer.list_tracks()? {
+        // A tour whose points are not here yet has no details: its name counts.
+        let media = peer
+            .track_detail(record.id)
+            .map(|detail| detail.media)
+            .unwrap_or_default();
+        tours.push(PeerTour {
+            id: record.id,
+            name: record.name,
+            notes: media
+                .iter()
+                .filter(|media| media.record.kind != MediaKind::Photo)
+                .filter_map(|media| media.record.text.clone())
+                .collect(),
+            photos: media
+                .iter()
+                .filter(|media| media.record.kind == MediaKind::Photo)
+                .count(),
+        });
+    }
+    Ok(tours)
+}
+
+/// The second device of the sync self-test does what the page asks.
+#[tauri::command]
+pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandResult<PeerAnswer> {
+    sync_selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let peer = handle.state::<Peer>().app()?;
+        match request {
+            PeerRequest::SignIn { address, password } => {
+                peer.set_account_server(&address)?;
+                let how = SignIn::Password {
+                    login: PEER_LOGIN.to_owned(),
+                    password,
+                };
+                peer.sign_in(how, "Trail", false)?;
+                // Trail syncs only in the foreground.
+                peer.sync_resume();
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::RecordTour { name } => {
+                let records = peer.import_gpx(&peer_gpx(&name), None)?;
+                let id = records
+                    .first()
+                    .map(|record| record.id)
+                    .ok_or_else(|| CommandError::task(&"no tour"))?;
+                add_peer_photo(&peer, id)?;
+                Ok(PeerAnswer::Tour { id })
+            }
+            PeerRequest::Rename { tour, name } => {
+                peer.rename_track(tour, &name)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::AddPhoto { tour } => {
+                add_peer_photo(&peer, tour)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::Delete { tour } => {
+                peer.delete_track(tour)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::State => Ok(PeerAnswer::State {
+                tours: peer_state(&peer)?,
+            }),
+        }
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +595,31 @@ mod tests {
             s.check(Some("$S/home/share/app"), Some("$S/test/data"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn sync_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_SYNC_ENV, "OUTDOOR_SELFTEST_SYNC");
+        assert!(asks_for_folders(|name| name == SELFTEST_SYNC_ENV));
+        let s = Scratch::new();
+        assert!(s.check(None, None).is_err());
+        assert!(s.check(Some("$S/test"), None).is_err());
+        assert!(
+            s.check(Some("$S/home/share/app"), Some("$S/test/data"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn peer_requests_are_read_by_their_op() {
+        let request: PeerRequest =
+            serde_json::from_value(serde_json::json!({ "op": "record_tour", "name": "A" }))
+                .unwrap();
+        assert!(matches!(request, PeerRequest::RecordTour { name } if name == "A"));
+        let request: PeerRequest =
+            serde_json::from_value(serde_json::json!({ "op": "state" })).unwrap();
+        assert!(matches!(request, PeerRequest::State));
+        assert!(serde_json::from_value::<PeerRequest>(serde_json::json!({ "op": "x" })).is_err());
     }
 
     #[test]

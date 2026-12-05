@@ -427,6 +427,7 @@
         <section id="account-panel">
           <p id="account-notice" hidden></p>
           <p id="account-line"></p>
+          <div id="account-sync" hidden></div>
           <h3 data-i18n="account.devices"></h3>
           <ul id="account-devices"></ul>
           <p id="account-devices-error" class="hint" hidden></p>
@@ -441,6 +442,7 @@
           </div>
           <div class="row">
             <button id="account-change-password" type="button" data-i18n="account.change_password"></button>
+            <button id="account-remove" type="button" data-i18n="account.remove"></button>
           </div>
           <div id="account-password-form" hidden>
             <label class="stacked">
@@ -623,6 +625,19 @@
       <div class="row dialog-buttons">
         <button id="account-confirm-no" type="button" data-i18n="account.cancel"></button>
         <button id="account-confirm-yes" type="button" class="primary"></button>
+      </div>
+    </dialog>
+    <dialog id="account-remove-dialog" aria-labelledby="account-remove-text">
+      <p id="account-remove-unsynced" hidden></p>
+      <p id="account-remove-text"></p>
+      <label class="stacked">
+        <span data-i18n="account.password"></span>
+        <input id="account-remove-password" type="password" autocomplete="current-password" />
+      </label>
+      <p id="account-remove-message" role="status"></p>
+      <div class="row dialog-buttons">
+        <button id="account-remove-cancel" type="button" data-i18n="account.cancel"></button>
+        <button id="account-remove-confirm" type="button" class="primary" data-i18n="account.remove.yes"></button>
       </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

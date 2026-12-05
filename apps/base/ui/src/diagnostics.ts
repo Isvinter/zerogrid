@@ -47,12 +47,17 @@
  *    sign in, switch and lock with real input, see account-selftest.ts. With
  *    OUTDOOR_SNAPSHOT a picture of the section "Konto", or with
  *    OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin one of the sign-in page.
+ *  - OUTDOOR_SELFTEST_SYNC=<address> with OUTDOOR_SELFTEST_SYNC_CODE=<code>:
+ *    sync tours with a second device through a server, see sync-selftest.ts.
+ *    With OUTDOOR_SNAPSHOT a picture of the section "Konto", or with
+ *    OUTDOOR_SELFTEST_SYNC_SHOT=tours one of the tour list.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
 import { api, events, type Bbox, type TransferEvent } from "./api";
 import type { FlightLog } from "./flight-log";
 import { accountSelfTest, type AccountSelftestSetup } from "./account-selftest";
+import { syncSelfTest, type SyncSelftestSetup } from "./sync-selftest";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
 import type { AirspacePanel } from "./airspace";
@@ -4783,6 +4788,8 @@ export async function runDiagnostics(
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
+  const sync = await invoke<SyncSelftestSetup | null>("selftest_sync");
+  if (sync) return syncSelfTest(toursPanel, sync, (await api.snapshotRequest()) !== null);
   const accounts = await invoke<AccountSelftestSetup | null>("selftest_accounts");
   if (accounts) return accountSelfTest(toursPanel, accounts, (await api.snapshotRequest()) !== null);
   const tours = await invoke<string | null>("selftest_tours");

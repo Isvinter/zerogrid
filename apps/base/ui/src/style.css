@@ -98,6 +98,11 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 #track-list :is(.name, .meta) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #track-list .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 #track-list .empty { color: var(--muted); cursor: default; background: none; }
+/* The sign of a tour's sync state, at the right of its line. */
+#track-list .tour-sync { flex: none; display: grid; place-items: center; color: var(--muted); }
+#track-list .tour-sync[data-state="synced"] { color: var(--accent); }
+#track-list .tour-sync[data-state="error"] { color: var(--danger); }
+#track-list li.selected .tour-sync { color: var(--selected-text); }
 #tours .row { justify-content: flex-end; }
 .filters { display: flex; gap: 6px; margin-bottom: 8px; }
 .filters[hidden] { display: none; }
@@ -365,6 +370,14 @@ button.icon svg { display: block; margin: auto; }
 #filmstrip button img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #filmstrip button.selected { border-color: var(--accent); }
 #filmstrip button.add { font-size: 22px; color: var(--muted); }
+/* A photo whose file is not on this computer: its text instead of the picture. */
+#filmstrip button.pending { cursor: default; }
+.photo-pending {
+  display: grid; place-items: center; width: 100%; height: 100%; padding: 3px; overflow: hidden;
+  color: var(--muted); font-size: 10px; line-height: 1.2; text-align: center; white-space: normal;
+}
+#photo-hover figure.pending { cursor: default; }
+#photo-hover .photo-pending { width: 96px; height: 72px; border-radius: 6px; background: var(--bg); font-size: 11px; }
 #photo-viewer {
   /* Clear of the zoom buttons on the right. The size comes from photo-size.ts. */
   right: 52px; top: 12px;
@@ -493,3 +506,19 @@ button.icon svg { display: block; margin: auto; }
 #account-confirm::backdrop { background: rgba(0, 0, 0, 0.5); }
 #account-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
 #account-confirm .dialog-buttons { justify-content: flex-end; margin: 8px 0 0; }
+#account-sync[hidden], #sync-backlog[hidden], #account-remove-unsynced[hidden] { display: none; }
+#account-sync { margin: 8px 0 0; }
+#account-sync p { margin: 0 0 6px; overflow-wrap: anywhere; }
+#sync-status.problem { color: var(--danger); }
+#sync-backlog { color: var(--muted); font-size: 12px; }
+#account-remove-dialog {
+  max-width: 420px; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+#account-remove-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+#account-remove-dialog p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#account-remove-unsynced { padding: 8px; border-radius: 8px; border: 1px solid var(--warn-line); background: var(--warn-bg); }
+#account-remove-dialog .stacked input { margin: 0; }
+#account-remove-message { min-height: 1.4em; color: var(--muted); }
+#account-remove-message.error { color: var(--danger); }
+#account-remove-dialog .dialog-buttons { justify-content: flex-end; margin: 8px 0 0; }

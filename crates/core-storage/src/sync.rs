@@ -941,7 +941,8 @@ impl Storage {
         Ok(SyncBacklog {
             entries: entries(changed_tracks(scope))? + entries(changed_media(scope))?,
             uploads: files(&uploads(scope))?,
-            downloads: files(DOWNLOADS)?,
+            // Files of deleted entries come back with their entry, see `AppStore::downloads`.
+            downloads: files(&format!("{DOWNLOADS} AND {}", live_item(scope, "item_id")))?,
             elsewhere: files(&format!(
                 "held = 0 AND at_server = 0 AND {}",
                 live_item(scope, "item_id")
