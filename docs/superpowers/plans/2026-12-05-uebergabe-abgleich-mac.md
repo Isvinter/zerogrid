@@ -9,6 +9,7 @@ und die Prüfliste unten durch ist. Gemerged wird erst danach.
 
 ## Vor dem ersten Abgleich lesen
 
+- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
 - **Erst mit Wegwerf-Daten testen.** Den ganzen Gerätetest mit einer Kopie des Datenordners von
   Base, einem iPhone oder Simulator, dessen Daten sich ändern dürfen, und einem Testserver mit
   einem Wegwerf-Ordner `data` machen. Erst danach mit den echten Daten anmelden.
@@ -23,6 +24,14 @@ und die Prüfliste unten durch ist. Gemerged wird erst danach.
 - **„Vom iPhone löschen“ löscht wirklich.** Beim Abmelden mit „Vom iPhone löschen“ gehen alle
   Touren, Fotos, Notizen und Routen des Kontos vom iPhone; was am Server liegt, bleibt dort und
   kommt nach der nächsten Anmeldung wieder. Routen werden noch nicht abgeglichen und sind dann weg.
+
+### Erster Abgleich vorhandener Daten
+
+Touren, die schon vor der Anmeldung auf iPhone und Base lagen (direkt gesendet):
+
+- Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück.
+- Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
+- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
 
 ## Was unter Linux nicht geprüft werden konnte
 
@@ -55,13 +64,17 @@ und die Prüfliste unten durch ist. Gemerged wird erst danach.
   **Ein Compilerfehler ist trotzdem wahrscheinlich, in dieser Reihenfolge:**
   1. **`Core/CoreHost.swift`, die zwei neuen Methoden von `CoreListener`** (`onSync(status:)`,
      `onToursChanged(tracks:)`): geprüft gegen die unter Linux erzeugten Bindings; weichen die
-     Bindings vom Mac ab, zuerst hier.
+     Bindings vom Mac ab, zuerst hier. Ebenso die zwei neuen Felder aus der letzten Korrekturrunde:
+     `SyncInfo.problems` (in `SyncTexts.backlog`) und `TrackView.pointsHere` (in
+     `TracksController.pointsMissing`).
   2. **`Sync/SyncController.swift`, `NWPathMonitor`:** `pathUpdateHandler` mit `[weak self]`, darin
-     `DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { … } }`. Nur gegen den
-     Ersatz geprüft, nicht gegen das echte `Network`.
+     `DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { … } }`, jetzt mit zwei
+     Werten (`networkChanged(unmetered:connected:)`). Nur gegen den Ersatz geprüft, nicht gegen
+     das echte `Network`.
   3. `Account/AccountView.swift`: `.confirmationDialog(_:isPresented:titleVisibility:presenting:)`
-     mit einem `if` im `message`-Teil, `.alert(_:isPresented:presenting:)`, `TimelineView(.periodic(…))`
-     und `Toggle` in `SyncSection`.
+     (der `message`-Teil gibt jetzt immer `Text(question.warning)` zurück), `.alert(_:isPresented:presenting:)`,
+     `.onDisappear`, `TimelineView(.periodic(…))` und `Toggle` in `SyncSection`.
+     `Account/AccountController.swift`: `Task { @MainActor [weak self] in … }` in `answerSignOut`.
   4. `Media/MediaList.swift`: die neue Ansicht `PendingFile` (ein `switch` in `body`) und
      `.background(Color(.secondarySystemFill), in: RoundedRectangle(…))` an ihr.
   5. `ZeroGridTrailApp.swift`: das Tupel in `Phase.ready` hat jetzt 12 Teile;
@@ -71,7 +84,10 @@ und die Prüfliste unten durch ist. Gemerged wird erst danach.
   für `ring` unter Linux). Die Änderungen in `core-app`, `core-storage`, `core-sync` und `core-ffi`
   werden mit `scripts/build-core.sh` am Mac zum ersten Mal für iOS übersetzt.
 - **Laufzeit:** Ob der zweite Dialog vor „Vom iPhone löschen“ zuverlässig erscheint, nachdem sich
-  der erste geschlossen hat, zeigt erst das Gerät (Prüfliste, Schritt 10).
+  der erste geschlossen hat, zeigt erst das Gerät (Prüfliste, Schritt 10). Er wird jetzt eine
+  Runde der Hauptschleife später gesetzt, nicht im selben Schritt, in dem sich der erste schließt;
+  eine unbeantwortete zweite Frage wird beim Verlassen der Seite und beim Wechsel des Kontos
+  verworfen.
 
 ## Was neu ist
 
@@ -122,6 +138,13 @@ und die Prüfliste unten durch ist. Gemerged wird erst danach.
   erst mit der Datei.
 - **`Media/PhotoViewer.swift`:** Ein Foto, dessen Datei sich nicht lesen lässt, zeigt „Datei fehlt
   auf diesem iPhone“ statt eines endlosen Fortschrittskreises.
+- **Letzte Korrekturrunde:** „Konto“ nennt unter dem Stand auch „1 Eintrag mit Problem – „Jetzt
+  abgleichen“ versucht es erneut“ (bzw. „3 Einträge …“, aus `SyncInfo.problems`). „Jetzt laden“
+  erscheint nur, wenn überhaupt ein Netz da ist; nach dem Ende einer Runde ist es wieder
+  antippbar, falls das Holen fehlschlug. Ob der Track einer Tour fehlt, sagt der Kern
+  (`TrackView.pointsHere`); eine abgeglichene Tour ganz ohne Punkte zeigt nicht mehr für immer
+  „Track wird geholt …“. Öffnen einer Tour (`syncFetchTrack`) versucht fehlgeschlagene Dateien
+  der Tour erneut.
 - **`ZeroGridTrailApp.swift`, `Map/MapScreen.swift`, `Plan/PlanSheet.swift`:** legen den
   `SyncController` an und reichen ihn durch.
 - **Tests:** `MediaControllerTests.swift` (`fileState: "here"`) und `TransferControllerTests.swift`
@@ -152,7 +175,8 @@ Linux-Build erzeugt):
 | `sync_fetch_media(id)` | `syncFetchMedia(id: String) throws` |
 | `account_unsynced()` | `accountUnsynced() throws -> UnsyncedInfo` |
 | `account_sign_out(keep_entries)` | `accountSignOut(keepEntries: Bool) throws` (bisher ohne Parameter) |
-| `SyncInfo` | `phase`, `problem: String`, `lastOkMs: Int64?`, `entries`, `uploads`, `downloads`, `elsewhere`, `heldBack: UInt64` |
+| `SyncInfo` | `phase`, `problem: String`, `lastOkMs: Int64?`, `entries`, `uploads`, `downloads`, `elsewhere`, `problems`, `heldBack: UInt64` |
+| `TrackView.points_here` | `pointsHere: Bool`, letztes Feld (false, solange der Track einer abgeglichenen Tour noch nicht geholt ist) |
 | `UnsyncedInfo` | `tours`, `media`, `routes: UInt64` |
 | `TrackSummary.sync` | `sync: String` (`""`, `synced`, `waiting`, `incomplete`, `error`), letztes Feld |
 | `MediaItem.file_state` | `fileState: String` (`here`, `fetching`, `on_demand`, `not_uploaded`, `missing`), letztes Feld |
@@ -220,7 +244,9 @@ sehen war).
     - Ergebnis:
 12. Aufzeichnen während eines Abgleichs: Die Aufzeichnung verliert keine Punkte (Linie auf der Karte lückenlos).
     - Ergebnis:
-13. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
+13. Tour mit Foto, die schon vor dem Anmelden auf iPhone und in Base lag: nach dem ersten Abgleich auf beiden noch da, das Foto auf dem iPhone ohne erneutes Laden zu sehen.
+    - Ergebnis:
+14. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.
 
 ## Offene Punkte, die nur das Gerät beantwortet

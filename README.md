@@ -667,8 +667,9 @@ ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hi
 - **Was noch nicht:** Routen und Flüge bleiben auf diesem Rechner und haben kein Zeichen.
 - **Konto:** Unter Name und Server steht der Stand, z. B. „✓ abgeglichen vor 5 Minuten“,
   „Abgleich läuft …“ oder „Server nicht erreichbar – nächster Versuch von selbst“, darunter, was
-  noch zu tun ist („2 Dateien werden noch geholt“ …). **Jetzt abgleichen** gleicht sofort ab und
-  versucht dabei auch Dateien wieder, die nicht geholt werden konnten.
+  noch zu tun ist („2 Dateien werden noch geholt“ …) und wie viele Einträge ein Problem haben
+  („1 Eintrag mit Problem – „Jetzt abgleichen“ versucht es erneut“). **Jetzt abgleichen** gleicht
+  sofort ab und versucht dabei auch Dateien wieder, die nicht geholt werden konnten.
 - **Zeichen in der Liste:** rechts in der Zeile jeder Tour, mit Tooltip: Haken „Am Server“, Pfeil
   nach oben „Wird hochgeladen“, Wolke mit Pfeil „Dateien noch nicht vollständig“, Ausrufezeichen
   „Abgleich fehlgeschlagen – siehe Konto“. Ohne Konto gibt es keine Zeichen.
@@ -687,6 +688,13 @@ ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hi
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos auf den Server; dort muss
 genug Platz sein.
+
+**Erster Abgleich vorhandener Daten** (Touren, die schon vor der Anmeldung auf mehreren Geräten
+lagen, etwa direkt an Base gesendet):
+
+- Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück.
+- Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
+- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
 
 Selbsttest mit einem Testserver (nur Debug-Programme, eigene Wegwerf-Ordner, freier Port):
 

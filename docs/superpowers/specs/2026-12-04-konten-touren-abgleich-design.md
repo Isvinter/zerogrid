@@ -587,6 +587,22 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
 11. Ein lokal geänderter Eintrag, dessen Stand am Server dieses Gerät nicht übernehmen kann (Tour
     fehlt hier, neueres Format, unlesbar), gilt als abgeglichen; gelöscht wird nichts.
 12. Base beendet beim Schließen die laufende Runde ausdrücklich und wartet höchstens 5 s.
+13. **Vor der ersten Runde eines Kontos auf einem Gerät gelten Löschungen, die nie gesendet
+    wurden, als abgeglichen** und werden nicht gesendet: gelöschte Touren, Fotos und Notizen, die
+    nie am Server waren, und alle Fotos und Notizen solcher Touren. Was ein anderes Gerät davon
+    noch hat, kommt zurück, statt dort gelöscht zu werden.
+14. **Beim Übernehmen bleibt eine Datei, die hier liegt und deren SHA-256 die vom Server genannte
+    ist**; sie wird nicht neu geholt. Ersetzt der Stand des Servers die Datei, bleibt die alte
+    lesbar liegen und wird erst entfernt, wenn die neue angekommen ist. Ob die Datei eines
+    Eintrags hier ist, sagt seine Zeile, nicht die Platte: eine liegengebliebene alte Datei wird
+    nie als Datei des Eintrags gesendet.
+15. **Lebt ein gelöschter Eintrag am Server durch eine spätere Änderung wieder auf, gibt der
+    Server seinen Kindern (Fotos, Notizen) neue Nummern**, damit jedes Gerät sie wieder holt und
+    sieht, ob ihre Dateien noch am Server liegen.
+
+Offen:
+
+- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
 
 ## Offene Punkte für später
 
