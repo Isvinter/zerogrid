@@ -458,6 +458,7 @@ impl App {
             cursor: earlier.as_ref().map_or(0, |e| e.cursor),
             added_at: earlier.as_ref().map_or(now, |e| e.added_at),
             last_login_at: Some(now),
+            last_sync_at: earlier.as_ref().and_then(|e| e.last_sync_at),
         };
         let stored = inner.storage.transaction(|storage| {
             // Something may have come meanwhile.
@@ -734,6 +735,7 @@ mod tests {
             cursor: 0,
             added_at: 0,
             last_login_at: None,
+            last_sync_at: None,
         };
         check_locally(&row, &composed).unwrap();
         assert!(matches!(

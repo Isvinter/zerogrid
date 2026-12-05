@@ -967,6 +967,7 @@ mod tests {
             cursor: 0,
             added_at: 1,
             last_login_at: None,
+            last_sync_at: None,
         };
         let mut inner = shared.inner();
         let claimed = inner.storage.transaction(|storage| {

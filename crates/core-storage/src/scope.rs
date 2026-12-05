@@ -3,7 +3,8 @@
 //! the flight of the log, answered pairs) belongs to the track's owner.
 //!
 //! Every query of these tables takes its condition from [`Scope::owns`] or
-//! [`Scope::owns_track`], the one place that turns a scope into SQL.
+//! [`Scope::owns_track`], the one place that turns a scope into SQL; what is
+//! synchronised from [`Scope::syncs`] and its relatives.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -52,6 +53,44 @@ impl Scope {
             "{column} NOT IN (SELECT id FROM tracks WHERE NOT ({}))",
             self.owns("owner")
         )
+    }
+
+    /// Like [`Scope::owns`], for what is synchronised: only the entries of an
+    /// account are, so under `Unowned` and `Nobody` nothing is.
+    pub(crate) fn syncs(self, column: &str) -> String {
+        match self {
+            Scope::Owner(_) => self.owns(column),
+            Scope::Unowned | Scope::Nobody => "0".into(),
+        }
+    }
+
+    /// Like [`Scope::owns_track`], for what is synchronised.
+    pub(crate) fn syncs_track(self, column: &str) -> String {
+        format!(
+            "{column} IN (SELECT id FROM tracks WHERE {})",
+            self.syncs("owner")
+        )
+    }
+
+    /// SQL condition that the entry whose id is in `column`, a track or a
+    /// medium, is synchronised in this scope. The files and problems of an
+    /// entry belong to the owner of its track.
+    pub(crate) fn syncs_item(self, column: &str) -> String {
+        format!(
+            "({column} IN (SELECT id FROM tracks WHERE {}) OR {column} IN
+                (SELECT id FROM track_media WHERE {}))",
+            self.syncs("owner"),
+            self.syncs_track("track_id")
+        )
+    }
+
+    /// The account whose entries are synchronised; `StorageError::NoOwner`
+    /// under `Unowned` and `Nobody`.
+    pub(crate) fn sync_owner(self) -> Result<Uuid, StorageError> {
+        match self {
+            Scope::Owner(user) => Ok(user),
+            Scope::Unowned | Scope::Nobody => Err(StorageError::NoOwner),
+        }
     }
 
     /// The owner new entries get. `conn` is the transaction of the create.

@@ -12,9 +12,10 @@ fn temp_db(name: &str) -> std::path::PathBuf {
     dir.join("test.sqlite")
 }
 
-/// What migrations 7 to 9 add, dropped when a test turns the database back.
+/// What migrations 7 to 10 add, dropped when a test turns the database back.
 /// The owner columns of the dropped tables go with them.
-const DROP_TRANSFER: &str = "DROP TABLE transfer_devices; DROP TABLE transfer_uploads;
+const DROP_TRANSFER: &str = "DROP TABLE sync_files; DROP TABLE sync_problems;
+    DROP TABLE transfer_devices; DROP TABLE transfer_uploads;
     DROP TABLE transfer_declined; DROP TABLE transfer_base; DROP TABLE transfer_sent;
     DROP TABLE flights; DROP TABLE flight_recordings; DROP TABLE flight_apart;
     DROP INDEX tracks_owner; ALTER TABLE tracks DROP COLUMN owner;
