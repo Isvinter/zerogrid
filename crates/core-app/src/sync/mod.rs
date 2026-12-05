@@ -6,6 +6,7 @@
 mod entry;
 mod files;
 mod remove;
+mod richer;
 mod runner;
 mod status;
 mod store;

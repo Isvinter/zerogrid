@@ -9,7 +9,6 @@ und die Prüfliste unten durch ist. Gemerged wird erst danach.
 
 ## Vor dem ersten Abgleich lesen
 
-- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
 - **Erst mit Wegwerf-Daten testen.** Den ganzen Gerätetest mit einer Kopie des Datenordners von
   Base, einem iPhone oder Simulator, dessen Daten sich ändern dürfen, und einem Testserver mit
   einem Wegwerf-Ordner `data` machen. Erst danach mit den echten Daten anmelden.
@@ -31,7 +30,7 @@ Touren, die schon vor der Anmeldung auf iPhone und Base lagen (direkt gesendet):
 
 - Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück.
 - Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
-- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
+- Liegt dieselbe Aufzeichnung auf zwei Geräten mit verschieden genauen Punkten (etwa nach direktem Senden an Base), behält das Gerät mit den reicheren Punkten sie und lädt sie hoch; das andere bekommt sie. Die frühere Anlagezeit bleibt.
 
 ## Was unter Linux nicht geprüft werden konnte
 
@@ -246,7 +245,9 @@ sehen war).
     - Ergebnis:
 13. Tour mit Foto, die schon vor dem Anmelden auf iPhone und in Base lag: nach dem ersten Abgleich auf beiden noch da, das Foto auf dem iPhone ohne erneutes Laden zu sehen.
     - Ergebnis:
-14. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
+14. Eine vor dem Anmelden direkt an Base gesendete Tour: nach dem ersten Abgleich zeigt Trail dieselben Punkte wie zuvor (Tempo je Punkt im Export vorhanden), und Base hat sie ebenfalls.
+    - Ergebnis:
+15. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.
 
 ## Offene Punkte, die nur das Gerät beantwortet

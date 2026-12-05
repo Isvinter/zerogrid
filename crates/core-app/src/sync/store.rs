@@ -20,14 +20,16 @@ use core_sync::content::{MEDIA_FORMAT, TRACK_FORMAT};
 use core_sync::items::{
     FileRef, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS, ServerItem, sha_hex,
 };
-use core_sync::points::decode_points;
+use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
     FileJob, LocalItem, LocalState, MAX_FILE_BYTES, ReadSeek, Store, StoreError, Took,
 };
+use core_track::TrackPoint;
 use uuid::Uuid;
 
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
+use super::richer;
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::media::{is_media_path, remove_media_files_named};
 use crate::receive::sync_dir;
@@ -240,30 +242,79 @@ impl AppStore {
         Ok(rows)
     }
 
-    /// The points of a track arrived: they replace those here if they fit its sections.
+    /// The points of a track arrived: they replace those here if they fit its
+    /// sections, unless those here are the same recording with richer points
+    /// (see [`richer`]); then those here stay, and the track counts as changed
+    /// so that they go up. Decoded and compared without the lock; each row is
+    /// written only if its track did not change meanwhile, else it is left for
+    /// the next round.
     fn points_arrived(&self, rows: &[SyncFile], part: &Path) -> Result<(), StoreError> {
         let sections = std::fs::read(part)
             .ok()
             .and_then(|bytes| decode_points(&bytes).ok());
-        let mut inner = self.inner()?;
         for row in rows {
-            let replaced = match &sections {
-                Some(sections) => inner.storage.replace_synced_points(row.item, sections),
-                None => Err(StorageError::Invalid("not a points file".into())),
+            let id = row.item;
+            let (rev, local) = {
+                let inner = self.inner()?;
+                let Some(mark) = inner.storage.sync_mark(SyncKind::Track, id).map_err(err)? else {
+                    continue;
+                };
+                let points: Vec<Vec<TrackPoint>> = match inner.storage.load_track(id) {
+                    Ok(track) => track.segments.into_iter().map(|s| s.points).collect(),
+                    Err(StorageError::NotFound(_)) => continue,
+                    Err(e) => return Err(err(e)),
+                };
+                (mark.rev, points)
             };
-            let row = match replaced {
-                Ok(()) => SyncFile {
-                    held: true,
-                    ..row.clone()
-                },
-                // Not the sections it has: tried again after "Jetzt abgleichen".
-                Err(StorageError::Invalid(_) | StorageError::NotFound(_)) => SyncFile {
-                    failed: true,
-                    ..row.clone()
-                },
-                Err(e) => return Err(err(e)),
-            };
-            match inner.storage.put_sync_file(&row) {
+            let kept = sections
+                .as_deref()
+                .filter(|server| richer::keeps_local(&local, server))
+                .map(|_| {
+                    let slices: Vec<&[TrackPoint]> = local.iter().map(Vec::as_slice).collect();
+                    let bytes = encode_points(&slices);
+                    (sha_of(&bytes), bytes.len() as u64)
+                });
+            drop(local);
+            let mut inner = self.inner()?;
+            let written = inner.storage.transaction(|storage| {
+                // Changed meanwhile: the next round looks again.
+                if storage
+                    .sync_mark(SyncKind::Track, id)?
+                    .is_none_or(|mark| mark.rev != rev)
+                {
+                    return Ok(());
+                }
+                if let Some((sha256, size)) = kept {
+                    // The points here are what the entry names now, a local
+                    // change after the state taken, sent and uploaded next.
+                    storage.put_sync_file(&entry::held_file(
+                        id,
+                        ROLE_POINTS,
+                        sha256,
+                        size,
+                        Some(row),
+                    ))?;
+                    return storage.touch_synced(SyncKind::Track, id, now_ms());
+                }
+                let replaced = match &sections {
+                    Some(sections) => storage.replace_synced_points(id, sections),
+                    None => Err(StorageError::Invalid("not a points file".into())),
+                };
+                let row = match replaced {
+                    Ok(()) => SyncFile {
+                        held: true,
+                        ..row.clone()
+                    },
+                    // Not the sections it has: tried again after "Jetzt abgleichen".
+                    Err(StorageError::Invalid(_)) => SyncFile {
+                        failed: true,
+                        ..row.clone()
+                    },
+                    Err(e) => return Err(e),
+                };
+                storage.put_sync_file(&row)
+            });
+            match written.map_err(|aborted| aborted.error) {
                 Ok(()) | Err(StorageError::NotFound(_)) => {}
                 Err(e) => return Err(err(e)),
             }

@@ -694,7 +694,7 @@ lagen, etwa direkt an Base gesendet):
 
 - Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück.
 - Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
-- **Offen, vor dem ersten Abgleich echter Daten zu entscheiden:** Eine direkt an Base gesendete Tour liegt dort als Kopie mit gerundeten Punkten (ohne Genauigkeit und Tempo je Punkt) und gilt als später; beim ersten Abgleich ersetzt sie die Originalpunkte auf dem iPhone. Bis das entschieden und gebaut ist, nur mit Wegwerf-Daten abgleichen.
+- Liegt dieselbe Aufzeichnung auf zwei Geräten mit verschieden genauen Punkten (etwa nach direktem Senden an Base), behält das Gerät mit den reicheren Punkten sie und lädt sie hoch; das andere bekommt sie. Die frühere Anlagezeit bleibt.
 
 Selbsttest mit einem Testserver (nur Debug-Programme, eigene Wegwerf-Ordner, freier Port):
 

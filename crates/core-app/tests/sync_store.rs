@@ -1131,17 +1131,30 @@ fn inode(path: &Path) -> Option<u64> {
 
 /// Rounds in turn, first device first, until all is quiet; every photo file a
 /// device held is checked after each round. Base, which held every photo,
-/// fetches none.
+/// fetches none (only the phone's richer points).
 fn first_rounds(world: &World, before: &Before, phone_first: bool) {
+    use sha2::{Digest, Sha256};
     let order = match phone_first {
         true => [&world.a, &world.b],
         false => [&world.b, &world.a],
     };
-    for _ in 0..3 {
+    let photos: Vec<String> = before
+        .files
+        .iter()
+        .map(|(_, _, bytes, _)| core_sync::items::sha_hex(&Sha256::digest(bytes).into()))
+        .collect();
+    // The device with the richer points takes the other's state, keeps its
+    // points, sends them and takes back its own state: one round more.
+    for _ in 0..4 {
         for app in order {
-            let report = world.round(app);
+            let start = world.server.log_lines().len();
+            world.round(app);
             if std::ptr::eq(app, &world.b) {
-                assert_eq!(report.downloaded, 0, "{report:?}");
+                let requests = world.requests_since(start);
+                let fetched = requests.iter().filter(|l| {
+                    l.contains("GET /api/v1/files/") && photos.iter().any(|sha| l.contains(sha))
+                });
+                assert_eq!(fetched.count(), 0, "{requests:#?}");
             }
             for (side, path, bytes, number) in &before.files {
                 let read = std::fs::read(path);
@@ -1226,25 +1239,224 @@ fn first_sync_of_existing_data_loses_nothing() {
     first_sync_of_existing_data(false);
 }
 
-#[test]
-#[ignore = "open decision: which copy of a recording wins"]
-fn first_sync_keeps_the_original_points() {
-    let (world, before) = before_first_sync("first-sync-points", true);
-    first_rounds(&world, &before, true);
-    let track = world.a_storage().load_track(before.tour.id).unwrap();
-    let points: Vec<Vec<core_track::TrackPoint>> =
-        track.segments.into_iter().map(|s| s.points).collect();
-    assert_eq!(points.len(), before.phone_points.len());
-    for (now, then) in points.iter().zip(&before.phone_points) {
-        assert_eq!(now.len(), then.len());
+type Points = Vec<Vec<core_track::TrackPoint>>;
+
+/// The points of a track as stored, by section.
+fn points_of(storage: &Storage, id: Uuid) -> Points {
+    let track = storage.load_track(id).unwrap();
+    track.segments.into_iter().map(|s| s.points).collect()
+}
+
+/// The points are those of `expected`, bit for bit, every field.
+fn assert_same_points(points: &Points, expected: &Points, side: &str) {
+    assert_eq!(points.len(), expected.len(), "{side}");
+    for (now, then) in points.iter().zip(expected) {
+        assert_eq!(now.len(), then.len(), "{side}");
         for (p, q) in now.iter().zip(then) {
-            assert_eq!(p.lat.to_bits(), q.lat.to_bits());
-            assert_eq!(p.lon.to_bits(), q.lon.to_bits());
-            assert_eq!(p.ele.map(f64::to_bits), q.ele.map(f64::to_bits));
-            assert_eq!(p.time_ms, q.time_ms);
-            assert_eq!(p.h_accuracy_m, q.h_accuracy_m);
-            assert_eq!(p.speed_mps, q.speed_mps);
+            assert_eq!(p.lat.to_bits(), q.lat.to_bits(), "{side}");
+            assert_eq!(p.lon.to_bits(), q.lon.to_bits(), "{side}");
+            assert_eq!(p.ele.map(f64::to_bits), q.ele.map(f64::to_bits), "{side}");
+            assert_eq!(p.time_ms, q.time_ms, "{side}");
+            assert_eq!(
+                p.h_accuracy_m.map(f32::to_bits),
+                q.h_accuracy_m.map(f32::to_bits),
+                "{side}"
+            );
+            assert_eq!(
+                p.speed_mps.map(f32::to_bits),
+                q.speed_mps.map(f32::to_bits),
+                "{side}"
+            );
         }
+    }
+}
+
+/// Nothing is changed on either device, and a further round on each moves
+/// nothing: no entry, no file.
+fn assert_settled(world: &World) {
+    for storage in [world.a_storage(), world.b_storage()] {
+        let changed = storage
+            .sync_changed(100, &std::collections::HashSet::new())
+            .unwrap();
+        assert_eq!(changed, vec![]);
+        assert_eq!(storage.sync_backlog().unwrap(), SyncBacklog::default());
+    }
+    let start = world.server.log_lines().len();
+    assert_eq!(world.round(&world.a), quiet());
+    assert_eq!(world.round(&world.b), quiet());
+    let requests = world.requests_since(start);
+    assert!(
+        !requests
+            .iter()
+            .any(|l| l.contains(" PUT ") || l.contains("GET /api/v1/files/")),
+        "{requests:#?}"
+    );
+}
+
+fn first_sync_keeps_the_original_points_in(phone_first: bool) {
+    let name = format!(
+        "first-points-{}",
+        if phone_first { "phone" } else { "base" }
+    );
+    let (world, before) = before_first_sync(&name, phone_first);
+    let id = before.tour.id;
+    // Base's copy came from GPX: rounded, without accuracy and speed.
+    let imported = points_of(&world.b_storage(), id);
+    assert!(imported.iter().flatten().all(|p| p.speed_mps.is_none()));
+    let created = world.a_storage().sync_track(id).unwrap().created_at_ms;
+    assert!(world.b_storage().sync_track(id).unwrap().created_at_ms > created);
+
+    first_rounds(&world, &before, phone_first);
+    assert_same_points(
+        &points_of(&world.a_storage(), id),
+        &before.phone_points,
+        "phone",
+    );
+    assert_same_points(
+        &points_of(&world.b_storage(), id),
+        &before.phone_points,
+        "base",
+    );
+    // The recording device knows when it was made.
+    for storage in [world.a_storage(), world.b_storage()] {
+        assert_eq!(storage.sync_track(id).unwrap().created_at_ms, created);
+    }
+    assert_settled(&world);
+}
+
+#[test]
+fn first_sync_keeps_the_original_points() {
+    first_sync_keeps_the_original_points_in(true);
+    first_sync_keeps_the_original_points_in(false);
+}
+
+#[test]
+fn direct_send_after_sync_does_not_degrade_the_original() {
+    let world = World::new("direct-after-sync");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    world.round(&world.a);
+    let original = points_of(&world.a_storage(), tour.id);
+    assert_same_points(&points_of(&world.b_storage(), tour.id), &original, "base");
+
+    // Changed on the phone and sent directly: Base replaces the track with
+    // the package's points, later than the phone's change.
+    world.a.set_track_activity(tour.id, Activity::Mtb).unwrap();
+    let package = world.dir.join("direct.zip");
+    world.a.export_tour(tour.id, &package, 60).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    world
+        .b
+        .import_tour(&package, ImportMode::ReplaceTrack)
+        .unwrap();
+    let replaced = points_of(&world.b_storage(), tour.id);
+    assert!(replaced.iter().flatten().all(|p| p.speed_mps.is_none()));
+
+    for _ in 0..3 {
+        world.round(&world.b);
+        world.round(&world.a);
+    }
+    assert_same_points(&points_of(&world.a_storage(), tour.id), &original, "phone");
+    assert_same_points(&points_of(&world.b_storage(), tour.id), &original, "base");
+    assert_eq!(
+        world.b.track_detail(tour.id).unwrap().record.activity,
+        Activity::Mtb
+    );
+    assert_settled(&world);
+}
+
+/// Uploads `points` and makes the server's entry of track `id` name them.
+fn put_points_at_the_server(world: &World, id: Uuid, points: &Points) {
+    use sha2::{Digest, Sha256};
+    let sections: Vec<&[core_track::TrackPoint]> = points.iter().map(Vec::as_slice).collect();
+    let bytes = core_sync::points::encode_points(&sections);
+    let sha: [u8; 32] = Sha256::digest(&bytes).into();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut source = std::io::Cursor::new(bytes.clone());
+    world
+        .client()
+        .upload(
+            &sha,
+            bytes.len() as u64,
+            &mut source,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .unwrap();
+    let hex = core_sync::items::sha_hex(&sha);
+    let files = json!([{ "role": ROLE_POINTS, "sha256": hex, "size": bytes.len() }]);
+    put_files_at_the_server(world, id, files);
+}
+
+#[test]
+fn a_different_recording_still_replaces() {
+    let world = World::new("other-recording");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    world.round(&world.a);
+    // The track really changed elsewhere: a point less, nothing else lost.
+    let mut changed = points_of(&world.a_storage(), tour.id);
+    changed[0].pop();
+    put_points_at_the_server(&world, tour.id, &changed);
+
+    for app in [&world.a, &world.b] {
+        let report = world.round(app);
+        assert_eq!((report.taken, report.downloaded), (1, 1), "{report:?}");
+    }
+    assert_same_points(&points_of(&world.a_storage(), tour.id), &changed, "phone");
+    assert_same_points(&points_of(&world.b_storage(), tour.id), &changed, "base");
+    assert_settled(&world);
+}
+
+#[test]
+fn equal_richness_takes_the_servers_points() {
+    let world = World::new("equal-richness");
+    let id = world.b.import_gpx(GPX, None).unwrap()[0].id;
+    world.round(&world.b);
+    world.round(&world.a);
+    world.round(&world.b);
+    // The same recording, as another copy without optional values.
+    let mut other = points_of(&world.a_storage(), id);
+    for p in other.iter_mut().flatten() {
+        p.lat += 0.000_01;
+    }
+    put_points_at_the_server(&world, id, &other);
+
+    let report = world.round(&world.a);
+    assert_eq!((report.downloaded, report.pushed), (1, 0), "{report:?}");
+    assert_same_points(&points_of(&world.a_storage(), id), &other, "phone");
+    world.round(&world.b);
+    assert_same_points(&points_of(&world.b_storage(), id), &other, "base");
+    assert_settled(&world);
+}
+
+#[test]
+fn taking_keeps_the_earlier_creation_time() {
+    let world = World::new("created-at");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    world.round(&world.a);
+    let created = world.b_storage().sync_track(tour.id).unwrap().created_at_ms;
+
+    // Another device says it was made later: the earlier time stays.
+    for (at, kept) in [
+        (created + DAY_MS, created),
+        (created - 1000, created - 1000),
+    ] {
+        let mut item = world.server_item(tour.id).unwrap();
+        item.data["created_at_ms"] = json!(at);
+        item.updated_at_ms = now_ms();
+        let outcomes = world.client().push(&[item]).unwrap();
+        assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+        assert_eq!(world.round(&world.b).taken, 1);
+        let track = world.b_storage().sync_track(tour.id).unwrap();
+        assert_eq!(track.created_at_ms, kept);
+        // Taking is no change.
+        assert_eq!(world.round(&world.b), quiet());
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

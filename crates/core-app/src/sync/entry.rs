@@ -357,13 +357,23 @@ pub(super) fn take_track(
         if data.activity == Activity::Flight {
             return not_taken(storage, SyncKind::Track, id, mark);
         }
+        // The earlier one stays: an import is stamped with its own time, the
+        // recording device knows the real one.
+        let created_at_ms = match mark {
+            Some(_) => match storage.sync_track(id) {
+                Ok(here) => here.created_at_ms.min(data.created_at_ms),
+                Err(StorageError::NotFound(_)) => data.created_at_ms,
+                Err(e) => return Err(e),
+            },
+            None => data.created_at_ms,
+        };
         SyncTrack {
             id,
             name: data.name,
             activity: data.activity,
             ended_at_ms: data.ended_at_ms,
             stats: data.stats,
-            created_at_ms: data.created_at_ms,
+            created_at_ms,
             updated_at_ms: remote.updated_at_ms,
             deleted: false,
             sections: data
