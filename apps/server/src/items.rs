@@ -166,6 +166,22 @@ fn child_files(conn: &Connection, user: Uuid, parent: Uuid) -> rusqlite::Result<
     .collect()
 }
 
+/// Gives each child of `parent` the next number, in their order.
+fn renumber_children(conn: &Connection, user: Uuid, parent: Uuid) -> rusqlite::Result<()> {
+    let children: Vec<Uuid> = conn
+        .prepare_cached("SELECT id FROM items WHERE user_id = ?1 AND parent = ?2 ORDER BY seq")?
+        .query_map(params![user, parent], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in children {
+        let seq = next_seq(conn, user)?;
+        conn.execute(
+            "UPDATE items SET seq = ?3 WHERE user_id = ?1 AND id = ?2",
+            params![user, id, seq],
+        )?;
+    }
+    Ok(())
+}
+
 /// Writes `item` (already `kept`) with the number `seq`, and which files it needs.
 fn store(conn: &Connection, user: Uuid, item: &Item, seq: i64) -> rusqlite::Result<()> {
     let files: Vec<StoredFile> = item
@@ -283,8 +299,14 @@ fn push_one(
             store(conn, user, &item, seq)?;
             let mut affected: BTreeSet<String> =
                 item.files.iter().map(|f| f.sha256.clone()).collect();
+            let revived = old.as_ref().is_some_and(|old| old.item.deleted) && !item.deleted;
             if let Some(old) = old {
                 affected.extend(old.item.files.into_iter().map(|f| f.sha256));
+            }
+            if revived {
+                // A device that skipped them while the item was deleted, or
+                // that thinks their files are here, sees them again.
+                renumber_children(conn, user, item.id)?;
             }
             affected.extend(child_files(conn, user, item.id)?);
             for sha256 in &affected {

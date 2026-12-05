@@ -586,3 +586,27 @@ fn failed_check_keeps_an_upload_begun_again_meanwhile() {
     let (_, remaining) = setup.files.append_target(&alex, sha, 0).unwrap();
     assert_eq!(remaining, 21);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_failed_claim_leaves_the_upload_free() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let alex = setup.caller("alex");
+    let content = bytes(20);
+    let sha = sha_of(&content);
+    setup.files.begin(&alex, sha, 20, T).unwrap();
+    // The length of the part cannot be read for a moment.
+    let dir = setup.part_path(&alex, sha).parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let failed = setup.files.claim_append(&alex, sha, 0);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(failed, Err(FilesError::Io(_))), "{failed:?}");
+
+    let claim = setup.files.claim_append(&alex, sha, 0).unwrap();
+    assert_eq!(claim.remaining, 20);
+    drop(claim);
+    setup.append(&alex, sha, 0, &content);
+    setup.files.commit(&alex, sha, T).unwrap();
+    assert_eq!(setup.read(&alex, sha), content);
+}

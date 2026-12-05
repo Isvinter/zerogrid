@@ -261,17 +261,19 @@ impl Files {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key.clone());
-        let received = file_len(&part)?;
         if !claimed {
+            let received = file_len(&part)?;
             return Err(FilesError::WrongOffset { received });
         }
-        // From here on, dropping `append` gives the upload free again.
-        let append = Append {
+        // From here on, also on an error, dropping `append` gives the upload free again.
+        let mut append = Append {
             path: part,
-            remaining: size.saturating_sub(received),
+            remaining: 0,
             appending: self.appending.clone(),
             key,
         };
+        let received = file_len(&append.path)?;
+        append.remaining = size.saturating_sub(received);
         if offset != received {
             return Err(FilesError::WrongOffset { received });
         }

@@ -498,3 +498,40 @@ fn files_of_a_deleted_tour_lose_their_item() {
     setup.items.push(&alex, &[gone], T + 20).unwrap();
     assert_eq!(unneeded_since(&db, alex.user.id, &sha(2)), Some(T + 20));
 }
+
+#[test]
+fn a_revived_tour_brings_its_children_again() {
+    let setup = Setup::new();
+    let alex = setup.caller("alex");
+    let kim = setup.caller("kim");
+    setup.push(&alex, &[tour(1, T), photo(2, 1, T), photo(3, 1, T)]);
+    setup.push(&kim, &[tour(1, T), photo(2, 1, T)]);
+    let mut delete = tour(1, T + 10);
+    delete.deleted = true;
+    let deleted_at = accepted_seq(&setup.push_one(&alex, &delete));
+
+    // An edit after the deletion brings the tour back, and its photos with it.
+    let back = accepted_seq(&setup.push_one(&alex, &tour(1, T + 20)));
+    let changes = setup.changes(&alex, deleted_at);
+    let seqs: Vec<(Uuid, i64)> = changes.items.iter().map(|i| (i.item.id, i.seq)).collect();
+    assert_eq!(
+        seqs,
+        vec![
+            (Uuid::from_u128(1), back),
+            (Uuid::from_u128(2), back + 1),
+            (Uuid::from_u128(3), back + 2),
+        ]
+    );
+    assert_eq!(changes.items[1].item, photo(2, 1, T));
+
+    // A later edit of a live tour does not renumber them.
+    let again = accepted_seq(&setup.push_one(&alex, &tour(1, T + 30)));
+    let changes = setup.changes(&alex, back + 2);
+    assert_eq!(changes.items.len(), 1);
+    assert_eq!(changes.items[0].seq, again);
+
+    // Nothing of another user moves.
+    let theirs = setup.changes(&kim, 0);
+    let seqs: Vec<i64> = theirs.items.iter().map(|i| i.seq).collect();
+    assert_eq!(seqs, vec![1, 2]);
+}
