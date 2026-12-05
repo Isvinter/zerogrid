@@ -18,6 +18,7 @@ fn account(n: u128, added_at: i64) -> AccountRow {
         added_at,
         last_login_at: None,
         last_sync_at: None,
+        sync_level: 1,
     }
 }
 
@@ -66,4 +67,24 @@ fn debug_hides_token_and_verifier() {
         shown.contains("alex1") && shown.contains("redacted"),
         "{shown}"
     );
+}
+
+#[test]
+fn saving_an_account_keeps_its_level() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let row = account(1, 10);
+    db.save_account(&row).unwrap();
+    assert_eq!(db.account(row.user_id).unwrap().unwrap().sync_level, 1);
+    assert!(db.raise_sync_level(row.user_id, 2).unwrap());
+    let raised = db.account(row.user_id).unwrap().unwrap();
+    assert_eq!(raised.sync_level, 2);
+
+    let changed = AccountRow {
+        token: Some("token-secret-new".into()),
+        ..raised
+    };
+    db.save_account(&changed).unwrap();
+    let stored = db.account(row.user_id).unwrap().unwrap();
+    assert_eq!(stored.sync_level, 2);
+    assert_eq!(stored, changed);
 }

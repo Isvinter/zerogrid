@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::StorageError;
 use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
+use crate::route_sync::PLAN_ROLE;
 use crate::scope::{Scope, refuse_foreign};
 use crate::sync::local_change;
 use crate::transaction::atomic;
@@ -687,7 +688,9 @@ impl Storage {
         Ok(id)
     }
 
-    /// Puts a new plan into a saved route, keeping its id.
+    /// Puts a new plan into a saved route, keeping its id. The plan is now
+    /// this device's own: the file row of the plan goes, so that it is
+    /// hashed anew when it is sent.
     #[allow(clippy::too_many_arguments)]
     pub fn replace_route(
         &mut self,
@@ -699,23 +702,32 @@ impl Storage {
         plan_json: &str,
         now_ms: i64,
     ) -> Result<(), StorageError> {
-        self.update_route(
-            id,
-            &format!(
-                "UPDATE routes SET name = ?2, profile = ?3, distance_m = ?4, ascent_m = ?5,
-                     plan_json = ?6, updated_at = ?7, rev = rev + 1
-                 WHERE id = ?1 AND deleted_at IS NULL AND {}",
-                self.scope.owns("owner")
-            ),
+        let sql = format!(
+            "UPDATE routes SET name = ?2, profile = ?3, distance_m = ?4, ascent_m = ?5,
+                 plan_json = ?6, {}
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+            local_change("?7"),
+            self.scope.owns("owner")
+        );
+        let tx = atomic(&mut self.conn)?;
+        let changed = tx.execute(
+            &sql,
             params![id, name, profile, distance_m, ascent_m, plan_json, now_ms],
-        )
+        )?;
+        if changed == 0 {
+            return Err(StorageError::NotFound(id));
+        }
+        drop_plan_row(&tx, id)?;
+        tx.commit()?;
+        Ok(())
     }
 
-    /// The saved routes, newest first.
+    /// The saved routes, newest first. A route whose plan is not here yet is left out.
     pub fn list_routes(&self) -> Result<Vec<RouteRecord>, StorageError> {
         let mut statement = self.conn.prepare(&format!(
             "SELECT id, name, profile, distance_m, ascent_m, created_at, updated_at, rev FROM routes
-             WHERE deleted_at IS NULL AND {} ORDER BY created_at DESC, id DESC",
+             WHERE deleted_at IS NULL AND plan_json <> '' AND {}
+             ORDER BY created_at DESC, id DESC",
             self.scope.owns("owner")
         ))?;
         let rows = statement.query_map([], |row| {
@@ -733,12 +745,14 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The plan of a saved route as it was stored.
+    /// The plan of a saved route as it was stored; [`StorageError::NotFound`]
+    /// while it is not here yet.
     pub fn route_plan(&self, id: Uuid) -> Result<String, StorageError> {
         self.conn
             .query_row(
                 &format!(
-                    "SELECT plan_json FROM routes WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                    "SELECT plan_json FROM routes
+                     WHERE id = ?1 AND deleted_at IS NULL AND plan_json <> '' AND {}",
                     self.scope.owns("owner")
                 ),
                 [id],
@@ -752,8 +766,9 @@ impl Storage {
         self.update_route(
             id,
             &format!(
-                "UPDATE routes SET name = ?2, updated_at = ?3, rev = rev + 1
+                "UPDATE routes SET name = ?2, {}
                  WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?3"),
                 self.scope.owns("owner")
             ),
             params![id, name, now_ms],
@@ -765,8 +780,9 @@ impl Storage {
         self.update_route(
             id,
             &format!(
-                "UPDATE routes SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+                "UPDATE routes SET deleted_at = MAX(?2, updated_at + 1), {}
                  WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?2"),
                 self.scope.owns("owner")
             ),
             params![id, now_ms],
@@ -797,9 +813,11 @@ impl Storage {
     }
 
     /// Stores a route taken over from another device under its id: inserted
-    /// at `rev` 1, or replaced (and restored if deleted) with `rev` bumped.
-    /// Afterwards it counts as synchronised. [`StorageError::OtherOwner`] if
-    /// the id is taken by another owner's route.
+    /// at `rev` 1, or replaced (and restored if deleted) with `rev` bumped and
+    /// a time after the one before. Afterwards it counts as taken over
+    /// (`synced_rev`), and as a local change for the server; the file row of
+    /// its plan goes. [`StorageError::OtherOwner`] if the id is taken by
+    /// another owner's route.
     pub fn put_synced_route(
         &mut self,
         id: Uuid,
@@ -810,15 +828,18 @@ impl Storage {
         let owner = self.scope.new_owner(&tx)?;
         refuse_foreign(&tx, self.scope, "routes", id)?;
         tx.execute(
-            "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
-                                 updated_at, rev, synced_rev, source_rev, owner)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, 1, ?8, ?9)
-             ON CONFLICT (id) DO UPDATE SET
-                 name = excluded.name, profile = excluded.profile,
-                 distance_m = excluded.distance_m, ascent_m = excluded.ascent_m,
-                 plan_json = excluded.plan_json, updated_at = excluded.updated_at,
-                 deleted_at = NULL, rev = rev + 1, synced_rev = rev + 1,
-                 source_rev = excluded.source_rev",
+            &format!(
+                "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
+                                     updated_at, rev, synced_rev, source_rev, owner)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, 1, ?8, ?9)
+                 ON CONFLICT (id) DO UPDATE SET
+                     name = excluded.name, profile = excluded.profile,
+                     distance_m = excluded.distance_m, ascent_m = excluded.ascent_m,
+                     plan_json = excluded.plan_json, {},
+                     deleted_at = NULL, synced_rev = rev + 1,
+                     source_rev = excluded.source_rev",
+                local_change("excluded.updated_at")
+            ),
             params![
                 id,
                 route.name,
@@ -831,6 +852,7 @@ impl Storage {
                 owner
             ],
         )?;
+        drop_plan_row(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -866,6 +888,16 @@ impl Storage {
         )?;
         Ok(())
     }
+}
+
+/// Removes the file row of the plan of route `id`: the plan here is this
+/// device's own now.
+fn drop_plan_row(conn: &Connection, id: Uuid) -> Result<(), StorageError> {
+    conn.execute(
+        "DELETE FROM sync_files WHERE item_id = ?1 AND role = ?2",
+        params![id, PLAN_ROLE],
+    )?;
+    Ok(())
 }
 
 fn check_segment_ids(segment_ids: &[Uuid], track: &Track) -> Result<(), StorageError> {

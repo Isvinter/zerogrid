@@ -7,8 +7,8 @@ use std::fmt::Debug;
 
 use core_storage::{
     AccountRow, DeviceRow, FlightFields, FlightRow, MediaKind, MediaSource, NewMedia, OwnedCounts,
-    RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia, SyncTrack,
-    SyncedRoute, TrackState, UploadRow,
+    RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia, SyncRoute,
+    SyncTrack, SyncedRoute, TrackState, UploadRow,
 };
 use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
 use uuid::Uuid;
@@ -294,6 +294,9 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.sync_mark(SyncKind::Media, ids.media)),
             out(db.sync_track(ids.track)),
             out(db.sync_media(ids.media)),
+            out(db.sync_mark(SyncKind::Route, ids.route)),
+            out(db.sync_route(ids.route)),
+            out(db.sync_route_plan(ids.route)),
             out(db.sync_file(ids.track, "points")),
             out(db.sync_file(ids.media, "photo")),
             out(db.sync_file(ids.track, "failed")),
@@ -797,6 +800,7 @@ fn account(user: Uuid) -> AccountRow {
         added_at: 1,
         last_login_at: None,
         last_sync_at: None,
+        sync_level: 1,
     }
 }
 
@@ -1059,10 +1063,14 @@ fn sync_lists_name_exactly_the_own() {
             let ids = sorted(changed.iter().map(|c| c.1).collect());
             assert_eq!(
                 ids,
-                sorted(vec![own.track, own.gone, own.media]),
+                sorted(vec![own.track, own.gone, own.media, own.route]),
                 "{scope:?}"
             );
-            assert_eq!(states, [own.track], "{scope:?}");
+            assert_eq!(
+                sorted(states),
+                sorted(vec![own.track, own.route]),
+                "{scope:?}"
+            );
             assert_eq!(files, sorted(vec![own.track, own.media]), "{scope:?}");
             assert_eq!(downloads, files, "{scope:?}");
         } else {
@@ -1111,5 +1119,63 @@ fn sync_puts_refuse_ids_of_another_owner() {
     media.record.track_id = a.track;
     let put = db.put_synced_media(&media, None);
     assert!(matches!(put, Err(StorageError::NotFound(_))), "{put:?}");
+    assert_eq!(snapshot(&mut db, Scope::Owner(alex()), &a), before);
+}
+
+#[test]
+fn routes_of_another_owner_do_not_sync() {
+    let (mut db, filled) = world();
+    let (_, unowned) = filled[0];
+    let (_, a) = filled[1];
+    // A plan of `alex` waits for its upload.
+    db.with_scope(Scope::Owner(alex()), |db| {
+        let plan = SyncFile {
+            held: true,
+            at_server: false,
+            ..sync_file(a.route, "plan")
+        };
+        db.put_sync_file(&plan).unwrap();
+        assert!(db.sync_uploads().unwrap().iter().any(|f| f.item == a.route));
+    });
+    let before = snapshot(&mut db, Scope::Owner(alex()), &a);
+    let remote = |id: Uuid| SyncRoute {
+        id,
+        name: "Taken".into(),
+        profile: "hike".into(),
+        distance_m: 1.0,
+        ascent_m: None,
+        created_at_ms: 1,
+        updated_at_ms: 2,
+        deleted: false,
+        has_plan: false,
+    };
+
+    db.set_scope(Scope::Owner(kim()));
+    assert_eq!(out(db.sync_route(a.route)), "NotFound");
+    assert_eq!(out(db.sync_route_plan(a.route)), "NotFound");
+    assert_eq!(db.sync_mark(SyncKind::Route, a.route).unwrap(), None);
+    let changed = db.sync_changed(100, &HashSet::new()).unwrap();
+    assert!(changed.iter().all(|c| c.1 != a.route), "{changed:?}");
+    assert!(!db.sync_states().unwrap().contains_key(&a.route));
+    assert!(db.sync_uploads().unwrap().iter().all(|f| f.item != a.route));
+    assert_eq!(db.sync_file(a.route, "plan").unwrap(), None);
+    for seen in [None, Some(1)] {
+        let put = db.put_server_route(&remote(a.route), seen);
+        assert!(matches!(put, Err(StorageError::OtherOwner)), "{put:?}");
+    }
+    // The route without owner is no account's either.
+    let put = db.put_server_route(&remote(unowned.route), None);
+    assert!(matches!(put, Err(StorageError::OtherOwner)), "{put:?}");
+    assert_eq!(out(db.set_server_plan(a.route, "{}", 1)), "NotFound");
+    assert_eq!(out(db.set_synced(SyncKind::Route, a.route, 1)), "NotFound");
+
+    for scope in [Scope::Unowned, Scope::Nobody] {
+        db.set_scope(scope);
+        assert_eq!(out(db.sync_route(unowned.route)), "NotFound");
+        let put = db.put_server_route(&remote(Uuid::now_v7()), None);
+        assert!(matches!(put, Err(StorageError::NoOwner)), "{put:?}");
+        let plan = db.set_server_plan(unowned.route, "{}", 1);
+        assert!(matches!(plan, Err(StorageError::NoOwner)), "{plan:?}");
+    }
     assert_eq!(snapshot(&mut db, Scope::Owner(alex()), &a), before);
 }

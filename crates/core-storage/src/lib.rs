@@ -11,6 +11,7 @@ mod error;
 mod flights;
 mod media;
 mod migrations;
+mod route_sync;
 mod scope;
 mod storage;
 mod sync;
@@ -21,6 +22,7 @@ pub use accounts::AccountRow;
 pub use error::StorageError;
 pub use flights::{FlightFields, FlightRow, HandTime, Launch, RecordingRow};
 pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue};
+pub use route_sync::SyncRoute;
 pub use scope::{OwnedCounts, Scope};
 pub use storage::{
     Presence, RouteRecord, RouteSync, Storage, SyncedRoute, TrackRecord, TrackState,

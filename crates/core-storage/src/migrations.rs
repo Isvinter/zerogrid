@@ -241,6 +241,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT, WITHOUT ROWID;
     ALTER TABLE accounts ADD COLUMN last_sync_at INTEGER;
     ",
+    // 11: synchronisation of routes through a server
+    "
+    -- The `rev` of a route the server has. `synced_rev` of routes means \"taken over from the desktop\".
+    ALTER TABLE routes ADD COLUMN server_rev INTEGER NOT NULL DEFAULT 0;
+    -- What this device has learnt to synchronise: 1 tours, 2 also routes.
+    ALTER TABLE accounts ADD COLUMN sync_level INTEGER NOT NULL DEFAULT 1;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -460,7 +467,7 @@ mod tests {
             assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
         }
 
-        migrate(&mut conn).unwrap();
+        migrate_to(&mut conn, 10).unwrap();
         assert_eq!(schema_version(&conn).unwrap(), 10);
         let after = snapshot(&conn);
         let mut expected = Vec::new();
@@ -496,6 +503,77 @@ mod tests {
                 "table|sync_files",
                 "table|sync_problems"
             ]
+        );
+    }
+
+    #[test]
+    fn migration_11_changes_nothing() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 10).unwrap();
+        conn.execute_batch(
+            "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
+                     updated_at, owner)
+                 VALUES (x'04', 'Route', 'hike', 1.5, 20.0, '{}', 5, 6, x'0a');
+             INSERT INTO routes (id, name, profile, distance_m, plan_json, created_at,
+                     updated_at, deleted_at, rev, synced_rev, source_rev, owner)
+                 VALUES (x'05', 'Taken', 'bike', 2.5, '{\"v\":1}', 7, 8, NULL, 3, 3, 7, x'0a');
+             INSERT INTO accounts (user_id, login, display, server, device_id, token, verifier,
+                     cursor, added_at, last_login_at, last_sync_at)
+                 VALUES (x'0a', 'alex', 'Alex', 'http://192.0.2.1', x'0b', 't', 'v', 7, 5, 6, 9);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+        for table in ["routes", "accounts"] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate_to(&mut conn, 11).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 11);
+        let after = snapshot(&conn);
+        let added = [
+            (
+                "routes",
+                ", server_rev INTEGER NOT NULL DEFAULT 0",
+                "Integer(0)",
+            ),
+            (
+                "accounts",
+                ", sync_level INTEGER NOT NULL DEFAULT 1",
+                "Integer(1)",
+            ),
+        ];
+        let mut expected = Vec::new();
+        for row in &before {
+            let table = added
+                .iter()
+                .find(|(t, _, _)| row.starts_with(&format!("table|{t}|")));
+            let old_row = added
+                .iter()
+                .find(|(t, _, _)| row.starts_with(&format!("{t}: ")));
+            if let Some((table, column, _)) = table {
+                // The statement SQLite keeps names the new column, nothing else changed.
+                let altered = after
+                    .iter()
+                    .find(|r| r.starts_with(&format!("table|{table}|")))
+                    .unwrap();
+                assert_eq!(&altered.replacen(column, "", 1), row, "{table}");
+                expected.push(altered.clone());
+            } else if let Some((_, _, default)) = old_row {
+                // An old row keeps every value and gets the default of the new column.
+                expected.push(format!("{row},{default}"));
+            } else {
+                expected.push(row.clone());
+            }
+        }
+        assert_eq!(after.len(), expected.len(), "{after:?}");
+        for row in &expected {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+        // The route taken over from the desktop keeps rev 3, synced_rev 3, source_rev 7.
+        assert!(
+            after.iter().any(|r| r.starts_with("routes: Blob([5]),")
+                && r.ends_with("Integer(3),Integer(3),Integer(7),Blob([10]),Integer(0)")),
+            "{after:?}"
         );
     }
 }

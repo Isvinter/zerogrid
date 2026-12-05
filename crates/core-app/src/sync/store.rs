@@ -465,6 +465,8 @@ impl Store for AppStore {
         let known = match kind {
             SyncKind::Track => TRACK_FORMAT,
             SyncKind::Media => MEDIA_FORMAT,
+            // Not taken by this version yet, like a kind it does not know.
+            SyncKind::Route => return Ok(Took::Skipped),
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -495,6 +497,7 @@ impl Store for AppStore {
             _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
             SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Route => return Ok(Took::Skipped),
         };
         let Taken {
             took,

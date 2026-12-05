@@ -1091,6 +1091,7 @@ fn account(user: Uuid) -> AccountRow {
         added_at: 1,
         last_login_at: None,
         last_sync_at: None,
+        sync_level: 1,
     }
 }
 

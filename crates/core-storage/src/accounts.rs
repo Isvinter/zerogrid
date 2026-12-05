@@ -29,6 +29,9 @@ pub struct AccountRow {
     pub last_login_at: Option<i64>,
     /// When the last synchronisation round finished.
     pub last_sync_at: Option<i64>,
+    /// What this device has learnt to synchronise for the account: 1 tours,
+    /// 2 also routes. 1 unless raised, see [`Storage::raise_sync_level`].
+    pub sync_level: u32,
 }
 
 impl fmt::Debug for AccountRow {
@@ -46,12 +49,13 @@ impl fmt::Debug for AccountRow {
             .field("added_at", &self.added_at)
             .field("last_login_at", &self.last_login_at)
             .field("last_sync_at", &self.last_sync_at)
+            .field("sync_level", &self.sync_level)
             .finish()
     }
 }
 
 const ACCOUNT_COLUMNS: &str = "user_id, login, display, server, device_id, token, verifier, cursor,
-    added_at, last_login_at, last_sync_at";
+    added_at, last_login_at, last_sync_at, sync_level";
 
 fn account_of(row: &Row<'_>) -> rusqlite::Result<AccountRow> {
     Ok(AccountRow {
@@ -66,6 +70,7 @@ fn account_of(row: &Row<'_>) -> rusqlite::Result<AccountRow> {
         added_at: row.get(8)?,
         last_login_at: row.get(9)?,
         last_sync_at: row.get(10)?,
+        sync_level: row.get(11)?,
     })
 }
 
@@ -75,7 +80,7 @@ impl Storage {
         self.conn.execute(
             &format!(
                 "INSERT OR REPLACE INTO accounts ({ACCOUNT_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ),
             params![
                 row.user_id,
@@ -88,7 +93,8 @@ impl Storage {
                 row.cursor,
                 row.added_at,
                 row.last_login_at,
-                row.last_sync_at
+                row.last_sync_at,
+                row.sync_level
             ],
         )?;
         Ok(())

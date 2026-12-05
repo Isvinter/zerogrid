@@ -391,6 +391,7 @@ fn migration_4_keeps_old_segments() {
          DROP INDEX tracks_owner;
          ALTER TABLE tracks DROP COLUMN owner;
          ALTER TABLE routes DROP COLUMN owner;
+         ALTER TABLE routes DROP COLUMN server_rev;
          DROP TABLE accounts;
          DROP TABLE sync_files;
          DROP TABLE sync_problems;",

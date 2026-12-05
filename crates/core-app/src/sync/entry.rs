@@ -49,6 +49,9 @@ pub(super) fn draft(
     match kind {
         SyncKind::Track => draft_track(storage, id, mark),
         SyncKind::Media => draft_media(storage, id, mark),
+        // Routes are not sent by this version yet: like an entry that
+        // vanished, the caller leaves it out.
+        SyncKind::Route => Err(StorageError::NotFound(id)),
     }
 }
 
