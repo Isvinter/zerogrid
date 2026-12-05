@@ -66,13 +66,13 @@ export function accountErrorText(e: unknown): string {
 }
 
 /**
- * "Noch nicht am Server: 2 Touren, 1 Routen (…). Sie gehen dabei verloren.",
+ * "Noch nicht am Server: 2 Touren, 1 Route (…). Das geht dabei verloren.",
  * counts of 0 left out; empty if nothing would be lost.
  */
 export function unsyncedWarning(unsynced: Unsynced): string {
   const parts = (["tours", "media", "routes", "flights"] as const)
     .filter((kind) => unsynced[kind] > 0)
-    .map((kind) => t(`account.remove.${kind}`, { n: unsynced[kind] }));
+    .map((kind) => t(`account.remove.${kind}.${unsynced[kind] === 1 ? "one" : "many"}`, { n: unsynced[kind] }));
   return parts.length === 0 ? "" : t("account.remove.unsynced", { what: parts.join(", ") });
 }
 

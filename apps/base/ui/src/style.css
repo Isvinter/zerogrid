@@ -511,6 +511,9 @@ button.icon svg { display: block; margin: auto; }
 #account-sync p { margin: 0 0 6px; overflow-wrap: anywhere; }
 #sync-status.problem { color: var(--danger); }
 #sync-backlog { color: var(--muted); font-size: 12px; }
+/* Its text is wider than the section: two lines, as wide as they are, at the left like the other buttons. */
+#account-remove { max-width: 14em; text-align: left; }
+#account-panel .row { align-items: flex-start; }
 #account-remove-dialog {
   max-width: 420px; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);

@@ -7,9 +7,11 @@
  * error code per step: no address, code, password or text of the page.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { unsyncedWarning } from "./account";
 import { api } from "./api";
 import { clickElement, elementPng, errorCode, openView, sleep, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
+import { syncBacklogText } from "./sync";
 import type { ToursPanel } from "./tours";
 
 export interface SyncSelftestSetup {
@@ -91,6 +93,28 @@ export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, 
   };
   let png: number[] = [];
   try {
+    // One and two of each, as the page writes them.
+    await run("count_texts", async () => {
+      const backlog = (n: number) => syncBacklogText({ entries: n, uploads: n, downloads: n, elsewhere: n, problems: n });
+      const warning = (n: number) => unsyncedWarning({ tours: n, media: n, routes: n, flights: n });
+      return (
+        backlog(1) ===
+          "1 Änderung wird hochgeladen · 1 Datei wird hochgeladen · 1 Datei wird noch geholt · " +
+            "1 Datei fehlt noch (auf einem anderen Gerät noch nicht hochgeladen)" &&
+        backlog(2) ===
+          "2 Änderungen werden hochgeladen · 2 Dateien werden hochgeladen · 2 Dateien werden noch geholt · " +
+            "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen)" &&
+        warning(1) ===
+          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route (wird noch nicht abgeglichen), " +
+            "1 Flug (wird noch nicht abgeglichen). Das geht dabei verloren." &&
+        warning(2) ===
+          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen (werden noch nicht abgeglichen), " +
+            "2 Flüge (werden noch nicht abgeglichen). Das geht dabei verloren." &&
+        backlog(0) === "" &&
+        warning(0) === ""
+      );
+    });
+
     await run("signed_in_status_shown", async () => {
       await openView("maps");
       await until("server overview", () => !$<HTMLButtonElement>("publish-check").disabled);
@@ -113,6 +137,13 @@ export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, 
       await peer({ op: "sign_in", address: setup.address, password });
       return shown;
     });
+    if (shot && setup.shot === "account") {
+      // Both devices listed, after a round, and no message of a later step below.
+      await openMenu("account-open");
+      await until("two devices", () => document.querySelectorAll("#account-devices li").length === 2, 20_000);
+      await until("synced", () => text("sync-status").startsWith("✓ abgeglichen ") && text("sync-backlog") === "", 20_000);
+      png = await elementPng("sidebar");
+    }
 
     let tourId = "";
     const firstName = "Tour vom Handy";
@@ -227,7 +258,6 @@ export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, 
       }
       return true;
     });
-    if (shot && setup.shot === "account") png = await elementPng("sidebar");
 
     let baseTour = "";
     await run("base_tour_uploaded", async () => {

@@ -22,7 +22,7 @@ export function syncStatusText(s: SyncStatus, now = Date.now()): string {
 export function syncBacklogText(backlog: SyncBacklog): string {
   return (["entries", "uploads", "downloads", "elsewhere"] as const)
     .filter((part) => backlog[part] > 0)
-    .map((part) => t(`sync.backlog.${part}`, { n: backlog[part] }))
+    .map((part) => t(`sync.backlog.${part}.${backlog[part] === 1 ? "one" : "many"}`, { n: backlog[part] }))
     .join(" · ");
 }
 
