@@ -1,0 +1,746 @@
+//! The store of a sync round on the app's storage and media folder.
+//!
+//! Every call takes the lock of the app for itself and nothing longer:
+//! files are hashed and copied without it, and the round calls the store
+//! only between its requests to the server. A call that fails half-way
+//! leaves what the next round repairs: a file is held only once its row says
+//! so, a row says so only once its file is in place, and a file the row does
+//! not name is at worst left over in the media folder.
+
+use std::any::Any;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Display;
+use std::fs::File;
+use std::io::{self, Cursor};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
+use core_sync::content::{MEDIA_FORMAT, TRACK_FORMAT};
+use core_sync::items::{
+    FileRef, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS, ServerItem, sha_hex,
+};
+use core_sync::points::{decode_points, encode_points};
+use core_sync::store::{
+    FileJob, LocalItem, LocalState, MAX_FILE_BYTES, ReadSeek, Store, StoreError, Took,
+};
+use core_track::TrackPoint;
+use uuid::Uuid;
+
+use super::entry::{self, Context, Draft, Hashed, Taken};
+use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
+use super::richer;
+use crate::app::{ScopedInner, Shared, now_ms};
+use crate::media::{is_media_path, remove_media_files_named};
+use crate::receive::sync_dir;
+
+/// The text of the error of a store whose disk is full.
+pub(super) const DEVICE_FULL: &str = "no space left on this device";
+/// The text of the error of a store whose account was removed from the device.
+const GONE: &str = "the account is not on this device";
+
+/// The reason of a problem of an entry whose file cannot be read.
+const MISSING_FILE: &str = "missing_file";
+/// The reason of a problem of an entry whose file the server would not take.
+const TOO_LARGE: &str = "too_large";
+
+/// The entries of one account as a `core_sync::Store`. Every call takes the lock of the app
+/// for itself and sees `Scope::Owner(user)`, whoever is signed in meanwhile.
+pub(crate) struct AppStore {
+    shared: Arc<Shared>,
+    user: Uuid,
+    /// Base holds every file; Trail fetches photos and voice notes when asked.
+    fetch_all: bool,
+    /// Files above this size are never offered for upload.
+    max_file_bytes: u64,
+    /// The tours whose points or media files arrived in this round.
+    arrived: Vec<Uuid>,
+}
+
+/// A store error for a full disk says only that, so that the runner can tell it.
+fn err<E: Display + 'static>(e: E) -> StoreError {
+    let any: &dyn Any = &e;
+    let full = any
+        .downcast_ref::<StorageError>()
+        .is_some_and(StorageError::is_full)
+        || any.downcast_ref::<io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+            )
+        });
+    match full {
+        true => StoreError(DEVICE_FULL.into()),
+        false => StoreError(e.to_string()),
+    }
+}
+
+fn kind_of(kind: &str) -> Option<SyncKind> {
+    match kind {
+        KIND_TRACK => Some(SyncKind::Track),
+        KIND_MEDIA => Some(SyncKind::Media),
+        _ => None,
+    }
+}
+
+/// The kind of entry a file of `role` belongs to.
+fn kind_of_role(role: &str) -> SyncKind {
+    match role {
+        ROLE_POINTS => SyncKind::Track,
+        _ => SyncKind::Media,
+    }
+}
+
+impl AppStore {
+    pub(crate) fn new(shared: Arc<Shared>, user: Uuid, fetch_all: bool) -> AppStore {
+        AppStore {
+            shared,
+            user,
+            fetch_all,
+            max_file_bytes: MAX_FILE_BYTES,
+            arrived: Vec::new(),
+        }
+    }
+
+    /// The tours whose points or media files arrived since the last call:
+    /// they changed for whoever shows them, although no entry was taken.
+    pub(crate) fn take_arrived(&mut self) -> Vec<Uuid> {
+        std::mem::take(&mut self.arrived)
+    }
+
+    /// The tours these file rows belong to.
+    fn tours_of(&self, points: &[SyncFile], files: &[SyncFile]) -> Vec<Uuid> {
+        let mut tours: Vec<Uuid> = points.iter().map(|row| row.item).collect();
+        if let Ok(inner) = self.inner() {
+            let media = files
+                .iter()
+                .filter_map(|row| inner.storage.sync_media(row.item).ok());
+            tours.extend(media.map(|medium| medium.record.track_id));
+        }
+        tours
+    }
+
+    /// With a lower limit than the server's, for tests.
+    pub(crate) fn with_file_limit(self, max_file_bytes: u64) -> AppStore {
+        AppStore {
+            max_file_bytes: max_file_bytes.min(MAX_FILE_BYTES),
+            ..self
+        }
+    }
+
+    /// The lock of the app, seeing the entries of `user`. Refused once the
+    /// account is no longer on this device: a round that goes on after the
+    /// account was removed writes nothing. Checked under the lock the caller
+    /// then writes with.
+    fn inner(&self) -> Result<ScopedInner<'_>, StoreError> {
+        let inner = self.shared.inner_as(Some(Scope::Owner(self.user)));
+        match inner.storage.account(self.user) {
+            Ok(Some(_)) => Ok(inner),
+            Ok(None) => Err(StoreError(GONE.into())),
+            Err(e) => Err(err(e)),
+        }
+    }
+
+    fn data_dir(&self) -> &Path {
+        &self.shared.data_dir
+    }
+
+    /// Called at the start of each round: while the account has never
+    /// completed a round on this device, deletions never sent count as
+    /// synchronised and stay here (see
+    /// [`Storage::mark_unsent_deletions_synced`]). What another device still
+    /// has comes back instead of being deleted there.
+    pub(crate) fn before_round(&self) -> Result<(), StoreError> {
+        let mut inner = self.inner()?;
+        let first = inner
+            .storage
+            .account(self.user)
+            .map_err(err)?
+            .is_some_and(|row| row.last_sync_at.is_none());
+        if first {
+            inner.storage.mark_unsent_deletions_synced().map_err(err)?;
+        }
+        Ok(())
+    }
+
+    /// The entries of the changed ones in `ids` as they go to the server,
+    /// files hashed. One whose file cannot be read gets a problem and is
+    /// left out, as are those that vanished meanwhile; their ids are added
+    /// to `dropped`.
+    fn drafts(
+        &self,
+        ids: &[(SyncKind, Uuid)],
+        dropped: &mut Vec<Uuid>,
+    ) -> Result<Vec<LocalItem>, StoreError> {
+        let mut out = Vec::new();
+        for (kind, id) in ids {
+            // One entry at a time under the lock, read at the `rev` it is sent with.
+            let draft = {
+                let mut inner = self.inner()?;
+                entry::draft(&mut inner.storage, *kind, *id)
+            };
+            let (mut local, path, prev) = match draft {
+                Ok(Draft::Ready(local)) => {
+                    out.push(local);
+                    continue;
+                }
+                Ok(Draft::Hash { local, path, prev }) => (local, path, prev),
+                Err(StorageError::NotFound(_)) => {
+                    dropped.push(*id);
+                    continue;
+                }
+                Err(e) => return Err(err(e)),
+            };
+            // Without the lock: a file may be large.
+            let hashed = match is_media_path(&path) {
+                true => hash_file(&self.data_dir().join(&path)).ok(),
+                false => None,
+            };
+            let id = local.item.id;
+            let mut inner = self.inner()?;
+            // Changed meanwhile: read again by the next call.
+            let mark = inner.storage.sync_mark(SyncKind::Media, id).map_err(err)?;
+            if mark.is_none_or(|mark| mark.rev != local.rev) {
+                dropped.push(id);
+                continue;
+            }
+            match hashed {
+                Some((sha256, size)) => {
+                    let row = entry::held_file(id, ROLE_FILE, sha256, size, prev.as_ref());
+                    match inner.storage.put_sync_file(&row) {
+                        Ok(()) => {}
+                        // Gone meanwhile.
+                        Err(StorageError::NotFound(_)) => {
+                            dropped.push(id);
+                            continue;
+                        }
+                        Err(e) => return Err(err(e)),
+                    }
+                    local.item.files.push(file_ref(ROLE_FILE, &sha256, size));
+                    out.push(local);
+                }
+                None => {
+                    // Skipped until it changes again.
+                    match inner.storage.set_sync_problem(id, local.rev, MISSING_FILE) {
+                        Ok(()) | Err(StorageError::NotFound(_)) => {}
+                        Err(e) => return Err(err(e)),
+                    }
+                    dropped.push(id);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether the entry of a file lives: a track, or a medium of a track,
+    /// neither of them deleted.
+    fn alive(storage: &Storage, row: &SyncFile) -> Result<bool, StorageError> {
+        let kind = kind_of_role(&row.role);
+        let Some(mark) = storage.sync_mark(kind, row.item)? else {
+            return Ok(false);
+        };
+        if mark.deleted {
+            return Ok(false);
+        }
+        if kind == SyncKind::Track {
+            return Ok(true);
+        }
+        let track = storage.sync_media(row.item)?.record.track_id;
+        Ok(storage
+            .sync_mark(SyncKind::Track, track)?
+            .is_some_and(|mark| !mark.deleted))
+    }
+
+    /// The rows of `sha256` that are held (`true`) or not, of live entries.
+    fn rows(&self, sha256: &[u8; 32], held: bool) -> Result<Vec<SyncFile>, StoreError> {
+        let inner = self.inner()?;
+        let mut rows = Vec::new();
+        for row in inner.storage.sync_files_by_sha(sha256).map_err(err)? {
+            if row.held == held && Self::alive(&inner.storage, &row).map_err(err)? {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// The points of a track arrived: they replace those here if they fit its
+    /// sections, unless those here are the same recording with richer points
+    /// (see [`richer`]); then those here stay, and the track counts as changed
+    /// so that they go up. Decoded and compared without the lock; each row is
+    /// written only if its track did not change meanwhile, else it is left for
+    /// the next round.
+    fn points_arrived(&self, rows: &[SyncFile], part: &Path) -> Result<(), StoreError> {
+        let sections = std::fs::read(part)
+            .ok()
+            .and_then(|bytes| decode_points(&bytes).ok());
+        let mut refused = Vec::new();
+        for row in rows {
+            let id = row.item;
+            let (rev, local) = {
+                let inner = self.inner()?;
+                let Some(mark) = inner.storage.sync_mark(SyncKind::Track, id).map_err(err)? else {
+                    continue;
+                };
+                let points: Vec<Vec<TrackPoint>> = match inner.storage.load_track(id) {
+                    Ok(track) => track.segments.into_iter().map(|s| s.points).collect(),
+                    Err(StorageError::NotFound(_)) => continue,
+                    Err(e) => return Err(err(e)),
+                };
+                (mark.rev, points)
+            };
+            let kept = sections
+                .as_deref()
+                .filter(|server| richer::keeps_local(&local, server))
+                .map(|_| {
+                    let slices: Vec<&[TrackPoint]> = local.iter().map(Vec::as_slice).collect();
+                    let bytes = encode_points(&slices);
+                    (sha_of(&bytes), bytes.len() as u64)
+                });
+            drop(local);
+            let mut inner = self.inner()?;
+            let written = inner.storage.transaction(|storage| {
+                // Changed meanwhile: the next round looks again.
+                if storage
+                    .sync_mark(SyncKind::Track, id)?
+                    .is_none_or(|mark| mark.rev != rev)
+                {
+                    return Ok(false);
+                }
+                if let Some((sha256, size)) = kept {
+                    // The points here are what the entry names now, a local
+                    // change after the state taken, sent and uploaded next.
+                    storage.put_sync_file(&entry::held_file(
+                        id,
+                        ROLE_POINTS,
+                        sha256,
+                        size,
+                        Some(row),
+                    ))?;
+                    storage.touch_synced(SyncKind::Track, id, now_ms())?;
+                    return Ok(true);
+                }
+                let replaced = match &sections {
+                    Some(sections) => storage.replace_synced_points(id, sections),
+                    None => Err(StorageError::Invalid("not a points file".into())),
+                };
+                let row = match replaced {
+                    Ok(()) => SyncFile {
+                        held: true,
+                        ..row.clone()
+                    },
+                    // Not the sections it has: tried again after "Jetzt abgleichen".
+                    Err(StorageError::Invalid(_)) => SyncFile {
+                        failed: true,
+                        ..row.clone()
+                    },
+                    Err(e) => return Err(e),
+                };
+                storage.put_sync_file(&row)?;
+                Ok(false)
+            });
+            match written.map_err(|aborted| aborted.error) {
+                Ok(true) => refused.push((id, row.sha256)),
+                Ok(false) => {}
+                Err(StorageError::NotFound(_)) => {}
+                Err(e) => return Err(err(e)),
+            }
+        }
+        // They go up in a round soon after, as a change made here would, not
+        // only at the next regular one; once for each refused file.
+        for (track, sha256) in refused {
+            self.shared.sync.refused_points(track, sha256);
+        }
+        Ok(())
+    }
+
+    /// The file of media arrived: each gets its own copy in the media folder.
+    fn file_arrived(
+        &self,
+        sha256: &[u8; 32],
+        rows: &[SyncFile],
+        part: &Path,
+    ) -> Result<(), StoreError> {
+        // Copies for all but the last, which takes the part itself; without the lock.
+        let mut sources = Vec::new();
+        let hex = sha_hex(sha256);
+        for (n, _) in rows.iter().enumerate().skip(1) {
+            let copy = part.with_file_name(format!("{hex}.{n}.copy"));
+            std::fs::copy(part, &copy).map_err(err)?;
+            sources.push(copy);
+        }
+        sources.push(part.to_path_buf());
+        let data_dir = self.data_dir();
+        let mut inner = match self.inner() {
+            Ok(inner) => inner,
+            Err(e) => {
+                // The copies; the part itself goes with the account or stays for the next round.
+                for copy in &sources[..sources.len() - 1] {
+                    let _ = std::fs::remove_file(copy);
+                }
+                return Err(e);
+            }
+        };
+        let mut result = Ok(());
+        for (row, source) in rows.iter().zip(&sources) {
+            let record = match inner.storage.sync_media(row.item) {
+                Ok(media) => media.record,
+                Err(StorageError::NotFound(_)) => continue,
+                Err(e) => {
+                    result = Err(err(e));
+                    break;
+                }
+            };
+            let ext = record.file.as_deref().and_then(safe_ext);
+            let placed = match place(data_dir, source, row.item, ext.as_deref()) {
+                Ok(placed) => placed,
+                Err(e) => {
+                    result = Err(err(e));
+                    break;
+                }
+            };
+            let stored = inner
+                .storage
+                .transaction(|storage| {
+                    storage.set_synced_media_file(row.item, Some(&placed))?;
+                    storage.put_sync_file(&SyncFile {
+                        held: true,
+                        failed: false,
+                        ..row.clone()
+                    })
+                })
+                .map_err(|aborted| aborted.error);
+            if let Err(e) = stored {
+                // Not named by anything: it would only be left over.
+                let _ = std::fs::remove_file(data_dir.join(&placed));
+                result = Err(err(e));
+                break;
+            }
+            // What the medium named before, if it is not the file just placed.
+            if let Some(old) = record.file.filter(|old| *old != placed) {
+                remove_media_files_named(data_dir, &[old]);
+            }
+        }
+        drop(inner);
+        let _ = sync_dir(&data_dir.join(crate::media::MEDIA_DIR));
+        for source in &sources {
+            let _ = std::fs::remove_file(source);
+        }
+        result
+    }
+}
+
+impl Store for AppStore {
+    fn cursor(&mut self) -> Result<i64, StoreError> {
+        let row = self.inner()?.storage.account(self.user).map_err(err)?;
+        row.map(|row| row.cursor)
+            .ok_or_else(|| StoreError(GONE.into()))
+    }
+
+    fn set_cursor(&mut self, seq: i64) -> Result<(), StoreError> {
+        let mut inner = self.inner()?;
+        inner
+            .storage
+            .set_account_cursor(self.user, seq)
+            .map_err(err)
+    }
+
+    fn state(&mut self, kind: &str, id: Uuid) -> Result<Option<LocalState>, StoreError> {
+        let Some(kind) = kind_of(kind) else {
+            return Ok(None);
+        };
+        let mark = self.inner()?.storage.sync_mark(kind, id).map_err(err)?;
+        Ok(mark.map(|mark| LocalState {
+            rev: mark.rev,
+            changed: mark.rev > mark.synced_rev,
+            updated_at_ms: mark.updated_at_ms,
+        }))
+    }
+
+    fn take(&mut self, item: &ServerItem, seen: Option<i64>) -> Result<Took, StoreError> {
+        let remote = &item.item;
+        // No entry here has a kind this version does not know.
+        let Some(kind) = kind_of(&remote.kind) else {
+            return Ok(Took::Skipped);
+        };
+        let known = match kind {
+            SyncKind::Track => TRACK_FORMAT,
+            SyncKind::Media => MEDIA_FORMAT,
+        };
+        let shared = Arc::clone(&self.shared);
+        let data_dir = shared.data_dir.as_path();
+        // A file of the medium that lies here is hashed without the lock: if
+        // it is the one the server names, it is kept, not fetched again.
+        let check = {
+            let inner = self.inner()?;
+            entry::file_to_check(&inner.storage, data_dir, remote).map_err(err)?
+        };
+        let hashed = check.and_then(|path| {
+            let (sha256, size) = hash_file(&data_dir.join(&path)).ok()?;
+            Some(Hashed { path, sha256, size })
+        });
+        let mut inner = self.inner()?;
+        let mark = inner.storage.sync_mark(kind, remote.id).map_err(err)?;
+        if mark.map(|mark| mark.rev) != seen {
+            return Ok(Took::Changed);
+        }
+        let readable =
+            remote.format <= known && (remote.deleted || entry::well_formed_files(remote));
+        let cx = Context {
+            fetch_all: self.fetch_all,
+            recording: inner.recording_track(),
+            data_dir,
+            hashed,
+        };
+        let taken = match kind {
+            _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
+            SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
+        };
+        let Taken {
+            took,
+            remove,
+            package,
+        } = taken.map_err(err)?;
+        // Only once the rows no longer name them.
+        remove_media_files_named(&shared.data_dir, &remove);
+        if let Some(track) = package {
+            shared.delete_package(track);
+        }
+        Ok(took)
+    }
+
+    fn changed(
+        &mut self,
+        limit: usize,
+        skip: &HashSet<Uuid>,
+    ) -> Result<Vec<LocalItem>, StoreError> {
+        let mut skip = skip.clone();
+        loop {
+            let ids = {
+                let mut inner = self.inner()?;
+                inner.storage.restamp_future(now_ms()).map_err(err)?;
+                inner.storage.sync_changed(limit, &skip).map_err(err)?
+            };
+            let mut dropped = Vec::new();
+            let found = self.drafts(&ids, &mut dropped)?;
+            // Ends: every pass that finds nothing drops at least one more id.
+            if !found.is_empty() || dropped.is_empty() {
+                return Ok(found);
+            }
+            skip.extend(dropped);
+        }
+    }
+
+    fn accepted(
+        &mut self,
+        kind: &str,
+        id: Uuid,
+        rev: i64,
+        files: &[FileRef],
+    ) -> Result<(), StoreError> {
+        let Some(kind) = kind_of(kind) else {
+            return Ok(());
+        };
+        let mut inner = self.inner()?;
+        match inner.storage.set_synced(kind, id, rev) {
+            Ok(()) => {}
+            Err(StorageError::NotFound(_)) => return Ok(()),
+            Err(e) => return Err(err(e)),
+        }
+        for file in files {
+            let Some(sha256) = core_sync::items::sha_from_hex(&file.sha256) else {
+                continue;
+            };
+            let row = inner.storage.sync_file(id, &file.role).map_err(err)?;
+            if let Some(row) = row
+                && row.sha256 == sha256
+                && row.at_server != file.present
+            {
+                inner
+                    .storage
+                    .put_sync_file(&SyncFile {
+                        at_server: file.present,
+                        ..row
+                    })
+                    .map_err(err)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StoreError> {
+        if kind_of(kind).is_none() {
+            return Ok(());
+        }
+        let mut inner = self.inner()?;
+        match inner.storage.set_sync_problem(id, rev, reason) {
+            Ok(()) | Err(StorageError::NotFound(_)) => Ok(()),
+            Err(e) => Err(err(e)),
+        }
+    }
+
+    fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
+        let mut inner = self.inner()?;
+        let rows = inner.storage.sync_uploads().map_err(err)?;
+        let mut seen = HashSet::new();
+        let mut jobs = Vec::new();
+        for row in rows {
+            if skip.contains(&row.sha256) {
+                continue;
+            }
+            if row.size > self.max_file_bytes {
+                // The server would refuse it: its entry shows the problem,
+                // at its present `rev`, and the file is never offered.
+                let kind = kind_of_role(&row.role);
+                let mark = inner.storage.sync_mark(kind, row.item).map_err(err)?;
+                if let Some(mark) = mark {
+                    match inner
+                        .storage
+                        .set_sync_problem(row.item, mark.rev, TOO_LARGE)
+                    {
+                        Ok(()) | Err(StorageError::NotFound(_)) => {}
+                        Err(e) => return Err(err(e)),
+                    }
+                }
+                continue;
+            }
+            if seen.insert(row.sha256) {
+                jobs.push(FileJob {
+                    sha256: row.sha256,
+                    size: row.size,
+                    large: row.role != ROLE_POINTS,
+                    force: false,
+                });
+            }
+        }
+        Ok(jobs)
+    }
+
+    fn open_file(&mut self, sha256: &[u8; 32]) -> Result<Box<dyn ReadSeek>, StoreError> {
+        for row in self.rows(sha256, true)? {
+            if row.role == ROLE_POINTS {
+                // Encoded anew; if the points changed, the round finds the
+                // file does not fit and the entry is hashed again.
+                let bytes = track_points(&self.inner()?.storage, row.item).map_err(err)?;
+                if &sha_of(&bytes) == sha256 {
+                    return Ok(Box::new(Cursor::new(bytes)));
+                }
+                continue;
+            }
+            let record = match self.inner()?.storage.sync_media(row.item) {
+                Ok(media) => media.record,
+                Err(StorageError::NotFound(_)) => continue,
+                Err(e) => return Err(err(e)),
+            };
+            let Some(path) = record.file.filter(|file| is_media_path(file)) else {
+                continue;
+            };
+            if let Ok(file) = File::open(self.data_dir().join(path)) {
+                return Ok(Box::new(file));
+            }
+        }
+        Err(StoreError("the file is not on this device".into()))
+    }
+
+    fn uploaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
+        let mut inner = self.inner()?;
+        for row in inner.storage.sync_files_by_sha(sha256).map_err(err)? {
+            if !row.at_server {
+                inner
+                    .storage
+                    .put_sync_file(&SyncFile {
+                        at_server: true,
+                        ..row
+                    })
+                    .map_err(err)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn upload_failed(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
+        let mut inner = self.inner()?;
+        let rows = inner.storage.sync_files_by_sha(sha256).map_err(err)?;
+        // Both or neither: a row gone without a change would never be hashed again.
+        let failed = inner.storage.transaction(|storage| {
+            for row in rows.into_iter().filter(|row| row.held) {
+                // Hashed anew when its entry is read the next time.
+                storage.delete_sync_file(row.item, &row.role)?;
+                match storage.touch_synced(kind_of_role(&row.role), row.item, now_ms()) {
+                    Ok(()) | Err(StorageError::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(())
+        });
+        failed.map_err(|aborted| err(aborted.error))
+    }
+
+    fn downloads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
+        let inner = self.inner()?;
+        let mut jobs: Vec<FileJob> = Vec::new();
+        let mut index: HashMap<[u8; 32], usize> = HashMap::new();
+        for row in inner.storage.sync_downloads().map_err(err)? {
+            // Files of deleted entries come back with their entry.
+            if skip.contains(&row.sha256) || !Self::alive(&inner.storage, &row).map_err(err)? {
+                continue;
+            }
+            match index.get(&row.sha256) {
+                Some(&at) => jobs[at].force |= row.wanted >= 2,
+                None => {
+                    index.insert(row.sha256, jobs.len());
+                    jobs.push(FileJob {
+                        sha256: row.sha256,
+                        size: row.size,
+                        large: row.role != ROLE_POINTS,
+                        force: row.wanted >= 2,
+                    });
+                }
+            }
+        }
+        Ok(jobs)
+    }
+
+    fn part_path(&mut self, sha256: &[u8; 32]) -> Result<PathBuf, StoreError> {
+        let dir = self.data_dir().join(SYNC_DIR);
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        Ok(dir.join(format!("{}.part", sha_hex(sha256))))
+    }
+
+    fn downloaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
+        let part = self.part_path(sha256)?;
+        let rows = self.rows(sha256, false)?;
+        let (points, files): (Vec<SyncFile>, Vec<SyncFile>) =
+            rows.into_iter().partition(|row| row.role == ROLE_POINTS);
+        if !points.is_empty() {
+            self.points_arrived(&points, &part)?;
+        }
+        if !files.is_empty() {
+            self.file_arrived(sha256, &files, &part)?;
+        }
+        let _ = std::fs::remove_file(&part);
+        let tours = self.tours_of(&points, &files);
+        self.arrived.extend(tours);
+        Ok(())
+    }
+
+    fn download_failed(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
+        {
+            let mut inner = self.inner()?;
+            for row in inner.storage.sync_files_by_sha(sha256).map_err(err)? {
+                if !row.held && !row.failed {
+                    inner
+                        .storage
+                        .put_sync_file(&SyncFile {
+                            failed: true,
+                            ..row
+                        })
+                        .map_err(err)?;
+                }
+            }
+        }
+        let part = self.part_path(sha256)?;
+        let _ = std::fs::remove_file(part);
+        Ok(())
+    }
+}

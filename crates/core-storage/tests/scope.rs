@@ -2,12 +2,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Debug;
 
 use core_storage::{
     AccountRow, DeviceRow, FlightFields, FlightRow, MediaKind, MediaSource, NewMedia, OwnedCounts,
-    RecordingRow, Scope, Storage, StorageError, SyncedRoute, TrackState, UploadRow,
+    RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia, SyncTrack,
+    SyncedRoute, TrackState, UploadRow,
 };
 use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
 use uuid::Uuid;
@@ -166,6 +167,19 @@ impl Ids {
     }
 }
 
+fn sync_file(item: Uuid, role: &str) -> SyncFile {
+    SyncFile {
+        item,
+        role: role.into(),
+        sha256: [1; 32],
+        size: 10,
+        held: false,
+        at_server: true,
+        wanted: 1,
+        failed: false,
+    }
+}
+
 /// Stores one of everything under `scope`.
 fn fill(db: &mut Storage, scope: Scope, edited_at: i64) -> Ids {
     db.with_scope(scope, |db| {
@@ -198,6 +212,18 @@ fn fill(db: &mut Storage, scope: Scope, edited_at: i64) -> Ids {
         let running = db
             .create_track(None, Activity::Bike, TrackState::Recording, 16)
             .unwrap();
+        // Only an account's entries are synchronised.
+        if let Scope::Owner(_) = scope {
+            db.put_sync_file(&sync_file(track, "points")).unwrap();
+            db.put_sync_file(&sync_file(media, "photo")).unwrap();
+            db.set_sync_problem(media, 1, "clock_ahead").unwrap();
+            let failed = SyncFile {
+                sha256: [2; 32],
+                failed: true,
+                ..sync_file(track, "failed")
+            };
+            db.put_sync_file(&failed).unwrap();
+        }
         Ids {
             track,
             segment,
@@ -244,6 +270,7 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
     db.with_scope(scope, |db| {
         let states: BTreeMap<_, _> = db.recording_states().unwrap().into_iter().collect();
         let activities: BTreeMap<_, _> = db.track_activities().unwrap().into_iter().collect();
+        let sync_states: BTreeMap<_, _> = db.sync_states().unwrap().into_iter().collect();
         vec![
             out(db.list_tracks()),
             out(db.deleted_tracks()),
@@ -262,6 +289,20 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.is_apart(ids.recording, ids.flight)),
             format!("{states:?}"),
             format!("{activities:?}"),
+            out(db.sync_changed(100, &HashSet::new())),
+            out(db.sync_mark(SyncKind::Track, ids.track)),
+            out(db.sync_mark(SyncKind::Media, ids.media)),
+            out(db.sync_track(ids.track)),
+            out(db.sync_media(ids.media)),
+            out(db.sync_file(ids.track, "points")),
+            out(db.sync_file(ids.media, "photo")),
+            out(db.sync_file(ids.track, "failed")),
+            out(db.sync_files_by_sha(&[1; 32])),
+            out(db.sync_uploads()),
+            out(db.sync_downloads()),
+            format!("{sync_states:?}"),
+            out(db.sync_backlog()),
+            out(db.unsynced()),
         ]
     })
 }
@@ -451,6 +492,57 @@ const CASES: &[Case] = &[
     }),
     ("delete_transfer_upload", |db, t, _| {
         out(db.delete_transfer_upload(t.upload))
+    }),
+    ("sync_mark", |db, t, _| {
+        out(db.sync_mark(SyncKind::Track, t.track))
+    }),
+    ("sync_mark of a medium", |db, t, _| {
+        out(db.sync_mark(SyncKind::Media, t.media))
+    }),
+    ("sync_track", |db, t, _| out(db.sync_track(t.gone))),
+    ("sync_media", |db, t, _| out(db.sync_media(t.media))),
+    ("sync_file", |db, t, _| out(db.sync_file(t.track, "points"))),
+    ("set_synced", |db, t, _| {
+        out(db.set_synced(SyncKind::Track, t.track, 1))
+    }),
+    ("set_synced of a medium", |db, t, _| {
+        out(db.set_synced(SyncKind::Media, t.media, 1))
+    }),
+    ("touch_synced", |db, t, _| {
+        out(db.touch_synced(SyncKind::Track, t.track, 50))
+    }),
+    ("touch_synced of a medium", |db, t, _| {
+        out(db.touch_synced(SyncKind::Media, t.media, 50))
+    }),
+    ("replace_synced_points", |db, t, _| {
+        out(db.replace_synced_points(t.track, &[vec![point(5)]]))
+    }),
+    ("set_synced_media_file", |db, t, _| {
+        out(db.set_synced_media_file(t.media, Some("media/x.jpg")))
+    }),
+    ("put_sync_file", |db, t, _| {
+        out(db.put_sync_file(&sync_file(t.track, "points")))
+    }),
+    ("delete_sync_file", |db, t, _| {
+        out(db.delete_sync_file(t.media, "photo"))
+    }),
+    ("want_track_files", |db, t, _| {
+        out(db.want_track_files(t.track, 2))
+    }),
+    ("set_sync_problem", |db, t, _| {
+        out(db.set_sync_problem(t.media, 1, "invalid"))
+    }),
+    // Not of one id: what matters is that no other owner's row changes.
+    (
+        "clear_failed_files",
+        |db, _, _| out(db.clear_failed_files()),
+    ),
+    ("restamp_future", |db, _, _| {
+        // Every entry is more than a day after this time.
+        out(db.restamp_future(-100_000_000).map(|_| ()))
+    }),
+    ("mark_unsent_deletions_synced", |db, _, _| {
+        out(db.mark_unsent_deletions_synced())
     }),
     ("delete_track", |db, t, _| out(db.delete_track(t.track, 50))),
     ("purge_track", |db, t, _| out(db.purge_track(t.flight))),
@@ -704,6 +796,7 @@ fn account(user: Uuid) -> AccountRow {
         cursor: 0,
         added_at: 1,
         last_login_at: None,
+        last_sync_at: None,
     }
 }
 
@@ -938,4 +1031,85 @@ fn housekeeping_reads_see_every_owner() {
             core_storage::Presence::Absent
         );
     }
+}
+
+#[test]
+fn sync_lists_name_exactly_the_own() {
+    let (mut db, filled) = world();
+    for (scope, own) in &filled {
+        db.set_scope(*scope);
+        let changed = db.sync_changed(100, &HashSet::new()).unwrap();
+        let states: Vec<Uuid> = db.sync_states().unwrap().into_keys().collect();
+        let files = sorted(
+            db.sync_files_by_sha(&[1; 32])
+                .unwrap()
+                .iter()
+                .map(|f| f.item)
+                .collect(),
+        );
+        let downloads = sorted(
+            db.sync_downloads()
+                .unwrap()
+                .iter()
+                .map(|f| f.item)
+                .collect(),
+        );
+        if let Scope::Owner(_) = scope {
+            // The deleted tour goes up as a deletion; flights and recordings do not.
+            let ids = sorted(changed.iter().map(|c| c.1).collect());
+            assert_eq!(
+                ids,
+                sorted(vec![own.track, own.gone, own.media]),
+                "{scope:?}"
+            );
+            assert_eq!(states, [own.track], "{scope:?}");
+            assert_eq!(files, sorted(vec![own.track, own.media]), "{scope:?}");
+            assert_eq!(downloads, files, "{scope:?}");
+        } else {
+            assert!(changed.is_empty() && states.is_empty() && files.is_empty());
+        }
+    }
+}
+
+#[test]
+fn sync_puts_refuse_ids_of_another_owner() {
+    let (mut db, filled) = world();
+    let (_, a) = filled[1];
+    let (_, k) = filled[2];
+    let before = snapshot(&mut db, Scope::Owner(alex()), &a);
+    db.set_scope(Scope::Owner(kim()));
+    let track = SyncTrack {
+        id: a.track,
+        name: None,
+        activity: Activity::Hike,
+        ended_at_ms: None,
+        stats: None,
+        created_at_ms: 1,
+        updated_at_ms: 2,
+        deleted: false,
+        sections: Vec::new(),
+    };
+    for seen in [None, Some(1)] {
+        let put = db.put_synced_track(&track, seen);
+        assert!(matches!(put, Err(StorageError::OtherOwner)), "{put:?}");
+    }
+    let mut media = SyncMedia {
+        record: db
+            .with_scope(Scope::Owner(alex()), |db| db.media(a.media))
+            .unwrap(),
+        deleted: false,
+    };
+    // Onto a track of `kim`: the id is still `alex`'s.
+    media.record.track_id = k.track;
+    media.record.segment_id = None;
+    for seen in [None, Some(1)] {
+        let put = db.put_synced_media(&media, seen);
+        assert!(matches!(put, Err(StorageError::OtherOwner)), "{put:?}");
+    }
+    // A new medium onto a track of `alex` is a medium of an unknown track.
+    media.record.id = Uuid::now_v7();
+    media.record.track_id = a.track;
+    let put = db.put_synced_media(&media, None);
+    assert!(matches!(put, Err(StorageError::NotFound(_))), "{put:?}");
+    assert_eq!(snapshot(&mut db, Scope::Owner(alex()), &a), before);
 }

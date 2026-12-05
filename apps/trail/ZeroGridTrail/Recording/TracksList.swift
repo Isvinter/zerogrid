@@ -76,10 +76,66 @@ final class TracksController: ObservableObject {
             onOpen?()
             overlay?.show(track: view.segments, rests: Self.rests(view))
             if case .track = selectedSection { selectedSection = nil }
-            shareFile = try writeGPX(view.summary)
+            // Its photos and voice notes are fetched from the server (over mobile data only if allowed).
+            if !track.sync.isEmpty { try? core.syncFetchTrack(id: track.id) }
+            shareFile = try gpx(for: view)
         } catch {
             message = "Der Track konnte nicht geöffnet werden: \(describe(error))"
         }
+    }
+
+    /// A tour of the account whose points are not on this iPhone yet: no
+    /// line on the map, no export, no sending to Base until they are. The
+    /// core tells; a synchronised tour that has no points is not missing any.
+    nonisolated static func pointsMissing(_ view: TrackView) -> Bool {
+        !view.pointsHere
+    }
+
+    // MARK: Synchronisation
+
+    /// A round took these tours from the server. The list is read again; the
+    /// tour looked at is read again too, or closes with a notice if it was
+    /// deleted on another device. What is being typed (a name, a note) lives
+    /// in the views and sheets and stays, as after any other change.
+    func toursSynced(_ ids: [String]) {
+        refresh()
+        guard let open = selected, ids.contains(open.summary.id) else { return }
+        guard tracks.contains(where: { $0.id == open.summary.id }) else {
+            close()
+            message = SyncTexts.deletedElsewhere
+            return
+        }
+        guard let view = try? core.trackDetail(id: open.summary.id) else { return }
+        reloaded(view, before: open)
+        // A photo or voice note added on another device while the tour is
+        // looked at: it is wanted like those that were there on opening.
+        // Once asked for, a file is "fetching", so this asks once for each.
+        if view.media.contains(where: { $0.fileState == "on_demand" }) {
+            try? core.syncFetchTrack(id: view.summary.id)
+        }
+    }
+
+    /// The account changed (signed in, out, or its tours deleted from the
+    /// iPhone): the list is read again; a tour that is gone closes.
+    func accountChanged() {
+        refresh()
+        if let open = selected, !tracks.contains(where: { $0.id == open.summary.id }) { close() }
+    }
+
+    /// Takes over a tour read again while it is looked at. The map is fitted
+    /// anew only if its points changed (they arrived).
+    private func reloaded(_ view: TrackView, before: TrackView) {
+        selected = view
+        if view.segments != before.segments {
+            overlay?.show(track: view.segments, rests: Self.rests(view))
+            if case .track = selectedSection { selectedSection = nil }
+        } else {
+            overlay?.setTrackRests(Self.rests(view))
+            if case .track(let index) = selectedSection, !view.sections.contains(where: { Int($0.index) == index }) {
+                select(nil)
+            }
+        }
+        shareFile = try? gpx(for: view)
     }
 
     /// From the detail: another activity for one section, not a rest.
@@ -89,7 +145,7 @@ final class TracksController: ObservableObject {
             let view = try core.setSectionActivity(id: track.summary.id, index: UInt32(index), activity: activity)
             selected = view
             overlay?.setTrackRests(Self.rests(view))
-            shareFile = try writeGPX(view.summary)
+            shareFile = try gpx(for: view)
             refresh()
         } catch {
             message = "Die Sportart konnte nicht geändert werden: \(describe(error))"
@@ -145,7 +201,7 @@ final class TracksController: ObservableObject {
             refresh()
             if selected?.summary.id == track.id {
                 selected?.summary.name = name
-                shareFile = try writeGPX(selected!.summary)
+                if let view = selected { shareFile = try gpx(for: view) }
             }
         } catch {
             message = "Der Track konnte nicht umbenannt werden: \(describe(error))"
@@ -268,7 +324,8 @@ final class TracksController: ObservableObject {
 
     /// "In Text umwandeln": on the device only; the audio stays.
     func transcribe(id: String) async {
-        guard let (item, track) = find(id), item.kind == "voice", let url = fileURL(item) else { return }
+        guard let (item, track) = find(id), item.kind == "voice", item.fileState == "here", let url = fileURL(item)
+        else { return }
         guard transcriber.supportsOnDevice else {
             message = Self.noOnDeviceMessage
             return
@@ -294,7 +351,9 @@ final class TracksController: ObservableObject {
 
     /// The voice notes of the track looked at that have no text yet.
     var untranscribed: [MediaItem] {
-        selected?.media.filter { $0.kind == "voice" && !$0.transcribed && ($0.text ?? "").isEmpty } ?? []
+        selected?.media.filter {
+            $0.kind == "voice" && !$0.transcribed && ($0.text ?? "").isEmpty && $0.fileState == "here"
+        } ?? []
     }
 
     /// "Alle umwandeln": each voice note of the tour without text, one after the other.
@@ -383,6 +442,11 @@ final class TracksController: ObservableObject {
         try? FileManager.default.removeItem(at: toursDirectory)
     }
 
+    /// The GPX file to share; nil while the points are not on this iPhone.
+    private func gpx(for view: TrackView) throws -> URL? {
+        Self.pointsMissing(view) ? nil : try writeGPX(view.summary)
+    }
+
     /// `<Name oder Datum>.gpx` in a folder of its own in the temporary directory.
     private func writeGPX(_ track: TrackSummary) throws -> URL {
         let gpx = try core.exportTrackGpx(id: track.id)
@@ -447,8 +511,11 @@ struct TracksList<Header: View>: View {
                         .contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("track-row-\(index + 1)")
-                    TransferStatusLabel(transfer: transfer, trackId: track.id)
-                        .onTapGesture { tracks.open(track) }
+                    HStack(spacing: 8) {
+                        TransferStatusLabel(transfer: transfer, trackId: track.id)
+                        SyncBadge(state: track.sync, trackId: track.id)
+                    }
+                    .onTapGesture { tracks.open(track) }
                 }
             }
         } header: {
@@ -470,5 +537,42 @@ struct TracksList<Header: View>: View {
         parts.append(Format.distance(track.distanceM))
         if let ascent = track.ascentM { parts.append("↑ \(Format.elevation(ascent))") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// The sign of a tour's synchronisation, as in Base; none without an account
+/// (and for flights, which are not synchronised yet).
+struct SyncBadge: View {
+    /// `TrackSummary.sync`.
+    let state: String
+    let trackId: String
+
+    var body: some View {
+        if let symbol = Self.symbol(state) {
+            Image(systemName: symbol)
+                .font(.footnote)
+                .foregroundStyle(state == "error" ? Color.orange : Color.secondary)
+                .accessibilityLabel(Self.label(state))
+                .accessibilityIdentifier("sync-badge-\(trackId)")
+        }
+    }
+
+    static func symbol(_ state: String) -> String? {
+        switch state {
+        case "synced": return "checkmark.icloud"
+        case "waiting": return "arrow.up.circle"
+        case "incomplete": return "icloud.and.arrow.down"
+        case "error": return "exclamationmark.icloud"
+        default: return nil
+        }
+    }
+
+    static func label(_ state: String) -> String {
+        switch state {
+        case "synced": return "Am Server"
+        case "waiting": return "Wird hochgeladen"
+        case "incomplete": return "Dateien noch nicht vollständig"
+        default: return "Abgleich fehlgeschlagen – siehe Konto"
+        }
     }
 }

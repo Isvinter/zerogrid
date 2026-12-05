@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::sync::local_change;
 use crate::{Storage, StorageError};
 
 /// What a medium is.
@@ -137,7 +138,8 @@ pub struct MediaRecord {
     pub original_name: Option<String>,
 }
 
-const MEDIA_COLUMNS: &str = "id, track_id, segment_id, kind, source, time_ms, lat, lon, file, text,
+pub(crate) const MEDIA_COLUMNS: &str =
+    "id, track_id, segment_id, kind, source, time_ms, lat, lon, file, text,
     transcribed, created_at, updated_at, rev, original_name";
 
 impl Storage {
@@ -239,8 +241,9 @@ impl Storage {
         self.update_track(
             id,
             &format!(
-                "UPDATE track_media SET segment_id = ?2, updated_at = ?3, rev = rev + 1
+                "UPDATE track_media SET segment_id = ?2, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?3"),
                 self.scope.owns_track("track_id")
             ),
             params![id, segment, now_ms],
@@ -252,9 +255,9 @@ impl Storage {
         self.require_track(to)?;
         self.conn.execute(
             &format!(
-                "UPDATE track_media SET track_id = ?2, segment_id = NULL, updated_at = ?3,
-                     rev = rev + 1
+                "UPDATE track_media SET track_id = ?2, segment_id = NULL, {}
                  WHERE track_id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?3"),
                 self.scope.owns_track("track_id")
             ),
             params![from, to, now_ms],
@@ -267,8 +270,9 @@ impl Storage {
         self.update_track(
             id,
             &format!(
-                "UPDATE track_media SET file = NULL, updated_at = ?2, rev = rev + 1
+                "UPDATE track_media SET file = NULL, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?2"),
                 self.scope.owns_track("track_id")
             ),
             params![id, now_ms],
@@ -280,8 +284,10 @@ impl Storage {
         self.update_track(
             id,
             &format!(
-                "UPDATE track_media SET original_name = ?2, rev = rev + 1
+                "UPDATE track_media SET original_name = ?2, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                // No time is given: right after the one before.
+                local_change("updated_at"),
                 self.scope.owns_track("track_id")
             ),
             params![id, name],
@@ -322,8 +328,9 @@ impl Storage {
         self.update_track(
             id,
             &format!(
-                "UPDATE track_media SET text = ?2, transcribed = ?3, updated_at = ?4, rev = rev + 1
+                "UPDATE track_media SET text = ?2, transcribed = ?3, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?4"),
                 self.scope.owns_track("track_id")
             ),
             params![id, text, transcribed, now_ms],
@@ -335,8 +342,9 @@ impl Storage {
         self.update_track(
             id,
             &format!(
-                "UPDATE track_media SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+                "UPDATE track_media SET deleted_at = ?2, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?2"),
                 self.scope.owns_track("track_id")
             ),
             params![id, now_ms],
@@ -356,7 +364,7 @@ impl Storage {
 }
 
 /// Row of the `track_media` table before validation.
-struct RawMedia {
+pub(crate) struct RawMedia {
     id: Uuid,
     track_id: Uuid,
     segment_id: Option<Uuid>,
@@ -375,7 +383,7 @@ struct RawMedia {
 }
 
 impl RawMedia {
-    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
             track_id: row.get(1)?,
@@ -395,7 +403,7 @@ impl RawMedia {
         })
     }
 
-    fn into_record(self) -> Result<MediaRecord, StorageError> {
+    pub(crate) fn into_record(self) -> Result<MediaRecord, StorageError> {
         let corrupt = |e: UnknownMediaValue| StorageError::Corrupt(e.to_string());
         Ok(MediaRecord {
             id: self.id,

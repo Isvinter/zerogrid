@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use core_app::{AppListener, RecordingStatus, TransferEvent};
+use core_app::{AppListener, RecordingStatus, SyncStatus, TransferEvent};
 use core_location::{Fix, SourceStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+use uuid::Uuid;
 
 use crate::account::Viewer;
 
@@ -49,6 +50,17 @@ impl AppListener for EventForwarder {
         if crate::transfer::shown(event, self.viewer.scope()) {
             self.emit("transfer:event", event.clone());
         }
+    }
+
+    /// Called from the thread of the synchronisation: only emits.
+    fn on_sync(&self, status: &SyncStatus) {
+        self.emit(crate::sync::STATUS_EVENT, status.clone());
+    }
+
+    /// The runner syncs only the signed-in account, so this is always for
+    /// what the page shows.
+    fn on_sync_tours(&self, tracks: &[Uuid]) {
+        self.emit(crate::sync::TOURS_EVENT, crate::sync::tours_event(tracks));
     }
 
     fn on_error(&self, message: &str) {

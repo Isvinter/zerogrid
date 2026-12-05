@@ -109,10 +109,15 @@ export interface WhisperStatus {
   language: SpeechLanguage;
 }
 
+/** Where the file of a photo or note is, as far as this computer knows. */
+export type FileState = "here" | "fetching" | "on_demand" | "not_uploaded" | "missing";
+
 export interface MediaDetail {
   record: MediaRecord;
   /** Index of its section; `null` for the whole track. */
   section: number | null;
+  /** `here` also when no file belongs to it. */
+  file_state: FileState;
 }
 
 /** What became of pictures to be added; `failed` holds the paths of those that were not. */
@@ -734,6 +739,58 @@ export interface AccountDevice {
   current: boolean;
 }
 
+export type SyncPhase = "off" | "idle" | "running" | "retrying";
+
+export type SyncProblem =
+  | "unreachable"
+  | "not_a_server"
+  | "no_sync"
+  | "no_server_address"
+  | "other_server"
+  | "signed_out"
+  | "disabled"
+  | "clock"
+  | "server_full"
+  | "device_full"
+  | "unsupported"
+  | "internal";
+
+/** What is still to be done; the fields are snake_case as the core sends them. */
+export interface SyncBacklog {
+  /** Changes not at the server yet. */
+  entries: number;
+  uploads: number;
+  downloads: number;
+  /** Files no device has uploaded yet. */
+  elsewhere: number;
+  problems: number;
+}
+
+/** What `sync_status` returns and `sync:status` carries. */
+export interface SyncStatus {
+  phase: SyncPhase;
+  /** When the last round ended well. */
+  last_ok_ms: number | null;
+  /** The problem of the last round. */
+  problem: SyncProblem | null;
+  backlog: SyncBacklog;
+  /** Files that wait for Wi-Fi; never in Base. */
+  held_back: number;
+}
+
+export type SyncState = "synced" | "waiting" | "incomplete" | "error";
+
+/** The state of each tour of the open account, by its id. */
+export type SyncStates = Record<string, SyncState>;
+
+/** What of the open account is not at the server yet. */
+export interface Unsynced {
+  tours: number;
+  media: number;
+  routes: number;
+  flights: number;
+}
+
 /** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */
 export interface DeviceCode {
   svg: string;
@@ -883,6 +940,15 @@ export const api = {
   accountDeviceCode: () => invoke<DeviceCode>("account_device_code"),
   accountChangePassword: (old: string, next: string) =>
     invoke<void>("account_change_password", { old, new: next }),
+  /** Checks the password, then removes the open account from this computer; `account-changed` follows. */
+  accountRemove: (password: string) => invoke<void>("account_remove", { password }),
+  /** What of the open account is not at the server yet; `not_signed_in` without one. */
+  accountUnsynced: () => invoke<Unsynced>("account_unsynced"),
+
+  syncStatus: () => invoke<SyncStatus>("sync_status"),
+  /** A round as soon as possible; also tries failed files again. */
+  syncNow: () => invoke<void>("sync_now"),
+  syncStates: () => invoke<SyncStates>("sync_states"),
 
   snapshotRequest: () => invoke<SnapshotRequest | null>("snapshot_request"),
   snapshotSave: (png: number[]) => invoke<void>("snapshot_save", { png }),
@@ -922,6 +988,12 @@ export const events = {
     listen<AccountOverview>("account-changed", (e) => handler(e.payload)),
   onError: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("app:error", (e) => handler(e.payload)),
+  /** The state of the synchronisation changed. */
+  onSyncStatus: (handler: (status: SyncStatus) => void): Promise<UnlistenFn> =>
+    listen<SyncStatus>("sync:status", (e) => handler(e.payload)),
+  /** A round took these tours from the server: changed, new, deleted, or files arrived. */
+  onSyncTours: (handler: (tracks: string[]) => void): Promise<UnlistenFn> =>
+    listen<{ tracks: string[] }>("sync:tours", (e) => handler(e.payload.tracks)),
 };
 
 export function isCommandError(e: unknown): e is CommandError {

@@ -155,6 +155,11 @@ struct Failures {
 }
 
 impl AccountState {
+    /// Which app this is, see [`App::set_app_kind`].
+    pub(crate) fn kind(&self) -> AppKind {
+        self.kind
+    }
+
     /// Refuses while the account waits after too many wrong passwords.
     fn check_pause(&mut self, user: Uuid) -> Result<(), AppError> {
         let Some(failures) = self.failures.get_mut(&user) else {
@@ -202,7 +207,7 @@ fn server_setting(kind: AppKind) -> &'static str {
 }
 
 /// The address accounts use, normalised; empty if none (or none usable) is set.
-fn address_in(storage: &Storage, kind: AppKind) -> Result<String, AppError> {
+pub(crate) fn address_in(storage: &Storage, kind: AppKind) -> Result<String, AppError> {
     let raw = storage.setting(server_setting(kind))?.unwrap_or_default();
     Ok(normalize_address(&raw).unwrap_or_default())
 }
@@ -291,6 +296,10 @@ impl App {
     /// Which app this is; `Base` unless told otherwise. Called once after `open`.
     pub fn set_app_kind(&self, kind: AppKind) {
         self.shared.inner().account_state.kind = kind;
+        // The phones sync in the foreground only, see `sync_resume`.
+        self.shared
+            .sync
+            .set_always_foreground(kind == AppKind::Base);
     }
 
     pub fn accounts(&self) -> Result<AccountsOverview, AppError> {
@@ -458,6 +467,7 @@ impl App {
             cursor: earlier.as_ref().map_or(0, |e| e.cursor),
             added_at: earlier.as_ref().map_or(now, |e| e.added_at),
             last_login_at: Some(now),
+            last_sync_at: earlier.as_ref().and_then(|e| e.last_sync_at),
         };
         let stored = inner.storage.transaction(|storage| {
             // Something may have come meanwhile.
@@ -505,6 +515,8 @@ impl App {
                 self.switch_scope(&mut inner, Scope::Owner(user));
             }
         }
+        // A round of the account open before stops.
+        self.shared.sync.wait_cancelled();
         if result.is_ok() {
             self.shared.settle_flights();
         }
@@ -567,12 +579,16 @@ impl App {
     /// Base: back to the sign-in page; nothing is removed. Nothing happens
     /// without accounts on the device.
     pub fn lock(&self) -> Result<(), AppError> {
-        let mut inner = self.shared.inner();
-        if inner.storage.list_accounts()?.is_empty() {
-            return Ok(());
+        {
+            let mut inner = self.shared.inner();
+            if inner.storage.list_accounts()?.is_empty() {
+                return Ok(());
+            }
+            keeps_recording(&inner, Scope::Nobody)?;
+            self.switch_scope(&mut inner, Scope::Nobody);
         }
-        keeps_recording(&inner, Scope::Nobody)?;
-        self.switch_scope(&mut inner, Scope::Nobody);
+        // The running round stops; what it does meanwhile stays its account's.
+        self.shared.sync.wait_cancelled();
         Ok(())
     }
 
@@ -597,8 +613,17 @@ impl App {
         Ok(overview)
     }
 
-    /// Trail: tells the server to forget this device (best effort) and drops the access here. The entries stay.
-    pub fn sign_out_device(&self) -> Result<(), AppError> {
+    /// Trail: tells the server to forget this device (best effort) and drops
+    /// the access here. With `keep_entries` the entries stay, and only the
+    /// same account can sign in again; without, the account is removed from
+    /// the device with everything it owns, see
+    /// [`App::remove_account_from_device`]. A running round stops.
+    pub fn sign_out_device(&self, keep_entries: bool) -> Result<(), AppError> {
+        if !keep_entries {
+            return self.remove_account_from_device();
+        }
+        // No round starts until the access is gone; a running one stops.
+        let _hold = self.shared.sync.hold();
         let (row, address) = {
             let inner = self.shared.inner();
             let Scope::Owner(user) = inner.storage.scope() else {
@@ -689,10 +714,12 @@ impl App {
 impl App {
     /// Sets the scope of the app; `inner` is its lock. Pairing codes shown
     /// until now become invalid: the device would belong to whoever saw
-    /// the code before.
-    fn switch_scope(&self, inner: &mut Inner, scope: Scope) {
+    /// the code before. A round of another account is cancelled; the caller waits for its
+    /// end once `inner` is free, see `sync/runner.rs`.
+    pub(crate) fn switch_scope(&self, inner: &mut Inner, scope: Scope) {
         inner.storage.set_scope(scope);
         self.shared.scope_changes.fetch_add(1, Ordering::SeqCst);
+        self.shared.sync.scope_changed(scope);
     }
 }
 
@@ -734,6 +761,7 @@ mod tests {
             cursor: 0,
             added_at: 0,
             last_login_at: None,
+            last_sync_at: None,
         };
         check_locally(&row, &composed).unwrap();
         assert!(matches!(

@@ -83,6 +83,19 @@ export function photoPins(detail: TrackDetail): PhotoPin[] {
   return pins;
 }
 
+/** Whether the file of a photo is on this computer, so that it can be shown. */
+const fileHere = (media: MediaDetail) => media.file_state === "here";
+
+/** What stands in place of a photo whose file is not here: "Foto wird geholt …" and so on. */
+function placeholder(media: MediaDetail, tag: "span" | "div"): HTMLElement {
+  const state = media.file_state === "here" ? "missing" : media.file_state;
+  const element = document.createElement(tag);
+  element.className = "photo-pending";
+  element.dataset.fileState = state;
+  element.textContent = t(`photos.file.${state}`);
+  return element;
+}
+
 /** Whether a key press belongs to a text field rather than to the photo view. */
 function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]") !== null;
@@ -96,6 +109,8 @@ export class PhotoStrip {
   private pinLabels = new Map<string, string>();
   /** The tour each photo on the map belongs to. */
   private owner = new Map<string, string>();
+  /** The photos on the map, by id. */
+  private pinMedia = new Map<string, MediaDetail>();
   /** Order of the photos on the map: by tour, then by time. */
   private rank = new Map<string, number>();
   /** The photo shown large, if the view is open. */
@@ -194,7 +209,8 @@ export class PhotoStrip {
     this.photos = detail ? orderedPhotos(detail) : [];
     this.labels = detail ? photoLabels(detail) : new Map();
     this.hideHover();
-    if (!sameTour || (this.current !== null && !this.labels.has(this.current))) this.close();
+    // Also when its file went: the view shows only photos that are here.
+    if (!sameTour || (this.current !== null && !this.openable(this.current))) this.close();
     this.renderStrip();
     if (this.current !== null) this.renderViewer();
   }
@@ -204,6 +220,7 @@ export class PhotoStrip {
     this.pinLabels = new Map();
     this.owner = new Map();
     this.rank = new Map();
+    this.pinMedia = new Map(details.flatMap((detail) => detail.media.map((media) => [media.record.id, media])));
     for (const detail of details) {
       for (const [id, label] of photoLabels(detail)) {
         this.pinLabels.set(id, label);
@@ -250,6 +267,14 @@ export class PhotoStrip {
         button.dataset.id = id;
         button.title = this.labels.get(id) ?? "";
         button.classList.toggle("selected", id === this.current);
+        if (!fileHere(media)) {
+          // Nothing to open: the photo view does not open for it.
+          const pending = placeholder(media, "span");
+          button.classList.add("pending");
+          button.title = [this.labels.get(id), pending.textContent].filter((part) => part).join(" · ");
+          button.append(pending);
+          return button;
+        }
         const img = document.createElement("img");
         img.loading = "lazy";
         img.alt = this.labels.get(id) ?? "";
@@ -266,10 +291,16 @@ export class PhotoStrip {
     again?.focus({ preventScroll: true });
   }
 
+  /** Whether the photo is one of the selected tour and its file is here. */
+  private openable(id: string): boolean {
+    const media = this.photos.find((photo) => photo.record.id === id);
+    return media !== undefined && fileHere(media);
+  }
+
   /** Opens a photo large and moves the map to its place, keeping the zoom. */
   private open(id: string): void {
     // Not active: "Touren" was left while the photo was being loaded.
-    if (!this.active || !this.labels.has(id)) return;
+    if (!this.active || !this.labels.has(id) || !this.openable(id)) return;
     this.current = id;
     this.hideHover();
     $("photo-viewer").hidden = false;
@@ -305,14 +336,17 @@ export class PhotoStrip {
     const section = this.detail.sections.find((s) => s.index === media.section);
     const place = section ? (section.reason === "rest" ? t("tours.rest") : t(`activity.${section.activity}`)) : null;
     $("photo-details").textContent = [record.original_name, place].filter((part) => part).join(" · ");
-    $<HTMLButtonElement>("photo-prev").disabled = index <= 0;
-    $<HTMLButtonElement>("photo-next").disabled = index >= this.photos.length - 1;
+    const shown = this.photos.filter(fileHere);
+    const at = shown.indexOf(media);
+    $<HTMLButtonElement>("photo-prev").disabled = at <= 0;
+    $<HTMLButtonElement>("photo-next").disabled = at < 0 || at >= shown.length - 1;
   }
 
-  /** Pages to the previous (-1) or next (1) photo. */
+  /** Pages to the previous (-1) or next (1) photo whose file is here. */
   private step(by: number): void {
-    const index = this.photos.findIndex((media) => media.record.id === this.current);
-    const next = this.photos[index + by];
+    const shown = this.photos.filter(fileHere);
+    const index = shown.findIndex((media) => media.record.id === this.current);
+    const next = shown[index + by];
     if (index >= 0 && next) this.open(next.record.id);
   }
 
@@ -329,8 +363,9 @@ export class PhotoStrip {
   private async deleteCurrent(): Promise<void> {
     const id = this.current;
     if (id === null || !(await this.tours.confirm(t("photos.delete_confirm")))) return;
-    const index = this.photos.findIndex((media) => media.record.id === id);
-    const then = this.photos[index + 1] ?? this.photos[index - 1] ?? null;
+    const shown = this.photos.filter(fileHere);
+    const index = shown.findIndex((media) => media.record.id === id);
+    const then = shown[index + 1] ?? shown[index - 1] ?? null;
     await api.mediaDelete(id);
     await this.tours.reload();
     if (then && this.labels.has(then.record.id)) this.open(then.record.id);
@@ -355,12 +390,18 @@ export class PhotoStrip {
     hover.replaceChildren(
       ...known.map((id) => {
         const figure = document.createElement("figure");
+        const caption = document.createElement("figcaption");
+        caption.textContent = this.pinLabels.get(id) ?? "";
+        const media = this.pinMedia.get(id);
+        if (media && !fileHere(media)) {
+          figure.classList.add("pending");
+          figure.append(placeholder(media, "div"), caption);
+          return figure;
+        }
         const img = document.createElement("img");
         img.loading = "lazy";
         img.alt = this.pinLabels.get(id) ?? "";
         img.src = mediaUrl(id, true);
-        const caption = document.createElement("figcaption");
-        caption.textContent = this.pinLabels.get(id) ?? "";
         figure.append(img, caption);
         figure.addEventListener("click", () => this.openAny(id));
         return figure;

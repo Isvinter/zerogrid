@@ -6,6 +6,7 @@ use core_app::MediaDetail;
 use core_storage::{MediaKind, MediaSource};
 use uuid::Uuid;
 
+use crate::sync::file_state_name;
 use crate::{CoreApp, CoreError};
 
 /// A photo or note of a track.
@@ -27,6 +28,10 @@ pub struct MediaItem {
     /// Whether `text` was transcribed from the voice.
     pub transcribed: bool,
     pub updated_ms: i64,
+    /// Where its file is: `here` (or it has none), `fetching` (comes by
+    /// itself), `on_demand` (at the server, fetched when asked),
+    /// `not_uploaded` (no device has uploaded it yet) or `missing`.
+    pub file_state: String,
 }
 
 /// A photo or note to add to a track.
@@ -60,6 +65,7 @@ pub(crate) fn media_item(detail: &MediaDetail) -> MediaItem {
         text: r.text.clone(),
         transcribed: r.transcribed,
         updated_ms: r.updated_at_ms,
+        file_state: file_state_name(detail.file_state),
     }
 }
 
@@ -84,7 +90,7 @@ fn parse_source(source: &str) -> Result<MediaSource, CoreError> {
     })
 }
 
-fn media_id(id: &str) -> Result<Uuid, CoreError> {
+pub(crate) fn media_id(id: &str) -> Result<Uuid, CoreError> {
     Uuid::parse_str(id).map_err(|_| failed("media_id", format!("not a media id: {id}")))
 }
 

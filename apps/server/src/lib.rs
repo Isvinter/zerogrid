@@ -1,9 +1,14 @@
 //! The ZeroGrid map package server.
 
+pub mod access;
 pub mod accounts;
 pub mod config;
+pub mod db;
+pub mod files;
 mod http;
 mod http_accounts;
+mod http_sync;
+pub mod items;
 pub mod library;
 mod limiter;
 pub mod ops;
@@ -23,7 +28,9 @@ pub mod testing {
 
     use crate::accounts::Accounts;
     use crate::config::Config;
-    use crate::http::{self, App, Log};
+    use crate::files::Files;
+    use crate::http::{self, App, Log, Stores};
+    use crate::items::Items;
     use crate::library::Library;
 
     pub use crate::http::Timeouts;
@@ -33,7 +40,7 @@ pub mod testing {
         /// `http://127.0.0.1:<port>/`
         pub url: String,
         library: Arc<Library>,
-        accounts: Option<Arc<Accounts>>,
+        stores: Option<Stores>,
         log: Arc<Mutex<Vec<String>>>,
         stop: Option<oneshot::Sender<()>>,
         thread: Option<JoinHandle<io::Result<()>>>,
@@ -48,9 +55,19 @@ pub mod testing {
 
     /// `spawn` with other timeouts, for tests of them.
     pub fn spawn_with(config: Config, timeouts: Timeouts) -> io::Result<RunningServer> {
+        spawn_on(config, timeouts, 0)
+    }
+
+    /// `spawn` on `port` of the address in `config.listen`, such as the port
+    /// of a server stopped before, for tests of a server that comes back.
+    pub fn spawn_at_port(config: Config, port: u16) -> io::Result<RunningServer> {
+        spawn_on(config, Timeouts::default(), port)
+    }
+
+    fn spawn_on(config: Config, timeouts: Timeouts, port: u16) -> io::Result<RunningServer> {
         let library = Arc::new(http::open_library(&config)?);
-        let accounts = http::open_accounts(&config)?.map(Arc::new);
-        let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), 0))?;
+        let stores = http::open_data(&config)?;
+        let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), port))?;
         listener.set_nonblocking(true)?;
         let url = format!("http://{}/", listener.local_addr()?);
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -61,7 +78,7 @@ pub mod testing {
         let log = Arc::new(Mutex::new(Vec::new()));
         let app = App::new(
             library.clone(),
-            accounts.clone(),
+            stores.clone(),
             http::key_hash(&config.upload_key),
             Log::Memory(log.clone()),
         );
@@ -79,7 +96,7 @@ pub mod testing {
         Ok(RunningServer {
             url,
             library,
-            accounts,
+            stores,
             log,
             stop: Some(stop),
             thread: Some(thread),
@@ -93,7 +110,17 @@ pub mod testing {
 
         /// The account database, if `config.data` was set.
         pub fn accounts(&self) -> Option<Arc<Accounts>> {
-            self.accounts.clone()
+            self.stores.as_ref().map(|s| s.accounts.clone())
+        }
+
+        /// The synchronised items, if `config.data` was set.
+        pub fn items(&self) -> Option<Arc<Items>> {
+            self.stores.as_ref().map(|s| s.items.clone())
+        }
+
+        /// The files of users, if `config.data` was set.
+        pub fn files(&self) -> Option<Arc<Files>> {
+            self.stores.as_ref().map(|s| s.files.clone())
         }
 
         /// The request lines logged so far.

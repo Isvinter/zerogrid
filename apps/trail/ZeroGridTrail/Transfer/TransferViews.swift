@@ -69,6 +69,8 @@ struct SendProgressView: View {
 struct SendTourButton: View {
     @ObservedObject var transfer: TransferController
     let track: TrackSummary
+    /// The tour cannot be sent yet (its points are still at the server).
+    var blocked = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -84,7 +86,7 @@ struct SendTourButton: View {
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(transfer.sending || transfer.pairing)
+                .disabled(transfer.sending || transfer.pairing || blocked)
                 .accessibilityIdentifier("tour-send")
             }
             TransferStatusLabel(transfer: transfer, trackId: track.id, detail: true)

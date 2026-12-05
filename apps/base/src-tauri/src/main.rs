@@ -14,6 +14,7 @@ mod media;
 mod publish;
 mod selftest;
 mod share;
+mod sync;
 mod tiles;
 mod tours;
 mod transfer;
@@ -84,6 +85,7 @@ fn main() -> ExitCode {
             commands::selftest_flightmap_region(&dir)?;
             commands::selftest_publish_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
+            selftest::quick_sync_for_selftest(&core);
             viewer.refresh(&core);
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
@@ -96,6 +98,7 @@ fn main() -> ExitCode {
                 app.handle().clone(),
             )));
             app.manage(close::Closing::default());
+            app.manage(selftest::Peer::new(dir.join("peer")));
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
             let config = app
@@ -233,6 +236,13 @@ fn main() -> ExitCode {
             account::account_remove_device,
             account::account_device_code,
             account::account_change_password,
+            account::account_remove,
+            sync::sync_status,
+            sync::sync_now,
+            sync::sync_states,
+            sync::account_unsynced,
+            selftest::selftest_sync,
+            selftest::selftest_peer,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,
@@ -264,6 +274,13 @@ fn main() -> ExitCode {
         Ok(app) => {
             app.run(|handle, event| {
                 if let tauri::RunEvent::ExitRequested { .. } = event {
+                    // Tauri may leave without dropping the app: end the round here.
+                    if let Some(core) = handle.try_state::<App>() {
+                        core.sync_shutdown();
+                    }
+                    if let Some(peer) = handle.try_state::<selftest::Peer>() {
+                        peer.shutdown();
+                    }
                     share::stop(handle);
                     build::shutdown(handle);
                     publish::shutdown(handle);

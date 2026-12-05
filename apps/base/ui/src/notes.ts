@@ -404,9 +404,13 @@ export class NotesTab {
     this.renderButtons();
   }
 
-  /** The player stays while the note keeps its audio, so that it goes on playing. */
+  /**
+   * The player stays while the note keeps its audio, so that it goes on
+   * playing. A recording whose file is not on this computer yet has none.
+   */
   private renderAudio(note: MediaDetail | undefined): void {
-    const id = note?.record.kind === "voice" && note.record.file !== null ? note.record.id : null;
+    const playable = note?.record.kind === "voice" && note.record.file !== null && note.file_state === "here";
+    const id = playable ? note.record.id : null;
     if (id === this.audioFor) return;
     this.audioFor = id;
     const holder = $("note-audio");

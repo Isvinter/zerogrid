@@ -59,12 +59,19 @@ private struct PickerView: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
         let done: ([URL]) -> Void
+        /// The choice was made. Copying many pictures takes seconds, during
+        /// which the picker still stands there: a second tap on its button
+        /// must not hand the same pictures over again.
+        private var finished = false
 
         init(done: @escaping ([URL]) -> Void) {
             self.done = done
         }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            guard !finished else { return }
+            finished = true
+            picker.view.isUserInteractionEnabled = false
             guard !results.isEmpty else { return done([]) }
             let folder = LibraryImport.scratchFolder()
             let group = DispatchGroup()

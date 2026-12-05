@@ -111,6 +111,22 @@ fn now_ms() -> i64 {
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// `0 B`, `950 B`, `12.3 MB`: decimal units, one place after the point.
+fn decimal_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    // Precise enough for one place; sizes on a disk fit an f64 well.
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
 /// Runs the command on the account database and returns what goes to stdout.
 pub fn run_user_command(config: &Config, command: &UserCommand) -> Result<String, OpsError> {
     let data = config.data.as_deref().ok_or(OpsError::NoData)?;
@@ -139,10 +155,11 @@ pub fn run_user_command(config: &Config, command: &UserCommand) -> Result<String
                     state.push("no password");
                 }
                 out.push_str(&format!(
-                    "{}\t{}\t{}\t{}\n",
+                    "{}\t{}\t{}\t{}\t{}\n",
                     row.user.login,
                     row.user.display,
                     row.devices,
+                    decimal_size(row.used_bytes),
                     state.join(", ")
                 ));
             }
@@ -165,6 +182,16 @@ mod tests {
 
     fn private(text: &str) -> bool {
         is_private(text.parse().unwrap())
+    }
+
+    #[test]
+    fn sizes_in_decimal_units() {
+        assert_eq!(decimal_size(0), "0 B");
+        assert_eq!(decimal_size(999), "999 B");
+        assert_eq!(decimal_size(1000), "1.0 kB");
+        assert_eq!(decimal_size(12_345_678), "12.3 MB");
+        assert_eq!(decimal_size(999_999), "1.0 MB");
+        assert_eq!(decimal_size(1 << 30), "1.1 GB");
     }
 
     #[test]

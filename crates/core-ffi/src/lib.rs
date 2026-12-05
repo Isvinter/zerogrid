@@ -7,7 +7,9 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use core_app::{App, AppError, AppKind, AppListener, GuideStatus, RecordingStatus, SyncError};
+use core_app::{
+    App, AppError, AppKind, AppListener, GuideStatus, RecordingStatus, SyncError, SyncStatus,
+};
 use core_location::{Fix, SourceStatus};
 use core_maps::{Contours, Layer, StyleOptions, TilePath};
 use core_storage::StorageError;
@@ -18,6 +20,7 @@ mod media;
 mod plan;
 mod search;
 mod share;
+mod sync;
 mod track;
 mod transfer;
 
@@ -32,6 +35,7 @@ pub use plan::{
 };
 pub use search::{KnownPosition, RouteStart, SearchHit, SearchResults};
 pub use share::{ImportedRoute, RegionEntry, RegionList, RemoteRouteEntry};
+pub use sync::{SyncInfo, UnsyncedInfo};
 pub use track::{
     FixInput, LineVertex, RecordingInfo, RestSettings, TrackSection, TrackSummary, TrackView,
 };
@@ -57,6 +61,12 @@ pub trait CoreListener: Send + Sync {
     /// inside it, not even `guidance_status` (it may deadlock with another
     /// thread); hand the status over to another thread instead.
     fn on_guidance(&self, status: Option<GuidanceInfo>);
+    /// The synchronisation changed: its phase or problem, or the progress of
+    /// a running round. Called from a background thread, with no lock held.
+    fn on_sync(&self, status: SyncInfo);
+    /// A round took these tours (ids) from the server: changed, new, deleted,
+    /// or their files arrived. Called from a background thread.
+    fn on_tours_changed(&self, tracks: Vec<String>);
 }
 
 /// A failure, with a stable code for a translated message. The codes of the
@@ -191,7 +201,8 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishRejected(_)
         | AppError::PublishCancelled
         | AppError::PublishEmptyRegion
-        | AppError::PublishVersionBlocked => e.code(),
+        | AppError::PublishVersionBlocked
+        | AppError::NotFetchedYet => e.code(),
     }
 }
 
@@ -211,7 +222,16 @@ fn sync_code(e: &SyncError) -> &'static str {
         SyncError::Disabled => "disabled",
         SyncError::NotFound => "server_not_found",
         SyncError::Unsupported => "server_unsupported",
-        SyncError::Server(_) => "server_error",
+        // The account calls never end like this; the sync round names them itself.
+        SyncError::Server(_)
+        | SyncError::NoSync
+        | SyncError::ClockAhead
+        | SyncError::ChecksumMismatch
+        | SyncError::ServerFull
+        | SyncError::TooLarge
+        | SyncError::Cancelled
+        | SyncError::LocalFile
+        | SyncError::DeviceFull => "server_error",
     }
 }
 
@@ -268,6 +288,13 @@ impl AppListener for Listener {
         self.0
             .on_region_progress(progress.region.clone(), progress.done, progress.total);
     }
+    fn on_sync(&self, status: &SyncStatus) {
+        self.0.on_sync(sync::sync_info(status));
+    }
+    fn on_sync_tours(&self, tracks: &[uuid::Uuid]) {
+        self.0
+            .on_tours_changed(tracks.iter().map(ToString::to_string).collect());
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -285,7 +312,8 @@ impl CoreApp {
     pub fn open(data_dir: String, listener: Arc<dyn CoreListener>) -> Result<Arc<Self>, CoreError> {
         let db = Path::new(&data_dir).join("outdoor.sqlite");
         let app = App::open(&db, Arc::new(Listener(listener)))?;
-        // The account of this phone, if any, is open from the start.
+        // The account of this phone, if any, is open from the start. No round
+        // runs before the app calls `sync_resume`.
         app.set_app_kind(AppKind::Trail);
         app.resume_account()?;
         Ok(Arc::new(CoreApp {

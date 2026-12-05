@@ -42,10 +42,12 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
 /// The photos and notes of one section of a track, or of the whole tour
 /// (`section == nil`). With `editing` ("Abschnitte bearbeiten", this section
-/// chosen): add a note, put in pictures, change and delete.
+/// chosen): add a note, put in pictures, change and delete. A photo whose
+/// file is not on this iPhone shows what became of it instead.
 struct MediaList: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
+    @ObservedObject var sync: SyncController
     @ObservedObject var player: VoicePlayer
     let trackId: String
     let items: [MediaItem]
@@ -63,7 +65,15 @@ struct MediaList: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
-                                if let url = tracks.fileURL(item) {
+                                if item.fileState != "here" {
+                                    PendingFile(sync: sync, item: item)
+                                        .frame(minWidth: MediaThumbnail.size, minHeight: MediaThumbnail.size)
+                                        .frame(maxWidth: 140)
+                                        .padding(.horizontal, 4)
+                                        .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                                        .accessibilityElement(children: .contain)
+                                        .accessibilityIdentifier("photo-\(key)-\(index)")
+                                } else if let url = tracks.fileURL(item) {
                                     Button {
                                         media.viewing = ViewedPhoto(item: item, url: url, editing: editing)
                                     } label: {
@@ -79,8 +89,8 @@ struct MediaList: View {
                 }
                 ForEach(Array(notes.enumerated()), id: \.element.id) { index, item in
                     NoteRow(
-                        tracks: tracks, media: media, player: player, item: item, identifier: "note-\(key)-\(index)",
-                        editing: editing)
+                        tracks: tracks, media: media, sync: sync, player: player, item: item,
+                        identifier: "note-\(key)-\(index)", editing: editing)
                 }
                 if editing {
                     HStack(spacing: 8) {
@@ -120,16 +130,19 @@ struct MediaList: View {
 private struct NoteRow: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
+    @ObservedObject var sync: SyncController
     @ObservedObject var player: VoicePlayer
     let item: MediaItem
     let identifier: String
     let editing: Bool
 
     private var voice: Bool { item.kind == "voice" }
+    /// A voice note whose audio is on this iPhone; its text is readable either way.
+    private var audioHere: Bool { item.fileState == "here" }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            if voice, let url = tracks.fileURL(item) {
+            if voice, audioHere, let url = tracks.fileURL(item) {
                 Button {
                     player.toggle(item.id, url: url)
                 } label: {
@@ -140,6 +153,12 @@ private struct NoteRow: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("\(identifier)-play")
                 .accessibilityLabel(player.playing == item.id ? "Anhalten" : "Abspielen")
+            } else if voice {
+                Image(systemName: "waveform")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
             } else {
                 Image(systemName: "note.text")
                     .font(.title3)
@@ -153,11 +172,15 @@ private struct NoteRow: View {
                     .foregroundStyle(item.text == nil ? .secondary : .primary)
                     .lineLimit(editing ? nil : 3)
                     .accessibilityIdentifier("\(identifier)-text")
+                if voice && !audioHere {
+                    PendingFile(sync: sync, item: item)
+                        .accessibilityIdentifier("\(identifier)-file")
+                }
                 if editing {
                     HStack(spacing: 14) {
                         Button("Bearbeiten") { media.note = .edit(item) }
                             .accessibilityIdentifier("\(identifier)-edit")
-                        if voice && !item.transcribed {
+                        if voice && audioHere && !item.transcribed {
                             if tracks.transcribing.contains(item.id) {
                                 ProgressView()
                             } else {
@@ -182,5 +205,39 @@ private struct NoteRow: View {
         let time = item.timeMs.map(TracksController.time).map { "\($0) · " } ?? ""
         if let text = item.text, !text.isEmpty { return text }
         return "\(time)Sprachnotiz"
+    }
+}
+
+/// What stands in place of a photo or the audio of a voice note whose file is
+/// not on this iPhone: progress while it comes, "Jetzt laden" on mobile data
+/// with the switch off, or why it cannot come.
+struct PendingFile: View {
+    @ObservedObject var sync: SyncController
+    let item: MediaItem
+
+    var body: some View {
+        switch item.fileState {
+        case "on_demand", "fetching":
+            if sync.waitsForTap(item) {
+                Button(SyncTexts.loadNow) { sync.fetchNow(item) }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("load-now-\(item.id)")
+            } else {
+                ProgressView()
+                    .accessibilityLabel(item.kind == "photo" ? "Foto wird geholt …" : "Sprachnotiz wird geholt …")
+            }
+        case "not_uploaded":
+            note(item.kind == "photo" ? SyncTexts.photoNotUploaded : SyncTexts.voiceNotUploaded)
+        default:
+            note(SyncTexts.fileMissing)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
     }
 }

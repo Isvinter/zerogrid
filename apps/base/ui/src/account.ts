@@ -12,6 +12,7 @@ import {
   type AccountOverview,
   type OwnedCounts,
   type Unlocked,
+  type Unsynced,
 } from "./api";
 import { currentLocale, t, type MessageKey } from "./i18n";
 
@@ -62,6 +63,17 @@ export function accountErrorText(e: unknown): string {
     default:
       return `${t("error.unknown")} (${e.code})`;
   }
+}
+
+/**
+ * "Noch nicht am Server: 2 Touren, 1 Route (…). Das geht dabei verloren.",
+ * counts of 0 left out; empty if nothing would be lost.
+ */
+export function unsyncedWarning(unsynced: Unsynced): string {
+  const parts = (["tours", "media", "routes", "flights"] as const)
+    .filter((kind) => unsynced[kind] > 0)
+    .map((kind) => t(`account.remove.${kind}.${unsynced[kind] === 1 ? "one" : "many"}`, { n: unsynced[kind] }));
+  return parts.length === 0 ? "" : t("account.remove.unsynced", { what: parts.join(", ") });
 }
 
 /** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */
@@ -489,6 +501,8 @@ export interface AccountPanelHost {
   openSection(): void;
   /** "Abmelden": saves what the page still holds and locks. */
   lock(): Promise<void>;
+  /** Saves what the page still holds, before the account is removed; never fails. */
+  save(): Promise<void>;
 }
 
 /** "gerade eben", "vor 5 Minuten", "gestern" … */
@@ -519,6 +533,10 @@ export class AccountPanel {
   private devicesRead = 0;
   private codeRequest = 0;
   private codeTimer: number | undefined;
+  /** The account is being removed: one try at a time. */
+  private removing = false;
+  /** Counts the openings of the dialog: a late answer for an earlier one is not shown. */
+  private removeOpened = 0;
 
   constructor(private readonly host: AccountPanelHost) {
     $("account-menu").addEventListener("click", () => this.toggleMenu());
@@ -547,6 +565,18 @@ export class AccountPanel {
       e.preventDefault();
       void this.changePassword();
     });
+    $("account-remove").addEventListener("click", () => void this.openRemove());
+    $("account-remove-cancel").addEventListener("click", () => this.closeRemove());
+    $("account-remove-confirm").addEventListener("click", () => void this.removeAccount());
+    const password = $<HTMLInputElement>("account-remove-password");
+    password.addEventListener("input", () => this.renderRemove());
+    password.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      void this.removeAccount();
+    });
+    // Escape: nothing typed stays.
+    $("account-remove-dialog").addEventListener("close", () => this.closeRemove());
   }
 
   /** Reads the account and its devices again. */
@@ -565,6 +595,7 @@ export class AccountPanel {
       dropAccountQuestion();
       this.closeCode();
       this.showPasswordForm(false);
+      this.closeRemove();
       this.devicesRead++;
       $("account-devices").replaceChildren();
       $("account-devices-error").hidden = true;
@@ -708,6 +739,76 @@ export class AccountPanel {
     if (open) {
       this.say("");
       $("account-password-old").focus();
+    }
+  }
+
+  /** "Dieses Konto von diesem Rechner entfernen": the dialog, with what would be lost. */
+  private async openRemove(): Promise<void> {
+    const current = this.overview?.current;
+    if (!current) return;
+    const opened = ++this.removeOpened;
+    const dialog = $<HTMLDialogElement>("account-remove-dialog");
+    $("account-remove-text").textContent = t("account.remove.text", { name: current.display });
+    $<HTMLInputElement>("account-remove-password").value = "";
+    this.sayRemove("");
+    let warning = "";
+    try {
+      warning = unsyncedWarning(await api.accountUnsynced());
+    } catch (e) {
+      api.log("error", `unsynced: ${isCommandError(e) ? e.code : String(e)}`);
+    }
+    // Closed, or opened again, meanwhile; or the account went.
+    if (opened !== this.removeOpened || this.overview?.current?.user_id !== current.user_id) return;
+    $("account-remove-unsynced").textContent = warning;
+    $("account-remove-unsynced").hidden = warning === "";
+    this.renderRemove();
+    if (!dialog.open) dialog.showModal();
+    $("account-remove-password").focus();
+  }
+
+  /** Closes the dialog; nothing typed stays. */
+  private closeRemove(): void {
+    this.removeOpened++;
+    const dialog = $<HTMLDialogElement>("account-remove-dialog");
+    $<HTMLInputElement>("account-remove-password").value = "";
+    if (dialog.open) dialog.close();
+    this.sayRemove("");
+  }
+
+  /** "Entfernen" only with a password, and not while a try runs. */
+  private renderRemove(): void {
+    const empty = $<HTMLInputElement>("account-remove-password").value === "";
+    $<HTMLButtonElement>("account-remove-confirm").disabled = empty || this.removing;
+  }
+
+  private sayRemove(text: string, error = false): void {
+    const message = $("account-remove-message");
+    message.textContent = text;
+    message.className = error ? "error" : "";
+  }
+
+  /** Checks the password and removes the account; `account-changed` shows the rest. */
+  private async removeAccount(): Promise<void> {
+    const field = $<HTMLInputElement>("account-remove-password");
+    const password = field.value;
+    if (password === "" || this.removing || !$<HTMLDialogElement>("account-remove-dialog").open) return;
+    field.value = "";
+    this.removing = true;
+    this.renderRemove();
+    this.sayRemove(t("account.working"));
+    const opened = this.removeOpened;
+    try {
+      await this.host.save();
+      await api.accountRemove(password);
+      if (opened === this.removeOpened) this.closeRemove();
+    } catch (e) {
+      if (opened === this.removeOpened) {
+        this.sayRemove(accountErrorText(e), true);
+        field.focus();
+      }
+    } finally {
+      this.removing = false;
+      this.renderRemove();
     }
   }
 

@@ -391,7 +391,9 @@ fn migration_4_keeps_old_segments() {
          DROP INDEX tracks_owner;
          ALTER TABLE tracks DROP COLUMN owner;
          ALTER TABLE routes DROP COLUMN owner;
-         DROP TABLE accounts;",
+         DROP TABLE accounts;
+         DROP TABLE sync_files;
+         DROP TABLE sync_problems;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 3).unwrap();

@@ -27,6 +27,8 @@ pub struct AccountRow {
     pub cursor: i64,
     pub added_at: i64,
     pub last_login_at: Option<i64>,
+    /// When the last synchronisation round finished.
+    pub last_sync_at: Option<i64>,
 }
 
 impl fmt::Debug for AccountRow {
@@ -43,12 +45,13 @@ impl fmt::Debug for AccountRow {
             .field("cursor", &self.cursor)
             .field("added_at", &self.added_at)
             .field("last_login_at", &self.last_login_at)
+            .field("last_sync_at", &self.last_sync_at)
             .finish()
     }
 }
 
-const ACCOUNT_COLUMNS: &str =
-    "user_id, login, display, server, device_id, token, verifier, cursor, added_at, last_login_at";
+const ACCOUNT_COLUMNS: &str = "user_id, login, display, server, device_id, token, verifier, cursor,
+    added_at, last_login_at, last_sync_at";
 
 fn account_of(row: &Row<'_>) -> rusqlite::Result<AccountRow> {
     Ok(AccountRow {
@@ -62,6 +65,7 @@ fn account_of(row: &Row<'_>) -> rusqlite::Result<AccountRow> {
         cursor: row.get(7)?,
         added_at: row.get(8)?,
         last_login_at: row.get(9)?,
+        last_sync_at: row.get(10)?,
     })
 }
 
@@ -71,7 +75,7 @@ impl Storage {
         self.conn.execute(
             &format!(
                 "INSERT OR REPLACE INTO accounts ({ACCOUNT_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
             ),
             params![
                 row.user_id,
@@ -83,7 +87,8 @@ impl Storage {
                 row.verifier,
                 row.cursor,
                 row.added_at,
-                row.last_login_at
+                row.last_login_at,
+                row.last_sync_at
             ],
         )?;
         Ok(())
@@ -92,6 +97,25 @@ impl Storage {
     pub fn account(&self, user: Uuid) -> Result<Option<AccountRow>, StorageError> {
         let sql = format!("SELECT {ACCOUNT_COLUMNS} FROM accounts WHERE user_id = ?1");
         Ok(self.conn.query_row(&sql, [user], account_of).optional()?)
+    }
+
+    /// Sets where the synchronisation of an account stopped.
+    pub fn set_account_cursor(&mut self, user: Uuid, cursor: i64) -> Result<(), StorageError> {
+        self.update_account(user, "cursor", cursor)
+    }
+
+    /// Sets when the last synchronisation round of an account finished.
+    pub fn set_account_synced_at(&mut self, user: Uuid, at_ms: i64) -> Result<(), StorageError> {
+        self.update_account(user, "last_sync_at", at_ms)
+    }
+
+    /// `column` is a name from this module, never text from outside.
+    fn update_account(&mut self, user: Uuid, column: &str, value: i64) -> Result<(), StorageError> {
+        let sql = format!("UPDATE accounts SET {column} = ?2 WHERE user_id = ?1");
+        match self.conn.execute(&sql, params![user, value])? {
+            0 => Err(StorageError::NotFound(user)),
+            _ => Ok(()),
+        }
     }
 
     /// All accounts, the first added first.

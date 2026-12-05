@@ -121,6 +121,9 @@ pub enum AppError {
     NoLocalPassword,
     #[error(transparent)]
     Sync(SyncError),
+    /// The points of this tour are not on this device yet.
+    #[error("the points of this tour are not on this device yet")]
+    NotFetchedYet,
 }
 
 impl AppError {
@@ -187,6 +190,7 @@ impl AppError {
             AppError::WrongPassword => "account_wrong_password",
             AppError::NoLocalPassword => "account_no_local_password",
             AppError::Sync(e) => sync_code(e),
+            AppError::NotFetchedYet => "not_fetched_yet",
         }
     }
 }
@@ -208,6 +212,14 @@ fn sync_code(error: &SyncError) -> &'static str {
         SyncError::NotFound => "sync_not_found",
         SyncError::Unsupported => "sync_unsupported",
         SyncError::Server(_) => "sync_server",
+        SyncError::NoSync => "sync_no_sync",
+        SyncError::ClockAhead => "sync_clock_ahead",
+        SyncError::ChecksumMismatch => "sync_checksum_mismatch",
+        SyncError::ServerFull => "sync_server_full",
+        SyncError::TooLarge => "sync_too_large",
+        SyncError::Cancelled => "sync_cancelled",
+        SyncError::LocalFile => "sync_local_file",
+        SyncError::DeviceFull => "sync_device_full",
     }
 }
 

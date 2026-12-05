@@ -11,6 +11,7 @@ use std::path::Path;
 
 use core_gpx::parse_gpx;
 use core_storage::{MediaKind, NewMedia, Presence, Scope, Storage, TrackRecord};
+use core_sync::items::ROLE_POINTS;
 use core_track::{Activity, StatsParams, Track, compute_section_stats};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -298,7 +299,9 @@ impl App {
     /// outcomes and [`ImportMode`] for the choices. A package that cannot be
     /// read is refused with [`AppError::TourPackage`] and nothing is stored.
     pub fn import_tour(&self, zip: &Path, mode: ImportMode) -> Result<TourImport, AppError> {
-        import_tour_in(&self.shared, zip, mode, None)
+        let imported = import_tour_in(&self.shared, zip, mode, None)?;
+        self.shared.changed_locally();
+        Ok(imported)
     }
 }
 
@@ -438,6 +441,7 @@ fn store_locked(
             // the new one.
             storage.delete_transfer_declined(id)?;
             if presence == Presence::Deleted {
+                // Its rows of the synchronisation go with it.
                 storage.purge_track(id)?;
             }
             storage.import_track_with_ids(
@@ -457,6 +461,9 @@ fn store_locked(
                 whole_tour.extend(media.filter(|m| m.segment_id.is_none()).map(|m| m.id));
                 storage.delete_transfer_declined(id)?;
                 storage.replace_segments(id, &section_ids, track, &stats, now)?;
+                // The points are these now: the next round hashes them anew
+                // instead of naming those of a server's state not fetched here.
+                storage.delete_sync_file(id, ROLE_POINTS)?;
             }
             Some(changed)
         }

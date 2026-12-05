@@ -17,6 +17,7 @@ fn account(n: u128, added_at: i64) -> AccountRow {
         cursor: 0,
         added_at,
         last_login_at: None,
+        last_sync_at: None,
     }
 }
 

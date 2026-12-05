@@ -1,7 +1,8 @@
 /**
  * Icons drawn after Lucide (https://lucide.dev, ISC licence). Rail: map,
  * footprints, layers, settings; notes: mic, pencil; photo view: x,
- * chevron-left, chevron-right, trash-2.
+ * chevron-left, chevron-right, trash-2; sync state of a tour: check,
+ * arrow-up, cloud-download, circle-alert.
  */
 import type { ViewName } from "./shell";
 
@@ -46,4 +47,15 @@ export const PHOTO_ICONS = {
     '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
     16,
   ),
+};
+
+/** The sign of a tour's sync state in the list, see `syncBadge`. */
+export const SYNC_ICONS = {
+  synced: svg('<path d="M20 6 9 17l-5-5"/>', 14),
+  waiting: svg('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', 14),
+  incomplete: svg(
+    '<path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/><path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/>',
+    14,
+  ),
+  error: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 14),
 };

@@ -388,7 +388,7 @@ fn resume_account_opens_the_one_account() {
     assert!(overview.current.unwrap().connected);
     assert_eq!(tours(&app), vec![first]);
 
-    app.sign_out_device().unwrap();
+    app.sign_out_device(true).unwrap();
     let overview = app.accounts().unwrap();
     assert_eq!(overview.state, SessionState::SignedIn);
     assert!(!overview.current.unwrap().connected);

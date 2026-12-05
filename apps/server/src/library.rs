@@ -444,10 +444,7 @@ impl Library {
 
     /// Free bytes on the library's disk for users without special rights.
     pub fn free_bytes(&self) -> Result<u64, LibraryError> {
-        let disk = rustix::fs::statvfs(&self.root).map_err(io::Error::from)?;
-        disk.f_bavail
-            .checked_mul(disk.f_frsize)
-            .ok_or_else(|| io::Error::other("the free space cannot be counted").into())
+        Ok(free_bytes(&self.root)?)
     }
 
     /// Makes upload writes fail with "no space" once `bytes` more have been
@@ -686,7 +683,7 @@ fn upload_file(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Length of a file; 0 if it does not exist.
-fn file_len(path: &Path) -> io::Result<u64> {
+pub(crate) fn file_len(path: &Path) -> io::Result<u64> {
     match fs::metadata(path) {
         Ok(meta) => Ok(meta.len()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
@@ -694,8 +691,16 @@ fn file_len(path: &Path) -> io::Result<u64> {
     }
 }
 
+/// Free bytes on the disk of `dir` for users without special rights.
+pub(crate) fn free_bytes(dir: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(dir).map_err(io::Error::from)?;
+    disk.f_bavail
+        .checked_mul(disk.f_frsize)
+        .ok_or_else(|| io::Error::other("the free space cannot be counted"))
+}
+
 /// SHA-256 of a file, which is also flushed to the disk.
-fn hash_and_sync(path: &Path) -> io::Result<String> {
+pub(crate) fn hash_and_sync(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; CHUNK_LEN];
@@ -726,7 +731,7 @@ fn mark_retired(dir: &Path, now: SystemTime) -> io::Result<()> {
     sync_dir(dir)
 }
 
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 

@@ -13,6 +13,7 @@ mod media;
 mod migrations;
 mod scope;
 mod storage;
+mod sync;
 mod transaction;
 mod transfer;
 
@@ -23,6 +24,9 @@ pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue
 pub use scope::{OwnedCounts, Scope};
 pub use storage::{
     Presence, RouteRecord, RouteSync, Storage, SyncedRoute, TrackRecord, TrackState,
+};
+pub use sync::{
+    PutSynced, SyncBacklog, SyncFile, SyncKind, SyncMark, SyncMedia, SyncState, SyncTrack, Unsynced,
 };
 pub use transaction::Aborted;
 pub use transfer::{DeviceRow, PairedBaseRow, SentRow, UploadRow};

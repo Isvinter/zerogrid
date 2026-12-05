@@ -7,8 +7,12 @@ use std::process::{Child, Command, Output, Stdio};
 
 use core_sync::wire::{AppKind, NewDevice, RedeemInvite};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
-use zerogrid_server::accounts::Accounts;
+use uuid::Uuid;
+use zerogrid_server::accounts::{Accounts, Caller};
+use zerogrid_server::db::Db;
+use zerogrid_server::files::Files;
 
 const BIN: &str = env!("CARGO_BIN_EXE_zerogrid-server");
 
@@ -253,11 +257,49 @@ fn list_shows_devices_and_state() {
     let output = setup.run(&["user", "list"]);
     assert_eq!(
         stdout(&output),
-        "alex\tAlex\t1\t\nkim\tKim Example\t0\tdisabled, no password\n"
+        "alex\tAlex\t1\t0 B\t\nkim\tKim Example\t0\t0 B\tdisabled, no password\n"
     );
     assert_eq!(setup.run(&["user", "enable", "kim"]).status.code(), Some(0));
     let output = setup.run(&["user", "list"]);
-    assert!(stdout(&output).contains("kim\tKim Example\t0\tno password\n"));
+    assert!(stdout(&output).contains("kim\tKim Example\t0\t0 B\tno password\n"));
+}
+
+#[test]
+fn list_shows_used_space() {
+    let setup = Setup::new("127.0.0.1:0", true, None);
+    for login in ["alex", "kim"] {
+        assert_eq!(setup.run(&["user", "add", login]).status.code(), Some(0));
+    }
+    {
+        let db = Db::open(&setup.data()).unwrap();
+        let accounts = Accounts::new(db.clone());
+        let files = Files::new(db, &setup.data());
+        let user = accounts
+            .users()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.user.login == "alex")
+            .unwrap()
+            .user;
+        let alex = Caller {
+            user,
+            device: Uuid::now_v7(),
+        };
+        for len in [1_200_000usize, 34_567] {
+            let content: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            let sha: [u8; 32] = Sha256::digest(&content).into();
+            files.begin(&alex, sha, len as u64, now_ms()).unwrap();
+            let (part, _) = files.append_target(&alex, sha, 0).unwrap();
+            std::fs::write(part, &content).unwrap();
+            files.commit(&alex, sha, now_ms()).unwrap();
+        }
+    }
+    let output = setup.run(&["user", "list"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        "alex\talex\t0\t1.2 MB\tno password\nkim\tkim\t0\t0 B\tno password\n"
+    );
 }
 
 fn now_ms() -> i64 {

@@ -88,7 +88,8 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishRejected(_)
         | AppError::PublishCancelled
         | AppError::PublishEmptyRegion
-        | AppError::PublishVersionBlocked => e.code(),
+        | AppError::PublishVersionBlocked
+        | AppError::NotFetchedYet => e.code(),
     }
 }
 
@@ -108,7 +109,16 @@ fn sync_code(e: &SyncError) -> &'static str {
         SyncError::Disabled => "disabled",
         SyncError::NotFound => "server_not_found",
         SyncError::Unsupported => "server_unsupported",
-        SyncError::Server(_) => "server_error",
+        // The account calls never end like this; the sync round names them itself.
+        SyncError::Server(_)
+        | SyncError::NoSync
+        | SyncError::ClockAhead
+        | SyncError::ChecksumMismatch
+        | SyncError::ServerFull
+        | SyncError::TooLarge
+        | SyncError::Cancelled
+        | SyncError::LocalFile
+        | SyncError::DeviceFull => "server_error",
     }
 }
 

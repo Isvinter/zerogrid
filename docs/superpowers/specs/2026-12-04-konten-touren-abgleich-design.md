@@ -564,6 +564,49 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
 - Neuer freiwilliger Eintrag `public_url` in `server.toml`: die Adresse, unter der die
   Geräte den Server erreichen. Ist er gesetzt, steht sie in der Zeile `zerogrid://invite?…`.
 
+## Beim Planen von Meilenstein 2 ergänzt (2026-12-05)
+
+1. **Fotos einer gelöschten Tour gehen nicht einzeln als Löschung hoch**; lebt die Tour durch eine
+   spätere Änderung wieder auf, leben sie mit auf (Review Focus 1).
+2. **Bei gleicher Zeit und verschiedenem Inhalt gilt der Stand des Servers.**
+3. **Eine lokale Änderung ist immer später als der Stand davor** (mindestens eine Millisekunde),
+   auch wenn die Uhr des Geräts nachgeht.
+4. **Flüge werden in diesem Meilenstein nicht abgeglichen**, auch nicht als Track; sie kommen mit
+   Meilenstein 4.
+5. Der Server meldet eine fertig hochgeladene Datei den anderen Geräten, indem er den Einträgen,
+   die sie nennen, eine neue Nummer gibt.
+6. Am Server verschwinden nach 30 Tagen auch Dateien, die durch eine neuere ersetzt wurden
+   (geänderter Track), nicht nur die gelöschter Einträge.
+7. „Konto von diesem Rechner entfernen“ fragt das Passwort ab und zählt in diesem Meilenstein alle
+   Routen und Flüge als „noch nicht am Server“.
+8. Trail fragt beim Abmelden „Behalten / Vom iPhone löschen“; ein anderes Konto geht erst nach dem
+   Löschen.
+9. Ändert sich die Löschzeit einer gelöschten Tour (Stand des Servers, korrigierte Uhr), wandern
+   ihre mitgelöschten Fotos und Notizen mit, damit sie beim Wiederaufleben zurückkommen.
+10. Eine Datei über 1 GiB wird nie gesendet; der Eintrag geht hoch, die Tour zeigt einen Fehler.
+11. Ein lokal geänderter Eintrag, dessen Stand am Server dieses Gerät nicht übernehmen kann (Tour
+    fehlt hier, neueres Format, unlesbar), gilt als abgeglichen; gelöscht wird nichts.
+12. Base beendet beim Schließen die laufende Runde ausdrücklich und wartet höchstens 5 s.
+13. **Vor der ersten Runde eines Kontos auf einem Gerät gelten Löschungen, die nie gesendet
+    wurden, als abgeglichen** und werden nicht gesendet: gelöschte Touren, Fotos und Notizen, die
+    nie am Server waren, und alle Fotos und Notizen solcher Touren. Was ein anderes Gerät davon
+    noch hat, kommt zurück, statt dort gelöscht zu werden.
+14. **Beim Übernehmen bleibt eine Datei, die hier liegt und deren SHA-256 die vom Server genannte
+    ist**; sie wird nicht neu geholt. Ersetzt der Stand des Servers die Datei, bleibt die alte
+    lesbar liegen und wird erst entfernt, wenn die neue angekommen ist. Ob die Datei eines
+    Eintrags hier ist, sagt seine Zeile, nicht die Platte: eine liegengebliebene alte Datei wird
+    nie als Datei des Eintrags gesendet.
+15. **Lebt ein gelöschter Eintrag am Server durch eine spätere Änderung wieder auf, gibt der
+    Server seinen Kindern (Fotos, Notizen) neue Nummern**, damit jedes Gerät sie wieder holt und
+    sieht, ob ihre Dateien noch am Server liegen.
+16. **Liegt dieselbe Aufzeichnung auf zwei Geräten mit verschieden genauen Punkten** (etwa nach
+    direktem Senden an Base), behält das Gerät mit den reicheren Punkten sie und lädt sie hoch;
+    das andere bekommt sie. Die frühere Anlagezeit bleibt. Dieselbe Aufzeichnung: gleich viele
+    Abschnitte, gleich viele Punkte je Abschnitt, Zeit des ersten und des letzten Punkts je
+    Abschnitt höchstens 1 s verschieden. Reicher: mehr Werte je Punkt (Genauigkeit, Tempo) über
+    alle Punkte, echt mehr; bei Gleichstand gilt der Stand des Servers. Geprüft nur, wenn die
+    Punkte des Servers angekommen sind und hier schon Punkte liegen.
+
 ## Offene Punkte für später
 
 - Teilen, Punkt senden, Standort (eigene Vorhaben; die Prüfung „darf dieser Nutzer diesen

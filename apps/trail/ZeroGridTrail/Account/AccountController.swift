@@ -41,7 +41,7 @@ enum AccountTexts {
         case "other_account_entry": return "Dieser Eintrag gehört schon zu einem anderen Konto auf diesem iPhone."
         case "other_account_on_device":
             return "Auf diesem iPhone liegen Touren des Kontos ‚\(account)‘. "
-                + "Ein anderes Konto lässt sich erst mit einer späteren Version anmelden."
+                + "Um ein anderes Konto anzumelden, zuerst dieses abmelden und die Touren vom iPhone löschen."
         case "server_not_found", "server_unsupported", "server_error":
             return "Der Server hat die Anfrage nicht angenommen."
         default: return "\(unknown) (\(code))"
@@ -109,6 +109,12 @@ final class AccountController: ObservableObject {
         fileprivate let request: AccountRequest
     }
 
+    /// „Sollen deine Touren auf diesem iPhone bleiben?“; `warning` names what
+    /// is not at the server yet, empty if everything is.
+    struct SignOutQuestion {
+        let warning: String
+    }
+
     /// A scanned code names another server than the one entered.
     struct ServerQuestion {
         let server: String
@@ -126,6 +132,16 @@ final class AccountController: ObservableObject {
     @Published var serverQuestion: ServerQuestion?
     /// A scanned invitation waits for the new password.
     @Published var scannedInvite: String?
+    /// "Abmelden" was tapped: keep the tours or delete them from the iPhone.
+    @Published var signOutQuestion: SignOutQuestion?
+    /// "Vom iPhone löschen" with something not at the server yet: asked a second time.
+    @Published var removalQuestion: SignOutQuestion?
+
+    /// The synchronisation of this account, for the page "Konto".
+    let sync: SyncController
+    /// The status changed after a sign-in or sign-out: the tours may have
+    /// changed hands or gone from the iPhone.
+    var onChanged: (() -> Void)?
 
     /// Stores the address of a scanned code as the server's address (the
     /// field "Server" in "Regionen"); false if it was not stored.
@@ -136,9 +152,10 @@ final class AccountController: ObservableObject {
     /// Counts what changed the status; an older reading than the newest is dropped.
     private var reads = 0
 
-    init(core: CoreApp, deviceName: String) {
+    init(core: CoreApp, deviceName: String, sync: SyncController) {
         self.core = core
         self.deviceName = deviceName
+        self.sync = sync
         status = try? core.accountStatus()
     }
 
@@ -270,6 +287,8 @@ final class AccountController: ObservableObject {
             switch result {
             case .success(let status):
                 self.status = status
+                removalQuestion = nil
+                onChanged?()
             case .failure(CoreError.ClaimNeeded(let tours, let routes, let flights, _)):
                 self.claim = ClaimQuestion(
                     text: AccountTexts.claim(
@@ -307,8 +326,62 @@ final class AccountController: ObservableObject {
 
     // MARK: Signing out
 
-    /// Tells the server to forget this iPhone; the tours and the account stay here.
-    func signOut() {
+    /// "Abmelden": first reads what is not at the server yet, then asks
+    /// whether the tours stay on this iPhone.
+    func askSignOut() {
+        guard !working else { return }
+        working = true
+        error = nil
+        let core = core
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try core.accountUnsynced() }
+            }.value
+            working = false
+            switch result {
+            case .success(let unsynced):
+                signOutQuestion = SignOutQuestion(warning: SyncTexts.unsynced(unsynced))
+            case .failure(let error):
+                self.error = AccountTexts.error(error, account: accountName)
+            }
+        }
+    }
+
+    /// "Behalten" signs out and keeps everything here; "Vom iPhone löschen"
+    /// asks a second time if something is not at the server yet.
+    func answerSignOut(_ question: SignOutQuestion, keep: Bool) {
+        signOutQuestion = nil
+        if keep {
+            signOut(keepEntries: true)
+        } else if question.warning.isEmpty {
+            signOut(keepEntries: false)
+        } else {
+            // One turn later: the first question is still closing, and an alert
+            // asked for meanwhile may not be shown at all.
+            let login = status?.login
+            Task { @MainActor [weak self] in
+                // Not if the account changed meanwhile.
+                guard let self, self.status?.login == login else { return }
+                self.removalQuestion = question
+            }
+        }
+    }
+
+    /// The page closed or the account changed: a second question not answered is not asked later.
+    func dropRemovalQuestion() {
+        removalQuestion = nil
+    }
+
+    /// The second answer before deleting what is not at the server yet.
+    func answerRemoval(_ question: SignOutQuestion, yes: Bool) {
+        removalQuestion = nil
+        if yes { signOut(keepEntries: false) }
+    }
+
+    /// Tells the server to forget this iPhone. `keepEntries`: the tours and
+    /// the account stay here; otherwise everything of the account goes from
+    /// the iPhone (not while a recording runs).
+    private func signOut(keepEntries: Bool) {
         guard !working else { return }
         working = true
         error = nil
@@ -316,18 +389,22 @@ final class AccountController: ObservableObject {
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 Result { () throws -> AccountStatus in
-                    try core.accountSignOut()
+                    try core.accountSignOut(keepEntries: keepEntries)
                     return try core.accountStatus()
                 }
             }.value
             working = false
             reads += 1
             switch result {
-            case .success(let status): self.status = status
+            case .success(let status):
+                self.status = status
             case .failure(let error):
                 self.error = AccountTexts.error(error, account: accountName)
                 refresh()
             }
+            // Also after a failure: part of it may have happened.
+            removalQuestion = nil
+            onChanged?()
         }
     }
 

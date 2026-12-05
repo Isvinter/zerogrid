@@ -35,4 +35,25 @@ pub enum SyncError {
     Unsupported,
     #[error("the server answered with status {0}")]
     Server(u16),
+    /// The server has accounts but no synchronisation (older server).
+    #[error("the server does not synchronise")]
+    NoSync,
+    /// A device clock is more than a day ahead.
+    #[error("the clock of this device is more than a day ahead")]
+    ClockAhead,
+    #[error("the checksum of the file does not match")]
+    ChecksumMismatch,
+    #[error("the server has no space left")]
+    ServerFull,
+    #[error("the file is too large")]
+    TooLarge,
+    /// Stopped because the caller asked for it.
+    #[error("stopped on request")]
+    Cancelled,
+    /// A local file could not be read or written.
+    #[error("a local file could not be read or written")]
+    LocalFile,
+    /// A fetched file could not be written: this device has no space left.
+    #[error("this device has no space left")]
+    DeviceFull,
 }

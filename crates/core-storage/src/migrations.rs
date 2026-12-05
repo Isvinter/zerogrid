@@ -223,6 +223,24 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         cursor INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL, last_login_at INTEGER
     ) STRICT;
     ",
+    // 10: synchronisation of tours through a server
+    "
+    -- The file of a synchronised entry: what the server names for it, and whether
+    -- this device and the server hold its bytes. For `points` \"held\" means that
+    -- the points in track_points are those of this file.
+    CREATE TABLE sync_files (
+        item_id BLOB NOT NULL, role TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL,
+        held INTEGER NOT NULL, at_server INTEGER NOT NULL, wanted INTEGER NOT NULL,
+        failed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (item_id, role)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX sync_files_sha ON sync_files (sha256);
+    -- An entry the server refused at this `rev`; counts while the entry still has it.
+    CREATE TABLE sync_problems (
+        item_id BLOB PRIMARY KEY NOT NULL, rev INTEGER NOT NULL, reason TEXT NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    ALTER TABLE accounts ADD COLUMN last_sync_at INTEGER;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -387,7 +405,7 @@ mod tests {
             assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
         }
 
-        migrate(&mut conn).unwrap();
+        migrate_to(&mut conn, 9).unwrap();
         assert_eq!(schema_version(&conn).unwrap(), 9);
         let after = snapshot(&conn);
         let mut expected = Vec::new();
@@ -420,5 +438,64 @@ mod tests {
             .collect();
         added.sort_unstable();
         assert_eq!(added, ["index|tracks_owner", "table|accounts"]);
+    }
+
+    #[test]
+    fn migration_10_only_adds() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tracks (id, name, activity, state, created_at, updated_at, rev,
+                     synced_rev, owner)
+                 VALUES (x'01', 'Tour', 'hike', 'finished', 5, 6, 3, 2, x'0a');
+             INSERT INTO track_media (id, track_id, kind, source, file, created_at, updated_at)
+                 VALUES (x'03', x'01', 'photo', 'camera', 'media/a.jpg', 5, 6);
+             INSERT INTO accounts (user_id, login, display, server, device_id, token, verifier,
+                     cursor, added_at, last_login_at)
+                 VALUES (x'0a', 'alex', 'Alex', 'http://192.0.2.1', x'0b', 't', 'v', 7, 5, 6);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+        for table in ["tracks", "track_media", "accounts"] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 10);
+        let after = snapshot(&conn);
+        let mut expected = Vec::new();
+        for row in &before {
+            if row.starts_with("table|accounts|") {
+                // The statement SQLite keeps names the new column, nothing else changed.
+                let altered = after
+                    .iter()
+                    .find(|r| r.starts_with("table|accounts|"))
+                    .unwrap();
+                assert_eq!(&altered.replacen(", last_sync_at INTEGER", "", 1), row);
+                expected.push(altered.clone());
+            } else if row.starts_with("accounts: ") {
+                // An old row keeps its values; it was never synchronised.
+                expected.push(format!("{row},Null"));
+            } else {
+                expected.push(row.clone());
+            }
+        }
+        for row in &expected {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+        let mut added: Vec<String> = after
+            .iter()
+            .filter(|r| !expected.contains(r))
+            .map(|r| r.split('|').take(2).collect::<Vec<_>>().join("|"))
+            .collect();
+        added.sort_unstable();
+        assert_eq!(
+            added,
+            [
+                "index|sync_files_sha",
+                "table|sync_files",
+                "table|sync_problems"
+            ]
+        );
     }
 }

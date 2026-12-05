@@ -10,6 +10,7 @@ use crate::StorageError;
 use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
 use crate::scope::{Scope, refuse_foreign};
+use crate::sync::local_change;
 use crate::transaction::atomic;
 
 /// Life cycle of a track.
@@ -257,6 +258,17 @@ impl Storage {
             return Ok(());
         }
         let tx = atomic(&mut self.conn)?;
+        // What the synchronisation stored of it and of its media would name
+        // files of the purged entries.
+        for table in ["sync_files", "sync_problems"] {
+            tx.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE item_id = ?1
+                         OR item_id IN (SELECT id FROM track_media WHERE track_id = ?1)"
+                ),
+                [id],
+            )?;
+        }
         tx.execute("DELETE FROM track_media WHERE track_id = ?1", [id])?;
         tx.execute(
             "DELETE FROM track_points WHERE segment_id IN
@@ -284,9 +296,10 @@ impl Storage {
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             &format!(
-                "UPDATE tracks SET stats_json = ?2, ended_at = ?3, updated_at = ?4,
-                 activity = COALESCE(?5, activity), rev = rev + 1
+                "UPDATE tracks SET stats_json = ?2, ended_at = ?3,
+                 activity = COALESCE(?5, activity), {}
                  WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?4"),
                 self.scope.owns("owner")
             ),
             params![
@@ -309,8 +322,10 @@ impl Storage {
             tx.execute("DELETE FROM track_points WHERE segment_id = ?1", [segment])?;
             if !segment_ids.contains(segment) {
                 tx.execute(
-                    "UPDATE track_media SET segment_id = NULL, updated_at = ?2, rev = rev + 1
-                     WHERE segment_id = ?1",
+                    &format!(
+                        "UPDATE track_media SET segment_id = NULL, {} WHERE segment_id = ?1",
+                        local_change("?2")
+                    ),
                     params![segment, now_ms],
                 )?;
                 tx.execute("DELETE FROM track_segments WHERE id = ?1", [segment])?;
@@ -381,7 +396,7 @@ impl Storage {
             return Err(StorageError::NotFound(track));
         }
         tx.execute(
-            "UPDATE tracks SET updated_at = ?2, rev = rev + 1 WHERE id = ?1",
+            &format!("UPDATE tracks SET {} WHERE id = ?1", local_change("?2")),
             params![track, now_ms],
         )?;
         tx.commit()?;
@@ -427,8 +442,9 @@ impl Storage {
         self.update_track(
             track,
             &format!(
-                "UPDATE tracks SET state = ?2, ended_at = ?3, updated_at = ?4, rev = rev + 1
+                "UPDATE tracks SET state = ?2, ended_at = ?3, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?4"),
                 self.scope.owns("owner")
             ),
             params![track, state.as_str(), ended_at, now_ms],
@@ -444,8 +460,9 @@ impl Storage {
         self.update_track(
             track,
             &format!(
-                "UPDATE tracks SET stats_json = ?2, updated_at = ?3, rev = rev + 1
+                "UPDATE tracks SET stats_json = ?2, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?3"),
                 self.scope.owns("owner")
             ),
             params![track, stats_to_json(stats)?, now_ms],
@@ -463,8 +480,9 @@ impl Storage {
         self.update_track(
             track,
             &format!(
-                "UPDATE tracks SET activity = ?2, stats_json = ?3, updated_at = ?4, rev = rev + 1
+                "UPDATE tracks SET activity = ?2, stats_json = ?3, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?4"),
                 self.scope.owns("owner")
             ),
             params![track, activity.as_str(), stats_to_json(stats)?, now_ms],
@@ -480,8 +498,9 @@ impl Storage {
         self.update_track(
             track,
             &format!(
-                "UPDATE tracks SET name = ?2, updated_at = ?3, rev = rev + 1
+                "UPDATE tracks SET name = ?2, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?3"),
                 self.scope.owns("owner")
             ),
             params![track, name, now_ms],
@@ -495,8 +514,9 @@ impl Storage {
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             &format!(
-                "UPDATE tracks SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
-                 WHERE id = ?1 AND deleted_at IS NULL AND {owns}"
+                "UPDATE tracks SET deleted_at = ?2, {}
+                 WHERE id = ?1 AND deleted_at IS NULL AND {owns}",
+                local_change("?2")
             ),
             params![track, now_ms],
         )?;
@@ -504,8 +524,11 @@ impl Storage {
             return Err(StorageError::NotFound(track));
         }
         tx.execute(
-            "UPDATE track_media SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
-             WHERE track_id = ?1 AND deleted_at IS NULL",
+            &format!(
+                "UPDATE track_media SET deleted_at = ?2, {}
+                 WHERE track_id = ?1 AND deleted_at IS NULL",
+                local_change("?2")
+            ),
             params![track, now_ms],
         )?;
         tx.execute(
@@ -866,7 +889,7 @@ fn last_point_time(track: &Track) -> Option<i64> {
         .max()
 }
 
-fn insert_segment(
+pub(crate) fn insert_segment(
     tx: &Connection,
     id: Uuid,
     track: Uuid,
@@ -889,7 +912,7 @@ fn insert_segment(
     insert_points(tx, id, 0, &segment.points)
 }
 
-fn insert_points(
+pub(crate) fn insert_points(
     conn: &Connection,
     segment: Uuid,
     first_seq: i64,
@@ -914,7 +937,7 @@ fn insert_points(
     Ok(())
 }
 
-fn stats_to_json(stats: &TrackStats) -> Result<String, StorageError> {
+pub(crate) fn stats_to_json(stats: &TrackStats) -> Result<String, StorageError> {
     serde_json::to_string(stats).map_err(|e| StorageError::Corrupt(e.to_string()))
 }
 

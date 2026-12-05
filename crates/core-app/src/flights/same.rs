@@ -15,7 +15,6 @@ use super::import::{apply_recording, create_flight, data_of, read_original};
 use super::logbook::{edited, next_edit};
 use super::{duration_s, flight_detail, flight_span, recording_info};
 use crate::app::{Shared, now_ms};
-use crate::media::media_details;
 use crate::{App, AppError};
 
 impl App {
@@ -287,7 +286,7 @@ fn can_be_opened(storage: &Storage, id: Uuid) -> Result<bool, AppError> {
     let open = || {
         let is_listed = storage.track(id)?.state == TrackState::Finished;
         let track = storage.load_track(id)?;
-        media_details(storage, id)?;
+        storage.list_media(id)?;
         Ok(flight_detail(storage, id, &track)?.is_some() && is_listed)
     };
     match open() {
