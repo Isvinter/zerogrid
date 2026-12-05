@@ -348,6 +348,30 @@ pub async fn account_remove_device(handle: AppHandle, device_id: Uuid) -> Comman
     .await
 }
 
+/// Removes the open account with all it owns from this device, once the
+/// password is right: it is checked like at `account_unlock` (same codes, and
+/// wrong tries count the same), and only then is anything removed.
+fn remove_account(app: &App, password: &str) -> Result<(), AppError> {
+    let user = app
+        .accounts()?
+        .current
+        .ok_or(AppError::NotSignedIn)?
+        .user_id;
+    app.unlock(user, password)?;
+    app.remove_account_from_device()
+}
+
+/// Removes the open account from this device, after `account-changed` goes
+/// out with the new overview. `busy` while a recording runs or entries are
+/// still being saved. The password is never logged nor part of an error.
+#[tauri::command]
+pub async fn account_remove(handle: AppHandle, password: String) -> CommandResult<()> {
+    blocking(handle, move |handle| {
+        change_account(handle, |app| remove_account(app, &password))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn account_device_code(handle: AppHandle) -> CommandResult<DeviceCode> {
     blocking(handle, |handle| {
@@ -433,6 +457,7 @@ mod tests {
             AppError::WrongPassword,
             AppError::NoLocalPassword,
             AppError::Storage(StorageError::OtherOwner),
+            AppError::NotFetchedYet,
         ];
         errors.extend(sync.into_iter().map(AppError::Sync));
         errors
@@ -472,6 +497,7 @@ mod tests {
             "bad_address",
             "busy",
             "other_account_entry",
+            "not_fetched_yet",
         ] {
             assert!(unique.contains(wanted), "{wanted}");
         }
@@ -612,6 +638,66 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let app = App::open(&dir.join("outdoor.sqlite"), Arc::new(Quiet)).unwrap();
         (app, dir)
+    }
+
+    /// An account on the device that no server is asked about: the address
+    /// differs from the one the access was issued for, so the password is
+    /// checked with the verifier on the device.
+    fn with_account(name: &str, password: &str) -> (App, PathBuf) {
+        use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
+
+        let dir = std::env::temp_dir().join(format!("base-account-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("outdoor.sqlite");
+        let argon = Argon2::new(
+            Algorithm::Argon2id,
+            Version::V0x13,
+            Params::new(8, 1, 1, None).unwrap(),
+        );
+        let verifier = argon
+            .hash_password_with_salt(password.as_bytes(), b"0123456789abcdef")
+            .unwrap()
+            .to_string();
+        let mut storage = core_storage::Storage::open(&path).unwrap();
+        storage
+            .save_account(&core_storage::AccountRow {
+                user_id: ALEX,
+                login: "alex".into(),
+                display: "Alex".into(),
+                server: "http://alex.invalid".into(),
+                device_id: Uuid::from_u128(0xd1),
+                token: Some("token".into()),
+                verifier: Some(verifier),
+                cursor: 0,
+                added_at: 1,
+                last_login_at: None,
+                last_sync_at: None,
+            })
+            .unwrap();
+        drop(storage);
+        (App::open(&path, Arc::new(Quiet)).unwrap(), dir)
+    }
+
+    #[test]
+    fn remove_needs_the_password() {
+        let (app, dir) = with_account("remove", "correct horse battery");
+        // Nobody is signed in yet: nothing to remove.
+        let fails = |password: &str| account_error(remove_account(&app, password).unwrap_err());
+        assert_eq!(fails("correct horse battery").code, "not_signed_in");
+        app.unlock(ALEX, "correct horse battery").unwrap();
+        let wrong = fails("wrong horse battery");
+        assert_eq!(wrong.code, "wrong_password");
+        assert!(!format!("{wrong:?}{}", wrong.message).contains("wrong horse"));
+        let overview = app.accounts().unwrap();
+        assert_eq!(overview.accounts.len(), 1, "the account stays");
+        assert!(overview.current.is_some());
+        remove_account(&app, "correct horse battery").unwrap();
+        let overview = app.accounts().unwrap();
+        assert!(overview.accounts.is_empty());
+        assert!(overview.current.is_none());
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

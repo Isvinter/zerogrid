@@ -14,6 +14,7 @@ mod media;
 mod publish;
 mod selftest;
 mod share;
+mod sync;
 mod tiles;
 mod tours;
 mod transfer;
@@ -233,6 +234,11 @@ fn main() -> ExitCode {
             account::account_remove_device,
             account::account_device_code,
             account::account_change_password,
+            account::account_remove,
+            sync::sync_status,
+            sync::sync_now,
+            sync::sync_states,
+            sync::account_unsynced,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,

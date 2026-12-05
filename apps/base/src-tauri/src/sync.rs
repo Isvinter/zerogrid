@@ -1,0 +1,131 @@
+//! Synchronisation of tours in Base: what the page asks of it and what it is
+//! told. The core runs the rounds by itself; these commands only read its
+//! state or ask for a round now. Base never pauses the core and never says
+//! the connection is metered (`sync_pause`, `sync_set_unmetered` are Trail's).
+//!
+//! Listener calls arrive on a thread of the core: [`status_event`] and
+//! [`tours_event`] only build a payload, nothing here calls back into the app.
+
+use std::collections::HashMap;
+
+use core_app::{App, SyncState, SyncStatus, Unsynced};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+use crate::account::run_read;
+use crate::error::CommandResult;
+use crate::share::blocking;
+
+/// Sent with the [`SyncStatus`] whenever the state of the synchronisation changes.
+pub const STATUS_EVENT: &str = "sync:status";
+/// Sent with [`ToursTaken`] when a round took tours from the server.
+pub const TOURS_EVENT: &str = "sync:tours";
+
+/// The tours a round took from the server (changed, new, deleted, or files
+/// arrived). Only tours of the signed-in account: the runner syncs no other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ToursTaken {
+    pub tracks: Vec<Uuid>,
+}
+
+pub fn tours_event(tracks: &[Uuid]) -> ToursTaken {
+    ToursTaken {
+        tracks: tracks.to_vec(),
+    }
+}
+
+/// The phase, the problem of the last round and what is still to do.
+#[tauri::command]
+pub async fn sync_status(handle: AppHandle) -> CommandResult<SyncStatus> {
+    blocking(handle, |handle| {
+        Ok(run_read(&handle.state::<App>(), |app| app.sync_status())?)
+    })
+    .await
+}
+
+/// A round as soon as possible; also retries files that failed.
+#[tauri::command]
+pub async fn sync_now(handle: AppHandle) -> CommandResult<()> {
+    blocking(handle, |handle| {
+        handle.state::<App>().sync_now();
+        Ok(())
+    })
+    .await
+}
+
+/// The state of every tour of the open account, by the id of the tour.
+#[tauri::command]
+pub async fn sync_states(handle: AppHandle) -> CommandResult<HashMap<Uuid, SyncState>> {
+    blocking(handle, |handle| {
+        Ok(run_read(&handle.state::<App>(), |app| app.sync_states())?)
+    })
+    .await
+}
+
+/// What of the open account is not at the server yet.
+#[tauri::command]
+pub async fn account_unsynced(handle: AppHandle) -> CommandResult<Unsynced> {
+    blocking(handle, |handle| {
+        Ok(run_read(&handle.state::<App>(), |app| {
+            app.account_unsynced()
+        })?)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use core_app::{SyncPhase, SyncProblem};
+    use core_storage::SyncBacklog;
+
+    use super::*;
+
+    #[test]
+    fn status_serialises_in_snake_case() {
+        let status = SyncStatus {
+            phase: SyncPhase::Retrying,
+            last_ok_ms: Some(1_700_000_000_000),
+            problem: Some(SyncProblem::Unreachable),
+            backlog: SyncBacklog {
+                entries: 2,
+                uploads: 1,
+                downloads: 0,
+                elsewhere: 3,
+                problems: 0,
+            },
+            held_back: 4,
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({
+                "phase": "retrying",
+                "last_ok_ms": 1_700_000_000_000_i64,
+                "problem": "unreachable",
+                "backlog": {
+                    "entries": 2, "uploads": 1, "downloads": 0, "elsewhere": 3, "problems": 0
+                },
+                "held_back": 4,
+            })
+        );
+    }
+
+    #[test]
+    fn the_tours_event_names_the_tracks() {
+        let id = Uuid::from_u128(7);
+        assert_eq!(
+            serde_json::to_value(tours_event(&[id])).unwrap(),
+            serde_json::json!({ "tracks": [id.to_string()] })
+        );
+    }
+
+    #[test]
+    fn states_are_keyed_by_track_in_snake_case() {
+        let id = Uuid::from_u128(9);
+        let states = HashMap::from([(id, SyncState::Incomplete)]);
+        assert_eq!(
+            serde_json::to_value(&states).unwrap(),
+            serde_json::json!({ id.to_string(): "incomplete" })
+        );
+    }
+}
