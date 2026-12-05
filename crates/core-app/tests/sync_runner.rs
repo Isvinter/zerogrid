@@ -794,12 +794,18 @@ fn fetch_track_brings_the_photos() {
     let world = World::new("fetch-track");
     let heard = heard();
     let (_base, trail, tour, photo) = tour_from_base(&world, &heard);
+    heard.clear_tours();
     trail.sync_fetch_track(tour, false).unwrap();
     wait_until("the photo in Trail", || {
         file_state(&trail, tour, photo) == FileState::Here
     });
     let path = trail.media_path(photo).unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"a photo from Base");
+    // The round took no entry, only the file: the tour is told all the same,
+    // so that a view showing it reads it again.
+    wait_until("the tour told after its file arrived", || {
+        heard.tours().contains(&tour)
+    });
 }
 
 #[test]

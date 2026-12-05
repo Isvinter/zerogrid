@@ -53,6 +53,8 @@ pub(crate) struct AppStore {
     fetch_all: bool,
     /// Files above this size are never offered for upload.
     max_file_bytes: u64,
+    /// The tours whose points or media files arrived in this round.
+    arrived: Vec<Uuid>,
 }
 
 /// A store error for a full disk says only that, so that the runner can tell it.
@@ -96,7 +98,26 @@ impl AppStore {
             user,
             fetch_all,
             max_file_bytes: MAX_FILE_BYTES,
+            arrived: Vec::new(),
         }
+    }
+
+    /// The tours whose points or media files arrived since the last call:
+    /// they changed for whoever shows them, although no entry was taken.
+    pub(crate) fn take_arrived(&mut self) -> Vec<Uuid> {
+        std::mem::take(&mut self.arrived)
+    }
+
+    /// The tours these file rows belong to.
+    fn tours_of(&self, points: &[SyncFile], files: &[SyncFile]) -> Vec<Uuid> {
+        let mut tours: Vec<Uuid> = points.iter().map(|row| row.item).collect();
+        if let Ok(inner) = self.inner() {
+            let media = files
+                .iter()
+                .filter_map(|row| inner.storage.sync_media(row.item).ok());
+            tours.extend(media.map(|medium| medium.record.track_id));
+        }
+        tours
     }
 
     /// With a lower limit than the server's, for tests.
@@ -698,6 +719,8 @@ impl Store for AppStore {
             self.file_arrived(sha256, &files, &part)?;
         }
         let _ = std::fs::remove_file(&part);
+        let tours = self.tours_of(&points, &files);
+        self.arrived.extend(tours);
         Ok(())
     }
 

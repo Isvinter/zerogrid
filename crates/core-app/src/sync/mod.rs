@@ -249,7 +249,7 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
         .map_err(RoundError::from)
         .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
     match result {
-        Ok(report) => finished(shared, user, &report),
+        Ok(report) => finished(shared, user, &report, store.take_arrived()),
         Err(RoundError::Sync(SyncError::Cancelled)) => {
             Outcome::new(SyncPhase::Idle, None, Then::Again)
         }
@@ -267,7 +267,7 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
 }
 
 /// A round that went well: when, and which tours it took.
-fn finished(shared: &Shared, user: Uuid, report: &Report) -> Outcome {
+fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Vec<Uuid>) -> Outcome {
     let tours = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
@@ -278,7 +278,7 @@ fn finished(shared: &Shared, user: Uuid, report: &Report) -> Outcome {
         // more at the next round, which affects only deletions never sent.
         let _ = inner.storage.set_account_synced_at(user, now_ms());
         match open {
-            true => tours_of(&inner.storage, report),
+            true => tours_of(&inner.storage, report, arrived),
             false => Vec::new(),
         }
     };
@@ -290,8 +290,9 @@ fn finished(shared: &Shared, user: Uuid, report: &Report) -> Outcome {
     }
 }
 
-/// The tours the round took or revived, media as their tour, each once.
-fn tours_of(storage: &Storage, report: &Report) -> Vec<Uuid> {
+/// The tours the round took or revived, media as their tour, and those whose
+/// files arrived, each once.
+fn tours_of(storage: &Storage, report: &Report, arrived: Vec<Uuid>) -> Vec<Uuid> {
     let mut tours: Vec<Uuid> = report
         .touched
         .iter()
@@ -301,6 +302,7 @@ fn tours_of(storage: &Storage, report: &Report) -> Vec<Uuid> {
             _ => None,
         })
         .collect();
+    tours.extend(arrived);
     tours.sort_unstable();
     tours.dedup();
     tours
