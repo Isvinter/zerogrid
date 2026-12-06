@@ -1148,7 +1148,9 @@ impl Storage {
             "item_id IN ({tracks}) OR item_id IN ({media}) OR item_id IN ({routes})
              OR item_id IN (SELECT id FROM flight_recordings WHERE owner = ?1)
              OR (item_id IN (SELECT item_id FROM sync_awaited WHERE owner = ?1)
-                 AND item_id NOT IN (SELECT id FROM flight_recordings))"
+                 AND item_id NOT IN (SELECT id FROM flight_recordings)
+                 AND item_id NOT IN (SELECT item_id FROM sync_awaited
+                     WHERE owner <> ?1 AND problem IS NULL))"
         );
         let files: Vec<String> = {
             let mut stmt = tx.prepare(&format!(

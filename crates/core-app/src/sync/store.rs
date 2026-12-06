@@ -242,11 +242,12 @@ impl AppStore {
         let mut out = Vec::new();
         for (kind, id) in ids {
             // One entry at a time under the lock, read at the `rev` it is sent with.
-            let draft = {
-                // Before the lock of the app.
-                let _files = (*kind == SyncKind::Recording).then(|| self.shared.flight_files());
-                let mut inner = self.inner()?;
-                entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+            let draft = match kind {
+                SyncKind::Recording => self.draft_recording(*id)?,
+                _ => {
+                    let mut inner = self.inner()?;
+                    entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+                }
             };
             let (mut local, path, prev) = match draft {
                 Ok(Draft::Ready(local)) => {
@@ -299,6 +300,29 @@ impl AppStore {
             }
         }
         Ok(out)
+    }
+
+    /// The entry of a changed recording. Its original is hashed under
+    /// `Shared::flight_files` only, before the lock of the app.
+    fn draft_recording(&self, id: Uuid) -> Result<Result<Draft, StorageError>, StoreError> {
+        let _files = self.shared.flight_files();
+        let sha256 = match self.inner()?.storage.sync_recording(id) {
+            Ok(row) => row.sha256,
+            Err(e) => return Ok(Err(e)),
+        };
+        let original = originals::verified_size(self.data_dir(), id, &sha256);
+        let mut inner = self.inner()?;
+        let mark = match inner.storage.sync_mark(SyncKind::Recording, id) {
+            Ok(Some(mark)) => mark,
+            Ok(None) => return Ok(Err(StorageError::NotFound(id))),
+            Err(e) => return Ok(Err(e)),
+        };
+        Ok(recording::draft_hashed(
+            &mut inner.storage,
+            id,
+            mark,
+            original,
+        ))
     }
 
     /// Whether the entry of a file lives: a track, a route, or a medium of a

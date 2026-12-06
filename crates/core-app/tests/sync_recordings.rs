@@ -494,3 +494,62 @@ fn interrupted_download_resumes() {
     assert_eq!(fs::read(original(&world.b_dir, &igc)).unwrap(), igc);
     assert_eq!(flights(&world.b)[0].id, flight_id_of(id));
 }
+
+/// An original replaced by `damaged` before its first round: never sent,
+/// one problem, no traffic; imported again, it goes up and the problem ends.
+fn damaged_original(name: &str, damaged: &[u8]) {
+    let world = World::new(name);
+    imported(&world.b, &gaggle());
+    let id = id_of(&gaggle());
+    fs::write(original(&world.b_dir, &gaggle()), damaged).unwrap();
+    world.round(&world.b);
+    assert!(world.server_item(id).is_none(), "{name}");
+    assert_eq!(problems(&world.b), 1, "{name}");
+    for _ in 0..2 {
+        let start = world.server.log_lines().len();
+        let report = world.round(&world.b);
+        assert_eq!(
+            (report.pushed, report.uploaded, report.downloaded),
+            (0, 0, 0),
+            "{name}: {report:?}"
+        );
+        let requests = world.requests_since(start);
+        let moved = requests
+            .iter()
+            .filter(|l| l.contains("POST /api/v1/sync/push") || l.contains("/api/v1/files/"));
+        assert_eq!(moved.count(), 0, "{name}: {requests:?}");
+        assert_eq!(problems(&world.b), 1, "{name}");
+    }
+
+    // The right file again.
+    let again = world
+        .b
+        .import_flight_bytes(&gaggle(), "x.igc", FlightMode::Default)
+        .unwrap();
+    assert!(matches!(again, FlightImport::Known { .. }), "{again:?}");
+    let report = world.round(&world.b);
+    assert_eq!(
+        (report.pushed, report.uploaded),
+        (1, 1),
+        "{name}: {report:?}"
+    );
+    assert_eq!(problems(&world.b), 0, "{name}");
+    let item = world.server_item(id).unwrap();
+    assert_eq!(
+        item.files,
+        [FileRef {
+            present: true,
+            ..igc_ref(&gaggle())
+        }]
+    );
+    assert_eq!(fs::read(world.stored(&item.files[0])).unwrap(), gaggle());
+    assert!(synced(&world, id));
+}
+
+#[test]
+fn damaged_original_is_a_problem_until_imported_again() {
+    let same_length: Vec<u8> = gaggle().iter().map(|b| b ^ 1).collect();
+    damaged_original("recording-damaged-same", &same_length);
+    let gaggle = gaggle();
+    damaged_original("recording-damaged-short", &gaggle[..gaggle.len() / 2]);
+}

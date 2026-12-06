@@ -139,6 +139,15 @@ pub(crate) fn exists(data_dir: &Path, id: Uuid) -> bool {
     path(data_dir, id).symlink_metadata().is_ok()
 }
 
+/// The size of the original of a recording, if it is there as the file of
+/// `sha256`: neither missing, nor changed, nor cut short.
+pub(crate) fn verified_size(data_dir: &Path, id: Uuid, sha256: &[u8; 32]) -> Option<u64> {
+    let bytes = read(&path(data_dir, id)).ok()?;
+    let fits =
+        bytes.len() as u64 <= MAX_IGC_BYTES && &crate::transfer::wire::sha256(&bytes) == sha256;
+    fits.then_some(bytes.len() as u64)
+}
+
 /// The size of the original of a recording, if it is a file there.
 pub(crate) fn size(data_dir: &Path, id: Uuid) -> Option<u64> {
     let meta = fs::symlink_metadata(path(data_dir, id)).ok()?;

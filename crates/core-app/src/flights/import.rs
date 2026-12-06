@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use core_maps::RegionStore;
-use core_storage::{Aborted, FlightRow, Presence, RecordingRow, Scope, Storage, StorageError};
+use core_storage::{
+    Aborted, FlightRow, Presence, RecordingRow, Scope, Storage, StorageError, SyncKind,
+};
 use core_track::{Activity, Segment, Track, TrackPoint, TrackStats};
 use flight_core::flight_data::{FlightData, altitude_source, flight_data};
 use flight_core::flight_recording::FlightRecording;
@@ -151,6 +153,13 @@ pub(crate) fn import_flight_in(
             let mut inner = shared.inner_as(owner);
             let storage = &mut inner.storage;
             settled(data_dir, storage, |_| Ok(()))?;
+            // Read anew for the server: a problem for its missing original is over.
+            match storage.touch_synced(SyncKind::Recording, id, now_ms()) {
+                Ok(()) => shared.changed_locally(),
+                // Without an account.
+                Err(StorageError::NotFound(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
             let now = storage.recording(id)?.filter(|now| !now.deleted);
             let flight = now.and_then(|now| now.flight);
             return Ok(FlightImport::Known { flight });

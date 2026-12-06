@@ -44,14 +44,30 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 
 /// The entry of a changed recording as it goes to the server: what its row
 /// says, its time from its mark, and its original as the file `igc`. A live
-/// one whose original is not here and whose file the server's state does not
-/// name cannot be sent: it gets a problem and is left out
-/// ([`StorageError::NotFound`]).
+/// one whose original is not here as the file of its SHA (missing, changed or
+/// cut short) and whose file the server's state does not name cannot be
+/// sent: it gets a problem and is left out ([`StorageError::NotFound`]).
+///
+/// Hashes the original under the caller's locks; `AppStore` hashes it before
+/// it takes the lock of the app and calls [`draft_hashed`].
 pub(super) fn draft_recording(
     storage: &mut Storage,
     data_dir: &Path,
     id: Uuid,
     mark: SyncMark,
+) -> Result<Draft, StorageError> {
+    let sha256 = storage.sync_recording(id)?.sha256;
+    let original = files::verified_size(data_dir, id, &sha256);
+    draft_hashed(storage, id, mark, original)
+}
+
+/// Like [`draft_recording`]; `original` is the size of the original if it
+/// hashed to the recording's SHA just before, else `None`.
+pub(super) fn draft_hashed(
+    storage: &mut Storage,
+    id: Uuid,
+    mark: SyncMark,
+    original: Option<u64>,
 ) -> Result<Draft, StorageError> {
     let row = storage.sync_recording(id)?;
     let mut item = Item {
@@ -66,15 +82,17 @@ pub(super) fn draft_recording(
     };
     if !row.deleted {
         let prev = storage.sync_file(id, ROLE_IGC)?;
-        let file = match (files::size(data_dir, id), prev) {
+        let file = match (original, prev) {
             (Some(size), prev) => {
                 let held = held_file(id, ROLE_IGC, row.sha256, size, prev.as_ref());
                 storage.put_sync_file(&held)?;
                 file_ref(ROLE_IGC, &row.sha256, size)
             }
-            // Not here (any more), but named by the server's state.
-            (None, Some(prev)) => file_ref(ROLE_IGC, &prev.sha256, prev.size),
-            (None, None) => {
+            // Not here as it was (any more), but named by the server's state.
+            (None, Some(prev)) if prev.at_server || !prev.held => {
+                file_ref(ROLE_IGC, &prev.sha256, prev.size)
+            }
+            (None, _) => {
                 storage.set_sync_problem(id, mark.rev, MISSING_FILE)?;
                 return Err(StorageError::NotFound(id));
             }

@@ -1160,3 +1160,24 @@ fn a_problem_replaces_what_was_awaited() {
     drop(conn);
     remove(path);
 }
+
+#[test]
+fn purge_leaves_what_another_account_awaits() {
+    let (mut db, path) = file_db("purge-awaited");
+    let shared = Uuid::from_u128(1);
+    db.await_recording(shared, "flug.igc").unwrap();
+    db.put_sync_file(&igc(shared, false, true)).unwrap();
+    db.with_scope(Scope::Owner(kim()), |db| {
+        db.await_recording(shared, "flug.igc").unwrap();
+    });
+
+    db.purge_owner(alex()).unwrap();
+    db.set_scope(Scope::Owner(kim()));
+    assert_eq!(
+        db.sync_file(shared, "igc").unwrap(),
+        Some(igc(shared, false, true))
+    );
+    assert_eq!(db.sync_downloads().unwrap().len(), 1);
+    drop(db);
+    remove(path);
+}
