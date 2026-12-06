@@ -18,6 +18,7 @@ use core_track::Activity;
 use uuid::Uuid;
 
 use super::files::{file_ref, media_name, place, safe_ext, sha_of, track_points};
+use super::route::draft_route;
 use crate::media::{MEDIA_DIR, is_media_path, not_held};
 use crate::receive::sync_dir;
 
@@ -37,7 +38,7 @@ fn corrupt(e: serde_json::Error) -> StorageError {
     StorageError::Corrupt(e.to_string())
 }
 
-/// The entry of a changed track or medium as it goes to the server.
+/// The entry of a changed track, medium or route as it goes to the server.
 pub(super) fn draft(
     storage: &mut Storage,
     kind: SyncKind,
@@ -49,6 +50,7 @@ pub(super) fn draft(
     match kind {
         SyncKind::Track => draft_track(storage, id, mark),
         SyncKind::Media => draft_media(storage, id, mark),
+        SyncKind::Route => draft_route(storage, id, mark),
     }
 }
 
@@ -254,7 +256,7 @@ pub(super) struct Taken {
 }
 
 impl Taken {
-    fn only(took: Took) -> Taken {
+    pub(super) fn only(took: Took) -> Taken {
         Taken {
             took,
             remove: Vec::new(),
@@ -278,7 +280,7 @@ fn may_take_track(storage: &Storage, cx: &Context<'_>, id: Uuid) -> Result<bool,
 }
 
 /// Writing refused for this entry, as nothing here may take it: skipped.
-fn skipped_if_refused(
+pub(super) fn skipped_if_refused(
     put: Result<PutSynced, StorageError>,
 ) -> Result<Option<PutSynced>, StorageError> {
     match put {
@@ -308,7 +310,7 @@ pub(super) fn not_taken(
     Ok(Taken::only(Took::Skipped))
 }
 
-fn took(put: PutSynced) -> Took {
+pub(super) fn took(put: PutSynced) -> Took {
     match put {
         PutSynced::Done => Took::Done,
         PutSynced::Changed => Took::Changed,
@@ -318,7 +320,7 @@ fn took(put: PutSynced) -> Took {
 
 /// Runs `work` in one transaction: the entry and the rows of its files are
 /// written together or not at all.
-fn atomically<T>(
+pub(super) fn atomically<T>(
     storage: &mut Storage,
     work: impl FnOnce(&mut Storage) -> Result<T, StorageError>,
 ) -> Result<T, StorageError> {

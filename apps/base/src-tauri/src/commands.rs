@@ -195,9 +195,14 @@ pub async fn route_save(
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     name: String,
+    request: PlanRequest,
+    over: Option<Uuid>,
 ) -> CommandResult<RouteRecord> {
     let _job = accounts.job();
-    Ok(app.save_planned_route(&name)?)
+    // `route_not_shown`: the core plans another route than `request`, the
+    // one on the page; nothing was written. `over`: the saved route the page
+    // stands for; if the core has another one loaded, a new route is stored.
+    Ok(app.save_planned_route_over(&name, &request, over)?)
 }
 
 #[tauri::command]
@@ -205,9 +210,10 @@ pub async fn route_save_new(
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     name: String,
+    request: PlanRequest,
 ) -> CommandResult<RouteRecord> {
     let _job = accounts.job();
-    Ok(app.save_planned_route_as_new(&name)?)
+    Ok(app.save_planned_route_as_new(&name, &request)?)
 }
 
 #[tauri::command]
@@ -219,6 +225,45 @@ pub async fn routes_list(app: State<'_, App>) -> CommandResult<Vec<RouteRecord>>
 #[tauri::command]
 pub async fn route_load(app: State<'_, App>, id: Uuid) -> CommandResult<RoutePlan> {
     Ok(app.saved_route(id)?.for_display(DISPLAY_SAMPLES))
+}
+
+/// The planned route of the core and the saved route it stands for.
+#[derive(Serialize)]
+pub struct PlannedRoute {
+    /// `None` once the planned route no longer stands for a saved one, as
+    /// after a change from elsewhere to a route edited here.
+    id: Option<Uuid>,
+    plan: RoutePlan,
+}
+
+/// What the core plans now; `None` if no route is planned. The page asks
+/// after a round took the route it has loaded. Reading it tells the core
+/// that the screen shows it: call it only to show it.
+#[tauri::command]
+pub async fn route_planned(app: State<'_, App>) -> CommandResult<Option<PlannedRoute>> {
+    // The plan first: a round that changes either after these reads tells
+    // the page again.
+    let plan = app.planned_route();
+    let id = app.loaded_route();
+    Ok(plan.map(|plan| PlannedRoute {
+        id,
+        plan: plan.for_display(DISPLAY_SAMPLES),
+    }))
+}
+
+/// The saved route the planned route stands for. Unlike `route_planned`, no
+/// look at a plan the planner followed: the page asks it to decide.
+#[tauri::command]
+pub async fn route_loaded(app: State<'_, App>) -> CommandResult<Option<Uuid>> {
+    Ok(app.loaded_route())
+}
+
+/// The planned route stays, but no longer stands for the saved one: the
+/// next "save" stores a new route.
+#[tauri::command]
+pub async fn route_detach(app: State<'_, App>) -> CommandResult<()> {
+    app.detach_planned_route();
+    Ok(())
 }
 
 #[tauri::command]

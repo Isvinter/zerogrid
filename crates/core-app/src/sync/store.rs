@@ -13,12 +13,13 @@ use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
-use core_sync::content::{MEDIA_FORMAT, TRACK_FORMAT};
+use core_sync::content::{MEDIA_FORMAT, ROUTE_FORMAT, TRACK_FORMAT};
 use core_sync::items::{
-    FileRef, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS, ServerItem, sha_hex,
+    FileRef, KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_PLAN, ROLE_POINTS, ServerItem,
+    sha_hex,
 };
 use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
@@ -27,12 +28,15 @@ use core_sync::store::{
 use core_track::TrackPoint;
 use uuid::Uuid;
 
+use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use super::richer;
+use super::route::{self, route_plan_file};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::media::{is_media_path, remove_media_files_named};
 use crate::receive::sync_dir;
+use crate::routes::NewPlan;
 
 /// The text of the error of a store whose disk is full.
 pub(super) const DEVICE_FULL: &str = "no space left on this device";
@@ -40,7 +44,7 @@ pub(super) const DEVICE_FULL: &str = "no space left on this device";
 const GONE: &str = "the account is not on this device";
 
 /// The reason of a problem of an entry whose file cannot be read.
-const MISSING_FILE: &str = "missing_file";
+pub(super) const MISSING_FILE: &str = "missing_file";
 /// The reason of a problem of an entry whose file the server would not take.
 const TOO_LARGE: &str = "too_large";
 
@@ -55,6 +59,8 @@ pub(crate) struct AppStore {
     max_file_bytes: u64,
     /// The tours whose points or media files arrived in this round.
     arrived: Vec<Uuid>,
+    /// The routes whose entry or plan this round took.
+    arrived_routes: Vec<Uuid>,
 }
 
 /// A store error for a full disk says only that, so that the runner can tell it.
@@ -79,6 +85,7 @@ fn kind_of(kind: &str) -> Option<SyncKind> {
     match kind {
         KIND_TRACK => Some(SyncKind::Track),
         KIND_MEDIA => Some(SyncKind::Media),
+        KIND_ROUTE => Some(SyncKind::Route),
         _ => None,
     }
 }
@@ -87,6 +94,7 @@ fn kind_of(kind: &str) -> Option<SyncKind> {
 fn kind_of_role(role: &str) -> SyncKind {
     match role {
         ROLE_POINTS => SyncKind::Track,
+        ROLE_PLAN => SyncKind::Route,
         _ => SyncKind::Media,
     }
 }
@@ -99,6 +107,7 @@ impl AppStore {
             fetch_all,
             max_file_bytes: MAX_FILE_BYTES,
             arrived: Vec::new(),
+            arrived_routes: Vec::new(),
         }
     }
 
@@ -106,6 +115,14 @@ impl AppStore {
     /// they changed for whoever shows them, although no entry was taken.
     pub(crate) fn take_arrived(&mut self) -> Vec<Uuid> {
         std::mem::take(&mut self.arrived)
+    }
+
+    /// The routes whose entry or plan this round took, each once; emptied by the call.
+    pub(crate) fn take_arrived_routes(&mut self) -> Vec<Uuid> {
+        let mut routes = std::mem::take(&mut self.arrived_routes);
+        routes.sort_unstable();
+        routes.dedup();
+        routes
     }
 
     /// The tours these file rows belong to.
@@ -145,13 +162,21 @@ impl AppStore {
         &self.shared.data_dir
     }
 
-    /// Called at the start of each round: while the account has never
-    /// completed a round on this device, deletions never sent count as
-    /// synchronised and stay here (see
+    /// Called at the start of each round. First the account is raised to
+    /// what this version synchronises ([`SYNC_LEVEL`], see
+    /// [`Storage::raise_sync_level`]): once, its cursor goes back to 0, so
+    /// that the round fetches anew what an older version read past, and
+    /// routes deleted here before they were synchronised count as such.
+    /// Then, while the account has never completed a round on this device,
+    /// deletions never sent count as synchronised and stay here (see
     /// [`Storage::mark_unsent_deletions_synced`]). What another device still
     /// has comes back instead of being deleted there.
     pub(crate) fn before_round(&self) -> Result<(), StoreError> {
         let mut inner = self.inner()?;
+        inner
+            .storage
+            .raise_sync_level(self.user, SYNC_LEVEL)
+            .map_err(err)?;
         let first = inner
             .storage
             .account(self.user)
@@ -232,8 +257,8 @@ impl AppStore {
         Ok(out)
     }
 
-    /// Whether the entry of a file lives: a track, or a medium of a track,
-    /// neither of them deleted.
+    /// Whether the entry of a file lives: a track, a route, or a medium of a
+    /// track, neither of them deleted.
     fn alive(storage: &Storage, row: &SyncFile) -> Result<bool, StorageError> {
         let kind = kind_of_role(&row.role);
         let Some(mark) = storage.sync_mark(kind, row.item)? else {
@@ -242,7 +267,7 @@ impl AppStore {
         if mark.deleted {
             return Ok(false);
         }
-        if kind == SyncKind::Track {
+        if kind != SyncKind::Media {
             return Ok(true);
         }
         let track = storage.sync_media(row.item)?.record.track_id;
@@ -351,6 +376,58 @@ impl AppStore {
             self.shared.sync.refused_points(track, sha256);
         }
         Ok(())
+    }
+
+    /// The plan of routes arrived: it becomes theirs if it reads as a plan
+    /// the planner can work on (see [`route::take_arrived_plan`]). Read and
+    /// checked without the lock, against the `rev` of each route from
+    /// before the reading. A route loaded in the planner of the open account
+    /// follows or is detached (see
+    /// [`crate::routes::HeldPlanner::new_plan`]), decided under the locks
+    /// the plan is written with. Returns the routes that took it.
+    fn plan_arrived(&self, rows: &[SyncFile], part: &Path) -> Result<Vec<Uuid>, StoreError> {
+        let mut seen = Vec::new();
+        {
+            let inner = self.inner()?;
+            for row in rows {
+                let mark = inner.storage.sync_mark(SyncKind::Route, row.item);
+                if let Some(mark) = mark.map_err(err)? {
+                    seen.push((row, mark.rev));
+                }
+            }
+        }
+        let plan = route::read_plan_file(part);
+        let mut taken = Vec::new();
+        for (row, rev) in seen {
+            // In the order of `guide/app.rs`: the guidance before `inner`.
+            let guide = self.shared.guide.lock();
+            let guide = guide.unwrap_or_else(PoisonError::into_inner);
+            let mut inner = self.inner()?;
+            let open = inner.app_scope() == Scope::Owner(self.user);
+            let mut planner = open.then(|| self.shared.routing.hold());
+            let what = match (&planner, plan.as_deref()) {
+                (Some(planner), Some(arrived)) => {
+                    let stored = inner.storage.route_plan(row.item).ok();
+                    planner.new_plan(row.item, stored.as_deref(), arrived, guide.is_some())
+                }
+                _ => NewPlan::Untouched,
+            };
+            match route::take_arrived_plan(&mut inner.storage, row, rev, plan.as_deref()) {
+                Ok(true) => {
+                    taken.push(row.item);
+                    // A plan is followed only while no guidance runs (decided
+                    // under the guide slot held here), so there is no guide to
+                    // set anew: one started right after this is built on the
+                    // followed plan and stays as it was started.
+                    if let Some(planner) = planner.as_mut() {
+                        planner.apply(what);
+                    }
+                }
+                Ok(false) | Err(StorageError::NotFound(_)) => {}
+                Err(e) => return Err(err(e)),
+            }
+        }
+        Ok(taken)
     }
 
     /// The file of media arrived: each gets its own copy in the media folder.
@@ -465,6 +542,7 @@ impl Store for AppStore {
         let known = match kind {
             SyncKind::Track => TRACK_FORMAT,
             SyncKind::Media => MEDIA_FORMAT,
+            SyncKind::Route => ROUTE_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -495,16 +573,29 @@ impl Store for AppStore {
             _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
             SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Route => route::take_route(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
             took,
             remove,
             package,
         } = taken.map_err(err)?;
+        // Under the lock it was written with; only the open account's planner.
+        if kind == SyncKind::Route
+            && remote.deleted
+            && took == Took::Done
+            && inner.app_scope() == Scope::Owner(self.user)
+        {
+            self.shared.routing.unload(remote.id);
+        }
         // Only once the rows no longer name them.
         remove_media_files_named(&shared.data_dir, &remove);
         if let Some(track) = package {
             shared.delete_package(track);
+        }
+        drop(inner);
+        if kind == SyncKind::Route && matches!(took, Took::Done | Took::Revived) {
+            self.arrived_routes.push(remote.id);
         }
         Ok(took)
     }
@@ -608,7 +699,7 @@ impl Store for AppStore {
                 jobs.push(FileJob {
                     sha256: row.sha256,
                     size: row.size,
-                    large: row.role != ROLE_POINTS,
+                    large: row.role == ROLE_FILE,
                     force: false,
                 });
             }
@@ -623,6 +714,14 @@ impl Store for AppStore {
                 // file does not fit and the entry is hashed again.
                 let bytes = track_points(&self.inner()?.storage, row.item).map_err(err)?;
                 if &sha_of(&bytes) == sha256 {
+                    return Ok(Box::new(Cursor::new(bytes)));
+                }
+                continue;
+            }
+            if row.role == ROLE_PLAN {
+                // Encoded anew, as the points of a track.
+                let bytes = route_plan_file(&self.inner()?.storage, row.item).map_err(err)?;
+                if let Some(bytes) = bytes.filter(|bytes| &sha_of(bytes) == sha256) {
                     return Ok(Box::new(Cursor::new(bytes)));
                 }
                 continue;
@@ -677,12 +776,22 @@ impl Store for AppStore {
     }
 
     fn downloads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
-        let inner = self.inner()?;
+        let mut inner = self.inner()?;
         let mut jobs: Vec<FileJob> = Vec::new();
         let mut index: HashMap<[u8; 32], usize> = HashMap::new();
         for row in inner.storage.sync_downloads().map_err(err)? {
             // Files of deleted entries come back with their entry.
             if skip.contains(&row.sha256) || !Self::alive(&inner.storage, &row).map_err(err)? {
+                continue;
+            }
+            // Named larger than any plan: never fetched, a problem like a
+            // file that failed (also again after "Jetzt abgleichen").
+            if row.role == ROLE_PLAN && row.size > route::MAX_PLAN_FILE_BYTES {
+                let failed = SyncFile {
+                    failed: true,
+                    ..row
+                };
+                inner.storage.put_sync_file(&failed).map_err(err)?;
                 continue;
             }
             match index.get(&row.sha256) {
@@ -692,7 +801,7 @@ impl Store for AppStore {
                     jobs.push(FileJob {
                         sha256: row.sha256,
                         size: row.size,
-                        large: row.role != ROLE_POINTS,
+                        large: row.role == ROLE_FILE,
                         force: row.wanted >= 2,
                     });
                 }
@@ -710,10 +819,16 @@ impl Store for AppStore {
     fn downloaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
         let part = self.part_path(sha256)?;
         let rows = self.rows(sha256, false)?;
-        let (points, files): (Vec<SyncFile>, Vec<SyncFile>) =
+        let (points, rest): (Vec<SyncFile>, Vec<SyncFile>) =
             rows.into_iter().partition(|row| row.role == ROLE_POINTS);
+        let (plans, files): (Vec<SyncFile>, Vec<SyncFile>) =
+            rest.into_iter().partition(|row| row.role == ROLE_PLAN);
         if !points.is_empty() {
             self.points_arrived(&points, &part)?;
+        }
+        if !plans.is_empty() {
+            let routes = self.plan_arrived(&plans, &part)?;
+            self.arrived_routes.extend(routes);
         }
         if !files.is_empty() {
             self.file_arrived(sha256, &files, &part)?;

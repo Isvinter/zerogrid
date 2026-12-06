@@ -536,6 +536,12 @@ export interface Totals {
   failed_legs: number;
 }
 
+/** The planned route of the core; `id` is `null` once it stands for no saved route. */
+export interface PlannedRoute {
+  id: string | null;
+  plan: RoutePlan;
+}
+
 export interface RoutePlan {
   format: number;
   request: PlanRequest;
@@ -888,12 +894,29 @@ export const api = {
   routeClear: () => invoke<void>("route_clear"),
   /** Starts afresh: the next "save" stores a new route. */
   routeNew: () => invoke<void>("route_new"),
-  /** Overwrites the route loaded or saved last; otherwise stores a new one. */
-  routeSave: (name: string) => invoke<RouteRecord>("route_save", { name }),
-  routeSaveNew: (name: string) => invoke<RouteRecord>("route_save_new", { name }),
+  /**
+   * Overwrites the route loaded or saved last; otherwise stores a new one.
+   * `request` is the route on the page; if the core plans another one,
+   * nothing is written and the error code is `route_not_shown`. `over` is
+   * the saved route the page stands for (`null`: none); if the core has
+   * another one loaded, it overwrites none and stores a new route.
+   */
+  routeSave: (name: string, request: PlanRequest, over: string | null) =>
+    invoke<RouteRecord>("route_save", { name, request, over }),
+  routeSaveNew: (name: string, request: PlanRequest) => invoke<RouteRecord>("route_save_new", { name, request }),
   routesList: () => invoke<RouteRecord[]>("routes_list"),
   routeLoad: (id: string) => invoke<RoutePlan>("route_load", { id }),
   routeDelete: (id: string) => invoke<void>("route_delete", { id }),
+  /** The saved route the core's plan stands for; unlike `routePlanned`, it does not count as seeing the plan. */
+  routeLoaded: () => invoke<string | null>("route_loaded"),
+  /**
+   * The route the core plans now, and the saved one it stands for; `null` if
+   * none is planned. Reading it tells the core that the screen shows it:
+   * call it only to show it.
+   */
+  routePlanned: () => invoke<PlannedRoute | null>("route_planned"),
+  /** The planned route stays, but no longer stands for a saved one: "save" stores a new route. */
+  routeDetach: () => invoke<void>("route_detach"),
   routeExportGpx: (name: string, path: string) => invoke<void>("route_export_gpx", { name, path }),
 
   shareStatus: () => invoke<ShareStatus>("share_status"),
@@ -994,6 +1017,9 @@ export const events = {
   /** A round took these tours from the server: changed, new, deleted, or files arrived. */
   onSyncTours: (handler: (tracks: string[]) => void): Promise<UnlistenFn> =>
     listen<{ tracks: string[] }>("sync:tours", (e) => handler(e.payload.tracks)),
+  /** A round took these routes from the server: changed, new, deleted, or their plan arrived. */
+  onSyncRoutes: (handler: (routes: string[]) => void): Promise<UnlistenFn> =>
+    listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
 };
 
 export function isCommandError(e: unknown): e is CommandError {

@@ -540,10 +540,10 @@ struct TracksList<Header: View>: View {
     }
 }
 
-/// The sign of a tour's synchronisation, as in Base; none without an account
-/// (and for flights, which are not synchronised yet).
+/// The sign of a tour's or a route's synchronisation, as in Base; none without
+/// an account (and for flights, which are not synchronised yet).
 struct SyncBadge: View {
-    /// `TrackSummary.sync`.
+    /// `TrackSummary.sync` or `SavedRoute.sync`.
     let state: String
     let trackId: String
 

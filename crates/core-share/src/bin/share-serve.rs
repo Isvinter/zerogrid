@@ -131,14 +131,15 @@ fn run(args: Args) -> Result<(), String> {
                 options: RouteOptions::default(),
             })
             .collect();
-        app.plan_route(&PlanRequest {
+        let request = PlanRequest {
             waypoints,
             legs,
             stage_ends: Vec::new(),
-        })
-        .map_err(|e| format!("planning {name}: {e}"))?;
+        };
+        app.plan_route(&request)
+            .map_err(|e| format!("planning {name}: {e}"))?;
         let saved = app
-            .save_planned_route(&name)
+            .save_planned_route(&name, &request)
             .map_err(|e| format!("saving {name}: {e}"))?;
         println!("route {} {name}", saved.id);
     }

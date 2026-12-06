@@ -970,6 +970,7 @@ mod tests {
             added_at: 1,
             last_login_at: None,
             last_sync_at: None,
+            sync_level: 1,
         };
         let mut inner = shared.inner();
         let claimed = inner.storage.transaction(|storage| {

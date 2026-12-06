@@ -66,7 +66,7 @@ export function accountErrorText(e: unknown): string {
 }
 
 /**
- * "Noch nicht am Server: 2 Touren, 1 Route (…). Das geht dabei verloren.",
+ * "Noch nicht am Server: 2 Touren, 1 Route. Das geht dabei verloren.",
  * counts of 0 left out; empty if nothing would be lost.
  */
 export function unsyncedWarning(unsynced: Unsynced): string {

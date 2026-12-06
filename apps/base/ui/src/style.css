@@ -99,9 +99,10 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 #track-list .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 #track-list .empty { color: var(--muted); cursor: default; background: none; }
 /* The sign of a tour's sync state, at the right of its line. */
-#track-list .tour-sync { flex: none; display: grid; place-items: center; color: var(--muted); }
-#track-list .tour-sync[data-state="synced"] { color: var(--accent); }
-#track-list .tour-sync[data-state="error"] { color: var(--danger); }
+/* The sign of the sync state, in the tour list and the route list. */
+:is(#track-list, #route-list) .tour-sync { flex: none; display: grid; place-items: center; color: var(--muted); }
+:is(#track-list, #route-list) .tour-sync[data-state="synced"] { color: var(--accent); }
+:is(#track-list, #route-list) .tour-sync[data-state="error"] { color: var(--danger); }
 #track-list li.selected .tour-sync { color: var(--selected-text); }
 #tours .row { justify-content: flex-end; }
 .filters { display: flex; gap: 6px; margin-bottom: 8px; }
@@ -236,9 +237,10 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 #route-list li { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
 #route-list li:hover { background: var(--bg); }
 #route-list li.empty { color: var(--muted); cursor: default; }
-#route-list .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#route-list .meta { color: var(--muted); white-space: nowrap; }
-#route-list button { padding: 0 6px; border: none; background: none; color: var(--danger); }
+/* The name tells routes apart: it keeps its width, the details give way first. */
+#route-list .name { flex: 0 1 auto; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#route-list .meta { flex: 1 1 0; min-width: 4em; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#route-list button { flex: none; padding: 0 6px; border: none; background: none; color: var(--danger); }
 .waypoint-marker {
   width: 24px; height: 24px; border-radius: 50%; background: #0b63ce; color: #fff; cursor: grab;
   border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);

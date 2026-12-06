@@ -25,6 +25,11 @@ pub enum AppError {
     RouteImport(String),
     #[error("no route is planned")]
     NoRoutePlanned,
+    /// "Save" was asked for a route on screen that is not the planned one:
+    /// a plan asked there was dropped, or a round put a newer plan in its
+    /// place. Nothing was written.
+    #[error("the planned route is not the one shown; nothing was saved")]
+    PlanNotShown,
     #[error("no map catalog is configured")]
     NoCatalog,
     #[error("no recording is in progress")]
@@ -147,6 +152,7 @@ impl AppError {
             AppError::RoutePlan(_) => "route_plan",
             AppError::RouteImport(_) => "route_import",
             AppError::NoRoutePlanned => "no_route_planned",
+            AppError::PlanNotShown => "route_not_shown",
             AppError::NoCatalog => "no_catalog",
             AppError::NoRecording => "no_recording",
             AppError::RecordingActive => "recording_active",

@@ -237,6 +237,8 @@ impl App {
                 }
             }
         };
+        // Every outcome wrote a route: it goes up soon, as any change here.
+        self.shared.changed_locally();
         // The planned route must follow the new version, or "save" would
         // write the old plan over it.
         let reloaded = if outcome != ImportOutcome::Copied && self.loaded_route() == Some(id) {

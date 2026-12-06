@@ -1,10 +1,10 @@
-//! Synchronisation of tours in Base: what the page asks of it and what it is
+//! Synchronisation of tours and routes in Base: what the page asks of it and what it is
 //! told. The core runs the rounds by itself; these commands only read its
 //! state or ask for a round now. Base never pauses the core and never says
 //! the connection is metered (`sync_pause`, `sync_set_unmetered` are Trail's).
 //!
-//! Listener calls arrive on a thread of the core: [`status_event`] and
-//! [`tours_event`] only build a payload, nothing here calls back into the app.
+//! Listener calls arrive on a thread of the core: [`tours_event`] and
+//! [`routes_event`] only build a payload, nothing here calls back into the app.
 
 use std::collections::HashMap;
 
@@ -35,6 +35,22 @@ pub fn tours_event(tracks: &[Uuid]) -> ToursTaken {
     }
 }
 
+/// Sent with [`RoutesTaken`] when a round took routes from the server.
+pub const ROUTES_EVENT: &str = "sync:routes";
+
+/// The routes a round took from the server (changed, new, deleted, or their
+/// plan arrived). Only routes of the signed-in account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoutesTaken {
+    pub routes: Vec<Uuid>,
+}
+
+pub fn routes_event(routes: &[Uuid]) -> RoutesTaken {
+    RoutesTaken {
+        routes: routes.to_vec(),
+    }
+}
+
 /// The phase, the problem of the last round and what is still to do.
 #[tauri::command]
 pub async fn sync_status(handle: AppHandle) -> CommandResult<SyncStatus> {
@@ -54,7 +70,7 @@ pub async fn sync_now(handle: AppHandle) -> CommandResult<()> {
     .await
 }
 
-/// The state of every tour of the open account, by the id of the tour.
+/// The state of every tour and route of the open account, by its id.
 #[tauri::command]
 pub async fn sync_states(handle: AppHandle) -> CommandResult<HashMap<Uuid, SyncState>> {
     blocking(handle, |handle| {
@@ -116,6 +132,16 @@ mod tests {
         assert_eq!(
             serde_json::to_value(tours_event(&[id])).unwrap(),
             serde_json::json!({ "tracks": [id.to_string()] })
+        );
+    }
+
+    #[test]
+    fn the_routes_event_names_the_routes() {
+        let id = Uuid::from_u128(8);
+        assert_eq!(ROUTES_EVENT, "sync:routes");
+        assert_eq!(
+            serde_json::to_value(routes_event(&[id])).unwrap(),
+            serde_json::json!({ "routes": [id.to_string()] })
         );
     }
 

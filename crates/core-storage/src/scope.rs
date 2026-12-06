@@ -72,15 +72,16 @@ impl Scope {
         )
     }
 
-    /// SQL condition that the entry whose id is in `column`, a track or a
-    /// medium, is synchronised in this scope. The files and problems of an
-    /// entry belong to the owner of its track.
+    /// SQL condition that the entry whose id is in `column`, a track, a
+    /// medium or a route, is synchronised in this scope. The files and
+    /// problems of an entry belong to the owner of its track or route.
     pub(crate) fn syncs_item(self, column: &str) -> String {
         format!(
-            "({column} IN (SELECT id FROM tracks WHERE {}) OR {column} IN
-                (SELECT id FROM track_media WHERE {}))",
-            self.syncs("owner"),
-            self.syncs_track("track_id")
+            "({column} IN (SELECT id FROM tracks WHERE {owns}) OR {column} IN
+                (SELECT id FROM track_media WHERE {}) OR {column} IN
+                (SELECT id FROM routes WHERE {owns}))",
+            self.syncs_track("track_id"),
+            owns = self.syncs("owner"),
         )
     }
 

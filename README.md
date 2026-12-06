@@ -564,10 +564,10 @@ wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-tim
 
 ### Konten
 
-Mit dem Eintrag `data` richtet der Server Konten und den Abgleich der Touren ein; ohne ihn
-bleibt er eine reine Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank
-`zerogrid.sqlite` mit Nutzern, Geräten und den abgeglichenen Einträgen (Touren, Fotos, Notizen).
-Unter `data/files/<Nutzer>/` liegen die Dateien dazu (Trackpunkte, Fotos), benannt nach ihrer
+Mit dem Eintrag `data` richtet der Server Konten und den Abgleich der Touren und Routen ein;
+ohne ihn bleibt er eine reine Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank
+`zerogrid.sqlite` mit Nutzern, Geräten und den abgeglichenen Einträgen (Touren, Fotos, Notizen,
+Routen). Unter `data/files/<Nutzer>/` liegen die Dateien dazu (Trackpunkte, Fotos, Routenpläne), benannt nach ihrer
 SHA-256; unter `data/incoming/` liegen angefangene Uploads. Datenbank und Dateien gehören
 zusammen: **Zu sichern ist der Ordner `data` als Ganzes**, nie nur die Datenbank oder nur die
 Dateien (am sichersten kopiert man ihn, während der Server gestoppt ist).
@@ -658,19 +658,29 @@ lässt sich das Übernommene nicht mehr öffnen (siehe [Konten](#konten)).
 
 ### Abgleich
 
-Ist ein Konto angemeldet, gleicht Base dessen Touren von selbst mit dem Server ab: jede Minute,
+Ist ein Konto angemeldet, gleicht Base dessen Touren und Routen von selbst mit dem Server ab: jede Minute,
 3 Sekunden nach einer Änderung hier und ohne Server alle 30 Sekunden bis 15 Minuten wieder. Was
 ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hierher und umgekehrt.
 
 - **Was abgeglichen wird:** Touren mit Namen, Track, Abschnitten, Fotos und Notizen (auch
-  Sprachnotizen), auch das Löschen. Base holt alle Fotos und Sprachnotizen selbst.
-- **Was noch nicht:** Routen und Flüge bleiben auf diesem Rechner und haben kein Zeichen.
+  Sprachnotizen) und gespeicherte Routen mit Namen und Plan, auch das Löschen. Base holt alle
+  Fotos und Sprachnotizen selbst. Eine Route erscheint auf einem anderen Gerät erst, wenn ihr
+  Plan dort angekommen ist.
+- **Was noch nicht:** Flüge bleiben auf diesem Rechner und haben kein Zeichen.
+- **Routen:** Dafür braucht es kein neues Serverprogramm, aber Base und Trail müssen beide in der
+  neuen Version laufen, damit Routen zwischen ihnen wandern. Ist die Route, die gerade im Planer
+  geladen ist, anderswo geändert worden, zeigt der Planer den neuen Plan, solange hier nichts an
+  ihr geändert wurde und keine Führung läuft. Sonst bleibt alles, wie es ist, und es erscheint
+  „Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue
+  Route an.“ (bzw. „… gelöscht.“); ein älterer Plan überschreibt nie einen neueren. In Trail gibt
+  es „Vom Desktop übernehmen“ nur, solange kein Konto auf dem iPhone ist, auch nicht nach
+  „Abmelden → Behalten“; mit Konto kommen die Routen über den Abgleich.
 - **Konto:** Unter Name und Server steht der Stand, z. B. „✓ abgeglichen vor 5 Minuten“,
   „Abgleich läuft …“ oder „Server nicht erreichbar – nächster Versuch von selbst“, darunter, was
   noch zu tun ist („2 Dateien werden noch geholt“ …) und wie viele Einträge ein Problem haben
   („1 Eintrag mit Problem – „Jetzt abgleichen“ versucht es erneut“). **Jetzt abgleichen** gleicht
   sofort ab und versucht dabei auch Dateien wieder, die nicht geholt werden konnten.
-- **Zeichen in der Liste:** rechts in der Zeile jeder Tour, mit Tooltip: Haken „Am Server“, Pfeil
+- **Zeichen in der Liste:** rechts in der Zeile jeder Tour und jeder Route, mit Tooltip: Haken „Am Server“, Pfeil
   nach oben „Wird hochgeladen“, Wolke mit Pfeil „Dateien noch nicht vollständig“, Ausrufezeichen
   „Abgleich fehlgeschlagen – siehe Konto“. Ohne Konto gibt es keine Zeichen.
 - **Gleichzeitig geändert:** Eine Tour lädt sich in der Liste und in der Ansicht neu, ohne dass
@@ -684,15 +694,15 @@ ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hi
 - **Konto entfernen:** **Konto → Dieses Konto von diesem Rechner entfernen** fragt nach dem
   Passwort und löscht dann alle Touren, Routen und Flüge des Kontos von diesem Rechner; was am
   Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog vorher, was dabei
-  verloren geht (Routen und Flüge immer, sie werden noch nicht abgeglichen).
+  verloren geht (Flüge immer, sie werden noch nicht abgeglichen).
 
-Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos auf den Server; dort muss
-genug Platz sein.
+Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
+Server; dort muss genug Platz sein.
 
 **Erster Abgleich vorhandener Daten** (Touren, die schon vor der Anmeldung auf mehreren Geräten
 lagen, etwa direkt an Base gesendet):
 
-- Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück.
+- Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück. Das gilt auch für Routen beim ersten Abgleich mit Routen: eine früher auf dem iPhone gelöschte Route, die in Base noch steht, kommt aufs iPhone zurück, und eine früher in Base gelöschte Route, die das iPhone noch hat, steht wieder in Base.
 - Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
 - Liegt dieselbe Aufzeichnung auf zwei Geräten mit verschieden genauen Punkten (etwa nach direktem Senden an Base), behält das Gerät mit den reicheren Punkten sie und lädt sie hoch; das andere bekommt sie. Die frühere Anlagezeit bleibt.
 
@@ -1026,7 +1036,8 @@ Netzwerk und auf die Kamera.
   wird. Der Start und die Karte brauchen nie ein Netz.
 
 **Routen vom Desktop übernehmen:** Im ganz hochgezogenen Bereich steht über den Routen
-**„Vom Desktop übernehmen“**. Die Liste zeigt je Route, was „Übernehmen“ täte: „Neu“,
+**„Vom Desktop übernehmen“**, solange kein Konto auf dem iPhone ist (mit Konto kommen die
+Routen über den [Abgleich](#abgleich)). Die Liste zeigt je Route, was „Übernehmen“ täte: „Neu“,
 „Aktuell“ (kein Knopf), „Am Desktop geändert“ (ersetzt die Fassung auf dem iPhone), „Auf dem
 iPhone gelöscht“ (holt sie zurück) oder „Auf dem iPhone geändert“. Im letzten Fall kommt die
 Desktop-Fassung als Kopie „… (Desktop)“ dazu, und die eigene Fassung bleibt.
@@ -1086,7 +1097,8 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
   auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich die Route ändert.
 - **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
   speichern“** legt eine neue an. Ganz hochgezogen steht die Liste „Routen“: Tippen lädt
-  eine Route, Wischen nach links bietet „Umbenennen“ und „Löschen“.
+  eine Route, Wischen nach links bietet „Umbenennen“ und „Löschen“. Mit Konto zeigt jede Zeile
+  das Zeichen ihres [Abgleichs](#abgleich).
 
 **Touren aufzeichnen:** Der rote Knopf rechts fragt nach der Sportart und startet. In der
 Leiste wechselt das Menü „Rad ▾“ die Sportart; jeder Wechsel beginnt einen Abschnitt. Bleibt

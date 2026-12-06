@@ -447,16 +447,16 @@ fn serves_app_content() {
     copy_dir(&mini_dir(), &package);
     app.install_local_region(&package).unwrap();
     let point = |lat, lon| LatLon { lat, lon };
-    app.plan_route(&PlanRequest {
+    let request = PlanRequest {
         waypoints: vec![point(47.572, 11.545), point(47.578, 11.555)],
         legs: vec![LegSpec {
             profile: Profile::Manual,
             options: RouteOptions::default(),
         }],
         stage_ends: Vec::new(),
-    })
-    .unwrap();
-    let saved = app.save_planned_route("Runde").unwrap();
+    };
+    app.plan_route(&request).unwrap();
+    let saved = app.save_planned_route("Runde", &request).unwrap();
 
     let server = start(app, ShareOptions::default());
     let agent = agent();

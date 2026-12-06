@@ -61,9 +61,9 @@ fn region_file_is_found_by_name() {
 fn shared_routes_skip_deleted() {
     let (app, _) = app_with_mini("share-routes");
     app.plan_route(&manual()).unwrap();
-    let first = app.save_planned_route_as_new("Eins").unwrap();
+    let first = app.save_planned_route_as_new("Eins", &manual()).unwrap();
     app.plan_route(&manual()).unwrap();
-    let second = app.save_planned_route_as_new("Zwei").unwrap();
+    let second = app.save_planned_route_as_new("Zwei", &manual()).unwrap();
     app.delete_route(first.id).unwrap();
 
     let routes = app.shared_routes().unwrap();
@@ -78,7 +78,7 @@ fn shared_routes_skip_deleted() {
 fn shared_route_carries_plan() {
     let (app, _) = app_with_mini("share-route");
     app.plan_route(&manual()).unwrap();
-    let saved = app.save_planned_route_as_new("Eins").unwrap();
+    let saved = app.save_planned_route_as_new("Eins", &manual()).unwrap();
 
     let route = app.shared_route(saved.id).unwrap();
 

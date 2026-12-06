@@ -37,7 +37,8 @@ struct SaveButtons: View {
             .buttonStyle(.bordered)
             .accessibilityIdentifier("route-save-new")
         }
-        .disabled(plan.plan == nil || plan.planning)
+        // Not while another route is about to be shown or a round of the loaded one is handled.
+        .disabled(plan.plan == nil || plan.planning || plan.replacing || plan.handlingRound)
         .alert(
             savingAsNew == true ? "Als neue Route speichern" : "Route speichern",
             isPresented: Binding(get: { savingAsNew != nil }, set: { if !$0 { savingAsNew = nil } })
@@ -61,7 +62,7 @@ struct SavedLists: View {
         if tracks.listShown {
             TracksList(tracks: tracks, transfer: transfer) { header }
         } else {
-            RoutesList(plan: plan, regions: regions, fromDesktop: fromDesktop) { header }
+            RoutesList(plan: plan, regions: regions, account: regions.account, fromDesktop: fromDesktop) { header }
         }
     }
 
@@ -87,6 +88,8 @@ struct SavedLists: View {
 struct RoutesList<Header: View>: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var regions: RegionsController
+    /// Whether an account is on this iPhone, also signed out with its entries kept.
+    @ObservedObject var account: AccountController
     /// Opens the list of the desktop's routes.
     let fromDesktop: () -> Void
     @ViewBuilder let header: () -> Header
@@ -95,20 +98,29 @@ struct RoutesList<Header: View>: View {
 
     var body: some View {
         Section {
-            Button("Vom Desktop übernehmen", action: fromDesktop)
-                .accessibilityIdentifier("routes-from-desktop")
+            // With an account the routes come by the synchronisation; one taken
+            // over from the desktop would go to the server as a change made here.
+            if (account.status?.state ?? "no_account") == "no_account" {
+                Button("Vom Desktop übernehmen", action: fromDesktop)
+                    .accessibilityIdentifier("routes-from-desktop")
+            }
             if plan.routes.isEmpty {
                 Text("Noch keine gespeicherten Routen")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(plan.routes.enumerated()), id: \.element.id) { index, route in
-                Button {
-                    plan.load(route)
-                } label: {
-                    row(route)
+                // One row; the sign beside the button, as for the tracks, so that the tests find it by itself.
+                HStack(spacing: 8) {
+                    Button {
+                        plan.load(route)
+                    } label: {
+                        row(route)
+                    }
+                    .accessibilityIdentifier("route-row-\(index + 1)")
+                    SyncBadge(state: route.sync, trackId: route.id)
+                        .onTapGesture { plan.load(route) }
                 }
-                .accessibilityIdentifier("route-row-\(index + 1)")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button("Löschen", role: .destructive) { plan.delete(route) }
                     Button("Umbenennen") { rename(route) }

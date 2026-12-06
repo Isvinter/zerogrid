@@ -50,7 +50,10 @@ impl Pair {
 
     fn plan_on_desktop(&self, points: &[(f64, f64)], name: &str) -> Uuid {
         self.desktop.plan_route(&request(points)).unwrap();
-        self.desktop.save_planned_route(name).unwrap().id
+        self.desktop
+            .save_planned_route(name, &request(points))
+            .unwrap()
+            .id
     }
 
     fn states(&self) -> Vec<RemoteRouteState> {
@@ -168,7 +171,12 @@ fn import_replaces_loaded_route_in_memory() {
     p.desktop
         .plan_route(&request(&[(10.0, 32.0), (30.0, 20.0), (50.0, 32.0)]))
         .unwrap();
-    p.desktop.save_planned_route("Tour").unwrap();
+    p.desktop
+        .save_planned_route(
+            "Tour",
+            &request(&[(10.0, 32.0), (30.0, 20.0), (50.0, 32.0)]),
+        )
+        .unwrap();
     p.publish();
     let imported = p.phone.import_route(id).unwrap();
     assert_eq!(imported.outcome, ImportOutcome::Replaced);
@@ -177,7 +185,8 @@ fn import_replaces_loaded_route_in_memory() {
     assert_eq!(p.phone.planned_route().unwrap().request.waypoints.len(), 3);
     assert_eq!(p.phone.loaded_route(), Some(id));
 
-    p.phone.save_planned_route("Tour").unwrap();
+    let shown = &imported.reloaded.as_ref().unwrap().request;
+    p.phone.save_planned_route("Tour", shown).unwrap();
     assert_eq!(p.phone.planned_route().unwrap().request.waypoints.len(), 3);
     p.phone.saved_route(id).unwrap();
     assert_eq!(p.phone.planned_route().unwrap().request.waypoints.len(), 3);
@@ -212,7 +221,7 @@ fn unsaved_edit_of_loaded_route_makes_copy() {
     assert_eq!(routes.iter().find(|r| r.id == id).unwrap().name, "Tour");
 
     // Saved, it is a change of the stored route as before.
-    p.phone.save_planned_route("Tour").unwrap();
+    p.phone.save_planned_route("Tour", &edited).unwrap();
     assert_eq!(p.states(), [RemoteRouteState::ChangedHere]);
 }
 

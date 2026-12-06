@@ -23,6 +23,7 @@ private final class Listener: CoreListener, @unchecked Sendable {
     let guidance = PassthroughSubject<GuidanceInfo?, Never>()
     let sync = PassthroughSubject<SyncInfo, Never>()
     let toursChanged = PassthroughSubject<[String], Never>()
+    let routesChanged = PassthroughSubject<[String], Never>()
 
     var progress: Progress? {
         get { lock.withLock { watcher } }
@@ -58,6 +59,11 @@ private final class Listener: CoreListener, @unchecked Sendable {
     /// A round took these tours from the server (changed, new, deleted, or files arrived).
     func onToursChanged(tracks: [String]) {
         DispatchQueue.main.async { self.toursChanged.send(tracks) }
+    }
+
+    /// A round took these routes from the server (changed, new, deleted, or their plan arrived).
+    func onRoutesChanged(routes: [String]) {
+        DispatchQueue.main.async { self.routesChanged.send(routes) }
     }
 }
 
@@ -137,6 +143,9 @@ final class CoreHost {
 
     /// The ids of the tours a round of the synchronisation took from the server, on the main thread.
     var toursChanges: AnyPublisher<[String], Never> { listener.toursChanged.eraseToAnyPublisher() }
+
+    /// The ids of the routes a round of the synchronisation took from the server, on the main thread.
+    var routesChanges: AnyPublisher<[String], Never> { listener.routesChanged.eraseToAnyPublisher() }
 
     /// The routing data of a region, as the core names it to the engine
     /// (`<regions>/<id>/routing.tar`).

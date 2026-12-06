@@ -28,6 +28,7 @@ impl CoreListener for Collect {
     fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
     fn on_sync(&self, _status: outdoor_core::SyncInfo) {}
     fn on_tours_changed(&self, _tracks: Vec<String>) {}
+    fn on_routes_changed(&self, _routes: Vec<String>) {}
 }
 
 struct Quiet;
@@ -184,7 +185,11 @@ fn import_route_over_http() {
         stage_ends: Vec::new(),
     };
     desktop.plan_route(&request).unwrap();
-    let id = desktop.save_planned_route("Runde").unwrap().id.to_string();
+    let id = desktop
+        .save_planned_route("Runde", &request)
+        .unwrap()
+        .id
+        .to_string();
 
     let (core, _) = phone("route");
     core.set_catalog_source(source).unwrap();

@@ -12,13 +12,15 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use common::{install_mini, open_with, temp_dir};
+use common::{install_mini, open_with, position, temp_dir};
 use core_app::testing::{SyncTiming, set_clock_offset_ms, set_sync_timing};
 use core_app::{
-    AccountsOverview, App, AppError, AppKind, AppListener, FileState, MediaInput, RecordingStatus,
-    RegionState, SessionState, SignIn, SyncPhase, SyncProblem, SyncState, SyncStatus,
+    AccountsOverview, App, AppError, AppKind, AppListener, FileState, LegSpec, MediaInput,
+    PlanRequest, RecordingStatus, RegionState, SessionState, SignIn, SyncPhase, SyncProblem,
+    SyncState, SyncStatus,
 };
 use core_location::{Fix, SourceStatus};
+use core_routing::{Profile, RouteOptions};
 use core_storage::{MediaKind, MediaSource, Scope, Storage, TrackState};
 use core_sync::client::AccountClient;
 use core_sync::items::{Item, sha_hex};
@@ -74,6 +76,8 @@ struct Heard {
 struct HeardState {
     statuses: Vec<SyncStatus>,
     tours: Vec<Uuid>,
+    /// Each call of `on_sync_routes`.
+    routes: Vec<Vec<Uuid>>,
     /// `on_sync` stops (and with it the round) at the first status this holds for.
     stop_at: Option<StopAt>,
     stopped: bool,
@@ -100,6 +104,10 @@ impl Heard {
 
     fn clear_tours(&self) {
         self.state().tours.clear();
+    }
+
+    fn routes(&self) -> Vec<Vec<Uuid>> {
+        self.state().routes.clone()
     }
 
     fn stop_when(&self, at: impl Fn(&SyncStatus) -> bool + Send + 'static) {
@@ -150,6 +158,10 @@ impl AppListener for Heard {
 
     fn on_sync_tours(&self, tracks: &[Uuid]) {
         self.state().tours.extend_from_slice(tracks);
+    }
+
+    fn on_sync_routes(&self, routes: &[Uuid]) {
+        self.state().routes.push(routes.to_vec());
     }
 }
 
@@ -1144,6 +1156,125 @@ fn tours_of_a_round_are_not_told_to_another_account() {
         Vec::<Uuid>::new(),
         "alex's tours told while kim is open"
     );
+}
+
+/// Plans and saves a new route through `points` with the profile `manual`.
+fn save_route(app: &App, points: &[(f64, f64)]) -> Uuid {
+    let legs = vec![
+        LegSpec {
+            profile: Profile::Manual,
+            options: RouteOptions::default(),
+        };
+        points.len() - 1
+    ];
+    let request = PlanRequest {
+        waypoints: points.iter().map(|&(c, r)| position(c, r)).collect(),
+        legs,
+        stage_ends: Vec::new(),
+    };
+    app.start_new_route();
+    app.plan_route(&request).unwrap();
+    app.save_planned_route_as_new("Runde", &request).unwrap().id
+}
+
+/// Whether the server holds the plan of route `id` of `login`.
+fn plan_at_the_server(world: &World, login: &str, id: Uuid) -> bool {
+    world
+        .item(login, id)
+        .is_some_and(|item| item.files.iter().all(|f| f.present))
+}
+
+/// Waits for a round of `app` begun after this call: what the listener was
+/// told of the rounds before has been told by then.
+fn next_round(app: &App, heard: &Heard) {
+    let told = heard.count();
+    app.sync_now();
+    wait_until("the next round", || heard.count() > told && idle(app));
+}
+
+#[test]
+fn routes_are_told_after_a_round() {
+    let world = World::new("told-routes");
+    let kim = world.add_user("kim");
+    world.add_user("alex");
+    let heard = heard();
+    let base = world.app("base", AppKind::Base, &heard);
+    quick(&base);
+    sign_in(&base, "kim", "Base");
+    base.lock().unwrap();
+    sign_in(&base, "alex", "Base");
+    wait_until("the first round", || idle(&base));
+
+    let trail = world.app("trail", AppKind::Trail, &self::heard());
+    quick(&trail);
+    trail.sync_resume();
+    sign_in(&trail, "alex", "Trail");
+    let route = save_route(&trail, &[(10.0, 32.0), (50.0, 32.0)]);
+    wait_until("the route with its plan at the server", || {
+        plan_at_the_server(&world, "alex", route)
+    });
+
+    // The route arrives with its plan: told once.
+    next_round(&base, &heard);
+    next_round(&base, &heard);
+    assert!(base.saved_routes().unwrap().iter().any(|r| r.id == route));
+    assert_eq!(heard.routes(), vec![vec![route]]);
+
+    // A round with a tour and no route tells of no route.
+    let tour = import(&trail);
+    wait_until("the tour at the server", || {
+        world.item("alex", tour).is_some()
+    });
+    next_round(&base, &heard);
+    next_round(&base, &heard);
+    assert_eq!(tracks(&base), vec![tour]);
+    assert_eq!(heard.routes(), vec![vec![route]]);
+
+    // Taken while alex is open, told only after kim was signed in: not told.
+    trail.rename_route(route, "Umbenannt").unwrap();
+    wait_until("the new name at the server", || {
+        world.item("alex", route).unwrap().data["name"] == "Umbenannt"
+    });
+    heard.stop_when(|s| s.phase == SyncPhase::Idle);
+    base.sync_now();
+    heard.wait_stopped();
+    let name = base.saved_routes().unwrap()[0].name.clone();
+    assert_eq!(name, "Umbenannt");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            base.lock().unwrap();
+            base.unlock(kim, PASSWORD).unwrap();
+            heard.open();
+        });
+    });
+    next_round(&base, &heard);
+    assert_eq!(
+        heard.routes(),
+        vec![vec![route]],
+        "alex's routes told while kim is open"
+    );
+}
+
+#[test]
+fn a_change_of_a_route_asks_for_a_round() {
+    let world = World::new("route-asks");
+    world.add_user("alex");
+    let app = world.app("base", AppKind::Base, &heard());
+    sign_in(&app, "alex", "Base");
+    core_app::testing::set_sync_manual(&app, true);
+    core_app::testing::take_sync_asked(&app);
+
+    let id = save_route(&app, &[(10.0, 32.0), (50.0, 32.0)]);
+    assert!(core_app::testing::take_sync_asked(&app), "save");
+    let loaded = app.saved_route(id).unwrap();
+    assert!(!core_app::testing::take_sync_asked(&app), "load");
+    let saved = app.save_planned_route("Runde", &loaded.request).unwrap();
+    assert_eq!(saved.id, id);
+    assert!(core_app::testing::take_sync_asked(&app), "save over");
+    app.rename_route(id, "Anders").unwrap();
+    assert!(core_app::testing::take_sync_asked(&app), "rename");
+    app.delete_route(id).unwrap();
+    assert!(core_app::testing::take_sync_asked(&app), "delete");
 }
 
 #[test]

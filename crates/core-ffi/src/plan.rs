@@ -1,14 +1,16 @@
 //! Route planning for the apps: profiles, computing and editing a plan, the
 //! saved routes, and Valhalla in the app as the core's router.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use core_app::{LegSpec, PlanRequest, RoutePlan, RouterFactory};
+use core_app::{LegSpec, PlanRequest, RoutePlan, RouterFactory, SyncState};
 use core_routing::{JsonEngine, JsonRouter, Profile, RouteOptions, Router, RoutingError};
 use core_storage::RouteRecord;
 use uuid::Uuid;
 
+use crate::sync::sync_name;
 use crate::{CoreApp, CoreError};
 
 /// Valhalla in the app (valhalla-mobile on iOS). The core builds the requests
@@ -202,6 +204,9 @@ pub struct SavedRoute {
     pub ascent_m: Option<f64>,
     pub updated_at_ms: i64,
     pub rev: i64,
+    /// Its synchronisation: empty without an account, else `synced`, `waiting`,
+    /// `incomplete` or `error`.
+    pub sync: String,
 }
 
 /// Samples of the elevation profile handed to the app; enough for a chart.
@@ -367,7 +372,7 @@ pub(crate) fn result_to(plan: &RoutePlan) -> PlanResult {
     }
 }
 
-fn saved_to(record: RouteRecord) -> SavedRoute {
+fn saved_to(record: RouteRecord, states: &HashMap<Uuid, SyncState>) -> SavedRoute {
     SavedRoute {
         id: record.id.to_string(),
         name: record.name,
@@ -376,12 +381,21 @@ fn saved_to(record: RouteRecord) -> SavedRoute {
         ascent_m: record.ascent_m,
         updated_at_ms: record.updated_at_ms,
         rev: record.rev,
+        sync: sync_name(states, record.id),
     }
 }
 
 pub(crate) fn route_id(id: &str) -> Result<Uuid, CoreError> {
     id.parse()
         .map_err(|_| failed("route_id", format!("not a route id: {id}")))
+}
+
+impl CoreApp {
+    /// The states of the synchronised entries; empty if they cannot be read:
+    /// the call they belong to has already done its work.
+    fn route_states(&self) -> HashMap<Uuid, SyncState> {
+        self.app.sync_states().unwrap_or_default()
+    }
 }
 
 #[uniffi::export]
@@ -439,22 +453,43 @@ impl CoreApp {
     }
 
     /// Overwrites the saved route loaded or saved last, or stores a new one.
-    pub fn save_route(&self, name: String) -> Result<SavedRoute, CoreError> {
-        Ok(saved_to(self.app.save_planned_route(&name)?))
+    /// `shown` is the request the screen shows, as given to `plan_route`;
+    /// if the core plans another one, nothing is written and the error is
+    /// `CoreError::PlanNotShown`.
+    pub fn save_route(&self, name: String, shown: PlanInput) -> Result<SavedRoute, CoreError> {
+        let record = self.app.save_planned_route(&name, &request_from(&shown)?)?;
+        Ok(saved_to(record, &self.route_states()))
     }
 
-    pub fn save_route_as_new(&self, name: String) -> Result<SavedRoute, CoreError> {
-        Ok(saved_to(self.app.save_planned_route_as_new(&name)?))
+    /// As `save_route`, but always as a new route.
+    pub fn save_route_as_new(
+        &self,
+        name: String,
+        shown: PlanInput,
+    ) -> Result<SavedRoute, CoreError> {
+        let record = self
+            .app
+            .save_planned_route_as_new(&name, &request_from(&shown)?)?;
+        Ok(saved_to(record, &self.route_states()))
     }
 
     /// Newest first.
     pub fn saved_routes(&self) -> Result<Vec<SavedRoute>, CoreError> {
-        Ok(self.app.saved_routes()?.into_iter().map(saved_to).collect())
+        let records = self.app.saved_routes()?;
+        let states = self.route_states();
+        Ok(records.into_iter().map(|r| saved_to(r, &states)).collect())
     }
 
     /// Loads a saved route; it becomes the planned route that "save" overwrites.
     pub fn load_route(&self, id: String) -> Result<PlanResult, CoreError> {
         Ok(result_to(&self.app.saved_route(route_id(&id)?)?))
+    }
+
+    /// The planned route as the core has it; `None` if there is none.
+    /// Reading it tells the core that the screen shows it: call it only to
+    /// show it.
+    pub fn planned_route(&self) -> Option<PlanResult> {
+        self.app.planned_route().map(|plan| result_to(&plan))
     }
 
     pub fn rename_route(&self, id: String, name: String) -> Result<(), CoreError> {

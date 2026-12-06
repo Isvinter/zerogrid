@@ -56,6 +56,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::RoutePlan(_)
         | AppError::RouteImport(_)
         | AppError::NoRoutePlanned
+        | AppError::PlanNotShown
         | AppError::NoCatalog
         | AppError::NoRecording
         | AppError::RecordingActive

@@ -67,6 +67,9 @@ pub trait CoreListener: Send + Sync {
     /// A round took these tours (ids) from the server: changed, new, deleted,
     /// or their files arrived. Called from a background thread.
     fn on_tours_changed(&self, tracks: Vec<String>);
+    /// A round took these routes (ids) from the server: changed, new, deleted,
+    /// or their plan arrived. Called from a background thread, with no lock held.
+    fn on_routes_changed(&self, routes: Vec<String>);
 }
 
 /// A failure, with a stable code for a translated message. The codes of the
@@ -90,6 +93,12 @@ pub enum CoreError {
         retry_after_s: u64,
         message: String,
     },
+    /// `route_not_shown`: "save" was asked for a route on screen that is not
+    /// the planned one (a plan asked there was dropped, or a round put a
+    /// newer plan in its place). Nothing was written.
+    PlanNotShown {
+        message: String,
+    },
 }
 
 impl CoreError {
@@ -99,6 +108,7 @@ impl CoreError {
             CoreError::Failed { code, .. } => code,
             CoreError::ClaimNeeded { .. } => "claim_needed",
             CoreError::TooManyAttempts { .. } => "too_many_attempts",
+            CoreError::PlanNotShown { .. } => "route_not_shown",
         }
     }
 
@@ -106,7 +116,8 @@ impl CoreError {
         match self {
             CoreError::Failed { message, .. }
             | CoreError::ClaimNeeded { message, .. }
-            | CoreError::TooManyAttempts { message, .. } => message,
+            | CoreError::TooManyAttempts { message, .. }
+            | CoreError::PlanNotShown { message } => message,
         }
     }
 }
@@ -135,6 +146,7 @@ impl From<AppError> for CoreError {
                     message,
                 }
             }
+            AppError::PlanNotShown => CoreError::PlanNotShown { message },
             error => CoreError::Failed {
                 code: code_of(&error).into(),
                 message,
@@ -169,6 +181,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::RoutePlan(_)
         | AppError::RouteImport(_)
         | AppError::NoRoutePlanned
+        | AppError::PlanNotShown
         | AppError::NoCatalog
         | AppError::NoRecording
         | AppError::RecordingActive
@@ -294,6 +307,10 @@ impl AppListener for Listener {
     fn on_sync_tours(&self, tracks: &[uuid::Uuid]) {
         self.0
             .on_tours_changed(tracks.iter().map(ToString::to_string).collect());
+    }
+    fn on_sync_routes(&self, routes: &[uuid::Uuid]) {
+        self.0
+            .on_routes_changed(routes.iter().map(ToString::to_string).collect());
     }
 }
 

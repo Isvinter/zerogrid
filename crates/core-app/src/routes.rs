@@ -65,7 +65,34 @@ pub(crate) struct Routing {
     /// that a plan finishing after a newer one does not replace it.
     generation: AtomicU64,
     /// The saved route the planned route belongs to: loaded or saved last.
-    loaded: Mutex<Option<Uuid>>,
+    loaded: Mutex<Loaded>,
+}
+
+/// The saved route the planned route belongs to, and whether the app has
+/// seen the plan the planner followed last.
+#[derive(Default)]
+pub(crate) struct Loaded {
+    id: Option<Uuid>,
+    /// The planner followed a plan of another device that the app has not
+    /// read yet ([`App::planned_route`]): its screen shows the plan before.
+    unseen: bool,
+}
+
+impl Loaded {
+    /// The route `id` is loaded, or none; anything followed before is moot.
+    fn set(&mut self, id: Option<Uuid>) {
+        *self = Loaded { id, unseen: false };
+    }
+
+    /// The app changes the planned route. A change from a screen that has
+    /// not seen the followed plan is built on the plan before: the route lets
+    /// go first, so that "save" stores a new route instead of writing the
+    /// old plan over the newer one.
+    fn app_changes_plan(&mut self) {
+        if self.unseen {
+            self.set(None);
+        }
+    }
 }
 
 impl Routing {
@@ -113,7 +140,7 @@ impl Routing {
         Ok(router)
     }
 
-    pub(crate) fn loaded(&self) -> MutexGuard<'_, Option<Uuid>> {
+    pub(crate) fn loaded(&self) -> MutexGuard<'_, Loaded> {
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -121,8 +148,12 @@ impl Routing {
         self.planned.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A plan is begun; its result counts if nothing newer happens meanwhile.
+    /// A plan asked by the app is begun; its result counts if nothing newer
+    /// happens meanwhile. Under `loaded`, as one step with a follow of the
+    /// synchronisation ([`Loaded::app_changes_plan`]).
     pub(crate) fn begin_plan(&self) -> u64 {
+        let mut loaded = self.loaded();
+        loaded.app_changes_plan();
         self.generation.fetch_add(1, Ordering::SeqCst) + 1
     }
 
@@ -140,10 +171,13 @@ impl Routing {
         current
     }
 
-    /// Replaces the planned route; plans still being computed no longer count.
-    /// The caller tells the guide of the change
+    /// Replaces the planned route, as asked by the app
+    /// ([`Loaded::app_changes_plan`]); plans still being computed no longer
+    /// count. The caller tells the guide of the change
     /// ([`Shared::plan_changed`](crate::app::Shared::plan_changed)).
     pub(crate) fn set_planned(&self, plan: Option<RoutePlan>) {
+        let mut loaded = self.loaded();
+        loaded.app_changes_plan();
         let mut planned = self.planned();
         self.generation.fetch_add(1, Ordering::SeqCst);
         *planned = plan;
@@ -154,6 +188,98 @@ impl Routing {
     pub(crate) fn forget_region(&self, id: &str) {
         self.routers().remove(id);
         self.legs().clear();
+    }
+
+    /// Saved route `id` was deleted: "save" stores the planned route anew,
+    /// which stays on screen.
+    pub(crate) fn unload(&self, id: Uuid) {
+        let mut loaded = self.loaded();
+        if loaded.id == Some(id) {
+            loaded.set(None);
+        }
+    }
+
+    /// The loaded and the planned route, held while a saved route is read
+    /// or written with them as one step, against the synchronisation.
+    /// Taken after `Shared::inner` (and the guidance before both); released
+    /// before the guide is told.
+    pub(crate) fn hold(&self) -> HeldPlanner<'_> {
+        HeldPlanner {
+            loaded: self.loaded(),
+            planned: self.planned(),
+            generation: &self.generation,
+        }
+    }
+}
+
+/// See [`Routing::hold`].
+pub(crate) struct HeldPlanner<'a> {
+    loaded: MutexGuard<'a, Loaded>,
+    planned: MutexGuard<'a, Option<RoutePlan>>,
+    generation: &'a AtomicU64,
+}
+
+/// What a new plan of saved route `id`, written by the synchronisation, does
+/// to the planner.
+pub(crate) enum NewPlan {
+    /// The route is not the loaded one.
+    Untouched,
+    /// The planned route is the saved one: the new plan takes its place.
+    Follow(Box<RoutePlan>),
+    /// The planned route stays and stands for no saved route any more.
+    Detach,
+}
+
+impl HeldPlanner<'_> {
+    /// Decided before the new plan `arrived` is written into route `id`,
+    /// whose plan saved so far is `stored`: the loaded route follows only if
+    /// it is planned as it is saved and no guidance runs (`guided`).
+    pub(crate) fn new_plan(
+        &self,
+        id: Uuid,
+        stored: Option<&str>,
+        arrived: &str,
+        guided: bool,
+    ) -> NewPlan {
+        if self.loaded.id != Some(id) {
+            return NewPlan::Untouched;
+        }
+        let Some(planned) = self.planned.as_ref() else {
+            return NewPlan::Detach;
+        };
+        let as_saved = stored.and_then(|json| as_saved(json, &planned.request));
+        if guided || as_saved != Some(true) || planned.request.waypoints.len() < 2 {
+            return NewPlan::Detach;
+        }
+        match read_plan_json(arrived) {
+            Ok(ReadPlan::Current(plan)) => NewPlan::Follow(plan),
+            // An old plan is computed anew when loaded; not here, under the lock.
+            Ok(ReadPlan::Old(_)) | Err(_) => NewPlan::Detach,
+        }
+    }
+
+    /// After the new plan was written: carries out `what`. A running
+    /// guidance is never told: a plan is followed only while none runs.
+    pub(crate) fn apply(&mut self, what: NewPlan) {
+        match what {
+            NewPlan::Untouched => {}
+            NewPlan::Detach => self.loaded.set(None),
+            NewPlan::Follow(plan) => {
+                // As `Routing::set_planned`: plans still being computed no longer count.
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                *self.planned = Some(*plan);
+                // Until the app reads it, its changes are built on the plan before.
+                self.loaded.unseen = true;
+            }
+        }
+    }
+
+    /// Saved route `id`, read as `plan`, becomes the planned and loaded route.
+    fn load(&mut self, id: Uuid, plan: RoutePlan) {
+        // As `Routing::set_planned`: plans still being computed no longer count.
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        *self.planned = Some(plan);
+        self.loaded.set(Some(id));
     }
 }
 
@@ -280,6 +406,31 @@ fn read_plan(value: &serde_json::Value) -> Result<ReadPlan, AppError> {
     Ok(ReadPlan::Old(OldPlan::deserialize(value).map_err(broken)?))
 }
 
+/// Reads a plan from its stored JSON text.
+fn read_plan_json(json: &str) -> Result<ReadPlan, AppError> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| AppError::RoutePlan(e.to_string()))?;
+    read_plan(&value)
+}
+
+/// Whether `request` is planned as the saved plan `stored_json`: the same
+/// request, or for a plan saved before routes had legs the same waypoints
+/// (loading computes it anew from them, all legs alike). `None` if the saved
+/// plan cannot be read. The one rule that keeps "save" from writing an old
+/// plan over a newer one.
+fn as_saved(stored_json: &str, request: &PlanRequest) -> Option<bool> {
+    match read_plan_json(stored_json).ok()? {
+        ReadPlan::Current(saved) => Some(same_request(&saved.request, request)),
+        ReadPlan::Old(old) => Some(old.route.waypoints == request.waypoints),
+    }
+}
+
+/// Whether two requests plan the same route: what "save" compares the
+/// planned route with, the saved one and the one on screen.
+fn same_request(a: &PlanRequest, b: &PlanRequest) -> bool {
+    a == b
+}
+
 /// Whether a plan from elsewhere can be taken as it is: readable as a current
 /// or an old one, and with a request the planner can work on (the editing
 /// functions rely on one leg between each two waypoints).
@@ -299,6 +450,15 @@ pub(crate) fn check_plan(value: &serde_json::Value) -> Result<(), AppError> {
         }
         ReadPlan::Old(_) => Ok(()),
     }
+}
+
+/// Which saved route a save writes.
+enum SaveInto {
+    /// The loaded one, else a new one.
+    Loaded,
+    /// The loaded one if it is this one, else a new one.
+    Over(Option<Uuid>),
+    New,
 }
 
 impl App {
@@ -321,12 +481,21 @@ impl App {
     }
 
     /// The route planned or loaded last.
+    ///
+    /// This is how the app looks at the plan the planner followed after a
+    /// round ([`AppListener::on_sync_routes`](crate::AppListener::on_sync_routes)):
+    /// reading it acknowledges that plan. Until then a change of the planned
+    /// route asked by the app comes from a screen showing the plan before,
+    /// and the loaded route lets go of it first. Read it only to show it.
     pub fn planned_route(&self) -> Option<RoutePlan> {
+        let mut loaded = self.shared.routing.loaded();
+        loaded.unseen = false;
         self.shared.routing.planned().clone()
     }
 
     /// Forgets the planned route (fewer than two points are left). The saved
-    /// route it belongs to stays: "save" still overwrites it.
+    /// route it belongs to stays: "save" still overwrites it, unless the app
+    /// has not read a plan followed since ([`App::planned_route`]).
     pub fn clear_planned_route(&self) {
         self.shared.routing.set_planned(None);
         self.shared.plan_changed();
@@ -335,42 +504,91 @@ impl App {
     /// Starts afresh: no planned route, and "save" stores a new one.
     pub fn start_new_route(&self) {
         self.clear_planned_route();
-        *self.shared.routing.loaded() = None;
+        self.shared.routing.loaded().set(None);
     }
 
     /// The planned route no longer stands for the saved one it came from, as
     /// after rerouting during the guidance: "save" stores a new route and the
     /// saved one stays as it was. The plan and a running guidance stay.
     pub fn detach_planned_route(&self) {
-        *self.shared.routing.loaded() = None;
+        self.shared.routing.loaded().set(None);
     }
 
     /// The saved route that "save" overwrites: the one loaded or saved last.
     pub fn loaded_route(&self) -> Option<Uuid> {
-        *self.shared.routing.loaded()
+        self.shared.routing.loaded().id
     }
 
     /// Stores the planned route under a name. It replaces the saved route it
     /// was loaded from or saved as before; otherwise it is stored anew.
-    pub fn save_planned_route(&self, name: &str) -> Result<RouteRecord, AppError> {
-        self.store_planned_route(name, self.loaded_route())
+    ///
+    /// `shown` is the request on screen, as given to
+    /// [`plan_route`](App::plan_route). If the planned route is another one
+    /// (a plan asked there was dropped, or a round put a newer plan in its
+    /// place), nothing is written: [`AppError::PlanNotShown`].
+    pub fn save_planned_route(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+    ) -> Result<RouteRecord, AppError> {
+        self.store_planned_route(name, shown, SaveInto::Loaded)
+    }
+
+    /// Like [`save_planned_route`](App::save_planned_route), for an app
+    /// that cannot be sure its screen and the core stand for the same saved
+    /// route: `over` is the route the screen stands for (the one it loaded
+    /// or saved last, `None` for a new one). Only if that is the loaded
+    /// route is it replaced. Otherwise no saved route is touched: the
+    /// planned route is stored as a new one, which the answer names and
+    /// which is the loaded route from then on.
+    pub fn save_planned_route_over(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+        over: Option<Uuid>,
+    ) -> Result<RouteRecord, AppError> {
+        self.store_planned_route(name, shown, SaveInto::Over(over))
     }
 
     /// Stores the planned route as a new saved route, which "save" overwrites
-    /// from now on.
-    pub fn save_planned_route_as_new(&self, name: &str) -> Result<RouteRecord, AppError> {
-        self.store_planned_route(name, None)
+    /// from now on. `shown` as with [`save_planned_route`](App::save_planned_route).
+    pub fn save_planned_route_as_new(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+    ) -> Result<RouteRecord, AppError> {
+        self.store_planned_route(name, shown, SaveInto::New)
     }
 
+    /// The plan stored, its comparison with the screen and the route it
+    /// replaces are read under `inner`, which the synchronisation writes a
+    /// new plan with: a plan that follows the newer one of another device
+    /// is never written over by the one planned before, and only what the
+    /// screen shows is stored, over the route the screen stands for.
     fn store_planned_route(
         &self,
         name: &str,
-        replace: Option<Uuid>,
+        shown: &PlanRequest,
+        into: SaveInto,
     ) -> Result<RouteRecord, AppError> {
-        let plan = self.planned_route().ok_or(AppError::NoRoutePlanned)?;
-        let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
-        let (profile, now) = (profile_label(&plan), now_ms());
+        let now = now_ms();
         let mut inner = self.shared.inner();
+        let mut loaded = self.shared.routing.loaded();
+        // Not `planned_route`: storing is no look at a followed plan.
+        let plan = self.shared.routing.planned().clone();
+        let plan = match plan {
+            Some(plan) if same_request(&plan.request, shown) => plan,
+            Some(_) => return Err(AppError::PlanNotShown),
+            None if shown.waypoints.len() < 2 => return Err(AppError::NoRoutePlanned),
+            None => return Err(AppError::PlanNotShown),
+        };
+        let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
+        let profile = profile_label(&plan);
+        let replace = match into {
+            SaveInto::Loaded => loaded.id,
+            SaveInto::Over(believed) if believed == loaded.id => loaded.id,
+            SaveInto::Over(_) | SaveInto::New => None,
+        };
         let replaced = match replace {
             Some(id) => match inner.storage.replace_route(
                 id,
@@ -399,9 +617,16 @@ impl App {
                 now,
             )?,
         };
-        *self.shared.routing.loaded() = Some(id);
-        let routes = inner.storage.list_routes()?;
-        routes
+        // The route stays loaded: a followed plan not read by the app stays
+        // unseen, a change from its screen still lets the route go.
+        if loaded.id != Some(id) {
+            loaded.set(Some(id));
+        }
+        drop(loaded);
+        let routes = inner.storage.list_routes();
+        drop(inner);
+        self.shared.changed_locally();
+        routes?
             .into_iter()
             .find(|record| record.id == id)
             .ok_or(AppError::Storage(core_storage::StorageError::NotFound(id)))
@@ -416,12 +641,14 @@ impl App {
     /// its waypoints, all legs in its one profile.
     fn load_plan(&self, id: Uuid) -> Result<RoutePlan, AppError> {
         let json = self.shared.inner().storage.route_plan(id)?;
-        let value: serde_json::Value =
-            serde_json::from_str(&json).map_err(|e| AppError::RoutePlan(e.to_string()))?;
-        let old = match read_plan(&value)? {
-            ReadPlan::Current(plan) => return Ok(*plan),
-            ReadPlan::Old(old) => old,
-        };
+        match read_plan_json(&json)? {
+            ReadPlan::Current(plan) => Ok(*plan),
+            ReadPlan::Old(old) => self.compute_old(old),
+        }
+    }
+
+    /// The plan of a route saved before routes had legs, computed anew.
+    fn compute_old(&self, old: OldPlan) -> Result<RoutePlan, AppError> {
         let spec = LegSpec {
             profile: old.route.profile,
             options: old.options,
@@ -442,21 +669,13 @@ impl App {
             return false;
         }
         // Fewer than two points are left of it: that is a change as well.
-        let Some(planned) = self.planned_route() else {
+        let Some(planned) = self.shared.routing.planned().clone() else {
             return true;
         };
         let Ok(json) = self.shared.inner().storage.route_plan(id) else {
             return false;
         };
-        let saved = serde_json::from_str::<serde_json::Value>(&json)
-            .map_err(|e| AppError::RoutePlan(e.to_string()))
-            .and_then(|value| read_plan(&value));
-        match saved {
-            Ok(ReadPlan::Current(saved)) => saved.request != planned.request,
-            // Loading computed it anew from its waypoints, all legs alike.
-            Ok(ReadPlan::Old(old)) => old.route.waypoints != planned.request.waypoints,
-            Err(_) => false,
-        }
+        as_saved(&json, &planned.request) == Some(false)
     }
 
     /// Whether `request`, the route on screen, would be lost if replaced: it
@@ -472,47 +691,60 @@ impl App {
         let Ok(json) = self.shared.inner().storage.route_plan(id) else {
             return true;
         };
-        let saved = serde_json::from_str::<serde_json::Value>(&json)
-            .map_err(|e| AppError::RoutePlan(e.to_string()))
-            .and_then(|value| read_plan(&value));
-        match saved {
-            Ok(ReadPlan::Current(saved)) => saved.request != *request,
-            Ok(ReadPlan::Old(old)) => old.route.waypoints != request.waypoints,
-            Err(_) => true,
-        }
+        as_saved(&json, request) != Some(true)
     }
 
     /// Loads a saved route; it becomes the planned route.
+    ///
+    /// The plan is read and becomes the planned and loaded route as one
+    /// step under `inner`, which the synchronisation writes a new plan
+    /// with. A plan saved before routes had legs is computed anew without
+    /// the lock; if the saved plan changed meanwhile, it is read again.
     pub fn saved_route(&self, id: Uuid) -> Result<RoutePlan, AppError> {
-        let plan = self.load_plan(id)?;
-        self.shared.routing.set_planned(Some(plan.clone()));
-        *self.shared.routing.loaded() = Some(id);
+        let mut computed: Option<(String, RoutePlan)> = None;
+        let plan = loop {
+            let inner = self.shared.inner();
+            let json = inner.storage.route_plan(id)?;
+            let plan = match computed.take() {
+                Some((from, plan)) if from == json => plan,
+                _ => match read_plan_json(&json)? {
+                    ReadPlan::Current(plan) => *plan,
+                    ReadPlan::Old(old) => {
+                        drop(inner);
+                        computed = Some((json, self.compute_old(old)?));
+                        continue;
+                    }
+                },
+            };
+            self.shared.routing.hold().load(id, plan.clone());
+            break plan;
+        };
         self.shared.plan_changed();
         Ok(plan)
     }
 
     pub fn rename_route(&self, id: Uuid, name: &str) -> Result<(), AppError> {
-        Ok(self
-            .shared
+        self.shared
             .inner()
             .storage
-            .rename_route(id, name, now_ms())?)
+            .rename_route(id, name, now_ms())?;
+        self.shared.changed_locally();
+        Ok(())
     }
 
     /// Deletes a saved route; if it was loaded, "save" stores the planned
     /// route anew.
     pub fn delete_route(&self, id: Uuid) -> Result<(), AppError> {
         self.shared.inner().storage.delete_route(id, now_ms())?;
-        let mut loaded = self.shared.routing.loaded();
-        if *loaded == Some(id) {
-            *loaded = None;
-        }
+        self.shared.routing.unload(id);
+        self.shared.changed_locally();
         Ok(())
     }
 
     /// The planned route as a GPX 1.1 track with elevation, without times.
     pub fn export_planned_route_gpx(&self, name: &str) -> Result<String, AppError> {
-        let plan = self.planned_route().ok_or(AppError::NoRoutePlanned)?;
+        let plan = self.shared.routing.planned().clone();
+        let plan = plan.ok_or(AppError::NoRoutePlanned)?;
         plan_gpx(&plan, name)
     }
 

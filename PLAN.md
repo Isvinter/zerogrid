@@ -749,6 +749,14 @@ Konsequenzen schon jetzt:
 > „spätere Änderung gewinnt“ an (`POST /api/v1/sync/items`). Dateien (Trackpunkte, Fotos) liegen
 > je Nutzer nach SHA-256 und gehen fortsetzbar hoch und herunter (`/api/v1/files`). Regeln und
 > Grenzen: Spec, Abschnitt „Regeln des Abgleichs“.
+>
+> **Stand (2026-12-06):** Auch gespeicherte Routen werden abgeglichen (Meilenstein 3, Plan
+> `docs/superpowers/plans/2026-12-06-routen-abgleich-meilenstein-3.md`): Art `route`, der Plan
+> immer als Datei `plan`. Der Server bleibt dafür unverändert; Base und Trail müssen beide neu
+> sein, damit Routen wandern. „Vom Desktop übernehmen“ gibt es in Trail nur ohne Konto auf dem
+> Gerät. Ändert der Abgleich die im Planer geladene, dort geänderte Route, wird sie losgelöst
+> und „Speichern“ legt eine neue an. Übergabe für den Test auf Mac und iPhone:
+> `docs/superpowers/plans/2026-12-06-uebergabe-routen-mac.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

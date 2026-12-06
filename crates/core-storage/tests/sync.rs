@@ -978,7 +978,7 @@ fn want_track_files_raises_only() {
 }
 
 #[test]
-fn unsynced_counts_routes_and_flights_whole() {
+fn unsynced_counts_unsent_routes_and_flights_whole() {
     let mut db = db();
     // Sent completely.
     synced_tour(&mut db);
@@ -1091,6 +1091,7 @@ fn account(user: Uuid) -> AccountRow {
         added_at: 1,
         last_login_at: None,
         last_sync_at: None,
+        sync_level: 1,
     }
 }
 

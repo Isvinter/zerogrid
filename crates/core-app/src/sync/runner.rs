@@ -89,6 +89,8 @@ pub(super) struct Outcome {
     pub(super) then: Then,
     /// The tours it took, for the listener.
     pub(super) tours: Vec<Uuid>,
+    /// The routes it took, for the listener.
+    pub(super) routes: Vec<Uuid>,
 }
 
 impl Outcome {
@@ -99,6 +101,7 @@ impl Outcome {
             held_back: None,
             then,
             tours: Vec::new(),
+            routes: Vec::new(),
         }
     }
 }
@@ -485,9 +488,9 @@ impl Runner {
     }
 
     /// Takes in how the round ended; returns whose round it was and the
-    /// tours it took. `None`: another account was signed in meanwhile, and
-    /// the outcome is dropped.
-    fn finish(&self, outcome: Outcome) -> Option<(Option<Uuid>, Vec<Uuid>)> {
+    /// tours and routes it took. `None`: another account was signed in
+    /// meanwhile, and the outcome is dropped.
+    fn finish(&self, outcome: Outcome) -> Option<(Option<Uuid>, Vec<Uuid>, Vec<Uuid>)> {
         let mut state = self.state();
         let round = state.running.take();
         let owner = round.and_then(|round| round.owner);
@@ -520,7 +523,7 @@ impl Runner {
         }
         drop(state);
         self.changed.notify_all();
-        Some((owner, outcome.tours))
+        Some((owner, outcome.tours, outcome.routes))
     }
 
     /// Whether `owner` is still the one signed in.
@@ -596,7 +599,7 @@ fn run(shared: Arc<Shared>) {
             )
         });
         // Each told only while the round's account is still the one signed in.
-        let Some((owner, tours)) = runner.finish(outcome) else {
+        let Some((owner, tours, routes)) = runner.finish(outcome) else {
             continue;
         };
         if runner.is_open(owner) {
@@ -604,6 +607,10 @@ fn run(shared: Arc<Shared>) {
         }
         if !tours.is_empty() && runner.is_open(owner) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_tours(&tours)));
+            drop(told);
+        }
+        if !routes.is_empty() && runner.is_open(owner) {
+            let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_routes(&routes)));
             drop(told);
         }
     }

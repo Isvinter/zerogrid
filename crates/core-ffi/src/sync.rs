@@ -4,6 +4,10 @@
 //! Nothing runs before the app calls `sync_resume`: opening the core does
 //! not, so that the first round knows whether the network is free of charge.
 
+use std::collections::HashMap;
+
+use uuid::Uuid;
+
 use crate::media::media_id;
 use crate::track::track_id;
 use crate::{CoreApp, CoreError};
@@ -39,6 +43,7 @@ pub struct SyncInfo {
 pub struct UnsyncedInfo {
     pub tours: u64,
     pub media: u64,
+    /// Routes not sent yet; routes taken from the server do not count.
     pub routes: u64,
 }
 
@@ -61,6 +66,11 @@ pub(crate) fn problem_name(problem: Option<SyncProblem>) -> String {
 
 pub(crate) fn state_name(state: SyncState) -> String {
     serde_name(serde_json::to_value(state))
+}
+
+/// The `sync` text of `id` in `states`: empty if it has no state.
+pub(crate) fn sync_name(states: &HashMap<Uuid, SyncState>, id: Uuid) -> String {
+    states.get(&id).map_or_else(String::new, |s| state_name(*s))
 }
 
 pub(crate) fn file_state_name(state: FileState) -> String {

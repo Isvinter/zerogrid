@@ -1,12 +1,14 @@
-//! Synchronisation of tours with the server of the account: the store a
-//! round of `core_sync` works on (`store.rs`), the thread that runs the
-//! rounds by itself (`runner.rs`), what the app tells of it (`status.rs`),
-//! and removing an account from the device (`remove.rs`).
+//! Synchronisation of tours and saved routes with the server of the
+//! account: the store a round of `core_sync` works on (`store.rs`; routes in
+//! `route.rs`), the thread that runs the rounds by itself (`runner.rs`),
+//! what the app tells of it (`status.rs`), and removing an account from the
+//! device (`remove.rs`).
 
 mod entry;
 mod files;
 mod remove;
 mod richer;
+mod route;
 mod runner;
 mod status;
 mod store;
@@ -19,7 +21,7 @@ use std::time::Instant;
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
 use core_sync::error::SyncError;
-use core_sync::items::{KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::items::{KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
 use core_sync::sync_client::SyncClient;
@@ -36,6 +38,9 @@ pub(crate) use store::AppStore;
 use crate::accounts::address_in;
 use crate::app::{Shared, now_ms};
 use crate::{App, AppError};
+
+/// What this version synchronises: 1 tours, 2 also routes.
+pub(crate) const SYNC_LEVEL: u32 = 2;
 
 /// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
 const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
@@ -249,7 +254,10 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
         .map_err(RoundError::from)
         .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
     match result {
-        Ok(report) => finished(shared, user, &report, store.take_arrived()),
+        Ok(report) => {
+            let arrived = (store.take_arrived(), store.take_arrived_routes());
+            finished(shared, user, &report, arrived)
+        }
         Err(RoundError::Sync(SyncError::Cancelled)) => {
             Outcome::new(SyncPhase::Idle, None, Then::Again)
         }
@@ -266,9 +274,15 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     }
 }
 
-/// A round that went well: when, and which tours it took.
-fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Vec<Uuid>) -> Outcome {
-    let tours = {
+/// A round that went well: when, and which tours and routes it took;
+/// `arrived`: the tours and the routes whose files arrived.
+fn finished(
+    shared: &Shared,
+    user: Uuid,
+    report: &Report,
+    arrived: (Vec<Uuid>, Vec<Uuid>),
+) -> Outcome {
+    let (tours, routes) = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
         inner.act_as(Scope::Owner(user));
@@ -278,14 +292,18 @@ fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Vec<Uuid>) ->
         // more at the next round, which affects only deletions never sent.
         let _ = inner.storage.set_account_synced_at(user, now_ms());
         match open {
-            true => tours_of(&inner.storage, report, arrived),
-            false => Vec::new(),
+            true => (
+                tours_of(&inner.storage, report, arrived.0),
+                routes_of(report, arrived.1),
+            ),
+            false => (Vec::new(), Vec::new()),
         }
     };
     let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
     Outcome {
         held_back: Some(u64::from(report.held_back)),
         tours,
+        routes,
         ..Outcome::new(SyncPhase::Idle, problem, Then::Done)
     }
 }
@@ -306,6 +324,20 @@ fn tours_of(storage: &Storage, report: &Report, arrived: Vec<Uuid>) -> Vec<Uuid>
     tours.sort_unstable();
     tours.dedup();
     tours
+}
+
+/// The routes the round took or revived, and those whose plan arrived, each once.
+fn routes_of(report: &Report, arrived: Vec<Uuid>) -> Vec<Uuid> {
+    let mut routes: Vec<Uuid> = report
+        .touched
+        .iter()
+        .filter(|(kind, _)| kind == KIND_ROUTE)
+        .map(|(_, id)| *id)
+        .collect();
+    routes.extend(arrived);
+    routes.sort_unstable();
+    routes.dedup();
+    routes
 }
 
 /// The server no longer knows this device: its access goes here too, unless

@@ -194,6 +194,7 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.routing": true,
   "error.route_plan": true,
   "error.no_route_planned": true,
+  "error.route_not_shown": true,
   "error.share": true,
   "error.share_off": true,
   "error.share_no_address": true,
@@ -524,6 +525,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   publish.setNoAccount(overview.state === "no_accounts");
   syncLine.setAccount(syncedAccount(overview));
   tours.setSyncing(syncedAccount(overview) !== null);
+  route.setSyncing(syncedAccount(overview) !== null);
   // What a round of the last account took is not shown for this one.
   syncedTours = Promise.resolve();
   // A message may name a tour of the last account, and its button would open it.
@@ -554,6 +556,7 @@ async function loadAccounts(): Promise<void> {
       publish.setNoAccount(accounts.state === "no_accounts");
       syncLine.setAccount(syncedAccount(accounts));
       tours.setSyncing(syncedAccount(accounts) !== null);
+      route.setSyncing(syncedAccount(accounts) !== null);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -764,10 +767,17 @@ async function start(): Promise<void> {
   await events.onSyncStatus((status) => {
     syncLine.apply(status);
     // A round ended: what it sent shows in the signs of the list.
-    if (status.phase !== "running") tours.refreshStates();
+    if (status.phase !== "running") {
+      tours.refreshStates();
+      route.refreshStates();
+    }
   });
   await events.onSyncTours((tracks) => {
     syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
+  });
+  await events.onSyncRoutes((routes) => {
+    // The panel handles them one after the other, and "Speichern" waits for them.
+    void route.synced(routes);
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
 
