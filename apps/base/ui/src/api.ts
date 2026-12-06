@@ -536,6 +536,12 @@ export interface Totals {
   failed_legs: number;
 }
 
+/** The planned route of the core; `id` is `null` once it stands for no saved route. */
+export interface PlannedRoute {
+  id: string | null;
+  plan: RoutePlan;
+}
+
 export interface RoutePlan {
   format: number;
   request: PlanRequest;
@@ -894,6 +900,8 @@ export const api = {
   routesList: () => invoke<RouteRecord[]>("routes_list"),
   routeLoad: (id: string) => invoke<RoutePlan>("route_load", { id }),
   routeDelete: (id: string) => invoke<void>("route_delete", { id }),
+  /** The route the core plans now, and the saved one it stands for; `null` if none is planned. */
+  routePlanned: () => invoke<PlannedRoute | null>("route_planned"),
   routeExportGpx: (name: string, path: string) => invoke<void>("route_export_gpx", { name, path }),
 
   shareStatus: () => invoke<ShareStatus>("share_status"),
@@ -994,6 +1002,9 @@ export const events = {
   /** A round took these tours from the server: changed, new, deleted, or files arrived. */
   onSyncTours: (handler: (tracks: string[]) => void): Promise<UnlistenFn> =>
     listen<{ tracks: string[] }>("sync:tours", (e) => handler(e.payload.tracks)),
+  /** A round took these routes from the server: changed, new, deleted, or their plan arrived. */
+  onSyncRoutes: (handler: (routes: string[]) => void): Promise<UnlistenFn> =>
+    listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
 };
 
 export function isCommandError(e: unknown): e is CommandError {

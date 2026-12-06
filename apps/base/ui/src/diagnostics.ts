@@ -4789,7 +4789,7 @@ export async function runDiagnostics(
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
   const sync = await invoke<SyncSelftestSetup | null>("selftest_sync");
-  if (sync) return syncSelfTest(toursPanel, sync, (await api.snapshotRequest()) !== null);
+  if (sync) return syncSelfTest(view, toursPanel, sync, (await api.snapshotRequest()) !== null);
   const accounts = await invoke<AccountSelftestSetup | null>("selftest_accounts");
   if (accounts) return accountSelfTest(toursPanel, accounts, (await api.snapshotRequest()) !== null);
   const tours = await invoke<string | null>("selftest_tours");

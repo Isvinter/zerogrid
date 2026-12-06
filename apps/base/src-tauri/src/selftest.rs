@@ -3,7 +3,7 @@
 //!
 //! Also the second device of the sync self-test (`OUTDOOR_SELFTEST_SYNC`): a
 //! second app of the kind Trail in a folder of its own, which the page drives
-//! through `selftest_peer`.
+//! through `selftest_peer`. It changes tours and saves routes.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +11,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use core_app::testing::{SyncTiming, set_sync_timing};
-use core_app::{App, AppKind, AppListener, MediaInput, RecordingStatus, SignIn};
+use core_app::{
+    App, AppKind, AppListener, LegSpec, MediaInput, PlanRequest, RecordingStatus, SignIn,
+};
+use core_routing::{LatLon, Profile};
 use core_storage::{MediaKind, MediaSource};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -367,6 +370,15 @@ pub enum PeerRequest {
     },
     /// Its tours with their names and notes.
     State,
+    /// Saves a straight route through `waypoints`: a new one, or over
+    /// `route`; answers its id and length.
+    SaveRoute {
+        route: Option<Uuid>,
+        name: String,
+        waypoints: Vec<LatLon>,
+    },
+    /// The ids of its saved routes.
+    Routes,
 }
 
 #[derive(Serialize)]
@@ -383,6 +395,8 @@ pub enum PeerAnswer {
     Done,
     Tour { id: Uuid },
     State { tours: Vec<PeerTour> },
+    Route { id: Uuid, distance_m: f64 },
+    Routes { routes: Vec<Uuid> },
 }
 
 /// A tour of two points in a corner of the Alps, recorded at a fixed time.
@@ -420,6 +434,37 @@ fn add_peer_photo(peer: &App, tour: Uuid) -> CommandResult<()> {
         },
     )?;
     Ok(())
+}
+
+fn save_peer_route(
+    peer: &App,
+    route: Option<Uuid>,
+    name: &str,
+    waypoints: Vec<LatLon>,
+) -> CommandResult<PeerAnswer> {
+    match route {
+        // Loading makes "save" overwrite it.
+        Some(id) => {
+            peer.saved_route(id)?;
+        }
+        None => peer.start_new_route(),
+    }
+    let legs = (1..waypoints.len())
+        .map(|_| LegSpec {
+            profile: Profile::Manual,
+            options: Default::default(),
+        })
+        .collect();
+    let plan = peer.plan_route(&PlanRequest {
+        waypoints,
+        legs,
+        stage_ends: Vec::new(),
+    })?;
+    let record = peer.save_planned_route(name)?;
+    Ok(PeerAnswer::Route {
+        id: record.id,
+        distance_m: plan.total.distance_m,
+    })
 }
 
 fn peer_state(peer: &App) -> CommandResult<Vec<PeerTour>> {
@@ -488,6 +533,14 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
             }
             PeerRequest::State => Ok(PeerAnswer::State {
                 tours: peer_state(&peer)?,
+            }),
+            PeerRequest::SaveRoute {
+                route,
+                name,
+                waypoints,
+            } => save_peer_route(&peer, route, &name, waypoints),
+            PeerRequest::Routes => Ok(PeerAnswer::Routes {
+                routes: peer.saved_routes()?.iter().map(|r| r.id).collect(),
             }),
         }
     })
@@ -619,6 +672,14 @@ mod tests {
         let request: PeerRequest =
             serde_json::from_value(serde_json::json!({ "op": "state" })).unwrap();
         assert!(matches!(request, PeerRequest::State));
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "save_route", "route": null, "name": "R",
+            "waypoints": [{ "lat": 47.0, "lon": 11.0 }, { "lat": 47.1, "lon": 11.1 }],
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, PeerRequest::SaveRoute { route: None, waypoints, .. } if waypoints.len() == 2)
+        );
         assert!(serde_json::from_value::<PeerRequest>(serde_json::json!({ "op": "x" })).is_err());
     }
 

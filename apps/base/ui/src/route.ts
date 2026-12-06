@@ -5,10 +5,14 @@
  * A route is a list of waypoints with one leg between each two of them; every
  * leg has its own profile and settings. The form shows and changes the last
  * leg, and new legs take what the form shows.
+ *
+ * With an account open, saved routes show their sync state, and a route a
+ * round changed or deleted is followed in the planner (see `synced`).
  */
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  isCommandError,
   type Fix,
   type KnownPosition,
   type LatLon,
@@ -21,12 +25,14 @@ import {
   type RoutePoint,
   type RouteRecord,
   type SourceStatus,
+  type SyncStates,
 } from "./api";
 import { distance, elevation, hours, renderRows } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { MapView } from "./map";
 import { DISTANCE_AXIS, renderProfileChart } from "./profile-chart";
 import { FAILED_COLOR, PROFILE_COLORS } from "./profile-colors";
+import { syncBadge } from "./sync";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -76,6 +82,15 @@ export class RoutePanel {
   private hereTimer: number | undefined;
   /** Counts the reads of the saved routes: only the newest one is shown. */
   private listReads = 0;
+  /** The saved routes and their sync states as last read. */
+  private records: RouteRecord[] = [];
+  private states: SyncStates = {};
+  /** Whether the open account syncs: only then a route shows its sign. */
+  private syncing = false;
+  /** The saved route the planner stands for (loaded or saved here) and its name then; `null`: none. */
+  private loaded: { id: string; name: string } | null = null;
+  /** Counts account changes: what a round of the last account took is not followed. */
+  private accountEpoch = 0;
 
   constructor(
     private readonly view: MapView,
@@ -114,6 +129,7 @@ export class RoutePanel {
       this.waypoints = [];
       this.legs = [];
       this.stageEnds = [];
+      this.loaded = null;
       void api.routeNew().catch(this.host.showError);
       this.changed();
     });
@@ -190,6 +206,8 @@ export class RoutePanel {
    * planned, so the page does too, and lists the routes of the account.
    */
   async accountChanged(): Promise<void> {
+    this.accountEpoch++;
+    this.loaded = null;
     this.setPicking(false);
     this.cancelRouteHere();
     delete $<HTMLInputElement>("route-name").dataset.auto;
@@ -274,6 +292,7 @@ export class RoutePanel {
     this.waypoints = [start, target];
     this.legs = [leg];
     this.stageEnds = [];
+    this.loaded = null;
     // First, so that it cannot forget the plan computed below.
     await api.routeNew().catch(this.host.showError);
     // Another change came in while waiting; it is computed by itself.
@@ -552,7 +571,8 @@ export class RoutePanel {
   private async save(asNew: boolean): Promise<void> {
     try {
       const name = this.routeName();
-      await (asNew ? api.routeSaveNew(name) : api.routeSave(name));
+      const record = await (asNew ? api.routeSaveNew(name) : api.routeSave(name));
+      this.loaded = { id: record.id, name: record.name };
       this.host.showMessage(t("route.saved"));
       await this.refreshList();
     } catch (e) {
@@ -577,40 +597,119 @@ export class RoutePanel {
   private async load(record: RouteRecord): Promise<void> {
     try {
       const plan = await api.routeLoad(record.id);
-      this.request++;
-      this.plan = plan;
-      this.waypoints = plan.request.waypoints;
-      this.legs = plan.request.legs;
-      this.stageEnds = plan.request.stage_ends;
-      const last = this.legs[this.legs.length - 1];
-      this.options = Object.fromEntries(
-        Object.entries(last?.options ?? {}).filter(([, value]) => value !== null),
-      ) as Partial<Record<RouteOptionKey, number>>;
-      if (last) $<HTMLSelectElement>("route-profile").value = last.profile;
-      const name = $<HTMLInputElement>("route-name");
-      name.value = record.name;
-      name.dataset.auto = "no";
+      this.loaded = { id: record.id, name: record.name };
       this.setPicking(false);
-      this.renderOptions();
-      this.renderWaypoints();
-      this.renderControls();
-      this.renderPlan(true);
+      this.showSaved(plan, record.name, true);
     } catch (e) {
       this.host.showError(e);
     }
   }
 
-  private async refreshList(): Promise<void> {
+  /** Shows the plan of a saved route with its waypoints and settings; `name` replaces the one shown. */
+  private showSaved(plan: RoutePlan, name: string, fit: boolean): void {
+    this.request++;
+    this.plan = plan;
+    this.waypoints = plan.request.waypoints;
+    this.legs = plan.request.legs;
+    this.stageEnds = plan.request.stage_ends;
+    const last = this.legs[this.legs.length - 1];
+    this.options = Object.fromEntries(
+      Object.entries(last?.options ?? {}).filter(([, value]) => value !== null),
+    ) as Partial<Record<RouteOptionKey, number>>;
+    if (last) $<HTMLSelectElement>("route-profile").value = last.profile;
+    const field = $<HTMLInputElement>("route-name");
+    field.value = name;
+    field.dataset.auto = "no";
+    this.renderOptions();
+    this.renderWaypoints();
+    this.renderControls();
+    this.renderPlan(fit);
+  }
+
+  /** Whether the open account syncs its routes: without one, no route has a sign. */
+  setSyncing(on: boolean): void {
+    if (on === this.syncing) return;
+    this.syncing = on;
+    this.states = {};
+    this.renderList();
+    if (on) void this.refreshList();
+  }
+
+  /** A round ended: the signs are read again; unchanged, the list stays as it is. */
+  refreshStates(): void {
+    if (!this.syncing) return;
+    const read = this.listReads;
+    void this.readStates().then((states) => {
+      if (read !== this.listReads) return;
+      const keys = Object.keys(states);
+      const same = keys.length === Object.keys(this.states).length && keys.every((id) => states[id] === this.states[id]);
+      if (same) return;
+      this.states = states;
+      this.renderList();
+    });
+  }
+
+  /**
+   * A round took these routes from the server: the list is read again (the
+   * planner and the name field stay). If the route the planner stands for is
+   * among them, the planner follows the core: it shows the new plan, or, when
+   * the core no longer stands for the route because it was changed here, it
+   * keeps what it shows and "Speichern" stores a new route; a route deleted
+   * elsewhere is let go the same way. Either way the user is told once.
+   */
+  async synced(ids: string[]): Promise<void> {
+    const epoch = this.accountEpoch;
+    const records = await this.refreshList();
+    const loaded = this.loaded;
+    if (records === null || epoch !== this.accountEpoch || loaded === null || !ids.includes(loaded.id)) return;
+    const record = records.find((one) => one.id === loaded.id);
+    const planned = record ? await api.routePlanned() : null;
+    // Another account, or the planner moved on while asking.
+    if (epoch !== this.accountEpoch || this.loaded !== loaded) return;
+    if (record && planned?.id === record.id) {
+      // A name typed and not saved stays.
+      const typed = $<HTMLInputElement>("route-name").value !== loaded.name;
+      this.loaded = { id: record.id, name: record.name };
+      this.showSaved(planned.plan, typed ? $<HTMLInputElement>("route-name").value : record.name, false);
+      return;
+    }
+    this.loaded = null;
+    this.host.showMessage(t(record ? "route.changed_elsewhere" : "route.deleted_elsewhere"));
+  }
+
+  /** The sync states of the routes, one call for the whole list; none without an account. */
+  private async readStates(): Promise<SyncStates> {
+    if (!this.syncing) return {};
+    try {
+      return await api.syncStates();
+    } catch (e) {
+      // Without them the list is shown all the same, only without signs.
+      api.log("error", `sync states: ${isCommandError(e) ? e.code : String(e)}`);
+      return {};
+    }
+  }
+
+  /** Reads the saved routes and their signs and lists them; `null` if the read failed or a newer one came. */
+  private async refreshList(): Promise<RouteRecord[] | null> {
     const read = ++this.listReads;
-    let records: RouteRecord[] = [];
+    const states = this.readStates();
+    let records: RouteRecord[] | null = null;
     try {
       records = await api.routesList();
     } catch (e) {
-      if (read !== this.listReads) return;
-      this.host.showError(e);
+      if (read === this.listReads) this.host.showError(e);
     }
+    const shownStates = await states;
     // An older answer, perhaps for the account before, must not replace a newer one.
-    if (read !== this.listReads) return;
+    if (read !== this.listReads) return null;
+    this.records = records ?? [];
+    this.states = shownStates;
+    this.renderList();
+    return records;
+  }
+
+  private renderList(): void {
+    const records = this.records;
     const list = $("route-list");
     if (records.length === 0) {
       const empty = document.createElement("li");
@@ -636,9 +735,14 @@ export class RoutePanel {
         remove.title = t("route.delete");
         remove.addEventListener("click", (e) => {
           e.stopPropagation();
-          api.routeDelete(record.id).then(() => this.refreshList(), this.host.showError);
+          api.routeDelete(record.id).then(() => {
+            // The core lets it go too: "Speichern" stores a new route.
+            if (this.loaded?.id === record.id) this.loaded = null;
+            return this.refreshList();
+          }, this.host.showError);
         });
-        item.append(name, meta, remove);
+        const badge = this.syncing ? syncBadge(this.states[record.id]) : null;
+        item.append(name, meta, ...(badge ? [badge] : []), remove);
         item.addEventListener("click", () => void this.load(record));
         return item;
       }),

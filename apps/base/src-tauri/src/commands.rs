@@ -221,6 +221,29 @@ pub async fn route_load(app: State<'_, App>, id: Uuid) -> CommandResult<RoutePla
     Ok(app.saved_route(id)?.for_display(DISPLAY_SAMPLES))
 }
 
+/// The planned route of the core and the saved route it stands for.
+#[derive(Serialize)]
+pub struct PlannedRoute {
+    /// `None` once the planned route no longer stands for a saved one, as
+    /// after a change from elsewhere to a route edited here.
+    id: Option<Uuid>,
+    plan: RoutePlan,
+}
+
+/// What the core plans now; `None` if no route is planned. The page asks
+/// after a round took the route it has loaded.
+#[tauri::command]
+pub async fn route_planned(app: State<'_, App>) -> CommandResult<Option<PlannedRoute>> {
+    // The plan first: a round that changes either after these reads tells
+    // the page again.
+    let plan = app.planned_route();
+    let id = app.loaded_route();
+    Ok(plan.map(|plan| PlannedRoute {
+        id,
+        plan: plan.for_display(DISPLAY_SAMPLES),
+    }))
+}
+
 #[tauri::command]
 pub async fn route_delete(
     app: State<'_, App>,

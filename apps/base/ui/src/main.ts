@@ -512,6 +512,8 @@ function syncedAccount(overview: AccountOverview): string | null {
 
 /** Tours that a round took from the server, one batch after the other. */
 let syncedTours: Promise<void> = Promise.resolve();
+/** The same for routes. */
+let syncedRoutes: Promise<void> = Promise.resolve();
 
 /**
  * Whose entries the page shows changed (`account-changed`): the sign-in page
@@ -524,8 +526,10 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   publish.setNoAccount(overview.state === "no_accounts");
   syncLine.setAccount(syncedAccount(overview));
   tours.setSyncing(syncedAccount(overview) !== null);
+  route.setSyncing(syncedAccount(overview) !== null);
   // What a round of the last account took is not shown for this one.
   syncedTours = Promise.resolve();
+  syncedRoutes = Promise.resolve();
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
   airspacePopup.hide();
@@ -554,6 +558,7 @@ async function loadAccounts(): Promise<void> {
       publish.setNoAccount(accounts.state === "no_accounts");
       syncLine.setAccount(syncedAccount(accounts));
       tours.setSyncing(syncedAccount(accounts) !== null);
+      route.setSyncing(syncedAccount(accounts) !== null);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -764,10 +769,16 @@ async function start(): Promise<void> {
   await events.onSyncStatus((status) => {
     syncLine.apply(status);
     // A round ended: what it sent shows in the signs of the list.
-    if (status.phase !== "running") tours.refreshStates();
+    if (status.phase !== "running") {
+      tours.refreshStates();
+      route.refreshStates();
+    }
   });
   await events.onSyncTours((tracks) => {
     syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
+  });
+  await events.onSyncRoutes((routes) => {
+    syncedRoutes = syncedRoutes.then(() => route.synced(routes)).catch(showError);
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
 

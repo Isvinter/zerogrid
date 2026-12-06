@@ -1,16 +1,19 @@
 /**
  * The self-test of the synchronisation (`OUTDOOR_SELFTEST_SYNC`): Base signs
  * in with an invitation, a second device (an app of the kind Trail, see
- * `selftest.rs`) signs in to the same account, and both change the same tour.
+ * `selftest.rs`) signs in to the same account, and both change the same tour
+ * and the same route.
  * Everything in Base is done with real mouse and keyboard events; the second
  * device is driven through `selftest_peer`. The report holds only `true` or an
  * error code per step: no address, code, password or text of the page.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { unsyncedWarning } from "./account";
-import { api } from "./api";
+import { api, type LatLon } from "./api";
 import { clickElement, elementPng, errorCode, openView, sleep, text, until, untilCore } from "./diagnostics";
+import { distance } from "./format";
 import { t } from "./i18n";
+import type { MapView } from "./map";
 import { syncBacklogText } from "./sync";
 import type { ToursPanel } from "./tours";
 
@@ -20,7 +23,7 @@ export interface SyncSelftestSetup {
   code: string;
   /** A tour package, for a tour made in Base. */
   tour: string;
-  /** Which picture `OUTDOOR_SNAPSHOT` takes: `account` or `tours`. */
+  /** Which picture `OUTDOOR_SNAPSHOT` takes: `account`, `tours` or `routes`. */
   shot: string;
 }
 
@@ -37,10 +40,16 @@ type PeerRequest =
   | { op: "rename"; tour: string; name: string }
   | { op: "add_photo"; tour: string }
   | { op: "delete"; tour: string }
-  | { op: "state" };
+  | { op: "state" }
+  | { op: "save_route"; route: string | null; name: string; waypoints: LatLon[] }
+  | { op: "routes" };
 
 const peer = <T = null>(request: PeerRequest) => invoke<T>("selftest_peer", { request });
 const peerTours = async () => (await peer<{ tours: PeerTour[] }>({ op: "state" })).tours;
+const peerRoutes = async () => (await peer<{ routes: string[] }>({ op: "routes" })).routes;
+/** Saves a straight route at the second device; a new one if `route` is `null`. */
+const peerSaveRoute = (route: string | null, name: string, waypoints: LatLon[]) =>
+  peer<{ id: string; distance_m: number }>({ op: "save_route", route, name, waypoints });
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -70,8 +79,26 @@ const badgeOf = (id: string) => row(id)?.querySelector<HTMLElement>(".tour-sync"
 const titleOf = (id: string) => row(id)?.querySelector(".name")?.textContent ?? null;
 const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
 const menuName = () => ($("account-menu-box").hidden ? "" : text("account-menu"));
+const routeRow = (id: string) => document.querySelector<HTMLElement>(`#route-list li[data-id="${CSS.escape(id)}"]`);
+const routeBadge = (id: string) => routeRow(id)?.querySelector<HTMLElement>(".tour-sync") ?? null;
 
-export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, shot: boolean): Promise<void> {
+/** Clicks the map at `at` with real mouse events on its canvas, as `clickMap` in `diagnostics.ts`. */
+async function clickMapAt(view: MapView, at: LatLon): Promise<void> {
+  const canvas = view.map.getCanvas();
+  const box = canvas.getBoundingClientRect();
+  const { x, y } = view.map.project([at.lon, at.lat]);
+  for (const type of ["mousedown", "mouseup", "click"]) {
+    canvas.dispatchEvent(new MouseEvent(type, { clientX: box.left + x, clientY: box.top + y, bubbles: true, button: 0 }));
+  }
+  await sleep(150);
+}
+
+export async function syncSelfTest(
+  view: MapView,
+  tours: ToursPanel,
+  setup: SyncSelftestSetup,
+  shot: boolean,
+): Promise<void> {
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
   const run = async (name: string, check: () => Promise<boolean>) => {
@@ -107,11 +134,14 @@ export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, 
             "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen) · " +
             "2 Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut" &&
         warning(1) ===
-          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route (wird noch nicht abgeglichen), " +
+          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, " +
             "1 Flug (wird noch nicht abgeglichen). Das geht dabei verloren." &&
         warning(2) ===
-          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen (werden noch nicht abgeglichen), " +
+          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, " +
             "2 Flüge (werden noch nicht abgeglichen). Das geht dabei verloren." &&
+        t("route.changed_elsewhere") ===
+          "Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an." &&
+        t("route.deleted_elsewhere") === "Diese Route wurde auf einem anderen Gerät gelöscht." &&
         backlog(0) === "" &&
         warning(0) === ""
       );
@@ -277,6 +307,62 @@ export async function syncSelfTest(tours: ToursPanel, setup: SyncSelftestSetup, 
       return true;
     });
     if (shot && setup.shot === "tours") png = await elementPng("sidebar");
+
+    // Straight routes in a corner of the Alps: each plan of the second device is longer.
+    const a = { lat: 47.42, lon: 10.98 };
+    const b = { lat: 47.43, lon: 10.99 };
+    const c = { lat: 47.44, lon: 10.99 };
+    const d = { lat: 47.44, lon: 11.01 };
+    const routeName = "Route vom Handy";
+    let routeId = "";
+    const shownDistance = () => document.querySelector("#route-stats")?.textContent ?? "";
+    const waypoints = () => view.waypointPositions();
+    const sameWaypoints = (one: LatLon[], other: LatLon[]) =>
+      one.length === other.length &&
+      one.every((p, i) => Math.abs(p.lat - other[i]!.lat) < 1e-9 && Math.abs(p.lon - other[i]!.lon) < 1e-9);
+    await run("peer_route_listed_synced", async () => {
+      await openView("plan");
+      routeId = (await peerSaveRoute(null, routeName, [a, b])).id;
+      // The section stays open, nothing is clicked: the round brings it.
+      await until("route listed", () => routeRow(routeId) !== null, 30_000);
+      await until("route synced", () => routeBadge(routeId)?.dataset.state === "synced", 30_000);
+      const name = routeRow(routeId)!.querySelector(".name")?.textContent;
+      return name === routeName && routeBadge(routeId)!.title === t("sync.badge.synced");
+    });
+    if (shot && setup.shot === "routes") png = await elementPng("sidebar");
+
+    await run("peer_plan_followed", async () => {
+      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await until("route loaded", () => waypoints().length === 2 && !$("route-result").hidden);
+      const longer = await peerSaveRoute(routeId, routeName, [a, b, c]);
+      await until("new plan shown", () => waypoints().length === 3 && shownDistance().includes(distance(longer.distance_m)), 30_000);
+      const planned = await api.routePlanned();
+      return longer.id === routeId && planned?.id === routeId && !text("message").includes(t("route.changed_elsewhere"));
+    });
+
+    await run("edited_route_detached", async () => {
+      const before = shownDistance();
+      clickElement($("route-edit"));
+      await until("picking", () => $("route-edit").textContent === t("route.edit.stop"));
+      view.map.jumpTo({ center: [d.lon, d.lat] });
+      await sleep(250);
+      await clickMapAt(view, d);
+      clickElement($("route-edit"));
+      // The plan with the new waypoint is computed: the core holds it as edited.
+      await until("waypoint added", () => waypoints().length === 4 && shownDistance() !== before, 15_000);
+      const edited = waypoints();
+      await peerSaveRoute(routeId, routeName, [a, c]);
+      await until("told", () => text("message") === t("route.changed_elsewhere"), 30_000);
+      const planned = await api.routePlanned();
+      return sameWaypoints(waypoints(), edited) && planned !== null && planned.id === null;
+    });
+
+    await run("route_deleted_reaches_peer", async () => {
+      clickElement(routeRow(routeId)!.querySelector<HTMLElement>("button")!);
+      await until("route gone", () => routeRow(routeId) === null);
+      await untilCore("peer lost the route", async () => !(await peerRoutes()).includes(routeId), 30_000);
+      return true;
+    });
 
     await run("remove_wrong_password", async () => {
       await openMenu("account-open");
