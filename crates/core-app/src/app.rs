@@ -130,6 +130,9 @@ pub trait AppListener: Send + Sync {
     fn on_sync(&self, _status: &SyncStatus) {}
     /// A round took these tours from the server (changed, new, deleted or files arrived).
     fn on_sync_tours(&self, _tracks: &[Uuid]) {}
+    /// A round took these routes from the server (changed, new, deleted or their plan arrived).
+    /// The planned route may have been replaced: see `App::planned_route` and `App::loaded_route`.
+    fn on_sync_routes(&self, _routes: &[Uuid]) {}
 }
 
 /// The application. One instance per database.
@@ -301,6 +304,11 @@ impl ScopedInner<'_> {
         let old = self.guard.storage.scope();
         self.old.get_or_insert(old);
         self.guard.storage.set_scope(scope);
+    }
+
+    /// The scope of the app, whatever this one sees: whose entries are open.
+    pub(crate) fn app_scope(&self) -> Scope {
+        self.old.unwrap_or_else(|| self.guard.storage.scope())
     }
 }
 

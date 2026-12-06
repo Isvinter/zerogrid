@@ -13,7 +13,7 @@ use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{MEDIA_FORMAT, ROUTE_FORMAT, TRACK_FORMAT};
@@ -28,6 +28,7 @@ use core_sync::store::{
 use core_track::TrackPoint;
 use uuid::Uuid;
 
+use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use super::richer;
@@ -35,6 +36,7 @@ use super::route::{self, route_plan_file};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::media::{is_media_path, remove_media_files_named};
 use crate::receive::sync_dir;
+use crate::routes::NewPlan;
 
 /// The text of the error of a store whose disk is full.
 pub(super) const DEVICE_FULL: &str = "no space left on this device";
@@ -116,7 +118,6 @@ impl AppStore {
     }
 
     /// The routes whose entry or plan this round took, each once; emptied by the call.
-    #[expect(dead_code, reason = "the runner tells of routes from the next step on")]
     pub(crate) fn take_arrived_routes(&mut self) -> Vec<Uuid> {
         let mut routes = std::mem::take(&mut self.arrived_routes);
         routes.sort_unstable();
@@ -161,13 +162,21 @@ impl AppStore {
         &self.shared.data_dir
     }
 
-    /// Called at the start of each round: while the account has never
-    /// completed a round on this device, deletions never sent count as
-    /// synchronised and stay here (see
+    /// Called at the start of each round. First the account is raised to
+    /// what this version synchronises ([`SYNC_LEVEL`], see
+    /// [`Storage::raise_sync_level`]): once, its cursor goes back to 0, so
+    /// that the round fetches anew what an older version read past, and
+    /// routes deleted here before they were synchronised count as such.
+    /// Then, while the account has never completed a round on this device,
+    /// deletions never sent count as synchronised and stay here (see
     /// [`Storage::mark_unsent_deletions_synced`]). What another device still
     /// has comes back instead of being deleted there.
     pub(crate) fn before_round(&self) -> Result<(), StoreError> {
         let mut inner = self.inner()?;
+        inner
+            .storage
+            .raise_sync_level(self.user, SYNC_LEVEL)
+            .map_err(err)?;
         let first = inner
             .storage
             .account(self.user)
@@ -372,7 +381,10 @@ impl AppStore {
     /// The plan of routes arrived: it becomes theirs if it reads as a plan
     /// the planner can work on (see [`route::take_arrived_plan`]). Read and
     /// checked without the lock, against the `rev` of each route from
-    /// before the reading. Returns the routes that took it.
+    /// before the reading. A route loaded in the planner of the open account
+    /// follows or is detached (see
+    /// [`crate::routes::HeldPlanner::new_plan`]), decided under the locks
+    /// the plan is written with. Returns the routes that took it.
     fn plan_arrived(&self, rows: &[SyncFile], part: &Path) -> Result<Vec<Uuid>, StoreError> {
         let mut seen = Vec::new();
         {
@@ -387,11 +399,31 @@ impl AppStore {
         let plan = route::read_plan_file(part);
         let mut taken = Vec::new();
         for (row, rev) in seen {
+            // In the order of `guide/app.rs`: the guidance before `inner`.
+            let guide = self.shared.guide.lock();
+            let guide = guide.unwrap_or_else(PoisonError::into_inner);
             let mut inner = self.inner()?;
-            match route::take_arrived_plan(&mut inner.storage, row, rev, plan.as_deref()) {
-                Ok(true) => taken.push(row.item),
-                Ok(false) | Err(StorageError::NotFound(_)) => {}
-                Err(e) => return Err(err(e)),
+            let open = inner.app_scope() == Scope::Owner(self.user);
+            let mut planner = open.then(|| self.shared.routing.hold());
+            let what = match (&planner, plan.as_deref()) {
+                (Some(planner), Some(arrived)) => {
+                    let stored = inner.storage.route_plan(row.item).ok();
+                    planner.new_plan(row.item, stored.as_deref(), arrived, guide.is_some())
+                }
+                _ => NewPlan::Untouched,
+            };
+            let changed =
+                match route::take_arrived_plan(&mut inner.storage, row, rev, plan.as_deref()) {
+                    Ok(true) => {
+                        taken.push(row.item);
+                        planner.as_mut().is_some_and(|planner| planner.apply(what))
+                    }
+                    Ok(false) | Err(StorageError::NotFound(_)) => false,
+                    Err(e) => return Err(err(e)),
+                };
+            drop((planner, inner, guide));
+            if changed {
+                self.shared.plan_changed();
             }
         }
         Ok(taken)
@@ -547,6 +579,14 @@ impl Store for AppStore {
             remove,
             package,
         } = taken.map_err(err)?;
+        // Under the lock it was written with; only the open account's planner.
+        if kind == SyncKind::Route
+            && remote.deleted
+            && took == Took::Done
+            && inner.app_scope() == Scope::Owner(self.user)
+        {
+            self.shared.routing.hold().deleted(remote.id);
+        }
         // Only once the rows no longer name them.
         remove_media_files_named(&shared.data_dir, &remove);
         if let Some(track) = package {

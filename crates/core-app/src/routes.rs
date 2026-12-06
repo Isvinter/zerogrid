@@ -155,6 +155,101 @@ impl Routing {
         self.routers().remove(id);
         self.legs().clear();
     }
+
+    /// The loaded and the planned route, held while the synchronisation
+    /// writes a saved route. Taken after `Shared::inner` (and the guidance
+    /// before both); released before the guide is told.
+    pub(crate) fn hold(&self) -> HeldPlanner<'_> {
+        HeldPlanner {
+            loaded: self.loaded(),
+            planned: self.planned(),
+            generation: &self.generation,
+        }
+    }
+}
+
+/// See [`Routing::hold`].
+pub(crate) struct HeldPlanner<'a> {
+    loaded: MutexGuard<'a, Option<Uuid>>,
+    planned: MutexGuard<'a, Option<RoutePlan>>,
+    generation: &'a AtomicU64,
+}
+
+/// What a new plan of saved route `id`, written by the synchronisation, does
+/// to the planner.
+pub(crate) enum NewPlan {
+    /// The route is not the loaded one.
+    Untouched,
+    /// The planned route is the saved one: the new plan takes its place.
+    Follow(Box<RoutePlan>),
+    /// The planned route stays and stands for no saved route any more.
+    Detach,
+}
+
+impl HeldPlanner<'_> {
+    /// Decided before the new plan `arrived` is written into route `id`,
+    /// whose plan saved so far is `stored`: the loaded route follows only if
+    /// it is planned as it is saved and no guidance runs (`guided`).
+    pub(crate) fn new_plan(
+        &self,
+        id: Uuid,
+        stored: Option<&str>,
+        arrived: &str,
+        guided: bool,
+    ) -> NewPlan {
+        if *self.loaded != Some(id) {
+            return NewPlan::Untouched;
+        }
+        let Some(planned) = self.planned.as_ref() else {
+            return NewPlan::Detach;
+        };
+        let read = |json: &str| {
+            serde_json::from_str::<serde_json::Value>(json)
+                .map_err(|e| AppError::RoutePlan(e.to_string()))
+                .and_then(|value| read_plan(&value))
+        };
+        let as_saved = match stored.map(read) {
+            Some(Ok(ReadPlan::Current(saved))) => saved.request == planned.request,
+            Some(Ok(ReadPlan::Old(old))) => old.route.waypoints == planned.request.waypoints,
+            Some(Err(_)) | None => false,
+        };
+        if guided || !as_saved || planned.request.waypoints.len() < 2 {
+            return NewPlan::Detach;
+        }
+        match read(arrived) {
+            Ok(ReadPlan::Current(plan)) => NewPlan::Follow(plan),
+            // An old plan is computed anew when loaded; not here, under the lock.
+            Ok(ReadPlan::Old(_)) | Err(_) => NewPlan::Detach,
+        }
+    }
+
+    /// After the new plan was written: carries out `what`. True if the
+    /// planned route changed; the caller tells the guide once every lock is
+    /// released ([`Shared::plan_changed`](crate::app::Shared::plan_changed)).
+    #[must_use]
+    pub(crate) fn apply(&mut self, what: NewPlan) -> bool {
+        match what {
+            NewPlan::Untouched => false,
+            NewPlan::Detach => {
+                *self.loaded = None;
+                false
+            }
+            NewPlan::Follow(plan) => {
+                // As `Routing::set_planned`: plans still being computed no longer count.
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                *self.planned = Some(*plan);
+                true
+            }
+        }
+    }
+
+    /// Saved route `id` was deleted: "save" stores the planned route anew,
+    /// which stays on screen.
+    pub(crate) fn deleted(&mut self, id: Uuid) {
+        if *self.loaded == Some(id) {
+            *self.loaded = None;
+        }
+    }
 }
 
 fn activity_of(profile: Profile) -> Option<Activity> {
