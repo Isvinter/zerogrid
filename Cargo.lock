@@ -5718,6 +5718,7 @@ version = "0.1.0"
 dependencies = [
  "airspace-store",
  "core-maps",
+ "core-sync",
  "core-transfer",
  "flight-core",
  "sensor-bridge",
@@ -5725,6 +5726,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sky-sync",
  "tauri",
  "tauri-build",
  "tauri-plugin-vario-sensors",

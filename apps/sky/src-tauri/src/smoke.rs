@@ -45,6 +45,18 @@ const DOWNLOAD_TIME: Duration = Duration::from_secs(120);
 const PAIR_ENV_VAR: &str = "VARIO_SMOKE_PAIR";
 /// How long stopping, pairing and sending may take together.
 const SEND_TIME: Duration = Duration::from_secs(90);
+/// `<login>:<password>` of an account at the server of `VARIO_SMOKE_SERVER`: if set
+/// (with it), the smoke test stops the flight, enters the server and signs in through
+/// the section "Konto" in the settings (answering the question about the flights with
+/// "Ja"), waits for the round, prints the state and the marks of the flight list,
+/// deletes the recorded flight through the list and prints whether its entry is deleted
+/// at the server; then it presses "Jetzt abgleichen" and at once "Start". No region is
+/// downloaded then. Signing in writes into the smoke test's own `sync` folder in
+/// `$TMPDIR`; still run it only with `HOME` set to an empty temporary folder and a
+/// server in a temporary folder. The password is never printed.
+const ACCOUNT_ENV_VAR: &str = "VARIO_SMOKE_ACCOUNT";
+/// How long each part of the account check may take.
+const ACCOUNT_TIME: Duration = Duration::from_secs(90);
 
 /// How long the simulated flight runs before the pages are visited.
 fn run_time() -> Duration {
@@ -116,7 +128,10 @@ pub fn maybe_run(app: &AppHandle) {
         if let Some(address) = env_address(SHARE_ENV_VAR) {
             download_region(&window, "map-source", &address);
         }
-        if let Some(address) = env_address(SERVER_ENV_VAR) {
+        let account = account_login();
+        if let Some(address) = env_address(SERVER_ENV_VAR)
+            && account.is_none()
+        {
             match env_address(BASE_ENV_VAR) {
                 Some(base) => away_from_home(&window, &base, &address),
                 None => download_region(&window, "map-server", &address),
@@ -132,6 +147,9 @@ pub fn maybe_run(app: &AppHandle) {
         }
         if let Some(code) = pair_code() {
             pair_and_send(&window, &code);
+        }
+        if let (Some(address), Some((login, password))) = (env_address(SERVER_ENV_VAR), account) {
+            account_round_trip(&app, &window, &address, &login, &password);
         }
         let _ = window.eval(
             "window.__TAURI__.core.invoke('smoke_report', { text: \
@@ -440,6 +458,273 @@ fn pair_and_send(window: &tauri::WebviewWindow, code: &str) {
         }
     }
     eprintln!("smoke test: the pair and send report did not arrive");
+}
+
+/// `VARIO_SMOKE_ACCOUNT` as login and password.
+fn account_login() -> Option<(String, String)> {
+    let value = std::env::var(ACCOUNT_ENV_VAR).ok()?;
+    let (login, password) = value.split_once(':')?;
+    Some((login.to_owned(), password.to_owned()))
+}
+
+/// Waits until the page has noted what it did, at most `limit`.
+fn wait_for_note(limit: Duration, what: &str) -> bool {
+    let started = std::time::Instant::now();
+    while started.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(250));
+        if NOTED.swap(false, Ordering::Relaxed) {
+            return true;
+        }
+    }
+    eprintln!("smoke test: {what} did not arrive");
+    false
+}
+
+/// The flights of the smoke test's folder with the id of their entry at the server.
+fn recordings(app: &AppHandle) -> Vec<(String, String)> {
+    let Some(dir) = crate::flights_dir(app) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            // Not the hidden file of a running session.
+            if name.starts_with('.') {
+                return None;
+            }
+            let bytes = std::fs::read(entry.path()).ok()?;
+            let id = core_transfer::recording_id(&core_transfer::wire::sha256(&bytes));
+            Some((name, id.to_string()))
+        })
+        .collect()
+}
+
+/// Whether the server holds the entries with these ids as deleted, read with the
+/// access of the smoke test's own sign-in. Never prints the access.
+fn deleted_at_server(app: &AppHandle, ids: &[String]) -> Result<Vec<bool>, String> {
+    let dir = app
+        .state::<crate::sync::AccountSync>()
+        .dir()
+        .ok_or("no sync folder")?
+        .to_path_buf();
+    let text = std::fs::read_to_string(dir.join("account.json")).map_err(|e| e.to_string())?;
+    let account: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let (Some(server), Some(token)) = (account["server"].as_str(), account["token"].as_str())
+    else {
+        return Err("not signed in".to_owned());
+    };
+    let client =
+        core_sync::sync_client::SyncClient::new(server, token).map_err(|e| e.to_string())?;
+    let changes = client.changes(0).map_err(|e| e.to_string())?;
+    Ok(ids
+        .iter()
+        .map(|id| {
+            changes
+                .items
+                .iter()
+                .any(|item| item.item.id.to_string() == *id && item.item.deleted)
+        })
+        .collect())
+}
+
+/// Signs in through the section "Konto", deletes the recorded flight through the list
+/// and checks the server, then presses "Start" during a round. See `ACCOUNT_ENV_VAR`.
+fn account_round_trip(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    server: &str,
+    login: &str,
+    password: &str,
+) {
+    NOTED.store(false, Ordering::Relaxed);
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const until = async (what, condition, seconds) => {
+            for (let i = 0; i < seconds * 10; i++) {
+              if (condition()) return;
+              await wait(100);
+            }
+            throw new Error("timed out waiting for " + what);
+          };
+          const press = (selector) => document.querySelector(selector).click();
+          // Rounds only while Sky is stopped.
+          if ($("toggle").textContent === "Stopp") press("#toggle");
+          await until("the stop", () => $("toggle").textContent === "Start" && !$("toggle").disabled, 15);
+          press("[data-page=settings]");
+          await wait(300);
+          $("set-map-server").value = SERVER;
+          press("#connect-map-server");
+          await until("the section Konto", () => !$("account").hidden, 20);
+          const accountShown = !$("account-signed-out").hidden;
+          $("account-login").value = LOGIN;
+          $("account-password").value = PASSWORD;
+          press("#account-sign-in");
+          const answered = () => $("account-message").textContent !== "" &&
+            $("account-message").textContent !== "Einen Moment …";
+          await until("the question", () => !$("account-question").hidden || answered() ||
+            !$("account-signed-in").hidden, 20);
+          const question = $("account-question").hidden
+            ? "(none) " + $("account-message").textContent
+            : $("account-question-text").textContent + " [" + $("account-question-yes").textContent +
+              "/" + $("account-question-no").textContent + "]";
+          if (!$("account-question").hidden) press("#account-question-yes");
+          await until("the first round", () => !$("account-signed-in").hidden &&
+            $("account-status").textContent.startsWith("✓"), 30);
+          const passwordLeft = $("account-password").value !== "";
+          const marks = async () => {
+            press("[data-page=flights]");
+            await wait(300);
+            await until("the flight list", () => document.querySelectorAll("#flights .flight").length > 0 ||
+              $("flights-message").textContent !== "", 10);
+            await wait(500);
+            return [...document.querySelectorAll("#flights .flight")].map((flight) =>
+              flight.dataset.fileName + "=" + (flight.querySelector(".flight-sync")?.textContent ?? "(no mark)"))
+              .join(", ");
+          };
+          window.smokeMarks = marks;
+          const before = await marks();
+          const state = $("account-name").textContent + " · " + $("account-status").textContent +
+            ($("account-waiting").textContent ? " · " + $("account-waiting").textContent : "");
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "account: section shown " + accountShown +
+            "\naccount question: " + question +
+            "\naccount state: " + state +
+            "\npassword left in its field: " + passwordLeft +
+            "\nflight marks: " + before +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "account failed: " + error +
+                  "\naccount message: " + $("account-message").textContent +
+                  "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##;
+    let quoted = |text: &str| serde_json::to_string(text).unwrap_or_default();
+    let _ = window.eval(
+        script
+            .replace("SERVER", &quoted(server))
+            .replace("LOGIN", &quoted(login))
+            .replace("PASSWORD", &quoted(password)),
+    );
+    if !wait_for_note(ACCOUNT_TIME, "the account report") {
+        return;
+    }
+    // Now that the flight is stopped and saved: the ids of the flights.
+    let recorded = recordings(app);
+    NOTED.store(false, Ordering::Relaxed);
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const until = async (what, condition, seconds) => {
+            for (let i = 0; i < seconds * 10; i++) {
+              if (condition()) return;
+              await wait(100);
+            }
+            throw new Error("timed out waiting for " + what);
+          };
+          // Delete the recorded flight through the list: two taps.
+          const flight = [...document.querySelectorAll("#flights .flight")]
+            .find((element) => element.querySelector(".flight-sync[data-state=synced]"));
+          if (!flight) throw new Error("no synchronised flight to delete");
+          const name = flight.dataset.fileName;
+          const remove = [...flight.querySelectorAll(".button")].find((b) => b.textContent === "Löschen");
+          let rounds = 0;
+          const stopListening = await window.__TAURI__.event.listen("account-sync", () => rounds++);
+          remove.click();
+          await wait(200);
+          const hint = flight.querySelector(".flight-delete-hint");
+          const deleteHint = hint.hidden ? "(hidden)" : hint.textContent;
+          remove.click();
+          await until("the round after deleting", () => rounds > 0 &&
+            !document.querySelector("#flights [data-file-name='" + name + "']"), 30);
+          stopListening();
+          await wait(500);
+          const after = await window.smokeMarks();
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "delete hint: " + deleteHint +
+            "\ndeleted flight: " + name +
+            "\nflight marks after deleting: " + (after || "(none) " + $("flights-message").textContent) +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "deleting failed: " + error +
+                  "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##;
+    let _ = window.eval(script);
+    if !wait_for_note(ACCOUNT_TIME, "the report of the deletion") {
+        return;
+    }
+    // The flights that went: is their entry deleted at the server?
+    let now = recordings(app);
+    let gone: Vec<&(String, String)> = recorded
+        .iter()
+        .filter(|(name, _)| !now.iter().any(|(left, _)| left == name))
+        .collect();
+    let ids: Vec<String> = gone.iter().map(|(_, id)| id.clone()).collect();
+    match deleted_at_server(app, &ids) {
+        Ok(deleted) => {
+            for ((name, _), deleted) in gone.iter().zip(deleted) {
+                println!("server entry of {name}: deleted {deleted}");
+            }
+            if gone.is_empty() {
+                println!("server entry: no flight was deleted");
+            }
+        }
+        Err(error) => println!("server entry: could not be read: {error}"),
+    }
+    start_during_a_round(app, window);
+}
+
+/// Presses "Jetzt abgleichen" and at once "Start": Sky must start at once, the round
+/// must end by itself, and no half file may stay in the flights folder.
+fn start_during_a_round(app: &AppHandle, window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const until = async (what, condition, seconds) => {
+            for (let i = 0; i < seconds * 10; i++) {
+              if (condition()) return;
+              await wait(100);
+            }
+            throw new Error("timed out waiting for " + what);
+          };
+          const press = (selector) => document.querySelector(selector).click();
+          press("[data-page=settings]");
+          await wait(300);
+          let ended = null;
+          const stopListening = await window.__TAURI__.event.listen("account-sync",
+            ({ payload }) => { ended = payload; });
+          press("#account-sync-now");
+          const pending = $("account-status").textContent;
+          const began = performance.now();
+          press("[data-page=instruments]");
+          press("#toggle");
+          await until("the start", () => $("toggle").textContent === "Stopp", 15);
+          const startedMs = Math.round(performance.now() - began);
+          await until("the end of the round", () => ended !== null, 15);
+          stopListening();
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "start during a round: status when Start was pressed: " + pending +
+            ", running after " + startedMs + " ms" +
+            "\nround ended: running " + ended.running + ", problem " + ended.problem +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "start during a round failed: " + error }));"##,
+    );
+    if !wait_for_note(
+        Duration::from_secs(40),
+        "the report of the start during a round",
+    ) {
+        return;
+    }
+    let half: Vec<String> = crate::flights_dir(app)
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".part"))
+        .collect();
+    println!("half files in the flights folder: {half:?}");
 }
 
 fn env_address(name: &str) -> Option<String> {

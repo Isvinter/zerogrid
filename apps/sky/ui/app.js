@@ -51,6 +51,7 @@ function showPage(name) {
     updateMapStyle();
   }
   if (name === "settings") {
+    loadAccount();
     updateMapStyle();
     refreshRegions();
     // Files copied in meanwhile are read.
@@ -351,6 +352,8 @@ async function toggle() {
       setRunning(false);
       $("info").textContent = "gestoppt";
       if (activePage === "flights") loadFlights();
+      // The new flight goes to the account at once.
+      syncRound(true);
     } else {
       const info = await invoke("start");
       FlightMap.clearTrack();
@@ -433,7 +436,9 @@ $("open-settings").addEventListener("click", () => {
   invoke("open_settings").catch((error) => console.warn("open_settings", error));
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) checkPermissions();
+  if (document.hidden) return;
+  checkPermissions();
+  syncRound(false);
 });
 
 // ---- Interrupted recording ----
@@ -505,11 +510,32 @@ async function loadFlights() {
     return;
   }
   await loadTransfers();
+  await loadSyncStates();
+  shownFlights = flightsSignature(flights);
   $("flights-message").textContent = flights.length === 0 ? "Noch keine Flüge aufgezeichnet." : "";
   const list = $("flights");
   list.replaceChildren();
   for (const flight of flights) list.append(flightElement(flight));
   showSendState();
+}
+
+/** What the list shows of the flights: names and marks; it is built anew when this changes. */
+function flightsSignature(flights) {
+  return JSON.stringify([flights.map((flight) => flight.fileName), [...syncStates.entries()].sort()]);
+}
+
+/** Shows the list again if a round brought or took a flight or changed a mark. */
+async function refreshFlightsIfChanged() {
+  if (activePage !== "flights" || sending) return;
+  let flights;
+  try {
+    flights = await invoke("list_flights");
+    await loadSyncStates();
+  } catch (error) {
+    console.warn("refresh flights", error);
+    return;
+  }
+  if (flightsSignature(flights) !== shownFlights) loadFlights();
 }
 
 // Built with DOM calls instead of innerHTML: file names are not ours to trust.
@@ -549,15 +575,22 @@ function flightElement(flight) {
   remove.dataset.whileSending = "locked";
   remove.dataset.active = active ? "yes" : "no";
   let armed = false;
+  // With an account the deletion goes everywhere: the second tap says so.
+  const everywhere = document.createElement("p");
+  everywhere.className = "hint flight-delete-hint";
+  everywhere.hidden = true;
+  everywhere.textContent = "Noch einmal tippen: löscht den Flug überall, auch im Flugbuch in Base.";
   remove.addEventListener("click", async () => {
     if (!armed) {
       armed = true;
       remove.textContent = "Wirklich löschen?";
       remove.classList.add("on");
+      everywhere.hidden = !syncInfo?.account;
       setTimeout(() => {
         armed = false;
         remove.textContent = "Löschen";
         remove.classList.remove("on");
+        everywhere.hidden = true;
       }, 3000);
       return;
     }
@@ -566,18 +599,28 @@ function flightElement(flight) {
     } catch (error) {
       $("flights-message").textContent = "Löschen fehlgeschlagen: " + error;
     }
-    loadFlights();
+    await loadFlights();
+    syncRound(true);
   });
 
   buttons.append(show, remove);
   element.append(title, facts);
-  if (pairedBase) {
-    // "Auf Karte" stays the first button (the smoke test presses it).
-    const [status, send] = transferElements(flight.fileName);
-    if (status) element.append(status);
-    if (send) buttons.append(send);
+  element.dataset.fileName = flight.fileName;
+  // The status at Base and the mark of the synchronisation stand on one line.
+  let [status, send] = pairedBase ? transferElements(flight.fileName) : [];
+  const [mark, why] = syncMark(flight);
+  if (mark) {
+    if (!status) {
+      status = document.createElement("div");
+      status.className = "flight-states";
+    }
+    status.append(mark);
   }
-  element.append(buttons);
+  if (status) element.append(status);
+  if (why) element.append(why);
+  // "Auf Karte" stays the first button (the smoke test presses it).
+  if (send) buttons.append(send);
+  element.append(buttons, everywhere);
   return element;
 }
 
@@ -895,6 +938,409 @@ function disarmUnpair() {
   $("unpair-base").textContent = "Kopplung aufheben";
   $("unpair-base").classList.remove("on");
   $("pairing-message").textContent = "";
+}
+
+// ---- Account and synchronisation with the ZeroGrid Server ----
+//
+// Signing in, the rounds and the state of each flight run in Rust (sync.rs, sky-sync).
+// The page decides when a round runs: when the app opens or comes back, after "Stop",
+// after deleting a flight, and regularly while it is visible and stopped; Rust decides
+// whether an unforced round is due (every 60 s, longer after failures). Passwords and
+// codes are taken out of their fields for the call only and never logged.
+
+let syncInfo = null; // SyncInfo from Rust: { account, running, last_sync_at_ms, problem, waiting, problems }
+let accountAvailable = false; // the server under "ZeroGrid Server" has accounts
+let accountRequest = 0; // answers to older requests are dropped
+let accountWorking = false; // a sign-in or sign-out is under way
+let claimOpen = false; // signed in, the question about the flights is not answered yet
+let syncCalling = false; // a forced round was asked for and has not answered
+let syncStates = new Map(); // file name -> "synced" | "waiting" | "not_synced" | "problem"
+let shownFlights = ""; // flightsSignature of the list shown
+
+/** How often the page asks for an unforced round; Rust runs one only every 60 s. */
+const SYNC_TICK_MS = 10000;
+
+const SYNC_MARK = {
+  synced: "✓ abgeglichen",
+  waiting: "↑ wartet",
+  not_synced: "– nicht abgeglichen",
+  problem: "! Problem",
+};
+
+// Texts for the codes of the account commands, as in Base and Trail.
+const ACCOUNT_ERRORS = {
+  wrong_credentials: "Passwort falsch",
+  signed_out: "Dieses Gerät wurde am Server abgemeldet. Bitte neu anmelden.",
+  disabled: "Dieses Konto ist gesperrt.",
+  expired_code: "Der Code ist abgelaufen oder schon benutzt.",
+  invalid_code: "Den Code gibt es nicht.",
+  weak_password: "Das Passwort braucht mindestens 8 Zeichen.",
+  not_a_server: "Unter dieser Adresse antwortet kein ZeroGrid-Server",
+  accounts_off: "Dieser Server hat keine Konten eingerichtet.",
+  unreachable: "Server nicht erreichbar",
+  bad_address: "Bitte zuerst die Adresse des Servers eintragen.",
+  not_signed_in: "Niemand ist angemeldet.",
+  while_running: "Abgleich nur, wenn Sky gestoppt ist",
+  unsupported: "Der Server ist zu alt für den Abgleich. Bitte den Server aktualisieren.",
+  no_sync: "Der Server ist zu alt für den Abgleich. Bitte den Server aktualisieren.",
+  server_error: "Der Server hat die Anfrage nicht angenommen.",
+  not_found: "Der Server hat die Anfrage nicht angenommen.",
+  storage: "Eine Datei auf diesem Gerät ließ sich nicht lesen oder schreiben.",
+};
+
+function accountErrorText(error) {
+  const code = error?.code ?? String(error);
+  if (code === "too_many_attempts") {
+    return `Zu viele Versuche. Bitte in ${error.retryAfterS ?? 30} Sekunden noch einmal.`;
+  }
+  return ACCOUNT_ERRORS[code] ?? `Unerwarteter Fehler (${code})`;
+}
+
+/** "gerade eben", "vor 2 Minuten", "gestern" … as in Base. */
+function agoText(ms) {
+  const minutes = Math.floor((Date.now() - ms) / 60000);
+  if (minutes < 1) return "gerade eben";
+  if (minutes < 60) return minutes === 1 ? "vor 1 Minute" : `vor ${minutes} Minuten`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours === 1 ? "vor 1 Stunde" : `vor ${hours} Stunden`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "gestern" : `vor ${days} Tagen`;
+}
+
+const SYNC_PROBLEMS = {
+  unreachable: "Server nicht erreichbar",
+  clock: "Bitte Datum und Uhrzeit des Geräts prüfen",
+  signed_out: "Dieses Gerät wurde abgemeldet",
+  storage: "Abgleich fehlgeschlagen",
+};
+
+function syncStatusText(info) {
+  if (info.running || syncCalling) return "Abgleich läuft …";
+  if (info.problem) return SYNC_PROBLEMS[info.problem] ?? "Abgleich fehlgeschlagen";
+  if (info.last_sync_at_ms) return "✓ abgeglichen " + agoText(info.last_sync_at_ms);
+  return "Noch nicht abgeglichen";
+}
+
+/** "2 Flüge warten noch", and entries with a problem. */
+function syncBacklogText(info) {
+  const parts = [];
+  if (info.waiting > 0) {
+    parts.push(info.waiting === 1 ? "1 Flug wartet noch" : `${info.waiting} Flüge warten noch`);
+  }
+  if (info.problems > 0) {
+    parts.push(
+      (info.problems === 1 ? "1 Eintrag" : `${info.problems} Einträge`) +
+        " mit Problem – „Jetzt abgleichen“ versucht es erneut",
+    );
+  }
+  return parts.join(" · ");
+}
+
+function accountSay(text) {
+  $("account-message").textContent = text;
+}
+
+/** Reads the state and whether the server has accounts, then shows the section. */
+async function loadAccount() {
+  const request = ++accountRequest;
+  try {
+    const info = await invoke("account_info");
+    if (request !== accountRequest) return;
+    setSyncInfo(info);
+  } catch (error) {
+    console.warn("account_info", error);
+  }
+  showAccount();
+  if (syncInfo?.account) return;
+  // Without an account: only if the server has accounts. Asking may take a while.
+  let available = false;
+  try {
+    available = await invoke("account_available");
+  } catch (error) {
+    console.warn("account_available", error);
+  }
+  if (request !== accountRequest) return;
+  accountAvailable = available;
+  showAccount();
+}
+
+/** Takes a new state; the flight list follows if the account came or went. */
+function setSyncInfo(info) {
+  const had = Boolean(syncInfo?.account);
+  syncInfo = info;
+  if (had !== Boolean(info?.account) && activePage === "flights") loadFlights();
+}
+
+function showAccount() {
+  const info = syncInfo;
+  const account = info?.account ?? null;
+  const asking = !$("account-question").hidden;
+  $("account").hidden = !(account || accountAvailable || asking);
+  const signedIn = Boolean(account) && !claimOpen;
+  // Signed out by the server: the account stays shown, signing in again is offered.
+  $("account-signed-out").hidden = asking || (signedIn && info.problem !== "signed_out");
+  $("account-signed-in").hidden = asking || !signedIn;
+  $("account-scan").hidden = !scannerAvailable;
+  for (const id of ["account-sign-in", "account-redeem", "account-scan", "account-sign-out"]) {
+    $(id).disabled = accountWorking;
+  }
+  if (!signedIn) return;
+  $("account-name").textContent = `${account.display} (${account.login})`;
+  $("account-status").textContent = syncStatusText(info);
+  $("account-waiting").textContent = syncBacklogText(info);
+}
+
+// A question on the page: `confirm()` shows nothing in the iOS web view.
+let questionAnswer = null;
+
+function askOnPage(text, detail, yes, no) {
+  questionAnswer?.(false);
+  $("account-question-text").textContent = text;
+  $("account-question-detail").textContent = detail;
+  $("account-question-detail").hidden = !detail;
+  $("account-question-yes").textContent = yes;
+  $("account-question-no").textContent = no;
+  $("account-question").hidden = false;
+  showAccount();
+  return new Promise((resolve) => {
+    questionAnswer = resolve;
+  });
+}
+
+function answerQuestion(yes) {
+  const resolve = questionAnswer;
+  questionAnswer = null;
+  $("account-question").hidden = true;
+  showAccount();
+  resolve?.(yes);
+}
+
+$("account-question-yes").addEventListener("click", () => answerQuestion(true));
+$("account-question-no").addEventListener("click", () => answerQuestion(false));
+
+/** "Die 12 Flüge auf diesem Gerät gehören künftig zum Konto ‚Alex‘ …" */
+function claimText(count, name) {
+  return count === 1
+    ? `Der eine Flug auf diesem Gerät gehört künftig zum Konto ‚${name}‘ und wird mit dem Server abgeglichen.`
+    : `Die ${count} Flüge auf diesem Gerät gehören künftig zum Konto ‚${name}‘ und werden mit dem Server abgeglichen.`;
+}
+
+/**
+ * Signs in with `command` and `args`. With flights on the device the question about
+ * them comes after the server said yes (only then the name is known); "Nein" signs the
+ * new device out again. A code for another server asks first whether to use it.
+ */
+async function signIn(command, args, fields) {
+  if (accountWorking) return;
+  accountWorking = true;
+  accountSay("Einen Moment …");
+  showAccount();
+  let signedIn = false;
+  try {
+    const count = await invoke("account_claim_count");
+    // No round until the question is answered.
+    claimOpen = true;
+    let info;
+    try {
+      info = await invoke(command, args);
+    } catch (error) {
+      claimOpen = false;
+      if (error?.code !== "other_server") throw error;
+      accountSay("");
+      const use = await askOnPage(
+        `Server ${error.server} verwenden?`,
+        "Die Adresse wird unter „ZeroGrid Server“ eingetragen.",
+        "Verwenden",
+        "Abbrechen",
+      );
+      if (!use) return;
+      if (!(await useServer(error.server))) return;
+      accountWorking = false;
+      return await signIn(command, args, fields);
+    }
+    for (const id of fields) $(id).value = "";
+    setSyncInfo(info);
+    accountSay("");
+    if (count > 0) {
+      const yes = await askOnPage(claimText(count, info.account.display), "", "Ja", "Nein");
+      if (!yes) {
+        setSyncInfo(await invoke("account_sign_out"));
+        return;
+      }
+    }
+    signedIn = true;
+  } catch (error) {
+    accountSay(accountErrorText(error));
+  } finally {
+    claimOpen = false;
+    accountWorking = false;
+    showAccount();
+  }
+  if (signedIn) {
+    if (activePage === "flights") loadFlights();
+    syncRound(true);
+  }
+}
+
+/** Stores the address of a scanned code under "ZeroGrid Server". */
+async function useServer(server) {
+  try {
+    $("set-map-server").value = await invoke("set_map_server", { source: server });
+    regionList.serverSource = $("set-map-server").value;
+    regionList.serverError = null;
+    catalogShown = false;
+    refreshRegions();
+    return true;
+  } catch (error) {
+    accountSay("Server nicht übernommen: " + error);
+    return false;
+  }
+}
+
+$("account-sign-in").addEventListener("click", () => {
+  signIn(
+    "account_sign_in",
+    { login: $("account-login").value.trim(), password: $("account-password").value },
+    ["account-password"],
+  );
+});
+
+// An invitation with a new password; a code of "Gerät hinzufügen" without one.
+$("account-redeem").addEventListener("click", () => {
+  const code = $("account-code").value.trim();
+  const password = $("account-new-password").value;
+  if (!code) return;
+  if (password) {
+    signIn("account_redeem_invite", { code, password }, ["account-code", "account-new-password"]);
+  } else {
+    signIn("account_use_code", { code, password: null }, ["account-code"]);
+  }
+});
+
+$("account-scan").addEventListener("click", async () => {
+  accountSay("");
+  try {
+    const scan = await invoke("account_scan_code");
+    if (!scan.address) {
+      if (scan.message) accountSay(scan.message);
+      return;
+    }
+    if (scan.address.trim().startsWith("zerogrid://invite?")) {
+      // An invitation waits for the new password.
+      $("account-code").value = scan.address.trim();
+      $("account-new-password").focus();
+      accountSay("Bitte ein neues Passwort eingeben und „Einlösen“ tippen.");
+    } else {
+      signIn("account_use_code", { code: scan.address, password: null }, []);
+    }
+  } catch (error) {
+    accountSay("Scannen fehlgeschlagen: " + error);
+  }
+});
+
+// A second tap within 3 s confirms, as with "Kopplung aufheben".
+let signOutArmed = null;
+$("account-sign-out").addEventListener("click", async () => {
+  const button = $("account-sign-out");
+  if (!signOutArmed) {
+    button.textContent = "Wirklich abmelden?";
+    button.classList.add("on");
+    accountSay("Noch einmal tippen: abmelden. Die Flüge bleiben auf diesem Gerät.");
+    signOutArmed = setTimeout(disarmSignOut, 3000);
+    return;
+  }
+  disarmSignOut();
+  accountWorking = true;
+  showAccount();
+  try {
+    setSyncInfo(await invoke("account_sign_out"));
+  } catch (error) {
+    accountSay(accountErrorText(error));
+  } finally {
+    accountWorking = false;
+  }
+  loadAccount();
+});
+
+function disarmSignOut() {
+  clearTimeout(signOutArmed);
+  signOutArmed = null;
+  $("account-sign-out").textContent = "Abmelden";
+  $("account-sign-out").classList.remove("on");
+  accountSay("");
+}
+
+$("account-sync-now").addEventListener("click", () => {
+  if (running) {
+    accountSay(ACCOUNT_ERRORS.while_running);
+    return;
+  }
+  syncRound(true);
+});
+
+/**
+ * Asks Rust for a round. Unforced ones run only when due; none runs while Sky is
+ * flying or the question about the flights is open.
+ */
+async function syncRound(forced) {
+  if (!syncInfo?.account || claimOpen || running) return;
+  if (forced) {
+    syncCalling = true;
+    accountSay("");
+    showAccount();
+  }
+  try {
+    setSyncInfo(await invoke("account_sync", { forced }));
+  } catch (error) {
+    if (forced) accountSay(accountErrorText(error));
+  } finally {
+    if (forced) syncCalling = false;
+    showAccount();
+  }
+}
+
+// The end of every round, also of one the page did not ask for.
+window.__TAURI__.event.listen("account-sync", ({ payload }) => {
+  setSyncInfo(payload);
+  showAccount();
+  refreshFlightsIfChanged();
+});
+
+async function loadSyncStates() {
+  if (!syncInfo?.account) {
+    syncStates = new Map();
+    return;
+  }
+  try {
+    syncStates = new Map(Object.entries(await invoke("flight_sync_states")));
+  } catch (error) {
+    console.warn("flight_sync_states", error);
+    syncStates = new Map();
+  }
+}
+
+/** The mark of a flight in the list, and the explanation of "nicht abgeglichen". */
+function syncMark(flight) {
+  const state = syncInfo?.account ? syncStates.get(flight.fileName) : undefined;
+  if (!state) return [];
+  const mark = document.createElement("span");
+  mark.className = "flight-sync";
+  mark.dataset.state = state;
+  mark.textContent = SYNC_MARK[state] ?? state;
+  if (state === "problem") mark.title = "Abgleich fehlgeschlagen – siehe Konto";
+  if (state !== "not_synced") return [mark];
+  const why = document.createElement("p");
+  why.className = "hint flight-sync-why";
+  why.hidden = true;
+  // Too large for the server counts as not readable as well.
+  why.textContent =
+    flight.summary && !flight.takeoffDetected
+      ? "Kein Start erkannt – lässt sich einzeln an Base senden"
+      : "Datei nicht lesbar";
+  mark.addEventListener("click", () => {
+    why.hidden = !why.hidden;
+  });
+  return [mark, why];
 }
 
 // ---- Settings ----
@@ -1727,6 +2173,9 @@ $("connect-map-server").addEventListener("click", async () => {
     regionList.serverError = null;
     catalogShown = false;
     refreshRegions();
+    // Another server: an account at the old one is gone; the new one may have accounts.
+    accountAvailable = false;
+    loadAccount();
   } catch (error) {
     $("regions-message").textContent = "Server nicht übernommen: " + error;
   }
@@ -1749,10 +2198,14 @@ $("scan-map-source").addEventListener("click", async () => {
   }
 });
 
-/** The scanner is a native part of the iPhone app; elsewhere the button stays hidden. */
+let scannerAvailable = false;
+
+/** The scanner is a native part of the iPhone app; elsewhere the buttons stay hidden. */
 async function showQrScanner() {
   try {
-    $("scan-map-source").hidden = !(await invoke("permissions")).native;
+    scannerAvailable = (await invoke("permissions")).native;
+    $("scan-map-source").hidden = !scannerAvailable;
+    showAccount();
   } catch (error) {
     console.warn("permissions", error);
   }
@@ -1798,6 +2251,8 @@ async function init() {
   showMapLook();
   showQrScanner();
   await loadPairedBase();
+  // The account, then a round as the app opens.
+  loadAccount().then(() => syncRound(false));
   thermalSettings = await invoke("get_thermal_map");
   showThermalSettings();
   refreshThermal();
@@ -1814,6 +2269,12 @@ async function init() {
   setInterval(checkPermissions, 5000);
   setInterval(pollStatus, 200);
   setInterval(pollTrack, 1000);
+  // Regular rounds while the app is visible and stopped.
+  setInterval(() => {
+    if (!document.hidden && !running) syncRound(false);
+  }, SYNC_TICK_MS);
+  // "abgeglichen vor 2 Minuten" stays true.
+  setInterval(showAccount, 30000);
   // Season and time of day change slowly; this only does work while the map is on.
   setInterval(() => {
     if (thermalSettings.enabled) refreshThermal();

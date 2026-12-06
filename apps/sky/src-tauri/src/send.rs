@@ -33,7 +33,12 @@ const PAIR_CODE_FOR_MAPS: &str = "Das ist ein Kopplungscode. Bitte „Mit Base k
 const MAP_CODE_FOR_PAIRING: &str =
     "Das ist kein Kopplungscode. Base zeigt ihn unter „Gerät koppeln“.";
 const NO_FOLDER: &str = "Kein Ordner für das Senden.";
+const ACCOUNT_CODE_FOR_OTHERS: &str =
+    "Das ist ein Code für ein Konto. Bitte unter „Konto“ scannen.";
+const NOT_AN_ACCOUNT_CODE: &str = "Das ist kein Code für ein Konto.";
 const PAIR_CODE_PREFIX: &str = "zerogrid://pair?";
+/// An invitation and a code of "Gerät hinzufügen" (`core_sync::link`).
+const ACCOUNT_CODE_PREFIXES: [&str; 2] = ["zerogrid://invite?", "zerogrid://login?"];
 
 // --- the lock ----------------------------------------------------------------------
 
@@ -171,28 +176,33 @@ fn transfer_dir(app_data_dir: &Path, smoke_test: bool) -> PathBuf {
     }
 }
 
-/// Creates the transfer folder and keeps it out of the device's backup (on iOS;
-/// elsewhere only the folder is created). Waits for the main thread on iOS, so never
-/// call it there. A failure is only logged: it is tried again at the next start and
-/// at the next pairing.
-fn keep_out_of_backup(app: &AppHandle, dir: Option<&Path>) {
+/// Creates a folder that holds a key or an access (`transfer`, `sync`) and keeps it out
+/// of the device's backup (on iOS; elsewhere only the folder is created). Waits for the
+/// main thread on iOS, so never call it there. A failure is only logged: it is tried
+/// again at the next start and at the next pairing or sign-in.
+pub(crate) fn keep_out_of_backup(app: &AppHandle, dir: Option<&Path>) {
     let Some(dir) = dir else { return };
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
     if let Err(error) = std::fs::create_dir_all(dir) {
-        eprintln!("could not create the transfer folder: {error}");
+        eprintln!("could not create the {name} folder: {error}");
         return;
     }
     if let Err(error) = app.vario_sensors().exclude_from_backup(dir) {
-        eprintln!("could not keep the transfer folder out of the backup: {error}");
+        eprintln!("could not keep the {name} folder out of the backup: {error}");
     }
 }
 
-/// At every start, off the main thread: keeps the transfer folder out of the backup,
-/// also when it was not at pairing (a failed call, or a pairing of an older build).
+/// At every start, off the main thread: keeps the transfer and the sync folder out of
+/// the backup, also when they were not at pairing or sign-in (a failed call, or a
+/// pairing of an older build).
 pub fn keep_out_of_backup_on_start(app: &AppHandle) {
     let app = app.clone();
     let spawned = std::thread::Builder::new()
         .name("transfer-backup".to_owned())
-        .spawn(move || keep_out_of_backup(&app, app.state::<Transfer>().dir.as_deref()));
+        .spawn(move || {
+            keep_out_of_backup(&app, app.state::<Transfer>().dir.as_deref());
+            keep_out_of_backup(&app, app.state::<crate::sync::AccountSync>().dir());
+        });
     if let Err(error) = spawned {
         eprintln!("could not start keeping the transfer folder out of the backup: {error}");
     }
@@ -205,13 +215,21 @@ pub fn keep_out_of_backup_on_start(app: &AppHandle) {
 pub enum CodeKind {
     /// Pairing with Base, `zerogrid://pair?…`.
     Pair,
+    /// Signing in to an account, `zerogrid://invite?…` or `zerogrid://login?…`.
+    Account,
     /// Anything else: the address of the share of the maps.
     Map,
 }
 
 pub fn code_kind(text: &str) -> CodeKind {
-    if text.trim().starts_with(PAIR_CODE_PREFIX) {
+    let text = text.trim();
+    if text.starts_with(PAIR_CODE_PREFIX) {
         CodeKind::Pair
+    } else if ACCOUNT_CODE_PREFIXES
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+    {
+        CodeKind::Account
     } else {
         CodeKind::Map
     }
@@ -224,9 +242,11 @@ pub fn only(scan: QrScan, wanted: CodeKind) -> QrScan {
         Some(code) if code_kind(code) != wanted => QrScan {
             address: None,
             message: Some(
-                match wanted {
-                    CodeKind::Map => PAIR_CODE_FOR_MAPS,
-                    CodeKind::Pair => MAP_CODE_FOR_PAIRING,
+                match (wanted, code_kind(code)) {
+                    (CodeKind::Account, _) => NOT_AN_ACCOUNT_CODE,
+                    (_, CodeKind::Account) => ACCOUNT_CODE_FOR_OTHERS,
+                    (CodeKind::Map, _) => PAIR_CODE_FOR_MAPS,
+                    (CodeKind::Pair, _) => MAP_CODE_FOR_PAIRING,
                 }
                 .to_owned(),
             ),
@@ -281,7 +301,7 @@ fn error_code(error: TransferError) -> String {
 
 /// Runs `work` on a thread meant for blocking work: hashing files and talking to Base
 /// take a while.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
@@ -598,6 +618,38 @@ mod tests {
             message: Some("Kein Zugriff".to_owned()),
         };
         assert_eq!(only(problem.clone(), CodeKind::Map), problem);
+    }
+
+    #[test]
+    fn account_codes_go_only_to_the_account() {
+        let invite = "zerogrid://invite?v=1&code=ABCDEFGHJKLM";
+        let login =
+            "zerogrid://login?v=1&server=http%3A%2F%2F192.0.2.1%3A8770%2F&code=ABCDEFGHJKLM";
+        assert_eq!(code_kind(invite), CodeKind::Account);
+        assert_eq!(code_kind(&format!(" {login}\n")), CodeKind::Account);
+        let scanned = |address: &str| QrScan {
+            address: Some(address.to_owned()),
+            message: None,
+        };
+        assert_eq!(only(scanned(invite), CodeKind::Account), scanned(invite));
+        assert_eq!(only(scanned(login), CodeKind::Account), scanned(login));
+        for wanted in [CodeKind::Map, CodeKind::Pair] {
+            let refused = only(scanned(invite), wanted);
+            assert_eq!(refused.address, None);
+            assert_eq!(
+                refused.message.as_deref(),
+                Some("Das ist ein Code für ein Konto. Bitte unter „Konto“ scannen.")
+            );
+        }
+        let pair = "zerogrid://pair?v=1&a=http://192.0.2.1:8765/&b=x&d=y&k=z";
+        for other in [pair, "http://192.0.2.1:8765/"] {
+            let refused = only(scanned(other), CodeKind::Account);
+            assert_eq!(refused.address, None);
+            assert_eq!(
+                refused.message.as_deref(),
+                Some("Das ist kein Code für ein Konto.")
+            );
+        }
     }
 
     #[test]

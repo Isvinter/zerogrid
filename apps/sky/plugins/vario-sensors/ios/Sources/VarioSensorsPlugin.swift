@@ -357,10 +357,12 @@ private func currentPermissions() -> JSObject {
 // MARK: - QR code of the share
 
 /// The address in a scanned QR code, or nil if it is none: `http://` and `https://` with
-/// a host (the share), or `zerogrid://pair?…` (the pairing code of Base), without
+/// a host (the share), `zerogrid://pair?…` (the pairing code of Base), or
+/// `zerogrid://invite?…` and `zerogrid://login?…` (the codes of an account), without
 /// spaces. Sorts out foreign codes (a WLAN, a ticket, a shop); Rust puts the address into
 /// shape and decides which kind is accepted where (`scan_map_source` refuses pairing
-/// codes, `scan_pair_code` accepts only them). Same rule as `ShareAddress` in ZeroGrid Trail.
+/// codes, `scan_pair_code` accepts only them, `account_scan_code` only the codes of an
+/// account). Same rule as `ShareAddress` in ZeroGrid Trail.
 private func shareAddress(in scanned: String) -> String? {
   let text = scanned.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !text.isEmpty, !text.contains(where: \.isWhitespace),
@@ -368,7 +370,7 @@ private func shareAddress(in scanned: String) -> String? {
     let scheme = parts.scheme?.lowercased()
   else { return nil }
   if scheme == "zerogrid" {
-    return parts.host?.lowercased() == "pair" ? text : nil
+    return ["pair", "invite", "login"].contains(parts.host?.lowercased() ?? "") ? text : nil
   }
   guard scheme == "http" || scheme == "https", let host = parts.host, !host.isEmpty
   else { return nil }
