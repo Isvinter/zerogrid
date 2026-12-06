@@ -1,4 +1,4 @@
-//! The `data` of track, media and route items, for `format == 1`.
+//! The `data` of track, media, route, recording and flight items, for `format == 1`.
 
 use core_track::{Activity, SegmentReason, TrackStats};
 use serde::{Deserialize, Serialize};
@@ -7,6 +7,8 @@ use uuid::Uuid;
 pub const TRACK_FORMAT: u32 = 1;
 pub const MEDIA_FORMAT: u32 = 1;
 pub const ROUTE_FORMAT: u32 = 1;
+pub const RECORDING_FORMAT: u32 = 1;
+pub const LOGBOOK_FORMAT: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectionData {
@@ -51,6 +53,68 @@ pub struct RouteData {
     pub distance_m: f64,
     pub ascent_m: Option<f64>,
     pub created_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingData {
+    pub file_name: String,
+    #[serde(default)]
+    pub device: Option<String>,
+    /// First and last point of the file.
+    pub first_ms: i64,
+    pub last_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandData {
+    pub date: String,
+    #[serde(default)]
+    pub start_ms: Option<i64>,
+    #[serde(default)]
+    pub duration_s: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingRef {
+    pub id: Uuid,
+    /// Takeoff and landing as the pilot set them; `None`: the detected ones.
+    #[serde(default)]
+    pub start_ms: Option<i64>,
+    #[serde(default)]
+    pub end_ms: Option<i64>,
+}
+
+/// The entry of a flight in the log; kind `flight`, id of its track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogbookData {
+    pub created_at_ms: i64,
+    pub name: String,
+    pub by_hand: bool,
+    pub confirmed: bool,
+    #[serde(default)]
+    pub hand: Option<HandData>,
+    #[serde(default)]
+    pub pilot: Option<String>,
+    #[serde(default)]
+    pub glider: Option<String>,
+    /// As stored in the column `launch`.
+    #[serde(default)]
+    pub launch: Option<String>,
+    #[serde(default)]
+    pub launch_text: Option<String>,
+    #[serde(default)]
+    pub takeoff_site: Option<String>,
+    #[serde(default)]
+    pub landing_site: Option<String>,
+    /// The recording that gives the flight its track; one of `recordings`.
+    #[serde(default)]
+    pub active: Option<Uuid>,
+    /// Sorted by id.
+    #[serde(default)]
+    pub recordings: Vec<RecordingRef>,
+    /// Recordings the pilot said are not of this flight; sorted.
+    #[serde(default)]
+    pub apart: Vec<Uuid>,
 }
 
 #[cfg(test)]
@@ -109,6 +173,105 @@ mod tests {
         }
     }
 
+    fn recording() -> RecordingData {
+        RecordingData {
+            file_name: "2026-11-29-flight.igc".into(),
+            device: Some("vario-1".into()),
+            first_ms: 1_700_000_000_000,
+            last_ms: 1_700_000_003_600,
+        }
+    }
+
+    fn logbook_by_hand() -> LogbookData {
+        LogbookData {
+            created_at_ms: 1_700_000_100_000,
+            name: "Evening glide".into(),
+            by_hand: true,
+            confirmed: true,
+            hand: Some(HandData {
+                date: "2026-11-29".into(),
+                start_ms: Some(1_700_000_000_000),
+                duration_s: Some(1_800),
+            }),
+            pilot: Some("alex".into()),
+            glider: None,
+            launch: None,
+            launch_text: None,
+            takeoff_site: None,
+            landing_site: None,
+            active: None,
+            recordings: vec![],
+            apart: vec![],
+        }
+    }
+
+    fn logbook_recorded() -> LogbookData {
+        LogbookData {
+            created_at_ms: 1_700_000_200_000,
+            name: "Hill flight".into(),
+            by_hand: false,
+            confirmed: false,
+            hand: None,
+            pilot: Some("kim".into()),
+            glider: Some("Glider".into()),
+            launch: Some("winch".into()),
+            launch_text: Some("Hill".into()),
+            takeoff_site: Some("North slope".into()),
+            landing_site: Some("Meadow".into()),
+            active: Some(Uuid::from_u128(1)),
+            recordings: vec![
+                RecordingRef {
+                    id: Uuid::from_u128(1),
+                    start_ms: Some(1_700_000_010_000),
+                    end_ms: Some(1_700_000_090_000),
+                },
+                RecordingRef {
+                    id: Uuid::from_u128(2),
+                    start_ms: None,
+                    end_ms: None,
+                },
+            ],
+            apart: vec![Uuid::from_u128(3)],
+        }
+    }
+
+    #[test]
+    fn recording_data_round_trips() {
+        let data = recording();
+        let text = serde_json::to_string(&data).unwrap();
+        let back: RecordingData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
+    }
+
+    #[test]
+    fn logbook_data_round_trips() {
+        for data in [logbook_by_hand(), logbook_recorded()] {
+            let text = serde_json::to_string(&data).unwrap();
+            let back: LogbookData = serde_json::from_str(&text).unwrap();
+            assert_eq!(back, data);
+        }
+    }
+
+    #[test]
+    fn logbook_defaults() {
+        let back: LogbookData = serde_json::from_str(
+            r#"{"created_at_ms":1,"name":"","by_hand":true,"confirmed":true}"#,
+        )
+        .unwrap();
+        assert_eq!(back.created_at_ms, 1);
+        assert!(back.by_hand && back.confirmed);
+        assert_eq!(back.hand, None);
+        assert_eq!(back.pilot, None);
+        assert_eq!(back.glider, None);
+        assert_eq!(back.launch, None);
+        assert_eq!(back.launch_text, None);
+        assert_eq!(back.takeoff_site, None);
+        assert_eq!(back.landing_site, None);
+        assert_eq!(back.active, None);
+        assert!(back.recordings.is_empty());
+        assert!(back.apart.is_empty());
+    }
+
     #[test]
     fn route_data_round_trips() {
         let data = route();
@@ -152,5 +315,24 @@ mod tests {
         value["newer_field"] = true.into();
         let back: RouteData = serde_json::from_value(value).unwrap();
         assert_eq!(back, route());
+
+        let mut value = serde_json::to_value(recording()).unwrap();
+        value["newer_field"] = true.into();
+        let back: RecordingData = serde_json::from_value(value).unwrap();
+        assert_eq!(back, recording());
+
+        let mut value = serde_json::to_value(logbook_recorded()).unwrap();
+        value["newer_field"] = true.into();
+        value["hand"] =
+            serde_json::json!({"date": "2026-11-29", "start_ms": null, "duration_s": null, "x": 1});
+        value["recordings"][0]["colour"] = "red".into();
+        let back: LogbookData = serde_json::from_value(value).unwrap();
+        let mut expected = logbook_recorded();
+        expected.hand = Some(HandData {
+            date: "2026-11-29".into(),
+            start_ms: None,
+            duration_s: None,
+        });
+        assert_eq!(back, expected);
     }
 }
