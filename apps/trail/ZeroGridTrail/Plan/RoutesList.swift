@@ -100,7 +100,7 @@ struct RoutesList<Header: View>: View {
         Section {
             // With an account the routes come by the synchronisation; one taken
             // over from the desktop would go to the server as a change made here.
-            if account.status?.state == "no_account" {
+            if (account.status?.state ?? "no_account") == "no_account" {
                 Button("Vom Desktop übernehmen", action: fromDesktop)
                     .accessibilityIdentifier("routes-from-desktop")
             }
