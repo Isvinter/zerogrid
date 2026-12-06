@@ -1342,3 +1342,51 @@ fn kept_points_go_up_without_waiting_for_the_regular_round() {
             .is_some_and(|(sha, present)| sha == original && present)
     });
 }
+
+#[test]
+fn an_arrived_recording_is_told_as_its_flight() {
+    let world = World::new("recording-told");
+    world.add_user("alex");
+    let heard = heard();
+    let base = world.app("base", AppKind::Base, &heard);
+    quick(&base);
+    sign_in(&base, "alex", "Base");
+    wait_until("the first round", || idle(&base));
+
+    // Sent as Sky sends it: the entry, then its file.
+    let igc = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/flights/gaggle.igc"),
+    )
+    .unwrap();
+    let sha: [u8; 32] = Sha256::digest(&igc).into();
+    let id = core_app::recording_id(&sha);
+    let client = SyncClient::new(&world.url(), &world.probe_token("alex")).unwrap();
+    let data = serde_json::json!({"file_name": "flug.igc", "first_ms": 1, "last_ms": 2});
+    let item = Item {
+        kind: core_sync::items::KIND_RECORDING.into(),
+        id,
+        parent: None,
+        updated_at_ms: 2,
+        deleted: false,
+        format: 1,
+        data,
+        files: vec![core_sync::items::FileRef {
+            role: core_sync::items::ROLE_IGC.into(),
+            sha256: sha_hex(&sha),
+            size: igc.len() as u64,
+            present: false,
+        }],
+    };
+    client.push(&[item]).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut source = std::io::Cursor::new(&igc);
+    client
+        .upload(&sha, igc.len() as u64, &mut source, &cancel, &mut |_, _| {})
+        .unwrap();
+
+    heard.clear_tours();
+    base.sync_now();
+    let flight = core_app::flight_id_of(id);
+    wait_until("the flight told", || heard.tours().contains(&flight));
+    assert_eq!(tracks(&base), vec![flight]);
+}

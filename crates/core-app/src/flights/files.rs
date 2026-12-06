@@ -40,7 +40,7 @@ pub(super) fn file_error(what: impl std::fmt::Display, error: &io::Error) -> App
 }
 
 /// Reads at most one byte more than a file may have.
-pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let file = File::open(path)?;
     file.take(MAX_IGC_BYTES + 1).read_to_end(&mut bytes)?;
@@ -135,8 +135,14 @@ pub(super) fn export(data_dir: &Path, target: &Path, bytes: &[u8]) -> Result<(),
 }
 
 /// Whether anything is there under the name of an original.
-pub(super) fn exists(data_dir: &Path, id: Uuid) -> bool {
+pub(crate) fn exists(data_dir: &Path, id: Uuid) -> bool {
     path(data_dir, id).symlink_metadata().is_ok()
+}
+
+/// The size of the original of a recording, if it is a file there.
+pub(crate) fn size(data_dir: &Path, id: Uuid) -> Option<u64> {
+    let meta = fs::symlink_metadata(path(data_dir, id)).ok()?;
+    meta.is_file().then_some(meta.len())
 }
 
 /// Deletes those of the originals whose recordings are deleted or have no row,

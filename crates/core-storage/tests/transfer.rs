@@ -70,7 +70,8 @@ fn migration_7_keeps_existing_data() {
          ALTER TABLE routes DROP COLUMN server_rev;
          DROP TABLE accounts;
          DROP TABLE sync_files;
-         DROP TABLE sync_problems;",
+         DROP TABLE sync_problems;
+         DROP TABLE sync_awaited;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 6).unwrap();

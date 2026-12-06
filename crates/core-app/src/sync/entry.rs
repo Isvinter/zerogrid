@@ -18,6 +18,7 @@ use core_track::Activity;
 use uuid::Uuid;
 
 use super::files::{file_ref, media_name, place, safe_ext, sha_of, track_points};
+use super::recording::draft_recording;
 use super::route::draft_route;
 use crate::media::{MEDIA_DIR, is_media_path, not_held};
 use crate::receive::sync_dir;
@@ -38,9 +39,12 @@ fn corrupt(e: serde_json::Error) -> StorageError {
     StorageError::Corrupt(e.to_string())
 }
 
-/// The entry of a changed track, medium or route as it goes to the server.
+/// The entry of a changed track, medium, route or recording as it goes to
+/// the server; `data_dir` is the folder of the database. Whoever drafts a
+/// recording holds `Shared::flight_files`.
 pub(super) fn draft(
     storage: &mut Storage,
+    data_dir: &Path,
     kind: SyncKind,
     id: Uuid,
 ) -> Result<Draft, StorageError> {
@@ -51,8 +55,9 @@ pub(super) fn draft(
         SyncKind::Track => draft_track(storage, id, mark),
         SyncKind::Media => draft_media(storage, id, mark),
         SyncKind::Route => draft_route(storage, id, mark),
+        SyncKind::Recording => draft_recording(storage, data_dir, id, mark),
         // Not synchronised by this version: left out of the round.
-        SyncKind::Recording | SyncKind::Flight => Err(StorageError::NotFound(id)),
+        SyncKind::Flight => Err(StorageError::NotFound(id)),
     }
 }
 

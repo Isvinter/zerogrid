@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use core_maps::RegionStore;
-use core_storage::{Aborted, FlightRow, RecordingRow, Scope, Storage, StorageError};
+use core_storage::{Aborted, FlightRow, Presence, RecordingRow, Scope, Storage, StorageError};
 use core_track::{Activity, Segment, Track, TrackPoint, TrackStats};
 use flight_core::flight_data::{FlightData, altitude_source, flight_data};
 use flight_core::flight_recording::FlightRecording;
@@ -15,10 +15,10 @@ use uuid::Uuid;
 
 use core_transfer::recording_id;
 
-use super::duration_s;
 use super::files::{self, MAX_IGC_BYTES};
 use super::logbook::{next_edit, prefilled};
 use super::same::{settle, settled};
+use super::{duration_s, flight_id_of};
 use crate::app::{Shared, now_ms};
 use crate::transfer::wire::sha256;
 use crate::{App, AppError};
@@ -135,13 +135,8 @@ pub(crate) fn import_flight_in(
     mode: FlightMode,
     owner: Option<Scope>,
 ) -> Result<FlightImport, AppError> {
-    if bytes.len() as u64 > MAX_IGC_BYTES {
-        return Err(AppError::FlightTooLarge);
-    }
     // May take long; without any lock.
-    let recording = FlightRecording::read(bytes)?;
-    let times = detect(&recording, &RegionTerrain(shared.maps.store()));
-    let row = new_row(bytes, file_name, &recording, times)?;
+    let (row, recording) = read_flight(shared, bytes, file_name)?;
     let id = row.id;
     let data_dir = &shared.data_dir;
 
@@ -183,6 +178,24 @@ pub(crate) fn import_flight_in(
         files::remove_unused(data_dir, &mut shared.inner_as(owner).storage, &[id]);
     }
     stored.map_err(|aborted| aborted.error)
+}
+
+/// Reads an IGC file and detects its takeoff: the row of its recording, not
+/// yet of any flight, and what the file says. May take long; called without
+/// any lock. [`AppError::FlightTooLarge`] and [`AppError::FlightRecording`]
+/// for files that cannot be flights.
+pub(crate) fn read_flight(
+    shared: &Shared,
+    bytes: &[u8],
+    file_name: &str,
+) -> Result<(RecordingRow, FlightRecording), AppError> {
+    if bytes.len() as u64 > MAX_IGC_BYTES {
+        return Err(AppError::FlightTooLarge);
+    }
+    let recording = FlightRecording::read(bytes)?;
+    let times = detect(&recording, &RegionTerrain(shared.maps.store()));
+    let row = new_row(bytes, file_name, &recording, times)?;
+    Ok((row, recording))
 }
 
 /// See [`files::make_lasting`].
@@ -326,7 +339,9 @@ fn store_row(
 }
 
 /// Makes a flight of its own for a stored recording. Runs inside a
-/// transaction.
+/// transaction. The flight's id is [`flight_id_of`] the recording, so that
+/// every device that makes it gets the same one, unless a track of any owner
+/// has that id already (also a deleted one); then it is a new one.
 pub(crate) fn create_flight(
     storage: &mut Storage,
     row: &RecordingRow,
@@ -336,7 +351,16 @@ pub(crate) fn create_flight(
 ) -> Result<Uuid, AppError> {
     let fields = prefilled(storage, row.pilot.as_deref(), row.glider.as_deref())?;
     let (track, stats) = (Track::default(), TrackStats::default());
-    let flight = storage.import_track(&track, Activity::Flight, &stats, now_ms)?;
+    let fixed = flight_id_of(row.id);
+    let flight = match storage.track_presence_of_all_owners(fixed)? {
+        Presence::Absent => {
+            storage.import_track_with_ids(fixed, &[], &track, Activity::Flight, &stats, now_ms)?;
+            fixed
+        }
+        Presence::Live | Presence::Deleted => {
+            storage.import_track(&track, Activity::Flight, &stats, now_ms)?
+        }
+    };
     let edited_at = next_edit(storage)?;
     storage.put_flight(&FlightRow {
         track_id: flight,

@@ -24,11 +24,18 @@ use crate::{App, AppError};
 
 pub use core_transfer::recording_id;
 pub use files::{FLIGHTS_DIR, MAX_IGC_BYTES};
-pub(crate) use import::import_flight_in;
 pub use import::{FlightImport, FlightMode};
+pub(crate) use import::{create_flight, import_flight_in, read_flight};
 pub use logbook::{FlightChange, StartValue};
 pub(crate) use logbook::{edited, start_value};
-pub(crate) use same::settled;
+pub(crate) use same::{settled, without_recording};
+
+/// The id of the flight a recording gets when it becomes a flight of its own.
+pub fn flight_id_of(recording: Uuid) -> Uuid {
+    let mut input = b"zerogrid flight\0".to_vec();
+    input.extend_from_slice(recording.as_bytes());
+    recording_id(&crate::transfer::wire::sha256(&input))
+}
 
 /// A flight in the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -257,6 +257,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE flight_recordings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
     -- The server's state of a flight whose recordings are not all here yet (JSON of the item's data).
     ALTER TABLE flights ADD COLUMN pending_json TEXT;
+    -- Recordings of an account whose server state was taken before their file arrived: the row
+    -- of the recording is made with the file. `problem`: why the state cannot be taken here.
+    CREATE TABLE sync_awaited (
+        item_id BLOB NOT NULL, owner BLOB NOT NULL, file_name TEXT NOT NULL, problem TEXT,
+        PRIMARY KEY (item_id, owner)
+    ) STRICT, WITHOUT ROWID;
     ",
 ];
 
@@ -665,6 +671,17 @@ mod tests {
                 expected.push(row.clone());
             }
         }
+        // One new table, empty.
+        let awaited = after
+            .iter()
+            .find(|r| r.starts_with("table|sync_awaited|"))
+            .unwrap();
+        assert!(
+            awaited.contains("PRIMARY KEY (item_id, owner)"),
+            "{awaited}"
+        );
+        expected.push(awaited.clone());
+        assert!(!after.iter().any(|r| r.starts_with("sync_awaited: ")));
         assert_eq!(after.len(), expected.len(), "{after:?}");
         for row in &expected {
             assert!(after.contains(row), "changed or lost: {row}");

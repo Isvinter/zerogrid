@@ -166,14 +166,16 @@ fn live_tracks(scope: Scope) -> String {
 }
 
 /// SQL condition that the entry in `column` is a live synchronised track,
-/// a live medium of one, a live route or a live recording.
+/// a live medium of one, a live route, a live recording or one awaited.
 fn live_item(scope: Scope, column: &str) -> String {
     let live = live_tracks(scope);
     format!(
         "({column} IN ({live}) OR {column} IN
             (SELECT id FROM track_media WHERE deleted_at IS NULL AND track_id IN ({live}))
          OR {column} IN (SELECT id FROM routes WHERE deleted_at IS NULL AND {owns})
-         OR {column} IN (SELECT id FROM flight_recordings WHERE deleted = 0 AND {owns}))",
+         OR {column} IN (SELECT id FROM flight_recordings WHERE deleted = 0 AND {owns})
+         OR {})",
+        scope.awaits(column),
         owns = scope.syncs("owner")
     )
 }
@@ -1073,6 +1075,13 @@ impl Storage {
                 scope.syncs_item("p.item_id")
             ),
         )?;
+        let refused = count(
+            &self.conn,
+            &format!(
+                "SELECT COUNT(*) FROM sync_awaited WHERE problem IS NOT NULL AND {}",
+                scope.syncs("owner")
+            ),
+        )?;
         Ok(SyncBacklog {
             entries: entries(changed_recordings(scope))?
                 + entries(changed_flights(scope))?
@@ -1086,7 +1095,7 @@ impl Storage {
                 "held = 0 AND at_server = 0 AND {}",
                 live_item(scope, "item_id")
             ))?,
-            problems: problems + files("failed <> 0")?,
+            problems: problems + refused + files("failed <> 0")?,
         })
     }
 
@@ -1137,7 +1146,9 @@ impl Storage {
         let routes = "SELECT id FROM routes WHERE owner = ?1";
         let entries = format!(
             "item_id IN ({tracks}) OR item_id IN ({media}) OR item_id IN ({routes})
-             OR item_id IN (SELECT id FROM flight_recordings WHERE owner = ?1)"
+             OR item_id IN (SELECT id FROM flight_recordings WHERE owner = ?1)
+             OR (item_id IN (SELECT item_id FROM sync_awaited WHERE owner = ?1)
+                 AND item_id NOT IN (SELECT id FROM flight_recordings))"
         );
         let files: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
@@ -1171,6 +1182,7 @@ impl Storage {
             format!("DELETE FROM track_segments WHERE track_id IN ({tracks})"),
             "DELETE FROM tracks WHERE owner = ?1".into(),
             "DELETE FROM flight_recordings WHERE owner = ?1".into(),
+            "DELETE FROM sync_awaited WHERE owner = ?1".into(),
             "DELETE FROM routes WHERE owner = ?1".into(),
             "DELETE FROM transfer_uploads WHERE owner = ?1".into(),
             "DELETE FROM transfer_devices WHERE owner = ?1".into(),

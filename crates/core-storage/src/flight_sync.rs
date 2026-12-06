@@ -10,6 +10,11 @@
 //! changes locally with what the log says of it, its recordings, their times
 //! and its answers (see `flights`). Media of flights are not synchronised
 //! yet. The rules of scopes are those of `sync`.
+//!
+//! A recording whose server state was taken before its file arrived has no
+//! row yet: its account awaits it (`sync_awaited`), which lets the rows of
+//! its files be stored and fetched until the row is made with the file. A
+//! state that cannot be taken here is kept there as a problem of the account.
 
 use std::collections::HashMap;
 
@@ -549,4 +554,116 @@ impl Storage {
         let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// Remembers that the scope's account awaits the recording `id`, whose
+    /// server state was taken before its file arrived: rows of its files may
+    /// be stored, and its own row is made with the file, named `file_name`. A
+    /// problem stored for it is forgotten. [`StorageError::OtherOwner`] if
+    /// `id` is a recording of another account here, [`StorageError::Invalid`]
+    /// if it is a recording of the scope; nothing is written then.
+    pub fn await_recording(&mut self, id: Uuid, file_name: &str) -> Result<(), StorageError> {
+        let scope = self.scope;
+        let owner = scope.sync_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        refuse_foreign(&tx, scope, "flight_recordings", id)?;
+        if is_recording(&tx, id)? {
+            return Err(StorageError::Invalid(format!("{id} is a recording here")));
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_awaited (item_id, owner, file_name, problem)
+             VALUES (?1, ?2, ?3, NULL)",
+            params![id, owner, file_name],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The name of the file of the recording `id` the scope awaits; `None`
+    /// if it awaits none (or one with a problem).
+    pub fn awaited_recording(&self, id: Uuid) -> Result<Option<String>, StorageError> {
+        let sql = format!(
+            "SELECT file_name FROM sync_awaited WHERE item_id = ?1 AND problem IS NULL AND {}",
+            self.scope.syncs("owner")
+        );
+        Ok(self
+            .conn
+            .query_row(&sql, [id], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Remembers that the server's state of the recording `id`, which is not
+    /// a recording of the scope, cannot be taken here, and why (`reason`);
+    /// it counts as a problem, and its file is not fetched. Rows of files and
+    /// problems that belong to a recording or to an account that awaits it
+    /// stay. [`StorageError::Invalid`] if it is a recording of the scope.
+    pub fn set_awaited_problem(&mut self, id: Uuid, reason: &str) -> Result<(), StorageError> {
+        let scope = self.scope;
+        let owner = scope.sync_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        if owns_recording(&tx, scope, id)? {
+            return Err(StorageError::Invalid(format!("{id} is a recording here")));
+        }
+        forget_awaited_files(&tx, owner, id)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_awaited (item_id, owner, file_name, problem)
+             VALUES (?1, ?2, '', ?3)",
+            params![id, owner, reason],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The scope no longer awaits the recording `id`, with or without a
+    /// problem. Rows of its files and problems go too, unless they belong to
+    /// a recording or to another account that awaits it.
+    pub fn forget_awaited_recording(&mut self, id: Uuid) -> Result<(), StorageError> {
+        let owner = self.scope.sync_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        forget_awaited_files(&tx, owner, id)?;
+        tx.execute(
+            "DELETE FROM sync_awaited WHERE item_id = ?1 AND owner = ?2",
+            params![id, owner],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// Whether `id` is a recording of anybody here.
+fn is_recording(conn: &Connection, id: Uuid) -> Result<bool, StorageError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flight_recordings WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether `id` is a recording of `scope`.
+fn owns_recording(conn: &Connection, scope: Scope, id: Uuid) -> Result<bool, StorageError> {
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM flight_recordings WHERE id = ?1 AND {})",
+        scope.owns("owner")
+    );
+    Ok(conn.query_row(&sql, [id], |row| row.get(0))?)
+}
+
+/// Deletes the rows of files and problems of the recording `id` that
+/// `owner` awaits, unless `id` is a recording here or another account awaits
+/// it without a problem: they are stored by id alone.
+fn forget_awaited_files(conn: &Connection, owner: Uuid, id: Uuid) -> Result<(), StorageError> {
+    if is_recording(conn, id)? {
+        return Ok(());
+    }
+    let others: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_awaited
+             WHERE item_id = ?1 AND owner <> ?2 AND problem IS NULL)",
+        params![id, owner],
+        |row| row.get(0),
+    )?;
+    if others {
+        return Ok(());
+    }
+    conn.execute("DELETE FROM sync_files WHERE item_id = ?1", [id])?;
+    conn.execute("DELETE FROM sync_problems WHERE item_id = ?1", [id])?;
+    Ok(())
 }

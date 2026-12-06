@@ -1055,3 +1055,108 @@ fn nothing_without_an_account() {
         assert!(matches!(synced, Err(StorageError::NotFound(_))));
     }
 }
+
+#[test]
+fn an_awaited_recording_has_files_of_its_account_only() {
+    let mut db = db();
+    let r = Uuid::from_u128(1);
+    // Without being awaited, a file row of a recording that is not here is refused.
+    let refused = db.put_sync_file(&igc(r, false, true));
+    assert!(
+        matches!(refused, Err(StorageError::NotFound(_))),
+        "{refused:?}"
+    );
+
+    db.await_recording(r, "flug.igc").unwrap();
+    db.put_sync_file(&igc(r, false, true)).unwrap();
+    assert_eq!(
+        db.awaited_recording(r).unwrap().as_deref(),
+        Some("flug.igc")
+    );
+    assert_eq!(db.sync_downloads().unwrap(), [igc(r, false, true)]);
+    let backlog = db.sync_backlog().unwrap();
+    assert_eq!((backlog.downloads, backlog.problems), (1, 0));
+    // No entry of its own: nothing is changed or has a mark.
+    assert!(changed(&db).is_empty());
+    assert!(db.sync_mark(SyncKind::Recording, r).unwrap().is_none());
+
+    // Kim sees none of it.
+    db.with_scope(Scope::Owner(kim()), |db| {
+        assert_eq!(db.awaited_recording(r).unwrap(), None);
+        assert!(db.sync_file(r, "igc").unwrap().is_none());
+        assert!(db.sync_downloads().unwrap().is_empty());
+        assert_eq!(db.sync_backlog().unwrap(), SyncBacklog::default());
+    });
+
+    // Its row made, the file row is the recording's.
+    db.add_recording(&recording(1, None)).unwrap();
+    db.forget_awaited_recording(r).unwrap();
+    assert_eq!(db.awaited_recording(r).unwrap(), None);
+    assert_eq!(db.sync_file(r, "igc").unwrap(), Some(igc(r, false, true)));
+}
+
+#[test]
+fn another_accounts_recording_is_never_awaited() {
+    let mut db = db();
+    let theirs = db.with_scope(Scope::Owner(kim()), |db| add(db, 2, None));
+    let refused = db.await_recording(theirs, "flug.igc");
+    assert!(
+        matches!(refused, Err(StorageError::OtherOwner)),
+        "{refused:?}"
+    );
+    let own = add(&mut db, 1, None);
+    let refused = db.await_recording(own, "flug.igc");
+    assert!(
+        matches!(refused, Err(StorageError::Invalid(_))),
+        "{refused:?}"
+    );
+
+    // Shown as a problem of alex's; kim's rows stay.
+    db.with_scope(Scope::Owner(kim()), |db| {
+        db.put_sync_file(&igc(theirs, true, true)).unwrap();
+    });
+    db.set_awaited_problem(theirs, "other_owner").unwrap();
+    assert_eq!(db.sync_backlog().unwrap().problems, 1);
+    assert!(db.sync_file(theirs, "igc").unwrap().is_none());
+    db.with_scope(Scope::Owner(kim()), |db| {
+        assert!(db.sync_file(theirs, "igc").unwrap().is_some());
+        assert_eq!(db.sync_backlog().unwrap().problems, 0);
+    });
+}
+
+#[test]
+fn a_problem_replaces_what_was_awaited() {
+    let (mut db, path) = file_db("awaited");
+    let r = Uuid::from_u128(1);
+    db.await_recording(r, "flug.igc").unwrap();
+    db.put_sync_file(&igc(r, false, true)).unwrap();
+    // Kim awaits another one; it stays through all of alex's.
+    let k = Uuid::from_u128(3);
+    db.with_scope(Scope::Owner(kim()), |db| {
+        db.await_recording(k, "k.igc").unwrap();
+        db.put_sync_file(&igc(k, false, true)).unwrap();
+    });
+
+    db.set_awaited_problem(r, "invalid").unwrap();
+    assert_eq!(db.awaited_recording(r).unwrap(), None);
+    assert!(db.sync_downloads().unwrap().is_empty());
+    assert_eq!(db.sync_backlog().unwrap().problems, 1);
+    // A state that can be taken clears the problem.
+    db.await_recording(r, "flug.igc").unwrap();
+    assert_eq!(db.sync_backlog().unwrap().problems, 0);
+    db.put_sync_file(&igc(r, false, true)).unwrap();
+    // A deletion forgets it with its file.
+    db.forget_awaited_recording(r).unwrap();
+    assert_eq!(db.sync_backlog().unwrap(), SyncBacklog::default());
+
+    db.await_recording(r, "flug.igc").unwrap();
+    db.put_sync_file(&igc(r, false, true)).unwrap();
+    db.purge_owner(alex()).unwrap();
+    drop(db);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+    assert_eq!(count("SELECT COUNT(*) FROM sync_awaited"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM sync_files"), 1);
+    drop(conn);
+    remove(path);
+}

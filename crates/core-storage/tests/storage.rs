@@ -394,7 +394,8 @@ fn migration_4_keeps_old_segments() {
          ALTER TABLE routes DROP COLUMN server_rev;
          DROP TABLE accounts;
          DROP TABLE sync_files;
-         DROP TABLE sync_problems;",
+         DROP TABLE sync_problems;
+         DROP TABLE sync_awaited;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 3).unwrap();

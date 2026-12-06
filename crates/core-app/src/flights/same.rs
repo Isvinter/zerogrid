@@ -8,7 +8,7 @@
 use std::cmp::Reverse;
 use std::path::Path;
 
-use core_storage::{FlightRow, RecordingRow, Storage, StorageError, TrackState};
+use core_storage::{FlightRow, RecordingRow, Storage, StorageError, SyncKind, TrackState};
 use uuid::Uuid;
 
 use super::import::{apply_recording, create_flight, data_of, read_original};
@@ -390,6 +390,43 @@ fn join(
         choose(storage, data_dir, flight, &row)?;
     }
     edited(storage, flight)
+}
+
+/// The recording `gone` of `flight` was deleted elsewhere and has left it.
+/// The flight keeps its other recordings; if `gone` gave it its track, the
+/// oldest one left whose original can be read gives it now, as with
+/// [`App::detach_recording`], or none does. One entered by hand stays, also
+/// without a track. Whatever changes counts as a local change of the flight.
+/// Returns `false` if nothing is left to keep it: it is to be deleted. Runs
+/// inside a transaction.
+pub(crate) fn without_recording(
+    storage: &mut Storage,
+    data_dir: &Path,
+    flight: Uuid,
+    gone: Uuid,
+    now_ms: i64,
+) -> Result<bool, AppError> {
+    let Some(row) = storage.flight(flight)? else {
+        return Ok(true);
+    };
+    let left = storage.recordings_of(flight)?;
+    if left.is_empty() && !row.by_hand {
+        return Ok(false);
+    }
+    if row.active == Some(gone) {
+        let next = left.iter().find_map(|next| {
+            let original = read_original(data_dir, next).ok()?;
+            data_of(next, &original).ok()?;
+            Some((next, original))
+        });
+        let chosen = next.as_ref().map(|(next, original)| (*next, original));
+        apply_recording(storage, flight, chosen, now_ms)?;
+    }
+    // Its recordings are part of its entry.
+    match storage.touch_synced(SyncKind::Flight, flight, now_ms) {
+        Ok(()) | Err(StorageError::NotFound(_)) => Ok(true),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn choose(
