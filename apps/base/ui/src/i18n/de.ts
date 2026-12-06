@@ -570,6 +570,8 @@ export const de = {
   "route.delete": "Route löschen",
   "route.changed_elsewhere": "Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an.",
   "route.deleted_elsewhere": "Diese Route wurde auf einem anderen Gerät gelöscht.",
+  "route.saved_as_new": "Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung ist als neue Route gespeichert.",
+  "route.saved_after_delete": "Diese Route wurde auf einem anderen Gerät gelöscht. Deine Fassung ist als neue Route gespeichert.",
 
   "about.title": "Über / Datenquellen",
   "about.data": "Kartendaten der installierten Regionen:",
@@ -706,7 +708,7 @@ export const de = {
   "error.routing": "Die Route kann nicht berechnet werden",
   "error.route_plan": "Die gespeicherte Route kann nicht gelesen werden",
   "error.no_route_planned": "Es ist keine Route geplant",
-  "error.route_not_shown": "Nicht gespeichert: Die geplante Route ist nicht die angezeigte",
+  "error.route_not_shown": "Nicht gespeichert: Die Route hat sich beim Speichern geändert. Bitte noch einmal speichern",
   "error.build_prerequisites": "Auf diesem Rechner fehlt etwas zum Bauen",
   "error.build_area": "Das Gebiet kann so nicht gebaut werden",
   "error.build_no_extract": "Für dieses Gebiet gibt es keine OpenStreetMap-Daten",

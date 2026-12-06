@@ -17,7 +17,7 @@ use core_app::{
 use core_routing::{LatLon, Profile};
 use core_storage::{MediaKind, MediaSource};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::DATA_DIR_ENV;
@@ -292,6 +292,44 @@ fn sync_selftest_allowed() -> CommandResult<()> {
         return Err(CommandError::task(&reason));
     }
     check().map_err(|reason| CommandError::task(&reason))
+}
+
+/// While the sync self-test holds them back: the routes of `sync:routes`
+/// not sent yet. `None`: the event goes out at once, as always outside it.
+static HELD_ROUTES: Mutex<Option<Vec<Uuid>>> = Mutex::new(None);
+
+/// Whether `routes` were held back for the sync self-test instead of sent.
+pub fn hold_routes_event(routes: &[Uuid]) -> bool {
+    let mut held = HELD_ROUTES.lock().unwrap_or_else(PoisonError::into_inner);
+    match held.as_mut() {
+        Some(list) => {
+            list.extend_from_slice(routes);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The sync self-test holds `sync:routes` back (`hold`: answers what is held
+/// so far), or sends what it held as one event and lets the next go out.
+#[tauri::command]
+pub fn selftest_hold_routes(handle: AppHandle, hold: bool) -> CommandResult<Vec<Uuid>> {
+    sync_selftest_allowed()?;
+    let mut held = HELD_ROUTES.lock().unwrap_or_else(PoisonError::into_inner);
+    if hold {
+        return Ok(held.get_or_insert_with(Vec::new).clone());
+    }
+    let routes = held.take().unwrap_or_default();
+    drop(held);
+    if !routes.is_empty() {
+        handle
+            .emit(
+                crate::sync::ROUTES_EVENT,
+                crate::sync::routes_event(&routes),
+            )
+            .map_err(|e| CommandError::task(&e.to_string()))?;
+    }
+    Ok(routes)
 }
 
 struct PeerListener;

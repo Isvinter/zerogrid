@@ -243,6 +243,7 @@ fn main() -> ExitCode {
             sync::account_unsynced,
             selftest::selftest_sync,
             selftest::selftest_peer,
+            selftest::selftest_hold_routes,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,

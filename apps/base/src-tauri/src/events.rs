@@ -63,8 +63,12 @@ impl AppListener for EventForwarder {
         self.emit(crate::sync::TOURS_EVENT, crate::sync::tours_event(tracks));
     }
 
-    /// As `on_sync_tours`: always for the account the page shows.
+    /// As `on_sync_tours`: always for the account the page shows. Only the
+    /// sync self-test may hold it back for a while.
     fn on_sync_routes(&self, routes: &[Uuid]) {
+        if crate::selftest::hold_routes_event(routes) {
+            return;
+        }
         self.emit(crate::sync::ROUTES_EVENT, crate::sync::routes_event(routes));
     }
 
