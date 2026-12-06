@@ -517,9 +517,10 @@ fn other_server_address_gets_no_token() {
     wait_until("the other server told", || {
         status(&app).problem == Some(SyncProblem::OtherServer)
     });
+    // Counted before the change: the status may be told before `sync_now` returns.
+    let told = heard.count();
     import(&app);
     app.sync_now();
-    let told = heard.count();
     wait_until("a round considered", || heard.count() > told);
     let sent: Vec<String> = other
         .log_lines()
