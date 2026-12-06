@@ -28,6 +28,7 @@ core-sync = { path = "crates/core-sync" }
 flight-core = { path = "crates/flight-core" }
 sensor-bridge = { path = "crates/sensor-bridge" }
 sensor-sim = { path = "crates/sensor-sim" }
+sky-sync = { path = "crates/sky-sync" }
 vario-audio = { path = "crates/vario-audio" }
 vario-engine = { path = "crates/vario-engine" }
 zerogrid-server = { path = "apps/server" }
