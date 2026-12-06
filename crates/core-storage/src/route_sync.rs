@@ -99,7 +99,8 @@ pub(crate) fn restamp_routes(
 /// Adds the state of every live route of the scope with a plan or a file
 /// row, before its files are looked at: `Error` with a problem at its `rev`,
 /// `Waiting` while changed or while its plan is here without a row,
-/// `Incomplete` while its plan is not here, else `Synced`.
+/// `Incomplete` while its plan is not here, else `Synced`. The file loop of
+/// `sync_states` then adds `Waiting` for a held row not at the server.
 pub(crate) fn route_states(
     conn: &Connection,
     scope: Scope,
@@ -189,7 +190,8 @@ impl Storage {
     /// An unknown route is created at `rev` 1 without a plan. A known one
     /// gets `rev + 1`, which is also its `server_rev`; its `created_at` stays
     /// the earlier of both. A deleted route that lives again loses its plan
-    /// and reports [`PutSynced::Revived`]. [`PutSynced::Changed`] if the
+    /// and reports [`PutSynced::Revived`]. Taking a deletion or a revival
+    /// also drops the file row of the plan. [`PutSynced::Changed`] if the
     /// route changed since it was seen; nothing is written then.
     /// [`StorageError::OtherOwner`] if the id is another owner's.
     pub fn put_server_route(
@@ -252,6 +254,16 @@ impl Storage {
                         revived
                     ],
                 )?;
+                // A revived route has no plan here, and a deleted one needs
+                // none: the row of its plan goes with it, so that nothing
+                // reads as held or to upload. What the server names is
+                // written anew by the caller.
+                if revived || route.deleted {
+                    tx.execute(
+                        "DELETE FROM sync_files WHERE item_id = ?1 AND role = ?2",
+                        params![route.id, PLAN_ROLE],
+                    )?;
+                }
                 match revived {
                     true => PutSynced::Revived,
                     false => PutSynced::Done,

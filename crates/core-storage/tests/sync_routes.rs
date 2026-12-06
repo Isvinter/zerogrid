@@ -282,6 +282,39 @@ fn server_deletion_and_revival() {
 }
 
 #[test]
+fn taken_deletion_and_revival_drop_the_plan_row() {
+    let mut db = db();
+    let has_row = |db: &Storage, id: Uuid| db.sync_file(id, "plan").unwrap().is_some();
+    // Deleted here before its plan was uploaded; the server still has it live.
+    let id = save(&mut db, "Route", 1_000);
+    db.put_sync_file(&plan_row(id, true, false)).unwrap();
+    accept(&mut db, id);
+    db.delete_route(id, 2_000).unwrap();
+    assert!(has_row(&db, id));
+
+    let rev = mark(&db, id).rev;
+    let put = db.put_server_route(&remote(id, 3_000), Some(rev)).unwrap();
+    assert_eq!(put, PutSynced::Revived);
+    assert!(!has_row(&db, id));
+    assert!(!db.sync_route(id).unwrap().has_plan);
+    assert!(db.sync_uploads().unwrap().is_empty());
+    assert_eq!(db.unsynced().unwrap().routes, 0);
+    assert!(!db.sync_states().unwrap().contains_key(&id));
+
+    // A deletion taken from the server drops the row as well.
+    let other = save(&mut db, "Other", 1_000);
+    db.put_sync_file(&plan_row(other, true, true)).unwrap();
+    accept(&mut db, other);
+    let deleted = SyncRoute {
+        deleted: true,
+        ..remote(other, 2_000)
+    };
+    let put = db.put_server_route(&deleted, Some(1)).unwrap();
+    assert_eq!(put, PutSynced::Done);
+    assert!(!has_row(&db, other));
+}
+
+#[test]
 fn created_at_keeps_the_earlier() {
     let mut db = db();
     let early = save(&mut db, "Early", 500);
