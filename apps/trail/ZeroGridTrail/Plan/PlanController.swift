@@ -173,6 +173,9 @@ final class PlanController: ObservableObject {
     /// The hint that the loaded route was let go, shown with the next answer
     /// of a computation; dropped when another route is shown or a new one begun.
     private var pendingHint: String?
+    /// A round took the loaded route while another was being loaded or one
+    /// of the desktop taken over: settled when that is done.
+    private var roundWhileReplacing: (id: String, gone: Bool)?
     /// From the user's input to the drawn route, per computed plan; for the self-test.
     private(set) var planTimes: [TimeInterval] = []
     /// Self-test: after this many computed routes every computation fails as a whole.
@@ -530,11 +533,23 @@ final class PlanController: ObservableObject {
         let name = trimmed.isEmpty ? defaultName : trimmed
         // What is saved: the computations asked for so far, not those after.
         let starts = planStarts
+        let screen = request
         store({ core in
+            // A round may have given the core a newer plan of this route that
+            // the screen does not show yet: then the screen's version is
+            // planned again and stored as a new route, never over the newer one.
+            guard core.plannedRoute()?.request == screen else {
+                core.detachPlannedRoute()
+                _ = try core.planRoute(request: screen)
+                _ = try core.saveRouteAsNew(name: name)
+                return true
+            }
             _ = asNew ? try core.saveRouteAsNew(name: name) : try core.saveRoute(name: name)
-        }, done: { [weak self] in
+            return false
+        }, done: { [weak self] changedElsewhere in
             guard let self else { return }
             self.notice = "Route gespeichert"
+            if changedElsewhere { self.message = SyncTexts.routeChangedElsewhere }
             self.shownAt = self.loaded.map { (id: $0.id, starts: starts) }
         })
     }
@@ -555,6 +570,7 @@ final class PlanController: ObservableObject {
         }, failed: { [weak self] in
             guard let self else { return }
             self.replacing = false
+            self.settleRound()
             // Nothing was loaded: the planning on the screen stays, and its
             // route is computed again, because the answer under way was dropped.
             self.compute()
@@ -566,6 +582,7 @@ final class PlanController: ObservableObject {
         planning = false
         message = nil
         pendingHint = nil
+        roundWhileReplacing = nil
         self.plan = plan
         selectLeg(nil)
         request = plan.request
@@ -638,12 +655,16 @@ final class PlanController: ObservableObject {
     /// `id`: the loaded route if the round took it. `routes` is nil if the list could not be read.
     private func synced(began id: String?, routes: [SavedRoute]?, loadedId: String?) {
         if let routes { took(routes) }
-        // The planner moved on meanwhile (another route, a new one, one being loaded): that decides.
-        guard let id, loaded?.id == id, !replacing else { return }
+        // The planner moved on meanwhile (another route, a new one): that decides.
+        guard let id, loaded?.id == id else { return }
+        let gone = routes.map { list in !list.contains { $0.id == id } } ?? false
+        guard !replacing else {
+            roundWhileReplacing = (id: id, gone: gone)
+            return
+        }
         // A computation asked for since the route was shown as saved, perhaps
         // before the core took the new plan in, perhaps after: a change.
         let edited = shownAt?.id != id || shownAt?.starts != planStarts
-        let gone = routes.map { list in !list.contains { $0.id == id } } ?? false
         guard !edited, !gone, loadedId == id else {
             // Still loaded in the core: it followed, and the change here is still on its way.
             return letGo(id, gone: gone, replan: loadedId == id)
@@ -658,7 +679,12 @@ final class PlanController: ObservableObject {
 
     /// Shows the plan the core followed, unless the planner was changed since it was read.
     private func follow(_ id: String, planned: PlanResult?, starts: Int) {
-        guard loaded?.id == id, !replacing else { return }
+        guard loaded?.id == id else { return }
+        guard !replacing else {
+            // The plan was read: the core no longer waits for the screen to change it.
+            roundWhileReplacing = (id: id, gone: false)
+            return
+        }
         guard let planned, planStarts == starts else {
             // Without a plan the core let the route go itself (its plan is the
             // screen's); with one, a change here came after the reading.
@@ -666,6 +692,25 @@ final class PlanController: ObservableObject {
         }
         shownAt = (id: id, starts: planStarts)
         show(loaded: planned, fit: false)
+    }
+
+    /// A load or takeover that began while a round took the loaded route is
+    /// done. If it did not show a route of its own, the screen still shows
+    /// the plan before the round: the route is let go.
+    private func settleRound() {
+        guard let round = roundWhileReplacing, loaded?.id == round.id else { return }
+        roundWhileReplacing = nil
+        let core = core
+        queue.async { [weak self] in
+            // Planned again only if the core still holds the route (never under the guidance).
+            let held = core.loadedRouteId() == round.id
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loaded?.id == round.id else { return }
+                // Another load began meanwhile: it settles this when it is done.
+                guard !self.replacing else { return self.roundWhileReplacing = round }
+                self.letGo(round.id, gone: round.gone, replan: held)
+            }
+        }
     }
 
     /// The screen stays as it is and no longer stands for route `id`.
@@ -745,11 +790,13 @@ final class PlanController: ObservableObject {
                         self.shownAt = self.loaded.map { (id: $0.id, starts: self.planStarts) }
                         self.show(loaded: plan)
                     }
+                    self.settleRound()
                     self.importOutcome = imported.outcome
                     let name = routes.first { $0.id == imported.id }?.name ?? route.name
                     self.remoteNotice = RemoteRouteTexts.outcome(imported.outcome, name: name)
                     self.readRemoteRoutes()
                 case .failure(let error):
+                    self.settleRound()
                     self.remoteNotice = RegionTexts.error(error)
                 }
             }
