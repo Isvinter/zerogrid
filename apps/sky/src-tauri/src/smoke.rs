@@ -531,6 +531,116 @@ fn deleted_at_server(app: &AppHandle, ids: &[String]) -> Result<Vec<bool>, Strin
         .collect())
 }
 
+/// The recordings of the account at `server`, read through a device of its own that
+/// goes again. Never prints the password or the access.
+fn recordings_at_server(server: &str, login: &str, password: &str) -> Result<usize, String> {
+    use core_sync::wire::{AppKind, Login, NewDevice};
+
+    let address = core_sync::text::normalize_address(server).ok_or("no address")?;
+    let password = core_sync::text::normalize_password(password).ok_or("no password")?;
+    let client = core_sync::client::AccountClient::new(&address).map_err(|e| e.to_string())?;
+    let session = client
+        .login(&Login {
+            login: login.to_owned(),
+            password,
+            device: NewDevice {
+                name: "smoke check".into(),
+                app: AppKind::Base,
+            },
+        })
+        .map_err(|e| e.to_string())?;
+    let changes = core_sync::sync_client::SyncClient::new(&address, &session.token)
+        .and_then(|sync| sync.changes(0));
+    let _ = client.remove_device(&session.token, session.device.id);
+    let changes = changes.map_err(|e| e.to_string())?;
+    Ok(changes
+        .items
+        .iter()
+        .filter(|item| item.item.kind == core_sync::items::KIND_RECORDING)
+        .count())
+}
+
+/// Signs in through the section "Konto" and reloads the page while the question about
+/// the flights is open, as if the app ended there: at its next start Sky must sign out
+/// before any round, and nothing may be at the server.
+fn claim_question_left_open(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    server: &str,
+    login: &str,
+    password: &str,
+) {
+    NOTED.store(false, Ordering::Relaxed);
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const until = async (what, condition, seconds) => {
+            for (let i = 0; i < seconds * 10; i++) {
+              if (condition()) return;
+              await wait(100);
+            }
+            throw new Error("timed out waiting for " + what);
+          };
+          const press = (selector) => document.querySelector(selector).click();
+          if ($("toggle").textContent === "Stopp") press("#toggle");
+          await until("the stop", () => $("toggle").textContent === "Start" && !$("toggle").disabled, 15);
+          press("[data-page=settings]");
+          await wait(300);
+          $("set-map-server").value = SERVER;
+          press("#connect-map-server");
+          await until("the section Konto", () => !$("account").hidden, 20);
+          $("account-login").value = LOGIN;
+          $("account-password").value = PASSWORD;
+          press("#account-sign-in");
+          await until("the question", () => !$("account-question").hidden, 20);
+          await window.__TAURI__.core.invoke("smoke_note", { text: "claim question open: " +
+            $("account-question-text").textContent });
+          await wait(300);
+          location.reload();
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "claim question failed: " + error +
+                  "\naccount message: " + $("account-message").textContent }));"##;
+    let quoted = |text: &str| serde_json::to_string(text).unwrap_or_default();
+    let _ = window.eval(
+        script
+            .replace("SERVER", &quoted(server))
+            .replace("LOGIN", &quoted(login))
+            .replace("PASSWORD", &quoted(password)),
+    );
+    if !wait_for_note(ACCOUNT_TIME, "the claim question") {
+        return;
+    }
+    // The page loads anew and runs its start.
+    std::thread::sleep(Duration::from_secs(3));
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          for (let i = 0; i < 200 && ($("account").hidden || $("account-signed-out").hidden); i++) {
+            await wait(100);
+          }
+          await wait(1000);
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "after the restart: signed in " + !$("account-signed-in").hidden +
+            ", sign-in form shown " + !$("account-signed-out").hidden +
+            ", question shown " + !$("account-question").hidden +
+            ", mark left " + (localStorage.getItem("sky.accountClaimOpen") !== null) +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })();"##,
+    );
+    if !wait_for_note(ACCOUNT_TIME, "the state after the restart") {
+        return;
+    }
+    let account_file = app
+        .state::<crate::sync::AccountSync>()
+        .dir()
+        .is_some_and(|dir| dir.join("account.json").exists());
+    println!("after the restart: account on the device {account_file}");
+    match recordings_at_server(server, login, password) {
+        Ok(count) => println!("after the restart: recordings at the server {count}"),
+        Err(error) => println!("after the restart: server could not be read: {error}"),
+    }
+}
+
 /// Signs in through the section "Konto", deletes the recorded flight through the list
 /// and checks the server, then presses "Start" during a round. See `ACCOUNT_ENV_VAR`.
 fn account_round_trip(
@@ -540,6 +650,7 @@ fn account_round_trip(
     login: &str,
     password: &str,
 ) {
+    claim_question_left_open(app, window, server, login, password);
     NOTED.store(false, Ordering::Relaxed);
     let script = r##"(async () => {
           const wait = (ms) => new Promise((done) => setTimeout(done, ms));

@@ -200,8 +200,9 @@ cargo run --release -p core-share --bin share-serve -- --data "$(mktemp -d)" --p
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_PAIR='<code>' target/debug/vario-app
 # Konto und Abgleich: Server mit Wegwerf-Ordnern (library und data in einem mktemp-Ordner,
 # freier Port, z. B. 18774; README, Abschnitt „Abgleich“), ein Nutzer, die Einladung vorher
-# einlösen (setzt das Passwort). Der Selbsttest stoppt den Flug, meldet sich unter „Konto“ an
-# (Rückfrage zu den Flügen: „Ja“), gibt Stand und Zeichen der Flüge aus, löscht den Flug über
+# einlösen (setzt das Passwort). Der Selbsttest stoppt den Flug, meldet sich unter „Konto“ an,
+# lädt die Seite bei offener Rückfrage neu (danach abgemeldet, kein Flug am Server: `after the
+# restart: …`), meldet sich wieder an (Rückfrage zu den Flügen: „Ja“), gibt Stand und Zeichen der Flüge aus, löscht den Flug über
 # die Liste und prüft, dass er am Server gelöscht ist, dann „Jetzt abgleichen“ und sofort
 # „Start“. Ohne Region-Download (dafür einen eigenen Lauf ohne VARIO_SMOKE_ACCOUNT).
 # VARIO_SMOKE_RUN_S=30, damit der Flug sicher einen erkannten Start hat (sonst keine Rückfrage).

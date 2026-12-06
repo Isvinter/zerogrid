@@ -953,6 +953,9 @@ let accountAvailable = false; // the server under "ZeroGrid Server" has accounts
 let accountRequest = 0; // answers to older requests are dropped
 let accountWorking = false; // a sign-in or sign-out is under way
 let claimOpen = false; // signed in, the question about the flights is not answered yet
+// Set while that question may be open, also across a restart: an app that ended before
+// "Ja" or "Nein" signs out at its next start, before any round.
+const CLAIM_OPEN_KEY = "sky.accountClaimOpen";
 let syncCalling = false; // a forced round was asked for and has not answered
 let syncStates = new Map(); // file name -> "synced" | "waiting" | "not_synced" | "problem"
 let shownFlights = ""; // flightsSignature of the list shown
@@ -1044,7 +1047,12 @@ function accountSay(text) {
 async function loadAccount() {
   const request = ++accountRequest;
   try {
-    const info = await invoke("account_info");
+    let info = await invoke("account_info");
+    if (!claimOpen && localStorage.getItem(CLAIM_OPEN_KEY)) {
+      // The question about the flights was never answered: no "Ja", no round.
+      if (info.account) info = await invoke("account_sign_out");
+      localStorage.removeItem(CLAIM_OPEN_KEY);
+    }
     if (request !== accountRequest) return;
     setSyncInfo(info);
   } catch (error) {
@@ -1129,8 +1137,9 @@ function claimText(count, name) {
  * Signs in with `command` and `args`. With flights on the device the question about
  * them comes after the server said yes (only then the name is known); "Nein" signs the
  * new device out again. A code for another server asks first whether to use it.
+ * `invalidHint`: added to "Den Code gibt es nicht.".
  */
-async function signIn(command, args, fields) {
+async function signIn(command, args, fields, invalidHint = "") {
   if (accountWorking) return;
   accountWorking = true;
   accountSay("Einen Moment …");
@@ -1140,11 +1149,13 @@ async function signIn(command, args, fields) {
     const count = await invoke("account_claim_count");
     // No round until the question is answered.
     claimOpen = true;
+    if (count > 0) localStorage.setItem(CLAIM_OPEN_KEY, "1");
     let info;
     try {
       info = await invoke(command, args);
     } catch (error) {
       claimOpen = false;
+      localStorage.removeItem(CLAIM_OPEN_KEY);
       if (error?.code !== "other_server") throw error;
       accountSay("");
       const use = await askOnPage(
@@ -1156,7 +1167,7 @@ async function signIn(command, args, fields) {
       if (!use) return;
       if (!(await useServer(error.server))) return;
       accountWorking = false;
-      return await signIn(command, args, fields);
+      return await signIn(command, args, fields, invalidHint);
     }
     for (const id of fields) $(id).value = "";
     setSyncInfo(info);
@@ -1165,12 +1176,16 @@ async function signIn(command, args, fields) {
       const yes = await askOnPage(claimText(count, info.account.display), "", "Ja", "Nein");
       if (!yes) {
         setSyncInfo(await invoke("account_sign_out"));
+        localStorage.removeItem(CLAIM_OPEN_KEY);
         return;
       }
     }
+    // Answered with "Ja", or there was no question.
+    localStorage.removeItem(CLAIM_OPEN_KEY);
     signedIn = true;
   } catch (error) {
-    accountSay(accountErrorText(error));
+    const hint = error?.code === "invalid_code" && invalidHint ? " " + invalidHint : "";
+    accountSay(accountErrorText(error) + hint);
   } finally {
     claimOpen = false;
     accountWorking = false;
@@ -1213,7 +1228,9 @@ $("account-redeem").addEventListener("click", () => {
   if (password) {
     signIn("account_redeem_invite", { code, password }, ["account-code", "account-new-password"]);
   } else {
-    signIn("account_use_code", { code, password: null }, ["account-code"]);
+    // An invitation typed without a new password is sent as such a code.
+    signIn("account_use_code", { code, password: null }, ["account-code"],
+      "Für eine Einladung bitte auch ein neues Passwort eingeben.");
   }
 });
 
