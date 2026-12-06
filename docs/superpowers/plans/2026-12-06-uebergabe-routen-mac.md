@@ -59,7 +59,7 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
      `RoutesList` (übergeben als `regions.account` in `SavedLists`) und das `HStack` aus Knopf und
      `SyncBadge` je Zeile mit `swipeActions` und `contextMenu` daran (nur geparst).
   3. **`Plan/PlanController.swift`:** die Closures mit `DispatchQueue.main.async { [weak self] in … }`
-     in `refreshRoutes`, `routesSynced`, `synced` und `letGo` (geprüft nur mit dem Linux-Foundation, nicht mit
+     in `refreshRoutes`, `routesSynced`, `synced`, `settleRound` und `letGo`, dazu `save`, dessen Arbeit jetzt ein `Bool` zurückgibt (geprüft nur mit dem Linux-Foundation, nicht mit
      dem SDK von iOS) und das Tupel `shownAt: (id: String, starts: Int)?`.
   4. **`ZeroGridTrailApp.swift`:** `SyncController(…, routes: start.host.routesChanges)` und die
      Closures mit `[weak plan]` (nur geparst).
@@ -97,7 +97,14 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
     Berechnung, kommt er mit ihrer Antwort. Wird inzwischen eine neue Route begonnen oder eine
     andere geladen, entfällt er.
   - Wurde inzwischen eine andere Route geladen, gespeichert oder eine neue begonnen, ändert der
-    Aufruf nur die Liste.
+    Aufruf nur die Liste. Lädt Trail gerade eine Route oder übernimmt eine vom Desktop, wird das
+    danach entschieden: zeigt das Laden nichts Eigenes (Fehler, Übernahme ohne Neuladen), wird die
+    Route losgelöst.
+  - **„Speichern“** prüft vorher, ob der Kern den Plan hält, den der Bildschirm zeigt. Hat eine
+    Runde ihm inzwischen einen neueren Plan dieser Route gegeben, den der Bildschirm noch nicht
+    zeigt, wird die Fassung des Bildschirms neu berechnet und als neue Route gespeichert, mit
+    „Route gespeichert“ und dem Hinweis „… geändert …“. So wird nie ein älterer Plan über den
+    neueren geschrieben, und was als gespeichert gemeldet wird, ist die Fassung des Bildschirms.
 - **`Plan/RoutesList.swift`:** jede Zeile zeigt das Zeichen ihres Abgleichs, dieselbe Ansicht
   `SyncBadge` wie bei den Touren, neben dem Knopf der Zeile (Haken „Am Server“, Pfeil „Wird hochgeladen“, „Dateien noch nicht
   vollständig“, „Abgleich fehlgeschlagen – siehe Konto“); ohne Konto keines. „Vom Desktop
@@ -186,9 +193,10 @@ sehen war).
 - **Neue Regionen zählen als Änderung:** Wird während eine Route geladen ist eine Region
   installiert, rechnet der Planer die Route neu; kommt danach eine Änderung aus Base, wird die
   Route losgelöst statt ihr zu folgen. Im Zweifel eine zweite Route, nie ein überschriebener Plan.
-- **Ein Speichern genau im Augenblick der Runde:** Tippt man „Speichern“ kurz nach einer
-  Änderung, während die Runde ankommt, entsteht eine zweite Route mit der Fassung des
-  Bildschirms; die Route aus Base wird nicht überschrieben.
+- **Ein Speichern genau im Augenblick der Runde:** Tippt man „Speichern“, während eine Runde die
+  geladene Route gerade geändert hat und Trail den neuen Plan noch nicht zeigt, entsteht eine
+  zweite Route mit der Fassung des Bildschirms, die dann geladen ist; die Route aus Base bleibt
+  unverändert. Bitte einmal ansehen, ob das so erscheint (zwei Routen, Haken an der neuen).
 - **Nach „Abmelden → Vom iPhone löschen“** liest der Planer die Liste neu; eine geladene Route,
   die dabei verschwunden ist, bleibt auf dem Bildschirm. Der Kern vergisst dabei nicht, welche
   Route geladen war (so schon seit Meilenstein 2). Was „Speichern“ danach tut, bitte einmal
