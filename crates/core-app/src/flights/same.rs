@@ -9,6 +9,7 @@ use std::cmp::Reverse;
 use std::path::Path;
 
 use core_storage::{FlightRow, RecordingRow, Storage, StorageError, SyncKind, TrackState};
+use flight_core::flight_recording::FlightRecording;
 use uuid::Uuid;
 
 use super::import::{apply_recording, create_flight, data_of, read_original};
@@ -409,24 +410,46 @@ pub(crate) fn without_recording(
     let Some(row) = storage.flight(flight)? else {
         return Ok(true);
     };
-    let left = storage.recordings_of(flight)?;
-    if left.is_empty() && !row.by_hand {
+    if storage.recordings_of(flight)?.is_empty() && !row.by_hand {
         return Ok(false);
     }
     if row.active == Some(gone) {
-        let next = left.iter().find_map(|next| {
-            let original = read_original(data_dir, next).ok()?;
-            data_of(next, &original).ok()?;
-            Some((next, original))
-        });
-        let chosen = next.as_ref().map(|(next, original)| (*next, original));
-        apply_recording(storage, flight, chosen, now_ms)?;
+        choose_next(storage, data_dir, flight, now_ms)?;
     }
     // Its recordings are part of its entry.
     match storage.touch_synced(SyncKind::Flight, flight, now_ms) {
         Ok(()) | Err(StorageError::NotFound(_)) => Ok(true),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Gives a flight whose chosen recording left it its track from the oldest
+/// one left that can give it (see [`next_readable`]), or none. Runs inside a
+/// transaction.
+fn choose_next(
+    storage: &mut Storage,
+    data_dir: &Path,
+    flight: Uuid,
+    now_ms: i64,
+) -> Result<(), AppError> {
+    let next = next_readable(storage, data_dir, flight)?;
+    let chosen = next.as_ref().map(|(next, original)| (next, original));
+    apply_recording(storage, flight, chosen, now_ms)
+}
+
+/// The oldest recording of a flight whose original can be read and give it
+/// its track, with what the original says.
+pub(crate) fn next_readable(
+    storage: &Storage,
+    data_dir: &Path,
+    flight: Uuid,
+) -> Result<Option<(RecordingRow, FlightRecording)>, AppError> {
+    let left = storage.recordings_of(flight)?;
+    Ok(left.into_iter().find_map(|next| {
+        let original = read_original(data_dir, &next).ok()?;
+        data_of(&next, &original).ok()?;
+        Some((next, original))
+    }))
 }
 
 fn choose(

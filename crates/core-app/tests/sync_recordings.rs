@@ -15,7 +15,7 @@ use core_app::{
     recording_id,
 };
 use core_storage::{HandTime, SyncKind};
-use core_sync::content::{MediaData, RecordingData};
+use core_sync::content::{LogbookData, MediaData, RecordingData};
 use core_sync::items::{
     FileRef, Item, KIND_FLIGHT, KIND_MEDIA, KIND_RECORDING, PushOutcome, ROLE_IGC, sha_hex,
 };
@@ -178,12 +178,16 @@ fn recording_from_server_becomes_a_flight() {
     assert_eq!(row.file_name, "2026-11-14-flug.igc");
     assert!(synced(&world, id));
 
+    // Its flight went up with the second round and comes back once.
+    let report = world.round(&world.b);
+    assert_eq!((report.taken, report.pushed), (1, 0), "{report:?}");
     let start = world.server.log_lines().len();
     assert_eq!(world.round(&world.b), quiet());
     assert_eq!(fetched_files(&world, start), 0);
     let item = world.server_item(id).unwrap();
     assert!(!item.deleted);
     assert_eq!(item.files.len(), 1);
+    assert!(world.server_item(flight_id_of(id)).is_some());
 }
 
 #[test]
@@ -270,10 +274,11 @@ fn deletion_from_server_takes_the_flight() {
     assert!(originals(&world.b_dir).is_empty());
     assert!(synced(&world, id));
     assert!(world.b_storage().sync_recording(id).unwrap().deleted);
-    // Its deletion is a change of the flight here.
+    // Its deletion is a change of the flight here, sent in the same round.
     let mark = world.b_storage().sync_mark(SyncKind::Flight, flight);
     let mark = mark.unwrap().unwrap();
-    assert!(mark.deleted && mark.rev > mark.synced_rev);
+    assert!(mark.deleted && mark.rev == mark.synced_rev);
+    assert!(world.server_item(flight).unwrap().deleted);
     assert!(world.server_item(id).unwrap().deleted);
 }
 
@@ -304,9 +309,14 @@ fn deletion_from_server_keeps_a_flight_with_another_recording() {
     assert!(detail.recordings[0].id == second_id && detail.recordings[0].active);
     assert!(!original(&world.b_dir, &gaggle()).exists());
     assert!(original(&world.b_dir, &second()).exists());
+    // A change of the flight here, sent in the same round.
     let mark = world.b_storage().sync_mark(SyncKind::Flight, flight);
     let mark = mark.unwrap().unwrap();
-    assert!(!mark.deleted && mark.rev > mark.synced_rev);
+    assert!(!mark.deleted && mark.rev == mark.synced_rev);
+    let item = world.server_item(flight).unwrap();
+    let data: LogbookData = serde_json::from_value(item.data).unwrap();
+    let named: Vec<Uuid> = data.recordings.iter().map(|r| r.id).collect();
+    assert_eq!((named, data.active), (vec![second_id], Some(second_id)));
 }
 
 #[test]

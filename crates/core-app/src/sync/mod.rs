@@ -1,11 +1,13 @@
-//! Synchronisation of tours, saved routes and (Base) flight recordings with
-//! the server of the account: the store a round of `core_sync` works on
-//! (`store.rs`; routes in `route.rs`, recordings in `recording.rs`), the
+//! Synchronisation of tours, saved routes and (Base) flight recordings and
+//! the flight log with the server of the account: the store a round of
+//! `core_sync` works on (`store.rs`; routes in `route.rs`, recordings in
+//! `recording.rs`, the flight log in `flight.rs`), the
 //! thread that runs the rounds by itself (`runner.rs`), what the app tells of
 //! it (`status.rs`), and removing an account from the device (`remove.rs`).
 
 mod entry;
 mod files;
+mod flight;
 mod recording;
 mod remove;
 mod richer;
@@ -22,7 +24,7 @@ use std::time::Instant;
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
 use core_sync::error::SyncError;
-use core_sync::items::{KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::items::{KIND_FLIGHT, KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
 use core_sync::sync_client::SyncClient;
@@ -258,7 +260,8 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
         .map_err(RoundError::from)
         .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
     // Also after a round that failed later on.
-    let flights = recording::settle_arrived(shared, user, &store.take_arrived_recordings());
+    let arrived = store.take_arrived_recordings();
+    let flights = recording::settle_arrived(shared, user, &arrived, store.take_took_flights());
     let mut outcome = match result {
         Ok(report) => {
             let arrived = (store.take_arrived(), store.take_arrived_routes());
@@ -328,7 +331,7 @@ fn tours_of(storage: &Storage, report: &Report, arrived: Vec<Uuid>) -> Vec<Uuid>
         .touched
         .iter()
         .filter_map(|(kind, id)| match kind.as_str() {
-            KIND_TRACK => Some(*id),
+            KIND_TRACK | KIND_FLIGHT => Some(*id),
             KIND_MEDIA => storage.sync_media(*id).ok().map(|m| m.record.track_id),
             _ => None,
         })
@@ -393,7 +396,8 @@ pub(crate) fn round_by_hand(
     let cancel = AtomicBool::new(false);
     let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {});
     // Settled as by the runner, also after a round that failed later on.
-    recording::settle_arrived(&app.shared, user, &store.take_arrived_recordings());
+    let arrived = store.take_arrived_recordings();
+    recording::settle_arrived(&app.shared, user, &arrived, store.take_took_flights());
     let report = report?;
     // As after a round of the runner.
     let mut inner = app.shared.inner_as(Some(Scope::Owner(user)));

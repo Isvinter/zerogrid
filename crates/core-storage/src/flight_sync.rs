@@ -8,8 +8,9 @@
 //! 0, so that the same file has the same time on every device. A flight's
 //! mark is its track's (`rev`, `synced_rev`, `updated_at`, `deleted_at`); it
 //! changes locally with what the log says of it, its recordings, their times
-//! and its answers (see `flights`). Media of flights are not synchronised
-//! yet. The rules of scopes are those of `sync`.
+//! and its answers (see `flights`). Media of flights are synchronised as
+//! those of a tour, with the flight as their parent (see `sync`). The rules
+//! of scopes are those of `sync`.
 //!
 //! A recording whose server state was taken before its file arrived has no
 //! row yet: its account awaits it (`sync_awaited`), which lets the rows of
@@ -243,12 +244,19 @@ pub(crate) fn flight_states(
     Ok(())
 }
 
-/// At level 3, in the transaction that raises it: deleted flights and
-/// recordings of `user` that were never at the server count as synchronised.
+/// At level 3, in the transaction that raises it: deleted flights,
+/// recordings and media of flights of `user` that were never at the server
+/// count as synchronised.
 pub(crate) fn forget_unsent_flight_deletions(
     conn: &Connection,
     user: Uuid,
 ) -> Result<(), StorageError> {
+    conn.execute(
+        "UPDATE track_media SET synced_rev = rev
+         WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND track_id IN
+             (SELECT id FROM tracks WHERE activity = 'flight' AND owner = ?1)",
+        [user],
+    )?;
     conn.execute(
         "UPDATE tracks SET synced_rev = rev
          WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND activity = 'flight'
@@ -354,10 +362,14 @@ impl Storage {
             let rows = stmt.query_map([id], recording_of)?;
             rows.map(|row| row?).collect::<Result<Vec<_>, _>>()?
         };
+        // Answers about recordings of another account here are none of this one's.
         let apart = {
-            let mut stmt = self.conn.prepare(
-                "SELECT recording_id FROM flight_apart WHERE track_id = ?1 ORDER BY recording_id",
-            )?;
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT recording_id FROM flight_apart WHERE track_id = ?1 AND recording_id NOT IN
+                     (SELECT id FROM flight_recordings WHERE NOT ({}))
+                 ORDER BY recording_id",
+                self.scope.syncs("owner")
+            ))?;
             let rows = stmt.query_map([id], |row| row.get(0))?;
             rows.collect::<Result<Vec<Uuid>, _>>()?
         };
@@ -379,7 +391,7 @@ impl Storage {
     /// `rev` is still `seen` (`None`: absent). Never recordings, `active` or points. Not yet
     /// synchronised: the caller places recordings in the same transaction and ends with `set_synced`.
     ///
-    /// A new flight has `rev` 1; a known one keeps its `rev`, `active`,
+    /// An empty name is no name. A new flight has `rev` 1; a known one keeps its `rev`, `active`,
     /// `data_json` and `edited_at`. A deletion does to the track and its media
     /// what deleting a flight here does, at the server's time, but leaves its
     /// recordings: their own entries delete them. A deleted flight that lives
@@ -426,7 +438,7 @@ impl Storage {
                 tx.execute(
                     "INSERT INTO tracks (id, name, activity, state, stats_json, created_at,
                          updated_at, deleted_at, owner)
-                     VALUES (?1, ?2, 'flight', 'finished', ?3, ?4, ?5, ?6, ?7)",
+                     VALUES (?1, NULLIF(?2, ''), 'flight', 'finished', ?3, ?4, ?5, ?6, ?7)",
                     params![
                         id,
                         flight.name,
@@ -441,7 +453,7 @@ impl Storage {
             }
             (Some((rev, was_deleted, _)), Some(seen)) if rev == seen => {
                 tx.execute(
-                    "UPDATE tracks SET name = ?2, created_at = ?3, updated_at = ?4,
+                    "UPDATE tracks SET name = NULLIF(?2, ''), created_at = ?3, updated_at = ?4,
                          deleted_at = ?5
                      WHERE id = ?1",
                     params![
@@ -539,6 +551,52 @@ impl Storage {
             0 => Err(StorageError::NotFound(id)),
             _ => Ok(()),
         }
+    }
+
+    /// The answers "not of this flight" of the flight `id` become `apart`, as
+    /// the server's state names them; no change of the flight. Answers about
+    /// recordings of another account here stay as they are.
+    /// [`StorageError::NotFound`] if the scope synchronises no such flight.
+    pub fn replace_flight_apart(&mut self, id: Uuid, apart: &[Uuid]) -> Result<(), StorageError> {
+        let scope = self.scope;
+        scope.sync_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        let found: bool = tx.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM tracks WHERE id = ?1 AND {})",
+                synced_flight(scope)
+            ),
+            [id],
+            |row| row.get(0),
+        )?;
+        if !found {
+            return Err(StorageError::NotFound(id));
+        }
+        let foreign = |column: &str| {
+            format!(
+                "{column} IN (SELECT id FROM flight_recordings WHERE NOT ({}))",
+                scope.syncs("owner")
+            )
+        };
+        tx.execute(
+            &format!(
+                "DELETE FROM flight_apart WHERE track_id = ?1 AND NOT {}",
+                foreign("recording_id")
+            ),
+            [id],
+        )?;
+        for recording in apart {
+            tx.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO flight_apart (recording_id, track_id)
+                     SELECT ?1, ?2 WHERE NOT {}",
+                    foreign("?1")
+                ),
+                params![recording, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Flights of the scope with a waiting server state.

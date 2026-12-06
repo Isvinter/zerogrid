@@ -25,15 +25,25 @@ use crate::{App, AppError};
 pub use core_transfer::recording_id;
 pub use files::{FLIGHTS_DIR, MAX_IGC_BYTES};
 pub use import::{FlightImport, FlightMode};
-pub(crate) use import::{create_flight, import_flight_in, read_flight};
+pub(crate) use import::{
+    apply_recording, create_flight, data_of, import_flight_in, read_flight, read_original,
+};
 pub use logbook::{FlightChange, StartValue};
 pub(crate) use logbook::{edited, start_value};
-pub(crate) use same::{settled, without_recording};
+pub(crate) use same::{next_readable, settled, without_recording};
 
 /// The id of the flight a recording gets when it becomes a flight of its own.
 pub fn flight_id_of(recording: Uuid) -> Uuid {
     let mut input = b"zerogrid flight\0".to_vec();
     input.extend_from_slice(recording.as_bytes());
+    recording_id(&crate::transfer::wire::sha256(&input))
+}
+
+/// The id of the section a flight gets with its track, the same on every
+/// device that gives it one, so that its photos and notes name it everywhere.
+pub(crate) fn section_id_of(flight: Uuid) -> Uuid {
+    let mut input = b"zerogrid flight section\0".to_vec();
+    input.extend_from_slice(flight.as_bytes());
     recording_id(&crate::transfer::wire::sha256(&input))
 }
 

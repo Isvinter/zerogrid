@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
-use core_sync::content::{MEDIA_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT};
+use core_sync::content::{
+    LOGBOOK_FORMAT, MEDIA_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
+};
 use core_sync::items::{
     FileRef, KIND_FLIGHT, KIND_MEDIA, KIND_RECORDING, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC,
     ROLE_PLAN, ROLE_POINTS, ServerItem, sha_hex,
@@ -32,7 +34,7 @@ use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use super::route::{self, route_plan_file};
-use super::{recording, richer};
+use super::{flight, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::flights::files as originals;
 use crate::media::{is_media_path, remove_media_files_named};
@@ -66,6 +68,8 @@ pub(crate) struct AppStore {
     flights: bool,
     /// The recordings whose files arrived in this round.
     arrived_recordings: Vec<Uuid>,
+    /// Whether this round took a flight: recordings may wait to be settled.
+    took_flights: bool,
     /// Changed entries of kinds this store does not send: left out of every
     /// call of `changed` once found, so that no pass is spent on them again.
     left_out: HashSet<Uuid>,
@@ -110,6 +114,7 @@ impl AppStore {
             arrived_routes: Vec::new(),
             flights: false,
             arrived_recordings: Vec::new(),
+            took_flights: false,
             left_out: HashSet::new(),
         }
     }
@@ -139,10 +144,13 @@ impl AppStore {
     fn sends(&self, kind: SyncKind) -> bool {
         match kind {
             SyncKind::Track | SyncKind::Media | SyncKind::Route => true,
-            SyncKind::Recording => self.flights,
-            // Not yet by this version.
-            SyncKind::Flight => false,
+            SyncKind::Recording | SyncKind::Flight => self.flights,
         }
+    }
+
+    /// Whether this round took a flight since the last call; forgets it.
+    pub(crate) fn take_took_flights(&mut self) -> bool {
+        std::mem::take(&mut self.took_flights)
     }
 
     /// Recordings whose files arrived in this round and wait to be settled.
@@ -244,6 +252,12 @@ impl AppStore {
             // One entry at a time under the lock, read at the `rev` it is sent with.
             let draft = match kind {
                 SyncKind::Recording => self.draft_recording(*id)?,
+                // It reads the rows of its recordings: before the lock of the app.
+                SyncKind::Flight => {
+                    let _files = self.shared.flight_files();
+                    let mut inner = self.inner()?;
+                    entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+                }
                 _ => {
                     let mut inner = self.inner()?;
                     entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
@@ -620,13 +634,13 @@ impl Store for AppStore {
             SyncKind::Media => MEDIA_FORMAT,
             SyncKind::Route => ROUTE_FORMAT,
             SyncKind::Recording => RECORDING_FORMAT,
-            // Not taken by this version yet.
-            SyncKind::Flight => return Ok(Took::Skipped),
+            SyncKind::Flight => LOGBOOK_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
         // Before the lock of the app.
-        let _files = (kind == SyncKind::Recording).then(|| shared.flight_files());
+        let flight_kinds = matches!(kind, SyncKind::Recording | SyncKind::Flight);
+        let _files = flight_kinds.then(|| shared.flight_files());
         // A file of the medium that lies here is hashed without the lock: if
         // it is the one the server names, it is kept, not fetched again.
         let check = {
@@ -651,6 +665,7 @@ impl Store for AppStore {
         };
         let cx = Context {
             fetch_all: self.fetch_all,
+            flights: self.flights,
             recording: inner.recording_track(),
             data_dir,
             hashed,
@@ -661,7 +676,7 @@ impl Store for AppStore {
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
             SyncKind::Route => route::take_route(&mut inner.storage, &cx, remote, mark),
             SyncKind::Recording => recording::take_recording(&mut inner.storage, &cx, remote, mark),
-            SyncKind::Flight => return Ok(Took::Skipped),
+            SyncKind::Flight => flight::take_flight(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
             took,
@@ -684,6 +699,9 @@ impl Store for AppStore {
         drop(inner);
         if kind == SyncKind::Route && matches!(took, Took::Done | Took::Revived) {
             self.arrived_routes.push(remote.id);
+        }
+        if kind == SyncKind::Flight && matches!(took, Took::Done | Took::Revived) {
+            self.took_flights = true;
         }
         if took == Took::Done
             && let Some(flight) = left.and_then(|row| row.flight)

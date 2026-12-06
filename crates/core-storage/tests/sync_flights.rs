@@ -392,7 +392,7 @@ fn changed_lists_parents_first() {
     let t = tour(&mut db, 1);
     let tour_photo = db.add_media(&photo(t), 2).unwrap();
     let f = flight(&mut db, 3);
-    // Media of flights are not synchronised yet.
+    // Media of flights as those of tours, after their parents.
     let flight_photo = db.add_media(&photo(f), 4).unwrap();
     let r = add(&mut db, 1, Some(f));
 
@@ -404,9 +404,9 @@ fn changed_lists_parents_first() {
             (SyncKind::Flight, f),
             (SyncKind::Track, t),
             (SyncKind::Media, tour_photo),
+            (SyncKind::Media, flight_photo),
         ]
     );
-    assert!(!listed.iter().any(|(_, id)| *id == flight_photo));
     // A flight never as a track: as a track it is not changed.
     db.set_synced(SyncKind::Flight, f, mark(&db, SyncKind::Flight, f).rev)
         .unwrap();
@@ -789,7 +789,16 @@ fn future_flights_and_recordings_are_restamped() {
         .iter()
         .map(|id| (*id, mark(&db, SyncKind::Flight, *id).rev))
         .collect();
-    assert_eq!(db.restamp_future(now).unwrap(), 3);
+    // The two flights, the recording and the medium deleted with the flight
+    // (as those of a tour, without a change of its own).
+    assert_eq!(db.restamp_future(now).unwrap(), 4);
+    assert_eq!(
+        db.sync_mark(SyncKind::Media, medium)
+            .unwrap()
+            .unwrap()
+            .updated_at_ms,
+        now
+    );
     for id in [ahead, gone] {
         let m = mark(&db, SyncKind::Flight, id);
         assert_eq!((m.updated_at_ms, m.rev), (now, before[&id] + 1));
@@ -1180,4 +1189,110 @@ fn purge_leaves_what_another_account_awaits() {
     assert_eq!(db.sync_downloads().unwrap().len(), 1);
     drop(db);
     remove(path);
+}
+
+#[test]
+fn apart_names_only_the_own_recordings() {
+    let mut db = db();
+    let f = flight(&mut db, 1_000);
+    let theirs = db.with_scope(Scope::Owner(kim()), |db| add(db, 5, None));
+    // Not here at all, of this account, and of another account.
+    let later = Uuid::from_u128(7);
+    db.replace_flight_apart(f, &[Uuid::from_u128(9), Uuid::from_u128(3), theirs, later])
+        .unwrap();
+    add(&mut db, 3, None);
+    // Became a recording of another account after the answer was stored.
+    db.with_scope(Scope::Owner(kim()), |db| add(db, 7, None));
+    assert_eq!(
+        db.sync_flight(f).unwrap().apart,
+        [Uuid::from_u128(3), Uuid::from_u128(9)]
+    );
+    // Replacing them leaves the answer about the other account's recording.
+    db.replace_flight_apart(f, &[]).unwrap();
+    assert!(db.sync_flight(f).unwrap().apart.is_empty());
+    db.with_scope(Scope::Owner(kim()), |db| add(db, 9, None));
+    db.replace_flight_apart(f, &[later]).unwrap();
+    assert!(db.sync_flight(f).unwrap().apart.is_empty());
+}
+
+#[test]
+fn replacing_answers_is_no_change() {
+    let mut db = db();
+    let f = flight(&mut db, 1_000);
+    db.set_apart(Uuid::from_u128(1), f, 1_100).unwrap();
+    accept(&mut db, SyncKind::Flight, f);
+    let before = mark(&db, SyncKind::Flight, f);
+    db.replace_flight_apart(f, &[Uuid::from_u128(2)]).unwrap();
+    assert_eq!(mark(&db, SyncKind::Flight, f), before);
+    assert_eq!(db.sync_flight(f).unwrap().apart, [Uuid::from_u128(2)]);
+    assert!(!db.is_apart(Uuid::from_u128(1), f).unwrap());
+    // Only flights of the account.
+    let t = tour(&mut db, 1_000);
+    assert!(matches!(
+        db.replace_flight_apart(t, &[]),
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+#[test]
+fn an_empty_name_from_the_server_is_none() {
+    let mut db = db();
+    let id = Uuid::from_u128(0xf1);
+    let nameless = SyncFlight {
+        name: String::new(),
+        ..remote(id, 2_000)
+    };
+    db.put_server_flight(&nameless, None).unwrap();
+    assert_eq!(db.track(id).unwrap().name, None);
+    assert_eq!(db.sync_flight(id).unwrap().name, "");
+}
+
+#[test]
+fn media_of_flights_count_as_those_of_tours() {
+    let mut db = db();
+    let f = flight(&mut db, 1_000);
+    accept(&mut db, SyncKind::Flight, f);
+    let photo = db.add_media(&photo(f), 2_000).unwrap();
+    // Changed, to be sent, and counted as not at the server.
+    assert_eq!(changed(&db), [(SyncKind::Media, photo)]);
+    assert_eq!(db.sync_states().unwrap()[&f], SyncState::Waiting);
+    assert_eq!(db.unsynced().unwrap().media, 1);
+    assert_eq!(db.sync_backlog().unwrap().entries, 1);
+    // Sent, its file held here and not at the server yet.
+    accept(&mut db, SyncKind::Media, photo);
+    let file = SyncFile {
+        item: photo,
+        role: "file".into(),
+        ..igc(photo, true, false)
+    };
+    db.put_sync_file(&file).unwrap();
+    assert_eq!(db.sync_uploads().unwrap(), std::slice::from_ref(&file));
+    assert_eq!(db.sync_states().unwrap()[&f], SyncState::Waiting);
+    assert_eq!(db.unsynced().unwrap().media, 1);
+    // At the server: nothing left.
+    db.put_sync_file(&SyncFile {
+        at_server: true,
+        ..file
+    })
+    .unwrap();
+    assert_eq!(db.sync_states().unwrap()[&f], SyncState::Synced);
+    assert_eq!(db.unsynced().unwrap(), Unsynced::default());
+    // A problem of the medium is one of the flight.
+    let rev = mark(&db, SyncKind::Media, photo).rev;
+    db.set_sync_problem(photo, rev, "invalid").unwrap();
+    assert_eq!(db.sync_states().unwrap()[&f], SyncState::Error);
+    assert_eq!(db.sync_backlog().unwrap().problems, 1);
+}
+
+#[test]
+fn level_3_forgets_unsent_deletions_of_media_of_flights() {
+    let mut db = db();
+    db.save_account(&account(alex(), 2)).unwrap();
+    let f = flight(&mut db, 1_000);
+    accept(&mut db, SyncKind::Flight, f);
+    let photo = db.add_media(&photo(f), 2_000).unwrap();
+    db.delete_media(photo, 3_000).unwrap();
+    assert_eq!(changed(&db), [(SyncKind::Media, photo)]);
+    db.raise_sync_level(alex(), 3).unwrap();
+    assert!(changed(&db).is_empty());
 }

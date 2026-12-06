@@ -20,7 +20,7 @@ use core_transfer::recording_id;
 use super::files::{self, MAX_IGC_BYTES};
 use super::logbook::{next_edit, prefilled};
 use super::same::{settle, settled};
-use super::{duration_s, flight_id_of};
+use super::{duration_s, flight_id_of, section_id_of};
 use crate::app::{Shared, now_ms};
 use crate::transfer::wire::sha256;
 use crate::{App, AppError};
@@ -419,9 +419,10 @@ pub(crate) fn apply_recording(
             points: points(recording, start_ms, end_ms),
             ..Segment::default()
         });
-        // Photos and notes of the section stay with it.
+        // Photos and notes of the section stay with it. A new one has the
+        // same id on every device, as their media name it.
         let section = storage.segment_ids(flight)?.first().copied();
-        sections.push(section.unwrap_or_else(Uuid::now_v7));
+        sections.push(section.unwrap_or_else(|| section_id_of(flight)));
     }
     storage.replace_segments(flight, &sections, &track, &TrackStats::default(), now_ms)?;
     storage.put_flight(&row)?;
@@ -430,7 +431,7 @@ pub(crate) fn apply_recording(
 
 /// What the original of a recording says. [`AppError::FlightFile`] if it
 /// cannot be read.
-pub(super) fn read_original(
+pub(crate) fn read_original(
     data_dir: &Path,
     row: &RecordingRow,
 ) -> Result<FlightRecording, AppError> {
@@ -439,7 +440,7 @@ pub(super) fn read_original(
 }
 
 /// The data of the flight between takeoff and landing of its recording.
-pub(super) fn data_of(
+pub(crate) fn data_of(
     row: &RecordingRow,
     recording: &FlightRecording,
 ) -> Result<FlightData, AppError> {

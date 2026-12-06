@@ -5,8 +5,8 @@
 //! flights and their recordings need in `flight_sync`.
 //!
 //! Synchronised are finished tracks that are no flights, with their media,
-//! saved routes, flight recordings and flights of the log (not their media
-//! yet). Only an account's entries are synchronised: under
+//! saved routes, flight recordings and flights of the log with their media.
+//! Only an account's entries are synchronised: under
 //! `Scope::Unowned` and `Scope::Nobody` lists are empty, lookups find nothing
 //! and writes fail with `StorageError::NoOwner`. Files and problems belong to
 //! the owner of the track or route of their entry. This module only stores
@@ -165,16 +165,35 @@ fn live_tracks(scope: Scope) -> String {
     format!("{} AND deleted_at IS NULL", synced_tracks(scope))
 }
 
-/// SQL condition that the entry in `column` is a live synchronised track,
-/// a live medium of one, a live route, a live recording or one awaited.
-fn live_item(scope: Scope, column: &str) -> String {
-    let live = live_tracks(scope);
+/// The ids of the tracks whose media are synchronised in `scope`, deleted
+/// ones included: the tours of [`synced_tracks`] and the flights of the log.
+fn synced_parents(scope: Scope) -> String {
     format!(
-        "({column} IN ({live}) OR {column} IN
-            (SELECT id FROM track_media WHERE deleted_at IS NULL AND track_id IN ({live}))
+        "SELECT id FROM tracks
+         WHERE ((state = 'finished' AND activity <> 'flight')
+             OR (activity = 'flight' AND id IN (SELECT track_id FROM flights)))
+         AND {}",
+        scope.syncs("owner")
+    )
+}
+
+/// Like [`synced_parents`], without deleted ones.
+fn live_parents(scope: Scope) -> String {
+    format!("{} AND deleted_at IS NULL", synced_parents(scope))
+}
+
+/// SQL condition that the entry in `column` is a live synchronised track,
+/// a live medium of one or of a live flight, a live route, a live recording
+/// or one awaited.
+fn live_item(scope: Scope, column: &str) -> String {
+    format!(
+        "({column} IN ({}) OR {column} IN
+            (SELECT id FROM track_media WHERE deleted_at IS NULL AND track_id IN ({}))
          OR {column} IN (SELECT id FROM routes WHERE deleted_at IS NULL AND {owns})
          OR {column} IN (SELECT id FROM flight_recordings WHERE deleted = 0 AND {owns})
          OR {})",
+        live_tracks(scope),
+        live_parents(scope),
         scope.awaits(column),
         owns = scope.syncs("owner")
     )
@@ -201,14 +220,14 @@ fn changed_tracks(scope: Scope) -> String {
     )
 }
 
-/// The ids of the changed media to send, by time. Those of a deleted track
-/// are deleted with it and do not go up on their own.
+/// The ids of the changed media of tours and flights to send, by time.
+/// Those of a deleted track are deleted with it and do not go up on their own.
 fn changed_media(scope: Scope) -> String {
     format!(
         "SELECT m.id FROM track_media m
          WHERE m.rev > m.synced_rev AND m.track_id IN ({}) AND {}
          ORDER BY m.updated_at, m.id",
-        live_tracks(scope),
+        live_parents(scope),
         not_hopeless("m")
     )
 }
@@ -875,20 +894,21 @@ impl Storage {
     pub fn mark_unsent_deletions_synced(&mut self) -> Result<(), StorageError> {
         self.scope.sync_owner()?;
         let synced = synced_tracks(self.scope);
+        let parents = synced_parents(self.scope);
         let tx = atomic(&mut self.conn)?;
         // The media first: afterwards their track no longer reads as unsent.
         tx.execute(
             &format!(
                 "UPDATE track_media SET synced_rev = rev WHERE synced_rev <> rev AND track_id IN
                      (SELECT id FROM tracks WHERE deleted_at IS NOT NULL AND synced_rev = 0
-                      AND id IN ({synced}))"
+                      AND id IN ({parents}))"
             ),
             [],
         )?;
         tx.execute(
             &format!(
                 "UPDATE track_media SET synced_rev = rev
-                 WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND track_id IN ({synced})"
+                 WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND track_id IN ({parents})"
             ),
             [],
         )?;
@@ -958,7 +978,7 @@ impl Storage {
                          (SELECT t.deleted_at FROM tracks t WHERE t.id = track_media.track_id)
                      THEN 0 ELSE 1 END
                  WHERE {ahead} AND track_id IN ({})",
-                synced_tracks(scope)
+                synced_parents(scope)
             ),
             params![now_ms, limit],
         )?;
@@ -1004,8 +1024,9 @@ impl Storage {
              UNION ALL
              SELECT m.track_id FROM track_media m
                  JOIN sync_problems p ON p.item_id = m.id AND p.rev = m.rev
-             WHERE m.track_id IN ({live})",
-            live = live_tracks(scope)
+             WHERE m.track_id IN ({parents})",
+            live = live_tracks(scope),
+            parents = live_parents(scope)
         );
         let mut stmt = self.conn.prepare(&problems)?;
         for track in stmt.query_map([], |row| row.get(0))? {
@@ -1014,7 +1035,7 @@ impl Storage {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT track_id FROM track_media
              WHERE deleted_at IS NULL AND rev > synced_rev AND track_id IN ({})",
-            live_tracks(scope)
+            live_parents(scope)
         ))?;
         for track in stmt.query_map([], |row| row.get(0))? {
             worse(&mut states, track?, SyncState::Waiting);
@@ -1100,7 +1121,7 @@ impl Storage {
     }
 
     /// What of the scope's owner is not at the server.
-    /// Tours, media and routes count while live and changed, or while a file
+    /// Tours, media (of tours and flights) and routes count while live and changed, or while a file
     /// of theirs is held here and not at the server; a route also while its
     /// plan is here and has no file row yet. A live flight counts while it is
     /// changed, or one of its recordings is changed or has its file here and
@@ -1115,6 +1136,11 @@ impl Storage {
             )
         };
         let tours = "SELECT id FROM tracks WHERE deleted_at IS NULL AND activity <> 'flight'";
+        // Tours and the flights of the log.
+        let parents = format!(
+            "SELECT id FROM tracks WHERE deleted_at IS NULL
+             AND (activity <> 'flight' OR id IN (SELECT track_id FROM flights)) AND {owns}"
+        );
         Ok(Unsynced {
             tours: count(
                 &self.conn,
@@ -1127,7 +1153,7 @@ impl Storage {
                 &self.conn,
                 &format!(
                     "SELECT COUNT(*) FROM track_media m
-                     WHERE m.deleted_at IS NULL AND m.track_id IN ({tours} AND {owns}) AND {}",
+                     WHERE m.deleted_at IS NULL AND m.track_id IN ({parents}) AND {}",
                     unsent("m")
                 ),
             )?,

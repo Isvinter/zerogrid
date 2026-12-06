@@ -18,13 +18,14 @@ use std::path::Path;
 use core_storage::{
     Aborted, PutSynced, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMark,
 };
-use core_sync::content::{RECORDING_FORMAT, RecordingData};
+use core_sync::content::{LogbookData, RECORDING_FORMAT, RecordingData};
 use core_sync::items::{FileRef, Item, KIND_RECORDING, ROLE_IGC, sha_from_hex};
 use core_sync::store::{LocalItem, Took};
 use uuid::Uuid;
 
 use super::entry::{Context, Draft, Taken, atomically, held_file, not_taken};
 use super::files::file_ref;
+use super::flight::place_pending;
 use super::store::MISSING_FILE;
 use crate::AppError;
 use crate::app::{Shared, now_ms};
@@ -276,7 +277,7 @@ fn take_deletion(
 }
 
 /// The storage's error behind an error of the app; others as damage.
-fn storage_error(error: AppError) -> StorageError {
+pub(super) fn storage_error(error: AppError) -> StorageError {
     match error {
         AppError::Storage(e) => e,
         other => StorageError::Corrupt(other.to_string()),
@@ -355,7 +356,13 @@ pub(super) fn recording_arrived(
             if files::load(data_dir, known).is_err() {
                 files::store(data_dir, id, &bytes)?;
             }
-            storage.put_sync_file(&held)?;
+            let placed = storage.transaction(|storage| {
+                storage.put_sync_file(&held)?;
+                // A flight that waited for its original to give it its track.
+                place_in_pending(storage, data_dir, id)?;
+                Ok::<_, AppError>(())
+            });
+            placed.map_err(|aborted| aborted.error)?;
             return Ok(true);
         }
         // Deleted here since its state was taken: not made anew.
@@ -380,7 +387,9 @@ pub(super) fn recording_arrived(
         } else {
             storage.add_recording(&new)?;
         }
-        if !new.waiting {
+        // Named by a flight of the server: placed there, without a question.
+        let placed = place_in_pending(storage, data_dir, id)?;
+        if !placed && !new.waiting {
             create_flight(storage, &new, &recording, false, now)?;
         }
         // What the server has: no change of it.
@@ -420,30 +429,68 @@ pub(super) fn recording_arrived(
     }
 }
 
+/// Places the recording `id` in each flight whose waiting server state
+/// names it (see [`place_pending`]). Returns whether there was one.
+fn place_in_pending(storage: &mut Storage, data_dir: &Path, id: Uuid) -> Result<bool, AppError> {
+    let mut placed = false;
+    for flight in storage.flights_pending()? {
+        let pending = storage.sync_flight(flight)?.pending;
+        let names = pending
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<LogbookData>(json).ok())
+            .is_some_and(|data| data.recordings.iter().any(|r| r.id == id));
+        if names {
+            place_pending(storage, data_dir, flight)?;
+            placed = true;
+        }
+    }
+    Ok(placed)
+}
+
 /// Settles the recordings `arrived` in a round of `user`, as after an import:
-/// a flight of its own or a question. What comes of it is a local change, and
-/// a round follows soon. Returns the flights they are in or asked about, for
-/// the listener; what goes wrong is only reported, and settled again when the
+/// a flight of its own or a question; also, if `taken` (the round took
+/// flights, whose recordings may wait again or whose answers changed), those
+/// that wait. What comes of it is a local change, and a round follows soon.
+/// Returns the flights the arrived ones are in or asked about, for the
+/// listener; what goes wrong is only reported, and settled again when the
 /// app is opened.
-pub(super) fn settle_arrived(shared: &Shared, user: Uuid, arrived: &[Uuid]) -> Vec<Uuid> {
-    if arrived.is_empty() {
+pub(super) fn settle_arrived(
+    shared: &Shared,
+    user: Uuid,
+    arrived: &[Uuid],
+    taken: bool,
+) -> Vec<Uuid> {
+    if arrived.is_empty() && !taken {
         return Vec::new();
     }
     let settled_now = {
         let _files = shared.flight_files();
         let mut inner = shared.inner_as(Some(Scope::Owner(user)));
         let storage = &mut inner.storage;
-        settled(&shared.data_dir, storage, |_| Ok(())).and_then(|()| {
-            let mut flights = Vec::new();
+        let waits = |storage: &Storage| {
+            let recordings = storage.readable_recordings()?;
+            Ok::<_, AppError>(recordings.iter().any(|row| row.waiting))
+        };
+        match arrived.is_empty() {
+            // Only taken flights: nothing to do unless a recording waits.
+            true => waits(storage).map(|waits| waits.then(Vec::new)),
+            false => Ok(Some(Vec::new())),
+        }
+        .and_then(|settle| {
+            let Some(mut flights) = settle else {
+                return Ok(None);
+            };
+            settled(&shared.data_dir, storage, |_| Ok(()))?;
             for id in arrived {
                 let row = storage.recording(*id)?;
                 flights.extend(row.and_then(|row| row.flight.or(row.asked)));
             }
-            Ok(flights)
+            Ok(Some(flights))
         })
     };
     match settled_now {
-        Ok(flights) => {
+        Ok(None) => Vec::new(),
+        Ok(Some(flights)) => {
             shared.changed_locally();
             flights
         }
