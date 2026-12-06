@@ -452,7 +452,8 @@ fn change_on_the_other_device_is_announced() {
     });
     b.sync_now();
     wait_until("the tour in B", || tracks(&b) == vec![tour]);
-    assert!(heard_b.tours().contains(&tour));
+    // The listener hears of the tour only after it is stored.
+    wait_until("B told of the tour", || heard_b.tours().contains(&tour));
 
     heard_a.clear_tours();
     b.rename_track(tour, "Renamed in B").unwrap();
