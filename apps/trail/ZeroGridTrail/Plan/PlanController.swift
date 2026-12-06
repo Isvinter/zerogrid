@@ -170,6 +170,9 @@ final class PlanController: ObservableObject {
     /// The route last shown as saved (loaded, saved, or followed after a
     /// round), with `planStarts` then.
     private var shownAt: (id: String, starts: Int)?
+    /// The hint that the loaded route was let go, shown with the next answer
+    /// of a computation; dropped when another route is shown or a new one begun.
+    private var pendingHint: String?
     /// From the user's input to the drawn route, per computed plan; for the self-test.
     private(set) var planTimes: [TimeInterval] = []
     /// Self-test: after this many computed routes every computation fails as a whole.
@@ -380,6 +383,7 @@ final class PlanController: ObservableObject {
         selectLeg(nil)
         request = planEmpty()
         loaded = nil
+        pendingHint = nil
         let core = core
         queue.async { core.startNewRoute() }
         compute()
@@ -397,6 +401,7 @@ final class PlanController: ObservableObject {
         let leg = formLeg
         let first = planAddWaypoint(request: planEmpty(), at: LatLon(lat: from.latitude, lon: from.longitude), leg: leg)
         request = planAddWaypoint(request: first, at: LatLon(lat: to.latitude, lon: to.longitude), leg: leg)
+        pendingHint = nil
         let core = core
         queue.async { core.startNewRoute() }
         compute()
@@ -409,6 +414,7 @@ final class PlanController: ObservableObject {
         useRouteHereProfile()
         loaded = nil
         request = planAddWaypoint(request: planEmpty(), at: LatLon(lat: at.latitude, lon: at.longitude), leg: formLeg)
+        pendingHint = nil
         let core = core
         queue.async { core.startNewRoute() }
         compute()
@@ -559,6 +565,7 @@ final class PlanController: ObservableObject {
     private func show(loaded plan: PlanResult, fit: Bool = true) {
         planning = false
         message = nil
+        pendingHint = nil
         self.plan = plan
         selectLeg(nil)
         request = plan.request
@@ -604,9 +611,9 @@ final class PlanController: ObservableObject {
     /// the loaded route is among them, the planner follows the core while
     /// nothing was changed here since the route was shown as saved: it shows
     /// the new plan. Otherwise it lets the route go: the waypoints, the line
-    /// and a running guidance stay, the core plans what is on screen and no
-    /// longer stands for the route, so "save" stores a new one; the user is
-    /// told once, also when the route was deleted elsewhere.
+    /// and a running guidance stay, the core no longer stands for the route,
+    /// so "save" stores a new one; the user is told once, also when the route
+    /// was deleted elsewhere.
     ///
     /// Afterwards `loaded` is the core's loaded route and the core's planned
     /// route the one on screen, whatever the order of the round and the
@@ -616,18 +623,20 @@ final class PlanController: ObservableObject {
         let named = began.map { ids.contains($0) } ?? false
         let core = core
         // After the computations under way: the core holds what they planned.
+        // The plan itself is read only to be shown: reading it tells the core
+        // that the screen has it, and a change asked for before that makes
+        // the core let the route go by itself.
         queue.async { [weak self] in
             let routes = try? core.savedRoutes()
             let loadedId = core.loadedRouteId()
-            let planned = named && loadedId == began ? core.plannedRoute() : nil
             DispatchQueue.main.async { [weak self] in
-                self?.synced(began: named ? began : nil, routes: routes, loadedId: loadedId, planned: planned)
+                self?.synced(began: named ? began : nil, routes: routes, loadedId: loadedId)
             }
         }
     }
 
     /// `id`: the loaded route if the round took it. `routes` is nil if the list could not be read.
-    private func synced(began id: String?, routes: [SavedRoute]?, loadedId: String?, planned: PlanResult?) {
+    private func synced(began id: String?, routes: [SavedRoute]?, loadedId: String?) {
         if let routes { took(routes) }
         // The planner moved on meanwhile (another route, a new one, one being loaded): that decides.
         guard let id, loaded?.id == id, !replacing else { return }
@@ -635,31 +644,48 @@ final class PlanController: ObservableObject {
         // before the core took the new plan in, perhaps after: a change.
         let edited = shownAt?.id != id || shownAt?.starts != planStarts
         let gone = routes.map { list in !list.contains { $0.id == id } } ?? false
-        if !edited, !gone, loadedId == id, let planned {
-            shownAt = (id: id, starts: planStarts)
-            show(loaded: planned, fit: false)
-            return
+        guard !edited, !gone, loadedId == id else {
+            // Still loaded in the core: it followed, and the change here is still on its way.
+            return letGo(id, gone: gone, replan: loadedId == id)
         }
+        let starts = planStarts
+        let core = core
+        queue.async { [weak self] in
+            let planned = core.loadedRouteId() == id ? core.plannedRoute() : nil
+            DispatchQueue.main.async { [weak self] in self?.follow(id, planned: planned, starts: starts) }
+        }
+    }
+
+    /// Shows the plan the core followed, unless the planner was changed since it was read.
+    private func follow(_ id: String, planned: PlanResult?, starts: Int) {
+        guard loaded?.id == id, !replacing else { return }
+        guard let planned, planStarts == starts else {
+            // Without a plan the core let the route go itself (its plan is the
+            // screen's); with one, a change here came after the reading.
+            return letGo(id, gone: false, replan: planned != nil)
+        }
+        shownAt = (id: id, starts: planStarts)
+        show(loaded: planned, fit: false)
+    }
+
+    /// The screen stays as it is and no longer stands for route `id`.
+    /// `replan`: the core may hold its followed plan; what is on screen is
+    /// planned again (never when the core had let go: under the guidance
+    /// that would build the guide anew).
+    private func letGo(_ id: String, gone: Bool, replan: Bool) {
         loaded = nil
         let core = core
-        // Mostly the core let the route go already; not if the change here came later.
+        // Only the route this began with: a "save" before this ran made a new one, which stays loaded.
         queue.async {
             if core.loadedRouteId() == id { core.detachPlannedRoute() }
         }
+        if replan { compute() }
         let hint = gone ? SyncTexts.routeDeletedElsewhere : SyncTexts.routeChangedElsewhere
-        guard edited else {
+        // An answer still on its way would take the hint away: it comes with that answer.
+        if planning {
+            pendingHint = hint
+        } else {
             message = hint
-            return
-        }
-        // The core may hold another plan than the one on screen: that one is planned again.
-        compute()
-        // Once its answer is there, which would take the hint away; not if
-        // another route was loaded or saved meanwhile.
-        queue.async { [weak self] in
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.loaded == nil else { return }
-                self.message = hint
-            }
         }
     }
 
@@ -742,7 +768,8 @@ final class PlanController: ObservableObject {
         guard request.waypoints.count >= 2 else {
             plan = nil
             planning = false
-            message = nil
+            message = pendingHint
+            pendingHint = nil
             drawLegs()
             queue.async { core.clearPlannedRoute() }
             return
@@ -791,6 +818,11 @@ final class PlanController: ObservableObject {
             // Without a plan the summary of the chosen leg cannot show, and an
             // unseen choice would take the next profile away from the last leg.
             selectLeg(nil)
+        }
+        if let hint = pendingHint {
+            // The hint first, then what went wrong with this answer.
+            message = [hint, message].compactMap { $0 }.joined(separator: " ")
+            pendingHint = nil
         }
         drawLegs()
         planTimes.append(Date().timeIntervalSince(started))

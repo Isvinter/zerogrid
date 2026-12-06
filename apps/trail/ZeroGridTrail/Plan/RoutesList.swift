@@ -109,12 +109,17 @@ struct RoutesList<Header: View>: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(plan.routes.enumerated()), id: \.element.id) { index, route in
-                Button {
-                    plan.load(route)
-                } label: {
-                    row(route)
+                // One row; the sign beside the button, as for the tracks, so that the tests find it by itself.
+                HStack(spacing: 8) {
+                    Button {
+                        plan.load(route)
+                    } label: {
+                        row(route)
+                    }
+                    .accessibilityIdentifier("route-row-\(index + 1)")
+                    SyncBadge(state: route.sync, trackId: route.id)
+                        .onTapGesture { plan.load(route) }
                 }
-                .accessibilityIdentifier("route-row-\(index + 1)")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button("Löschen", role: .destructive) { plan.delete(route) }
                     Button("Umbenennen") { rename(route) }
@@ -155,7 +160,6 @@ struct RoutesList<Header: View>: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            SyncBadge(state: route.sync, trackId: route.id)
             if route.id == plan.loaded?.id {
                 Image(systemName: "checkmark")
                     .accessibilityLabel("geladen")
