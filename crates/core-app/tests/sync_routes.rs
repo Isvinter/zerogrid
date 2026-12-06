@@ -376,6 +376,49 @@ fn unreadable_plan_is_a_problem_not_a_loop() {
 }
 
 #[test]
+fn an_oversized_plan_file_is_not_fetched_and_counts_as_a_problem() {
+    let world = World::new("route-plan-too-large");
+    let id = synced_route(&world);
+    let old = plan_text(&world.a_storage(), id).unwrap();
+    // The server has a file under this name; the entry says it is larger
+    // than any plan may be.
+    let bytes = encode_plan(
+        &plan_text(&world.b_storage(), id)
+            .unwrap()
+            .replace("Runde", "R"),
+    );
+    let bytes = [bytes, vec![0]].concat();
+    upload(&world, &sha_of(&bytes), &bytes);
+    let mut item = world.server_item(id).unwrap();
+    item.files = vec![FileRef {
+        role: ROLE_PLAN.into(),
+        sha256: sha_hex(&sha_of(&bytes)),
+        size: (64 << 20) + (2 << 20),
+        present: false,
+    }];
+    item.updated_at_ms = now_ms();
+    push(&world, item);
+    assert!(plan_ref(&world, id).present);
+
+    let start = world.server.log_lines().len();
+    world.round(&world.a);
+    assert_eq!(fetched_files(&world, start), 0);
+    assert_eq!(plan_text(&world.a_storage(), id).as_ref(), Some(&old));
+    let backlog = world.a_storage().sync_backlog().unwrap();
+    assert_eq!(backlog.problems, 1, "{backlog:?}");
+    assert_eq!(world.a.sync_states().unwrap()[&id], SyncState::Error);
+
+    // Not wanted again each round, nor after "Jetzt abgleichen".
+    let start = world.server.log_lines().len();
+    world.round(&world.a);
+    world.a.sync_now();
+    world.round(&world.a);
+    assert_eq!(fetched_files(&world, start), 0);
+    assert_eq!(world.a_storage().sync_backlog().unwrap().problems, 1);
+    assert_eq!(plan_text(&world.a_storage(), id), Some(old));
+}
+
+#[test]
 fn newer_format_is_left_alone() {
     let world = World::new("route-newer-format");
     let id = synced_route(&world);

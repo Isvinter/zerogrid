@@ -776,12 +776,22 @@ impl Store for AppStore {
     }
 
     fn downloads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
-        let inner = self.inner()?;
+        let mut inner = self.inner()?;
         let mut jobs: Vec<FileJob> = Vec::new();
         let mut index: HashMap<[u8; 32], usize> = HashMap::new();
         for row in inner.storage.sync_downloads().map_err(err)? {
             // Files of deleted entries come back with their entry.
             if skip.contains(&row.sha256) || !Self::alive(&inner.storage, &row).map_err(err)? {
+                continue;
+            }
+            // Named larger than any plan: never fetched, a problem like a
+            // file that failed (also again after "Jetzt abgleichen").
+            if row.role == ROLE_PLAN && row.size > route::MAX_PLAN_FILE_BYTES {
+                let failed = SyncFile {
+                    failed: true,
+                    ..row
+                };
+                inner.storage.put_sync_file(&failed).map_err(err)?;
                 continue;
             }
             match index.get(&row.sha256) {

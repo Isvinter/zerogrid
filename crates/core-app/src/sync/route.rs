@@ -9,7 +9,7 @@ use std::path::Path;
 use core_storage::{PutSynced, Storage, StorageError, SyncFile, SyncKind, SyncMark, SyncRoute};
 use core_sync::content::{ROUTE_FORMAT, RouteData};
 use core_sync::items::{FileRef, Item, KIND_ROUTE, ROLE_PLAN, sha_from_hex};
-use core_sync::plan_file::{decode_plan, encode_plan};
+use core_sync::plan_file::{MAX_PLAN_BYTES, decode_plan, encode_plan};
 use core_sync::store::{LocalItem, Took};
 use uuid::Uuid;
 
@@ -198,9 +198,17 @@ fn wanted_plan(id: Uuid, sha256: [u8; 32], named: &FileRef, prev: Option<&SyncFi
     }
 }
 
+/// The largest plan file that is fetched and read: a packed plan is not
+/// larger than the largest plan unpacked, with room for the packing.
+pub(super) const MAX_PLAN_FILE_BYTES: u64 = MAX_PLAN_BYTES as u64 + (1 << 20);
+
 /// The text of a fetched plan file, if it reads as a plan the planner can
 /// work on; `None` for a file that is no plan file or no such plan.
 pub(super) fn read_plan_file(part: &Path) -> Option<String> {
+    // Not read into memory first: its length is whatever was sent.
+    if std::fs::metadata(part).ok()?.len() > MAX_PLAN_FILE_BYTES {
+        return None;
+    }
     let text = decode_plan(&std::fs::read(part).ok()?).ok()?;
     let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
     check_plan(&value).ok()?;
