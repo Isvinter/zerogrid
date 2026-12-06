@@ -448,49 +448,35 @@ fn place_in_pending(storage: &mut Storage, data_dir: &Path, id: Uuid) -> Result<
 }
 
 /// Settles the recordings `arrived` in a round of `user`, as after an import:
-/// a flight of its own or a question; also, if `taken` (the round took
-/// flights, whose recordings may wait again or whose answers changed), those
-/// that wait. What comes of it is a local change, and a round follows soon.
-/// Returns the flights the arrived ones are in or asked about, for the
-/// listener; what goes wrong is only reported, and settled again when the
-/// app is opened.
+/// a flight of its own or a question; also, if `released` (a flight's state
+/// taken in the round set recordings waiting again), those that wait. What
+/// comes of it is a local change, and a round follows soon. Returns the
+/// flights the arrived ones are in or asked about, for the listener; what
+/// goes wrong is only reported, and settled again when the app is opened.
 pub(super) fn settle_arrived(
     shared: &Shared,
     user: Uuid,
     arrived: &[Uuid],
-    taken: bool,
+    released: bool,
 ) -> Vec<Uuid> {
-    if arrived.is_empty() && !taken {
+    if arrived.is_empty() && !released {
         return Vec::new();
     }
     let settled_now = {
         let _files = shared.flight_files();
         let mut inner = shared.inner_as(Some(Scope::Owner(user)));
         let storage = &mut inner.storage;
-        let waits = |storage: &Storage| {
-            let recordings = storage.readable_recordings()?;
-            Ok::<_, AppError>(recordings.iter().any(|row| row.waiting))
-        };
-        match arrived.is_empty() {
-            // Only taken flights: nothing to do unless a recording waits.
-            true => waits(storage).map(|waits| waits.then(Vec::new)),
-            false => Ok(Some(Vec::new())),
-        }
-        .and_then(|settle| {
-            let Some(mut flights) = settle else {
-                return Ok(None);
-            };
-            settled(&shared.data_dir, storage, |_| Ok(()))?;
+        settled(&shared.data_dir, storage, |_| Ok(())).and_then(|()| {
+            let mut flights = Vec::new();
             for id in arrived {
                 let row = storage.recording(*id)?;
                 flights.extend(row.and_then(|row| row.flight.or(row.asked)));
             }
-            Ok(Some(flights))
+            Ok(flights)
         })
     };
     match settled_now {
-        Ok(None) => Vec::new(),
-        Ok(Some(flights)) => {
+        Ok(flights) => {
             shared.changed_locally();
             flights
         }

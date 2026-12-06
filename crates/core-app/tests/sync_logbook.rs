@@ -682,3 +682,122 @@ fn photo_on_a_flight_is_a_medium_of_it() {
         assert_eq!(app.account_unsynced().unwrap().flights, 0);
     }
 }
+
+#[test]
+fn an_open_question_stays_when_its_flight_comes_back() {
+    let bases = Bases::new("open-question");
+    let a = &bases.a;
+    let igc = fixture("sky-no-takeoff.igc");
+    let unconfirmed = flight_of(a, &igc);
+    let (first_ms, last_ms) = span_of(&igc);
+    let hand = a
+        .add_flight(HandTime {
+            date: "2026-11-14".into(),
+            start_ms: Some(first_ms),
+            duration_s: Some(u32::try_from((last_ms - first_ms) / 1000).unwrap()),
+        })
+        .unwrap();
+    // Confirmed by the pilot, it may be the flight by hand: asked.
+    a.confirm_flight(unconfirmed).unwrap();
+    let before = a.tours_overview().unwrap();
+    assert_eq!(before.questions.len(), 1, "{before:?}");
+    assert_eq!(before.questions[0].flight, hand);
+
+    bases.sync();
+    assert_eq!(a.tours_overview().unwrap(), before);
+    assert_eq!(bases.round(&bases.a), quiet());
+    assert_eq!(bases.round(&bases.b), quiet());
+    // No second counted flight on `b`: the one of the file stays unconfirmed.
+    let list = bases.b.tours_overview().unwrap().flights;
+    assert_eq!(list.len(), 2, "{list:?}");
+    let counted: Vec<Uuid> = list.iter().filter(|f| f.confirmed).map(|f| f.id).collect();
+    assert_eq!(counted, [hand]);
+    let ids = |app: &App| detail(app, unconfirmed).recordings[0].id;
+    assert_eq!(ids(&bases.b), ids(a));
+}
+
+/// Gives the section of `flight` in the database of `dir` a random id, as
+/// flights made before sections had the same id everywhere have.
+fn old_section(dir: &Path, flight: Uuid) -> Uuid {
+    let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    let old: Uuid = conn
+        .query_row(
+            "SELECT id FROM track_segments WHERE track_id = ?1",
+            [flight],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let new = Uuid::now_v7();
+    conn.execute(
+        "UPDATE track_segments SET id = ?2 WHERE id = ?1",
+        [old, new],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE track_points SET segment_id = ?2 WHERE segment_id = ?1",
+        [old, new],
+    )
+    .unwrap();
+    new
+}
+
+fn section_of(dir: &Path, flight: Uuid) -> Uuid {
+    let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+    conn.query_row(
+        "SELECT id FROM track_segments WHERE track_id = ?1",
+        [flight],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn media_of_an_old_flight_keep_their_section() {
+    let bases = Bases::new("old-section");
+    let flight = flight_of(&bases.a, &gaggle());
+    let old = old_section(&bases.a_dir, flight);
+    fs::create_dir_all(bases.a_dir.join("media")).unwrap();
+    fs::write(bases.a_dir.join("media/top.jpg"), b"\xff\xd8\xff photo").unwrap();
+    let photo = MediaInput {
+        kind: MediaKind::Photo,
+        source: MediaSource::Library,
+        file: Some("media/top.jpg".into()),
+        text: None,
+        time_ms: None,
+        lat: None,
+        lon: None,
+    };
+    bases.a.add_track_media(flight, Some(0), photo).unwrap();
+    let note = MediaInput {
+        kind: MediaKind::Text,
+        source: MediaSource::Typed,
+        file: None,
+        text: Some("Thermik".into()),
+        time_ms: None,
+        lat: None,
+        lon: None,
+    };
+    let note = bases.a.add_track_media(flight, Some(0), note).unwrap();
+
+    bases.sync();
+    for (app, dir) in [(&bases.a, &bases.a_dir), (&bases.b, &bases.b_dir)] {
+        let shown = media(app, dir, flight);
+        assert_eq!(shown.len(), 2);
+        assert!(shown.iter().all(|m| m.3 == Some(0)), "{shown:?}");
+    }
+    same_log(&bases);
+    assert_eq!(section_of(&bases.a_dir, flight), old);
+    assert_eq!(bases.round(&bases.a), quiet());
+    assert_eq!(bases.round(&bases.b), quiet());
+
+    bases
+        .b
+        .set_media_text(note.record.id, "Viel Thermik")
+        .unwrap();
+    bases.sync();
+    let shown = media(&bases.a, &bases.a_dir, flight);
+    let text = shown.iter().find(|m| m.0 == note.record.id).unwrap();
+    assert_eq!((text.2.as_deref(), text.3), (Some("Viel Thermik"), Some(0)));
+    same_log(&bases);
+}

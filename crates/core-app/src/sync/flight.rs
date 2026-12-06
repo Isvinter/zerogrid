@@ -111,8 +111,18 @@ pub(super) fn draft_flight(
             apart: flight.apart.clone(),
         };
         if let Some(pending) = flight.pending.as_deref().and_then(read_pending) {
-            data.recordings = pending.recordings;
-            data.active = pending.active;
+            // Those deleted here meanwhile are not its own any more: their
+            // own entries delete them.
+            let mut recordings = Vec::new();
+            for named in pending.recordings {
+                if !deleted_here(storage, named.id)? {
+                    recordings.push(named);
+                }
+            }
+            data.active = pending
+                .active
+                .filter(|active| recordings.iter().any(|r| r.id == *active));
+            data.recordings = recordings;
             data.apart = pending.apart;
         }
         item.data = serde_json::to_value(data).map_err(corrupt)?;
@@ -121,6 +131,11 @@ pub(super) fn draft_flight(
         item,
         rev: mark.rev,
     }))
+}
+
+/// Whether the recording `id` is one of the scope that was deleted here.
+fn deleted_here(storage: &Storage, id: Uuid) -> Result<bool, StorageError> {
+    Ok(storage.recording(id)?.is_some_and(|row| row.deleted))
 }
 
 /// A waiting state as stored; `None` if it cannot be read (any more).
@@ -316,29 +331,40 @@ pub(super) fn place_pending(
     let mut retimed = HashSet::new();
     let mut left = Vec::new();
     for named in &data.recordings {
-        let row = storage.recording(named.id)?.filter(|row| !row.deleted);
-        let Some(row) = row else {
+        let Some(row) = storage.recording(named.id)? else {
             complete = false;
             continue;
         };
-        let corrected = named.start_ms.zip(named.end_ms);
-        let placed = row.flight == Some(flight) && !row.waiting && row.asked.is_none();
-        if placed && row.corrected == corrected {
+        // Deleted here: its own entry's deletion holds; nothing to place.
+        if row.deleted {
             continue;
         }
+        let corrected = named.start_ms.zip(named.end_ms);
         if row.corrected != corrected {
             retimed.insert(row.id);
         }
-        if let Some(other) = row.flight.filter(|other| *other != flight) {
-            before.push((other, storage.sync_mark(SyncKind::Flight, other)?));
-            left.push((other, row.id));
-        }
-        let row = RecordingRow {
-            flight: Some(flight),
-            waiting: false,
-            asked: None,
-            corrected,
-            ..row
+        let row = match row.flight {
+            // One of its own keeps whether it waits and what it is asked
+            // (an unconfirmed flight that was confirmed here).
+            Some(own) if own == flight => {
+                if row.corrected == corrected {
+                    continue;
+                }
+                RecordingRow { corrected, ..row }
+            }
+            other => {
+                if let Some(other) = other {
+                    before.push((other, storage.sync_mark(SyncKind::Flight, other)?));
+                    left.push((other, row.id));
+                }
+                RecordingRow {
+                    flight: Some(flight),
+                    waiting: false,
+                    asked: None,
+                    corrected,
+                    ..row
+                }
+            }
         };
         storage.update_recording(&row, now)?;
     }
@@ -370,7 +396,12 @@ pub(super) fn place_pending(
             None => without_points(storage, other, false, now)?,
         }
     }
-    complete &= place_track(storage, data_dir, flight, data.active, &retimed, now)?;
+    // A chosen one deleted here gives no track, as it will leave the flight.
+    let active = match data.active {
+        Some(active) if deleted_here(storage, active)? => None,
+        active => active,
+    };
+    complete &= place_track(storage, data_dir, flight, active, &retimed, now)?;
     if complete {
         storage.set_flight_pending(flight, None)?;
     }
@@ -438,6 +469,37 @@ fn place_track(
             Ok(false)
         }
     }
+}
+
+/// The section of `flight` here for a medium whose server state names the
+/// section `named` (with the id it has on the device that sent it): its first
+/// section, made empty if it has none yet; none if `named` is none. Making it
+/// is no change of the flight. Runs inside a transaction.
+pub(super) fn flight_section(
+    storage: &mut Storage,
+    flight: Uuid,
+    named: Option<Uuid>,
+    now: i64,
+) -> Result<Option<Uuid>, StorageError> {
+    if named.is_none() {
+        return Ok(None);
+    }
+    if let Some(first) = storage.segment_ids(flight)?.first() {
+        return Ok(Some(*first));
+    }
+    let before = storage.sync_mark(SyncKind::Flight, flight)?;
+    let section = section_id_of(flight);
+    let track = Track {
+        segments: vec![Segment::default()],
+        ..Track::default()
+    };
+    storage.replace_segments(flight, &[section], &track, &TrackStats::default(), now)?;
+    if before.is_some_and(|mark| mark.rev == mark.synced_rev)
+        && let Some(after) = storage.sync_mark(SyncKind::Flight, flight)?
+    {
+        storage.set_synced(SyncKind::Flight, flight, after.rev)?;
+    }
+    Ok(Some(section))
 }
 
 /// Leaves a flight without a track, as [`apply_recording`] without a

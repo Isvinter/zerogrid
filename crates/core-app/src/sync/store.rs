@@ -68,8 +68,9 @@ pub(crate) struct AppStore {
     flights: bool,
     /// The recordings whose files arrived in this round.
     arrived_recordings: Vec<Uuid>,
-    /// Whether this round took a flight: recordings may wait to be settled.
-    took_flights: bool,
+    /// Whether taking a flight in this round set recordings waiting again,
+    /// to be settled after the round.
+    released: bool,
     /// Changed entries of kinds this store does not send: left out of every
     /// call of `changed` once found, so that no pass is spent on them again.
     left_out: HashSet<Uuid>,
@@ -114,7 +115,7 @@ impl AppStore {
             arrived_routes: Vec::new(),
             flights: false,
             arrived_recordings: Vec::new(),
-            took_flights: false,
+            released: false,
             left_out: HashSet::new(),
         }
     }
@@ -148,9 +149,9 @@ impl AppStore {
         }
     }
 
-    /// Whether this round took a flight since the last call; forgets it.
-    pub(crate) fn take_took_flights(&mut self) -> bool {
-        std::mem::take(&mut self.took_flights)
+    /// Whether taking a flight set recordings waiting since the last call; forgets it.
+    pub(crate) fn take_released(&mut self) -> bool {
+        std::mem::take(&mut self.released)
     }
 
     /// Recordings whose files arrived in this round and wait to be settled.
@@ -659,6 +660,11 @@ impl Store for AppStore {
         let readable =
             remote.format <= known && (remote.deleted || entry::well_formed_files(remote));
         // The flight a recording deleted by the server leaves, for the listener.
+        // The recordings of a flight, to tell which of them its state sets waiting.
+        let members = match kind {
+            SyncKind::Flight => inner.storage.recordings_of(remote.id).map_err(err)?,
+            _ => Vec::new(),
+        };
         let left = match (kind, remote.deleted) {
             (SyncKind::Recording, true) => inner.storage.recording(remote.id).map_err(err)?,
             _ => None,
@@ -696,12 +702,18 @@ impl Store for AppStore {
         if let Some(track) = package {
             shared.delete_package(track);
         }
+        let mut released = false;
+        if kind == SyncKind::Flight && matches!(took, Took::Done | Took::Revived) {
+            for member in &members {
+                let now = inner.storage.recording(member.id).map_err(err)?;
+                released |=
+                    now.is_some_and(|now| now.waiting && now.flight.is_none() && !now.deleted);
+            }
+        }
         drop(inner);
+        self.released |= released;
         if kind == SyncKind::Route && matches!(took, Took::Done | Took::Revived) {
             self.arrived_routes.push(remote.id);
-        }
-        if kind == SyncKind::Flight && matches!(took, Took::Done | Took::Revived) {
-            self.took_flights = true;
         }
         if took == Took::Done
             && let Some(flight) = left.and_then(|row| row.flight)

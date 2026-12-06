@@ -18,9 +18,11 @@ use core_track::Activity;
 use uuid::Uuid;
 
 use super::files::{file_ref, media_name, place, safe_ext, sha_of, track_points};
-use super::flight::draft_flight;
+use super::flight::{draft_flight, flight_section};
 use super::recording::draft_recording;
 use super::route::draft_route;
+use crate::app::now_ms;
+use crate::flights::section_id_of;
 use crate::media::{MEDIA_DIR, is_media_path, not_held};
 use crate::receive::sync_dir;
 
@@ -153,13 +155,21 @@ fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
     if deleted {
         return Ok(Draft::Ready(LocalItem { item, rev }));
     }
+    // A flight has one section, whose id may be another on each device: its
+    // media name it as every device names it.
+    let section_id = match record.segment_id {
+        Some(_) if storage.stored_activity(record.track_id)? == Some(Activity::Flight) => {
+            Some(section_id_of(record.track_id))
+        }
+        section => section,
+    };
     let data = MediaData {
         kind: record.kind.as_str().into(),
         source: record.source.as_str().into(),
         time_ms: record.time_ms,
         lat: record.lat,
         lon: record.lon,
-        section_id: record.segment_id,
+        section_id,
         text: record.text.clone(),
         transcribed: record.transcribed,
         original_name: record.original_name.clone(),
@@ -509,6 +519,9 @@ pub(super) fn take_media(
             None => return not_taken(storage, SyncKind::Media, id, mark),
         },
     };
+    let of_flight = !media.deleted
+        && cx.flights
+        && storage.stored_activity(media.record.track_id)? == Some(Activity::Flight);
     let ext = remote
         .data
         .get("ext")
@@ -518,6 +531,13 @@ pub(super) fn take_media(
     // transaction holds; moved back if it does not.
     let mut renamed = None;
     let written: Result<Written, StorageError> = atomically(storage, |storage| {
+        let mut media = media;
+        if of_flight {
+            // Whatever id its section has on the device that sent it.
+            let flight = media.record.track_id;
+            let named = media.record.segment_id;
+            media.record.segment_id = flight_section(storage, flight, named, now_ms())?;
+        }
         let Some(put) = skipped_if_refused(storage.put_synced_media(&media, seen))? else {
             return Ok(None);
         };

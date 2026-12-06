@@ -261,7 +261,7 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
         .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
     // Also after a round that failed later on.
     let arrived = store.take_arrived_recordings();
-    let flights = recording::settle_arrived(shared, user, &arrived, store.take_took_flights());
+    let flights = recording::settle_arrived(shared, user, &arrived, store.take_released());
     let mut outcome = match result {
         Ok(report) => {
             let arrived = (store.take_arrived(), store.take_arrived_routes());
@@ -397,7 +397,7 @@ pub(crate) fn round_by_hand(
     let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {});
     // Settled as by the runner, also after a round that failed later on.
     let arrived = store.take_arrived_recordings();
-    recording::settle_arrived(&app.shared, user, &arrived, store.take_took_flights());
+    recording::settle_arrived(&app.shared, user, &arrived, store.take_released());
     let report = report?;
     // As after a round of the runner.
     let mut inner = app.shared.inner_as(Some(Scope::Owner(user)));
