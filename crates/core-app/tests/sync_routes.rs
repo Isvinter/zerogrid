@@ -731,6 +731,83 @@ fn unedited_loaded_route_follows() {
     assert_eq!(world.a.loaded_route(), Some(id));
 }
 
+/// Route `id`, loaded in `a`, gets the plan through `THREE` from `b`, and
+/// `a`'s round follows it; the app of `a` has not read the planned route yet.
+fn followed_unseen(name: &str) -> (World, Uuid) {
+    let world = World::new(name);
+    let id = synced_route(&world);
+    world.a.saved_route(id).unwrap();
+    replan(&world.b, id, &THREE);
+    world.round(&world.b);
+    world.round(&world.a);
+    assert_eq!(world.a.loaded_route(), Some(id));
+    (world, id)
+}
+
+#[test]
+fn a_request_from_a_screen_that_has_not_seen_the_follow_detaches() {
+    let (world, id) = followed_unseen("route-follow-unseen");
+    // The screen still shows `TWO`; the user adds a point to it.
+    world.a.plan_route(&request(&FOUR)).unwrap();
+
+    assert_eq!(world.a.loaded_route(), None);
+    let copy = world.a.save_planned_route("x").unwrap().id;
+    assert_ne!(copy, id);
+    assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
+    assert_eq!(
+        stored_plan(&world.a_storage(), copy).request,
+        request(&FOUR)
+    );
+}
+
+#[test]
+fn clearing_from_a_screen_that_has_not_seen_the_follow_detaches() {
+    let (world, id) = followed_unseen("route-follow-unseen-clear");
+    world.a.clear_planned_route();
+
+    assert_eq!(world.a.loaded_route(), None);
+    world.a.plan_route(&request(&FOUR)).unwrap();
+    let copy = world.a.save_planned_route("x").unwrap().id;
+    assert_ne!(copy, id);
+    assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
+}
+
+#[test]
+fn reading_the_planned_route_acknowledges_the_follow() {
+    let (world, id) = followed_unseen("route-follow-read");
+    assert_eq!(world.a.planned_route().unwrap().request, request(&THREE));
+    world.a.plan_route(&request(&FOUR)).unwrap();
+
+    assert_eq!(world.a.loaded_route(), Some(id));
+    assert_eq!(world.a.save_planned_route("x").unwrap().id, id);
+    assert_eq!(world.a.saved_routes().unwrap().len(), 1);
+    assert_eq!(stored_plan(&world.a_storage(), id).request, request(&FOUR));
+}
+
+#[test]
+fn a_save_right_after_the_follow_keeps_the_synced_plan() {
+    let (world, id) = followed_unseen("route-follow-save");
+    let name = name_in(&world.a, id).unwrap();
+
+    assert_eq!(world.a.save_planned_route(&name).unwrap().id, id);
+    assert_eq!(world.a.saved_routes().unwrap().len(), 1);
+    assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
+}
+
+#[test]
+fn two_follows_without_a_read_still_detach_a_request() {
+    let (world, id) = followed_unseen("route-follow-twice");
+    replan(&world.b, id, &TWO);
+    world.round(&world.b);
+    world.round(&world.a);
+    assert_eq!(world.a.loaded_route(), Some(id));
+    world.a.plan_route(&request(&FOUR)).unwrap();
+
+    assert_eq!(world.a.loaded_route(), None);
+    assert_ne!(world.a.save_planned_route("x").unwrap().id, id);
+    assert_eq!(stored_plan(&world.a_storage(), id).request, request(&TWO));
+}
+
 #[test]
 fn edited_loaded_route_is_detached() {
     let world = World::new("route-edited");

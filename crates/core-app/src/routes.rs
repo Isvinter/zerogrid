@@ -65,7 +65,34 @@ pub(crate) struct Routing {
     /// that a plan finishing after a newer one does not replace it.
     generation: AtomicU64,
     /// The saved route the planned route belongs to: loaded or saved last.
-    loaded: Mutex<Option<Uuid>>,
+    loaded: Mutex<Loaded>,
+}
+
+/// The saved route the planned route belongs to, and whether the app has
+/// seen the plan the planner followed last.
+#[derive(Default)]
+pub(crate) struct Loaded {
+    id: Option<Uuid>,
+    /// The planner followed a plan of another device that the app has not
+    /// read yet ([`App::planned_route`]): its screen shows the plan before.
+    unseen: bool,
+}
+
+impl Loaded {
+    /// The route `id` is loaded, or none; anything followed before is moot.
+    fn set(&mut self, id: Option<Uuid>) {
+        *self = Loaded { id, unseen: false };
+    }
+
+    /// The app changes the planned route. A change from a screen that has
+    /// not seen the followed plan is built on the plan before: the route lets
+    /// go first, so that "save" stores a new route instead of writing the
+    /// old plan over the newer one.
+    fn app_changes_plan(&mut self) {
+        if self.unseen {
+            self.set(None);
+        }
+    }
 }
 
 impl Routing {
@@ -113,7 +140,7 @@ impl Routing {
         Ok(router)
     }
 
-    pub(crate) fn loaded(&self) -> MutexGuard<'_, Option<Uuid>> {
+    pub(crate) fn loaded(&self) -> MutexGuard<'_, Loaded> {
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -121,8 +148,12 @@ impl Routing {
         self.planned.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A plan is begun; its result counts if nothing newer happens meanwhile.
+    /// A plan asked by the app is begun; its result counts if nothing newer
+    /// happens meanwhile. Under `loaded`, as one step with a follow of the
+    /// synchronisation ([`Loaded::app_changes_plan`]).
     pub(crate) fn begin_plan(&self) -> u64 {
+        let mut loaded = self.loaded();
+        loaded.app_changes_plan();
         self.generation.fetch_add(1, Ordering::SeqCst) + 1
     }
 
@@ -140,10 +171,13 @@ impl Routing {
         current
     }
 
-    /// Replaces the planned route; plans still being computed no longer count.
-    /// The caller tells the guide of the change
+    /// Replaces the planned route, as asked by the app
+    /// ([`Loaded::app_changes_plan`]); plans still being computed no longer
+    /// count. The caller tells the guide of the change
     /// ([`Shared::plan_changed`](crate::app::Shared::plan_changed)).
     pub(crate) fn set_planned(&self, plan: Option<RoutePlan>) {
+        let mut loaded = self.loaded();
+        loaded.app_changes_plan();
         let mut planned = self.planned();
         self.generation.fetch_add(1, Ordering::SeqCst);
         *planned = plan;
@@ -160,8 +194,8 @@ impl Routing {
     /// which stays on screen.
     pub(crate) fn unload(&self, id: Uuid) {
         let mut loaded = self.loaded();
-        if *loaded == Some(id) {
-            *loaded = None;
+        if loaded.id == Some(id) {
+            loaded.set(None);
         }
     }
 
@@ -180,7 +214,7 @@ impl Routing {
 
 /// See [`Routing::hold`].
 pub(crate) struct HeldPlanner<'a> {
-    loaded: MutexGuard<'a, Option<Uuid>>,
+    loaded: MutexGuard<'a, Loaded>,
     planned: MutexGuard<'a, Option<RoutePlan>>,
     generation: &'a AtomicU64,
 }
@@ -207,7 +241,7 @@ impl HeldPlanner<'_> {
         arrived: &str,
         guided: bool,
     ) -> NewPlan {
-        if *self.loaded != Some(id) {
+        if self.loaded.id != Some(id) {
             return NewPlan::Untouched;
         }
         let Some(planned) = self.planned.as_ref() else {
@@ -232,13 +266,15 @@ impl HeldPlanner<'_> {
         match what {
             NewPlan::Untouched => false,
             NewPlan::Detach => {
-                *self.loaded = None;
+                self.loaded.set(None);
                 false
             }
             NewPlan::Follow(plan) => {
                 // As `Routing::set_planned`: plans still being computed no longer count.
                 self.generation.fetch_add(1, Ordering::SeqCst);
                 *self.planned = Some(*plan);
+                // Until the app reads it, its changes are built on the plan before.
+                self.loaded.unseen = true;
                 true
             }
         }
@@ -249,7 +285,7 @@ impl HeldPlanner<'_> {
         // As `Routing::set_planned`: plans still being computed no longer count.
         self.generation.fetch_add(1, Ordering::SeqCst);
         *self.planned = Some(plan);
-        *self.loaded = Some(id);
+        self.loaded.set(Some(id));
     }
 }
 
@@ -436,12 +472,21 @@ impl App {
     }
 
     /// The route planned or loaded last.
+    ///
+    /// This is how the app looks at the plan the planner followed after a
+    /// round ([`AppListener::on_sync_routes`](crate::AppListener::on_sync_routes)):
+    /// reading it acknowledges that plan. Until then a change of the planned
+    /// route asked by the app comes from a screen showing the plan before,
+    /// and the loaded route lets go of it first. Read it only to show it.
     pub fn planned_route(&self) -> Option<RoutePlan> {
+        let mut loaded = self.shared.routing.loaded();
+        loaded.unseen = false;
         self.shared.routing.planned().clone()
     }
 
     /// Forgets the planned route (fewer than two points are left). The saved
-    /// route it belongs to stays: "save" still overwrites it.
+    /// route it belongs to stays: "save" still overwrites it, unless the app
+    /// has not read a plan followed since ([`App::planned_route`]).
     pub fn clear_planned_route(&self) {
         self.shared.routing.set_planned(None);
         self.shared.plan_changed();
@@ -450,19 +495,19 @@ impl App {
     /// Starts afresh: no planned route, and "save" stores a new one.
     pub fn start_new_route(&self) {
         self.clear_planned_route();
-        *self.shared.routing.loaded() = None;
+        self.shared.routing.loaded().set(None);
     }
 
     /// The planned route no longer stands for the saved one it came from, as
     /// after rerouting during the guidance: "save" stores a new route and the
     /// saved one stays as it was. The plan and a running guidance stay.
     pub fn detach_planned_route(&self) {
-        *self.shared.routing.loaded() = None;
+        self.shared.routing.loaded().set(None);
     }
 
     /// The saved route that "save" overwrites: the one loaded or saved last.
     pub fn loaded_route(&self) -> Option<Uuid> {
-        *self.shared.routing.loaded()
+        self.shared.routing.loaded().id
     }
 
     /// Stores the planned route under a name. It replaces the saved route it
@@ -485,10 +530,12 @@ impl App {
         let now = now_ms();
         let mut inner = self.shared.inner();
         let mut loaded = self.shared.routing.loaded();
-        let plan = self.planned_route().ok_or(AppError::NoRoutePlanned)?;
+        // Not `planned_route`: storing is no look at a followed plan.
+        let plan = self.shared.routing.planned().clone();
+        let plan = plan.ok_or(AppError::NoRoutePlanned)?;
         let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
         let profile = profile_label(&plan);
-        let replace = if as_new { None } else { *loaded };
+        let replace = if as_new { None } else { loaded.id };
         let replaced = match replace {
             Some(id) => match inner.storage.replace_route(
                 id,
@@ -517,7 +564,7 @@ impl App {
                 now,
             )?,
         };
-        *loaded = Some(id);
+        loaded.set(Some(id));
         drop(loaded);
         let routes = inner.storage.list_routes();
         drop(inner);
@@ -565,7 +612,7 @@ impl App {
             return false;
         }
         // Fewer than two points are left of it: that is a change as well.
-        let Some(planned) = self.planned_route() else {
+        let Some(planned) = self.shared.routing.planned().clone() else {
             return true;
         };
         let Ok(json) = self.shared.inner().storage.route_plan(id) else {
@@ -639,7 +686,8 @@ impl App {
 
     /// The planned route as a GPX 1.1 track with elevation, without times.
     pub fn export_planned_route_gpx(&self, name: &str) -> Result<String, AppError> {
-        let plan = self.planned_route().ok_or(AppError::NoRoutePlanned)?;
+        let plan = self.shared.routing.planned().clone();
+        let plan = plan.ok_or(AppError::NoRoutePlanned)?;
         plan_gpx(&plan, name)
     }
 
