@@ -10,7 +10,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { unsyncedWarning } from "./account";
 import { api, type LatLon } from "./api";
-import { clickElement, elementPng, errorCode, openView, sleep, text, until, untilCore } from "./diagnostics";
+import { clickElement, elementPng, errorCode, gate, openView, sleep, text, until, untilCore } from "./diagnostics";
 import { distance } from "./format";
 import { t } from "./i18n";
 import type { MapView } from "./map";
@@ -480,6 +480,55 @@ export async function syncSelfTest(
         (await api.routeLoaded()) === own &&
         text("message") === t("route.saved_as_new") &&
         sameWaypoints(waypoints(), kept)
+      );
+    });
+
+    // "Speichern" while a round is handled, after the page read the newer plan
+    // (the core takes it as shown) and before it shows it: the newer plan is
+    // shown and stays the saved one, no old plan is written over it.
+    await run("save_while_plan_read", async () => {
+      const old = (await peerRoutes()).find((one) => one.id === routeId)?.distance_m ?? 0;
+      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await until("route loaded", () => waypoints().length === 3 && shownDistance().includes(distance(old)));
+      const listedBefore = document.querySelectorAll("#route-list li[data-id]").length;
+      const realPlanned = api.routePlanned;
+      const answer = gate();
+      let reads = 0;
+      let newest = { id: "", distance_m: 0 };
+      try {
+        await holdRouteEvents(true);
+        newest = await peerSaveRoute(routeId, routeName, [a, b, c]);
+        await untilCore("round took it", async () => (await holdRouteEvents(true)).includes(routeId), 30_000);
+        api.routePlanned = async () => {
+          const planned = await realPlanned();
+          reads++;
+          await answer.opened;
+          return planned;
+        };
+        await holdRouteEvents(false);
+        await until("plan read", () => reads === 1, 15_000);
+        clickElement($("route-save"));
+        answer.open();
+        await until("saved", () => text("message") === t("route.saved"), 15_000);
+      } finally {
+        api.routePlanned = realPlanned;
+        answer.open();
+        await holdRouteEvents(false);
+      }
+      const stored = (await api.routesList()).find((one) => one.id === routeId);
+      await until("uploaded", () => routeBadge(routeId)?.dataset.state === "synced", 30_000);
+      await sleep(1000);
+      const atPeer = (await peerRoutes()).find((one) => one.id === routeId);
+      return (
+        newest.distance_m !== old &&
+        reads === 1 &&
+        document.querySelectorAll("#route-list li[data-id]").length === listedBefore &&
+        (await api.routeLoaded()) === routeId &&
+        sameWaypoints(waypoints(), [a, b, c]) &&
+        shownDistance().includes(distance(newest.distance_m)) &&
+        stored !== undefined &&
+        Math.abs(stored.distance_m - newest.distance_m) < 1 &&
+        atPeer?.distance_m === newest.distance_m
       );
     });
 
