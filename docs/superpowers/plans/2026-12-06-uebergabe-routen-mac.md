@@ -66,7 +66,7 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
      in `save` (geprüft nur mit dem Linux-Foundation, nicht mit dem SDK von iOS) und die Tupel
      `shownAt` und `heldSave`. `replacing` ist jetzt `@Published private(set)`.
   4. **`ZeroGridTrailApp.swift`:** `SyncController(…, routes: start.host.routesChanges)` und die
-     Closures mit `[weak plan]` (nur geparst).
+     Closures mit `[weak plan]`, darin `plan?.accountChanged()` (nur geparst).
 - **`cargo check` für die iOS-Ziele lief in diesem Meilenstein nicht.** Die Änderungen in
   `core-app`, `core-storage`, `core-sync` und `core-ffi` werden mit `scripts/build-core.sh` am Mac
   zum ersten Mal für iOS übersetzt.
@@ -84,7 +84,7 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
   Fassung als neue Route an.“ und „Diese Route wurde auf einem anderen Gerät gelöscht.“
 - **`ZeroGridTrailApp.swift`:** verbindet `onRoutesChanged` mit `PlanController.routesSynced`; nach
   jeder Runde und nach jeder Änderung am Konto liest der Planer die Liste der Routen neu
-  (`refreshRoutes`), damit die Zeichen stimmen.
+  (`refreshRoutes`, beim Konto über `accountChanged`), damit die Zeichen stimmen.
 - **`Plan/PlanController.swift`:** `routesSynced(ids)` liest nach den Berechnungen, die noch
   laufen oder warten, die Routen, die geladene Route und den geplanten Plan des Kerns (nicht auf
   dem Hauptthread). Nennen die Kennungen die geladene Route:
@@ -113,10 +113,13 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
     ist als neue Route gespeichert.“ (bzw. „… gelöscht. Deine Fassung …“). Lehnt der Kern auch
     das ab, kommt „Nicht gespeichert: Die Route hat sich beim Speichern geändert. Bitte noch
     einmal speichern“.
-  - Solange eine Runde für die geladene Route behandelt wird oder eine Route geladen bzw. vom
-    Desktop übernommen wird, ist „Speichern“ aus; ein schon im Namensdialog bestätigtes
-    „Speichern“ wartet bis zum Ende der Runde (beim Laden entfällt es). Runden werden eine nach
-    der anderen behandelt.
+  - Solange eine Runde behandelt wird, die Routen übernommen hat (auch andere als die geladene),
+    oder eine Route geladen bzw. vom Desktop übernommen wird, ist „Speichern“ aus. Ein schon im
+    Namensdialog bestätigtes „Speichern“ wartet bis zum Ende der Runde. Es wird dann nur
+    ausgeführt, wenn der Planer noch für dieselbe Route steht. Wurde inzwischen eine Route
+    geladen oder vom Desktop übernommen, eine neue begonnen, die Route von der Runde losgelöst
+    oder das Konto gewechselt, entfällt es: nichts wird geschrieben und nichts als gespeichert
+    gemeldet. Während eines Ladens bestätigt, entfällt es ebenfalls. Runden werden eine nach der anderen behandelt.
 - **`Plan/RoutesList.swift`:** jede Zeile zeigt das Zeichen ihres Abgleichs, dieselbe Ansicht
   `SyncBadge` wie bei den Touren, neben dem Knopf der Zeile (Haken „Am Server“, Pfeil „Wird hochgeladen“, „Dateien noch nicht
   vollständig“, „Abgleich fehlgeschlagen – siehe Konto“); ohne Konto keines. „Vom Desktop
@@ -214,7 +217,9 @@ sehen war).
   geladen ist (Haken), mit dem Hinweis „… Deine Fassung ist als neue Route gespeichert.“ Die
   Route aus Base bleibt unverändert. Ein im Namensdialog bestätigtes „Speichern“ während
   eines Ladens oder einer Übernahme vom Desktop wird nicht ausgeführt (der Knopf ist dann aus);
-  dann einfach noch einmal speichern.
+  dann einfach noch einmal speichern. Dasselbe gilt für ein „Speichern“, das auf eine Runde
+  gewartet hat, wenn die Runde die Route losgelöst hat: Der Hinweis sagt dann, dass
+  „Speichern“ die eigene Fassung als neue Route anlegt.
 - **Nach „Abmelden → Vom iPhone löschen“** liest der Planer die Liste neu; eine geladene Route,
   die dabei verschwunden ist, bleibt auf dem Bildschirm. Der Kern vergisst dabei nicht, welche
   Route geladen war (so schon seit Meilenstein 2). Was „Speichern“ danach tut, bitte einmal

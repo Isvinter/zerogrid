@@ -646,7 +646,9 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
     auch selbst, wenn der Planer von einem Bildschirm aus geändert wird, der den übernommenen Plan
     noch nicht gezeigt hat. Der Kern speichert eine Route nur, wenn sein geplanter Plan der ist,
     den der Bildschirm zeigt; sonst plant die App die Fassung des Bildschirms neu und speichert
-    noch einmal, dann als neue Route.
+    noch einmal. Hielt der Kern einen neueren Plan eines anderen Geräts, den der Bildschirm noch
+    nicht gezeigt hat, löst er die Route dabei, und es entsteht eine neue Route. Hatte er nur
+    eine hier angefragte Berechnung verworfen, bleibt die Route geladen und wird überschrieben.
 13. **Eine Route, die einmal mit „Vom Desktop übernehmen“ geholt wurde, holt ihren Plan beim
     ersten Abgleich mit Routen noch einmal**, weil das Übernehmen den Text des Plans anders
     schreibt als Base. Verloren geht dabei nichts.
