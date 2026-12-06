@@ -486,6 +486,8 @@ impl CoreApp {
     }
 
     /// The planned route as the core has it; `None` if there is none.
+    /// Reading it tells the core that the screen shows it: call it only to
+    /// show it.
     pub fn planned_route(&self) -> Option<PlanResult> {
         self.app.planned_route().map(|plan| result_to(&plan))
     }

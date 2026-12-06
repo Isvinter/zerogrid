@@ -412,18 +412,19 @@ impl AppStore {
                 }
                 _ => NewPlan::Untouched,
             };
-            let changed =
-                match route::take_arrived_plan(&mut inner.storage, row, rev, plan.as_deref()) {
-                    Ok(true) => {
-                        taken.push(row.item);
-                        planner.as_mut().is_some_and(|planner| planner.apply(what))
+            match route::take_arrived_plan(&mut inner.storage, row, rev, plan.as_deref()) {
+                Ok(true) => {
+                    taken.push(row.item);
+                    // A plan is followed only while no guidance runs (decided
+                    // under the guide slot held here), so there is no guide to
+                    // set anew: one started right after this is built on the
+                    // followed plan and stays as it was started.
+                    if let Some(planner) = planner.as_mut() {
+                        planner.apply(what);
                     }
-                    Ok(false) | Err(StorageError::NotFound(_)) => false,
-                    Err(e) => return Err(err(e)),
-                };
-            drop((planner, inner, guide));
-            if changed {
-                self.shared.plan_changed();
+                }
+                Ok(false) | Err(StorageError::NotFound(_)) => {}
+                Err(e) => return Err(err(e)),
             }
         }
         Ok(taken)

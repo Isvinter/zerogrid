@@ -258,24 +258,18 @@ impl HeldPlanner<'_> {
         }
     }
 
-    /// After the new plan was written: carries out `what`. True if the
-    /// planned route changed; the caller tells the guide once every lock is
-    /// released ([`Shared::plan_changed`](crate::app::Shared::plan_changed)).
-    #[must_use]
-    pub(crate) fn apply(&mut self, what: NewPlan) -> bool {
+    /// After the new plan was written: carries out `what`. A running
+    /// guidance is never told: a plan is followed only while none runs.
+    pub(crate) fn apply(&mut self, what: NewPlan) {
         match what {
-            NewPlan::Untouched => false,
-            NewPlan::Detach => {
-                self.loaded.set(None);
-                false
-            }
+            NewPlan::Untouched => {}
+            NewPlan::Detach => self.loaded.set(None),
             NewPlan::Follow(plan) => {
                 // As `Routing::set_planned`: plans still being computed no longer count.
                 self.generation.fetch_add(1, Ordering::SeqCst);
                 *self.planned = Some(*plan);
                 // Until the app reads it, its changes are built on the plan before.
                 self.loaded.unseen = true;
-                true
             }
         }
     }
