@@ -42,11 +42,12 @@ type PeerRequest =
   | { op: "delete"; tour: string }
   | { op: "state" }
   | { op: "save_route"; route: string | null; name: string; waypoints: LatLon[] }
-  | { op: "routes" };
+  | { op: "routes" }
+  | { op: "delete_route"; route: string };
 
 const peer = <T = null>(request: PeerRequest) => invoke<T>("selftest_peer", { request });
 const peerTours = async () => (await peer<{ tours: PeerTour[] }>({ op: "state" })).tours;
-const peerRoutes = async () => (await peer<{ routes: string[] }>({ op: "routes" })).routes;
+const peerRoutes = async () => (await peer<{ routes: { id: string; distance_m: number }[] }>({ op: "routes" })).routes;
 /** Saves a straight route at the second device; a new one if `route` is `null`. */
 const peerSaveRoute = (route: string | null, name: string, waypoints: LatLon[]) =>
   peer<{ id: string; distance_m: number }>({ op: "save_route", route, name, waypoints });
@@ -313,6 +314,7 @@ export async function syncSelfTest(
     const b = { lat: 47.43, lon: 10.99 };
     const c = { lat: 47.44, lon: 10.99 };
     const d = { lat: 47.44, lon: 11.01 };
+    const e = { lat: 47.45, lon: 11.0 };
     const routeName = "Route vom Handy";
     let routeId = "";
     const shownDistance = () => document.querySelector("#route-stats")?.textContent ?? "";
@@ -340,6 +342,7 @@ export async function syncSelfTest(
       return longer.id === routeId && planned?.id === routeId && !text("message").includes(t("route.changed_elsewhere"));
     });
 
+    let third = { id: "", distance_m: 0 };
     await run("edited_route_detached", async () => {
       const before = shownDistance();
       clickElement($("route-edit"));
@@ -351,16 +354,81 @@ export async function syncSelfTest(
       // The plan with the new waypoint is computed: the core holds it as edited.
       await until("waypoint added", () => waypoints().length === 4 && shownDistance() !== before, 15_000);
       const edited = waypoints();
-      await peerSaveRoute(routeId, routeName, [a, c]);
+      third = await peerSaveRoute(routeId, routeName, [a, c]);
       await until("told", () => text("message") === t("route.changed_elsewhere"), 30_000);
       const planned = await api.routePlanned();
       return sameWaypoints(waypoints(), edited) && planned !== null && planned.id === null;
     });
 
+    const ownName = "Meine Fassung";
+    let ownId = "";
+    await run("saved_as_new_route", async () => {
+      const kept = waypoints();
+      typeInto($<HTMLInputElement>("route-name"), ownName);
+      clickElement($("route-save"));
+      const own = () =>
+        [...document.querySelectorAll<HTMLElement>("#route-list li[data-id]")].find(
+          (li) => li.querySelector(".name")?.textContent === ownName,
+        );
+      await until("own route listed", () => own() !== undefined);
+      ownId = own()!.dataset.id!;
+      // The plan of the other device stays as it is, here and there.
+      await untilCore(
+        "peer has both",
+        async () => {
+          const routes = await peerRoutes();
+          const theirs = routes.find((one) => one.id === routeId);
+          return routes.some((one) => one.id === ownId) && theirs?.distance_m === third.distance_m;
+        },
+        30_000,
+      );
+      const planned = await api.routePlanned();
+      return ownId !== routeId && routeRow(routeId) !== null && planned?.id === ownId && sameWaypoints(waypoints(), kept);
+    });
+
+    await run("loaded_deleted_on_peer", async () => {
+      const kept = waypoints();
+      await peer({ op: "delete_route", route: ownId });
+      await until("told", () => text("message") === t("route.deleted_elsewhere"), 30_000);
+      const planned = await api.routePlanned();
+      return routeRow(ownId) === null && sameWaypoints(waypoints(), kept) && planned !== null && planned.id === null;
+    });
+
+    // A change undone is still a change here: the core takes the new plan in
+    // (its plan is the saved one again), and the page lets the route go all
+    // the same. The same as the core taking it in while a plan is computed here.
+    await run("undone_edit_detached", async () => {
+      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await until("route loaded", () => waypoints().length === 2 && shownDistance().includes(distance(third.distance_m)));
+      const before = shownDistance();
+      const kept = waypoints();
+      clickElement($("route-edit"));
+      await until("picking", () => $("route-edit").textContent === t("route.edit.stop"));
+      view.map.jumpTo({ center: [e.lon, e.lat] });
+      await sleep(250);
+      await clickMapAt(view, e);
+      clickElement($("route-edit"));
+      await until("waypoint added", () => waypoints().length === 3 && shownDistance() !== before, 15_000);
+      clickElement($("route-undo"));
+      await until("waypoint removed", () => waypoints().length === 2 && shownDistance() === before, 15_000);
+      const asSaved = await api.routePlanned();
+      const unedited = asSaved?.id === routeId && !(await api.routeIsUnsaved(asSaved.plan.request));
+      await peerSaveRoute(routeId, routeName, [a, b]);
+      await until("told", () => text("message") === t("route.changed_elsewhere"), 30_000);
+      const planned = await api.routePlanned();
+      return (
+        unedited &&
+        sameWaypoints(waypoints(), kept) &&
+        planned !== null &&
+        planned.id === null &&
+        sameWaypoints(planned.plan.request.waypoints, kept)
+      );
+    });
+
     await run("route_deleted_reaches_peer", async () => {
       clickElement(routeRow(routeId)!.querySelector<HTMLElement>("button")!);
       await until("route gone", () => routeRow(routeId) === null);
-      await untilCore("peer lost the route", async () => !(await peerRoutes()).includes(routeId), 30_000);
+      await untilCore("peer lost the route", async () => !(await peerRoutes()).some((one) => one.id === routeId), 30_000);
       return true;
     });
 

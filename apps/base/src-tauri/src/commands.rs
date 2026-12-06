@@ -244,6 +244,14 @@ pub async fn route_planned(app: State<'_, App>) -> CommandResult<Option<PlannedR
     }))
 }
 
+/// The planned route stays, but no longer stands for the saved one: the
+/// next "save" stores a new route.
+#[tauri::command]
+pub async fn route_detach(app: State<'_, App>) -> CommandResult<()> {
+    app.detach_planned_route();
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn route_delete(
     app: State<'_, App>,

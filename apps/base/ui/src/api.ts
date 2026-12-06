@@ -902,6 +902,8 @@ export const api = {
   routeDelete: (id: string) => invoke<void>("route_delete", { id }),
   /** The route the core plans now, and the saved one it stands for; `null` if none is planned. */
   routePlanned: () => invoke<PlannedRoute | null>("route_planned"),
+  /** The planned route stays, but no longer stands for a saved one: "save" stores a new route. */
+  routeDetach: () => invoke<void>("route_detach"),
   routeExportGpx: (name: string, path: string) => invoke<void>("route_export_gpx", { name, path }),
 
   shareStatus: () => invoke<ShareStatus>("share_status"),

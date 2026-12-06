@@ -256,6 +256,7 @@ fn main() -> ExitCode {
             commands::routes_list,
             commands::route_load,
             commands::route_planned,
+            commands::route_detach,
             commands::route_delete,
             commands::route_export_gpx,
             commands::selftest_route,

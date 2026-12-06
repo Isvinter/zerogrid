@@ -377,8 +377,11 @@ pub enum PeerRequest {
         name: String,
         waypoints: Vec<LatLon>,
     },
-    /// The ids of its saved routes.
+    /// Its saved routes with their lengths.
     Routes,
+    DeleteRoute {
+        route: Uuid,
+    },
 }
 
 #[derive(Serialize)]
@@ -396,7 +399,13 @@ pub enum PeerAnswer {
     Tour { id: Uuid },
     State { tours: Vec<PeerTour> },
     Route { id: Uuid, distance_m: f64 },
-    Routes { routes: Vec<Uuid> },
+    Routes { routes: Vec<PeerRoute> },
+}
+
+#[derive(Serialize)]
+pub struct PeerRoute {
+    id: Uuid,
+    distance_m: f64,
 }
 
 /// A tour of two points in a corner of the Alps, recorded at a fixed time.
@@ -540,8 +549,19 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
                 waypoints,
             } => save_peer_route(&peer, route, &name, waypoints),
             PeerRequest::Routes => Ok(PeerAnswer::Routes {
-                routes: peer.saved_routes()?.iter().map(|r| r.id).collect(),
+                routes: peer
+                    .saved_routes()?
+                    .iter()
+                    .map(|r| PeerRoute {
+                        id: r.id,
+                        distance_m: r.distance_m,
+                    })
+                    .collect(),
             }),
+            PeerRequest::DeleteRoute { route } => {
+                peer.delete_route(route)?;
+                Ok(PeerAnswer::Done)
+            }
         }
     })
     .await
