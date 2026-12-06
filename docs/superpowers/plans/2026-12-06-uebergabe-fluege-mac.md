@@ -122,7 +122,7 @@ der Flüge und Flugzeit) notieren.
 1. **Sky baut auf dem Mac ohne Änderung; ohne Konto ist alles wie vorher.** Aufzeichnen, die
    Flugliste, Löschen, Koppeln und „Neue an Base senden“ / „An Base senden“ gehen wie bisher.
    Ohne Konto steht an keinem Flug ein Zeichen des Abgleichs.
-   - Ergebnis:
+   - Ergebnis: grün
 2. **„Konto“ erscheint; Anmelden mit „Code scannen“.** In Base: Name oben rechts → „Konto“ →
    „Gerät hinzufügen“ (QR-Code, gilt 10 Minuten). In Sky: Einstellungen → „Konto“ →
    „Code scannen“, den QR-Code scannen. Sky fragt auf der Seite, z. B. „Die 12 Flüge auf diesem
@@ -143,7 +143,7 @@ der Flüge und Flugzeit) notieren.
    - Ausnahme: Ein Flug, der früher in Base gelöscht wurde und dessen Datei noch in Sky lag, ist
      wieder in Base. Bitte notieren, welche das sind. Wer ihn wieder löscht, löscht ihn jetzt
      auch auf dem iPhone.
-   - Ergebnis:
+   - Ergebnis: grün, allerdings waren auf sky keine flüge mehr, die ich in base gelöscht hatte, deswegen konnte ich den punkt nicht testen.
 4. **Flüge, die Base aus einer Datei hat und Sky nicht, erscheinen in Skys Liste.** Gibt es keinen
    solchen Flug, einen anlegen: in Base die erfundene Testdatei `fixtures/flights/sky.igc` aus
    dem Repository importieren (ein Flug vom 14.11.2026). Nach einer Runde von Base und einer von
@@ -151,7 +151,7 @@ der Flüge und Flugzeit) notieren.
    - Die Summe unter „Flüge“ in Base ist damit um einen Flug höher, bis er in Prüfung 6 wieder
      gelöscht ist. Beim Löschen nur diesen Testflug anfassen.
    - Ist die Flugliste in Sky offen, während er ankommt, erscheint er ohne Neuladen.
-   - Ergebnis:
+   - Ergebnis: grün
 5. **Neuer Flug: nach „Stop“ erscheint er ohne Zutun in Base.** Sky lädt ihn gleich nach „Stop“
    hoch; Base holt ihn mit seiner nächsten Runde (etwa eine Minute). In Sky steht kurz
    „↑ wartet“, dann „✓ abgeglichen“.
@@ -161,7 +161,7 @@ der Flüge und Flugzeit) notieren.
    - Ohne echten Flug: Prüfung 5 als „nicht geprüft“ eintragen. Für Prüfung 6 reicht der
      Testflug `sky.igc` aus Prüfung 4. Einen simulierten Flug gibt es dafür nicht, weil kein
      Desktop-Sky am echten Server angemeldet wird (siehe Vorbereitung).
-   - Ergebnis:
+   - Ergebnis: nicht geprüft, da kein echter flug. mit einem echten flug kann ich aber nur die "sky"-seite testen, da ich auf dem landeplatz keinen zugriff auf base habe. der test mit einem flug ohen erkannte landung war grün ("kein start erkannt - lässt sich einzeln an base senden") 
 6. **Flug in Sky löschen → in Base weg; Flug in Base löschen → in Sky weg.** Nur Testflüge
    nehmen (aus Prüfung 4 und 5).
    - In Sky: „Löschen“ → „Wirklich löschen?“ mit dem Hinweis „Noch einmal tippen: löscht den Flug
@@ -172,35 +172,40 @@ der Flüge und Flugzeit) notieren.
    - Gibt es nur einen Testflug: in Base `sky.igc` noch einmal importieren, „Neu anlegen“, und
      ihn dann in der anderen Richtung löschen. Der Flug kommt dabei als neuer Flug zurück, auch in
      Sky (unter Linux mit einem Test geprüft). Danach ist die Summe wieder die vorher notierte.
-   - Ergebnis:
+   - Ergebnis: grün
 7. **„Start“ während „Jetzt abgleichen“: Sky startet sofort.** Am besten, während viel zu tun ist
    (etwa gleich nach dem ersten Anmelden): „Jetzt abgleichen“ und sofort „Start“. Das Vario läuft
    ohne Verzögerung; die Runde hört von selbst auf. Nach „Stop“ macht die nächste Runde weiter.
    In der Dateien-App liegt im Ordner `flights` keine halbe Datei.
-   - Ergebnis:
+   - Ein neuer Flug in der Liste gehört nicht zum Ergebnis. Ohne erkannten Start speichert Sky
+     eine Aufzeichnung nur, wenn sie sich mehr als 200 m vom ersten Punkt entfernt oder ihre
+     GPS-Höhe um mehr als 50 m geändert hat; sonst verwirft Sky sie beim „Stop“. Das war schon
+     vorher so. Bei schlechtem GPS-Empfang kann dieselbe Runde durch die Wohnung deshalb einmal
+     einen Flug hinterlassen und einmal nicht.
+   - Ergebnis: grün
 8. **Hintergrund und Server weg.**
    - App in den Hintergrund und zurück: Sky arbeitet weiter, der Stand stimmt.
    - Server nicht erreichbar: am iPhone den Flugmodus ein oder WLAN aus (den Server nicht
      anhalten). „Jetzt abgleichen“ zeigt „Server nicht erreichbar“.
    - Danach wieder erreichbar: Es geht von selbst weiter. Nach einem Fehler wartet Sky 1 Minute,
      nach weiteren länger (bis 10 Minuten); „Jetzt abgleichen“ geht sofort.
-   - Ergebnis:
+   - Ergebnis: grün
 9. **Base → „Konto“ → Geräte: das iPhone steht dort als Sky.** Mit seinem Namen, darunter
    „Sky · seit … · zuletzt …“. Dort „Abmelden“ („… abmelden? Das Gerät kann danach nicht mehr
    auf dein Konto zugreifen.“) → Sky zeigt nach der nächsten Runde („Jetzt abgleichen“)
    „Dieses Gerät wurde abgemeldet“, darunter wieder die Felder zum Anmelden. Die Flüge bleiben
    alle in der Liste.
-   - Ergebnis:
+   - Ergebnis: grün
 10. **Abmelden in Sky, wieder anmelden: nichts doppelt.** „Abmelden“ → „Wirklich abmelden?“ mit
     dem Hinweis „Noch einmal tippen: abmelden. Die Flüge bleiben auf diesem Gerät.“ → innerhalb
     von 3 s noch einmal tippen. Dann wieder anmelden (die Rückfrage kommt wieder; „Ja“). In Sky und
     in Base kein Flug doppelt, die Summe in Base unverändert. In Base unter Geräte steht das
     iPhone einmal (das alte Gerät ist weg).
-    - Ergebnis:
+    - Ergebnis: grün
 11. **Sky-Schalter „Region ausblenden“ und die Sprachen der Karte bleiben unberührt** (kurzer
     Blick; offen aus früheren Vorhaben): Eine Region lässt sich in der Liste „Regionen“ mit
     „Anzeigen“ aus- und einblenden, die Karte zeigt die Namen wie vorher.
-    - Ergebnis:
+    - Ergebnis: grün
 12. **Wege, die unter Linux nur gelesen wurden** (je kurz):
     - „Nein“ auf die Rückfrage beim Anmelden: Sky ist danach wieder abgemeldet, kein Flug hat
       ein Zeichen, nichts geht an den Server.
@@ -215,30 +220,34 @@ der Flüge und Flugzeit) notieren.
       Einladung bitte auch ein neues Passwort eingeben.“
     - „Bitte Datum und Uhrzeit des Geräts prüfen“ nicht absichtlich herbeiführen (eine falsch
       gestellte Uhr kann Änderungen falsch datieren); nur notieren, falls es erscheint.
-    - Ergebnis:
+    - Ergebnis: erster punkt grün, die restlichen 3 nicht getestet (uhrzeit am handy oder desktop habe ich nicht verändert, alles war synchron, keine entsprechende message).  
 13. **Kein Flug doppelt in Sky.** Nach dem ersten Abgleich hat die Flugliste in Sky keine Datei,
     deren Name auf „-2“ endet (etwa `2026-…-2.igc`), die es vorher nicht gab. Ein Flug ohne
     erkannten Start, der früher einzeln an Base gesendet wurde, steht genau einmal in der Liste,
     mit „✓ abgeglichen“.
-    - Ergebnis:
+    - Ergebnis: grün
 14. **App schließen, während die Rückfrage beim Anmelden offen ist.** Anmelden, bei „Die … Flüge
     auf diesem Gerät gehören künftig zum Konto …“ weder „Ja“ noch „Nein“ tippen, sondern die App
     ganz schließen (in der App-Übersicht nach oben wischen). Wieder öffnen: Sky ist abgemeldet,
     unter „Konto“ stehen die Felder zum Anmelden, kein Flug hat ein Zeichen, in Base kam nichts
     an. Unter Linux mit einem Neuladen der Seite geprüft, nicht mit einem echten Beenden.
-    - Ergebnis:
+    - Ergebnis: grün
 15. **Base: „Die Aufzeichnung wird noch geholt …“.** Ist ein Flug in Base offen, dessen
     Aufzeichnung noch nicht da ist, steht das unter der Karte statt der Flugdaten. Das Fenster
     ist kurz; nur notieren, falls es zu sehen war.
-    - Ergebnis:
+    - Ergebnis: nicht getestet, bzw. gesehen. ist das nur in dem kurzn moment zu sehen wo base zwar schon nen flug drin hat der in diesem moment von sky übertragen wird, dieser in exakt diesem moment geöffnet ist, wo der track noch nicht vollständig übertragen ist? spielt sich das nich im 1- oder 2-stellingen milisec-bereich ab? 
+    - Antwort: Mit einer Base ist der Hinweis praktisch nie zu sehen. Ein Flug aus Sky entsteht in
+      Base erst, wenn seine Datei da ist. Der Hinweis betrifft den Flugbuch-Eintrag einer zweiten
+      Base, dessen Aufzeichnung hier noch fehlt: meist für die Dauer eines Downloads, länger nur,
+      wenn die andere Base die Datei noch nicht hochgeladen hat oder die Runde unterbrochen wird.
 16. **Der Ordner `sync` ist nicht sichtbar und nicht im Backup.** In der App „Dateien“ unter Sky
     gibt es keinen Ordner `sync` (er liegt in „Application Support“, nicht in Dokumente). Für das
     Backup wie bei `transfer` am 2.12.: Backup auf den Mac und ein Blick ins Abbild, oder eine
     kleine Debug-Ausgabe von `URLResourceValues.isExcludedFromBackup`.
-    - Ergebnis:
+    - Ergebnis: grün, kein sync-ordner unter dateien für zerogrid sky
 17. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.
-    - Ergebnis:
+    - Ergebnis: gab keine compilerfehler beim bau der app auf dem mac
 
 ## Offene Punkte, die nur das Gerät beantwortet
 
