@@ -644,7 +644,9 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
     Änderung, die noch berechnet wird, und für eine, die von Hand wieder rückgängig gemacht wurde.
     Im Zweifel entsteht eine zweite Route, nie ein überschriebener Plan. Der Kern löst die Route
     auch selbst, wenn der Planer von einem Bildschirm aus geändert wird, der den übernommenen Plan
-    noch nicht gezeigt hat.
+    noch nicht gezeigt hat. Der Kern speichert eine Route nur, wenn sein geplanter Plan der ist,
+    den der Bildschirm zeigt; sonst plant die App die Fassung des Bildschirms neu und speichert
+    noch einmal, dann als neue Route.
 13. **Eine Route, die einmal mit „Vom Desktop übernehmen“ geholt wurde, holt ihren Plan beim
     ersten Abgleich mit Routen noch einmal**, weil das Übernehmen den Text des Plans anders
     schreibt als Base. Verloren geht dabei nichts.

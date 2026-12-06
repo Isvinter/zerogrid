@@ -53,21 +53,25 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
 
   **Ein Compilerfehler ist trotzdem möglich, am ehesten hier:**
   1. **`Core/CoreHost.swift`, `onRoutesChanged(routes:)`** von `CoreListener`: geprüft gegen die
-     unter Linux erzeugten Bindings; weichen die Bindings vom Mac ab, zuerst hier. Ebenso
-     `plannedRoute()` und `SavedRoute.sync` in `PlanController.swift`.
+     unter Linux erzeugten Bindings; weichen die Bindings vom Mac ab, zuerst hier. Ebenso in
+     `PlanController.swift`: `plannedRoute()`, `SavedRoute.sync`, die neuen Signaturen
+     `saveRoute(name:shown:)` und `saveRouteAsNew(name:shown:)` (beide `throws -> SavedRoute`)
+     und der neue Fehlerfall `CoreError.PlanNotShown` (`catch CoreError.PlanNotShown` in `save`,
+     `if case CoreError.PlanNotShown = error` in `PlanTexts.error`).
   2. **`Plan/RoutesList.swift`:** der neue Parameter `account: AccountController` von
      `RoutesList` (übergeben als `regions.account` in `SavedLists`) und das `HStack` aus Knopf und
      `SyncBadge` je Zeile mit `swipeActions` und `contextMenu` daran (nur geparst).
   3. **`Plan/PlanController.swift`:** die Closures mit `DispatchQueue.main.async { [weak self] in … }`
-     in `refreshRoutes`, `routesSynced`, `synced`, `settleRound` und `letGo`, dazu `save`, dessen Arbeit jetzt ein `Bool` zurückgibt (geprüft nur mit dem Linux-Foundation, nicht mit
-     dem SDK von iOS) und das Tupel `shownAt: (id: String, starts: Int)?`.
+     in `refreshRoutes`, `handleRound`, `synced`, `settleRound` und `store`, die Closure `write`
+     in `save` (geprüft nur mit dem Linux-Foundation, nicht mit dem SDK von iOS) und die Tupel
+     `shownAt` und `heldSave`. `replacing` ist jetzt `@Published private(set)`.
   4. **`ZeroGridTrailApp.swift`:** `SyncController(…, routes: start.host.routesChanges)` und die
      Closures mit `[weak plan]` (nur geparst).
 - **`cargo check` für die iOS-Ziele lief in diesem Meilenstein nicht.** Die Änderungen in
   `core-app`, `core-storage`, `core-sync` und `core-ffi` werden mit `scripts/build-core.sh` am Mac
   zum ersten Mal für iOS übersetzt.
 - **Laufzeit:** Ob der Hinweis zur richtigen Zeit erscheint und die Karte dabei stehen bleibt,
-  zeigt erst das Gerät (Prüfungen 7 bis 9 und 13).
+  zeigt erst das Gerät (Prüfungen 7 bis 9, 13 und 14).
 
 ## Was neu ist
 
@@ -100,11 +104,19 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
     Aufruf nur die Liste. Lädt Trail gerade eine Route oder übernimmt eine vom Desktop, wird das
     danach entschieden: zeigt das Laden nichts Eigenes (Fehler, Übernahme ohne Neuladen), wird die
     Route losgelöst.
-  - **„Speichern“** prüft vorher, ob der Kern den Plan hält, den der Bildschirm zeigt. Hat eine
-    Runde ihm inzwischen einen neueren Plan dieser Route gegeben, den der Bildschirm noch nicht
-    zeigt, wird die Fassung des Bildschirms neu berechnet und als neue Route gespeichert, mit
-    „Route gespeichert“ und dem Hinweis „… geändert …“. So wird nie ein älterer Plan über den
-    neueren geschrieben, und was als gespeichert gemeldet wird, ist die Fassung des Bildschirms.
+  - **„Speichern“** gibt dem Kern mit, was der Bildschirm zeigt. Der Kern speichert nur, wenn
+    sein geplanter Plan genau das ist; sonst schreibt er nichts (`PlanNotShown`), etwa weil eine
+    Runde ihm einen neueren Plan dieser Route gegeben hat, den der Bildschirm noch nicht zeigt.
+    Trail berechnet dann die Fassung des Bildschirms neu (der Kern lässt die Route dabei los)
+    und speichert noch einmal. Landet sie so als neue Route, steht statt „Route gespeichert“
+    der bleibende Hinweis „Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung
+    ist als neue Route gespeichert.“ (bzw. „… gelöscht. Deine Fassung …“). Lehnt der Kern auch
+    das ab, kommt „Nicht gespeichert: Die Route hat sich beim Speichern geändert. Bitte noch
+    einmal speichern“.
+  - Solange eine Runde für die geladene Route behandelt wird oder eine Route geladen bzw. vom
+    Desktop übernommen wird, ist „Speichern“ aus; ein schon im Namensdialog bestätigtes
+    „Speichern“ wartet bis zum Ende der Runde (beim Laden entfällt es). Runden werden eine nach
+    der anderen behandelt.
 - **`Plan/RoutesList.swift`:** jede Zeile zeigt das Zeichen ihres Abgleichs, dieselbe Ansicht
   `SyncBadge` wie bei den Touren, neben dem Knopf der Zeile (Haken „Am Server“, Pfeil „Wird hochgeladen“, „Dateien noch nicht
   vollständig“, „Abgleich fehlgeschlagen – siehe Konto“); ohne Konto keines. „Vom Desktop
@@ -180,10 +192,13 @@ sehen war).
     - Ergebnis:
 12. „Konto entfernen“ in Trail nennt Routen nur, wenn welche nicht am Server sind.
     - Ergebnis:
-13. **Änderung während der Berechnung:** Route in Trail geladen, einen Punkt verschieben und, während die Route noch berechnet wird oder gleich danach, in Base dieselbe Route anders speichern → der Hinweis erscheint, der Bildschirm behält die Fassung aus Trail (der verschobene Punkt), „Speichern“ legt eine neue Route an, die aus Base bleibt unverändert.
+13. **Speichern vor der Liste:** Route in Trail geladen; in Base anders speichern; in Trail innerhalb weniger Sekunden „Speichern“ tippen, bevor sich die Liste ändert → eine zweite Route mit dem Hinweis „Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung ist als neue Route gespeichert.“, die Route aus Base unverändert.
+    - Von Hand nur mit Glück zu treffen: Das Fenster liegt zwischen dem Holen der Änderung durch Trail und ihrer Anzeige (meist unter einer Sekunde). Speichert Trail, bevor seine Runde die Änderung geholt hat, ist das die spätere Änderung und gilt (wie bei Touren). Bitte notieren, was zu sehen war.
+    - Ergebnis:
+14. **Änderung während der Berechnung:** Route in Trail geladen, einen Punkt verschieben und, während die Route noch berechnet wird oder gleich danach, in Base dieselbe Route anders speichern → der Hinweis erscheint, der Bildschirm behält die Fassung aus Trail (der verschobene Punkt), „Speichern“ legt eine neue Route an, die aus Base bleibt unverändert.
     - Auch: dieselbe Route in Base löschen, während sie in Trail geladen ist → „Diese Route wurde auf einem anderen Gerät gelöscht.“, die Wegpunkte bleiben.
     - Ergebnis:
-14. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
+15. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.
 
 ## Offene Punkte, die nur das Gerät beantwortet
@@ -193,10 +208,13 @@ sehen war).
 - **Neue Regionen zählen als Änderung:** Wird während eine Route geladen ist eine Region
   installiert, rechnet der Planer die Route neu; kommt danach eine Änderung aus Base, wird die
   Route losgelöst statt ihr zu folgen. Im Zweifel eine zweite Route, nie ein überschriebener Plan.
-- **Ein Speichern genau im Augenblick der Runde:** Tippt man „Speichern“, während eine Runde die
-  geladene Route gerade geändert hat und Trail den neuen Plan noch nicht zeigt, entsteht eine
-  zweite Route mit der Fassung des Bildschirms, die dann geladen ist; die Route aus Base bleibt
-  unverändert. Bitte einmal ansehen, ob das so erscheint (zwei Routen, Haken an der neuen).
+- **Ein Speichern genau im Augenblick der Runde:** Hat eine Runde die geladene Route schon
+  geändert, Trail das aber noch nicht gezeigt, lehnt der Kern das Speichern ab; Trail
+  berechnet die Fassung des Bildschirms neu und speichert sie als zweite Route, die dann
+  geladen ist (Haken), mit dem Hinweis „… Deine Fassung ist als neue Route gespeichert.“ Die
+  Route aus Base bleibt unverändert. Ein im Namensdialog bestätigtes „Speichern“ während
+  eines Ladens oder einer Übernahme vom Desktop wird nicht ausgeführt (der Knopf ist dann aus);
+  dann einfach noch einmal speichern.
 - **Nach „Abmelden → Vom iPhone löschen“** liest der Planer die Liste neu; eine geladene Route,
   die dabei verschwunden ist, bleibt auf dem Bildschirm. Der Kern vergisst dabei nicht, welche
   Route geladen war (so schon seit Meilenstein 2). Was „Speichern“ danach tut, bitte einmal
