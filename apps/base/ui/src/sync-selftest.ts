@@ -48,7 +48,8 @@ type PeerRequest =
   | { op: "delete_route"; route: string }
   | { op: "send_recording"; file: string }
   | { op: "delete_recording"; recording: string }
-  | { op: "server_item"; id: string };
+  | { op: "server_item"; id: string }
+  | { op: "change_flight"; id: string; fields: Record<string, string> };
 
 /** An entry as the server has it. */
 interface PeerItem {
@@ -640,6 +641,33 @@ export async function syncSelfTest(
       await until("site in list", () => titleOf(flight.flight) === site, 30_000);
       await until("flight synced", () => badgeOf(flight.flight) === "synced", 30_000);
       return true;
+    });
+
+    // Another Base changes the open flight while "Startplatz" is being typed:
+    // the view shows its pilot, the typed text stays and is the later change.
+    await run("typing_kept_while_flight_synced", async () => {
+      const field = $<HTMLInputElement>("flight-takeoff-site");
+      const typed = "Startplatz, gerade getippt";
+      const fromPeer = { pilot: "Pilot vom anderen Gerät", takeoff_site: "Startplatz vom anderen Gerät" };
+      typeInto(field, typed);
+      await peer({ op: "change_flight", id: flight.flight, fields: fromPeer });
+      // No reload, no click: the round brings the pilot into the open view.
+      await until("pilot shown", () => $<HTMLInputElement>("flight-pilot").value === fromPeer.pilot, 30_000);
+      const loaded = tours.selected()?.flight?.fields;
+      const arrived = loaded?.pilot === fromPeer.pilot && loaded.takeoff_site === fromPeer.takeoff_site;
+      const kept = field.value === typed && document.activeElement === field && field.selectionStart === typed.length;
+      // Leaving the field saves what was typed: it is later than the other Base's site.
+      $("track-name").focus();
+      await untilCore(
+        "server has typed site and peer's pilot",
+        async () => {
+          const data = (await serverItem(flight.flight))?.data;
+          return data?.takeoff_site === typed && data.pilot === fromPeer.pilot;
+        },
+        30_000,
+      );
+      await until("flight synced", () => badgeOf(flight.flight) === "synced", 30_000);
+      return arrived && kept && field.value === typed && $<HTMLInputElement>("flight-pilot").value === fromPeer.pilot;
     });
 
     await run("flight_deleted_everywhere", async () => {

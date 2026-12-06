@@ -20,7 +20,9 @@ use core_app::{
 use core_routing::{LatLon, Profile};
 use core_storage::{MediaKind, MediaSource, Storage};
 use core_sync::content::RecordingData;
-use core_sync::items::{FileRef, Item, KIND_RECORDING, PushOutcome, ROLE_IGC, sha_hex};
+use core_sync::items::{
+    FileRef, Item, KIND_FLIGHT, KIND_RECORDING, PushOutcome, ROLE_IGC, sha_hex,
+};
 use core_sync::sync_client::SyncClient;
 use flight_core::flight_recording::FlightRecording;
 use serde::{Deserialize, Serialize};
@@ -454,6 +456,12 @@ pub enum PeerRequest {
     ServerItem {
         id: Uuid,
     },
+    /// Changes fields of the flight `id` at the server as another Base
+    /// would: `fields` replace those of its data, the time is now.
+    ChangeFlight {
+        id: Uuid,
+        fields: serde_json::Map<String, serde_json::Value>,
+    },
 }
 
 #[derive(Serialize)]
@@ -637,16 +645,20 @@ fn send_peer_recording(client: &SyncClient, file: &str) -> CommandResult<PeerAns
     })
 }
 
-/// The deletion of a recording as Sky sends it: no data, no file, now.
-fn delete_peer_recording(client: &SyncClient, recording: Uuid) -> CommandResult<()> {
+fn now_ms() -> CommandResult<i64> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| CommandError::task(&e))?;
+    Ok(i64::try_from(now.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The deletion of a recording as Sky sends it: no data, no file, now.
+fn delete_peer_recording(client: &SyncClient, recording: Uuid) -> CommandResult<()> {
     let item = Item {
         kind: KIND_RECORDING.into(),
         id: recording,
         parent: None,
-        updated_at_ms: i64::try_from(now.as_millis()).unwrap_or(i64::MAX),
+        updated_at_ms: now_ms()?,
         deleted: true,
         format: 1,
         data: serde_json::Value::Null,
@@ -656,23 +668,45 @@ fn delete_peer_recording(client: &SyncClient, recording: Uuid) -> CommandResult<
 }
 
 /// The entry `id` as the server has it.
-fn server_item(client: &SyncClient, id: Uuid) -> CommandResult<Option<PeerItem>> {
+fn server_entry(client: &SyncClient, id: Uuid) -> CommandResult<Option<Item>> {
     let mut since = 0;
     loop {
         let changes = client.changes(since).map_err(|e| CommandError::task(&e))?;
         let found = changes.items.into_iter().find(|one| one.item.id == id);
         if let Some(one) = found {
-            return Ok(Some(PeerItem {
-                kind: one.item.kind,
-                deleted: one.item.deleted,
-                data: one.item.data,
-            }));
+            return Ok(Some(one.item));
         }
         if !changes.more {
             return Ok(None);
         }
         since = changes.next;
     }
+}
+
+fn server_item(client: &SyncClient, id: Uuid) -> CommandResult<Option<PeerItem>> {
+    Ok(server_entry(client, id)?.map(|item| PeerItem {
+        kind: item.kind,
+        deleted: item.deleted,
+        data: item.data,
+    }))
+}
+
+/// Changes fields of a live flight at the server, as another Base would.
+fn change_peer_flight(
+    client: &SyncClient,
+    id: Uuid,
+    fields: serde_json::Map<String, serde_json::Value>,
+) -> CommandResult<()> {
+    let mut item = server_entry(client, id)?
+        .filter(|item| item.kind == KIND_FLIGHT && !item.deleted)
+        .ok_or_else(|| CommandError::task(&"no such flight at the server"))?;
+    let data = item
+        .data
+        .as_object_mut()
+        .ok_or_else(|| CommandError::task(&"the flight has no data"))?;
+    data.extend(fields);
+    item.updated_at_ms = now_ms()?.max(item.updated_at_ms + 1);
+    push_item(client, item)
 }
 
 fn peer_state(peer: &App) -> CommandResult<Vec<PeerTour>> {
@@ -771,6 +805,10 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
             PeerRequest::ServerItem { id } => Ok(PeerAnswer::Item {
                 item: server_item(&handle.state::<Peer>().client()?, id)?,
             }),
+            PeerRequest::ChangeFlight { id, fields } => {
+                change_peer_flight(&handle.state::<Peer>().client()?, id, fields)?;
+                Ok(PeerAnswer::Done)
+            }
         }
     })
     .await
@@ -922,6 +960,13 @@ mod tests {
         let request: PeerRequest =
             serde_json::from_value(serde_json::json!({ "op": "server_item", "id": id })).unwrap();
         assert!(matches!(request, PeerRequest::ServerItem { id: one } if one == id));
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "change_flight", "id": id, "fields": { "pilot": "kim" }
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, PeerRequest::ChangeFlight { id: one, fields } if one == id && fields["pilot"] == "kim")
+        );
         assert!(serde_json::from_value::<PeerRequest>(serde_json::json!({ "op": "x" })).is_err());
     }
 
