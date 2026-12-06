@@ -1,6 +1,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod phone;
+pub mod sync;
 
 use std::f64::consts::PI;
 use std::net::TcpListener;

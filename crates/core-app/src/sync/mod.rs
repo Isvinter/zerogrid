@@ -1,12 +1,14 @@
-//! Synchronisation of tours with the server of the account: the store a
-//! round of `core_sync` works on (`store.rs`), the thread that runs the
-//! rounds by itself (`runner.rs`), what the app tells of it (`status.rs`),
-//! and removing an account from the device (`remove.rs`).
+//! Synchronisation of tours and saved routes with the server of the
+//! account: the store a round of `core_sync` works on (`store.rs`; routes in
+//! `route.rs`), the thread that runs the rounds by itself (`runner.rs`),
+//! what the app tells of it (`status.rs`), and removing an account from the
+//! device (`remove.rs`).
 
 mod entry;
 mod files;
 mod remove;
 mod richer;
+mod route;
 mod runner;
 mod status;
 mod store;

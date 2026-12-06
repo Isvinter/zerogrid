@@ -6,29 +6,23 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use common::{open, position, ramp_routing_dir, temp_dir};
-use core_app::{App, AppError, AppKind, FileState, ImportMode, MediaInput, SignIn};
+use common::position;
+use common::sync::{
+    MOBILE, PASSWORD, Unsigned, WIFI, World, now_ms, put_files_at_the_server, quiet, upload,
+};
+use core_app::{App, AppError, FileState, ImportMode, MediaInput, SignIn};
 use core_location::Fix;
 use core_storage::{
     MediaKind, MediaSource, Scope, Storage, SyncBacklog, SyncKind, SyncState, TrackState,
 };
-use core_sync::items::{
-    FileRef, Item, KIND_MEDIA, KIND_TRACK, PushOutcome, ROLE_POINTS, ServerItem,
-};
-use core_sync::round::{Policy, Report};
+use core_sync::items::{FileRef, Item, KIND_MEDIA, KIND_TRACK, PushOutcome, ROLE_POINTS};
 use core_sync::store::MAX_FILE_BYTES;
-use core_sync::sync_client::SyncClient;
 use core_track::Activity;
 use serde_json::json;
 use uuid::Uuid;
-use zerogrid_server::Config;
-use zerogrid_server::testing::{RunningServer, spawn};
 
-const PASSWORD: &str = "correct horse";
-const WIFI: Policy = Policy { large_files: true };
-const MOBILE: Policy = Policy { large_files: false };
 const DAY_MS: i64 = 86_400_000;
 
 const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
@@ -37,11 +31,6 @@ const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
  <trkpt lat="47.001" lon="11"><time>2026-01-15T08:01:00Z</time></trkpt></trkseg>
  </trk></gpx>"#;
 
-fn now_ms() -> i64 {
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    i64::try_from(elapsed.as_millis()).unwrap()
-}
-
 /// A recorded tour of `a`: two sections, a photo in the first, a text note in the second.
 struct Tour {
     id: Uuid,
@@ -49,166 +38,7 @@ struct Tour {
     note: Uuid,
 }
 
-struct World {
-    dir: PathBuf,
-    b_dir: PathBuf,
-    server: RunningServer,
-    user: Uuid,
-    a: App,
-    b: App,
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-        let _ = std::fs::remove_dir_all(&self.b_dir);
-    }
-}
-
-/// A Trail (`a`) and a Base (`b`) that are not signed in yet, and a server
-/// with `alex`, invited by `code`.
-struct Unsigned {
-    dir: PathBuf,
-    b_dir: PathBuf,
-    server: RunningServer,
-    code: String,
-    a: App,
-    b: App,
-}
-
-impl Unsigned {
-    fn new(name: &str) -> Unsigned {
-        let dir = temp_dir(&format!("sync-store-{name}"));
-        let config = Config {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            library: dir.join("server/library"),
-            upload_key: zerogrid_server::new_key().unwrap(),
-            keep_old_hours: 24,
-            min_free_mb: 0,
-            data: Some(dir.join("server/data")),
-            public_url: None,
-        };
-        let server = spawn(config).unwrap();
-        let code = server
-            .accounts()
-            .unwrap()
-            .add_user("alex", "Alex", now_ms())
-            .unwrap();
-
-        let b_dir = ramp_routing_dir(&format!("sync-store-{name}-b"));
-        let b = open(&b_dir);
-        // Rounds run by hand only.
-        core_app::testing::set_sync_manual(&b, true);
-        b.set_account_server(&server.url).unwrap();
-
-        std::fs::create_dir_all(dir.join("a")).unwrap();
-        let a = open(&dir.join("a"));
-        core_app::testing::set_sync_manual(&a, true);
-        a.set_app_kind(AppKind::Trail);
-        a.set_account_server(&server.url).unwrap();
-        Unsigned {
-            dir,
-            b_dir,
-            server,
-            code,
-            a,
-            b,
-        }
-    }
-
-    /// Signs in on Base with the invitation, then on Trail; both keep what
-    /// they hold.
-    fn sign_in(self) -> World {
-        let Unsigned {
-            dir,
-            b_dir,
-            server,
-            code,
-            a,
-            b,
-        } = self;
-        let way = SignIn::Invite {
-            code,
-            password: PASSWORD.into(),
-        };
-        let user = b.sign_in(way, "Base", true).unwrap().user_id;
-        let way = SignIn::Password {
-            login: "alex".into(),
-            password: PASSWORD.into(),
-        };
-        a.sign_in(way, "Trail", true).unwrap();
-        World {
-            dir,
-            b_dir,
-            server,
-            user,
-            a,
-            b,
-        }
-    }
-}
-
 impl World {
-    /// A server with `alex`, signed in on a Trail and on a Base whose region
-    /// has a terrain model.
-    fn new(name: &str) -> World {
-        Unsigned::new(name).sign_in()
-    }
-
-    fn a_dir(&self) -> PathBuf {
-        self.dir.join("a")
-    }
-
-    fn round(&self, app: &App) -> Report {
-        self.round_with(app, WIFI, MAX_FILE_BYTES)
-    }
-
-    fn round_with(&self, app: &App, policy: Policy, max_file_bytes: u64) -> Report {
-        core_app::testing::sync_round(app, self.user, policy, max_file_bytes).unwrap()
-    }
-
-    /// The database of an app, seen from outside, with alex's entries.
-    fn storage(dir: &Path, user: Uuid) -> Storage {
-        let mut storage = Storage::open(&dir.join("app.sqlite")).unwrap();
-        storage.set_scope(Scope::Owner(user));
-        storage
-    }
-
-    fn a_storage(&self) -> Storage {
-        World::storage(&self.a_dir(), self.user)
-    }
-
-    fn b_storage(&self) -> Storage {
-        World::storage(&self.b_dir, self.user)
-    }
-
-    /// A client with the access of `a`.
-    fn client(&self) -> SyncClient {
-        let row = self.a_storage().account(self.user).unwrap().unwrap();
-        SyncClient::new(&row.server, row.token.as_deref().unwrap()).unwrap()
-    }
-
-    /// Everything the server has of alex.
-    fn server_items(&self) -> Vec<ServerItem> {
-        let changes = self.client().changes(0).unwrap();
-        assert!(!changes.more);
-        changes.items
-    }
-
-    fn server_item(&self, id: Uuid) -> Option<Item> {
-        let items = self.server_items().into_iter();
-        items.map(|i| i.item).find(|item| item.id == id)
-    }
-
-    /// Where the server keeps a complete file of alex.
-    fn stored(&self, file: &FileRef) -> PathBuf {
-        self.dir
-            .join("server/data/files")
-            .join(self.user.to_string())
-            .join(&file.sha256[..2])
-            .join(&file.sha256)
-    }
-
     /// Records a tour in `a` whose photo has `photo_bytes`.
     fn record(&self, photo_bytes: &[u8]) -> Tour {
         record(&self.a, photo_bytes)
@@ -224,20 +54,6 @@ impl World {
             )
             .unwrap();
         assert_eq!(changed, 1);
-    }
-
-    /// The problems stored in the database of `dir` for `item`.
-    fn problems(dir: &Path, item: Uuid) -> Vec<String> {
-        let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT reason FROM sync_problems WHERE item_id = ?1")
-            .unwrap();
-        let rows = stmt.query_map([item], |row| row.get(0)).unwrap();
-        rows.collect::<Result<_, _>>().unwrap()
-    }
-
-    fn requests_since(&self, start: usize) -> Vec<String> {
-        self.server.log_lines()[start..].to_vec()
     }
 }
 
@@ -287,10 +103,6 @@ fn fix(start: i64, i: i64) -> Fix {
         speed_mps: Some(1.2),
         course_deg: None,
     }
-}
-
-fn quiet() -> Report {
-    Report::default()
 }
 
 fn media_detail(app: &App, track: Uuid, id: Uuid) -> core_app::MediaDetail {
@@ -972,28 +784,6 @@ fn removed_audio_that_was_never_fetched_reaches_the_server() {
     assert_eq!(world.round(&world.b), quiet());
 }
 
-/// Puts `files` into the server's stored entry `id` of the user, as a newer
-/// state with the next number.
-fn put_files_at_the_server(world: &World, id: Uuid, files: serde_json::Value) {
-    let path = world.dir.join("server/data/zerogrid.sqlite");
-    let conn = rusqlite::Connection::open(path).unwrap();
-    let user = world.user;
-    conn.execute(
-        "UPDATE sync_seq SET last = last + 1 WHERE user_id = ?1",
-        [user],
-    )
-    .unwrap();
-    let changed = conn
-        .execute(
-            "UPDATE items SET files = ?3, updated_at = updated_at + 1000,
-                 seq = (SELECT last FROM sync_seq WHERE user_id = ?1)
-             WHERE user_id = ?1 AND id = ?2",
-            rusqlite::params![user, id, files.to_string()],
-        )
-        .unwrap();
-    assert_eq!(changed, 1);
-}
-
 #[test]
 fn a_file_with_a_broken_sha_is_not_taken() {
     let world = World::new("broken-sha");
@@ -1637,21 +1427,6 @@ fn replace_file_at_the_server(world: &World, id: Uuid, bytes: &[u8], ext: &str) 
     let outcomes = world.client().push(&[item]).unwrap();
     assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
     sha
-}
-
-fn upload(world: &World, sha: &[u8; 32], bytes: &[u8]) {
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let mut source = std::io::Cursor::new(bytes);
-    world
-        .client()
-        .upload(
-            sha,
-            bytes.len() as u64,
-            &mut source,
-            &cancel,
-            &mut |_, _| {},
-        )
-        .unwrap();
 }
 
 #[test]
