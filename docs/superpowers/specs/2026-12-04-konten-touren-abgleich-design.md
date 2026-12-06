@@ -642,7 +642,9 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
 12. **Ändert eine Runde die geladene Route, während sie im Planer geändert wird**, wird die Route
     losgelöst: der Bildschirm bleibt, „Speichern“ legt eine neue Route an. Das gilt auch für eine
     Änderung, die noch berechnet wird, und für eine, die von Hand wieder rückgängig gemacht wurde.
-    Im Zweifel entsteht eine zweite Route, nie ein überschriebener Plan.
+    Im Zweifel entsteht eine zweite Route, nie ein überschriebener Plan. Der Kern löst die Route
+    auch selbst, wenn der Planer von einem Bildschirm aus geändert wird, der den übernommenen Plan
+    noch nicht gezeigt hat.
 13. **Eine Route, die einmal mit „Vom Desktop übernehmen“ geholt wurde, holt ihren Plan beim
     ersten Abgleich mit Routen noch einmal**, weil das Übernehmen den Text des Plans anders
     schreibt als Base. Verloren geht dabei nichts.

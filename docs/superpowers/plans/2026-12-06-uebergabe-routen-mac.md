@@ -56,10 +56,10 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
      unter Linux erzeugten Bindings; weichen die Bindings vom Mac ab, zuerst hier. Ebenso
      `plannedRoute()` und `SavedRoute.sync` in `PlanController.swift`.
   2. **`Plan/RoutesList.swift`:** der neue Parameter `account: AccountController` von
-     `RoutesList` (übergeben als `regions.account` in `SavedLists`) und `SyncBadge` in der Zeile
-     (nur geparst).
+     `RoutesList` (übergeben als `regions.account` in `SavedLists`) und das `HStack` aus Knopf und
+     `SyncBadge` je Zeile mit `swipeActions` und `contextMenu` daran (nur geparst).
   3. **`Plan/PlanController.swift`:** die Closures mit `DispatchQueue.main.async { [weak self] in … }`
-     in `refreshRoutes`, `routesSynced` und `synced` (geprüft nur mit dem Linux-Foundation, nicht mit
+     in `refreshRoutes`, `routesSynced`, `synced` und `letGo` (geprüft nur mit dem Linux-Foundation, nicht mit
      dem SDK von iOS) und das Tupel `shownAt: (id: String, starts: Int)?`.
   4. **`ZeroGridTrailApp.swift`:** `SyncController(…, routes: start.host.routesChanges)` und die
      Closures mit `[weak plan]` (nur geparst).
@@ -88,14 +88,18 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
     der Kern die Route noch geladen: der Planer zeigt den neuen Plan (die Karte bleibt, wo sie ist).
   - Sonst (hier geändert, auch noch in Berechnung oder von Hand rückgängig gemacht; oder der Kern
     hat sie losgelassen, etwa weil eine Führung läuft, oder sie ist gelöscht): Hat der Kern sie
-    noch geladen, wird sie losgelöst; war sie hier geändert, wird das, was auf dem Bildschirm
-    steht, neu berechnet, damit der Kern genau das hält. „Speichern“ legt dann eine neue Route
+    noch geladen, wird sie losgelöst, und das, was auf dem Bildschirm steht, wird neu berechnet,
+    damit der Kern genau das hält; hatte der Kern sie schon losgelassen, wird nichts neu
+    berechnet (eine laufende Führung bleibt so unberührt). Den Plan liest Trail beim Kern erst,
+    wenn es ihn zeigt; eine Änderung davor lässt der Kern die Route selbst loslassen. „Speichern“ legt dann eine neue Route
     an. Wegpunkte, Linie und eine laufende Führung bleiben unberührt. Der Hinweis erscheint einmal
-    oben auf der Karte (wie die Fehler des Planers, Tippen schließt ihn).
+    oben auf der Karte (wie die Fehler des Planers, Tippen schließt ihn); läuft gerade eine
+    Berechnung, kommt er mit ihrer Antwort. Wird inzwischen eine neue Route begonnen oder eine
+    andere geladen, entfällt er.
   - Wurde inzwischen eine andere Route geladen, gespeichert oder eine neue begonnen, ändert der
     Aufruf nur die Liste.
 - **`Plan/RoutesList.swift`:** jede Zeile zeigt das Zeichen ihres Abgleichs, dieselbe Ansicht
-  `SyncBadge` wie bei den Touren (Haken „Am Server“, Pfeil „Wird hochgeladen“, „Dateien noch nicht
+  `SyncBadge` wie bei den Touren, neben dem Knopf der Zeile (Haken „Am Server“, Pfeil „Wird hochgeladen“, „Dateien noch nicht
   vollständig“, „Abgleich fehlgeschlagen – siehe Konto“); ohne Konto keines. „Vom Desktop
   übernehmen“ steht nur da, solange kein Konto auf dem iPhone ist (Stand `no_account`).
 - **`Recording/TracksList.swift`:** nur der Kommentar von `SyncBadge` (gilt jetzt auch für Routen).
@@ -161,6 +165,7 @@ sehen war).
    - Hinweis: „Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an.“
    - Ergebnis:
 9. Führung läuft auf einer Route; in Base diese Route anders speichern → die Führung läuft unverändert weiter.
+   - Hinweis erscheint, Führung unverändert (keine neue Ansage, keine neu gezeichnete Linie).
    - Ergebnis:
 10. „Vom Desktop übernehmen“ fehlt, solange ein Konto auf dem Gerät ist, auch nach „Abmelden → Behalten“; nach „Abmelden → Vom iPhone löschen“ ist es wieder da.
     - Ergebnis:
@@ -181,10 +186,9 @@ sehen war).
 - **Neue Regionen zählen als Änderung:** Wird während eine Route geladen ist eine Region
   installiert, rechnet der Planer die Route neu; kommt danach eine Änderung aus Base, wird die
   Route losgelöst statt ihr zu folgen. Im Zweifel eine zweite Route, nie ein überschriebener Plan.
-- **Ein Speichern genau im Augenblick der Runde:** Tippt man „Speichern“ in dem kurzen Moment,
-  in dem Trail die Meldung der Runde verarbeitet, kann die Route danach losgelöst sein, obwohl
-  Trail sie als geladen zeigt; das nächste „Speichern“ legt dann eine weitere Route an. Ein
-  Plan wird dabei nicht überschrieben.
+- **Ein Speichern genau im Augenblick der Runde:** Tippt man „Speichern“ kurz nach einer
+  Änderung, während die Runde ankommt, entsteht eine zweite Route mit der Fassung des
+  Bildschirms; die Route aus Base wird nicht überschrieben.
 - **Nach „Abmelden → Vom iPhone löschen“** liest der Planer die Liste neu; eine geladene Route,
   die dabei verschwunden ist, bleibt auf dem Bildschirm. Der Kern vergisst dabei nicht, welche
   Route geladen war (so schon seit Meilenstein 2). Was „Speichern“ danach tut, bitte einmal
