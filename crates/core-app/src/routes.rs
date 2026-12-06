@@ -426,9 +426,15 @@ fn read_plan_json(json: &str) -> Result<ReadPlan, AppError> {
 /// plan over a newer one.
 fn as_saved(stored_json: &str, request: &PlanRequest) -> Option<bool> {
     match read_plan_json(stored_json).ok()? {
-        ReadPlan::Current(saved) => Some(saved.request == *request),
+        ReadPlan::Current(saved) => Some(same_request(&saved.request, request)),
         ReadPlan::Old(old) => Some(old.route.waypoints == request.waypoints),
     }
+}
+
+/// Whether two requests plan the same route: what "save" compares the
+/// planned route with, the saved one and the one on screen.
+fn same_request(a: &PlanRequest, b: &PlanRequest) -> bool {
+    a == b
 }
 
 /// Whether a plan from elsewhere can be taken as it is: readable as a current
@@ -512,27 +518,51 @@ impl App {
 
     /// Stores the planned route under a name. It replaces the saved route it
     /// was loaded from or saved as before; otherwise it is stored anew.
-    pub fn save_planned_route(&self, name: &str) -> Result<RouteRecord, AppError> {
-        self.store_planned_route(name, false)
+    ///
+    /// `shown` is the request on screen, as given to
+    /// [`plan_route`](App::plan_route). If the planned route is another one
+    /// (a plan asked there was dropped, or a round put a newer plan in its
+    /// place), nothing is written: [`AppError::PlanNotShown`].
+    pub fn save_planned_route(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+    ) -> Result<RouteRecord, AppError> {
+        self.store_planned_route(name, shown, false)
     }
 
     /// Stores the planned route as a new saved route, which "save" overwrites
-    /// from now on.
-    pub fn save_planned_route_as_new(&self, name: &str) -> Result<RouteRecord, AppError> {
-        self.store_planned_route(name, true)
+    /// from now on. `shown` as with [`save_planned_route`](App::save_planned_route).
+    pub fn save_planned_route_as_new(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+    ) -> Result<RouteRecord, AppError> {
+        self.store_planned_route(name, shown, true)
     }
 
-    /// The plan stored and the route it replaces are read under `inner`,
-    /// which the synchronisation writes a new plan with: a plan that
-    /// follows the newer one of another device is never written over by
-    /// the one planned before.
-    fn store_planned_route(&self, name: &str, as_new: bool) -> Result<RouteRecord, AppError> {
+    /// The plan stored, its comparison with the screen and the route it
+    /// replaces are read under `inner`, which the synchronisation writes a
+    /// new plan with: a plan that follows the newer one of another device
+    /// is never written over by the one planned before, and only what the
+    /// screen shows is stored.
+    fn store_planned_route(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+        as_new: bool,
+    ) -> Result<RouteRecord, AppError> {
         let now = now_ms();
         let mut inner = self.shared.inner();
         let mut loaded = self.shared.routing.loaded();
         // Not `planned_route`: storing is no look at a followed plan.
         let plan = self.shared.routing.planned().clone();
-        let plan = plan.ok_or(AppError::NoRoutePlanned)?;
+        let plan = match plan {
+            Some(plan) if same_request(&plan.request, shown) => plan,
+            Some(_) => return Err(AppError::PlanNotShown),
+            None if shown.waypoints.len() < 2 => return Err(AppError::NoRoutePlanned),
+            None => return Err(AppError::PlanNotShown),
+        };
         let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
         let profile = profile_label(&plan);
         let replace = if as_new { None } else { loaded.id };
@@ -564,7 +594,11 @@ impl App {
                 now,
             )?,
         };
-        loaded.set(Some(id));
+        // The route stays loaded: a followed plan not read by the app stays
+        // unseen, a change from its screen still lets the route go.
+        if loaded.id != Some(id) {
+            loaded.set(Some(id));
+        }
         drop(loaded);
         let routes = inner.storage.list_routes();
         drop(inner);

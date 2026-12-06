@@ -894,9 +894,13 @@ export const api = {
   routeClear: () => invoke<void>("route_clear"),
   /** Starts afresh: the next "save" stores a new route. */
   routeNew: () => invoke<void>("route_new"),
-  /** Overwrites the route loaded or saved last; otherwise stores a new one. */
-  routeSave: (name: string) => invoke<RouteRecord>("route_save", { name }),
-  routeSaveNew: (name: string) => invoke<RouteRecord>("route_save_new", { name }),
+  /**
+   * Overwrites the route loaded or saved last; otherwise stores a new one.
+   * `request` is the route on the page; if the core plans another one,
+   * nothing is written and the error code is `route_not_shown`.
+   */
+  routeSave: (name: string, request: PlanRequest) => invoke<RouteRecord>("route_save", { name, request }),
+  routeSaveNew: (name: string, request: PlanRequest) => invoke<RouteRecord>("route_save_new", { name, request }),
   routesList: () => invoke<RouteRecord[]>("routes_list"),
   routeLoad: (id: string) => invoke<RoutePlan>("route_load", { id }),
   routeDelete: (id: string) => invoke<void>("route_delete", { id }),

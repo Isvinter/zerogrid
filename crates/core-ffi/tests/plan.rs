@@ -297,11 +297,28 @@ fn options_go_through() {
 }
 
 #[test]
+fn save_of_another_route_than_planned_is_plan_not_shown() {
+    let core = core_with_mini("save-not-shown", false);
+    core.plan_route(plan("manual", &points()[..2])).unwrap();
+    for error in [
+        core.save_route("Eins".into(), plan("manual", &points())),
+        core.save_route_as_new("Eins".into(), plan("manual", &points())),
+    ] {
+        let error = error.unwrap_err();
+        assert!(matches!(error, CoreError::PlanNotShown { .. }), "{error:?}");
+        assert_eq!(code(error), "route_not_shown");
+    }
+    assert!(core.saved_routes().unwrap().is_empty());
+}
+
+#[test]
 fn save_load_overwrite_via_ffi() {
     let core = core_with_mini("save", false);
     assert_eq!(core.loaded_route_id(), None);
     core.plan_route(plan("manual", &points()[..2])).unwrap();
-    let first = core.save_route("Sylvenstein".into()).unwrap();
+    let first = core
+        .save_route("Sylvenstein".into(), plan("manual", &points()[..2]))
+        .unwrap();
     assert_eq!(
         (first.rev, first.name.as_str(), first.profile.as_str()),
         (1, "Sylvenstein", "manual")
@@ -319,10 +336,14 @@ fn save_load_overwrite_via_ffi() {
     let loaded = core.load_route(first.id.clone()).unwrap();
     assert_eq!(loaded.request.waypoints.len(), 2);
     core.plan_route(plan("manual", &points())).unwrap();
-    let second = core.save_route("Sylvenstein".into()).unwrap();
+    let second = core
+        .save_route("Sylvenstein".into(), plan("manual", &points()))
+        .unwrap();
     assert_eq!((second.id.as_str(), second.rev), (first.id.as_str(), 2));
 
-    let copy = core.save_route_as_new("Kopie".into()).unwrap();
+    let copy = core
+        .save_route_as_new("Kopie".into(), plan("manual", &points()))
+        .unwrap();
     assert_ne!(copy.id, first.id);
     core.rename_route(copy.id.clone(), "Kopie 2".into())
         .unwrap();
@@ -459,7 +480,12 @@ fn saved_routes_tell_their_sync_state() {
     // Without an account there is nothing to tell.
     let core = core_with_mini("sync-none", false);
     core.plan_route(plan("manual", &points()[..2])).unwrap();
-    assert_eq!(core.save_route("Eins".into()).unwrap().sync, "");
+    assert_eq!(
+        core.save_route("Eins".into(), plan("manual", &points()[..2]))
+            .unwrap()
+            .sync,
+        ""
+    );
     assert_eq!(sync_states_of(&core), [""]);
 
     let server = test_server("sync-state");
@@ -473,9 +499,13 @@ fn saved_routes_tell_their_sync_state() {
     )
     .unwrap();
     core.plan_route(plan("manual", &points()[..2])).unwrap();
-    let saved = core.save_route("Eins".into()).unwrap();
+    let saved = core
+        .save_route("Eins".into(), plan("manual", &points()[..2]))
+        .unwrap();
     assert_eq!(saved.sync, "waiting");
-    let as_new = core.save_route_as_new("Zwei".into()).unwrap();
+    let as_new = core
+        .save_route_as_new("Zwei".into(), plan("manual", &points()[..2]))
+        .unwrap();
     assert_eq!(as_new.sync, "waiting");
     core.delete_route(as_new.id).unwrap();
 
@@ -492,7 +522,9 @@ fn planned_route_is_what_the_core_plans() {
     assert_eq!(core.planned_route(), None);
     let planned = core.plan_route(plan("manual", &points())).unwrap();
     assert_eq!(core.planned_route(), Some(planned));
-    let saved = core.save_route("Eins".into()).unwrap();
+    let saved = core
+        .save_route("Eins".into(), plan("manual", &points()))
+        .unwrap();
     core.start_new_route();
     assert_eq!(core.planned_route(), None);
     let loaded = core.load_route(saved.id).unwrap();
@@ -521,7 +553,9 @@ fn routes_changed_reaches_the_listener() {
         .unwrap();
 
     phone.plan_route(plan("manual", &points())).unwrap();
-    let saved = phone.save_route("Eins".into()).unwrap();
+    let saved = phone
+        .save_route("Eins".into(), plan("manual", &points()))
+        .unwrap();
     phone.sync_resume(true);
     phone.sync_now();
     wait_until("the phone sent the route", || {

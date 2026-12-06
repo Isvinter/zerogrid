@@ -464,12 +464,13 @@ fn save_peer_route(
             options: Default::default(),
         })
         .collect();
-    let plan = peer.plan_route(&PlanRequest {
+    let request = PlanRequest {
         waypoints,
         legs,
         stage_ends: Vec::new(),
-    })?;
-    let record = peer.save_planned_route(name)?;
+    };
+    let plan = peer.plan_route(&request)?;
+    let record = peer.save_planned_route(name, &request)?;
     Ok(PeerAnswer::Route {
         id: record.id,
         distance_m: plan.total.distance_m,

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use common::position;
 use common::sync::{PASSWORD, Unsigned, World, now_ms, quiet, upload};
-use core_app::{App, LegSpec, PlanRequest, RoutePlan, SignIn};
+use core_app::{App, AppError, LegSpec, PlanRequest, RoutePlan, SignIn};
 use core_routing::{Profile, RouteOptions};
 use core_storage::{Storage, SyncKind, SyncState};
 use core_sync::content::RouteData;
@@ -43,7 +43,9 @@ fn request(points: &[(f64, f64)]) -> PlanRequest {
 fn save_new(app: &App, points: &[(f64, f64)], name: &str) -> Uuid {
     app.start_new_route();
     app.plan_route(&request(points)).unwrap();
-    app.save_planned_route_as_new(name).unwrap().id
+    app.save_planned_route_as_new(name, &request(points))
+        .unwrap()
+        .id
 }
 
 /// Saves route `id` of `app` with a new plan through `points`, as a change
@@ -52,7 +54,8 @@ fn replan(app: &App, id: Uuid, points: &[(f64, f64)]) {
     let name = name_in(app, id).unwrap();
     app.saved_route(id).unwrap();
     app.plan_route(&request(points)).unwrap();
-    assert_eq!(app.save_planned_route(&name).unwrap().id, id);
+    let saved = app.save_planned_route(&name, &request(points)).unwrap();
+    assert_eq!(saved.id, id);
 }
 
 fn name_in(app: &App, id: Uuid) -> Option<String> {
@@ -751,7 +754,8 @@ fn a_request_from_a_screen_that_has_not_seen_the_follow_detaches() {
     world.a.plan_route(&request(&FOUR)).unwrap();
 
     assert_eq!(world.a.loaded_route(), None);
-    let copy = world.a.save_planned_route("x").unwrap().id;
+    let copy = world.a.save_planned_route("x", &request(&FOUR));
+    let copy = copy.unwrap().id;
     assert_ne!(copy, id);
     assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
     assert_eq!(
@@ -767,7 +771,8 @@ fn clearing_from_a_screen_that_has_not_seen_the_follow_detaches() {
 
     assert_eq!(world.a.loaded_route(), None);
     world.a.plan_route(&request(&FOUR)).unwrap();
-    let copy = world.a.save_planned_route("x").unwrap().id;
+    let copy = world.a.save_planned_route("x", &request(&FOUR));
+    let copy = copy.unwrap().id;
     assert_ne!(copy, id);
     assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
 }
@@ -779,19 +784,43 @@ fn reading_the_planned_route_acknowledges_the_follow() {
     world.a.plan_route(&request(&FOUR)).unwrap();
 
     assert_eq!(world.a.loaded_route(), Some(id));
-    assert_eq!(world.a.save_planned_route("x").unwrap().id, id);
+    let saved = world.a.save_planned_route("x", &request(&FOUR)).unwrap();
+    assert_eq!(saved.id, id);
     assert_eq!(world.a.saved_routes().unwrap().len(), 1);
     assert_eq!(stored_plan(&world.a_storage(), id).request, request(&FOUR));
 }
 
 #[test]
-fn a_save_right_after_the_follow_keeps_the_synced_plan() {
+fn a_save_after_an_unseen_follow_keeps_the_mark() {
     let (world, id) = followed_unseen("route-follow-save");
     let name = name_in(&world.a, id).unwrap();
+    let rev = world.a_storage().route_sync(id).unwrap().unwrap().rev;
 
-    assert_eq!(world.a.save_planned_route(&name).unwrap().id, id);
+    // The screen still shows `TWO`: nothing is written.
+    let old = world.a.save_planned_route(&name, &request(&TWO));
+    assert!(matches!(old, Err(AppError::PlanNotShown)), "{old:?}");
+    let old = world.a.save_planned_route_as_new(&name, &request(&TWO));
+    assert!(matches!(old, Err(AppError::PlanNotShown)), "{old:?}");
+    assert_eq!(world.a.saved_routes().unwrap().len(), 1);
+    assert_eq!(world.a.loaded_route(), Some(id));
+    assert_eq!(world.a_storage().route_sync(id).unwrap().unwrap().rev, rev);
+
+    // A screen with the synced plan saves it unchanged.
+    let saved = world.a.save_planned_route(&name, &request(&THREE)).unwrap();
+    assert_eq!(saved.id, id);
     assert_eq!(world.a.saved_routes().unwrap().len(), 1);
     assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
+
+    // The save did not acknowledge the follow: a change from the screen
+    // that has not seen it still lets the route go.
+    world.a.plan_route(&request(&FOUR)).unwrap();
+    assert_eq!(world.a.loaded_route(), None);
+    let copy = world.a.save_planned_route("x", &request(&FOUR)).unwrap().id;
+    assert_ne!(copy, id);
+    assert_eq!(stored_plan(&world.a_storage(), id).request, request(&THREE));
+    world.round(&world.a);
+    world.round(&world.b);
+    assert_eq!(stored_plan(&world.b_storage(), id).request, request(&THREE));
 }
 
 #[test]
@@ -804,7 +833,8 @@ fn two_follows_without_a_read_still_detach_a_request() {
     world.a.plan_route(&request(&FOUR)).unwrap();
 
     assert_eq!(world.a.loaded_route(), None);
-    assert_ne!(world.a.save_planned_route("x").unwrap().id, id);
+    let copy = world.a.save_planned_route("x", &request(&FOUR)).unwrap();
+    assert_ne!(copy.id, id);
     assert_eq!(stored_plan(&world.a_storage(), id).request, request(&TWO));
 }
 
@@ -820,7 +850,8 @@ fn edited_loaded_route_is_detached() {
 
     assert_eq!(world.a.planned_route().unwrap().request, request(&THREE));
     assert_eq!(world.a.loaded_route(), None);
-    let copy = world.a.save_planned_route("x").unwrap().id;
+    let copy = world.a.save_planned_route("x", &request(&THREE));
+    let copy = copy.unwrap().id;
     assert_ne!(copy, id);
     assert_eq!(world.a.saved_routes().unwrap().len(), 2);
     assert_eq!(stored_plan(&world.a_storage(), id).request, request(&FOUR));

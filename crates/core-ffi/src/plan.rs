@@ -453,13 +453,23 @@ impl CoreApp {
     }
 
     /// Overwrites the saved route loaded or saved last, or stores a new one.
-    pub fn save_route(&self, name: String) -> Result<SavedRoute, CoreError> {
-        let record = self.app.save_planned_route(&name)?;
+    /// `shown` is the request the screen shows, as given to `plan_route`;
+    /// if the core plans another one, nothing is written and the error is
+    /// `CoreError::PlanNotShown`.
+    pub fn save_route(&self, name: String, shown: PlanInput) -> Result<SavedRoute, CoreError> {
+        let record = self.app.save_planned_route(&name, &request_from(&shown)?)?;
         Ok(saved_to(record, &self.route_states()))
     }
 
-    pub fn save_route_as_new(&self, name: String) -> Result<SavedRoute, CoreError> {
-        let record = self.app.save_planned_route_as_new(&name)?;
+    /// As `save_route`, but always as a new route.
+    pub fn save_route_as_new(
+        &self,
+        name: String,
+        shown: PlanInput,
+    ) -> Result<SavedRoute, CoreError> {
+        let record = self
+            .app
+            .save_planned_route_as_new(&name, &request_from(&shown)?)?;
         Ok(saved_to(record, &self.route_states()))
     }
 

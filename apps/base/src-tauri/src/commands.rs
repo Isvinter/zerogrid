@@ -195,9 +195,12 @@ pub async fn route_save(
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     name: String,
+    request: PlanRequest,
 ) -> CommandResult<RouteRecord> {
     let _job = accounts.job();
-    Ok(app.save_planned_route(&name)?)
+    // `route_not_shown`: the core plans another route than `request`, the
+    // one on the page; nothing was written.
+    Ok(app.save_planned_route(&name, &request)?)
 }
 
 #[tauri::command]
@@ -205,9 +208,10 @@ pub async fn route_save_new(
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     name: String,
+    request: PlanRequest,
 ) -> CommandResult<RouteRecord> {
     let _job = accounts.job();
-    Ok(app.save_planned_route_as_new(&name)?)
+    Ok(app.save_planned_route_as_new(&name, &request)?)
 }
 
 #[tauri::command]

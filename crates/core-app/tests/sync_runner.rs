@@ -1174,7 +1174,7 @@ fn save_route(app: &App, points: &[(f64, f64)]) -> Uuid {
     };
     app.start_new_route();
     app.plan_route(&request).unwrap();
-    app.save_planned_route_as_new("Runde").unwrap().id
+    app.save_planned_route_as_new("Runde", &request).unwrap().id
 }
 
 /// Whether the server holds the plan of route `id` of `login`.
@@ -1266,9 +1266,10 @@ fn a_change_of_a_route_asks_for_a_round() {
 
     let id = save_route(&app, &[(10.0, 32.0), (50.0, 32.0)]);
     assert!(core_app::testing::take_sync_asked(&app), "save");
-    app.saved_route(id).unwrap();
+    let loaded = app.saved_route(id).unwrap();
     assert!(!core_app::testing::take_sync_asked(&app), "load");
-    assert_eq!(app.save_planned_route("Runde").unwrap().id, id);
+    let saved = app.save_planned_route("Runde", &loaded.request).unwrap();
+    assert_eq!(saved.id, id);
     assert!(core_app::testing::take_sync_asked(&app), "save over");
     app.rename_route(id, "Anders").unwrap();
     assert!(core_app::testing::take_sync_asked(&app), "rename");

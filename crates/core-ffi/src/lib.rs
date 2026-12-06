@@ -93,6 +93,12 @@ pub enum CoreError {
         retry_after_s: u64,
         message: String,
     },
+    /// `route_not_shown`: "save" was asked for a route on screen that is not
+    /// the planned one (a plan asked there was dropped, or a round put a
+    /// newer plan in its place). Nothing was written.
+    PlanNotShown {
+        message: String,
+    },
 }
 
 impl CoreError {
@@ -102,6 +108,7 @@ impl CoreError {
             CoreError::Failed { code, .. } => code,
             CoreError::ClaimNeeded { .. } => "claim_needed",
             CoreError::TooManyAttempts { .. } => "too_many_attempts",
+            CoreError::PlanNotShown { .. } => "route_not_shown",
         }
     }
 
@@ -109,7 +116,8 @@ impl CoreError {
         match self {
             CoreError::Failed { message, .. }
             | CoreError::ClaimNeeded { message, .. }
-            | CoreError::TooManyAttempts { message, .. } => message,
+            | CoreError::TooManyAttempts { message, .. }
+            | CoreError::PlanNotShown { message } => message,
         }
     }
 }
@@ -138,6 +146,7 @@ impl From<AppError> for CoreError {
                     message,
                 }
             }
+            AppError::PlanNotShown => CoreError::PlanNotShown { message },
             error => CoreError::Failed {
                 code: code_of(&error).into(),
                 message,
@@ -172,6 +181,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::RoutePlan(_)
         | AppError::RouteImport(_)
         | AppError::NoRoutePlanned
+        | AppError::PlanNotShown
         | AppError::NoCatalog
         | AppError::NoRecording
         | AppError::RecordingActive

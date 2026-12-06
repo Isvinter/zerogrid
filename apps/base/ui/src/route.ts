@@ -600,7 +600,8 @@ export class RoutePanel {
       if (loaded !== null && this.planStarts !== loaded.at && this.waypoints.length >= 2) await this.compute(false);
       const at = this.planStarts;
       const name = this.routeName();
-      const record = await (asNew ? api.routeSaveNew(name) : api.routeSave(name));
+      const shown = { waypoints: this.waypoints, legs: this.legs, stage_ends: this.stageEnds };
+      const record = await (asNew ? api.routeSaveNew(name, shown) : api.routeSave(name, shown));
       this.loaded = { id: record.id, name: record.name, at };
       await this.refreshList();
       if (!asNew && loaded !== null && record.id !== loaded.id) {

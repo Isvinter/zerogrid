@@ -183,7 +183,7 @@ fn starts_on_first_usable_fix() {
 fn recording_does_not_start_guidance() {
     let (app, _) = app("record-route");
     app.plan_route(&route_east()).unwrap();
-    let route = app.save_planned_route("Ost").unwrap();
+    let route = app.save_planned_route("Ost", &route_east()).unwrap();
 
     app.start_recording(Activity::Hike).unwrap();
     assert_eq!(app.guidance_status(), None);

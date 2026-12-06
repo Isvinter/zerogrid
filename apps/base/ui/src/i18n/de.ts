@@ -706,6 +706,7 @@ export const de = {
   "error.routing": "Die Route kann nicht berechnet werden",
   "error.route_plan": "Die gespeicherte Route kann nicht gelesen werden",
   "error.no_route_planned": "Es ist keine Route geplant",
+  "error.route_not_shown": "Nicht gespeichert: Die geplante Route ist nicht die angezeigte",
   "error.build_prerequisites": "Auf diesem Rechner fehlt etwas zum Bauen",
   "error.build_area": "Das Gebiet kann so nicht gebaut werden",
   "error.build_no_extract": "Für dieses Gebiet gibt es keine OpenStreetMap-Daten",

@@ -194,6 +194,7 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.routing": true,
   "error.route_plan": true,
   "error.no_route_planned": true,
+  "error.route_not_shown": true,
   "error.share": true,
   "error.share_off": true,
   "error.share_no_address": true,

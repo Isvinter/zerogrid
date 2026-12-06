@@ -185,7 +185,11 @@ fn import_route_over_http() {
         stage_ends: Vec::new(),
     };
     desktop.plan_route(&request).unwrap();
-    let id = desktop.save_planned_route("Runde").unwrap().id.to_string();
+    let id = desktop
+        .save_planned_route("Runde", &request)
+        .unwrap()
+        .id
+        .to_string();
 
     let (core, _) = phone("route");
     core.set_catalog_source(source).unwrap();
