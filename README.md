@@ -724,22 +724,30 @@ Version (Schema 12).
   eines offenen Flugs noch nicht da, steht unter der Karte „Die Aufzeichnung wird noch geholt …“.
 - **Löschen in Base** löscht den Flug überall, auch in Sky; die Rückfrage sagt dann „Er wird auch
   am Server und in Sky gelöscht.“
+- **Mehrere Bases:** Zuerst die Base mit dem Flugbuch aktualisieren und einmal abgleichen lassen.
+  Erst danach eine zweite Base am selben Konto anmelden. Gleicht eine neue Base zuerst ab, macht sie
+  aus den Aufzeichnungen eigene, leere Flüge, und die Base mit dem Flugbuch gibt ihre Aufzeichnungen
+  an diese ab: Flüge doppelt, der Track im einen, Felder und Fotos im anderen.
 - **Sky** (Einstellungen → **Konto**, unter „ZeroGrid Server“; der Abschnitt erscheint, wenn der
   Server dort Konten hat): anmelden mit Anmeldename und Passwort, mit **Code scannen** (QR-Code
   aus „Gerät hinzufügen“ in Base, nur auf dem iPhone) oder über **Einladungscode**: mit „Neues
-  Passwort“ eine Einladung, ohne Passwort ein Code aus „Gerät hinzufügen“. Liegen schon Flüge mit
-  erkanntem Start auf dem Gerät, fragt Sky danach, z. B. „Die 12 Flüge auf diesem Gerät gehören künftig zum Konto
-  ‚Alex‘ und werden mit dem Server abgeglichen.“; „Nein“ meldet das Gerät wieder ab. Nennt ein
+  Passwort“ eine Einladung, ohne Passwort ein Code aus „Gerät hinzufügen“ (eine Einladung ohne
+  Passwort: „Den Code gibt es nicht. Für eine Einladung bitte auch ein neues Passwort eingeben.“).
+  Liegen schon Flüge mit erkanntem Start auf dem Gerät, fragt Sky danach, z. B. „Die 12 Flüge auf
+  diesem Gerät gehören künftig zum Konto ‚Alex‘ und werden mit dem Server abgeglichen.“; „Nein“
+  meldet das Gerät wieder ab, ebenso ein Beenden der App vor der Antwort (beim nächsten Start, vor
+  jedem Abgleich). Nennt ein
   Code einen anderen Server als den eingetragenen, fragt Sky „Server … verwenden?“.
 - **Was Sky abgleicht:** jeden lesbaren Flug mit erkanntem Start, in beide Richtungen, auch Flüge,
   die Base aus einer Datei hat. Ein Flug ohne erkannten Start bleibt „– nicht abgeglichen“ und
-  lässt sich wie bisher einzeln an Base senden. Mit Konto steht bei jedem Flug „✓ abgeglichen“,
+  lässt sich wie bisher einzeln an Base senden. Hat das Konto ihn schon (etwa weil er früher an
+  Base gesendet wurde), steht er mit „✓ abgeglichen“ da und wird nicht noch einmal geholt. Mit Konto steht bei jedem Flug „✓ abgeglichen“,
   „↑ wartet“, „– nicht abgeglichen“ oder „! Problem“, neben dem Stand des Sendens an Base.
 - **Wann Sky abgleicht:** nur, wenn Sky gestoppt ist: beim Öffnen, bei der Rückkehr in den
   Vordergrund, nach „Stop“, nach dem Löschen und alle 60 Sekunden, solange die App offen ist; nach
   Fehlern in wachsenden Abständen bis 10 Minuten. **Start** und der Wechsel in den Hintergrund
-  brechen eine Runde sofort ab. **Jetzt abgleichen** gleicht sofort ab (im Flug: „Abgleich nur,
-  wenn Sky gestoppt ist“). Der Stand steht unter dem Namen, etwa „✓ abgeglichen vor 2 Minuten“,
+  brechen eine Runde sofort ab. **Jetzt abgleichen** gleicht sofort ab und versucht Einträge mit
+  Problem noch einmal (im Flug: „Abgleich nur, wenn Sky gestoppt ist“). Der Stand steht unter dem Namen, etwa „✓ abgeglichen vor 2 Minuten“,
   „Server nicht erreichbar“ oder „Dieses Gerät wurde abgemeldet“.
 - **Löschen in Sky** löscht den Flug überall, auch im Flugbuch in Base („Noch einmal tippen:
   löscht den Flug überall, auch im Flugbuch in Base.“). Hat der Flug in Base noch eine zweite

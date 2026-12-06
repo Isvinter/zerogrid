@@ -726,14 +726,27 @@ auf Mac und iPhone: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md`.
     Eine andere Adresse dort meldet ein vorhandenes Konto in Sky ab (die Flüge bleiben).
 26. **Die Seite fragt alle 10 s nach einer Runde;** ob eine fällig ist (60 s nach der letzten,
     nach Fehlern länger, bis 10 Minuten), entscheidet `sky-sync`. Eine Datei vom Server, die sich
-    nicht als Flug lesen lässt oder nicht zu ihrer Kennung passt, holt „Jetzt abgleichen“ nicht
-    noch einmal; erst wenn der Server den Eintrag neu meldet oder nach einer neuen Anmeldung.
+    nicht als Flug lesen lässt oder nicht zu ihrer Kennung passt, holt eine regelmäßige Runde nicht
+    noch einmal. „Jetzt abgleichen“ versucht sie einmal je Tippen, ebenso eine Datei in Sky, die
+    sich einen Moment lang nicht lesen ließ.
 27. **Eine Löschung, die Sky macht, während der Server das Gerät abgemeldet hat,** geht nicht mit
     in die nächste Anmeldung (der Stand beginnt dann leer). Der Flug kommt vom Server zurück.
 28. **Der Scanner von Sky (Swift, `VarioSensorsPlugin.swift`) lässt jetzt auch
     `zerogrid://invite` und `zerogrid://login` durch**; sonst käme „Code scannen“ nie mit einem
     Code zurück. Diese Zeile wurde unter Linux nicht übersetzt.
 29. **Die CI prüft `sky-sync` mit**, in den Zeilen für iOS und Android.
+30. **Ein Flug ohne erkannten Start, den das Konto schon hat** (früher einzeln an Base gesendet),
+    gehört in Sky zu seinem Eintrag und gilt als abgeglichen. Sky holt ihn nicht noch einmal und
+    legt keine zweite Datei daneben. Neue Einträge macht Sky weiterhin nur aus Flügen mit
+    erkanntem Start.
+31. **Bekannt, Grenze: die zweite Base vor der Base mit dem Flugbuch.** Gleicht eine neue Base
+    zuerst ab, macht sie aus den Aufzeichnungen eigene, leere Flüge. Gleicht danach die Base ab,
+    die das Flugbuch von vor diesem Meilenstein hat, gehen ihre Aufzeichnungen in diese leeren
+    Flüge: Flüge doppelt, der Track im einen, Felder und Fotos im anderen. Deshalb gilt: zuerst die
+    Base mit dem Flugbuch aktualisieren und einmal abgleichen lassen, erst danach eine zweite Base
+    anmelden. Eine Sperre dagegen im Code ist offen.
+32. **Beendet sich Sky, während die Rückfrage beim Anmelden offen ist,** meldet es sich beim
+    nächsten Start ab, bevor eine Runde läuft. Ohne „Ja“ geht kein Flug an das Konto.
 
 ## Offene Punkte für später
 

@@ -8,15 +8,22 @@ Meilenstein 4 ergänzt“)
 Meilenstein 4 ist erst fertig, wenn Sky auf dem iPhone und Base Flüge über den echten Server
 abgeglichen haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
 
+**Wichtig, vor allem anderen: Zuerst die Base mit dem Flugbuch aktualisieren und einmal abgleichen
+lassen. Erst danach eine zweite Base am selben Konto anmelden.** Gleicht eine neue Base zuerst ab,
+macht sie aus den Aufzeichnungen eigene, leere Flüge. Die Base mit dem Flugbuch gibt ihre
+Aufzeichnungen dann an diese ab: Flüge doppelt, der Track im einen, Felder und Fotos im anderen.
+Eine Sperre dagegen gibt es im Code noch nicht.
+
 ## Vorbereitung (auf dem Linux-Rechner mit Server und Base)
 
 - **Zuerst sichern.** Ab diesem Meilenstein gilt ein Löschen von Flügen überall: in Sky gelöscht
   ist auch in Base weg, in Base gelöscht auch auf dem iPhone. Deshalb vor allem anderen:
   - **`~/zerogrid-server` sichern**, vor allem den Ordner `data` als Ganzes. Am sichersten
     kopiert man ihn, während der Server gestoppt ist (README, Abschnitt „Konten“).
-  - **Den ganzen Datenordner von Base sichern**, mit beendetem Base (README, „Backup“; unter
-    Linux `~/.local/share/de.zeibig.zerogrid.base/`, oder der Ordner aus `OUTDOOR_DATA_DIR`, wenn
-    Base so gestartet wird). Datenbank, `media/` und `flights/` gehören zusammen.
+  - **Den ganzen Datenordner von Base sichern**, mit beendetem Base (README, „Backup“): der
+    Ordner, den Base wirklich benutzt (dort liegt `outdoor.sqlite`). Das ist unter Linux
+    `~/.local/share/de.zeibig.zerogrid.base/`, oder der Ordner aus `OUTDOOR_DATA_DIR`, wenn Base
+    so gestartet wird. Datenbank, `media/` und `flights/` gehören zusammen.
   - **Die Flüge von Sky sichern.** Das iPhone hat sonst keine Sicherung außer einem Backup des
     ganzen Geräts. Am einfachsten: iPhone am Mac, im Finder unter dem iPhone → Dateien → Sky den
     Ordner `flights` auf den Mac ziehen (oder ein Backup des ganzen iPhones machen).
@@ -37,9 +44,8 @@ abgeglichen haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
 - **Beim ersten Start holt Base einmal alles neu.** Die erste Runde geht durch alle Einträge des
   Kontos; Dateien (Tracks, Fotos, Pläne) werden dabei nicht neu geladen. Danach lädt Base seine
   Flüge (die IGC-Dateien und die Einträge im Flugbuch) auf den Server; dort muss genug Platz sein.
-- **Das iPhone gleicht nur gegen den echten Server ab.** Mit einer Kopie des Servers zu testen
-  ginge nur mit dem Desktop-Sky am Mac, nicht mit dem iPhone: Was Sky gegen eine Kopie löscht
-  oder hochlädt, gälte nur dort, und die Kopie wird danach weggeworfen.
+- **Das iPhone ist das einzige Sky, das mit dem echten Server abgleicht.** Kein Desktop-Sky am
+  echten Server anmelden: Seine simulierten Flüge kämen ins echte Konto und damit ins Flugbuch.
 - **Trail braucht keinen neuen Build.** Trail sieht Flüge nicht; es lässt die neuen Arten aus.
 - **Eine früher in Base gelöschte Aufzeichnung, die Sky noch hat, kommt in Base zurück**
   (Prüfung 3). Alte Löschungen gelten nicht nachträglich. Was weg soll, danach noch einmal
@@ -51,13 +57,15 @@ abgeglichen haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
 
 ## Was unter Linux geprüft wurde und was nicht
 
-**Geprüft (Linux):** `cargo test` für den ganzen Workspace (2306 Tests grün), darunter
+**Geprüft (Linux):** `cargo test` für den ganzen Workspace (2316 Tests grün), darunter
 `sky-sync` und `vario-app`. Der Selbsttest des Abgleichs in Base (`OUTDOOR_SELFTEST_SYNC`, 27
 Schritte) prüft Flüge mit einem zweiten Gerät. Das Desktop-Sky lief mit Konto gegen einen
 echten `zerogrid-server` in einem Wegwerf-Ordner: Anmelden mit der Rückfrage („Der eine Flug auf
 diesem Gerät gehört künftig zum Konto ‚Alex‘ und wird mit dem Server abgeglichen.“), eine Runde,
 das Zeichen „✓ abgeglichen“, Löschen über die Liste (am Server danach gelöscht) und „Start“
-während einer Runde (Sky läuft nach etwa 0,1 s, keine halbe Datei).
+während einer Runde (Sky läuft nach etwa 0,1 s, keine halbe Datei). Davor lädt der Selbsttest die
+Seite neu, während die Rückfrage offen ist: Danach ist Sky abgemeldet, und am Server liegt kein
+Flug.
 
 **Nicht geprüft, nur am Mac und auf dem iPhone möglich:**
 
@@ -140,6 +148,8 @@ der Flüge und Flugzeit) notieren.
    solchen Flug, einen anlegen: in Base die erfundene Testdatei `fixtures/flights/sky.igc` aus
    dem Repository importieren (ein Flug vom 14.11.2026). Nach einer Runde von Base und einer von
    Sky („Jetzt abgleichen“) steht er in Sky mit „✓ abgeglichen“.
+   - Die Summe unter „Flüge“ in Base ist damit um einen Flug höher, bis er in Prüfung 6 wieder
+     gelöscht ist. Beim Löschen nur diesen Testflug anfassen.
    - Ist die Flugliste in Sky offen, während er ankommt, erscheint er ohne Neuladen.
    - Ergebnis:
 5. **Neuer Flug: nach „Stop“ erscheint er ohne Zutun in Base.** Sky lädt ihn gleich nach „Stop“
@@ -148,12 +158,9 @@ der Flüge und Flugzeit) notieren.
    - Ein Flug braucht einen erkannten Start. Herumgehen reicht dafür nicht; ein Flug ohne
      erkannten Start bleibt „– nicht abgeglichen“, und Tippen darauf zeigt „Kein Start erkannt –
      lässt sich einzeln an Base senden“. Auch das ist ein gültiges Ergebnis.
-   - Ohne echten Flug geht es mit dem Desktop-Sky am Mac (simulierter Flug): `cargo build -p
-     vario-app`, dann `HOME=$(mktemp -d) target/debug/vario-app`, unter „ZeroGrid Server“ die
-     Adresse des echten Servers, unter „Konto“ den Code aus „Gerät hinzufügen“ in
-     „Einladungscode“ tippen (ohne Passwort) und „Einlösen“. „Start“, etwa eine Minute warten,
-     „Stop“. Das legt einen Testflug im echten Konto an; in Prüfung 6 wieder löschen und das
-     Desktop-Sky danach abmelden.
+   - Ohne echten Flug: Prüfung 5 als „nicht geprüft“ eintragen. Für Prüfung 6 reicht der
+     Testflug `sky.igc` aus Prüfung 4. Einen simulierten Flug gibt es dafür nicht, weil kein
+     Desktop-Sky am echten Server angemeldet wird (siehe Vorbereitung).
    - Ergebnis:
 6. **Flug in Sky löschen → in Base weg; Flug in Base löschen → in Sky weg.** Nur Testflüge
    nehmen (aus Prüfung 4 und 5).
@@ -163,7 +170,8 @@ der Flüge und Flugzeit) notieren.
    - In Base: Flug löschen; die Rückfrage endet mit „Er wird auch am Server und in Sky
      gelöscht.“ In Sky ist er nach „Jetzt abgleichen“ (oder beim nächsten Öffnen) weg.
    - Gibt es nur einen Testflug: in Base `sky.igc` noch einmal importieren, „Neu anlegen“, und
-     ihn dann in der anderen Richtung löschen.
+     ihn dann in der anderen Richtung löschen. Der Flug kommt dabei als neuer Flug zurück, auch in
+     Sky (unter Linux mit einem Test geprüft). Danach ist die Summe wieder die vorher notierte.
    - Ergebnis:
 7. **„Start“ während „Jetzt abgleichen“: Sky startet sofort.** Am besten, während viel zu tun ist
    (etwa gleich nach dem ersten Anmelden): „Jetzt abgleichen“ und sofort „Start“. Das Vario läuft
@@ -172,8 +180,8 @@ der Flüge und Flugzeit) notieren.
    - Ergebnis:
 8. **Hintergrund und Server weg.**
    - App in den Hintergrund und zurück: Sky arbeitet weiter, der Stand stimmt.
-   - Server nicht erreichbar (Server anhalten oder einfacher: WLAN am iPhone aus bzw.
-     Flugmodus): „Jetzt abgleichen“ zeigt „Server nicht erreichbar“.
+   - Server nicht erreichbar: am iPhone den Flugmodus ein oder WLAN aus (den Server nicht
+     anhalten). „Jetzt abgleichen“ zeigt „Server nicht erreichbar“.
    - Danach wieder erreichbar: Es geht von selbst weiter. Nach einem Fehler wartet Sky 1 Minute,
      nach weiteren länger (bis 10 Minuten); „Jetzt abgleichen“ geht sofort.
    - Ergebnis:
@@ -199,23 +207,36 @@ der Flüge und Flugzeit) notieren.
     - Nennt ein Code einen anderen Server als den unter „ZeroGrid Server“ (etwa die Adresse im
       VPN statt im Heimnetz): „Server … verwenden?“ mit „Die Adresse wird unter „ZeroGrid Server“
       eingetragen.“ Nur prüfen, wenn es sich so ergibt. Eine andere Adresse dort meldet Sky ab.
-    - Einladung mit neuem Passwort (freiwillig): `zerogrid-server --config … user invite alex`
-      gibt einen neuen Code und beendet frühere. In Sky den Code in „Einladungscode“, dazu
-      „Neues Passwort“, „Einlösen“. Das setzt das Passwort des Kontos neu, also dasselbe wie
-      bisher wählen; angemeldete Geräte bleiben angemeldet.
+    - Einladung mit neuem Passwort (freiwillig, im Zweifel überspringen): `zerogrid-server
+      --config … user invite alex` am echten Server setzt beim Einlösen ein neues Passwort für das
+      echte Konto und beendet alle anderen offenen Codes. In Sky den Code in „Einladungscode“,
+      dazu „Neues Passwort“, „Einlösen“; also dasselbe Passwort wie bisher wählen. Angemeldete
+      Geräte bleiben angemeldet. Ohne neues Passwort sagt Sky „Den Code gibt es nicht. Für eine
+      Einladung bitte auch ein neues Passwort eingeben.“
     - „Bitte Datum und Uhrzeit des Geräts prüfen“ nicht absichtlich herbeiführen (eine falsch
       gestellte Uhr kann Änderungen falsch datieren); nur notieren, falls es erscheint.
     - Ergebnis:
-13. **Base: „Die Aufzeichnung wird noch geholt …“.** Ist ein Flug in Base offen, dessen
+13. **Kein Flug doppelt in Sky.** Nach dem ersten Abgleich hat die Flugliste in Sky keine Datei,
+    deren Name auf „-2“ endet (etwa `2026-…-2.igc`), die es vorher nicht gab. Ein Flug ohne
+    erkannten Start, der früher einzeln an Base gesendet wurde, steht genau einmal in der Liste,
+    mit „✓ abgeglichen“.
+    - Ergebnis:
+14. **App schließen, während die Rückfrage beim Anmelden offen ist.** Anmelden, bei „Die … Flüge
+    auf diesem Gerät gehören künftig zum Konto …“ weder „Ja“ noch „Nein“ tippen, sondern die App
+    ganz schließen (in der App-Übersicht nach oben wischen). Wieder öffnen: Sky ist abgemeldet,
+    unter „Konto“ stehen die Felder zum Anmelden, kein Flug hat ein Zeichen, in Base kam nichts
+    an. Unter Linux mit einem Neuladen der Seite geprüft, nicht mit einem echten Beenden.
+    - Ergebnis:
+15. **Base: „Die Aufzeichnung wird noch geholt …“.** Ist ein Flug in Base offen, dessen
     Aufzeichnung noch nicht da ist, steht das unter der Karte statt der Flugdaten. Das Fenster
     ist kurz; nur notieren, falls es zu sehen war.
     - Ergebnis:
-14. **Der Ordner `sync` ist nicht sichtbar und nicht im Backup.** In der App „Dateien“ unter Sky
+16. **Der Ordner `sync` ist nicht sichtbar und nicht im Backup.** In der App „Dateien“ unter Sky
     gibt es keinen Ordner `sync` (er liegt in „Application Support“, nicht in Dokumente). Für das
     Backup wie bei `transfer` am 2.12.: Backup auf den Mac und ein Blick ins Abbild, oder eine
     kleine Debug-Ausgabe von `URLResourceValues.isExcludedFromBackup`.
     - Ergebnis:
-15. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
+17. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.
     - Ergebnis:
 
@@ -227,8 +248,7 @@ der Flüge und Flugzeit) notieren.
 - **Name des Geräts:** Sky meldet sich mit dem Namen an, den iOS nennt (Prüfung 9 zeigt ihn).
 - **Wann die Zeichen wechseln:** Die offene Flugliste liest sich neu, wenn eine Runde etwas
   geändert hat. Ein Zeichen kann bis zum Ende der laufenden Runde „↑ wartet“ zeigen.
-- **Eine Datei vom Server, die Sky nicht lesen kann,** zählt als „Eintrag mit Problem“. „Jetzt
-  abgleichen“ holt sie nicht noch einmal; erst wenn der Server den Eintrag neu meldet oder nach
-  einer neuen Anmeldung.
+- **Eine Datei vom Server, die Sky nicht lesen kann,** zählt als „Eintrag mit Problem“. Eine
+  regelmäßige Runde holt sie nicht noch einmal; „Jetzt abgleichen“ versucht es einmal je Tippen.
 - **Eine Löschung in Sky, während der Server das Gerät abgemeldet hat** (Prüfung 9), geht nicht
   mit in die neue Anmeldung; der Flug kommt dann vom Server zurück.
