@@ -249,7 +249,7 @@ Arten und ihr Inhalt:
 |---|---|---|---|
 | `track` | Name, Aktivität, Ende, Statistik, Abschnitte (Kennung, Reihenfolge, Aktivität, Grund) | `points`: alle Punkte aller Abschnitte, komprimiert | 2 |
 | `media` | Art (Foto, Sprachnotiz, Textnotiz), Quelle, Zeit, Ort, Abschnitt, Text, „transkribiert“, ursprünglicher Dateiname | `file`: die Datei, wenn es eine gibt | 2 |
-| `route` | Name, Profil, Distanz, Aufstieg, der Plan | Plan als Datei, wenn er für den Inhalt zu groß ist | 3 |
+| `route` | Name, Profil, Distanz, Aufstieg | `plan`: der Plan, immer als Datei | 3 |
 | `recording` | Dateiname, Gerät, Zeiten | `igc`: die IGC-Datei | 4 |
 | `flight` | der Eintrag im Flugbuch zu einem Track der Aktivität Flug | – | 4 |
 
@@ -606,6 +606,46 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
     Abschnitt höchstens 1 s verschieden. Reicher: mehr Werte je Punkt (Genauigkeit, Tempo) über
     alle Punkte, echt mehr; bei Gleichstand gilt der Stand des Servers. Geprüft nur, wenn die
     Punkte des Servers angekommen sind und hier schon Punkte liegen.
+
+## Beim Planen von Meilenstein 3 ergänzt (2026-12-06)
+
+1. **Der Plan einer Route geht immer als Datei** (`plan`, komprimiert), nie im Inhalt des
+   Eintrags. Ein Plan mit Linie und Höhenprofil ist für eine lange Route größer als die 256 KiB,
+   die ein Inhalt haben darf; so gibt es einen Weg statt zweier.
+2. **Eine Route erscheint auf einem anderen Gerät erst, wenn ihr Plan dort angekommen ist**,
+   nicht vorher als Zeile ohne Plan. Pläne sind klein und gehen immer, auch über Mobilfunk.
+3. **Ändert der Abgleich die Route, die gerade im Planer geladen ist:** Ist sie dort ungeändert
+   und läuft keine Führung, zeigt der Planer den neuen Plan; sonst bleibt der Bildschirm, wie er
+   ist, und „Speichern“ legt eine neue Route an (mit Hinweis). So überschreibt ein alter Plan nie
+   den neueren.
+4. **Löschungen von Routen, die nie am Server waren, werden beim ersten Abgleich mit Routen nicht
+   gesendet.** Eine Route, die am Handy früher gelöscht wurde und in Base noch steht, kommt aufs
+   Handy zurück und muss dort noch einmal gelöscht werden (dieselbe Regel wie bei den Touren,
+   Ergänzung 13 zu Meilenstein 2).
+5. **„Vom Desktop übernehmen“ gibt es in Trail nur, solange kein Konto auf dem Gerät ist**, auch
+   nicht nach „Abmelden → Behalten“. Der Kern kann es weiter; eine so übernommene Route ginge als
+   lokale Änderung an den Server.
+6. **Routen haben eine eigene Spalte `server_rev`** für den Stand am Server; `synced_rev` behält
+   bei Routen seine Bedeutung „von Base übernommen“. Die Migration (11) ändert so keine vorhandene
+   Zeile.
+7. **Beim ersten Start der neuen Version holt jedes Gerät einmal alles neu** (Zeiger auf 0), damit
+   Routen ankommen, die eine ältere Version überlesen hat. Das kostet eine Runde mit allen
+   Einträgen, lädt aber keine Datei neu.
+8. **Base kann Routen nicht umbenennen**; das gibt es dort heute nicht und gehört in die Runde für
+   die Oberflächen.
+9. **Der Server bleibt unverändert**; er muss für diesen Meilenstein nicht neu gebaut oder neu
+   gestartet werden.
+10. **Ein Plan, den ein Gerät nicht lesen kann, zählt dort als „Eintrag mit Problem“** und wird
+    nicht übernommen; die Route behält dort ihren alten Plan.
+11. **Eine lokale Änderung einer Route** (Speichern, Umbenennen, Löschen, Übernehmen vom Desktop)
+    **startet bald danach eine Runde**, wie bei den Touren.
+12. **Ändert eine Runde die geladene Route, während sie im Planer geändert wird**, wird die Route
+    losgelöst: der Bildschirm bleibt, „Speichern“ legt eine neue Route an. Das gilt auch für eine
+    Änderung, die noch berechnet wird, und für eine, die von Hand wieder rückgängig gemacht wurde.
+    Im Zweifel entsteht eine zweite Route, nie ein überschriebener Plan.
+13. **Eine Route, die einmal mit „Vom Desktop übernehmen“ geholt wurde, holt ihren Plan beim
+    ersten Abgleich mit Routen noch einmal**, weil das Übernehmen den Text des Plans anders
+    schreibt als Base. Verloren geht dabei nichts.
 
 ## Offene Punkte für später
 
