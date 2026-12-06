@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::StorageError;
+use crate::flight_sync::recording_change;
 use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
 use crate::route_sync::PLAN_ROLE;
@@ -533,9 +534,12 @@ impl Storage {
             params![track, now_ms],
         )?;
         tx.execute(
-            "UPDATE flight_recordings SET deleted = 1, waiting = 0, asked = NULL
-             WHERE track_id = ?1",
-            [track],
+            &format!(
+                "UPDATE flight_recordings SET deleted = 1, waiting = 0, asked = NULL, {}
+                 WHERE track_id = ?1",
+                recording_change("deleted = 0", "?2")
+            ),
+            params![track, now_ms],
         )?;
         tx.commit()?;
         Ok(())

@@ -288,8 +288,8 @@ fn store_row(
             if let Some(import) = without_change(&known, row, mode)? {
                 return Ok(import);
             }
-            storage.clear_apart(row.id)?;
-            storage.update_recording(row)?;
+            storage.clear_apart(row.id, now_ms())?;
+            storage.update_recording(row, now_ms())?;
         } else {
             storage.add_recording(row)?;
         }
@@ -354,7 +354,7 @@ pub(crate) fn create_flight(
         asked: None,
         ..row.clone()
     };
-    storage.update_recording(&row)?;
+    storage.update_recording(&row, now_ms)?;
     apply_recording(storage, flight, Some((&row, recording)), now_ms)?;
     Ok(flight)
 }

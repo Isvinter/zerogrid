@@ -39,7 +39,7 @@ impl App {
                 return Ok(None);
             }
             if !same {
-                storage.set_apart(recording, flight)?;
+                storage.set_apart(recording, flight, now_ms())?;
                 return own_flight(storage, data_dir, &row).map(Some);
             }
             if !can_be_opened(storage, flight)? {
@@ -84,7 +84,7 @@ impl App {
                 return Err(AppError::FlightInvalid("it is its only recording"));
             }
             let original = read_original(data_dir, &row)?;
-            storage.set_apart(recording, flight)?;
+            storage.set_apart(recording, flight, now_ms())?;
             // Before the edit below: prefilled from the flight edited before.
             let new = create_flight(storage, &row, &original, true, now_ms())?;
             match &next {
@@ -116,7 +116,7 @@ impl App {
                 ));
             }
             row.corrected = times;
-            storage.update_recording(&row)?;
+            storage.update_recording(&row, now_ms())?;
             if of.active == Some(recording) {
                 choose(storage, data_dir, flight, &row)?;
             } else if times.is_some() {
@@ -143,10 +143,13 @@ impl App {
                 .filter(|recording| recording.flight == Some(flight) && !recording.deleted)
                 .ok_or(AppError::FlightInvalid("it has no recording"))?;
             if !recording.waiting {
-                storage.update_recording(&RecordingRow {
-                    waiting: true,
-                    ..recording
-                })?;
+                storage.update_recording(
+                    &RecordingRow {
+                        waiting: true,
+                        ..recording
+                    },
+                    now_ms(),
+                )?;
             }
             Ok(())
         })
@@ -231,7 +234,7 @@ fn settle_once(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<bo
             }
         }
         if asked != row.asked {
-            storage.update_recording(&RecordingRow { asked, ..row })?;
+            storage.update_recording(&RecordingRow { asked, ..row }, now_ms)?;
         }
         if asked.is_some() || is_blocked {
             blocking.push(span);
@@ -339,11 +342,14 @@ fn own_flight(
 }
 
 fn confirm(storage: &mut Storage, row: &RecordingRow, flight: FlightRow) -> Result<(), AppError> {
-    storage.update_recording(&RecordingRow {
-        waiting: false,
-        asked: None,
-        ..row.clone()
-    })?;
+    storage.update_recording(
+        &RecordingRow {
+            waiting: false,
+            asked: None,
+            ..row.clone()
+        },
+        now_ms(),
+    )?;
     storage.put_flight(&FlightRow {
         confirmed: true,
         edited_at: next_edit(storage)?,
@@ -372,7 +378,7 @@ fn join(
         storage.move_media(shell, flight, now_ms())?;
     }
     // First, as the recordings of a deleted flight are deleted with it.
-    storage.update_recording(&row)?;
+    storage.update_recording(&row, now_ms())?;
     if let Some(shell) = shell {
         if !storage.recording_ids_of(shell)?.is_empty() {
             return Err(AppError::FlightInvalid("it has more than one recording"));

@@ -248,6 +248,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     -- What this device has learnt to synchronise: 1 tours, 2 also routes.
     ALTER TABLE accounts ADD COLUMN sync_level INTEGER NOT NULL DEFAULT 1;
     ",
+    // 12: synchronisation of flight recordings and of the flight log through a server
+    "
+    -- `rev` rises when a recording is deleted or made anew; `server_rev` is the `rev` the server has.
+    ALTER TABLE flight_recordings ADD COLUMN rev INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE flight_recordings ADD COLUMN server_rev INTEGER NOT NULL DEFAULT 0;
+    -- Time of the deletion or of making it anew; 0: the end of the recording (`last_ms`) counts.
+    ALTER TABLE flight_recordings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    -- The server's state of a flight whose recordings are not all here yet (JSON of the item's data).
+    ALTER TABLE flights ADD COLUMN pending_json TEXT;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -575,5 +585,127 @@ mod tests {
                 && r.ends_with("Integer(3),Integer(3),Integer(7),Blob([10]),Integer(0)")),
             "{after:?}"
         );
+    }
+
+    /// A database at schema 11 with two flights (one deleted), their
+    /// recordings, a tour and an account.
+    fn schema_11_with_flights() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 11).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tracks (id, name, activity, state, created_at, updated_at, rev, owner)
+                 VALUES (x'01', 'Flight', 'flight', 'finished', 5, 6, 3, x'0a');
+             INSERT INTO tracks (id, name, activity, state, created_at, updated_at, deleted_at,
+                     owner)
+                 VALUES (x'02', NULL, 'flight', 'finished', 5, 7, 7, x'0a');
+             INSERT INTO tracks (id, name, activity, state, created_at, updated_at, rev,
+                     synced_rev, owner)
+                 VALUES (x'03', 'Tour', 'hike', 'finished', 5, 6, 2, 2, x'0a');
+             INSERT INTO flights (track_id, by_hand, confirmed, pilot, active, data_json,
+                     edited_at)
+                 VALUES (x'01', 0, 1, 'alex', x'05', '{}', 7);
+             INSERT INTO flights (track_id, by_hand, confirmed, date, edited_at)
+                 VALUES (x'02', 1, 1, '2026-05-01', 8);
+             INSERT INTO flight_recordings (id, sha256, track_id, waiting, deleted, file_name,
+                     damaged, first_ms, last_ms, detected_start_ms, detected_end_ms, note, owner)
+                 VALUES (x'05', x'aa', x'01', 0, 0, 'a.igc', 0, 1, 9, 2, 8, '', x'0a');
+             INSERT INTO flight_recordings (id, sha256, track_id, waiting, deleted, file_name,
+                     damaged, first_ms, last_ms, detected_start_ms, detected_end_ms, note,
+                     start_ms, end_ms, owner)
+                 VALUES (x'06', x'bb', x'02', 0, 1, 'b.igc', 0, 1, 9, 2, 8, '', 3, 7, x'0a');
+             INSERT INTO flight_apart (recording_id, track_id) VALUES (x'06', x'01');
+             INSERT INTO accounts (user_id, login, display, server, device_id, token, verifier,
+                     cursor, added_at, last_login_at, last_sync_at, sync_level)
+                 VALUES (x'0a', 'alex', 'Alex', 'http://192.0.2.1', x'0b', 't', 'v', 7, 5, 6, 9, 2);",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn migration_12_only_adds() {
+        let mut conn = schema_11_with_flights();
+        let before = snapshot(&conn);
+        for table in ["tracks", "flights", "flight_recordings", "flight_apart"] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate_to(&mut conn, 12).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 12);
+        let after = snapshot(&conn);
+        let added = [
+            (
+                "flight_recordings",
+                ", rev INTEGER NOT NULL DEFAULT 1, \
+                 server_rev INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0",
+                "Integer(1),Integer(0),Integer(0)",
+            ),
+            ("flights", ", pending_json TEXT", "Null"),
+        ];
+        let mut expected = Vec::new();
+        for row in &before {
+            let table = added
+                .iter()
+                .find(|(t, _, _)| row.starts_with(&format!("table|{t}|")));
+            let old_row = added
+                .iter()
+                .find(|(t, _, _)| row.starts_with(&format!("{t}: ")));
+            if let Some((table, columns, _)) = table {
+                // The statement SQLite keeps names the new columns, nothing else changed.
+                let altered = after
+                    .iter()
+                    .find(|r| r.starts_with(&format!("table|{table}|")))
+                    .unwrap();
+                assert_eq!(&altered.replacen(columns, "", 1), row, "{table}");
+                expected.push(altered.clone());
+            } else if let Some((_, _, defaults)) = old_row {
+                // An old row keeps every value and gets the defaults of the new columns.
+                expected.push(format!("{row},{defaults}"));
+            } else {
+                expected.push(row.clone());
+            }
+        }
+        assert_eq!(after.len(), expected.len(), "{after:?}");
+        for row in &expected {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+    }
+
+    #[test]
+    fn existing_flights_count_as_changed() {
+        let mut conn = schema_11_with_flights();
+        migrate_to(&mut conn, 12).unwrap();
+        let flights: Vec<(bool, bool)> = conn
+            .prepare(
+                "SELECT rev > synced_rev, deleted_at IS NOT NULL FROM tracks
+                 WHERE activity = 'flight' ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(flights, [(true, false), (true, true)]);
+        // Their recordings too, the deleted one included; the time is the end of each.
+        let recordings: Vec<(bool, i64)> = conn
+            .prepare(
+                "SELECT rev > server_rev, CASE WHEN updated_at = 0 THEN last_ms ELSE updated_at END
+                 FROM flight_recordings ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(recordings, [(true, 9), (true, 9)]);
+        // The tour that was synchronised stays so.
+        let tour: bool = conn
+            .query_row(
+                "SELECT rev > synced_rev FROM tracks WHERE id = x'03'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!tour);
     }
 }

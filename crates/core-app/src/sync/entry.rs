@@ -51,6 +51,8 @@ pub(super) fn draft(
         SyncKind::Track => draft_track(storage, id, mark),
         SyncKind::Media => draft_media(storage, id, mark),
         SyncKind::Route => draft_route(storage, id, mark),
+        // Not synchronised by this version: left out of the round.
+        SyncKind::Recording | SyncKind::Flight => Err(StorageError::NotFound(id)),
     }
 }
 

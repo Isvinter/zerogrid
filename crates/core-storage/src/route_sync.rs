@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::flight_sync::forget_unsent_flight_deletions;
 use crate::scope::{Scope, refuse_foreign};
 use crate::sync::{PutSynced, SyncState, not_hopeless};
 use crate::transaction::atomic;
@@ -315,8 +316,11 @@ impl Storage {
     /// Sets the level and, in the same transaction, the cursor to 0 and every deleted route that was
     /// never at the server (`server_rev = 0`) to synchronised. Nothing if the level is reached.
     ///
-    /// Like the other calls on accounts, whatever the scope: only the routes
-    /// of `user` count. [`StorageError::NotFound`] if there is no such account.
+    /// On reaching level 3, deleted flights (`synced_rev = 0`) and deleted
+    /// recordings (`server_rev = 0`) that were never at the server count as
+    /// synchronised too. Like the other calls on accounts, whatever the
+    /// scope: only the entries of `user` count. [`StorageError::NotFound`]
+    /// if there is no such account.
     pub fn raise_sync_level(&mut self, user: Uuid, level: u32) -> Result<bool, StorageError> {
         let tx = atomic(&mut self.conn)?;
         let current: Option<u32> = tx
@@ -341,6 +345,9 @@ impl Storage {
              WHERE deleted_at IS NOT NULL AND server_rev = 0 AND owner = ?1",
             [user],
         )?;
+        if current < 3 && level >= 3 {
+            forget_unsent_flight_deletions(&tx, user)?;
+        }
         tx.commit()?;
         Ok(true)
     }
