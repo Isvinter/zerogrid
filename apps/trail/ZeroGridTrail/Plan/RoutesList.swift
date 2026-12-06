@@ -37,7 +37,8 @@ struct SaveButtons: View {
             .buttonStyle(.bordered)
             .accessibilityIdentifier("route-save-new")
         }
-        .disabled(plan.plan == nil || plan.planning)
+        // Not while another route is about to be shown or a round of the loaded one is handled.
+        .disabled(plan.plan == nil || plan.planning || plan.replacing || plan.handlingRound)
         .alert(
             savingAsNew == true ? "Als neue Route speichern" : "Route speichern",
             isPresented: Binding(get: { savingAsNew != nil }, set: { if !$0 { savingAsNew = nil } })

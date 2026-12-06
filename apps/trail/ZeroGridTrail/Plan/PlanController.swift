@@ -56,6 +56,9 @@ enum PlanTexts {
     }
 
     static func error(_ error: Error) -> String {
+        if case CoreError.PlanNotShown = error {
+            return "Nicht gespeichert: Die Route hat sich beim Speichern geändert. Bitte noch einmal speichern"
+        }
         if case CoreError.Failed(let code, let message) = error {
             return self.error(code: code, fallback: message)
         }
@@ -161,7 +164,7 @@ final class PlanController: ObservableObject {
     /// that is done the planning is not changed: the core is about to replace
     /// the planned route and the route "save" overwrites, and a change made
     /// meanwhile would end up saved over the wrong route.
-    private var replacing = false
+    @Published private(set) var replacing = false
     /// Counts the computations, so that a slow answer cannot replace a newer one.
     private let newest = Newest()
     /// Counts the computations asked for on the main thread; one since the
@@ -176,6 +179,17 @@ final class PlanController: ObservableObject {
     /// A round took the loaded route while another was being loaded or one
     /// of the desktop taken over: settled when that is done.
     private var roundWhileReplacing: (id: String, gone: Bool)?
+    /// A round that took routes is being handled, from `routesSynced` until
+    /// the planner followed or let go; "save" waits for it.
+    @Published private(set) var handlingRound = false
+    /// Routes of rounds told while one is being handled; handled next.
+    private var waitingRounds: [String] = []
+    /// A "save" asked for while a round was being handled.
+    private var heldSave: (name: String, asNew: Bool, clicked: String?)?
+    /// Counts what decides anew which route the planner stands for: loading,
+    /// saving, a new route, a takeover, letting a route go. An answer of the
+    /// core that comes after such a step does not set the loaded route.
+    private var op = 0
     /// From the user's input to the drawn route, per computed plan; for the self-test.
     private(set) var planTimes: [TimeInterval] = []
     /// Self-test: after this many computed routes every computation fails as a whole.
@@ -387,6 +401,7 @@ final class PlanController: ObservableObject {
         request = planEmpty()
         loaded = nil
         pendingHint = nil
+        op += 1
         let core = core
         queue.async { core.startNewRoute() }
         compute()
@@ -405,6 +420,7 @@ final class PlanController: ObservableObject {
         let first = planAddWaypoint(request: planEmpty(), at: LatLon(lat: from.latitude, lon: from.longitude), leg: leg)
         request = planAddWaypoint(request: first, at: LatLon(lat: to.latitude, lon: to.longitude), leg: leg)
         pendingHint = nil
+        op += 1
         let core = core
         queue.async { core.startNewRoute() }
         compute()
@@ -418,6 +434,7 @@ final class PlanController: ObservableObject {
         loaded = nil
         request = planAddWaypoint(request: planEmpty(), at: LatLon(lat: at.latitude, lon: at.longitude), leg: formLeg)
         pendingHint = nil
+        op += 1
         let core = core
         queue.async { core.startNewRoute() }
         compute()
@@ -443,6 +460,7 @@ final class PlanController: ObservableObject {
             .filter { $0 > 0 && $0 < count - 1 }
             .map { UInt32($0) }
         loaded = nil
+        op += 1
         request = new
         let core = core
         queue.async { core.detachPlannedRoute() }
@@ -509,14 +527,19 @@ final class PlanController: ObservableObject {
         failed: @escaping @MainActor () -> Void = {}
     ) {
         let core = core
+        let op = op
         queue.async { [weak self] in
-            let result = Result { (try work(core), try core.savedRoutes(), core.loadedRouteId()) }
+            let result = Result { try work(core) }
+            // Also after a failure: what failed may have changed the loaded route.
+            let routes = try? core.savedRoutes()
+            let loadedId = core.loadedRouteId()
             DispatchQueue.main.async {
                 guard let self else { return }
+                if let routes { self.routes = routes }
+                // Decided anew since (a load, a save, a new route, a round let it go): that stands.
+                if op == self.op { self.loaded = self.routes.first { $0.id == loadedId } }
                 switch result {
-                case .success(let (value, routes, loadedId)):
-                    self.routes = routes
-                    self.loaded = routes.first { $0.id == loadedId }
+                case .success(let value):
                     done(value)
                 case .failure(let error):
                     failed()
@@ -527,30 +550,51 @@ final class PlanController: ObservableObject {
     }
 
     /// Stores the planned route: over the route loaded or saved last, or as a
-    /// new one (always, with `asNew`).
+    /// new one (always, with `asNew`). The core writes only what the screen
+    /// shows; if it plans another route (a newer plan of another device not
+    /// shown yet, or a plan asked here that it dropped), the screen is planned
+    /// again, which lets such a route go in the core, and saved once more.
     func save(name: String, asNew: Bool) {
+        save(name: name, asNew: asNew, clicked: loaded?.id)
+    }
+
+    /// `clicked`: the route loaded when "save" was tapped.
+    private func save(name: String, asNew: Bool, clicked: String?) {
+        // The button is off then; the planner is about to show another route.
+        guard !replacing else { return }
+        // A round of the loaded route is being handled: the save follows once it is.
+        guard !handlingRound else {
+            heldSave = (name: name, asNew: asNew, clicked: clicked)
+            return
+        }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.isEmpty ? defaultName : trimmed
+        op += 1
+        let op = op
         // What is saved: the computations asked for so far, not those after.
         let starts = planStarts
-        let screen = request
+        let shown = request
         store({ core in
-            // A round may have given the core a newer plan of this route that
-            // the screen does not show yet: then the screen's version is
-            // planned again and stored as a new route, never over the newer one.
-            guard core.plannedRoute()?.request == screen else {
-                core.detachPlannedRoute()
-                _ = try core.planRoute(request: screen)
-                _ = try core.saveRouteAsNew(name: name)
-                return true
+            let write = {
+                try asNew ? core.saveRouteAsNew(name: name, shown: shown) : core.saveRoute(name: name, shown: shown)
             }
-            _ = asNew ? try core.saveRouteAsNew(name: name) : try core.saveRoute(name: name)
-            return false
-        }, done: { [weak self] changedElsewhere in
-            guard let self else { return }
-            self.notice = "Route gespeichert"
-            if changedElsewhere { self.message = SyncTexts.routeChangedElsewhere }
-            self.shownAt = self.loaded.map { (id: $0.id, starts: starts) }
+            do {
+                return try write()
+            } catch CoreError.PlanNotShown {
+                // Once more after planning what is on screen; a second refusal is an error.
+                _ = try core.planRoute(request: shown)
+                return try write()
+            }
+        }, done: { [weak self] saved in
+            guard let self, op == self.op else { return }
+            self.shownAt = (id: saved.id, starts: starts)
+            if !asNew, let clicked, saved.id != clicked {
+                // The core had let the route go: stored anew, the other device's plan stays.
+                let gone = !self.routes.contains { $0.id == clicked }
+                self.message = gone ? SyncTexts.routeSavedAfterDelete : SyncTexts.routeSavedAsNew
+            } else {
+                self.notice = "Route gespeichert"
+            }
         })
     }
 
@@ -559,6 +603,7 @@ final class PlanController: ObservableObject {
         guard !replacing else { return }
         replacing = true
         planning = true
+        op += 1
         // Whatever is still being computed belongs to the route before.
         _ = newest.next()
         store({ core in try core.loadRoute(id: route.id) }, done: { [weak self] plan in
@@ -582,13 +627,17 @@ final class PlanController: ObservableObject {
         planning = false
         message = nil
         pendingHint = nil
-        roundWhileReplacing = nil
         self.plan = plan
         selectLeg(nil)
         request = plan.request
         if let last = plan.request.legs.last { showInForm(last) }
         drawWaypoints()
         drawLegs()
+        // A round noted while this route was being loaded: the route shown settles it.
+        if roundWhileReplacing != nil {
+            roundWhileReplacing = nil
+            roundHandled()
+        }
         guard fit else { return }
         overlay.fit(plan.request.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
             + plan.legs.flatMap { $0.line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) } })
@@ -636,6 +685,16 @@ final class PlanController: ObservableObject {
     /// route the one on screen, whatever the order of the round and the
     /// computations asked here.
     func routesSynced(_ ids: [String]) {
+        // One round after the other: a save waits for all of them.
+        guard !handlingRound else {
+            waitingRounds += ids
+            return
+        }
+        handlingRound = true
+        handleRound(ids)
+    }
+
+    private func handleRound(_ ids: [String]) {
         let began = loaded?.id
         let named = began.map { ids.contains($0) } ?? false
         let core = core
@@ -652,12 +711,27 @@ final class PlanController: ObservableObject {
         }
     }
 
+    /// A round is handled: the next one, else a "save" that waited for it.
+    private func roundHandled() {
+        guard waitingRounds.isEmpty else {
+            let ids = waitingRounds
+            waitingRounds = []
+            return handleRound(ids)
+        }
+        handlingRound = false
+        if let held = heldSave {
+            heldSave = nil
+            save(name: held.name, asNew: held.asNew, clicked: held.clicked)
+        }
+    }
+
     /// `id`: the loaded route if the round took it. `routes` is nil if the list could not be read.
     private func synced(began id: String?, routes: [SavedRoute]?, loadedId: String?) {
         if let routes { took(routes) }
         // The planner moved on meanwhile (another route, a new one): that decides.
-        guard let id, loaded?.id == id else { return }
+        guard let id, loaded?.id == id else { return roundHandled() }
         let gone = routes.map { list in !list.contains { $0.id == id } } ?? false
+        // Settled when the load or takeover is done.
         guard !replacing else {
             roundWhileReplacing = (id: id, gone: gone)
             return
@@ -667,7 +741,8 @@ final class PlanController: ObservableObject {
         let edited = shownAt?.id != id || shownAt?.starts != planStarts
         guard !edited, !gone, loadedId == id else {
             // Still loaded in the core: it followed, and the change here is still on its way.
-            return letGo(id, gone: gone, replan: loadedId == id)
+            letGo(id, gone: gone, replan: loadedId == id)
+            return roundHandled()
         }
         let starts = planStarts
         let core = core
@@ -679,7 +754,7 @@ final class PlanController: ObservableObject {
 
     /// Shows the plan the core followed, unless the planner was changed since it was read.
     private func follow(_ id: String, planned: PlanResult?, starts: Int) {
-        guard loaded?.id == id else { return }
+        guard loaded?.id == id else { return roundHandled() }
         guard !replacing else {
             // The plan was read: the core no longer waits for the screen to change it.
             roundWhileReplacing = (id: id, gone: false)
@@ -688,27 +763,32 @@ final class PlanController: ObservableObject {
         guard let planned, planStarts == starts else {
             // Without a plan the core let the route go itself (its plan is the
             // screen's); with one, a change here came after the reading.
-            return letGo(id, gone: false, replan: planned != nil)
+            letGo(id, gone: false, replan: planned != nil)
+            return roundHandled()
         }
         shownAt = (id: id, starts: planStarts)
         show(loaded: planned, fit: false)
+        roundHandled()
     }
 
     /// A load or takeover that began while a round took the loaded route is
     /// done. If it did not show a route of its own, the screen still shows
     /// the plan before the round: the route is let go.
     private func settleRound() {
-        guard let round = roundWhileReplacing, loaded?.id == round.id else { return }
+        guard let round = roundWhileReplacing else { return }
         roundWhileReplacing = nil
+        guard loaded?.id == round.id else { return roundHandled() }
         let core = core
         queue.async { [weak self] in
             // Planned again only if the core still holds the route (never under the guidance).
             let held = core.loadedRouteId() == round.id
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.loaded?.id == round.id else { return }
+                guard let self else { return }
+                guard self.loaded?.id == round.id else { return self.roundHandled() }
                 // Another load began meanwhile: it settles this when it is done.
                 guard !self.replacing else { return self.roundWhileReplacing = round }
                 self.letGo(round.id, gone: round.gone, replan: held)
+                self.roundHandled()
             }
         }
     }
@@ -719,6 +799,7 @@ final class PlanController: ObservableObject {
     /// that would build the guide anew).
     private func letGo(_ id: String, gone: Bool, replan: Bool) {
         loaded = nil
+        op += 1
         let core = core
         // Only the route this began with: a "save" before this ran made a new one, which stays loaded.
         queue.async {
@@ -770,6 +851,7 @@ final class PlanController: ObservableObject {
         guard !remoteImporting, !replacing else { return }
         remoteImporting = true
         replacing = true
+        op += 1
         remoteNotice = nil
         let core = core
         // After the computations under way: the core compares the planned

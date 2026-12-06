@@ -13,6 +13,10 @@ enum SyncTexts {
     static let routeChangedElsewhere =
         "Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an."
     static let routeDeletedElsewhere = "Diese Route wurde auf einem anderen Gerät gelöscht."
+    static let routeSavedAsNew =
+        "Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung ist als neue Route gespeichert."
+    static let routeSavedAfterDelete =
+        "Diese Route wurde auf einem anderen Gerät gelöscht. Deine Fassung ist als neue Route gespeichert."
     static let trackFetching = "Track wird geholt …"
     static let loadNow = "Jetzt laden"
     static let photoNotUploaded = "Foto noch nicht hochgeladen"
