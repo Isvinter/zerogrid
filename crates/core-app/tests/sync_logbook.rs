@@ -541,6 +541,9 @@ fn field_change_while_recordings_are_missing() {
     let list = bases.b.tours_overview().unwrap().flights;
     assert_eq!(list.len(), 1, "{list:?}");
     assert!(list[0].id == flight && !list[0].has_track);
+    let pending = |app: &App| app.track_detail(flight).unwrap().flight.unwrap().pending;
+    // The server's state waits for its recording on `b` only.
+    assert!(pending(&bases.b) && !pending(&bases.a));
     bases
         .b
         .change_flight(flight, FlightChange::Pilot("kim".into()))
@@ -559,6 +562,7 @@ fn field_change_while_recordings_are_missing() {
     bases.b.sync_now();
     bases.sync();
     assert!(bases.b.tours_overview().unwrap().flights[0].has_track);
+    assert!(!pending(&bases.b));
     same_log(&bases);
 }
 

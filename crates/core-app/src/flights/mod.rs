@@ -125,6 +125,8 @@ pub struct FlightDetail {
     pub data: Option<FlightData>,
     /// The stored points that have a time.
     pub profile: Vec<FlightProfilePoint>,
+    /// The server's state of the flight still waits for recordings to arrive.
+    pub pending: bool,
 }
 
 impl App {
@@ -204,6 +206,7 @@ pub(crate) fn flight_detail(
         by_hand: flight.by_hand,
         hand: flight.hand,
         fields: flight.fields,
+        pending: storage.flights_pending()?.contains(&id),
     }))
 }
 

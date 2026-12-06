@@ -1,4 +1,4 @@
-//! Synchronisation of tours and routes in Base: what the page asks of it and what it is
+//! Synchronisation of tours, flights and routes in Base: what the page asks of it and what it is
 //! told. The core runs the rounds by itself; these commands only read its
 //! state or ask for a round now. Base never pauses the core and never says
 //! the connection is metered (`sync_pause`, `sync_set_unmetered` are Trail's).
@@ -22,8 +22,9 @@ pub const STATUS_EVENT: &str = "sync:status";
 /// Sent with [`ToursTaken`] when a round took tours from the server.
 pub const TOURS_EVENT: &str = "sync:tours";
 
-/// The tours a round took from the server (changed, new, deleted, or files
-/// arrived). Only tours of the signed-in account: the runner syncs no other.
+/// The tours and flights a round took from the server (changed, new, deleted,
+/// or files arrived; a flight also when one of its recordings did). Only those
+/// of the signed-in account: the runner syncs no other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToursTaken {
     pub tracks: Vec<Uuid>,
@@ -70,7 +71,7 @@ pub async fn sync_now(handle: AppHandle) -> CommandResult<()> {
     .await
 }
 
-/// The state of every tour and route of the open account, by its id.
+/// The state of every tour, flight and route of the open account, by its id.
 #[tauri::command]
 pub async fn sync_states(handle: AppHandle) -> CommandResult<HashMap<Uuid, SyncState>> {
     blocking(handle, |handle| {

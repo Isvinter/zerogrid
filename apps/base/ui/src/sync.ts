@@ -29,7 +29,7 @@ export function syncBacklogText(backlog: SyncBacklog): string {
     .join(" · ");
 }
 
-/** The sign of a tour in the list, with its tooltip; `null` for none (no account, a flight). */
+/** The sign of a tour, flight or route in a list, with its tooltip; `null` for none (no account). */
 export function syncBadge(state: SyncState | undefined): HTMLElement | null {
   if (state === undefined) return null;
   const badge = document.createElement("span");

@@ -262,6 +262,8 @@ export interface FlightDetail {
   recordings: RecordingInfo[];
   data: FlightData | null;
   profile: FlightProfilePoint[];
+  /** The server's state of the flight still waits for recordings to arrive. */
+  pending: boolean;
 }
 
 export interface TrackDetail {
@@ -786,7 +788,7 @@ export interface SyncStatus {
 
 export type SyncState = "synced" | "waiting" | "incomplete" | "error";
 
-/** The state of each tour of the open account, by its id. */
+/** The state of each tour, flight and route of the open account, by its id. */
 export type SyncStates = Record<string, SyncState>;
 
 /** What of the open account is not at the server yet. */

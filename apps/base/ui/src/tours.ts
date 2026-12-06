@@ -95,7 +95,7 @@ interface ImportResult {
   reasons: string[];
 }
 
-/** What one read of the list brings: the tours and flights, and the sync state of the tours. */
+/** What one read of the list brings: the tours and flights, and their sync states. */
 interface ListRead {
   overview: ToursOverview;
   states: SyncStates;
@@ -232,9 +232,9 @@ export class ToursPanel {
     },
     (read) => this.applyRead(read),
   );
-  /** Whether an account is open: only then do tours have a sign of their sync state. */
+  /** Whether an account is open: only then do tours and flights have a sign of their sync state. */
   private syncing = false;
-  /** The sync state of each tour of the open account, read with the list. */
+  /** The sync state of each tour and flight of the open account, read with the list. */
   private states: SyncStates = {};
   /** Numbers the reads of the states; an older one does not replace a newer one. */
   private statesRead = 0;
@@ -387,7 +387,7 @@ export class ToursPanel {
     await this.refresh();
   }
 
-  /** Whether the open account syncs its tours: without one, no tour has a sign. */
+  /** Whether the open account syncs its tours and flights: without one, none has a sign. */
   setSyncing(on: boolean): void {
     if (on === this.syncing) return;
     this.syncing = on;
@@ -934,7 +934,9 @@ export class ToursPanel {
       notes: amount("notes", detail.media.length - photos),
     });
     const more = originals > 0 ? ` ${t("flights.delete.originals", { originals: amount("originals", originals) })}` : "";
-    if (!(await this.confirm(question + more))) return;
+    // With an account, the deletion goes to the server and from there to Sky.
+    const everywhere = this.syncing && isFlight(detail.record) ? ` ${t("flights.delete.everywhere")}` : "";
+    if (!(await this.confirm(question + more + everywhere))) return;
     for (const handler of this.deleteHandlers) if (!(await handler.before(id))) return;
     await api.trackDelete(id);
     // Gone from the list at once, also if reading it again fails.
@@ -1232,8 +1234,8 @@ export class ToursPanel {
         text.className = "text";
         text.append(title, meta);
         line.append(text);
-        // Flights are not synced yet: they have no sign.
-        const badge = isFlight(item.record) ? null : syncBadge(this.states[id]);
+        // Without an account there are no states, and no tour or flight has a sign.
+        const badge = syncBadge(this.states[id]);
         if (badge) line.append(badge);
         line.addEventListener("click", this.action(() => this.select(id)));
         if (!this.hasBox(item)) {

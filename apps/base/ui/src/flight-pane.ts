@@ -1,6 +1,8 @@
 /**
  * The area below the map for a flight with a track: its altitude profile and
- * data, and its photos. It can be collapsed to its header line.
+ * data, and its photos. It can be collapsed to its header line. A flight whose
+ * recording is still being fetched by the synchronisation has the area too,
+ * with a line saying so instead of its data.
  */
 import type { FlightData, FlightProfilePoint, LatLon, TrackDetail } from "./api";
 import { climb, distance, elevation, hours, renderRows, speed } from "./format";
@@ -24,7 +26,8 @@ type PaneTab = "data" | "photos";
 const TABS: PaneTab[] = ["data", "photos"];
 
 interface Content {
-  data: FlightData;
+  /** `null` while the recording is still being fetched. */
+  data: FlightData | null;
   profile: FlightProfilePoint[];
   hasPhotos: boolean;
 }
@@ -81,7 +84,7 @@ function dataRows(data: FlightData): [MessageKey, string][] {
 }
 
 export class FlightPane {
-  /** What is shown of the open flight; `null` if it is none with a track. */
+  /** What is shown of the open flight; `null` if it is none with a track or one being fetched. */
   private content: Content | null = null;
   private id: string | null = null;
   private active = false;
@@ -143,10 +146,12 @@ export class FlightPane {
   }
 
   private contentOf(detail: TrackDetail | null): Content | null {
-    if (!detail?.flight?.data || detail.flight.profile.length === 0) return null;
+    if (!detail?.flight) return null;
     if (!isFlight(this.tours.item(detail.record.id)?.record ?? detail.record)) return null;
-    const { data, profile } = detail.flight;
-    return { data, profile, hasPhotos: detail.media.some(({ record }) => record.kind === "photo") };
+    const { data, profile, pending } = detail.flight;
+    const hasPhotos = detail.media.some(({ record }) => record.kind === "photo");
+    if (data && profile.length > 0) return { data, profile, hasPhotos };
+    return pending ? { data: null, profile: [], hasPhotos } : null;
   }
 
   private stopStaying(): void {
@@ -168,12 +173,12 @@ export class FlightPane {
   }
 
   private renderData({ data, profile }: Content): void {
-    renderRows($("flight-values"), dataRows(data));
+    renderRows($("flight-values"), data ? dataRows(data) : []);
     const chart = $("flight-chart");
-    if (profile.every(({ ele }) => ele === null)) {
+    if (data === null || profile.every(({ ele }) => ele === null)) {
       const none = document.createElement("p");
       none.className = "hint";
-      none.textContent = t("pane.no_altitude");
+      none.textContent = t(data === null ? "pane.pending" : "pane.no_altitude");
       chart.replaceChildren(none);
       return;
     }
