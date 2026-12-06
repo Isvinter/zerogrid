@@ -20,6 +20,13 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
   **vorher `~/zerogrid-server` und den Datenordner von Base sichern**. Der erste Abgleich mit
   Routen lädt alle Routen beider Geräte auf den Server, und Löschungen gehen danach an alle
   Geräte.
+- **Ein Test mit Kopien braucht den iOS-Simulator oder ein Trail, dessen Daten weg dürfen. Das
+  echte iPhone trifft nur den echten Server.** Die Daten von Trail lassen sich nicht kopieren,
+  und das iPhone merkt sich, was es schon gesendet hat. Diese Merker gelten für den Server, an
+  den es gesendet hat: Routen und Touren, die es nur an die Kopie geschickt hat, hält es für
+  gesendet, und sie kämen nie am echten Server an. Nichts würde das anzeigen.
+- **Das iPhone selbst hat keine Sicherung** außer einem Backup des ganzen Geräts. Migration 11
+  lässt sich auf dem iPhone nicht zurücknehmen.
 - **Migration 11 läuft beim ersten Start** des neuen Base und des neuen Trail. Sie ergänzt nur
   (eine Spalte für den Stand der Routen am Server); vorhandene Zeilen ändern sich nicht. Ein
   älteres Base oder Trail startet danach auf diesen Daten nicht mehr, deshalb die Sicherung.
@@ -30,6 +37,16 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
   verloren; es ist nur ein kleiner zusätzlicher Download je solcher Route.
 - **Eine früher in Trail gelöschte Route, die in Base noch steht, kommt zurück** (Prüfung 3).
   Sie muss in Trail noch einmal gelöscht werden, wenn sie weg soll; dann ist sie auch in Base weg.
+- **Umgekehrt genauso: Eine früher in Base gelöschte Route, die Trail noch hat, steht danach
+  wieder in Base.** Mit vielen alten Routen in Base ist das die Richtung, die man eher sieht.
+  Was weg soll, danach noch einmal löschen; dann ist es überall weg.
+- **Kopien „… (Desktop)“ aus früheren Übernahmen sind eigene Routen** und erscheinen nach dem
+  ersten Abgleich auch in Base, neben der Route, von der sie einmal kamen. Das sind keine
+  doppelt übertragenen Routen.
+- **Zweites Konto im selben Base:** Eine Route, die beide iPhones früher aus Base übernommen
+  haben, bleibt in Base bei dem Konto, das sie zuerst abgeglichen hat, und erscheint in Base
+  nicht für das zweite. Verloren geht nichts (sie bleibt auf dem zweiten iPhone und am Server);
+  wie das einmal aussehen soll, wird später entschieden.
 - Das Repository ist öffentlich: in Fehlerberichten keine echten Namen, Adressen oder Schlüssel;
   als Beispielnamen `alex` und `kim`.
 
@@ -115,11 +132,12 @@ haben und die Prüfliste unten durch ist. Gemerged wird erst danach.
     einmal speichern“.
   - Solange eine Runde behandelt wird, die Routen übernommen hat (auch andere als die geladene),
     oder eine Route geladen bzw. vom Desktop übernommen wird, ist „Speichern“ aus. Ein schon im
-    Namensdialog bestätigtes „Speichern“ wartet bis zum Ende der Runde. Es wird dann nur
-    ausgeführt, wenn der Planer noch für dieselbe Route steht. Wurde inzwischen eine Route
-    geladen oder vom Desktop übernommen, eine neue begonnen, die Route von der Runde losgelöst
-    oder das Konto gewechselt, entfällt es: nichts wird geschrieben und nichts als gespeichert
-    gemeldet. Während eines Ladens bestätigt, entfällt es ebenfalls. Runden werden eine nach der anderen behandelt.
+    Namensdialog bestätigtes „Speichern“ wartet bis zum Ende der Runde. Hat die Runde die Route
+    losgelöst, legt es eine neue Route an und sagt das („… Deine Fassung ist als neue Route
+    gespeichert.“, auch nach „… gelöscht.“). Wurde inzwischen eine Route geladen oder vom
+    Desktop übernommen, eine neue begonnen oder das Konto gewechselt, entfällt es: nichts wird
+    geschrieben und nichts als gespeichert gemeldet. Während eines Ladens bestätigt, entfällt
+    es ebenfalls. Runden werden eine nach der anderen behandelt.
 - **`Plan/RoutesList.swift`:** jede Zeile zeigt das Zeichen ihres Abgleichs, dieselbe Ansicht
   `SyncBadge` wie bei den Touren, neben dem Knopf der Zeile (Haken „Am Server“, Pfeil „Wird hochgeladen“, „Dateien noch nicht
   vollständig“, „Abgleich fehlgeschlagen – siehe Konto“); ohne Konto keines. „Vom Desktop
@@ -149,6 +167,9 @@ Linux-Build erzeugt):
 | `detach_planned_route()` | `detachPlannedRoute()` |
 | `saved_routes()` | `savedRoutes() throws -> [SavedRoute]` |
 | `SavedRoute.sync` | `sync: String` (`""`, `synced`, `waiting`, `incomplete`, `error`), letztes Feld |
+| `save_route(name, shown)` | `saveRoute(name: String, shown: PlanInput) throws -> SavedRoute` (neuer Parameter `shown`) |
+| `save_route_as_new(name, shown)` | `saveRouteAsNew(name: String, shown: PlanInput) throws -> SavedRoute` (neuer Parameter `shown`) |
+| `CoreError::PlanNotShown` | `CoreError.PlanNotShown(message: String)` (neu) |
 
 ## Schritte auf dem Mac
 
@@ -161,7 +182,8 @@ Linux-Build erzeugt):
 3. **Tests.** `scripts/test.sh` ganz (Unit- und UI-Tests). Die vorhandenen müssen weiter bestehen;
    ohne Konto darf sich nichts geändert haben (auch „Vom Desktop übernehmen“ ist ohne Konto da).
 4. **Server:** der laufende, unverändert, oder ein Testserver mit einer Kopie von
-   `~/zerogrid-server`. Base und Trail melden sich am selben Konto an (z. B. `alex`).
+   `~/zerogrid-server` (dann nur mit dem Simulator oder einem Wegwerf-Trail, siehe
+   Vorbereitung). Base und Trail melden sich am selben Konto an (z. B. `alex`).
 
 ## Prüfliste
 
@@ -170,7 +192,7 @@ sehen war).
 
 1. Bauen auf dem Mac; was der Übersetzer meldet, zurückgeben.
    - Ergebnis:
-2. Nach dem ersten Start und einer Runde stehen alle Routen aus Base in Trail, jede einmal, mit Zeichen „am Server“; in Base stehen alle Routen aus Trail.
+2. Nach dem ersten Start und einer Runde stehen alle Routen aus Base in Trail, jede Route einmal, mit Zeichen „am Server“; in Base stehen alle Routen aus Trail. Kopien „… (Desktop)“ aus früheren Übernahmen zählen als eigene Routen und stehen neben ihrer Vorlage; in Base früher gelöschte Routen, die Trail noch hatte, sind wieder da.
    - Ergebnis:
 3. Eine Route, die früher in Trail gelöscht wurde und in Base noch besteht, ist in Base weiter da und in Trail wieder da.
    - Ergebnis:
@@ -217,9 +239,9 @@ sehen war).
   geladen ist (Haken), mit dem Hinweis „… Deine Fassung ist als neue Route gespeichert.“ Die
   Route aus Base bleibt unverändert. Ein im Namensdialog bestätigtes „Speichern“ während
   eines Ladens oder einer Übernahme vom Desktop wird nicht ausgeführt (der Knopf ist dann aus);
-  dann einfach noch einmal speichern. Dasselbe gilt für ein „Speichern“, das auf eine Runde
-  gewartet hat, wenn die Runde die Route losgelöst hat: Der Hinweis sagt dann, dass
-  „Speichern“ die eigene Fassung als neue Route anlegt.
+  dann einfach noch einmal speichern. Ein „Speichern“, das auf eine Runde gewartet hat, legt
+  eine neue Route an, wenn die Runde die Route losgelöst hat (geändert oder gelöscht auf dem
+  anderen Gerät), mit dem Hinweis „… Deine Fassung ist als neue Route gespeichert.“
 - **Nach „Abmelden → Vom iPhone löschen“** liest der Planer die Liste neu; eine geladene Route,
   die dabei verschwunden ist, bleibt auf dem Bildschirm. Der Kern vergisst dabei nicht, welche
   Route geladen war (so schon seit Meilenstein 2). Was „Speichern“ danach tut, bitte einmal

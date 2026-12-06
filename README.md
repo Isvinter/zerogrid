@@ -702,7 +702,7 @@ Server; dort muss genug Platz sein.
 **Erster Abgleich vorhandener Daten** (Touren, die schon vor der Anmeldung auf mehreren Geräten
 lagen, etwa direkt an Base gesendet):
 
-- Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück. Das gilt auch für Routen beim ersten Abgleich mit Routen: eine früher auf dem iPhone gelöschte Route, die in Base noch steht, kommt aufs iPhone zurück.
+- Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück. Das gilt auch für Routen beim ersten Abgleich mit Routen: eine früher auf dem iPhone gelöschte Route, die in Base noch steht, kommt aufs iPhone zurück, und eine früher in Base gelöschte Route, die das iPhone noch hat, steht wieder in Base.
 - Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
 - Liegt dieselbe Aufzeichnung auf zwei Geräten mit verschieden genauen Punkten (etwa nach direktem Senden an Base), behält das Gerät mit den reicheren Punkten sie und lädt sie hoch; das andere bekommt sie. Die frühere Anlagezeit bleibt.
 
