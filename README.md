@@ -250,7 +250,9 @@ behauptet das nirgends.
   nicht die anderen Aufzeichnungen des Flugs (jede kommt mit ihrer eigenen Datei zurück; dann kann
   Base fragen, ob es derselbe Flug ist).
 
-Die Sicherung der Flüge steht bei den Daten oben.
+Die Sicherung der Flüge steht bei den Daten oben. Mit einem Konto gleicht Base die Flüge mit dem
+Server und mit Sky ab (siehe [Flüge im Abgleich](#flüge-im-abgleich)); das ersetzt keine
+Sicherung.
 
 ## Offline-Karten
 
@@ -564,10 +566,10 @@ wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-tim
 
 ### Konten
 
-Mit dem Eintrag `data` richtet der Server Konten und den Abgleich der Touren und Routen ein;
+Mit dem Eintrag `data` richtet der Server Konten und den Abgleich der Touren, Routen und Flüge ein;
 ohne ihn bleibt er eine reine Kartenbibliothek. Im Ordner `data` liegt die SQLite-Datenbank
 `zerogrid.sqlite` mit Nutzern, Geräten und den abgeglichenen Einträgen (Touren, Fotos, Notizen,
-Routen). Unter `data/files/<Nutzer>/` liegen die Dateien dazu (Trackpunkte, Fotos, Routenpläne), benannt nach ihrer
+Routen, Aufzeichnungen und Flugbuch). Unter `data/files/<Nutzer>/` liegen die Dateien dazu (Trackpunkte, Fotos, Routenpläne, IGC-Dateien), benannt nach ihrer
 SHA-256; unter `data/incoming/` liegen angefangene Uploads. Datenbank und Dateien gehören
 zusammen: **Zu sichern ist der Ordner `data` als Ganzes**, nie nur die Datenbank oder nur die
 Dateien (am sichersten kopiert man ihn, während der Server gestoppt ist).
@@ -658,15 +660,16 @@ lässt sich das Übernommene nicht mehr öffnen (siehe [Konten](#konten)).
 
 ### Abgleich
 
-Ist ein Konto angemeldet, gleicht Base dessen Touren und Routen von selbst mit dem Server ab: jede Minute,
+Ist ein Konto angemeldet, gleicht Base dessen Touren, Routen und Flüge von selbst mit dem Server ab: jede Minute,
 3 Sekunden nach einer Änderung hier und ohne Server alle 30 Sekunden bis 15 Minuten wieder. Was
-ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hierher und umgekehrt.
+ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt so hierher und umgekehrt.
 
 - **Was abgeglichen wird:** Touren mit Namen, Track, Abschnitten, Fotos und Notizen (auch
-  Sprachnotizen) und gespeicherte Routen mit Namen und Plan, auch das Löschen. Base holt alle
-  Fotos und Sprachnotizen selbst. Eine Route erscheint auf einem anderen Gerät erst, wenn ihr
-  Plan dort angekommen ist.
-- **Was noch nicht:** Flüge bleiben auf diesem Rechner und haben kein Zeichen.
+  Sprachnotizen), gespeicherte Routen mit Namen und Plan und Flüge (siehe
+  [Flüge](#flüge-im-abgleich)), auch das Löschen. Base holt alle Fotos und Sprachnotizen selbst.
+  Eine Route erscheint auf einem anderen Gerät erst, wenn ihr Plan dort angekommen ist.
+- **Was nicht:** das Startguthaben des Flugbuchs („Ändern“ bei der Summe) ist eine Einstellung
+  dieses Rechners; auf einer neuen Base ist es neu einzutragen. Trail sieht keine Flüge.
 - **Routen:** Dafür braucht es kein neues Serverprogramm, aber Base und Trail müssen beide in der
   neuen Version laufen, damit Routen zwischen ihnen wandern. Ist die Route, die gerade im Planer
   geladen ist, anderswo geändert worden, zeigt der Planer den neuen Plan, solange hier nichts an
@@ -680,7 +683,7 @@ ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hi
   noch zu tun ist („2 Dateien werden noch geholt“ …) und wie viele Einträge ein Problem haben
   („1 Eintrag mit Problem – „Jetzt abgleichen“ versucht es erneut“). **Jetzt abgleichen** gleicht
   sofort ab und versucht dabei auch Dateien wieder, die nicht geholt werden konnten.
-- **Zeichen in der Liste:** rechts in der Zeile jeder Tour und jeder Route, mit Tooltip: Haken „Am Server“, Pfeil
+- **Zeichen in der Liste:** rechts in der Zeile jeder Tour, jedes Flugs und jeder Route, mit Tooltip: Haken „Am Server“, Pfeil
   nach oben „Wird hochgeladen“, Wolke mit Pfeil „Dateien noch nicht vollständig“, Ausrufezeichen
   „Abgleich fehlgeschlagen – siehe Konto“. Ohne Konto gibt es keine Zeichen.
 - **Gleichzeitig geändert:** Eine Tour lädt sich in der Liste und in der Ansicht neu, ohne dass
@@ -694,7 +697,7 @@ ein anderes Gerät desselben Kontos (Base oder Trail) geändert hat, kommt so hi
 - **Konto entfernen:** **Konto → Dieses Konto von diesem Rechner entfernen** fragt nach dem
   Passwort und löscht dann alle Touren, Routen und Flüge des Kontos von diesem Rechner; was am
   Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog vorher, was dabei
-  verloren geht (Flüge immer, sie werden noch nicht abgeglichen).
+  verloren geht (etwa „2 Flüge“).
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
 Server; dort muss genug Platz sein.
@@ -705,6 +708,60 @@ lagen, etwa direkt an Base gesendet):
 - Löschungen von vor dem ersten Abgleich werden nicht übertragen; was auf einem anderen Gerät noch liegt, kommt zurück. Das gilt auch für Routen beim ersten Abgleich mit Routen: eine früher auf dem iPhone gelöschte Route, die in Base noch steht, kommt aufs iPhone zurück, und eine früher in Base gelöschte Route, die das iPhone noch hat, steht wieder in Base.
 - Fotos, die schon auf beiden Geräten liegen, werden nicht neu übertragen.
 - Liegt dieselbe Aufzeichnung auf zwei Geräten mit verschieden genauen Punkten (etwa nach direktem Senden an Base), behält das Gerät mit den reicheren Punkten sie und lädt sie hoch; das andere bekommt sie. Die frühere Anlagezeit bleibt.
+- Flüge, die schon in Sky und in Base liegen (früher direkt gesendet oder als Datei importiert), bleiben je ein Flug; im Flugbuch ändert sich nichts. Ein Flug, der früher in Base gelöscht wurde und dessen Datei noch in Sky liegt, steht danach wieder in Base; was weg soll, noch einmal löschen.
+
+#### Flüge im Abgleich
+
+Am Server liegen von einem Flug die originalen IGC-Dateien (Aufzeichnungen) und sein Eintrag im
+Flugbuch. Den Track und die Flugdaten bildet jede Base selbst aus der gewählten Aufzeichnung; der
+Track wird nie übertragen. Dafür braucht es kein neues Serverprogramm, aber Base in der neuen
+Version (Schema 12).
+
+- **Base:** Eine Aufzeichnung vom Server nimmt Base auf wie eine importierte Datei, mit denselben
+  Rückfragen („derselbe Flug?“). Eintrag im Flugbuch (Felder, Aufzeichnungen, gewählte
+  Aufzeichnung), Fotos und Notizen eines Flugs wandern zwischen den Bases eines Kontos. Was Base
+  aus einer Datei importiert, geht an den Server und von dort auch an Sky. Ist die Aufzeichnung
+  eines offenen Flugs noch nicht da, steht unter der Karte „Die Aufzeichnung wird noch geholt …“.
+- **Löschen in Base** löscht den Flug überall, auch in Sky; die Rückfrage sagt dann „Er wird auch
+  am Server und in Sky gelöscht.“
+- **Sky** (Einstellungen → **Konto**, unter „ZeroGrid Server“; der Abschnitt erscheint, wenn der
+  Server dort Konten hat): anmelden mit Anmeldename und Passwort, mit **Code scannen** (QR-Code
+  aus „Gerät hinzufügen“ in Base, nur auf dem iPhone) oder über **Einladungscode**: mit „Neues
+  Passwort“ eine Einladung, ohne Passwort ein Code aus „Gerät hinzufügen“. Liegen schon Flüge mit
+  erkanntem Start auf dem Gerät, fragt Sky danach, z. B. „Die 12 Flüge auf diesem Gerät gehören künftig zum Konto
+  ‚Alex‘ und werden mit dem Server abgeglichen.“; „Nein“ meldet das Gerät wieder ab. Nennt ein
+  Code einen anderen Server als den eingetragenen, fragt Sky „Server … verwenden?“.
+- **Was Sky abgleicht:** jeden lesbaren Flug mit erkanntem Start, in beide Richtungen, auch Flüge,
+  die Base aus einer Datei hat. Ein Flug ohne erkannten Start bleibt „– nicht abgeglichen“ und
+  lässt sich wie bisher einzeln an Base senden. Mit Konto steht bei jedem Flug „✓ abgeglichen“,
+  „↑ wartet“, „– nicht abgeglichen“ oder „! Problem“, neben dem Stand des Sendens an Base.
+- **Wann Sky abgleicht:** nur, wenn Sky gestoppt ist: beim Öffnen, bei der Rückkehr in den
+  Vordergrund, nach „Stop“, nach dem Löschen und alle 60 Sekunden, solange die App offen ist; nach
+  Fehlern in wachsenden Abständen bis 10 Minuten. **Start** und der Wechsel in den Hintergrund
+  brechen eine Runde sofort ab. **Jetzt abgleichen** gleicht sofort ab (im Flug: „Abgleich nur,
+  wenn Sky gestoppt ist“). Der Stand steht unter dem Namen, etwa „✓ abgeglichen vor 2 Minuten“,
+  „Server nicht erreichbar“ oder „Dieses Gerät wurde abgemeldet“.
+- **Löschen in Sky** löscht den Flug überall, auch im Flugbuch in Base („Noch einmal tippen:
+  löscht den Flug überall, auch im Flugbuch in Base.“). Hat der Flug in Base noch eine zweite
+  Aufzeichnung, bleibt er dort mit ihr; ein von Hand eingetragener Flug bleibt ohne Track.
+  Verschwindet eine Datei anders (Dateien-App, Backup), ist das keine Löschung: Sky holt sie
+  wieder.
+- **Abmelden** in Sky (zweimal tippen) lässt alle Flüge auf dem Gerät. Danach kann sich auch ein
+  anderes Konto anmelden. Eine andere Adresse unter „ZeroGrid Server“ meldet Sky ebenfalls ab.
+- Das Senden an Base mit Kopplung bleibt daneben, wie unter [Touren von Trail empfangen](#touren-von-trail-empfangen) beschrieben.
+
+#### Was zu sichern ist
+
+- **Server:** der Ordner `data` als Ganzes (siehe [Konten](#konten)). Dort liegen jetzt auch die
+  IGC-Dateien und das Flugbuch.
+- **Base:** der ganze Datenordner (siehe „Backup“ unter [Bauen und starten](#bauen-und-starten)),
+  mit Datenbank, `media/` und `flights/`. Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
+- **Sky:** Die Flüge bleiben IGC-Dateien im Ordner `flights` (Dokumente der App, in der App
+  „Dateien“ sichtbar) und sind im Backup des iPhones. Der Ordner `sync` mit Konto und Stand des
+  Abgleichs ist wie `transfer` absichtlich **nicht** im Backup, weil dort der Zugang des Geräts
+  liegt. Das schadet nicht: Nach dem Zurückspielen eines Backups ist Sky abgemeldet, man meldet
+  sich neu an, und Sky erkennt die Flüge am Inhalt wieder. Nichts wird doppelt, nichts wird am
+  Server oder in Base gelöscht.
 
 Selbsttest mit einem Testserver (nur Debug-Programme, eigene Wegwerf-Ordner, freier Port):
 
