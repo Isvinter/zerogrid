@@ -201,7 +201,7 @@ private struct RootView: View {
             account.onChanged = { [weak tracks, weak sync, weak plan] in
                 sync?.refresh()
                 tracks?.accountChanged()
-                plan?.refreshRoutes()
+                plan?.accountChanged()
             }
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync)

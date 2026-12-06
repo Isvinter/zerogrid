@@ -184,8 +184,9 @@ final class PlanController: ObservableObject {
     @Published private(set) var handlingRound = false
     /// Routes of rounds told while one is being handled; handled next.
     private var waitingRounds: [String] = []
-    /// A "save" asked for while a round was being handled.
-    private var heldSave: (name: String, asNew: Bool, clicked: String?)?
+    /// A "save" asked for while a round was being handled, with `op` then:
+    /// it runs after the round only if nothing decided anew meanwhile.
+    private var heldSave: (name: String, asNew: Bool, op: Int)?
     /// Counts what decides anew which route the planner stands for: loading,
     /// saving, a new route, a takeover, letting a route go. An answer of the
     /// core that comes after such a step does not set the loaded route.
@@ -555,18 +556,15 @@ final class PlanController: ObservableObject {
     /// shown yet, or a plan asked here that it dropped), the screen is planned
     /// again, which lets such a route go in the core, and saved once more.
     func save(name: String, asNew: Bool) {
-        save(name: name, asNew: asNew, clicked: loaded?.id)
-    }
-
-    /// `clicked`: the route loaded when "save" was tapped.
-    private func save(name: String, asNew: Bool, clicked: String?) {
         // The button is off then; the planner is about to show another route.
         guard !replacing else { return }
-        // A round of the loaded route is being handled: the save follows once it is.
+        // A round is being handled: the save follows once it is.
         guard !handlingRound else {
-            heldSave = (name: name, asNew: asNew, clicked: clicked)
+            heldSave = (name: name, asNew: asNew, op: op)
             return
         }
+        // The route the user saves over.
+        let clicked = loaded?.id
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.isEmpty ? defaultName : trimmed
         op += 1
@@ -668,6 +666,12 @@ final class PlanController: ObservableObject {
         }
     }
 
+    /// Another account, or none: a "save" that waits was meant for the account before.
+    func accountChanged() {
+        heldSave = nil
+        refreshRoutes()
+    }
+
     private func took(_ routes: [SavedRoute]) {
         if routes != self.routes { self.routes = routes }
         if let loaded, let fresh = routes.first(where: { $0.id == loaded.id }), fresh != loaded { self.loaded = fresh }
@@ -712,6 +716,9 @@ final class PlanController: ObservableObject {
     }
 
     /// A round is handled: the next one, else a "save" that waited for it.
+    /// Not if the planner stands for another route than when it was asked
+    /// for (one loaded or taken over, a new one begun, the route let go by
+    /// the round): it is dropped, the user sees what happened and saves again.
     private func roundHandled() {
         guard waitingRounds.isEmpty else {
             let ids = waitingRounds
@@ -719,10 +726,9 @@ final class PlanController: ObservableObject {
             return handleRound(ids)
         }
         handlingRound = false
-        if let held = heldSave {
-            heldSave = nil
-            save(name: held.name, asNew: held.asNew, clicked: held.clicked)
-        }
+        guard let held = heldSave else { return }
+        heldSave = nil
+        if held.op == op { save(name: held.name, asNew: held.asNew) }
     }
 
     /// `id`: the loaded route if the round took it. `routes` is nil if the list could not be read.
