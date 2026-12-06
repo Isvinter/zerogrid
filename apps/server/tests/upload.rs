@@ -537,7 +537,13 @@ fn dropped_put_releases_the_file() {
         let reply = server.put(V1, "basemap.pmtiles", received, &data[received as usize..]);
         let accepted = reply.status == 200;
         if !accepted {
-            assert_eq!(reply.json()["error"], "upload_busy", "{}", text(&reply));
+            // Bytes of the dropped PUT may still arrive between asking and sending.
+            let error = reply.json()["error"].clone();
+            assert!(
+                error == "upload_busy" || error == "wrong_offset",
+                "{}",
+                text(&reply)
+            );
         }
         rest = Some(reply);
         accepted
