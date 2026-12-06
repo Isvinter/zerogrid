@@ -653,6 +653,101 @@ Meilenstein 4, weil sie vorher nichts bewirken würde.
     ersten Abgleich mit Routen noch einmal**, weil das Übernehmen den Text des Plans anders
     schreibt als Base. Verloren geht dabei nichts.
 
+## Beim Planen von Meilenstein 4 ergänzt (2026-12-06)
+
+Plan: `docs/superpowers/plans/2026-12-06-flug-abgleich-meilenstein-4.md`. Übergabe für den Test
+auf Mac und iPhone: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md`.
+
+1. **Der Track eines Flugs wird nie übertragen.** Am Server liegen die IGC-Dateien und der
+   Flugbuch-Eintrag; jede Base bildet Track und Flugdaten selbst aus der gewählten Datei. Trail
+   sieht Flüge weiterhin nicht.
+2. **Nur „Löschen“ in Sky löscht überall.** Verschwindet eine Datei am Handy anders (Dateien-App,
+   Backup), holt Sky sie wieder.
+3. **Löschen in Base löscht den Flug auch am Handy**, nicht nur umgekehrt (überall derselbe
+   Stand); die Rückfrage in Base sagt das.
+4. **Löscht Sky eine von mehreren Aufzeichnungen eines Flugs, bleibt der Flug** mit der anderen;
+   mit der letzten geht er samt Flugbuch-Eintrag, außer er ist von Hand eingetragen.
+5. **Alte Löschungen gelten nicht nachträglich:** Ein Flug, der vor diesem Meilenstein in Base
+   gelöscht wurde und dessen Datei noch in Sky liegt, kommt beim ersten Abgleich in Base zurück und
+   muss noch einmal gelöscht werden (dieselbe Regel wie bei Touren und Routen).
+6. **Sky holt alle Aufzeichnungen des Kontos**, auch solche, die Base aus einer Datei eines anderen
+   Geräts importiert hat.
+7. **Sky hat keinen Schalter „auch über Mobilfunk“** (anders als im Entwurf): Es überträgt nur
+   IGC-Dateien, und die gehen immer.
+8. **Abmelden in Sky lässt alle Flüge auf dem Gerät**; danach kann sich auch ein anderes Konto
+   anmelden, mit Rückfrage. (In Trail geht ein anderes Konto erst nach dem Löschen.)
+9. **Ein neuer Flug bekommt eine Kennung, die aus seiner Aufzeichnung folgt**, damit zwei Bases
+   desselben Kontos nicht zwei Flüge aus derselben Datei machen.
+10. **Fotos und Notizen an Flügen werden jetzt abgeglichen** (zwischen Bases; bisher ausgelassen).
+11. **Das Startguthaben des Flugbuchs wird nicht abgeglichen** (Einstellung); auf einer neuen Base
+    ist es neu einzutragen.
+12. **Dieselbe IGC-Datei in zwei Konten auf einem Rechner** bleibt nicht möglich (offen aus
+    Meilenstein 1): Beim zweiten Konto erscheint ein Eintrag mit Problem, verloren geht nichts. Die
+    Zerlegung der Kennungen je Besitzer brauchte einen Umbau der Tabelle und lohnt für diesen Fall
+    nicht.
+13. **Der Server bleibt unverändert**; er muss für diesen Meilenstein nicht neu gebaut werden.
+14. **Beim ersten Start der neuen Version holt jedes Gerät einmal alles neu** (wie bei den
+    Routen); das lädt keine Datei neu.
+15. **Sky gleicht alle 60 s ab, solange es offen und gestoppt ist**, sonst bei Öffnen, Rückkehr,
+    „Stop“ und Löschen; nie im Flug.
+
+### Beim Bauen anders entschieden oder ergänzt
+
+16. **Migration 12 hat eine kleine Tabelle mehr, `sync_awaited`:** Aufzeichnungen, die Base vom
+    Server erwartet, deren Datei aber noch nicht hier ist. Ein Problem eines solchen Eintrags
+    steht in dieser Zeile.
+17. **Die Abgleich-Stufe 3 (`SYNC_LEVEL`) kam zusammen mit den Aufzeichnungen**; sie löst das eine
+    Neuholen aller Einträge aus (Punkt 14).
+18. **Fotos und Notizen an Flügen nennen beim Abgleich immer einen festen Abschnitt**, dessen
+    Kennung aus dem Flug folgt (`section_id_of`). Ein Flug hat höchstens einen Abschnitt, und
+    ältere Flüge haben zufällige Kennungen für ihn; so passen sie auf jeder Base zusammen. Keine
+    gespeicherte Zeile ändert sich dafür. Bekommen Flüge einmal mehrere Abschnitte, muss diese
+    Zuordnung weg.
+19. **Ein beschädigtes Original wird nie gesendet** (andere Bytes unter dem Namen der
+    Aufzeichnung). Der Eintrag zeigt das Problem „Datei fehlt“ (`missing_file`), bis die Datei
+    noch einmal importiert wird.
+20. **In der Liste von Base zeigt ein Flug den schlechtesten Stand** seiner Teile (Problem vor
+    „wartet“ vor „unvollständig“), wie Touren.
+21. **Bekannt und so belassen:** Nennen am Server zwei Flüge dieselbe Aufzeichnung (zwei Bases
+    haben ohne Server verschieden zusammengelegt), können zwei Bases Verschiedenes zeigen, bis sich
+    einer der Flüge ändert. Verloren geht nichts.
+22. **Bekannt, selten:** Schreibt Base einen Flug, während ein Stand des Servers für ihn noch auf
+    seine Aufzeichnung wartet, sendet es die Aufzeichnungen dieses wartenden Stands. Ein Trennen
+    oder eine Antwort genau in diesem Fenster kann dabei verloren gehen.
+23. **Sky hat eine eigene Crate `sky-sync`** mit den Dateien `sync/account.json`,
+    `sync/state.json` und dem Ordner `sync/parts/` (angefangene Downloads) im Datenordner der App.
+    Der Ordner `sync` ist wie `transfer` vom iOS-Backup ausgenommen, weil dort der Zugang des
+    Geräts liegt. Die Flüge selbst bleiben Dateien in `flights` (Dokumente) und damit im Backup.
+24. **Konto in Sky ist ein Abschnitt der Einstellungen** unter „ZeroGrid Server“, keine eigene
+    Seite. Er erscheint, wenn der Server dort Konten hat oder Sky ein Konto hat, auch wenn der
+    Server gerade nicht erreichbar ist. Fragen stehen auf der Seite selbst (kein Dialog).
+25. **Ein Code, der einen anderen Server nennt als den eingetragenen,** fragt in Sky
+    „Server … verwenden?“ wie in Trail. „Verwenden“ trägt die Adresse unter „ZeroGrid Server“ ein.
+    Eine andere Adresse dort meldet ein vorhandenes Konto in Sky ab (die Flüge bleiben).
+26. **Die Seite fragt alle 10 s nach einer Runde;** ob eine fällig ist (60 s nach der letzten,
+    nach Fehlern länger, bis 10 Minuten), entscheidet `sky-sync`. Eine Datei vom Server, die sich
+    nicht als Flug lesen lässt oder nicht zu ihrer Kennung passt, holt eine regelmäßige Runde nicht
+    noch einmal. „Jetzt abgleichen“ versucht sie einmal je Tippen, ebenso eine Datei in Sky, die
+    sich einen Moment lang nicht lesen ließ.
+27. **Eine Löschung, die Sky macht, während der Server das Gerät abgemeldet hat,** geht nicht mit
+    in die nächste Anmeldung (der Stand beginnt dann leer). Der Flug kommt vom Server zurück.
+28. **Der Scanner von Sky (Swift, `VarioSensorsPlugin.swift`) lässt jetzt auch
+    `zerogrid://invite` und `zerogrid://login` durch**; sonst käme „Code scannen“ nie mit einem
+    Code zurück. Diese Zeile wurde unter Linux nicht übersetzt.
+29. **Die CI prüft `sky-sync` mit**, in den Zeilen für iOS und Android.
+30. **Ein Flug ohne erkannten Start, den das Konto schon hat** (früher einzeln an Base gesendet),
+    gehört in Sky zu seinem Eintrag und gilt als abgeglichen. Sky holt ihn nicht noch einmal und
+    legt keine zweite Datei daneben. Neue Einträge macht Sky weiterhin nur aus Flügen mit
+    erkanntem Start.
+31. **Bekannt, Grenze: die zweite Base vor der Base mit dem Flugbuch.** Gleicht eine neue Base
+    zuerst ab, macht sie aus den Aufzeichnungen eigene, leere Flüge. Gleicht danach die Base ab,
+    die das Flugbuch von vor diesem Meilenstein hat, gehen ihre Aufzeichnungen in diese leeren
+    Flüge: Flüge doppelt, der Track im einen, Felder und Fotos im anderen. Deshalb gilt: zuerst die
+    Base mit dem Flugbuch aktualisieren und einmal abgleichen lassen, erst danach eine zweite Base
+    anmelden. Eine Sperre dagegen im Code ist offen.
+32. **Beendet sich Sky, während die Rückfrage beim Anmelden offen ist,** meldet es sich beim
+    nächsten Start ab, bevor eine Runde läuft. Ohne „Ja“ geht kein Flug an das Konto.
+
 ## Offene Punkte für später
 
 - Teilen, Punkt senden, Standort (eigene Vorhaben; die Prüfung „darf dieser Nutzer diesen

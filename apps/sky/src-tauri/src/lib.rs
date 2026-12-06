@@ -15,6 +15,7 @@ mod share;
 #[cfg(desktop)]
 mod sim;
 mod smoke;
+mod sync;
 mod thermal_cache;
 mod thermal_layer;
 mod transfer_log;
@@ -107,8 +108,10 @@ struct StartInfo {
 // required here because the plugin call waits for work done on the main thread.
 #[tauri::command]
 async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, String> {
-    // The flight goes first: a send to Base ends on its own thread, not waited for.
+    // The flight goes first: a send to Base and a round of the synchronisation end on
+    // their own threads, not waited for.
     app.state::<send::Transfer>().gate.pause_for_start();
+    app.state::<sync::AccountSync>().gate.cancel();
     if state.session().is_some() {
         return Err("already running".to_owned());
     }
@@ -156,9 +159,10 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
         #[cfg(desktop)]
         _simulator: sim::Simulator::start(),
     });
-    // A send that began since the pause above (it checks the session under the same
-    // lock) is paused as well.
+    // A send or a round that began since the pause above (they check the session under
+    // the same lock) is stopped as well.
     app.state::<send::Transfer>().gate.pause_for_start();
+    app.state::<sync::AccountSync>().gate.cancel();
     drop(session);
 
     Ok(StartInfo {
@@ -374,9 +378,17 @@ fn get_map_server(app: AppHandle) -> String {
 }
 
 /// Saves the address of the ZeroGrid Server and returns it as stored; blank clears it.
+/// An account at another address is forgotten (the flights stay). `async`: that waits
+/// for the disk, which the main thread should not.
 #[tauri::command]
-fn set_map_server(app: AppHandle, source: String) -> Result<String, String> {
-    share::save_server(&app, &source)
+async fn set_map_server(app: AppHandle, source: String) -> Result<String, String> {
+    let stored = share::save_server(&app, &source)?;
+    let account = app.state::<sync::AccountSync>();
+    if let Some(sync) = account.get() {
+        account.gate.cancel();
+        sync.server_changed(&stored);
+    }
+    Ok(stored)
 }
 
 /// Regions on this device and, with `catalog`, on offer from the desktop and the
@@ -541,8 +553,15 @@ async fn flight_track(app: AppHandle, file_name: String) -> Result<Vec<TrackPoin
     flights::track(&dir, &file_name).map_err(|error| error.to_string())
 }
 
+/// Deletes a recorded flight; with an account the deletion goes everywhere (the page
+/// then starts a round).
 #[tauri::command]
 async fn delete_flight(app: AppHandle, file_name: String) -> Result<(), String> {
+    if let Some(sync) = app.state::<sync::AccountSync>().get() {
+        return sync
+            .delete_flight(&file_name)
+            .map_err(|error| error.to_string());
+    }
     let dir = flights_dir(&app).ok_or("no flights folder")?;
     flights::delete(&dir, &file_name).map_err(|error| error.to_string())
 }
@@ -667,6 +686,16 @@ pub fn run() {
             send::send_flights,
             send::cancel_send,
             send::refresh_flight_transfers,
+            sync::account_info,
+            sync::account_available,
+            sync::account_claim_count,
+            sync::account_sign_in,
+            sync::account_redeem_invite,
+            sync::account_scan_code,
+            sync::account_use_code,
+            sync::account_sign_out,
+            sync::account_sync,
+            sync::flight_sync_states,
             smoke::smoke_report,
             smoke::smoke_note,
             smoke::smoke_thermal_counts
@@ -684,18 +713,24 @@ pub fn run() {
             *app.state::<AppState>().interrupted() = session_marker::take_interrupted(app.handle());
             // The only outbox for the transfer folder, for the whole run.
             app.manage(send::Transfer::open(app.handle()));
+            // The only synchronisation of the flights folder, for the whole run.
+            app.manage(sync::AccountSync::open(app.handle()));
             send::keep_out_of_backup_on_start(app.handle());
             smoke::maybe_run(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
             // The app goes to the background: sending ends cleanly and goes on with
-            // the next tap.
+            // the next tap; a round of the synchronisation ends and goes on with the next.
             if let tauri::WindowEvent::Focused(false) = event
                 && window.label() == "main"
-                && let Some(transfer) = window.app_handle().try_state::<send::Transfer>()
             {
-                transfer.gate.pause_for_start();
+                if let Some(transfer) = window.app_handle().try_state::<send::Transfer>() {
+                    transfer.gate.pause_for_start();
+                }
+                if let Some(account) = window.app_handle().try_state::<sync::AccountSync>() {
+                    account.gate.cancel();
+                }
             }
         })
         .build(tauri::generate_context!())

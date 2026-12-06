@@ -176,11 +176,69 @@
         <small>
           Der eigene ZeroGrid Server, erreichbar über das VPN. Seine Regionen stehen mit
           denen von Base in der Liste; geladen wird jeweils die neueste. Leer lassen und
-          „Verbinden“ drücken entfernt ihn. Flüge gehen weiter nur an Base.
+          „Verbinden“ drücken entfernt ihn. Mit einem Konto (unten) gleicht Sky die Flüge
+          mit dem Server ab.
         </small>
       </div>
       <div class="row">
         <button id="connect-map-server" class="button">Verbinden</button>
+      </div>
+      <!-- Shown only if the server has accounts, or this device has one. -->
+      <div id="account" hidden>
+        <h3>Konto</h3>
+        <div id="account-signed-out">
+          <div class="setting">
+            <label for="account-login">Anmeldename</label>
+            <input id="account-login" type="text" autocomplete="username"
+              autocapitalize="off" autocorrect="off" spellcheck="false" />
+          </div>
+          <div class="setting">
+            <label for="account-password">Passwort</label>
+            <input id="account-password" type="password" autocomplete="current-password" />
+          </div>
+          <div class="row">
+            <button id="account-sign-in" class="button">Anmelden</button>
+          </div>
+          <div class="row account-gap">
+            <button id="account-scan" class="button" hidden>Code scannen</button>
+          </div>
+          <div class="setting">
+            <label for="account-code">Einladungscode</label>
+            <input id="account-code" type="text" autocapitalize="characters" autocorrect="off"
+              spellcheck="false" />
+          </div>
+          <div class="setting">
+            <label for="account-new-password">Neues Passwort</label>
+            <input id="account-new-password" type="password" autocomplete="new-password" />
+          </div>
+          <div class="row">
+            <button id="account-redeem" class="button">Einlösen</button>
+          </div>
+          <small class="hint">
+            Die Einladung kommt vom Betreiber des Servers. Ein Code von „Gerät hinzufügen“ in
+            ZeroGrid Base geht ohne Passwort.
+          </small>
+        </div>
+        <div id="account-question" hidden>
+          <p id="account-question-text"></p>
+          <p id="account-question-detail" class="hint" hidden></p>
+          <div class="row">
+            <button id="account-question-yes" class="button primary">Ja</button>
+            <button id="account-question-no" class="button">Nein</button>
+          </div>
+        </div>
+        <div id="account-signed-in" hidden>
+          <p id="account-name"></p>
+          <div class="row account-state">
+            <span id="account-status"></span>
+            <button id="account-sync-now" class="button">Jetzt abgleichen</button>
+          </div>
+          <p id="account-waiting" class="hint"></p>
+          <div class="row">
+            <button id="account-sign-out" class="button">Abmelden</button>
+          </div>
+        </div>
+        <p id="account-message" class="hint"></p>
       </div>
       <h3>Thermikkarte</h3>
       <div class="setting">

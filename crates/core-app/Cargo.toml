@@ -39,6 +39,8 @@ zip.workspace = true
 rusqlite.workspace = true
 zip.workspace = true
 png.workspace = true
+# Sky and Base at one server, in `tests/sync_sky_base.rs`.
+sky-sync.workspace = true
 zerogrid-server.workspace = true
 
 [lints]

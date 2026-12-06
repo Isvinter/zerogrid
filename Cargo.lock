@@ -780,6 +780,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sky-sync",
  "thiserror 2.0.21",
  "time",
  "ureq",
@@ -4444,6 +4445,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "sky-sync"
+version = "0.1.0"
+dependencies = [
+ "core-sync",
+ "core-transfer",
+ "flight-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+ "vario-engine",
+ "zerogrid-server",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5702,6 +5718,7 @@ version = "0.1.0"
 dependencies = [
  "airspace-store",
  "core-maps",
+ "core-sync",
  "core-transfer",
  "flight-core",
  "sensor-bridge",
@@ -5709,6 +5726,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sky-sync",
  "tauri",
  "tauri-build",
  "tauri-plugin-vario-sensors",

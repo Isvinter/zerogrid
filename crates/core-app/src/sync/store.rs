@@ -16,10 +16,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
-use core_sync::content::{MEDIA_FORMAT, ROUTE_FORMAT, TRACK_FORMAT};
+use core_sync::content::{
+    LOGBOOK_FORMAT, MEDIA_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
+};
 use core_sync::items::{
-    FileRef, KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_PLAN, ROLE_POINTS, ServerItem,
-    sha_hex,
+    FileRef, KIND_FLIGHT, KIND_MEDIA, KIND_RECORDING, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC,
+    ROLE_PLAN, ROLE_POINTS, ServerItem, sha_hex,
 };
 use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
@@ -31,9 +33,10 @@ use uuid::Uuid;
 use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
-use super::richer;
 use super::route::{self, route_plan_file};
+use super::{flight, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
+use crate::flights::files as originals;
 use crate::media::{is_media_path, remove_media_files_named};
 use crate::receive::sync_dir;
 use crate::routes::NewPlan;
@@ -61,6 +64,16 @@ pub(crate) struct AppStore {
     arrived: Vec<Uuid>,
     /// The routes whose entry or plan this round took.
     arrived_routes: Vec<Uuid>,
+    /// Base: recordings and the flight log are synchronised too.
+    flights: bool,
+    /// The recordings whose files arrived in this round.
+    arrived_recordings: Vec<Uuid>,
+    /// Whether taking a flight in this round set recordings waiting again,
+    /// to be settled after the round.
+    released: bool,
+    /// Changed entries of kinds this store does not send: left out of every
+    /// call of `changed` once found, so that no pass is spent on them again.
+    left_out: HashSet<Uuid>,
 }
 
 /// A store error for a full disk says only that, so that the runner can tell it.
@@ -81,20 +94,12 @@ fn err<E: Display + 'static>(e: E) -> StoreError {
     }
 }
 
-fn kind_of(kind: &str) -> Option<SyncKind> {
-    match kind {
-        KIND_TRACK => Some(SyncKind::Track),
-        KIND_MEDIA => Some(SyncKind::Media),
-        KIND_ROUTE => Some(SyncKind::Route),
-        _ => None,
-    }
-}
-
 /// The kind of entry a file of `role` belongs to.
 fn kind_of_role(role: &str) -> SyncKind {
     match role {
         ROLE_POINTS => SyncKind::Track,
         ROLE_PLAN => SyncKind::Route,
+        ROLE_IGC => SyncKind::Recording,
         _ => SyncKind::Media,
     }
 }
@@ -108,7 +113,53 @@ impl AppStore {
             max_file_bytes: MAX_FILE_BYTES,
             arrived: Vec::new(),
             arrived_routes: Vec::new(),
+            flights: false,
+            arrived_recordings: Vec::new(),
+            released: false,
+            left_out: HashSet::new(),
         }
+    }
+
+    /// Base: recordings and the flight log are synchronised too. Trail leaves both kinds out.
+    pub(crate) fn with_flights(self) -> AppStore {
+        AppStore {
+            flights: true,
+            ..self
+        }
+    }
+
+    /// The kind of entry this store synchronises; `None` for one it does not
+    /// know, which no entry here has.
+    fn kind_of(&self, kind: &str) -> Option<SyncKind> {
+        match kind {
+            KIND_TRACK => Some(SyncKind::Track),
+            KIND_MEDIA => Some(SyncKind::Media),
+            KIND_ROUTE => Some(SyncKind::Route),
+            KIND_RECORDING if self.flights => Some(SyncKind::Recording),
+            KIND_FLIGHT if self.flights => Some(SyncKind::Flight),
+            _ => None,
+        }
+    }
+
+    /// Whether changed entries of `kind` are sent from here.
+    fn sends(&self, kind: SyncKind) -> bool {
+        match kind {
+            SyncKind::Track | SyncKind::Media | SyncKind::Route => true,
+            SyncKind::Recording | SyncKind::Flight => self.flights,
+        }
+    }
+
+    /// Whether taking a flight set recordings waiting since the last call; forgets it.
+    pub(crate) fn take_released(&mut self) -> bool {
+        std::mem::take(&mut self.released)
+    }
+
+    /// Recordings whose files arrived in this round and wait to be settled.
+    pub(crate) fn take_arrived_recordings(&mut self) -> Vec<Uuid> {
+        let mut recordings = std::mem::take(&mut self.arrived_recordings);
+        recordings.sort_unstable();
+        recordings.dedup();
+        recordings
     }
 
     /// The tours whose points or media files arrived since the last call:
@@ -200,9 +251,18 @@ impl AppStore {
         let mut out = Vec::new();
         for (kind, id) in ids {
             // One entry at a time under the lock, read at the `rev` it is sent with.
-            let draft = {
-                let mut inner = self.inner()?;
-                entry::draft(&mut inner.storage, *kind, *id)
+            let draft = match kind {
+                SyncKind::Recording => self.draft_recording(*id)?,
+                // It reads the rows of its recordings: before the lock of the app.
+                SyncKind::Flight => {
+                    let _files = self.shared.flight_files();
+                    let mut inner = self.inner()?;
+                    entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+                }
+                _ => {
+                    let mut inner = self.inner()?;
+                    entry::draft(&mut inner.storage, self.data_dir(), *kind, *id)
+                }
             };
             let (mut local, path, prev) = match draft {
                 Ok(Draft::Ready(local)) => {
@@ -257,11 +317,42 @@ impl AppStore {
         Ok(out)
     }
 
+    /// The entry of a changed recording. Its original is hashed under
+    /// `Shared::flight_files` only, before the lock of the app.
+    fn draft_recording(&self, id: Uuid) -> Result<Result<Draft, StorageError>, StoreError> {
+        let _files = self.shared.flight_files();
+        let sha256 = match self.inner()?.storage.sync_recording(id) {
+            Ok(row) => row.sha256,
+            Err(e) => return Ok(Err(e)),
+        };
+        let original = originals::verified_size(self.data_dir(), id, &sha256);
+        let mut inner = self.inner()?;
+        let mark = match inner.storage.sync_mark(SyncKind::Recording, id) {
+            Ok(Some(mark)) => mark,
+            Ok(None) => return Ok(Err(StorageError::NotFound(id))),
+            Err(e) => return Ok(Err(e)),
+        };
+        Ok(recording::draft_hashed(
+            &mut inner.storage,
+            id,
+            mark,
+            original,
+        ))
+    }
+
     /// Whether the entry of a file lives: a track, a route, or a medium of a
-    /// track, neither of them deleted.
+    /// track, neither of them deleted; or a recording that is live, awaited
+    /// (it has no row, and its file row is seen only then), or deleted here
+    /// without a change and made anew with the file that is not held yet.
     fn alive(storage: &Storage, row: &SyncFile) -> Result<bool, StorageError> {
         let kind = kind_of_role(&row.role);
-        let Some(mark) = storage.sync_mark(kind, row.item)? else {
+        let mark = storage.sync_mark(kind, row.item)?;
+        if kind == SyncKind::Recording {
+            return Ok(
+                mark.is_none_or(|mark| !mark.deleted || (!row.held && mark.rev == mark.synced_rev))
+            );
+        }
+        let Some(mark) = mark else {
             return Ok(false);
         };
         if mark.deleted {
@@ -522,7 +613,7 @@ impl Store for AppStore {
     }
 
     fn state(&mut self, kind: &str, id: Uuid) -> Result<Option<LocalState>, StoreError> {
-        let Some(kind) = kind_of(kind) else {
+        let Some(kind) = self.kind_of(kind) else {
             return Ok(None);
         };
         let mark = self.inner()?.storage.sync_mark(kind, id).map_err(err)?;
@@ -535,17 +626,22 @@ impl Store for AppStore {
 
     fn take(&mut self, item: &ServerItem, seen: Option<i64>) -> Result<Took, StoreError> {
         let remote = &item.item;
-        // No entry here has a kind this version does not know.
-        let Some(kind) = kind_of(&remote.kind) else {
+        // No entry here has a kind this store does not know.
+        let Some(kind) = self.kind_of(&remote.kind) else {
             return Ok(Took::Skipped);
         };
         let known = match kind {
             SyncKind::Track => TRACK_FORMAT,
             SyncKind::Media => MEDIA_FORMAT,
             SyncKind::Route => ROUTE_FORMAT,
+            SyncKind::Recording => RECORDING_FORMAT,
+            SyncKind::Flight => LOGBOOK_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
+        // Before the lock of the app.
+        let flight_kinds = matches!(kind, SyncKind::Recording | SyncKind::Flight);
+        let _files = flight_kinds.then(|| shared.flight_files());
         // A file of the medium that lies here is hashed without the lock: if
         // it is the one the server names, it is kept, not fetched again.
         let check = {
@@ -563,8 +659,19 @@ impl Store for AppStore {
         }
         let readable =
             remote.format <= known && (remote.deleted || entry::well_formed_files(remote));
+        // The flight a recording deleted by the server leaves, for the listener.
+        // The recordings of a flight, to tell which of them its state sets waiting.
+        let members = match kind {
+            SyncKind::Flight => inner.storage.recordings_of(remote.id).map_err(err)?,
+            _ => Vec::new(),
+        };
+        let left = match (kind, remote.deleted) {
+            (SyncKind::Recording, true) => inner.storage.recording(remote.id).map_err(err)?,
+            _ => None,
+        };
         let cx = Context {
             fetch_all: self.fetch_all,
+            flights: self.flights,
             recording: inner.recording_track(),
             data_dir,
             hashed,
@@ -574,6 +681,8 @@ impl Store for AppStore {
             SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
             SyncKind::Route => route::take_route(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Recording => recording::take_recording(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Flight => flight::take_flight(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
             took,
@@ -593,9 +702,30 @@ impl Store for AppStore {
         if let Some(track) = package {
             shared.delete_package(track);
         }
+        let mut released = false;
+        if kind == SyncKind::Flight && matches!(took, Took::Done | Took::Revived) {
+            for member in &members {
+                let now = inner.storage.recording(member.id).map_err(err)?;
+                released |=
+                    now.is_some_and(|now| now.waiting && now.flight.is_none() && !now.deleted);
+            }
+        }
+        // A deleted flight no longer holds the recordings that wait with a question about it.
+        if kind == SyncKind::Flight && remote.deleted && took == Took::Done {
+            let recordings = inner.storage.recordings().map_err(err)?;
+            released |= recordings
+                .iter()
+                .any(|row| row.waiting && row.asked == Some(remote.id));
+        }
         drop(inner);
+        self.released |= released;
         if kind == SyncKind::Route && matches!(took, Took::Done | Took::Revived) {
             self.arrived_routes.push(remote.id);
+        }
+        if took == Took::Done
+            && let Some(flight) = left.and_then(|row| row.flight)
+        {
+            self.arrived.push(flight);
         }
         Ok(took)
     }
@@ -607,12 +737,16 @@ impl Store for AppStore {
     ) -> Result<Vec<LocalItem>, StoreError> {
         let mut skip = skip.clone();
         loop {
+            skip.extend(&self.left_out);
             let ids = {
                 let mut inner = self.inner()?;
                 inner.storage.restamp_future(now_ms()).map_err(err)?;
                 inner.storage.sync_changed(limit, &skip).map_err(err)?
             };
-            let mut dropped = Vec::new();
+            let (ids, others): (Vec<_>, Vec<_>) =
+                ids.into_iter().partition(|(kind, _)| self.sends(*kind));
+            let mut dropped: Vec<Uuid> = others.into_iter().map(|(_, id)| id).collect();
+            self.left_out.extend(&dropped);
             let found = self.drafts(&ids, &mut dropped)?;
             // Ends: every pass that finds nothing drops at least one more id.
             if !found.is_empty() || dropped.is_empty() {
@@ -629,7 +763,7 @@ impl Store for AppStore {
         rev: i64,
         files: &[FileRef],
     ) -> Result<(), StoreError> {
-        let Some(kind) = kind_of(kind) else {
+        let Some(kind) = self.kind_of(kind) else {
             return Ok(());
         };
         let mut inner = self.inner()?;
@@ -660,7 +794,7 @@ impl Store for AppStore {
     }
 
     fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StoreError> {
-        if kind_of(kind).is_none() {
+        if self.kind_of(kind).is_none() {
             return Ok(());
         }
         let mut inner = self.inner()?;
@@ -714,6 +848,16 @@ impl Store for AppStore {
                 // file does not fit and the entry is hashed again.
                 let bytes = track_points(&self.inner()?.storage, row.item).map_err(err)?;
                 if &sha_of(&bytes) == sha256 {
+                    return Ok(Box::new(Cursor::new(bytes)));
+                }
+                continue;
+            }
+            if row.role == ROLE_IGC {
+                // The original, read as it is; before the lock of the app.
+                let _files = self.shared.flight_files();
+                let stored = self.inner()?.storage.recording(row.item).map_err(err)?;
+                let bytes = stored.and_then(|row| originals::load(self.data_dir(), &row).ok());
+                if let Some(bytes) = bytes.filter(|bytes| &sha_of(bytes) == sha256) {
                     return Ok(Box::new(Cursor::new(bytes)));
                 }
                 continue;
@@ -819,6 +963,14 @@ impl Store for AppStore {
     fn downloaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
         let part = self.part_path(sha256)?;
         let rows = self.rows(sha256, false)?;
+        let (igc, rows): (Vec<SyncFile>, Vec<SyncFile>) =
+            rows.into_iter().partition(|row| row.role == ROLE_IGC);
+        for row in &igc {
+            let owner = Scope::Owner(self.user);
+            if recording::recording_arrived(&self.shared, owner, row, &part).map_err(err)? {
+                self.arrived_recordings.push(row.item);
+            }
+        }
         let (points, rest): (Vec<SyncFile>, Vec<SyncFile>) =
             rows.into_iter().partition(|row| row.role == ROLE_POINTS);
         let (plans, files): (Vec<SyncFile>, Vec<SyncFile>) =

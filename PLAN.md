@@ -757,6 +757,15 @@ Konsequenzen schon jetzt:
 > Gerät. Ändert der Abgleich die im Planer geladene, dort geänderte Route, wird sie losgelöst
 > und „Speichern“ legt eine neue an. Übergabe für den Test auf Mac und iPhone:
 > `docs/superpowers/plans/2026-12-06-uebergabe-routen-mac.md`.
+>
+> **Stand (2026-12-06, später):** Auch Flüge werden abgeglichen (Meilenstein 4, Plan
+> `docs/superpowers/plans/2026-12-06-flug-abgleich-meilenstein-4.md`): Art `recording` (die
+> IGC-Datei als Datei `igc`, Kennung aus ihrem Inhalt) für Sky und Base, Art `flight` (der Eintrag
+> im Flugbuch) nur zwischen Bases; der Track eines Flugs wird nie übertragen. Base migriert auf
+> Schema 12 und holt einmal alles neu (Abgleich-Stufe 3). Sky benutzt `core-storage` weiter nicht:
+> die neue Crate `sky-sync` hält Konto und Stand in eigenen Dateien (`sync`, nicht im Backup) und
+> ist das Lager über dem Flug-Ordner. Der Server bleibt unverändert. Übergabe für den Test auf Mac
+> und iPhone: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

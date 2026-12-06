@@ -70,15 +70,16 @@ fn migration_7_keeps_existing_data() {
          ALTER TABLE routes DROP COLUMN server_rev;
          DROP TABLE accounts;
          DROP TABLE sync_files;
-         DROP TABLE sync_problems;",
+         DROP TABLE sync_problems;
+         DROP TABLE sync_awaited;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 6).unwrap();
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 11);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 11);
+    assert_eq!(db.schema_version().unwrap(), 12);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 12);
     let loaded = db.load_track(track).unwrap();
     assert_eq!(loaded.name.as_deref(), Some("Ride"));
     assert_eq!(loaded.segments[0].points, [TrackPoint::new(47.0, 11.0)]);

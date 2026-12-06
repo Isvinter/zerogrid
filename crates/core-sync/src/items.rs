@@ -6,9 +6,12 @@ use uuid::Uuid;
 pub const KIND_TRACK: &str = "track";
 pub const KIND_MEDIA: &str = "media";
 pub const KIND_ROUTE: &str = "route";
+pub const KIND_RECORDING: &str = "recording";
+pub const KIND_FLIGHT: &str = "flight";
 pub const ROLE_POINTS: &str = "points";
 pub const ROLE_FILE: &str = "file";
 pub const ROLE_PLAN: &str = "plan";
+pub const ROLE_IGC: &str = "igc";
 
 /// A file that belongs to an item.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

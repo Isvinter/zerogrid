@@ -429,7 +429,8 @@ body {
   font-weight: 800;
 }
 .flight-facts,
-.flight-send-status {
+.flight-send-status,
+.flight-states {
   margin: 2px 0 8px;
   color: var(--muted);
   font-size: 14px;
@@ -464,8 +465,45 @@ body {
   font-weight: 600;
 }
 #send-message:empty,
-#pairing-message:empty {
+#pairing-message:empty,
+#account-message:empty,
+#account-waiting:empty {
   display: none;
+}
+
+/* ---- Account ---- */
+#account-name {
+  margin: 4px 0;
+  font-weight: 600;
+}
+.account-gap {
+  margin-top: 14px;
+}
+.account-state {
+  align-items: center;
+}
+.account-state span {
+  flex: 2;
+  font-weight: 600;
+}
+#account-question {
+  margin: 8px 0;
+  padding: 10px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+}
+#account-question p {
+  margin: 0 0 8px;
+}
+.flight-sync {
+  margin-left: 8px;
+}
+.flight-sync[data-state="problem"] {
+  color: var(--ink);
+}
+.flight-sync[data-state="not_synced"] {
+  text-decoration: underline dotted;
+  cursor: pointer;
 }
 
 /* ---- Settings ---- */
@@ -522,7 +560,8 @@ h2 + h3 {
   color: var(--muted);
   font-size: 13px;
 }
-input[type="text"] {
+input[type="text"],
+input[type="password"] {
   width: 100%;
   min-height: 44px;
   padding: 0 10px;

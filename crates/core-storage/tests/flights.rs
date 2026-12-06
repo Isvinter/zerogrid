@@ -181,7 +181,7 @@ fn recordings_keep_their_order() {
     let seq = first.seq;
     first.note = "changed".into();
     first.seq = 12345;
-    db.update_recording(&first).unwrap();
+    db.update_recording(&first, 1).unwrap();
     assert_eq!(ids(&db), [id(9), id(1)]);
     let after = db.recording(id(9)).unwrap().unwrap();
     assert_eq!(after.seq, seq);
@@ -192,12 +192,12 @@ fn recordings_keep_their_order() {
 fn apart_pairs() {
     let mut db = Storage::open_in_memory().unwrap();
     assert!(!db.is_apart(id(1), id(2)).unwrap());
-    db.set_apart(id(1), id(2)).unwrap();
-    db.set_apart(id(1), id(2)).unwrap();
-    db.set_apart(id(1), id(3)).unwrap();
+    db.set_apart(id(1), id(2), 1).unwrap();
+    db.set_apart(id(1), id(2), 1).unwrap();
+    db.set_apart(id(1), id(3), 1).unwrap();
     assert!(db.is_apart(id(1), id(2)).unwrap());
     assert!(!db.is_apart(id(2), id(1)).unwrap());
-    db.clear_apart(id(1)).unwrap();
+    db.clear_apart(id(1), 1).unwrap();
     assert!(!db.is_apart(id(1), id(2)).unwrap());
     assert!(!db.is_apart(id(1), id(3)).unwrap());
 }
@@ -450,7 +450,7 @@ fn damaged_rows_hide_no_others() {
         assert!(db.recordings_of(a).is_err(), "{set}");
         let of_b = db.recordings_of(b).unwrap();
         assert_eq!(of_b, Vec::from_iter(recording_b.clone()), "{set}");
-        db.update_recording(&recording(1, Some(a))).unwrap();
+        db.update_recording(&recording(1, Some(a)), 1).unwrap();
     }
     // Trouble with the database itself is no damaged row.
     raw.execute_batch("ALTER TABLE flights RENAME TO gone")

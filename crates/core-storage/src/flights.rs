@@ -10,7 +10,9 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::flight_sync::{change_flight, live_flight, recording_change};
 use crate::scope::{Scope, refuse_foreign};
+use crate::sync::local_change;
 use crate::transaction::atomic;
 use crate::{Storage, StorageError};
 
@@ -93,7 +95,8 @@ impl RecordingRow {
     }
 }
 
-const FLIGHT_COLUMNS: &str = "f.track_id, f.by_hand, f.confirmed, f.date, f.start_ms, f.duration_s,
+pub(crate) const FLIGHT_COLUMNS: &str =
+    "f.track_id, f.by_hand, f.confirmed, f.date, f.start_ms, f.duration_s,
     f.pilot, f.glider, f.launch, f.launch_text, f.takeoff_site, f.landing_site, f.active,
     f.data_json, f.edited_at";
 
@@ -106,7 +109,8 @@ fn flight_live(scope: Scope) -> String {
     )
 }
 
-const RECORDING_COLUMNS: &str = "id, sha256, track_id, waiting, asked, deleted, file_name, device,
+pub(crate) const RECORDING_COLUMNS: &str =
+    "id, sha256, track_id, waiting, asked, deleted, file_name, device,
     pilot, glider, damaged, first_ms, last_ms, detected_start_ms, detected_end_ms, note,
     start_ms, end_ms, seq";
 
@@ -114,7 +118,7 @@ fn corrupt(what: &str) -> StorageError {
     StorageError::Corrupt(format!("`{what}` in the flight tables"))
 }
 
-fn launch_columns(launch: &Option<Launch>) -> (Option<&'static str>, Option<&str>) {
+pub(crate) fn launch_columns(launch: &Option<Launch>) -> (Option<&'static str>, Option<&str>) {
     match launch {
         None => (None, None),
         Some(Launch::Hill) => (Some("hill"), None),
@@ -133,7 +137,7 @@ fn launch_of(kind: Option<String>, text: Option<String>) -> Result<Option<Launch
     })
 }
 
-fn flight_of(row: &Row<'_>) -> Result<Result<FlightRow, StorageError>, rusqlite::Error> {
+pub(crate) fn flight_of(row: &Row<'_>) -> Result<Result<FlightRow, StorageError>, rusqlite::Error> {
     let date: Option<String> = row.get(3)?;
     let start_ms: Option<i64> = row.get(4)?;
     let duration_s: Option<i64> = row.get(5)?;
@@ -167,7 +171,9 @@ fn flight_of(row: &Row<'_>) -> Result<Result<FlightRow, StorageError>, rusqlite:
     Ok(built)
 }
 
-fn recording_of(row: &Row<'_>) -> Result<Result<RecordingRow, StorageError>, rusqlite::Error> {
+pub(crate) fn recording_of(
+    row: &Row<'_>,
+) -> Result<Result<RecordingRow, StorageError>, rusqlite::Error> {
     let sha256: Vec<u8> = row.get(1)?;
     let damaged: i64 = row.get(10)?;
     let start: Option<i64> = row.get(16)?;
@@ -234,37 +240,71 @@ fn recording_params(row: &RecordingRow) -> [Box<dyn rusqlite::ToSql + '_>; 18] {
 }
 
 impl Storage {
-    /// Stores a flight, replacing the row of the same track. The track must
-    /// exist and be of the scope, else [`StorageError::NotFound`].
+    /// Stores a flight, replacing the row of the same track; a server's state
+    /// that waits for recordings stays. The track must exist and be of the
+    /// scope, else [`StorageError::NotFound`].
+    ///
+    /// If the stored row differs in what the log says (`by_hand`,
+    /// `confirmed`, `hand`, a field or `active`), the live track changes
+    /// locally at `edited_at`. `data_json` and `edited_at` alone do not.
     pub fn put_flight(&mut self, row: &FlightRow) -> Result<(), StorageError> {
         if self.track_presence(row.track_id)? == crate::Presence::Absent {
             return Err(StorageError::NotFound(row.track_id));
         }
         let (launch, launch_text) = launch_columns(&row.fields.launch);
         let hand = row.hand.as_ref();
-        self.conn.execute(
-            "INSERT OR REPLACE INTO flights (track_id, by_hand, confirmed, date, start_ms,
-                 duration_s, pilot, glider, launch, launch_text, takeoff_site, landing_site,
-                 active, data_json, edited_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            params![
-                row.track_id,
-                row.by_hand,
-                row.confirmed,
-                hand.map(|h| h.date.as_str()),
-                hand.and_then(|h| h.start_ms),
-                hand.and_then(|h| h.duration_s),
-                row.fields.pilot,
-                row.fields.glider,
-                launch,
-                launch_text,
-                row.fields.takeoff_site,
-                row.fields.landing_site,
-                row.active,
-                row.data_json,
-                row.edited_at
-            ],
+        let scope = self.scope;
+        let tx = atomic(&mut self.conn)?;
+        let values = params![
+            row.track_id,
+            row.by_hand,
+            row.confirmed,
+            hand.map(|h| h.date.as_str()),
+            hand.and_then(|h| h.start_ms),
+            hand.and_then(|h| h.duration_s),
+            row.fields.pilot,
+            row.fields.glider,
+            launch,
+            launch_text,
+            row.fields.takeoff_site,
+            row.fields.landing_site,
+            row.active,
+            row.edited_at,
+            row.data_json
+        ];
+        // `IS` compares NULL as a value.
+        tx.execute(
+            &format!(
+                "UPDATE tracks SET {} WHERE id = ?1 AND {} AND EXISTS
+                     (SELECT 1 FROM flights WHERE track_id = ?1 AND NOT (
+                         by_hand IS ?2 AND confirmed IS ?3 AND date IS ?4 AND start_ms IS ?5
+                         AND duration_s IS ?6 AND pilot IS ?7 AND glider IS ?8 AND launch IS ?9
+                         AND launch_text IS ?10 AND takeoff_site IS ?11 AND landing_site IS ?12
+                         AND active IS ?13))",
+                local_change("?14"),
+                live_flight(scope)
+            ),
+            rusqlite::params_from_iter(values.iter().take(14).copied()),
         )?;
+        // Updated in place, so that `pending_json` stays.
+        let updated = tx.execute(
+            "UPDATE flights SET by_hand = ?2, confirmed = ?3, date = ?4, start_ms = ?5,
+                 duration_s = ?6, pilot = ?7, glider = ?8, launch = ?9, launch_text = ?10,
+                 takeoff_site = ?11, landing_site = ?12, active = ?13, edited_at = ?14,
+                 data_json = ?15
+             WHERE track_id = ?1",
+            values,
+        )?;
+        if updated == 0 {
+            tx.execute(
+                "INSERT INTO flights (track_id, by_hand, confirmed, date, start_ms,
+                     duration_s, pilot, glider, launch, launch_text, takeoff_site, landing_site,
+                     active, edited_at, data_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                values,
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -342,24 +382,59 @@ impl Storage {
     }
 
     /// Changes a recording by its id; its place in the order stays.
-    pub fn update_recording(&mut self, row: &RecordingRow) -> Result<(), StorageError> {
+    ///
+    /// Deleting it or making it anew is a change of it at `now_ms` (see
+    /// `flight_sync`). Moving it to another flight changes both flights
+    /// locally at `now_ms`, and setting its times its flight; a question or
+    /// waiting changes nothing.
+    pub fn update_recording(
+        &mut self,
+        row: &RecordingRow,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
         self.refuse_foreign_flight(row)?;
+        let scope = self.scope;
+        let tx = atomic(&mut self.conn)?;
+        type Stored = (Option<Uuid>, Option<i64>, Option<i64>);
+        let stored: Option<Stored> = tx
+            .query_row(
+                &format!(
+                    "SELECT track_id, start_ms, end_ms FROM flight_recordings
+                     WHERE id = ?1 AND {}",
+                    scope.owns("owner")
+                ),
+                [row.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (flight, start_ms, end_ms) = stored.ok_or(StorageError::NotFound(row.id))?;
         let values = recording_params(row);
-        let changed = self.conn.execute(
+        let now: Box<dyn rusqlite::ToSql> = Box::new(now_ms);
+        tx.execute(
             &format!(
                 "UPDATE flight_recordings SET sha256 = ?2, track_id = ?3, waiting = ?4,
                      asked = ?5, deleted = ?6, file_name = ?7, device = ?8, pilot = ?9,
                      glider = ?10, damaged = ?11, first_ms = ?12, last_ms = ?13,
                      detected_start_ms = ?14, detected_end_ms = ?15, note = ?16,
-                     start_ms = ?17, end_ms = ?18
-                 WHERE id = ?1 AND {}",
-                self.scope.owns("owner")
+                     start_ms = ?17, end_ms = ?18,
+                     {}
+                 WHERE id = ?1",
+                recording_change("deleted IS NOT ?6", "?19")
             ),
-            rusqlite::params_from_iter(values.iter()),
+            rusqlite::params_from_iter(values.iter().chain([&now])),
         )?;
-        if changed == 0 {
-            return Err(StorageError::NotFound(row.id));
+        let corrected = start_ms.zip(end_ms);
+        let mut changed = Vec::new();
+        if flight != row.flight {
+            changed.extend(flight);
+            changed.extend(row.flight);
+        } else if corrected != row.corrected {
+            changed.extend(row.flight);
         }
+        for track in changed {
+            change_flight(&tx, scope, track, now_ms)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -456,30 +531,56 @@ impl Storage {
         readable(stmt.query_map([flight], |row| Ok(row.get(0).map_err(Into::into)))?).collect()
     }
 
-    /// Remembers that the pilot said a recording is not of this flight.
-    /// Nothing for a track of another owner.
-    pub fn set_apart(&mut self, recording: Uuid, track: Uuid) -> Result<(), StorageError> {
-        self.conn.execute(
+    /// Remembers that the pilot said a recording is not of this flight; if
+    /// that is new, the flight changes locally at `now_ms`. Nothing for a
+    /// track of another owner.
+    pub fn set_apart(
+        &mut self,
+        recording: Uuid,
+        track: Uuid,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let scope = self.scope;
+        let tx = atomic(&mut self.conn)?;
+        let added = tx.execute(
             &format!(
                 "INSERT OR IGNORE INTO flight_apart (recording_id, track_id)
                  SELECT ?1, ?2 WHERE {}",
-                self.scope.not_foreign_track("?2")
+                scope.not_foreign_track("?2")
             ),
             params![recording, track],
         )?;
+        if added > 0 {
+            change_flight(&tx, scope, track, now_ms)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     /// Forgets all answers about a recording, but those about tracks of
-    /// another owner.
-    pub fn clear_apart(&mut self, recording: Uuid) -> Result<(), StorageError> {
-        self.conn.execute(
-            &format!(
-                "DELETE FROM flight_apart WHERE recording_id = ?1 AND {}",
-                self.scope.not_foreign_track("track_id")
-            ),
+    /// another owner; each flight that had one changes locally at `now_ms`.
+    pub fn clear_apart(&mut self, recording: Uuid, now_ms: i64) -> Result<(), StorageError> {
+        let scope = self.scope;
+        let tx = atomic(&mut self.conn)?;
+        let condition = format!(
+            "recording_id = ?1 AND {}",
+            scope.not_foreign_track("track_id")
+        );
+        let tracks: Vec<Uuid> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT track_id FROM flight_apart WHERE {condition}"
+            ))?;
+            let rows = stmt.query_map([recording], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        tx.execute(
+            &format!("DELETE FROM flight_apart WHERE {condition}"),
             [recording],
         )?;
+        for track in tracks {
+            change_flight(&tx, scope, track, now_ms)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

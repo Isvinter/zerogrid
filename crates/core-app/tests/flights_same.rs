@@ -1496,7 +1496,12 @@ fn damaged_media_are_not_moved_to_another_flight() {
     assert_eq!((own, count_flights(&app), asked(&app)), (shell, 2, vec![]));
     let flights = app.tours_overview().unwrap().flights;
     assert!(flights.iter().all(|flight| flight.confirmed));
-    assert_eq!(detail(&app, alone), before);
+    // The answer is a change of the flight (it is synchronised), nothing else is.
+    let mut after = detail(&app, alone);
+    assert_eq!(after.record.rev, before.record.rev + 1);
+    after.record.rev = before.record.rev;
+    after.record.updated_at_ms = before.record.updated_at_ms;
+    assert_eq!(after, before);
     app.delete_track(alone).unwrap();
     assert_eq!(app.export_igc(shell).unwrap(), marked());
     fs::remove_dir_all(&dir).unwrap();

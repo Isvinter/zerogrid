@@ -3,7 +3,9 @@
 //!
 //! Also the second device of the sync self-test (`OUTDOOR_SELFTEST_SYNC`): a
 //! second app of the kind Trail in a folder of its own, which the page drives
-//! through `selftest_peer`. It changes tours and saves routes.
+//! through `selftest_peer`. It changes tours and saves routes, and with the
+//! access of that app it sends and deletes flight recordings at the server as
+//! Sky does (Trail itself leaves flights alone).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -13,9 +15,16 @@ use std::time::Duration;
 use core_app::testing::{SyncTiming, set_sync_timing};
 use core_app::{
     App, AppKind, AppListener, LegSpec, MediaInput, PlanRequest, RecordingStatus, SignIn,
+    flight_id_of, recording_id,
 };
 use core_routing::{LatLon, Profile};
-use core_storage::{MediaKind, MediaSource};
+use core_storage::{MediaKind, MediaSource, Storage};
+use core_sync::content::RecordingData;
+use core_sync::items::{
+    FileRef, Item, KIND_FLIGHT, KIND_RECORDING, PushOutcome, ROLE_IGC, sha_hex,
+};
+use core_sync::sync_client::SyncClient;
+use flight_core::flight_recording::FlightRecording;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
@@ -348,6 +357,9 @@ pub struct Peer {
     app: Mutex<Option<Arc<App>>>,
 }
 
+/// The file of the peer's database, in its folder.
+const PEER_DB: &str = "outdoor.sqlite";
+
 impl Peer {
     pub fn new(dir: PathBuf) -> Self {
         Self {
@@ -364,10 +376,7 @@ impl Peer {
         }
         std::fs::create_dir_all(self.dir.join("media"))
             .map_err(|e| CommandError::io("peer", &e))?;
-        let made = Arc::new(App::open(
-            &self.dir.join("outdoor.sqlite"),
-            Arc::new(PeerListener),
-        )?);
+        let made = Arc::new(App::open(&self.dir.join(PEER_DB), Arc::new(PeerListener))?);
         made.set_app_kind(AppKind::Trail);
         set_sync_timing(&made, quick_timing());
         *app = Some(Arc::clone(&made));
@@ -380,6 +389,20 @@ impl Peer {
         if let Some(app) = app.as_ref() {
             app.sync_shutdown();
         }
+    }
+
+    /// A client at the server with the access of the peer's account, as Sky
+    /// has one of its own. Read from its database: the app keeps it to itself.
+    fn client(&self) -> CommandResult<SyncClient> {
+        let storage = Storage::open(&self.dir.join(PEER_DB)).map_err(|e| CommandError::task(&e))?;
+        let accounts = storage
+            .list_accounts()
+            .map_err(|e| CommandError::task(&e))?;
+        let (server, token) = accounts
+            .into_iter()
+            .find_map(|row| Some((row.server, row.token?)))
+            .ok_or_else(|| CommandError::task(&"the peer is not signed in"))?;
+        SyncClient::new(&server, &token).map_err(|e| CommandError::task(&e))
     }
 }
 
@@ -420,6 +443,25 @@ pub enum PeerRequest {
     DeleteRoute {
         route: Uuid,
     },
+    /// Sends the recording `file` of the flight fixtures with its file, as
+    /// Sky does; answers its id and that of the flight Base makes of it.
+    SendRecording {
+        file: String,
+    },
+    /// Deletes the recording at the server, as "Löschen" in Sky does.
+    DeleteRecording {
+        recording: Uuid,
+    },
+    /// What the server has of the entry `id`: whether it is deleted, and its data.
+    ServerItem {
+        id: Uuid,
+    },
+    /// Changes fields of the flight `id` at the server as another Base
+    /// would: `fields` replace those of its data, the time is now.
+    ChangeFlight {
+        id: Uuid,
+        fields: serde_json::Map<String, serde_json::Value>,
+    },
 }
 
 #[derive(Serialize)]
@@ -434,10 +476,34 @@ pub struct PeerTour {
 #[serde(untagged)]
 pub enum PeerAnswer {
     Done,
-    Tour { id: Uuid },
-    State { tours: Vec<PeerTour> },
-    Route { id: Uuid, distance_m: f64 },
-    Routes { routes: Vec<PeerRoute> },
+    Tour {
+        id: Uuid,
+    },
+    State {
+        tours: Vec<PeerTour>,
+    },
+    Route {
+        id: Uuid,
+        distance_m: f64,
+    },
+    Routes {
+        routes: Vec<PeerRoute>,
+    },
+    Recording {
+        recording: Uuid,
+        flight: Uuid,
+    },
+    /// `None`: the server has no such entry.
+    Item {
+        item: Option<PeerItem>,
+    },
+}
+
+#[derive(Serialize)]
+pub struct PeerItem {
+    kind: String,
+    deleted: bool,
+    data: serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -513,6 +579,134 @@ fn save_peer_route(
         id: record.id,
         distance_m: plan.total.distance_m,
     })
+}
+
+/// Pushes `item` to the server; it must be taken.
+fn push_item(client: &SyncClient, item: Item) -> CommandResult<()> {
+    let outcomes = client.push(&[item]).map_err(|e| CommandError::task(&e))?;
+    match outcomes.as_slice() {
+        [PushOutcome::Accepted { .. }] => Ok(()),
+        _ => Err(CommandError::task(&"the server did not take the entry")),
+    }
+}
+
+/// Sends a recording of the fixtures with its file, as Sky does: its entry
+/// has the time of its end, then the file goes up.
+fn send_peer_recording(client: &SyncClient, file: &str) -> CommandResult<PeerAnswer> {
+    // A name in the folder of the flight fixtures, nothing else.
+    if file.contains(['/', '\\']) || !file.ends_with(".igc") {
+        return Err(CommandError::task(&"not a flight fixture"));
+    }
+    let path = Path::new(FIXTURES).join("flights").join(file);
+    let bytes = std::fs::read(&path).map_err(|e| CommandError::io("igc", &e))?;
+    let read = FlightRecording::read(&bytes).map_err(|e| CommandError::task(&e))?;
+    let (first_ms, last_ms) = match (read.points.first(), read.points.last()) {
+        (Some(first), Some(last)) => (first.time_ms, last.time_ms),
+        _ => return Err(CommandError::task(&"no points")),
+    };
+    let sha = core_transfer::wire::sha256(&bytes);
+    let recording = recording_id(&sha);
+    let data = RecordingData {
+        file_name: file.to_owned(),
+        device: Some("Sky".into()),
+        first_ms,
+        last_ms,
+    };
+    let item = Item {
+        kind: KIND_RECORDING.into(),
+        id: recording,
+        parent: None,
+        updated_at_ms: last_ms,
+        deleted: false,
+        format: 1,
+        data: serde_json::to_value(data).map_err(|e| CommandError::task(&e))?,
+        files: vec![FileRef {
+            role: ROLE_IGC.into(),
+            sha256: sha_hex(&sha),
+            size: bytes.len() as u64,
+            present: false,
+        }],
+    };
+    push_item(client, item)?;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut source = std::io::Cursor::new(&bytes);
+    client
+        .upload(
+            &sha,
+            bytes.len() as u64,
+            &mut source,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .map_err(|e| CommandError::task(&e))?;
+    Ok(PeerAnswer::Recording {
+        recording,
+        flight: flight_id_of(recording),
+    })
+}
+
+fn now_ms() -> CommandResult<i64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| CommandError::task(&e))?;
+    Ok(i64::try_from(now.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The deletion of a recording as Sky sends it: no data, no file, now.
+fn delete_peer_recording(client: &SyncClient, recording: Uuid) -> CommandResult<()> {
+    let item = Item {
+        kind: KIND_RECORDING.into(),
+        id: recording,
+        parent: None,
+        updated_at_ms: now_ms()?,
+        deleted: true,
+        format: 1,
+        data: serde_json::Value::Null,
+        files: Vec::new(),
+    };
+    push_item(client, item)
+}
+
+/// The entry `id` as the server has it.
+fn server_entry(client: &SyncClient, id: Uuid) -> CommandResult<Option<Item>> {
+    let mut since = 0;
+    loop {
+        let changes = client.changes(since).map_err(|e| CommandError::task(&e))?;
+        let found = changes.items.into_iter().find(|one| one.item.id == id);
+        if let Some(one) = found {
+            return Ok(Some(one.item));
+        }
+        if !changes.more {
+            return Ok(None);
+        }
+        since = changes.next;
+    }
+}
+
+fn server_item(client: &SyncClient, id: Uuid) -> CommandResult<Option<PeerItem>> {
+    Ok(server_entry(client, id)?.map(|item| PeerItem {
+        kind: item.kind,
+        deleted: item.deleted,
+        data: item.data,
+    }))
+}
+
+/// Changes fields of a live flight at the server, as another Base would.
+fn change_peer_flight(
+    client: &SyncClient,
+    id: Uuid,
+    fields: serde_json::Map<String, serde_json::Value>,
+) -> CommandResult<()> {
+    let mut item = server_entry(client, id)?
+        .filter(|item| item.kind == KIND_FLIGHT && !item.deleted)
+        .ok_or_else(|| CommandError::task(&"no such flight at the server"))?;
+    let data = item
+        .data
+        .as_object_mut()
+        .ok_or_else(|| CommandError::task(&"the flight has no data"))?;
+    data.extend(fields);
+    item.updated_at_ms = now_ms()?.max(item.updated_at_ms + 1);
+    push_item(client, item)
 }
 
 fn peer_state(peer: &App) -> CommandResult<Vec<PeerTour>> {
@@ -599,6 +793,20 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
             }),
             PeerRequest::DeleteRoute { route } => {
                 peer.delete_route(route)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::SendRecording { file } => {
+                send_peer_recording(&handle.state::<Peer>().client()?, &file)
+            }
+            PeerRequest::DeleteRecording { recording } => {
+                delete_peer_recording(&handle.state::<Peer>().client()?, recording)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::ServerItem { id } => Ok(PeerAnswer::Item {
+                item: server_item(&handle.state::<Peer>().client()?, id)?,
+            }),
+            PeerRequest::ChangeFlight { id, fields } => {
+                change_peer_flight(&handle.state::<Peer>().client()?, id, fields)?;
                 Ok(PeerAnswer::Done)
             }
         }
@@ -738,6 +946,26 @@ mod tests {
         .unwrap();
         assert!(
             matches!(request, PeerRequest::SaveRoute { route: None, waypoints, .. } if waypoints.len() == 2)
+        );
+        let request: PeerRequest =
+            serde_json::from_value(serde_json::json!({ "op": "send_recording", "file": "a.igc" }))
+                .unwrap();
+        assert!(matches!(request, PeerRequest::SendRecording { file } if file == "a.igc"));
+        let id = Uuid::from_u128(5);
+        let request: PeerRequest = serde_json::from_value(
+            serde_json::json!({ "op": "delete_recording", "recording": id }),
+        )
+        .unwrap();
+        assert!(matches!(request, PeerRequest::DeleteRecording { recording } if recording == id));
+        let request: PeerRequest =
+            serde_json::from_value(serde_json::json!({ "op": "server_item", "id": id })).unwrap();
+        assert!(matches!(request, PeerRequest::ServerItem { id: one } if one == id));
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "change_flight", "id": id, "fields": { "pilot": "kim" }
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, PeerRequest::ChangeFlight { id: one, fields } if one == id && fields["pilot"] == "kim")
         );
         assert!(serde_json::from_value::<PeerRequest>(serde_json::json!({ "op": "x" })).is_err());
     }

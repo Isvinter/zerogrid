@@ -199,7 +199,7 @@ fn fill(db: &mut Storage, scope: Scope, edited_at: i64) -> Ids {
         let recording_id = Uuid::now_v7();
         db.add_recording(&recording(recording_id, Some(flight)))
             .unwrap();
-        db.set_apart(recording_id, flight).unwrap();
+        db.set_apart(recording_id, flight, 1).unwrap();
         let device_id = Uuid::now_v7();
         db.save_transfer_device(&device(device_id)).unwrap();
         let upload_id = Uuid::now_v7();
@@ -297,6 +297,11 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.sync_mark(SyncKind::Route, ids.route)),
             out(db.sync_route(ids.route)),
             out(db.sync_route_plan(ids.route)),
+            out(db.sync_mark(SyncKind::Recording, ids.recording)),
+            out(db.sync_mark(SyncKind::Flight, ids.flight)),
+            out(db.sync_recording(ids.recording)),
+            out(db.sync_flight(ids.flight)),
+            out(db.flights_pending()),
             out(db.sync_file(ids.track, "points")),
             out(db.sync_file(ids.media, "photo")),
             out(db.sync_file(ids.track, "failed")),
@@ -474,12 +479,15 @@ const CASES: &[Case] = &[
     ("update_recording", |db, t, _| {
         let mut row = recording(t.recording, None);
         row.note = "changed".into();
-        out(db.update_recording(&row))
+        out(db.update_recording(&row, 1))
     }),
     ("set_apart", |db, t, _| {
-        out(db.set_apart(t.recording, t.track))
+        out(db.set_apart(t.recording, t.track, 1))
     }),
-    ("clear_apart", |db, t, _| out(db.clear_apart(t.recording))),
+    (
+        "clear_apart",
+        |db, t, _| out(db.clear_apart(t.recording, 1)),
+    ),
     ("replace_route", |db, t, _| {
         out(db.replace_route(t.route, "X", "bike", 2.0, None, "{\"x\":1}", 50))
     }),
@@ -503,6 +511,38 @@ const CASES: &[Case] = &[
         out(db.sync_mark(SyncKind::Media, t.media))
     }),
     ("sync_track", |db, t, _| out(db.sync_track(t.gone))),
+    ("sync_mark of a recording", |db, t, _| {
+        out(db.sync_mark(SyncKind::Recording, t.recording))
+    }),
+    ("sync_mark of a flight", |db, t, _| {
+        out(db.sync_mark(SyncKind::Flight, t.flight))
+    }),
+    ("sync_recording", |db, t, _| {
+        out(db.sync_recording(t.recording))
+    }),
+    ("sync_flight", |db, t, _| out(db.sync_flight(t.flight))),
+    ("flights_pending", |db, _, _| out(db.flights_pending())),
+    ("set_flight_pending", |db, t, _| {
+        out(db.set_flight_pending(t.flight, Some("{}")))
+    }),
+    ("put_server_recording_deleted", |db, t, _| {
+        out(db.put_server_recording_deleted(t.recording, 50, 1))
+    }),
+    ("set_synced of a recording", |db, t, _| {
+        out(db.set_synced(SyncKind::Recording, t.recording, 1))
+    }),
+    ("set_synced of a flight", |db, t, _| {
+        out(db.set_synced(SyncKind::Flight, t.flight, 1))
+    }),
+    ("touch_synced of a recording", |db, t, _| {
+        out(db.touch_synced(SyncKind::Recording, t.recording, 50))
+    }),
+    ("touch_synced of a flight", |db, t, _| {
+        out(db.touch_synced(SyncKind::Flight, t.flight, 50))
+    }),
+    ("set_sync_problem of a recording", |db, t, _| {
+        out(db.set_sync_problem(t.recording, 1, "invalid"))
+    }),
     ("sync_media", |db, t, _| out(db.sync_media(t.media))),
     ("sync_file", |db, t, _| out(db.sync_file(t.track, "points"))),
     ("set_synced", |db, t, _| {
@@ -983,7 +1023,7 @@ fn a_recording_of_a_flight_of_another_owner_is_refused() {
     let (_, k) = filled[2];
     let mut own = db.recording(k.recording).unwrap().unwrap();
     own.flight = Some(a.flight);
-    let updated = db.update_recording(&own);
+    let updated = db.update_recording(&own, 1);
     assert!(
         matches!(updated, Err(StorageError::OtherOwner)),
         "{updated:?}"
@@ -1059,16 +1099,23 @@ fn sync_lists_name_exactly_the_own() {
                 .collect(),
         );
         if let Scope::Owner(_) = scope {
-            // The deleted tour goes up as a deletion; flights and recordings do not.
+            // The deleted tour goes up as a deletion, the flight as a flight.
             let ids = sorted(changed.iter().map(|c| c.1).collect());
             assert_eq!(
                 ids,
-                sorted(vec![own.track, own.gone, own.media, own.route]),
+                sorted(vec![
+                    own.track,
+                    own.gone,
+                    own.media,
+                    own.route,
+                    own.flight,
+                    own.recording
+                ]),
                 "{scope:?}"
             );
             assert_eq!(
                 sorted(states),
-                sorted(vec![own.track, own.route]),
+                sorted(vec![own.track, own.route, own.flight]),
                 "{scope:?}"
             );
             assert_eq!(files, sorted(vec![own.track, own.media]), "{scope:?}");

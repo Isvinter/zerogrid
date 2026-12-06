@@ -8,6 +8,7 @@
 
 mod accounts;
 mod error;
+mod flight_sync;
 mod flights;
 mod media;
 mod migrations;
@@ -20,6 +21,7 @@ mod transfer;
 
 pub use accounts::AccountRow;
 pub use error::StorageError;
+pub use flight_sync::SyncFlight;
 pub use flights::{FlightFields, FlightRow, HandTime, Launch, RecordingRow};
 pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue};
 pub use route_sync::SyncRoute;

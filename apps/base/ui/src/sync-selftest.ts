@@ -2,7 +2,8 @@
  * The self-test of the synchronisation (`OUTDOOR_SELFTEST_SYNC`): Base signs
  * in with an invitation, a second device (an app of the kind Trail, see
  * `selftest.rs`) signs in to the same account, and both change the same tour
- * and the same route.
+ * and the same route. With its access the second device also sends and
+ * deletes flight recordings, as Sky does.
  * Everything in Base is done with real mouse and keyboard events; the second
  * device is driven through `selftest_peer`. The report holds only `true` or an
  * error code per step: no address, code, password or text of the page.
@@ -44,13 +45,29 @@ type PeerRequest =
   | { op: "state" }
   | { op: "save_route"; route: string | null; name: string; waypoints: LatLon[] }
   | { op: "routes" }
-  | { op: "delete_route"; route: string };
+  | { op: "delete_route"; route: string }
+  | { op: "send_recording"; file: string }
+  | { op: "delete_recording"; recording: string }
+  | { op: "server_item"; id: string }
+  | { op: "change_flight"; id: string; fields: Record<string, string> };
+
+/** An entry as the server has it. */
+interface PeerItem {
+  kind: string;
+  deleted: boolean;
+  data: Record<string, unknown> | null;
+}
 
 const peer = <T = null>(request: PeerRequest) => invoke<T>("selftest_peer", { request });
 const peerTours = async () => (await peer<{ tours: PeerTour[] }>({ op: "state" })).tours;
 /** Holds `sync:routes` back (`true`, answers what is held) or sends what was held (`false`). */
 const holdRouteEvents = (hold: boolean) => invoke<string[]>("selftest_hold_routes", { hold });
 const peerRoutes = async () => (await peer<{ routes: { id: string; distance_m: number }[] }>({ op: "routes" })).routes;
+/** Sends a recording of `fixtures/flights` from the second device, as Sky does; with the flight Base makes of it. */
+const peerSendRecording = (file: string) =>
+  peer<{ recording: string; flight: string }>({ op: "send_recording", file });
+/** What the server has of an entry; `null` for nothing. */
+const serverItem = async (id: string) => (await peer<{ item: PeerItem | null }>({ op: "server_item", id })).item;
 /** Saves a straight route at the second device; a new one if `route` is `null`. */
 const peerSaveRoute = (route: string | null, name: string, waypoints: LatLon[]) =>
   peer<{ id: string; distance_m: number }>({ op: "save_route", route, name, waypoints });
@@ -138,12 +155,11 @@ export async function syncSelfTest(
           "2 Änderungen werden hochgeladen · 2 Dateien werden hochgeladen · 2 Dateien werden noch geholt · " +
             "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen) · " +
             "2 Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut" &&
-        warning(1) ===
-          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, " +
-            "1 Flug (wird noch nicht abgeglichen). Das geht dabei verloren." &&
+        warning(1) === "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, 1 Flug. Das geht dabei verloren." &&
         warning(2) ===
-          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, " +
-            "2 Flüge (werden noch nicht abgeglichen). Das geht dabei verloren." &&
+          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, 2 Flüge. Das geht dabei verloren." &&
+        t("flights.delete.everywhere") === "Er wird auch am Server und in Sky gelöscht." &&
+        t("pane.pending") === "Die Aufzeichnung wird noch geholt …" &&
         t("route.changed_elsewhere") ===
           "Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an." &&
         t("route.deleted_elsewhere") === "Diese Route wurde auf einem anderen Gerät gelöscht." &&
@@ -591,6 +607,100 @@ export async function syncSelfTest(
       clickElement(routeRow(routeId)!.querySelector<HTMLElement>("button")!);
       await until("route gone", () => routeRow(routeId) === null);
       await untilCore("peer lost the route", async () => !(await peerRoutes()).some((one) => one.id === routeId), 30_000);
+      return true;
+    });
+
+    // Flights: the second device sends recordings as Sky does.
+    let flight = { recording: "", flight: "" };
+    await run("peer_flight_listed_synced", async () => {
+      await openView("tours");
+      const message = text("message");
+      flight = await peerSendRecording("gaggle.igc");
+      // No reload of the page, no click: the round brings it.
+      await until("flight listed", () => row(flight.flight) !== null, 30_000);
+      await until("flight synced", () => badgeOf(flight.flight) === "synced", 30_000);
+      const tip = row(flight.flight)!.querySelector<HTMLElement>(".tour-sync")!.title;
+      // Base sends the flight it made of the recording.
+      await untilCore("flight at the server", async () => (await serverItem(flight.flight))?.kind === "flight", 30_000);
+      return tip === t("sync.badge.synced") && text("message") === message;
+    });
+
+    const site = "Startplatz aus Base";
+    await run("takeoff_site_reaches_server", async () => {
+      await openTour(flight.flight);
+      clickElement($("tab-button-logbook"));
+      await until("logbook", () => !$("tab-logbook").hidden && !$<HTMLInputElement>("flight-takeoff-site").disabled);
+      typeInto($<HTMLInputElement>("flight-takeoff-site"), site);
+      // Leaving the field saves it, as a person does with Tab.
+      $("track-name").focus();
+      await untilCore(
+        "server has the site",
+        async () => (await serverItem(flight.flight))?.data?.takeoff_site === site,
+        30_000,
+      );
+      await until("site in list", () => titleOf(flight.flight) === site, 30_000);
+      await until("flight synced", () => badgeOf(flight.flight) === "synced", 30_000);
+      return true;
+    });
+
+    // Another Base changes the open flight while "Startplatz" is being typed:
+    // the view shows its pilot, the typed text stays and is the later change.
+    await run("typing_kept_while_flight_synced", async () => {
+      const field = $<HTMLInputElement>("flight-takeoff-site");
+      const typed = "Startplatz, gerade getippt";
+      const fromPeer = { pilot: "Pilot vom anderen Gerät", takeoff_site: "Startplatz vom anderen Gerät" };
+      typeInto(field, typed);
+      await peer({ op: "change_flight", id: flight.flight, fields: fromPeer });
+      // No reload, no click: the round brings the pilot into the open view.
+      await until("pilot shown", () => $<HTMLInputElement>("flight-pilot").value === fromPeer.pilot, 30_000);
+      const loaded = tours.selected()?.flight?.fields;
+      const arrived = loaded?.pilot === fromPeer.pilot && loaded.takeoff_site === fromPeer.takeoff_site;
+      const kept = field.value === typed && document.activeElement === field && field.selectionStart === typed.length;
+      // Leaving the field saves what was typed: it is later than the other Base's site.
+      $("track-name").focus();
+      await untilCore(
+        "server has typed site and peer's pilot",
+        async () => {
+          const data = (await serverItem(flight.flight))?.data;
+          return data?.takeoff_site === typed && data.pilot === fromPeer.pilot;
+        },
+        30_000,
+      );
+      await until("flight synced", () => badgeOf(flight.flight) === "synced", 30_000);
+      return arrived && kept && field.value === typed && $<HTMLInputElement>("flight-pilot").value === fromPeer.pilot;
+    });
+
+    await run("flight_deleted_everywhere", async () => {
+      let asked = "";
+      tours.autoConfirm = (question) => {
+        asked = question;
+        return true;
+      };
+      try {
+        clickElement($("track-delete"));
+        await until("flight gone", () => row(flight.flight) === null, 15_000);
+      } finally {
+        tours.autoConfirm = null;
+      }
+      await untilCore(
+        "server deleted both",
+        async () => {
+          const [recording, entry] = [await serverItem(flight.recording), await serverItem(flight.flight)];
+          return recording?.deleted === true && entry?.deleted === true;
+        },
+        30_000,
+      );
+      return asked.endsWith(` ${t("flights.delete.everywhere")}`) && tours.selected() === null;
+    });
+
+    await run("peer_deleted_recording", async () => {
+      const other = await peerSendRecording("sky.igc");
+      await until("flight listed", () => row(other.flight) !== null, 30_000);
+      await until("flight synced", () => badgeOf(other.flight) === "synced", 30_000);
+      await peer({ op: "delete_recording", recording: other.recording });
+      // The list follows by itself.
+      await until("flight gone", () => row(other.flight) === null, 30_000);
+      await untilCore("flight deleted at the server", async () => (await serverItem(other.flight))?.deleted === true, 30_000);
       return true;
     });
 

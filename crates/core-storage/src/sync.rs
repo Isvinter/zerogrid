@@ -1,10 +1,12 @@
-//! What the synchronisation of tours and routes needs of the storage: which
-//! entries changed, the server's state taken over without counting as a
-//! change, the files of entries, problems, and the state of each tour and
-//! route. What only routes need is in `route_sync`.
+//! What the synchronisation of tours, routes and flights needs of the
+//! storage: which entries changed, the server's state taken over without
+//! counting as a change, the files of entries, problems, and the state of each
+//! tour, route and flight. What only routes need is in `route_sync`, what only
+//! flights and their recordings need in `flight_sync`.
 //!
 //! Synchronised are finished tracks that are no flights, with their media,
-//! and saved routes. Only an account's entries are synchronised: under
+//! saved routes, flight recordings and flights of the log with their media.
+//! Only an account's entries are synchronised: under
 //! `Scope::Unowned` and `Scope::Nobody` lists are empty, lookups find nothing
 //! and writes fail with `StorageError::NoOwner`. Files and problems belong to
 //! the owner of the track or route of their entry. This module only stores
@@ -18,6 +20,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::flight_sync::{
+    changed_flights, changed_recordings, flight_states, recording_time, restamp_flights,
+    synced_flight, unsent_flights,
+};
 use crate::media::{MEDIA_COLUMNS, RawMedia};
 use crate::route_sync::{changed_routes, restamp_routes, route_states, unsent_routes};
 use crate::scope::{Scope, refuse_foreign};
@@ -43,6 +49,10 @@ pub enum SyncKind {
     Track,
     Media,
     Route,
+    /// A flight recording (IGC file).
+    Recording,
+    /// A flight of the log; its mark is its track's.
+    Flight,
 }
 
 /// Where an entry stands in the synchronisation.
@@ -51,8 +61,9 @@ pub struct SyncMark {
     pub rev: i64,
     /// The `rev` the server has; `rev > synced_rev` while changed here. For
     /// a route this is its `server_rev`, not its `synced_rev` (taken over
-    /// from the desktop).
+    /// from the desktop); for a recording its `server_rev`.
     pub synced_rev: i64,
+    /// For a recording its `updated_at`, or the end of the recording while that is 0.
     pub updated_at_ms: i64,
     pub deleted: bool,
 }
@@ -154,15 +165,37 @@ fn live_tracks(scope: Scope) -> String {
     format!("{} AND deleted_at IS NULL", synced_tracks(scope))
 }
 
-/// SQL condition that the entry in `column` is a live synchronised track,
-/// a live medium of one or a live route.
-fn live_item(scope: Scope, column: &str) -> String {
-    let live = live_tracks(scope);
+/// The ids of the tracks whose media are synchronised in `scope`, deleted
+/// ones included: the tours of [`synced_tracks`] and the flights of the log.
+fn synced_parents(scope: Scope) -> String {
     format!(
-        "({column} IN ({live}) OR {column} IN
-            (SELECT id FROM track_media WHERE deleted_at IS NULL AND track_id IN ({live}))
-         OR {column} IN (SELECT id FROM routes WHERE deleted_at IS NULL AND {}))",
+        "SELECT id FROM tracks
+         WHERE ((state = 'finished' AND activity <> 'flight')
+             OR (activity = 'flight' AND id IN (SELECT track_id FROM flights)))
+         AND {}",
         scope.syncs("owner")
+    )
+}
+
+/// Like [`synced_parents`], without deleted ones.
+fn live_parents(scope: Scope) -> String {
+    format!("{} AND deleted_at IS NULL", synced_parents(scope))
+}
+
+/// SQL condition that the entry in `column` is a live synchronised track,
+/// a live medium of one or of a live flight, a live route, a live recording
+/// or one awaited.
+fn live_item(scope: Scope, column: &str) -> String {
+    format!(
+        "({column} IN ({}) OR {column} IN
+            (SELECT id FROM track_media WHERE deleted_at IS NULL AND track_id IN ({}))
+         OR {column} IN (SELECT id FROM routes WHERE deleted_at IS NULL AND {owns})
+         OR {column} IN (SELECT id FROM flight_recordings WHERE deleted = 0 AND {owns})
+         OR {})",
+        live_tracks(scope),
+        live_parents(scope),
+        scope.awaits(column),
+        owns = scope.syncs("owner")
     )
 }
 
@@ -187,25 +220,49 @@ fn changed_tracks(scope: Scope) -> String {
     )
 }
 
-/// The ids of the changed media to send, by time. Those of a deleted track
-/// are deleted with it and do not go up on their own.
+/// The ids of the changed media of tours and flights to send, by time.
+/// Those of a deleted track are deleted with it and do not go up on their own.
 fn changed_media(scope: Scope) -> String {
     format!(
         "SELECT m.id FROM track_media m
          WHERE m.rev > m.synced_rev AND m.track_id IN ({}) AND {}
          ORDER BY m.updated_at, m.id",
-        live_tracks(scope),
+        live_parents(scope),
         not_hopeless("m")
     )
 }
 
-/// The table of a kind, its column of the `rev` the server has, and the
-/// condition that a row of it is synchronised.
-fn entry_table(kind: SyncKind, scope: Scope) -> (&'static str, &'static str, String) {
-    match kind {
+/// Where the entries of a kind are stored.
+struct Entry {
+    table: &'static str,
+    /// The column of the `rev` the server has.
+    server_rev: &'static str,
+    /// SQL of the time of a row.
+    time: String,
+    /// SQL condition that a row is deleted.
+    deleted: &'static str,
+    /// SQL condition that a row is synchronised in the scope.
+    synced: String,
+}
+
+fn entry_table(kind: SyncKind, scope: Scope) -> Entry {
+    let (table, server_rev, synced) = match kind {
         SyncKind::Track => ("tracks", "synced_rev", scope.syncs("owner")),
         SyncKind::Media => ("track_media", "synced_rev", scope.syncs_track("track_id")),
         SyncKind::Route => ("routes", "server_rev", scope.syncs("owner")),
+        SyncKind::Recording => ("flight_recordings", "server_rev", scope.syncs("owner")),
+        SyncKind::Flight => ("tracks", "synced_rev", synced_flight(scope)),
+    };
+    let (time, deleted) = match kind {
+        SyncKind::Recording => (recording_time(""), "deleted <> 0"),
+        _ => ("updated_at".into(), "deleted_at IS NOT NULL"),
+    };
+    Entry {
+        table,
+        server_rev,
+        time,
+        deleted,
+        synced,
     }
 }
 
@@ -247,9 +304,10 @@ fn count(conn: &Connection, sql: &str) -> Result<u64, StorageError> {
 }
 
 impl Storage {
-    /// Entries with local changes, at most `limit`, without those in `skip`:
-    /// changed tracks first, deleted ones included, then changed media of
-    /// live tracks, then changed routes, deleted ones included, each by time.
+    /// Entries with local changes, at most `limit`, without those in `skip`,
+    /// parents before children: changed recordings first, then flights, then
+    /// tracks, deleted ones of these included, then changed media of live
+    /// tracks, then changed routes, deleted ones included, each by time.
     /// An entry the server refused at its `rev` as invalid or for a missing
     /// file is left out until it changes again.
     pub fn sync_changed(
@@ -259,6 +317,8 @@ impl Storage {
     ) -> Result<Vec<(SyncKind, Uuid)>, StorageError> {
         let mut out = Vec::new();
         for (kind, sql) in [
+            (SyncKind::Recording, changed_recordings(self.scope)),
+            (SyncKind::Flight, changed_flights(self.scope)),
             (SyncKind::Track, changed_tracks(self.scope)),
             (SyncKind::Media, changed_media(self.scope)),
             (SyncKind::Route, changed_routes(self.scope)),
@@ -278,10 +338,15 @@ impl Storage {
 
     /// Where an entry stands, deleted ones included; `None` if there is none.
     pub fn sync_mark(&self, kind: SyncKind, id: Uuid) -> Result<Option<SyncMark>, StorageError> {
-        let (table, server_rev, synced) = entry_table(kind, self.scope);
+        let Entry {
+            table,
+            server_rev,
+            time,
+            deleted,
+            synced,
+        } = entry_table(kind, self.scope);
         let sql = format!(
-            "SELECT rev, {server_rev}, updated_at, deleted_at IS NOT NULL FROM {table}
-             WHERE id = ?1 AND {synced}"
+            "SELECT rev, {server_rev}, {time}, {deleted} FROM {table} WHERE id = ?1 AND {synced}"
         );
         let mark = self.conn.query_row(&sql, [id], |row| {
             Ok(SyncMark {
@@ -588,7 +653,12 @@ impl Storage {
     /// more than the entry's own `rev`, so a newer change stays. Its problem
     /// is forgotten.
     pub fn set_synced(&mut self, kind: SyncKind, id: Uuid, rev: i64) -> Result<(), StorageError> {
-        let (table, server_rev, synced) = entry_table(kind, self.scope);
+        let Entry {
+            table,
+            server_rev,
+            synced,
+            ..
+        } = entry_table(kind, self.scope);
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             &format!("UPDATE {table} SET {server_rev} = MIN(?2, rev) WHERE id = ?1 AND {synced}"),
@@ -798,10 +868,16 @@ impl Storage {
         id: Uuid,
         now_ms: i64,
     ) -> Result<(), StorageError> {
-        let (table, _, synced) = entry_table(kind, self.scope);
+        let Entry {
+            table,
+            time,
+            synced,
+            ..
+        } = entry_table(kind, self.scope);
+        // As `local_change`, from the time of the entry.
         let sql = format!(
-            "UPDATE {table} SET {} WHERE id = ?1 AND {synced}",
-            local_change("?2")
+            "UPDATE {table} SET updated_at = MAX(?2, {time} + 1), rev = rev + 1
+             WHERE id = ?1 AND {synced}"
         );
         match self.conn.execute(&sql, params![id, now_ms])? {
             0 => Err(StorageError::NotFound(id)),
@@ -818,20 +894,21 @@ impl Storage {
     pub fn mark_unsent_deletions_synced(&mut self) -> Result<(), StorageError> {
         self.scope.sync_owner()?;
         let synced = synced_tracks(self.scope);
+        let parents = synced_parents(self.scope);
         let tx = atomic(&mut self.conn)?;
         // The media first: afterwards their track no longer reads as unsent.
         tx.execute(
             &format!(
                 "UPDATE track_media SET synced_rev = rev WHERE synced_rev <> rev AND track_id IN
                      (SELECT id FROM tracks WHERE deleted_at IS NOT NULL AND synced_rev = 0
-                      AND id IN ({synced}))"
+                      AND id IN ({parents}))"
             ),
             [],
         )?;
         tx.execute(
             &format!(
                 "UPDATE track_media SET synced_rev = rev
-                 WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND track_id IN ({synced})"
+                 WHERE deleted_at IS NOT NULL AND synced_rev = 0 AND track_id IN ({parents})"
             ),
             [],
         )?;
@@ -862,8 +939,9 @@ impl Storage {
     /// Only entries not sent since their last change. A deleted track gets it
     /// as its time of deletion too, and so do the media deleted with it
     /// (without a change); a medium deleted on its own keeps its time of
-    /// deletion, which only serves to tell these apart. A deleted route gets
-    /// it as its time of deletion too. Returns how many entries were restamped.
+    /// deletion, which only serves to tell these apart. A deleted route or
+    /// flight gets it as its time of deletion too (so do the media deleted
+    /// with the flight). Returns how many entries were restamped.
     pub fn restamp_future(&mut self, now_ms: i64) -> Result<u64, StorageError> {
         let scope = self.scope;
         let limit = now_ms.saturating_add(DAY_MS);
@@ -900,19 +978,21 @@ impl Storage {
                          (SELECT t.deleted_at FROM tracks t WHERE t.id = track_media.track_id)
                      THEN 0 ELSE 1 END
                  WHERE {ahead} AND track_id IN ({})",
-                synced_tracks(scope)
+                synced_parents(scope)
             ),
             params![now_ms, limit],
         )?;
         let routes = restamp_routes(&tx, scope, now_ms, limit)?;
+        let flights = restamp_flights(&tx, scope, now_ms, limit)?;
         tx.commit()?;
-        Ok((tracks + media + routes) as u64)
+        Ok((tracks + media + routes + flights) as u64)
     }
 
     /// State of every synchronised track of the scope (no flights), its media
-    /// included, and of every live route with a plan or a file row. Deleted
-    /// tracks and routes have none. The worst wins: `Error`, `Waiting`,
-    /// `Incomplete`, `Synced`.
+    /// included, of every live route with a plan or a file row, and of every
+    /// live flight, its recordings included (see `flight_states`). Deleted
+    /// tracks, routes and flights have none. The worst wins: `Error`,
+    /// `Waiting`, `Incomplete`, `Synced`.
     pub fn sync_states(&self) -> Result<HashMap<Uuid, SyncState>, StorageError> {
         let scope = self.scope;
         let mut states = HashMap::new();
@@ -936,6 +1016,7 @@ impl Storage {
             states.insert(id, state);
         }
         route_states(&self.conn, scope, &mut states)?;
+        flight_states(&self.conn, scope, &mut states)?;
         // Problems at the current `rev`, of the track or any of its media.
         let problems = format!(
             "SELECT t.id FROM tracks t JOIN sync_problems p ON p.item_id = t.id AND p.rev = t.rev
@@ -943,8 +1024,9 @@ impl Storage {
              UNION ALL
              SELECT m.track_id FROM track_media m
                  JOIN sync_problems p ON p.item_id = m.id AND p.rev = m.rev
-             WHERE m.track_id IN ({live})",
-            live = live_tracks(scope)
+             WHERE m.track_id IN ({parents})",
+            live = live_tracks(scope),
+            parents = live_parents(scope)
         );
         let mut stmt = self.conn.prepare(&problems)?;
         for track in stmt.query_map([], |row| row.get(0))? {
@@ -953,7 +1035,7 @@ impl Storage {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT track_id FROM track_media
              WHERE deleted_at IS NULL AND rev > synced_rev AND track_id IN ({})",
-            live_tracks(scope)
+            live_parents(scope)
         ))?;
         for track in stmt.query_map([], |row| row.get(0))? {
             worse(&mut states, track?, SyncState::Waiting);
@@ -1008,12 +1090,23 @@ impl Storage {
                 "SELECT COUNT(*) FROM sync_problems p WHERE {} AND (
                      EXISTS (SELECT 1 FROM tracks t WHERE t.id = p.item_id AND t.rev = p.rev)
                      OR EXISTS (SELECT 1 FROM track_media m WHERE m.id = p.item_id AND m.rev = p.rev)
-                     OR EXISTS (SELECT 1 FROM routes r WHERE r.id = p.item_id AND r.rev = p.rev))",
+                     OR EXISTS (SELECT 1 FROM routes r WHERE r.id = p.item_id AND r.rev = p.rev)
+                     OR EXISTS (SELECT 1 FROM flight_recordings r
+                         WHERE r.id = p.item_id AND r.rev = p.rev))",
                 scope.syncs_item("p.item_id")
             ),
         )?;
+        let refused = count(
+            &self.conn,
+            &format!(
+                "SELECT COUNT(*) FROM sync_awaited WHERE problem IS NOT NULL AND {}",
+                scope.syncs("owner")
+            ),
+        )?;
         Ok(SyncBacklog {
-            entries: entries(changed_tracks(scope))?
+            entries: entries(changed_recordings(scope))?
+                + entries(changed_flights(scope))?
+                + entries(changed_tracks(scope))?
                 + entries(changed_media(scope))?
                 + entries(changed_routes(scope))?,
             uploads: files(&uploads(scope))?,
@@ -1023,14 +1116,16 @@ impl Storage {
                 "held = 0 AND at_server = 0 AND {}",
                 live_item(scope, "item_id")
             ))?,
-            problems: problems + files("failed <> 0")?,
+            problems: problems + refused + files("failed <> 0")?,
         })
     }
 
-    /// What of the scope's owner is not at the server; all flights count in this milestone.
-    /// Tours, media and routes count while live and changed, or while a file
+    /// What of the scope's owner is not at the server.
+    /// Tours, media (of tours and flights) and routes count while live and changed, or while a file
     /// of theirs is held here and not at the server; a route also while its
-    /// plan is here and has no file row yet.
+    /// plan is here and has no file row yet. A live flight counts while it is
+    /// changed, or one of its recordings is changed or has its file here and
+    /// not at the server.
     pub fn unsynced(&self) -> Result<Unsynced, StorageError> {
         let scope = self.scope;
         let owns = scope.syncs("owner");
@@ -1041,6 +1136,11 @@ impl Storage {
             )
         };
         let tours = "SELECT id FROM tracks WHERE deleted_at IS NULL AND activity <> 'flight'";
+        // Tours and the flights of the log.
+        let parents = format!(
+            "SELECT id FROM tracks WHERE deleted_at IS NULL
+             AND (activity <> 'flight' OR id IN (SELECT track_id FROM flights)) AND {owns}"
+        );
         Ok(Unsynced {
             tours: count(
                 &self.conn,
@@ -1053,18 +1153,12 @@ impl Storage {
                 &self.conn,
                 &format!(
                     "SELECT COUNT(*) FROM track_media m
-                     WHERE m.deleted_at IS NULL AND m.track_id IN ({tours} AND {owns}) AND {}",
+                     WHERE m.deleted_at IS NULL AND m.track_id IN ({parents}) AND {}",
                     unsent("m")
                 ),
             )?,
             routes: count(&self.conn, &unsent_routes(scope))?,
-            flights: count(
-                &self.conn,
-                &format!(
-                    "SELECT COUNT(*) FROM tracks
-                     WHERE deleted_at IS NULL AND activity = 'flight' AND {owns}"
-                ),
-            )?,
+            flights: count(&self.conn, &unsent_flights(scope))?,
         })
     }
 
@@ -1076,6 +1170,14 @@ impl Storage {
         let tracks = "SELECT id FROM tracks WHERE owner = ?1";
         let media = format!("SELECT id FROM track_media WHERE track_id IN ({tracks})");
         let routes = "SELECT id FROM routes WHERE owner = ?1";
+        let entries = format!(
+            "item_id IN ({tracks}) OR item_id IN ({media}) OR item_id IN ({routes})
+             OR item_id IN (SELECT id FROM flight_recordings WHERE owner = ?1)
+             OR (item_id IN (SELECT item_id FROM sync_awaited WHERE owner = ?1)
+                 AND item_id NOT IN (SELECT id FROM flight_recordings)
+                 AND item_id NOT IN (SELECT item_id FROM sync_awaited
+                     WHERE owner <> ?1 AND problem IS NULL))"
+        );
         let files: Vec<String> = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT DISTINCT file FROM track_media
@@ -1091,14 +1193,8 @@ impl Storage {
             rows.collect::<Result<_, _>>()?
         };
         let statements = [
-            format!(
-                "DELETE FROM sync_files
-                 WHERE item_id IN ({tracks}) OR item_id IN ({media}) OR item_id IN ({routes})"
-            ),
-            format!(
-                "DELETE FROM sync_problems
-                 WHERE item_id IN ({tracks}) OR item_id IN ({media}) OR item_id IN ({routes})"
-            ),
+            format!("DELETE FROM sync_files WHERE {entries}"),
+            format!("DELETE FROM sync_problems WHERE {entries}"),
             format!("DELETE FROM transfer_sent WHERE tour_id IN ({tracks})"),
             format!("DELETE FROM transfer_declined WHERE tour_id IN ({tracks})"),
             format!(
@@ -1114,6 +1210,7 @@ impl Storage {
             format!("DELETE FROM track_segments WHERE track_id IN ({tracks})"),
             "DELETE FROM tracks WHERE owner = ?1".into(),
             "DELETE FROM flight_recordings WHERE owner = ?1".into(),
+            "DELETE FROM sync_awaited WHERE owner = ?1".into(),
             "DELETE FROM routes WHERE owner = ?1".into(),
             "DELETE FROM transfer_uploads WHERE owner = ?1".into(),
             "DELETE FROM transfer_devices WHERE owner = ?1".into(),
@@ -1129,7 +1226,7 @@ impl Storage {
 
 /// Moves the media of track `?1` deleted with it at `?2` to its new time of
 /// deletion `?3`, without a change.
-const TIE_MEDIA: &str =
+pub(crate) const TIE_MEDIA: &str =
     "UPDATE track_media SET deleted_at = ?3 WHERE track_id = ?1 AND deleted_at = ?2";
 
 /// SQL condition of files held here, not at the server, of live entries.

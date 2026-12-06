@@ -8,7 +8,8 @@
 use std::cmp::Reverse;
 use std::path::Path;
 
-use core_storage::{FlightRow, RecordingRow, Storage, StorageError, TrackState};
+use core_storage::{FlightRow, RecordingRow, Storage, StorageError, SyncKind, TrackState};
+use flight_core::flight_recording::FlightRecording;
 use uuid::Uuid;
 
 use super::import::{apply_recording, create_flight, data_of, read_original};
@@ -39,7 +40,7 @@ impl App {
                 return Ok(None);
             }
             if !same {
-                storage.set_apart(recording, flight)?;
+                storage.set_apart(recording, flight, now_ms())?;
                 return own_flight(storage, data_dir, &row).map(Some);
             }
             if !can_be_opened(storage, flight)? {
@@ -84,7 +85,7 @@ impl App {
                 return Err(AppError::FlightInvalid("it is its only recording"));
             }
             let original = read_original(data_dir, &row)?;
-            storage.set_apart(recording, flight)?;
+            storage.set_apart(recording, flight, now_ms())?;
             // Before the edit below: prefilled from the flight edited before.
             let new = create_flight(storage, &row, &original, true, now_ms())?;
             match &next {
@@ -116,7 +117,7 @@ impl App {
                 ));
             }
             row.corrected = times;
-            storage.update_recording(&row)?;
+            storage.update_recording(&row, now_ms())?;
             if of.active == Some(recording) {
                 choose(storage, data_dir, flight, &row)?;
             } else if times.is_some() {
@@ -143,10 +144,13 @@ impl App {
                 .filter(|recording| recording.flight == Some(flight) && !recording.deleted)
                 .ok_or(AppError::FlightInvalid("it has no recording"))?;
             if !recording.waiting {
-                storage.update_recording(&RecordingRow {
-                    waiting: true,
-                    ..recording
-                })?;
+                storage.update_recording(
+                    &RecordingRow {
+                        waiting: true,
+                        ..recording
+                    },
+                    now_ms(),
+                )?;
             }
             Ok(())
         })
@@ -231,7 +235,7 @@ fn settle_once(storage: &mut Storage, data_dir: &Path, now_ms: i64) -> Result<bo
             }
         }
         if asked != row.asked {
-            storage.update_recording(&RecordingRow { asked, ..row })?;
+            storage.update_recording(&RecordingRow { asked, ..row }, now_ms)?;
         }
         if asked.is_some() || is_blocked {
             blocking.push(span);
@@ -339,11 +343,14 @@ fn own_flight(
 }
 
 fn confirm(storage: &mut Storage, row: &RecordingRow, flight: FlightRow) -> Result<(), AppError> {
-    storage.update_recording(&RecordingRow {
-        waiting: false,
-        asked: None,
-        ..row.clone()
-    })?;
+    storage.update_recording(
+        &RecordingRow {
+            waiting: false,
+            asked: None,
+            ..row.clone()
+        },
+        now_ms(),
+    )?;
     storage.put_flight(&FlightRow {
         confirmed: true,
         edited_at: next_edit(storage)?,
@@ -372,7 +379,7 @@ fn join(
         storage.move_media(shell, flight, now_ms())?;
     }
     // First, as the recordings of a deleted flight are deleted with it.
-    storage.update_recording(&row)?;
+    storage.update_recording(&row, now_ms())?;
     if let Some(shell) = shell {
         if !storage.recording_ids_of(shell)?.is_empty() {
             return Err(AppError::FlightInvalid("it has more than one recording"));
@@ -384,6 +391,65 @@ fn join(
         choose(storage, data_dir, flight, &row)?;
     }
     edited(storage, flight)
+}
+
+/// The recording `gone` of `flight` was deleted elsewhere and has left it.
+/// The flight keeps its other recordings; if `gone` gave it its track, the
+/// oldest one left whose original can be read gives it now, as with
+/// [`App::detach_recording`], or none does. One entered by hand stays, also
+/// without a track. Whatever changes counts as a local change of the flight.
+/// Returns `false` if nothing is left to keep it: it is to be deleted. Runs
+/// inside a transaction.
+pub(crate) fn without_recording(
+    storage: &mut Storage,
+    data_dir: &Path,
+    flight: Uuid,
+    gone: Uuid,
+    now_ms: i64,
+) -> Result<bool, AppError> {
+    let Some(row) = storage.flight(flight)? else {
+        return Ok(true);
+    };
+    if storage.recordings_of(flight)?.is_empty() && !row.by_hand {
+        return Ok(false);
+    }
+    if row.active == Some(gone) {
+        choose_next(storage, data_dir, flight, now_ms)?;
+    }
+    // Its recordings are part of its entry.
+    match storage.touch_synced(SyncKind::Flight, flight, now_ms) {
+        Ok(()) | Err(StorageError::NotFound(_)) => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Gives a flight whose chosen recording left it its track from the oldest
+/// one left that can give it (see [`next_readable`]), or none. Runs inside a
+/// transaction.
+fn choose_next(
+    storage: &mut Storage,
+    data_dir: &Path,
+    flight: Uuid,
+    now_ms: i64,
+) -> Result<(), AppError> {
+    let next = next_readable(storage, data_dir, flight)?;
+    let chosen = next.as_ref().map(|(next, original)| (next, original));
+    apply_recording(storage, flight, chosen, now_ms)
+}
+
+/// The oldest recording of a flight whose original can be read and give it
+/// its track, with what the original says.
+pub(crate) fn next_readable(
+    storage: &Storage,
+    data_dir: &Path,
+    flight: Uuid,
+) -> Result<Option<(RecordingRow, FlightRecording)>, AppError> {
+    let left = storage.recordings_of(flight)?;
+    Ok(left.into_iter().find_map(|next| {
+        let original = read_original(data_dir, &next).ok()?;
+        data_of(&next, &original).ok()?;
+        Some((next, original))
+    }))
 }
 
 fn choose(

@@ -978,7 +978,7 @@ fn want_track_files_raises_only() {
 }
 
 #[test]
-fn unsynced_counts_unsent_routes_and_flights_whole() {
+fn unsynced_counts_unsent_routes_and_flights() {
     let mut db = db();
     // Sent completely.
     synced_tour(&mut db);
@@ -1012,12 +1012,15 @@ fn unsynced_counts_unsent_routes_and_flights_whole() {
     db.put_synced_route(Uuid::now_v7(), &taken, 41).unwrap();
     let deleted_route = db.save_route("Gone", "hike", 1.0, None, "{}", 42).unwrap();
     db.delete_route(deleted_route, 43).unwrap();
+    // Flights count while not at the server: one of these is.
     for _ in 0..2 {
-        let flight = db
-            .create_track(None, Activity::Flight, TrackState::Finished, 50)
+        db.create_track(None, Activity::Flight, TrackState::Finished, 50)
             .unwrap();
-        db.set_synced(SyncKind::Track, flight, 1).unwrap();
     }
+    let sent = db
+        .create_track(None, Activity::Flight, TrackState::Finished, 50)
+        .unwrap();
+    db.set_synced(SyncKind::Track, sent, 1).unwrap();
 
     let expected = Unsynced {
         tours: 2,
@@ -1143,7 +1146,7 @@ fn fill(db: &mut Storage, scope: Scope, file_name: &'static str) -> (Vec<Uuid>, 
         .unwrap();
         let recorded = Uuid::now_v7();
         db.add_recording(&recording(recorded, flight)).unwrap();
-        db.set_apart(recorded, track).unwrap();
+        db.set_apart(recorded, track, 1).unwrap();
         let device = Uuid::now_v7();
         db.save_transfer_device(&DeviceRow {
             id: device,
@@ -1247,7 +1250,7 @@ fn purge_owner_removes_one_owner() {
     // A pair of a recording of alex and a track of kim hangs on alex's recording.
     let kim_track = of_kim[0];
     db.with_scope(Scope::Owner(kim()), |db| {
-        db.set_apart(alex_recording, kim_track).unwrap();
+        db.set_apart(alex_recording, kim_track, 1).unwrap();
     });
     of_alex.push(alex());
 

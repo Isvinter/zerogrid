@@ -1,11 +1,14 @@
-//! Synchronisation of tours and saved routes with the server of the
-//! account: the store a round of `core_sync` works on (`store.rs`; routes in
-//! `route.rs`), the thread that runs the rounds by itself (`runner.rs`),
-//! what the app tells of it (`status.rs`), and removing an account from the
-//! device (`remove.rs`).
+//! Synchronisation of tours, saved routes and (Base) flight recordings and
+//! the flight log with the server of the account: the store a round of
+//! `core_sync` works on (`store.rs`; routes in `route.rs`, recordings in
+//! `recording.rs`, the flight log in `flight.rs`), the
+//! thread that runs the rounds by itself (`runner.rs`), what the app tells of
+//! it (`status.rs`), and removing an account from the device (`remove.rs`).
 
 mod entry;
 mod files;
+mod flight;
+mod recording;
 mod remove;
 mod richer;
 mod route;
@@ -21,7 +24,7 @@ use std::time::Instant;
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
 use core_sync::error::SyncError;
-use core_sync::items::{KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::items::{KIND_FLIGHT, KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
 use core_sync::sync_client::SyncClient;
@@ -39,8 +42,8 @@ use crate::accounts::address_in;
 use crate::app::{Shared, now_ms};
 use crate::{App, AppError};
 
-/// What this version synchronises: 1 tours, 2 also routes.
-pub(crate) const SYNC_LEVEL: u32 = 2;
+/// What this version synchronises: 1 tours, 2 also routes, 3 also flights.
+pub(crate) const SYNC_LEVEL: u32 = 3;
 
 /// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
 const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
@@ -235,6 +238,9 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     }
     publish(shared, false);
     let mut store = AppStore::new(Arc::clone(shared), user, ready.fetch_all);
+    if ready.fetch_all {
+        store = store.with_flights();
+    }
     if let Err(e) = store.before_round() {
         let problem = problem_of(&RoundError::Store(e));
         return Outcome::new(SyncPhase::Retrying, Some(problem), Then::Retry);
@@ -253,7 +259,10 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     let result = SyncClient::new(&ready.server, &ready.token)
         .map_err(RoundError::from)
         .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
-    match result {
+    // Also after a round that failed later on.
+    let arrived = store.take_arrived_recordings();
+    let flights = recording::settle_arrived(shared, user, &arrived, store.take_released());
+    let mut outcome = match result {
         Ok(report) => {
             let arrived = (store.take_arrived(), store.take_arrived_routes());
             finished(shared, user, &report, arrived)
@@ -271,7 +280,14 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
             Outcome::new(SyncPhase::Off, problem, Then::Wait)
         }
         Err(error) => Outcome::new(SyncPhase::Retrying, Some(problem_of(&error)), Then::Retry),
+    };
+    // Told only while the account is the one signed in, see `runner::run`.
+    if !flights.is_empty() {
+        outcome.tours.extend(flights);
+        outcome.tours.sort_unstable();
+        outcome.tours.dedup();
     }
+    outcome
 }
 
 /// A round that went well: when, and which tours and routes it took;
@@ -315,7 +331,7 @@ fn tours_of(storage: &Storage, report: &Report, arrived: Vec<Uuid>) -> Vec<Uuid>
         .touched
         .iter()
         .filter_map(|(kind, id)| match kind.as_str() {
-            KIND_TRACK => Some(*id),
+            KIND_TRACK | KIND_FLIGHT => Some(*id),
             KIND_MEDIA => storage.sync_media(*id).ok().map(|m| m.record.track_id),
             _ => None,
         })
@@ -373,9 +389,16 @@ pub(crate) fn round_by_hand(
     let client = SyncClient::new(&row.server, &token)?;
     let mut store = AppStore::new(Arc::clone(&app.shared), user, kind == AppKind::Base)
         .with_file_limit(max_file_bytes);
+    if kind == AppKind::Base {
+        store = store.with_flights();
+    }
     store.before_round()?;
     let cancel = AtomicBool::new(false);
-    let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {})?;
+    let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {});
+    // Settled as by the runner, also after a round that failed later on.
+    let arrived = store.take_arrived_recordings();
+    recording::settle_arrived(&app.shared, user, &arrived, store.take_released());
+    let report = report?;
     // As after a round of the runner.
     let mut inner = app.shared.inner_as(Some(Scope::Owner(user)));
     let _ = inner.storage.set_account_synced_at(user, now_ms());
