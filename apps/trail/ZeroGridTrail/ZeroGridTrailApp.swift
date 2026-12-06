@@ -83,7 +83,8 @@ private struct RootView: View {
             plan.failPlansAfter = start.options.failPlansAfter
             // Runs no round before it knows the network and the app is in the foreground.
             let sync = SyncController(
-                core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges)
+                core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges,
+                routes: start.host.routesChanges)
             let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
@@ -189,13 +190,18 @@ private struct RootView: View {
             if let code = start.options.pairCode {
                 Task { await transfer.pair(code) }
             }
-            // What a round took from the server shows in the list and in the tour looked at;
-            // the signs of the tours follow each round.
+            // What a round took from the server shows in the lists, in the tour looked at and
+            // in the planner; the signs of the tours and routes follow each round.
             sync.onToursChanged = { [weak tracks] ids in tracks?.toursSynced(ids) }
-            sync.onSettled = { [weak tracks] in tracks?.refresh() }
-            account.onChanged = { [weak tracks, weak sync] in
+            sync.onRoutesChanged = { [weak plan] ids in plan?.routesSynced(ids) }
+            sync.onSettled = { [weak tracks, weak plan] in
+                tracks?.refresh()
+                plan?.refreshRoutes()
+            }
+            account.onChanged = { [weak tracks, weak sync, weak plan] in
                 sync?.refresh()
                 tracks?.accountChanged()
+                plan?.refreshRoutes()
             }
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync)

@@ -61,7 +61,7 @@ struct SavedLists: View {
         if tracks.listShown {
             TracksList(tracks: tracks, transfer: transfer) { header }
         } else {
-            RoutesList(plan: plan, regions: regions, fromDesktop: fromDesktop) { header }
+            RoutesList(plan: plan, regions: regions, account: regions.account, fromDesktop: fromDesktop) { header }
         }
     }
 
@@ -87,6 +87,8 @@ struct SavedLists: View {
 struct RoutesList<Header: View>: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var regions: RegionsController
+    /// Whether an account is on this iPhone, also signed out with its entries kept.
+    @ObservedObject var account: AccountController
     /// Opens the list of the desktop's routes.
     let fromDesktop: () -> Void
     @ViewBuilder let header: () -> Header
@@ -95,8 +97,12 @@ struct RoutesList<Header: View>: View {
 
     var body: some View {
         Section {
-            Button("Vom Desktop übernehmen", action: fromDesktop)
-                .accessibilityIdentifier("routes-from-desktop")
+            // With an account the routes come by the synchronisation; one taken
+            // over from the desktop would go to the server as a change made here.
+            if account.status?.state == "no_account" {
+                Button("Vom Desktop übernehmen", action: fromDesktop)
+                    .accessibilityIdentifier("routes-from-desktop")
+            }
             if plan.routes.isEmpty {
                 Text("Noch keine gespeicherten Routen")
                     .font(.callout)
@@ -149,6 +155,7 @@ struct RoutesList<Header: View>: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            SyncBadge(state: route.sync, trackId: route.id)
             if route.id == plan.loaded?.id {
                 Image(systemName: "checkmark")
                     .accessibilityLabel("geladen")

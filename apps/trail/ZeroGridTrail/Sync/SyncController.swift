@@ -10,6 +10,9 @@ enum SyncTexts {
     static let running = "Abgleich läuft …"
     static let mobileData = "Fotos und Sprachnotizen auch über Mobilfunk übertragen"
     static let deletedElsewhere = "Diese Tour wurde auf einem anderen Gerät gelöscht."
+    static let routeChangedElsewhere =
+        "Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an."
+    static let routeDeletedElsewhere = "Diese Route wurde auf einem anderen Gerät gelöscht."
     static let trackFetching = "Track wird geholt …"
     static let loadNow = "Jetzt laden"
     static let photoNotUploaded = "Foto noch nicht hochgeladen"
@@ -112,7 +115,7 @@ enum SyncTexts {
     }
 }
 
-/// The synchronisation of the tours with the server, as Trail sees it: its
+/// The synchronisation of the tours and routes with the server, as Trail sees it: its
 /// status, the network, and what starts and stops the rounds. The core runs
 /// the rounds by itself; this tells it when the app is in the foreground and
 /// whether the network is free of charge, and hands on what it reports.
@@ -133,6 +136,8 @@ final class SyncController: ObservableObject {
 
     /// A round took these tours from the server (changed, new, deleted, or files arrived).
     var onToursChanged: (([String]) -> Void)?
+    /// A round took these routes from the server (changed, new, deleted, or their plan arrived).
+    var onRoutesChanged: (([String]) -> Void)?
     /// A status that is not of a running round: a round ended, or the state changed.
     var onSettled: (() -> Void)?
 
@@ -144,13 +149,17 @@ final class SyncController: ObservableObject {
     /// `syncResume` was called since the app came to the foreground.
     private var resumed = false
 
-    init(core: CoreApp, changes: AnyPublisher<SyncInfo, Never>, tours: AnyPublisher<[String], Never>) {
+    init(
+        core: CoreApp, changes: AnyPublisher<SyncInfo, Never>, tours: AnyPublisher<[String], Never>,
+        routes: AnyPublisher<[String], Never>
+    ) {
         self.core = core
         status = try? core.syncStatus()
         mobileData = (try? core.syncMobileData()) ?? false
-        // Both come on the main thread, later than the listener's call.
+        // All come on the main thread, later than the listener's call.
         changes.sink { [weak self] status in self?.told(status) }.store(in: &watches)
         tours.sink { [weak self] ids in self?.onToursChanged?(ids) }.store(in: &watches)
+        routes.sink { [weak self] ids in self?.onRoutesChanged?(ids) }.store(in: &watches)
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             let free = online && !path.isExpensive
