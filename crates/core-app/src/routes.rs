@@ -458,6 +458,15 @@ pub(crate) fn check_plan(value: &serde_json::Value) -> Result<(), AppError> {
     }
 }
 
+/// Which saved route a save writes.
+enum SaveInto {
+    /// The loaded one, else a new one.
+    Loaded,
+    /// The loaded one if it is this one, else a new one.
+    Over(Option<Uuid>),
+    New,
+}
+
 impl App {
     /// Routes from now on with routers of `factory`, e.g. Valhalla in the app.
     pub fn set_router_factory(&self, factory: Arc<dyn RouterFactory>) {
@@ -528,7 +537,23 @@ impl App {
         name: &str,
         shown: &PlanRequest,
     ) -> Result<RouteRecord, AppError> {
-        self.store_planned_route(name, shown, false)
+        self.store_planned_route(name, shown, SaveInto::Loaded)
+    }
+
+    /// Like [`save_planned_route`](App::save_planned_route), for an app
+    /// that cannot be sure its screen and the core stand for the same saved
+    /// route: `over` is the route the screen stands for (the one it loaded
+    /// or saved last, `None` for a new one). Only if that is the loaded
+    /// route is it replaced. Otherwise no saved route is touched: the
+    /// planned route is stored as a new one, which the answer names and
+    /// which is the loaded route from then on.
+    pub fn save_planned_route_over(
+        &self,
+        name: &str,
+        shown: &PlanRequest,
+        over: Option<Uuid>,
+    ) -> Result<RouteRecord, AppError> {
+        self.store_planned_route(name, shown, SaveInto::Over(over))
     }
 
     /// Stores the planned route as a new saved route, which "save" overwrites
@@ -538,19 +563,19 @@ impl App {
         name: &str,
         shown: &PlanRequest,
     ) -> Result<RouteRecord, AppError> {
-        self.store_planned_route(name, shown, true)
+        self.store_planned_route(name, shown, SaveInto::New)
     }
 
     /// The plan stored, its comparison with the screen and the route it
     /// replaces are read under `inner`, which the synchronisation writes a
     /// new plan with: a plan that follows the newer one of another device
     /// is never written over by the one planned before, and only what the
-    /// screen shows is stored.
+    /// screen shows is stored, over the route the screen stands for.
     fn store_planned_route(
         &self,
         name: &str,
         shown: &PlanRequest,
-        as_new: bool,
+        into: SaveInto,
     ) -> Result<RouteRecord, AppError> {
         let now = now_ms();
         let mut inner = self.shared.inner();
@@ -565,7 +590,11 @@ impl App {
         };
         let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
         let profile = profile_label(&plan);
-        let replace = if as_new { None } else { loaded.id };
+        let replace = match into {
+            SaveInto::Loaded => loaded.id,
+            SaveInto::Over(believed) if believed == loaded.id => loaded.id,
+            SaveInto::Over(_) | SaveInto::New => None,
+        };
         let replaced = match replace {
             Some(id) => match inner.storage.replace_route(
                 id,

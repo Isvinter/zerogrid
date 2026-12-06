@@ -1111,3 +1111,101 @@ fn deleted_saved_route_counts_as_unsaved() {
     app.delete_route(id).unwrap();
     assert!(app.route_is_unsaved(&request));
 }
+
+/// Two saved routes, the second (`longer`) loaded and planned.
+fn two_saved(name: &str) -> (App, Uuid, Uuid) {
+    let app = app_with_ramp(name);
+    app.plan_route(&uphill()).unwrap();
+    let first = app.save_planned_route("Erste", &uphill()).unwrap().id;
+    app.start_new_route();
+    app.plan_route(&longer()).unwrap();
+    let second = app.save_planned_route("Zweite", &longer()).unwrap().id;
+    (app, first, second)
+}
+
+/// The request a route is saved with. It loads the route: call it last.
+fn saved_request(app: &App, id: Uuid) -> PlanRequest {
+    app.saved_route(id).unwrap().request
+}
+
+#[test]
+fn a_save_over_the_loaded_route_overwrites_it() {
+    let (app, first, second) = two_saved("route-save-over-loaded");
+    app.plan_route(&three_points()).unwrap();
+
+    let saved = app
+        .save_planned_route_over("Zweite neu", &three_points(), Some(second))
+        .unwrap();
+
+    assert_eq!(saved.id, second);
+    assert_eq!(saved.name, "Zweite neu");
+    assert_eq!(app.saved_routes().unwrap().len(), 2);
+    assert_eq!(app.loaded_route(), Some(second));
+    assert_eq!(saved_request(&app, first), uphill());
+    assert_eq!(saved_request(&app, second), three_points());
+}
+
+#[test]
+fn a_save_over_another_route_than_loaded_never_overwrites_it() {
+    let (app, first, second) = two_saved("route-save-over-other");
+    // The screen stands for the first route and shows its own plan; the
+    // core has the second one loaded.
+    app.plan_route(&three_points()).unwrap();
+
+    let saved = app
+        .save_planned_route_over("Vom Bildschirm", &three_points(), Some(first))
+        .unwrap();
+
+    assert_ne!(saved.id, first);
+    assert_ne!(saved.id, second);
+    assert_eq!(app.saved_routes().unwrap().len(), 3);
+    let names: Vec<String> = app
+        .saved_routes()
+        .unwrap()
+        .into_iter()
+        .filter(|record| record.id != saved.id)
+        .map(|record| record.name)
+        .collect();
+    assert!(names.contains(&"Erste".to_string()) && names.contains(&"Zweite".to_string()));
+    // From now on the screen and the core stand for the new route.
+    assert_eq!(app.loaded_route(), Some(saved.id));
+    assert_eq!(saved_request(&app, first), uphill());
+    assert_eq!(saved_request(&app, second), longer());
+}
+
+#[test]
+fn a_save_believing_nothing_loaded_stores_a_new_route() {
+    let (app, _, second) = two_saved("route-save-over-none");
+    app.plan_route(&three_points()).unwrap();
+
+    let saved = app
+        .save_planned_route_over("Neu", &three_points(), None)
+        .unwrap();
+
+    assert_ne!(saved.id, second);
+    assert_eq!(app.saved_routes().unwrap().len(), 3);
+    assert_eq!(app.loaded_route(), Some(saved.id));
+
+    // With nothing loaded in the core either, it is the ordinary new route.
+    app.start_new_route();
+    app.plan_route(&uphill()).unwrap();
+    let fresh = app
+        .save_planned_route_over("Frisch", &uphill(), None)
+        .unwrap();
+    assert_eq!(app.saved_routes().unwrap().len(), 4);
+    assert_eq!(app.loaded_route(), Some(fresh.id));
+    assert_eq!(saved_request(&app, second), longer());
+}
+
+#[test]
+fn a_save_over_a_route_checks_the_screen_too() {
+    let (app, _, second) = two_saved("route-save-over-shown");
+
+    let refused = app.save_planned_route_over("x", &three_points(), Some(second));
+
+    assert!(
+        matches!(refused, Err(AppError::PlanNotShown)),
+        "{refused:?}"
+    );
+    assert_eq!(app.saved_routes().unwrap().len(), 2);
+}
