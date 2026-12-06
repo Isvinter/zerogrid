@@ -710,6 +710,13 @@ impl Store for AppStore {
                     now.is_some_and(|now| now.waiting && now.flight.is_none() && !now.deleted);
             }
         }
+        // A deleted flight no longer holds the recordings that wait with a question about it.
+        if kind == SyncKind::Flight && remote.deleted && took == Took::Done {
+            let recordings = inner.storage.recordings().map_err(err)?;
+            released |= recordings
+                .iter()
+                .any(|row| row.waiting && row.asked == Some(remote.id));
+        }
         drop(inner);
         self.released |= released;
         if kind == SyncKind::Route && matches!(took, Took::Done | Took::Revived) {

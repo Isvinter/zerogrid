@@ -363,6 +363,44 @@ fn deleting_in_base_deletes_at_the_server() {
 }
 
 #[test]
+fn imported_again_after_deleted_everywhere_comes_back() {
+    let world = World::new("recording-recreated");
+    let first = imported(&world.b, &gaggle());
+    let id = id_of(&gaggle());
+    world.round(&world.b);
+    world.b.delete_track(first).unwrap();
+    world.round(&world.b);
+    assert!(world.server_item(id).unwrap().deleted);
+
+    // Imported once more: Base asks; "Neu anlegen" makes it a flight again.
+    let asked = world
+        .b
+        .import_flight_bytes(&gaggle(), "x.igc", FlightMode::Default)
+        .unwrap();
+    assert!(
+        matches!(asked, FlightImport::Deleted { recording, .. } if recording == id),
+        "{asked:?}"
+    );
+    let again = world
+        .b
+        .import_flight_bytes(&gaggle(), "x.igc", FlightMode::Recreate)
+        .unwrap();
+    assert!(matches!(again, FlightImport::Imported { .. }), "{again:?}");
+    let list = flights(&world.b);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert!(list[0].has_track);
+
+    // It lives again at the server, with its file, for Sky to fetch.
+    world.round(&world.b);
+    let item = world.server_item(id).unwrap();
+    assert!(!item.deleted, "{item:?}");
+    assert!(item.files.iter().all(|f| f.present), "{item:?}");
+    assert!(!world.server_item(list[0].id).unwrap().deleted);
+    world.round(&world.b);
+    assert_eq!(world.round(&world.b), quiet());
+}
+
+#[test]
 fn old_deletion_does_not_delete_elsewhere() {
     let unsigned = Unsigned::new("recording-old-deletion");
     let flight = imported(&unsigned.b, &gaggle());

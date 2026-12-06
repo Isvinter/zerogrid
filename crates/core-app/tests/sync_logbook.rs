@@ -613,6 +613,47 @@ fn answer_travels() {
 }
 
 #[test]
+fn waiting_recording_is_settled_when_its_flight_is_deleted_elsewhere() {
+    let bases = Bases::new("released");
+    // A flight by hand at the time of `sky.igc`, on both.
+    let (first_ms, last_ms) = span_of(&sky());
+    let hand = bases
+        .a
+        .add_flight(HandTime {
+            date: "2026-11-14".into(),
+            start_ms: Some(first_ms),
+            duration_s: Some(u32::try_from((last_ms - first_ms) / 1000).unwrap()),
+        })
+        .unwrap();
+    bases.sync();
+    // A recording from Sky: `b` asks whether it is the flight by hand.
+    let recording = bases.send(&sky());
+    bases.round(&bases.b);
+    let asked = bases.b.tours_overview().unwrap().questions;
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].flight, hand);
+
+    // `a` deletes the flight by hand before it knows the recording.
+    bases.a.delete_track(hand).unwrap();
+    bases.round(&bases.a);
+    // `b` takes the deletion alone: the recording gets its own flight at once.
+    bases.round(&bases.b);
+    let row = bases
+        .storage(&bases.b_dir)
+        .sync_recording(recording)
+        .unwrap();
+    assert!(!row.waiting, "{row:?}");
+    assert_eq!(row.flight, Some(flight_id_of(recording)));
+    let overview = bases.b.tours_overview().unwrap();
+    assert!(overview.questions.is_empty(), "{overview:?}");
+    assert_eq!(overview.flights.len(), 1, "{overview:?}");
+
+    bases.sync();
+    same_log(&bases);
+    assert_eq!(bases.a.tours_overview().unwrap().flights.len(), 1);
+}
+
+#[test]
 fn level_3_pulls_once() {
     let bases = Bases::new("level-3");
     // `b` has a tour at the server already.
