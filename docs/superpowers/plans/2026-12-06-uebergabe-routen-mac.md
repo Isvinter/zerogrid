@@ -191,40 +191,41 @@ Nach jedem Schritt das Ergebnis eintragen (bestanden / nicht bestanden / nicht g
 sehen war).
 
 1. Bauen auf dem Mac; was der Übersetzer meldet, zurückgeben.
-   - Ergebnis:
+   - Ergebnis: bau fehlerfrei / test grün
 2. Nach dem ersten Start und einer Runde stehen alle Routen aus Base in Trail, jede Route einmal, mit Zeichen „am Server“; in Base stehen alle Routen aus Trail. Kopien „… (Desktop)“ aus früheren Übernahmen zählen als eigene Routen und stehen neben ihrer Vorlage; in Base früher gelöschte Routen, die Trail noch hatte, sind wieder da.
-   - Ergebnis:
+   - Ergebnis: alle routen aus base stehen in trail, früher gelöschte routen konnte nicht getestet werden da vorher keine routen gespeichert waren.
 3. Eine Route, die früher in Trail gelöscht wurde und in Base noch besteht, ist in Base weiter da und in Trail wieder da.
-   - Ergebnis:
+   - Ergebnis: konnte nicht getestet werden da vorher keine routen gespeichert waren. (wie bei punkt 2)
 4. In Base eine neue Route speichern → erscheint in Trail innerhalb von etwa einer Minute, lässt sich laden und führen.
-   - Ergebnis:
+   - Ergebnis: test grün
 5. In Trail umbenennen → neuer Name in Base; in Trail löschen → in Base weg (nach dem Wechsel in „Planen“ oder von selbst).
-   - Ergebnis:
+   - Ergebnis: test grün
 6. In Trail eine Route planen und speichern → in Base da, Plan gleich (Distanz, Höhenmeter, Etappen).
-   - Ergebnis:
+   - Ergebnis: test grün
 7. Route in Trail geladen, nichts geändert; in Base anders speichern → Trail zeigt den neuen Verlauf.
    - Kein Hinweis; die Karte springt nicht.
-   - Ergebnis:
+   - Ergebnis: test grün
 8. Route in Trail geladen und einen Punkt verschoben; in Base anders speichern → Hinweis in Trail, „Speichern“ legt eine zweite Route an, die aus Base ist unverändert.
    - Hinweis: „Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an.“
-   - Ergebnis:
+   - Ergebnis: test grün
 9. Führung läuft auf einer Route; in Base diese Route anders speichern → die Führung läuft unverändert weiter.
    - Hinweis erscheint, Führung unverändert (keine neue Ansage, keine neu gezeichnete Linie).
-   - Ergebnis:
+   - Ergebnis: Test grün
 10. „Vom Desktop übernehmen“ fehlt, solange ein Konto auf dem Gerät ist, auch nach „Abmelden → Behalten“; nach „Abmelden → Vom iPhone löschen“ ist es wieder da.
-    - Ergebnis:
+    - Ergebnis: test grün
 11. Flugmodus: Route umbenennen, Zeichen „wird hochgeladen“; Flugmodus aus → „am Server“.
-    - Ergebnis:
+    - Ergebnis: Test grün
 12. „Konto entfernen“ in Trail nennt Routen nur, wenn welche nicht am Server sind.
-    - Ergebnis:
+    - Ergebnis: Test grün
 13. **Speichern vor der Liste:** Route in Trail geladen; in Base anders speichern; in Trail innerhalb weniger Sekunden „Speichern“ tippen, bevor sich die Liste ändert → eine zweite Route mit dem Hinweis „Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung ist als neue Route gespeichert.“, die Route aus Base unverändert.
     - Von Hand nur mit Glück zu treffen: Das Fenster liegt zwischen dem Holen der Änderung durch Trail und ihrer Anzeige (meist unter einer Sekunde). Speichert Trail, bevor seine Runde die Änderung geholt hat, ist das die spätere Änderung und gilt (wie bei Touren). Bitte notieren, was zu sehen war.
-    - Ergebnis:
+    - Ergebnis: mehrfach getestet, wenn ich in base eine in trail offene route in base umplane, speichere und dann in trail ebenfalls auf speichern tippe, führte immer dazu dass die in base vorgenommen änderung wieder rückgängig gemacht wird und base wie der die in route aus trail zeigt. Wenn ich eine in trail offenen route in base unter anderem namen speichere und sofort danach in trail auf „speichern“ tippe zeigt base später wieder den alten namen aus trail
 14. **Änderung während der Berechnung:** Route in Trail geladen, einen Punkt verschieben und, während die Route noch berechnet wird oder gleich danach, in Base dieselbe Route anders speichern → der Hinweis erscheint, der Bildschirm behält die Fassung aus Trail (der verschobene Punkt), „Speichern“ legt eine neue Route an, die aus Base bleibt unverändert.
     - Auch: dieselbe Route in Base löschen, während sie in Trail geladen ist → „Diese Route wurde auf einem anderen Gerät gelöscht.“, die Wegpunkte bleiben.
-    - Ergebnis:
+    - Ergebnis: Tests grün (punkt in route verschieben oder in base löschen, meldung kommt)
 15. **Fehler als Liste zurück nach Linux**, mit Schritt, erwartetem und tatsächlichem Verhalten,
     und jede Korrektur am Swift-Code.
+    - Ergebnis: Es gab keine Fehler beim Compiling auf dem Mac.
 
 ## Offene Punkte, die nur das Gerät beantwortet
 
