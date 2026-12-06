@@ -196,11 +196,13 @@ pub async fn route_save(
     accounts: State<'_, Accounts>,
     name: String,
     request: PlanRequest,
+    over: Option<Uuid>,
 ) -> CommandResult<RouteRecord> {
     let _job = accounts.job();
     // `route_not_shown`: the core plans another route than `request`, the
-    // one on the page; nothing was written.
-    Ok(app.save_planned_route(&name, &request)?)
+    // one on the page; nothing was written. `over`: the saved route the page
+    // stands for; if the core has another one loaded, a new route is stored.
+    Ok(app.save_planned_route_over(&name, &request, over)?)
 }
 
 #[tauri::command]
@@ -235,7 +237,8 @@ pub struct PlannedRoute {
 }
 
 /// What the core plans now; `None` if no route is planned. The page asks
-/// after a round took the route it has loaded.
+/// after a round took the route it has loaded. Reading it tells the core
+/// that the screen shows it: call it only to show it.
 #[tauri::command]
 pub async fn route_planned(app: State<'_, App>) -> CommandResult<Option<PlannedRoute>> {
     // The plan first: a round that changes either after these reads tells

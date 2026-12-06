@@ -149,6 +149,7 @@ export async function syncSelfTest(
         t("route.deleted_elsewhere") === "Diese Route wurde auf einem anderen Gerät gelöscht." &&
         t("route.saved_as_new") ===
           "Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung ist als neue Route gespeichert." &&
+        t("route.not_saved") === "Nicht gespeichert: Vor dem Speichern wurde eine andere Route geöffnet oder neu begonnen" &&
         t("route.saved_after_delete") ===
           "Diese Route wurde auf einem anderen Gerät gelöscht. Deine Fassung ist als neue Route gespeichert." &&
         backlog(0) === "" &&
@@ -442,6 +443,7 @@ export async function syncSelfTest(
       );
     });
 
+    let copyId = "";
     // "Speichern" after the core took a newer plan in, before the page is told
     // (the event is held back): the screen's version is stored as a new route.
     await run("save_before_round_told", async () => {
@@ -461,6 +463,7 @@ export async function syncSelfTest(
         await until("told", () => text("message") === t("route.saved_as_new"), 15_000);
         await until("own listed", () => ids().some((id) => !before.has(id)));
         own = ids().find((id) => !before.has(id))!;
+        copyId = own;
         inCore = await api.routeLoaded();
       } finally {
         await holdRouteEvents(false);
@@ -529,6 +532,58 @@ export async function syncSelfTest(
         stored !== undefined &&
         Math.abs(stored.distance_m - newest.distance_m) < 1 &&
         atPeer?.distance_m === newest.distance_m
+      );
+    });
+
+    // "Speichern" while another route is being loaded (the core has loaded it,
+    // the page does not show it yet): neither saved route is overwritten, the
+    // screen is stored as a new route.
+    await run("save_while_loading", async () => {
+      const shown = waypoints();
+      const record = async (id: string) => (await api.routesList()).find((one) => one.id === id);
+      const [pageBefore, otherBefore] = [await record(routeId), await record(copyId)];
+      const ids = () => [...document.querySelectorAll<HTMLElement>("#route-list li[data-id]")].map((li) => li.dataset.id!);
+      const before = new Set(ids());
+      const realLoad = api.routeLoad;
+      const answer = gate();
+      let loads = 0;
+      let inCoreWhileLoading: string | null = null;
+      try {
+        api.routeLoad = async (id) => {
+          const plan = await realLoad(id);
+          loads++;
+          await answer.opened;
+          return plan;
+        };
+        clickElement(routeRow(copyId)!.querySelector<HTMLElement>(".name")!);
+        await until("load held", () => loads === 1, 15_000);
+        inCoreWhileLoading = await api.routeLoaded();
+        clickElement($("route-save"));
+        answer.open();
+        await until("own listed", () => ids().some((id) => !before.has(id)), 15_000);
+      } finally {
+        api.routeLoad = realLoad;
+        answer.open();
+      }
+      const stored = ids().find((id) => !before.has(id))!;
+      await untilCore("core on the new route", async () => (await api.routeLoaded()) === stored);
+      const [pageAfter, otherAfter, storedRecord] = [await record(routeId), await record(copyId), await record(stored)];
+      const planned = await api.routePlanned();
+      return (
+        inCoreWhileLoading === copyId &&
+        pageBefore !== undefined &&
+        otherBefore !== undefined &&
+        pageBefore.distance_m !== otherBefore.distance_m &&
+        pageAfter?.distance_m === pageBefore.distance_m &&
+        pageAfter.name === pageBefore.name &&
+        otherAfter?.distance_m === otherBefore.distance_m &&
+        otherAfter.name === otherBefore.name &&
+        storedRecord !== undefined &&
+        Math.abs(storedRecord.distance_m - pageBefore.distance_m) < 1 &&
+        ids().length === before.size + 1 &&
+        sameWaypoints(waypoints(), shown) &&
+        planned?.id === stored &&
+        sameWaypoints(planned.plan.request.waypoints, shown)
       );
     });
 

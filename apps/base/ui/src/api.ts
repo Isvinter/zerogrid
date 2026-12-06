@@ -897,16 +897,23 @@ export const api = {
   /**
    * Overwrites the route loaded or saved last; otherwise stores a new one.
    * `request` is the route on the page; if the core plans another one,
-   * nothing is written and the error code is `route_not_shown`.
+   * nothing is written and the error code is `route_not_shown`. `over` is
+   * the saved route the page stands for (`null`: none); if the core has
+   * another one loaded, it overwrites none and stores a new route.
    */
-  routeSave: (name: string, request: PlanRequest) => invoke<RouteRecord>("route_save", { name, request }),
+  routeSave: (name: string, request: PlanRequest, over: string | null) =>
+    invoke<RouteRecord>("route_save", { name, request, over }),
   routeSaveNew: (name: string, request: PlanRequest) => invoke<RouteRecord>("route_save_new", { name, request }),
   routesList: () => invoke<RouteRecord[]>("routes_list"),
   routeLoad: (id: string) => invoke<RoutePlan>("route_load", { id }),
   routeDelete: (id: string) => invoke<void>("route_delete", { id }),
-  /** The route the core plans now, and the saved one it stands for; `null` if none is planned. */
   /** The saved route the core's plan stands for; unlike `routePlanned`, it does not count as seeing the plan. */
   routeLoaded: () => invoke<string | null>("route_loaded"),
+  /**
+   * The route the core plans now, and the saved one it stands for; `null` if
+   * none is planned. Reading it tells the core that the screen shows it:
+   * call it only to show it.
+   */
   routePlanned: () => invoke<PlannedRoute | null>("route_planned"),
   /** The planned route stays, but no longer stands for a saved one: "save" stores a new route. */
   routeDetach: () => invoke<void>("route_detach"),

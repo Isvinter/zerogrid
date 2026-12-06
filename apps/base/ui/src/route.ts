@@ -154,7 +154,7 @@ export class RoutePanel {
       this.stageEnds = [];
       this.loaded = null;
       this.op++;
-      void api.routeNew().catch(this.host.showError);
+      this.letGo();
       this.changed();
     });
     $("route-save").addEventListener("click", () => void this.save(false));
@@ -282,7 +282,7 @@ export class RoutePanel {
     }
     // The user chose the start meanwhile: a position no longer decides it.
     if (run !== this.hereRun || this.hereStep === "tap") return;
-    if (start === "ready" && position) await this.replaceRoute({ lat: position.lat, lon: position.lon }, target);
+    if (start === "ready" && position) this.replaceRoute({ lat: position.lat, lon: position.lon }, target);
     else if (start === "other_map") this.askForStart(true);
     else if (this.sourceRunning()) this.waitForPosition(run);
     else this.askForStart(false);
@@ -312,11 +312,10 @@ export class RoutePanel {
 
   private tappedStart(at: LatLon): void {
     const target = this.hereTarget;
-    if (target) void this.replaceRoute(at, target);
+    if (target) this.replaceRoute(at, target);
   }
 
-  private async replaceRoute(start: LatLon, target: LatLon): Promise<void> {
-    const run = this.hereRun;
+  private replaceRoute(start: LatLon, target: LatLon): void {
     this.useRouteHereProfile();
     const leg = this.formLeg();
     this.finishRouteHere();
@@ -327,10 +326,18 @@ export class RoutePanel {
     this.stageEnds = [];
     this.loaded = null;
     this.op++;
-    // First, so that it cannot forget the plan computed below.
-    await api.routeNew().catch(this.host.showError);
-    // Another change came in while waiting; it is computed by itself.
-    if (run + 1 === this.hereRun) this.changed(true);
+    this.letGo();
+    this.changed(true);
+  }
+
+  /**
+   * The core lets the loaded route go, at its turn among the rounds, saves
+   * and loads: one of those under way would otherwise make the core stand
+   * for a saved route again after it. The plan is not touched (what is on
+   * screen is planned by itself), so later plans need not wait for this.
+   */
+  private letGo(): void {
+    this.syncedChain = this.syncedChain.then(() => api.routeDetach()).catch(this.host.showError);
   }
 
   private appendTarget(): void {
@@ -605,6 +612,14 @@ export class RoutePanel {
     });
   }
 
+  /**
+   * Over the route the page stands for, which the core checks as well: if it
+   * has another one loaded, it overwrites none and stores a new route.
+   */
+  private write(asNew: boolean, name: string, request: PlanRequest): Promise<RouteRecord> {
+    return asNew ? api.routeSaveNew(name, request) : api.routeSave(name, request, this.loaded?.id ?? null);
+  }
+
   private routeName(): string {
     const name = $<HTMLInputElement>("route-name").value.trim();
     return name === "" && this.plan ? this.defaultName(this.plan) : name;
@@ -632,20 +647,21 @@ export class RoutePanel {
     try {
       // Decided on what plans on their way leave.
       while (this.computing.size > 0) await Promise.allSettled([...this.computing]);
-      if (op !== this.op) return;
+      // Another route was opened or begun before its turn: said, not silent.
+      if (op !== this.op) return this.host.showMessage(t("route.not_saved"));
       const request = this.shownRequest();
       const name = this.routeName();
       let at = this.planStarts;
       let record: RouteRecord;
       try {
-        record = await (asNew ? api.routeSaveNew(name, request) : api.routeSave(name, request));
+        record = await this.write(asNew, name, request);
       } catch (e) {
         if (!isCommandError(e) || e.code !== "route_not_shown" || op !== this.op) throw e;
         await this.compute(false);
-        if (op !== this.op) return;
+        if (op !== this.op) return this.host.showMessage(t("route.not_saved"));
         at = this.planStarts;
         // Once: a second refusal is an error like others.
-        record = await (asNew ? api.routeSaveNew(name, request) : api.routeSave(name, request));
+        record = await this.write(asNew, name, request);
       }
       // Loaded or left meanwhile: that decided; the list shows what was stored.
       if (op !== this.op) return void (await this.refreshList());
@@ -688,11 +704,14 @@ export class RoutePanel {
 
   private async loadNow(record: RouteRecord, op: number): Promise<void> {
     try {
+      // Plans on their way land first: one arriving later would replace the loaded plan in the core.
+      while (this.computing.size > 0) await Promise.allSettled([...this.computing]);
       if (op !== this.op) return;
       const at = this.planStarts;
       const plan = await api.routeLoad(record.id);
       // Another route loaded or saved meanwhile: the later click decides.
-      if (op !== this.op) return;
+      // The core must not stand for a route the page does not show.
+      if (op !== this.op) return void (await api.routeDetach());
       this.loaded = { id: record.id, name: record.name, at };
       this.setPicking(false);
       this.showSaved(plan, record.name, true);
@@ -783,7 +802,8 @@ export class RoutePanel {
     // Plans asked here land first, so that the core tells what it holds after them.
     while (this.computing.size > 0) await Promise.allSettled([...this.computing]);
     // Another account, or "Leeren", "Route hierher" or a deletion while
-    // waiting: the core let the route go with them, nothing is left to do.
+    // waiting: the core let the route go with them or does so next in the
+    // chain, nothing is left to do.
     const moved = () => epoch !== this.accountEpoch || this.loaded !== loaded;
     // A plan was asked here since the saved one was shown: perhaps while the
     // core took the new plan in, perhaps after. Either way it is a change.

@@ -571,6 +571,7 @@ export const de = {
   "route.changed_elsewhere": "Diese Route wurde auf einem anderen Gerät geändert. „Speichern“ legt deine Fassung als neue Route an.",
   "route.deleted_elsewhere": "Diese Route wurde auf einem anderen Gerät gelöscht.",
   "route.saved_as_new": "Diese Route wurde auf einem anderen Gerät geändert. Deine Fassung ist als neue Route gespeichert.",
+  "route.not_saved": "Nicht gespeichert: Vor dem Speichern wurde eine andere Route geöffnet oder neu begonnen",
   "route.saved_after_delete": "Diese Route wurde auf einem anderen Gerät gelöscht. Deine Fassung ist als neue Route gespeichert.",
 
   "about.title": "Über / Datenquellen",
