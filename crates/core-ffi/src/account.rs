@@ -194,6 +194,7 @@ pub(crate) mod tests {
         fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
         fn on_sync(&self, _status: SyncInfo) {}
         fn on_tours_changed(&self, _tracks: Vec<String>) {}
+        fn on_routes_changed(&self, _routes: Vec<String>) {}
     }
 
     /// A throwaway folder, removed again at the end.

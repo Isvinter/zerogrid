@@ -8,7 +8,7 @@ use core_track::{Activity, RestParams, SegmentReason, TrackStats};
 use uuid::Uuid;
 
 use crate::media::{MediaItem, media_item};
-use crate::sync::state_name;
+use crate::sync::{state_name, sync_name};
 use crate::{CoreApp, CoreError, LatLon};
 
 /// A position of the receiver.
@@ -208,10 +208,7 @@ impl CoreApp {
     /// The `sync` of the summary of `track`. Empty if the states cannot be
     /// read: the call it belongs to has already done its work.
     fn sync_of(&self, track: Uuid) -> String {
-        let states = self.app.sync_states().unwrap_or_default();
-        states
-            .get(&track)
-            .map_or_else(String::new, |s| state_name(*s))
+        sync_name(&self.app.sync_states().unwrap_or_default(), track)
     }
 
     fn finished(&self, record: Option<TrackRecord>) -> Option<TrackSummary> {

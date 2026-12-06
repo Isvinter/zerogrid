@@ -20,6 +20,7 @@ impl CoreListener for Quiet {
     fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
     fn on_sync(&self, _status: outdoor_core::SyncInfo) {}
     fn on_tours_changed(&self, _tracks: Vec<String>) {}
+    fn on_routes_changed(&self, _routes: Vec<String>) {}
 }
 
 fn repo() -> PathBuf {
@@ -29,6 +30,11 @@ fn repo() -> PathBuf {
 /// A data directory with the region `mini` installed; with `routing`, the
 /// package also has (dummy) routing data built by Valhalla 3.9.1.
 fn core_with_mini(name: &str, routing: bool) -> Arc<CoreApp> {
+    core_listening(name, routing, Arc::new(Quiet))
+}
+
+/// As `core_with_mini`, with its own listener.
+fn core_listening(name: &str, routing: bool, listener: Arc<dyn CoreListener>) -> Arc<CoreApp> {
     let base = std::env::temp_dir().join(format!("core-ffi-plan-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let (data, package) = (base.join("data"), base.join("import/mini"));
@@ -52,7 +58,7 @@ fn core_with_mini(name: &str, routing: bool) -> Arc<CoreApp> {
         manifest["routing"] = serde_json::json!({ "valhalla": "3.9.1", "max_mtb_scale": 2 });
         fs::write(&path, manifest.to_string()).unwrap();
     }
-    let core = CoreApp::open(data.display().to_string(), Arc::new(Quiet)).unwrap();
+    let core = CoreApp::open(data.display().to_string(), listener).unwrap();
     core.install_local_region(package.display().to_string())
         .unwrap();
     core
@@ -382,4 +388,150 @@ fn split_leg_keeps_its_profile() {
         ..request
     };
     assert_eq!(plan_split_leg(unknown.clone(), 0, Vec::new()), unknown);
+}
+
+/// Collects what the core tells about routes.
+#[derive(Default)]
+struct RouteWatch(Mutex<Vec<String>>);
+
+impl CoreListener for RouteWatch {
+    fn on_error(&self, _message: String) {}
+    fn on_region_progress(&self, _region: String, _done: u64, _total: u64) {}
+    fn on_recording(&self, _status: RecordingInfo) {}
+    fn on_guidance(&self, _status: Option<GuidanceInfo>) {}
+    fn on_sync(&self, _status: outdoor_core::SyncInfo) {}
+    fn on_tours_changed(&self, _tracks: Vec<String>) {}
+    fn on_routes_changed(&self, routes: Vec<String>) {
+        self.0.lock().unwrap().extend(routes);
+    }
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(20),
+            "waited in vain for: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn test_server(name: &str) -> zerogrid_server::testing::RunningServer {
+    let dir = std::env::temp_dir().join(format!("core-ffi-plan-srv-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    zerogrid_server::testing::spawn(zerogrid_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        library: dir.join("library"),
+        upload_key: zerogrid_server::new_key().unwrap(),
+        keep_old_hours: 24,
+        min_free_mb: 0,
+        data: Some(dir.join("data")),
+        public_url: None,
+    })
+    .unwrap()
+}
+
+const PASSWORD: &str = "correct horse";
+
+fn invite(server: &zerogrid_server::testing::RunningServer, login: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    server
+        .accounts()
+        .unwrap()
+        .add_user(login, "Alex", i64::try_from(now.as_millis()).unwrap())
+        .unwrap()
+}
+
+fn sync_states_of(core: &CoreApp) -> Vec<String> {
+    core.saved_routes()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.sync)
+        .collect()
+}
+
+#[test]
+fn saved_routes_tell_their_sync_state() {
+    // Without an account there is nothing to tell.
+    let core = core_with_mini("sync-none", false);
+    core.plan_route(plan("manual", &points()[..2])).unwrap();
+    assert_eq!(core.save_route("Eins".into()).unwrap().sync, "");
+    assert_eq!(sync_states_of(&core), [""]);
+
+    let server = test_server("sync-state");
+    let core = core_with_mini("sync-account", false);
+    core.set_server_source(server.url.clone()).unwrap();
+    core.account_redeem_invite(
+        invite(&server, "alex"),
+        PASSWORD.into(),
+        "Phone".into(),
+        false,
+    )
+    .unwrap();
+    core.plan_route(plan("manual", &points()[..2])).unwrap();
+    let saved = core.save_route("Eins".into()).unwrap();
+    assert_eq!(saved.sync, "waiting");
+    let as_new = core.save_route_as_new("Zwei".into()).unwrap();
+    assert_eq!(as_new.sync, "waiting");
+    core.delete_route(as_new.id).unwrap();
+
+    core.sync_resume(true);
+    core.sync_now();
+    wait_until("the route synced", || sync_states_of(&core) == ["synced"]);
+    core.rename_route(saved.id, "Eins, anders".into()).unwrap();
+    assert_eq!(sync_states_of(&core), ["waiting"]);
+}
+
+#[test]
+fn planned_route_is_what_the_core_plans() {
+    let core = core_with_mini("planned", false);
+    assert_eq!(core.planned_route(), None);
+    let planned = core.plan_route(plan("manual", &points())).unwrap();
+    assert_eq!(core.planned_route(), Some(planned));
+    let saved = core.save_route("Eins".into()).unwrap();
+    core.start_new_route();
+    assert_eq!(core.planned_route(), None);
+    let loaded = core.load_route(saved.id).unwrap();
+    assert_eq!(core.planned_route(), Some(loaded));
+}
+
+#[test]
+fn routes_changed_reaches_the_listener() {
+    let server = test_server("routes-changed");
+    let phone = core_with_mini("changed-a", false);
+    let watch = Arc::new(RouteWatch::default());
+    let tablet = core_listening("changed-b", false, watch.clone());
+    for core in [&phone, &tablet] {
+        core.set_server_source(server.url.clone()).unwrap();
+    }
+    phone
+        .account_redeem_invite(
+            invite(&server, "alex"),
+            PASSWORD.into(),
+            "Phone".into(),
+            false,
+        )
+        .unwrap();
+    tablet
+        .account_sign_in("alex".into(), PASSWORD.into(), "Tablet".into(), false)
+        .unwrap();
+
+    phone.plan_route(plan("manual", &points())).unwrap();
+    let saved = phone.save_route("Eins".into()).unwrap();
+    phone.sync_resume(true);
+    phone.sync_now();
+    wait_until("the phone sent the route", || {
+        sync_states_of(&phone) == ["synced"]
+    });
+
+    tablet.sync_resume(true);
+    tablet.sync_now();
+    wait_until("the tablet heard of the route", || {
+        watch.0.lock().unwrap().contains(&saved.id)
+    });
+    assert_eq!(tablet.saved_routes().unwrap()[0].sync, "synced");
 }
