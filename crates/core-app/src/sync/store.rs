@@ -585,7 +585,7 @@ impl Store for AppStore {
             && took == Took::Done
             && inner.app_scope() == Scope::Owner(self.user)
         {
-            self.shared.routing.hold().deleted(remote.id);
+            self.shared.routing.unload(remote.id);
         }
         // Only once the rows no longer name them.
         remove_media_files_named(&shared.data_dir, &remove);
