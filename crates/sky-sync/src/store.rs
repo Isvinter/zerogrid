@@ -14,23 +14,27 @@ use std::fmt::Display;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use core_sync::content::{RECORDING_FORMAT, RecordingData};
+use core_sync::error::SyncError;
 use core_sync::items::{
     FileRef, Item, KIND_RECORDING, ROLE_IGC, ServerItem, sha_from_hex, sha_hex,
 };
+use core_sync::round::RoundError;
 use core_sync::store::{FileJob, LocalItem, LocalState, ReadSeek, Store, StoreError, Took};
 use core_transfer::wire::sha256;
 use core_transfer::{MAX_IGC_BYTES, recording_id};
 use flight_core::flight_recording::FlightRecording;
 use flight_core::flightlog;
+use flight_core::igc::IgcFile;
 use flight_core::time::UtcDateTime;
 use uuid::Uuid;
-use vario_engine::flights;
+use vario_engine::flights::{self, is_flight_file_name};
 
 use crate::account::Account;
-use crate::state::{Entry, Folder, Locked, State, sync_dir};
+use crate::state::{Entry, Folder, Locked, Seen, State, sync_dir};
 
 /// The text of the error of a store whose sign-in is gone.
 pub(crate) const GONE: &str = "the account is not on this device";
@@ -52,12 +56,27 @@ fn err(e: impl Display) -> StoreError {
     StoreError(e.to_string())
 }
 
-/// A name the flight list shows, and that can never reach outside the folder.
-pub(crate) fn is_flight_file_name(name: &str) -> bool {
-    name.ends_with(".igc")
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && !name.contains("..")
+/// The names of the files the flight list shows, sorted; a missing folder has none.
+pub(crate) fn flight_names(dir: &Path) -> io::Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if is_flight_file_name(&name) {
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// Whether a file of `size` and `modified` is still the one hashed with these.
+pub(crate) fn unchanged(size: u64, modified: Option<u64>, seen: (u64, Option<u64>)) -> bool {
+    modified.is_some() && (size, modified) == seen
 }
 
 /// The content of a file, or `None` if it cannot be read or is larger than any IGC file.
@@ -76,25 +95,36 @@ pub(crate) fn modified_ns(meta: &Metadata) -> Option<u64> {
     u64::try_from(since.as_nanos()).ok()
 }
 
-/// The recording of a file of the flight list if it goes to the account:
-/// readable, with a detected takeoff, not too large (`bytes` is `None`
-/// then), and a flight as Base reads it.
-pub(crate) fn sendable(
-    flight: &flights::FlightEntry,
-    bytes: Option<&[u8]>,
-) -> Option<FlightRecording> {
-    let shown = flight.summary.is_some() && flight.takeoff_detected;
-    FlightRecording::read(bytes.filter(|_| shown)?).ok()
+/// The recording of a file of the flight list if it goes to the account by
+/// itself: readable, with a detected takeoff, and a flight as Base reads it.
+/// The caller reads it with [`read_limited`], so it is not too large.
+pub(crate) fn sendable(bytes: &[u8]) -> Option<FlightRecording> {
+    let file = IgcFile::parse_bytes(bytes).ok()?;
+    let shown = flightlog::summarize(&file).is_some() && flights::takeoff_detected(&file);
+    FlightRecording::read(bytes).ok().filter(|_| shown)
 }
 
-/// Reads the flights folder into `state` (see the module): new files that
-/// go to the account get an entry, known ones are hashed again only if
-/// their size or time changed, and a live entry whose file is gone wants it back.
-pub(crate) fn scan(state: &mut State, flights_dir: &Path, now: i64) -> io::Result<()> {
-    let listed = flights::list(flights_dir)?;
-    let present: HashSet<&str> = listed.iter().map(|f| f.file_name.as_str()).collect();
-    for flight in &listed {
-        let name = flight.file_name.as_str();
+/// Reads the flights folder into `state` (see the module): known files are
+/// hashed again only if their size or time changed; a file whose recording
+/// the account has becomes that entry's file, a new one that goes to the
+/// account by itself gets an entry; a live entry whose file is gone wants it
+/// back. Returns `false` if `cancel` stopped it before the end.
+pub(crate) fn scan(
+    state: &mut State,
+    flights_dir: &Path,
+    now: i64,
+    cancel: &AtomicBool,
+) -> io::Result<bool> {
+    let names = flight_names(flights_dir)?;
+    let present: HashSet<&str> = names.iter().map(String::as_str).collect();
+    state
+        .others
+        .retain(|name, _| present.contains(name.as_str()));
+    for name in &names {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let name = name.as_str();
         let path = flights_dir.join(name);
         let Ok(meta) = fs::metadata(&path) else {
             continue;
@@ -105,36 +135,63 @@ pub(crate) fn scan(state: &mut State, flights_dir: &Path, now: i64) -> io::Resul
         let (size, modified) = (meta.len(), modified_ns(&meta));
         let known = state.by_file_name(name);
         if let Some(entry) = known.and_then(|id| state.entries.get(&id))
-            && entry.size == size
-            && modified.is_some()
-            && entry.modified_ns == modified
+            && unchanged(size, modified, (entry.size, entry.modified_ns))
         {
             continue;
         }
-        let bytes = read_limited(&path);
-        if let Some(entry) = known.and_then(|id| state.entries.get_mut(&id)) {
-            if bytes.as_deref().map(sha256) == Some(entry.sha256) {
-                (entry.size, entry.modified_ns) = (size, modified);
-                continue;
+        // Hashed before and unchanged: not read again, unless it might be new.
+        let cached = state
+            .others
+            .get(name)
+            .filter(|seen| {
+                known.is_none() && unchanged(size, modified, (seen.size, seen.modified_ns))
+            })
+            .filter(|seen| {
+                !seen.sendable || state.entries.contains_key(&recording_id(&seen.sha256))
+            })
+            .cloned();
+        let (seen, recording) = match cached {
+            Some(seen) => (seen, None),
+            None => {
+                let bytes = read_limited(&path);
+                if let Some(entry) = known.and_then(|id| state.entries.get_mut(&id)) {
+                    if bytes.as_deref().map(sha256) == Some(entry.sha256) {
+                        (entry.size, entry.modified_ns) = (size, modified);
+                        continue;
+                    }
+                    // Another file under its name: its own is gone.
+                    entry.wanted = true;
+                    entry.modified_ns = None;
+                }
+                let Some(bytes) = bytes else {
+                    state.others.remove(name);
+                    continue;
+                };
+                let recording = sendable(&bytes);
+                let seen = Seen {
+                    sha256: sha256(&bytes),
+                    size,
+                    modified_ns: modified,
+                    sendable: recording.is_some(),
+                };
+                (seen, recording)
             }
-            // Another file under its name: its own is gone.
-            entry.wanted = true;
-            entry.modified_ns = None;
-        }
-        let Some(bytes) = bytes else {
-            continue;
-        };
-        let Some(recording) = sendable(flight, Some(&bytes)) else {
-            continue;
         };
         let file = Found {
             name,
-            sha256: sha256(&bytes),
+            sha256: seen.sha256,
             size,
             modified,
-            last_ms: recording.points.last().map_or(now, |p| p.time_ms),
+            sendable: seen.sendable,
+            last_ms: recording
+                .and_then(|r| r.points.last().map(|p| p.time_ms))
+                .unwrap_or(now),
         };
-        adopt(state, &file, &present, now);
+        if adopt(state, &file, &present, now) {
+            state.others.remove(name);
+        } else {
+            state.others.insert(name.to_owned(), seen);
+        }
     }
     for entry in state.entries.values_mut() {
         if entry.here()
@@ -147,24 +204,31 @@ pub(crate) fn scan(state: &mut State, flights_dir: &Path, now: i64) -> io::Resul
             entry.modified_ns = None;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
-/// A file of the folder that goes to the account.
+/// A file of the folder.
 struct Found<'a> {
     name: &'a str,
     sha256: [u8; 32],
     size: u64,
     modified: Option<u64>,
+    /// It goes to the account by itself (see [`sendable`]).
+    sendable: bool,
     last_ms: i64,
 }
 
-/// Gives `file` its entry: a new one at the time of its end, one deleted
-/// here lives again (a change at `now`), one that wanted its file has it.
-/// A copy of a file that lies here under another name is left alone.
-fn adopt(state: &mut State, file: &Found<'_>, present: &HashSet<&str>, now: i64) {
+/// Gives `file` its entry: a live one takes it as its file, whatever the
+/// file is; one deleted here lives again (a change at `now`), and a new one
+/// is made at the time of its end, both only if the file goes to the account
+/// by itself. A copy of a file that lies here under another name is left
+/// alone. Returns whether the file is an entry's file now.
+fn adopt(state: &mut State, file: &Found<'_>, present: &HashSet<&str>, now: i64) -> bool {
     let id = recording_id(&file.sha256);
     let Some(entry) = state.entries.get_mut(&id) else {
+        if !file.sendable {
+            return false;
+        }
         state.entries.insert(
             id,
             Entry {
@@ -182,7 +246,7 @@ fn adopt(state: &mut State, file: &Found<'_>, present: &HashSet<&str>, now: i64)
                 problem: None,
             },
         );
-        return;
+        return true;
     };
     let elsewhere = entry.here()
         && entry
@@ -190,9 +254,12 @@ fn adopt(state: &mut State, file: &Found<'_>, present: &HashSet<&str>, now: i64)
             .as_deref()
             .is_some_and(|n| n != file.name && present.contains(n));
     if elsewhere {
-        return;
+        return false;
     }
     if entry.deleted {
+        if !file.sendable {
+            return false;
+        }
         entry.deleted = false;
         entry.at_server = false;
         entry.rev += 1;
@@ -205,6 +272,19 @@ fn adopt(state: &mut State, file: &Found<'_>, present: &HashSet<&str>, now: i64)
     entry.failed = false;
     if entry.problem.as_deref() == Some(MISSING_FILE) {
         entry.problem = None;
+    }
+    true
+}
+
+/// "Jetzt abgleichen": what could not be fetched and what was not here as it
+/// was hashed are tried once more (hashed anew); an unforced round leaves both.
+pub(crate) fn retry_problems(state: &mut State) {
+    for entry in state.entries.values_mut() {
+        entry.failed = false;
+        if entry.problem.as_deref() == Some(MISSING_FILE) {
+            entry.problem = None;
+            entry.modified_ns = None;
+        }
     }
 }
 
@@ -321,6 +401,30 @@ fn unused_path(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or(first)
 }
 
+/// `entry` has its file: `name`, as the scan hashed it.
+fn take_file(entry: &mut Entry, name: String, seen: &Seen) {
+    entry.file_name = Some(name);
+    entry.size = seen.size;
+    entry.modified_ns = seen.modified_ns;
+    entry.wanted = false;
+    entry.failed = false;
+}
+
+/// A file of the folder that holds `sha`: one known by the scan, or the one
+/// at `name`; then a fetched file need not be placed beside it.
+fn same_bytes_here(state: &State, dir: &Path, sha: &[u8; 32], name: &str) -> Option<PathBuf> {
+    let known = state
+        .other_with(sha)
+        .map(|other| dir.join(other))
+        .filter(|path| path.is_file());
+    known.or_else(|| {
+        let path = dir.join(name);
+        read_limited(&path)
+            .is_some_and(|bytes| &sha256(&bytes) == sha)
+            .then_some(path)
+    })
+}
+
 /// Writes `bytes` next to `dir/name` and renames it there (or to a free
 /// name, see [`unused_path`]): the folder never holds half a file. Returns
 /// the path it got.
@@ -392,15 +496,24 @@ impl<'a> FolderStore<'a> {
         Ok(out)
     }
 
-    /// Reads the flights folder into the state, before a round.
-    pub fn before_round(&self) -> Result<(), StoreError> {
+    /// Reads the flights folder into the state, before a round; `forced`
+    /// ("Jetzt abgleichen" or a change here) tries problems again first, see
+    /// [`retry_problems`]. Stops with `SyncError::Cancelled` once `cancel` is set.
+    pub fn before_round(&self, forced: bool, cancel: &AtomicBool) -> Result<(), RoundError> {
         let flights_dir = &self.folder.flights_dir;
-        self.change(|state| {
+        let complete = self.change(|state| {
+            if forced {
+                retry_problems(state);
+            }
             let now = now_ms();
-            scan(state, flights_dir, now).map_err(err)?;
+            let complete = scan(state, flights_dir, now, cancel).map_err(err)?;
             restamp_future(state, now);
-            Ok(())
-        })
+            Ok(complete)
+        })?;
+        if !complete {
+            return Err(SyncError::Cancelled.into());
+        }
+        Ok(())
     }
 
     fn part_file(&self, sha: &[u8; 32]) -> PathBuf {
@@ -462,37 +575,51 @@ impl<'a> FolderStore<'a> {
         };
         state.refused.remove(&id);
         let shown = Some(data.file_name).filter(|n| is_flight_file_name(n));
+        // Its file may lie here already (no takeoff, or a copy): it is taken, not fetched.
+        let here = state
+            .other_with(&sha)
+            .and_then(|name| state.others.remove_entry(&name));
         let Some(entry) = state.entries.get_mut(&id) else {
-            state.entries.insert(
-                id,
-                Entry {
-                    file_name: shown,
-                    sha256: sha,
-                    size: named.size,
-                    modified_ns: None,
-                    rev: 1,
-                    server_rev: 1,
-                    updated_at_ms: remote.updated_at_ms,
-                    deleted: false,
-                    at_server: named.present,
-                    wanted: true,
-                    failed: false,
-                    problem: None,
-                },
-            );
+            let mut entry = Entry {
+                file_name: shown,
+                sha256: sha,
+                size: named.size,
+                modified_ns: None,
+                rev: 1,
+                server_rev: 1,
+                updated_at_ms: remote.updated_at_ms,
+                deleted: false,
+                at_server: named.present,
+                wanted: true,
+                failed: false,
+                problem: None,
+            };
+            if let Some((name, seen)) = here {
+                take_file(&mut entry, name, &seen);
+            }
+            state.entries.insert(id, entry);
             return Took::Done;
         };
         // Another file under its id cannot be the same recording.
         if entry.sha256 != sha {
+            if let Some((name, seen)) = here {
+                state.others.insert(name, seen);
+            }
             return Took::Skipped;
         }
         if entry.deleted {
-            // Lives again: its file is fetched.
+            // Lives again: its file is fetched, unless it lies here.
             entry.deleted = false;
             entry.wanted = true;
             entry.failed = false;
             entry.file_name = shown;
             entry.size = named.size;
+            if let Some((name, seen)) = here {
+                take_file(entry, name, &seen);
+            }
+        } else if let Some((name, seen)) = here {
+            // A copy of a file this entry has or wants stays one.
+            state.others.insert(name, seen);
         }
         // The server has the file now: one that failed is tried again.
         if named.present && !entry.at_server {
@@ -712,24 +839,47 @@ impl Store for FolderStore<'_> {
         let bytes = read_limited(&part);
         let flights_dir = self.folder.flights_dir.clone();
         let placed = self.change(|state| {
-            let Some((id, entry)) = state
+            let Some(id) = state
                 .entries
-                .iter_mut()
+                .iter()
                 .find(|(_, e)| !e.deleted && e.wanted && &e.sha256 == sha)
+                .map(|(id, _)| *id)
             else {
                 return Ok(());
             };
             let read = bytes
-                .filter(|bytes| &sha256(bytes) == sha && recording_id(sha) == *id)
+                .filter(|bytes| &sha256(bytes) == sha && recording_id(sha) == id)
                 .and_then(|bytes| Some((FlightRecording::read(&bytes).ok()?, bytes)));
-            let Some((recording, bytes)) = read else {
+            let name = match (&read, state.entries.get(&id)) {
+                (Some((recording, _)), Some(entry)) => Some(name_for(entry, recording)),
+                _ => None,
+            };
+            // The same bytes here already: that file is the entry's.
+            let here = name
+                .as_deref()
+                .and_then(|name| same_bytes_here(state, &flights_dir, sha, name));
+            let Some(entry) = state.entries.get_mut(&id) else {
+                return Ok(());
+            };
+            let (Some((_, bytes)), Some(name)) = (read, name) else {
                 // Not fetched again until the server has the file anew.
                 entry.failed = true;
                 return Ok(());
             };
-            let path = place(&flights_dir, &name_for(entry, &recording), &bytes).map_err(err)?;
-            let meta = fs::metadata(&path).map_err(err)?;
+            let placed = match here {
+                Some(path) => Ok(path),
+                None => place(&flights_dir, &name, &bytes),
+            };
+            // A name the file system refuses, a full disk: a problem of
+            // this entry, tried again with "Jetzt abgleichen".
+            let Ok((meta, path)) = placed.and_then(|path| Ok((fs::metadata(&path)?, path))) else {
+                entry.failed = true;
+                return Ok(());
+            };
             entry.file_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            if let Some(name) = &entry.file_name {
+                state.others.remove(name);
+            }
             entry.size = meta.len();
             entry.modified_ns = modified_ns(&meta);
             entry.wanted = false;
@@ -770,14 +920,69 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::temp_dir;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/flights");
+        fs::read(path.join(name)).unwrap()
+    }
 
     #[test]
-    fn flight_file_names() {
-        assert!(is_flight_file_name("2026-11-26-101500.igc"));
-        assert!(!is_flight_file_name(".session-2026-11-26-101500.igc"));
-        assert!(!is_flight_file_name("../x.igc"));
-        assert!(!is_flight_file_name("a/b.igc"));
-        assert!(!is_flight_file_name("notes.txt"));
+    fn scan_stops_when_cancelled() {
+        let dir = temp_dir("scan-cancel");
+        fs::write(dir.join("2026-11-14-101500.igc"), fixture("sky.igc")).unwrap();
+        let mut state = State::default();
+        let cancel = AtomicBool::new(true);
+        assert!(!scan(&mut state, &dir, 1, &cancel).unwrap());
+        assert!(state.entries.is_empty() && state.others.is_empty());
+        cancel.store(false, Ordering::Relaxed);
+        assert!(scan(&mut state, &dir, 1, &cancel).unwrap());
+        assert_eq!(state.entries.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn other_files_are_hashed_once() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("scan-others");
+        let name = "2026-11-14-090000.igc";
+        let igc = fixture("sky-no-takeoff.igc");
+        fs::write(dir.join(name), &igc).unwrap();
+        let mut state = State::default();
+        let cancel = AtomicBool::new(false);
+        scan(&mut state, &dir, 1, &cancel).unwrap();
+        assert!(state.entries.is_empty());
+        assert_eq!(state.other_with(&sha256(&igc)).as_deref(), Some(name));
+        assert!(!state.others[name].sendable);
+        // Not read again while it is unchanged.
+        let path = dir.join(name);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        scan(&mut state, &dir, 1, &cancel).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(state.others.contains_key(name));
+        // Gone from the folder: forgotten.
+        fs::remove_file(&path).unwrap();
+        scan(&mut state, &dir, 1, &cancel).unwrap();
+        assert!(state.others.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn same_bytes_at_the_name_are_not_placed_again() {
+        let dir = temp_dir("same-bytes");
+        let igc = fixture("sky.igc");
+        let sha = sha256(&igc);
+        let state = State::default();
+        assert_eq!(same_bytes_here(&state, &dir, &sha, "a.igc"), None);
+        fs::write(dir.join("a.igc"), &igc).unwrap();
+        assert_eq!(
+            same_bytes_here(&state, &dir, &sha, "a.igc"),
+            Some(dir.join("a.igc"))
+        );
+        // Other bytes at the name: placed beside them.
+        assert_eq!(same_bytes_here(&state, &dir, &[0; 32], "a.igc"), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

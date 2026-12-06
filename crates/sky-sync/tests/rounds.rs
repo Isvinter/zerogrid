@@ -195,6 +195,21 @@ impl Sky {
     fn part(&self, igc: &[u8]) -> PathBuf {
         self.sync_dir.join("parts").join(sha_hex(&sha256(igc)))
     }
+
+    /// The same folders opened anew, as after a restart of the app.
+    fn reopened(self, world: &World, side: &str) -> Sky {
+        drop(self);
+        world.sky(side, &[])
+    }
+
+    /// Points the stored account at another address, keeping its access.
+    fn set_server(&self, server: &str) {
+        let path = self.sync_dir.join("account.json");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        value["server"] = server.into();
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    }
 }
 
 fn server_items(client: &SyncClient) -> Vec<Item> {
@@ -465,12 +480,145 @@ fn bad_file_from_server_is_a_problem() {
     let info = a.sync.info();
     assert_eq!(info.problems, 2, "{info:?}");
 
-    // No loop of fetching and dropping.
+    // No loop of fetching and dropping: a round that is not forced does not
+    // fetch it again (the first one after opening is due at once).
+    let a = a.reopened(&world, "a");
     let start = world.lines();
-    assert_eq!(a.round(), quiet());
+    a.sync.round(false, &AtomicBool::new(false)).unwrap();
+    assert!(!world.requests_since(start).is_empty());
+    assert_eq!(a.sync.last_report().unwrap(), quiet());
     assert_eq!(file_requests(&world.requests_since(start)), 0);
     assert_eq!(a.sync.info().problems, 2);
     assert!(a.files().is_empty());
+}
+
+#[test]
+fn forced_round_retries_a_failed_download() {
+    let world = World::new("retry-download");
+    let a = world.signed_in("a", &[]);
+    let client = a.client(&world.server.url);
+    let junk = b"this is not an IGC file\r\n".to_vec();
+    send(&client, entry_of(id_of(&junk), &junk), &junk);
+    a.round();
+    assert_eq!(a.sync.info().problems, 1);
+
+    // "Jetzt abgleichen" tries it once more; it is a problem again.
+    let start = world.lines();
+    a.round();
+    let fetched = world
+        .requests_since(start)
+        .iter()
+        .filter(|l| l.contains("GET /api/v1/files/"))
+        .count();
+    assert_eq!(fetched, 1);
+    assert_eq!(a.sync.info().problems, 1);
+    assert!(a.files().is_empty());
+}
+
+#[test]
+fn forced_round_retries_a_missing_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new("retry-missing");
+    let a = world.signed_in("a", &[(NAME, &sky_igc())]);
+    // A round that reads the folder but cannot reach the server.
+    a.set_server("http://127.0.0.1:1/");
+    a.round();
+    a.set_server(&world.server.url);
+    // For one moment the file cannot be read: a problem, its time unchanged.
+    let path = a.flights_dir.join(NAME);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = a.round();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(report.pushed, 0, "{report:?}");
+    assert_eq!(a.sync.info().problems, 1);
+
+    // A round that is not forced leaves it.
+    let a = a.reopened(&world, "a");
+    a.sync.round(false, &AtomicBool::new(false)).unwrap();
+    assert_eq!(a.sync.last_report().unwrap().pushed, 0);
+    assert_eq!(a.sync.info().problems, 1);
+
+    // "Jetzt abgleichen" tries it again.
+    let report = a.round();
+    assert_eq!((report.pushed, report.uploaded), (1, 1), "{report:?}");
+    assert_eq!(a.sync.info().problems, 0);
+    assert_eq!(a.sync.flight_states().unwrap()[NAME], FlightSync::Synced);
+}
+
+#[test]
+fn no_takeoff_file_known_to_the_account_is_not_fetched_again() {
+    let world = World::new("no-takeoff-known");
+    let igc = fixture("sky-no-takeoff.igc");
+    let name = "2026-11-14-090000.igc";
+    // Sent to Base one by one before; Base put it on the server.
+    let base = world.signed_in("base", &[]);
+    send(
+        &base.client(&world.server.url),
+        entry_of(id_of(&igc), &igc),
+        &igc,
+    );
+    let a = world.signed_in("a", &[(name, &igc)]);
+    let check = |a: &Sky| {
+        let start = world.lines();
+        a.round();
+        a.round();
+        let lines = world.requests_since(start);
+        assert!(
+            !lines.iter().any(|l| l.contains("GET /api/v1/files/")),
+            "{lines:?}"
+        );
+        assert_eq!(a.files(), [name]);
+        assert_eq!(a.sync.flight_states().unwrap()[name], FlightSync::Synced);
+        let info = a.sync.info();
+        assert_eq!((info.waiting, info.problems), (0, 0), "{info:?}");
+    };
+    check(&a);
+    a.sync.sign_out();
+    a.sign_in(&world.server.url, "alex");
+    check(&a);
+    let items = server_items(&a.client(&world.server.url));
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].deleted);
+}
+
+#[test]
+fn copy_under_a_second_name_shows_the_state_of_its_entry() {
+    let world = World::new("copy");
+    let a = world.signed_in("a", &[(NAME, &sky_igc()), ("kopie.igc", &sky_igc())]);
+    let report = a.round();
+    assert_eq!(report.pushed, 1, "{report:?}");
+    let states = a.sync.flight_states().unwrap();
+    assert_eq!(states[NAME], FlightSync::Synced, "{states:?}");
+    assert_eq!(states["kopie.igc"], FlightSync::Synced, "{states:?}");
+    // Its own entry comes back once (see `second_round_transfers_nothing`).
+    let start = world.lines();
+    let report = a.round();
+    assert_eq!((report.pushed, report.downloaded), (0, 0), "{report:?}");
+    assert_eq!(a.round(), quiet());
+    assert_eq!(file_requests(&world.requests_since(start)), 0);
+    assert_eq!(a.files(), [NAME, "kopie.igc"]);
+}
+
+#[test]
+fn unplaceable_name_is_a_problem_of_its_entry() {
+    let world = World::new("unplaceable");
+    let a = world.signed_in("a", &[]);
+    let client = a.client(&world.server.url);
+    // A name the file system refuses (too long), next to a good one.
+    let mut item = entry_of(id_of(&gaggle()), &gaggle());
+    let mut data: RecordingData = serde_json::from_value(item.data).unwrap();
+    data.file_name = format!("{}.igc", "x".repeat(300));
+    item.data = serde_json::to_value(data).unwrap();
+    send(&client, item, &gaggle());
+    send(&client, entry_of(id_of(&sky_igc()), &sky_igc()), &sky_igc());
+
+    a.round();
+    let info = a.sync.info();
+    assert_eq!(info.problem, None, "{info:?}");
+    assert_eq!(info.problems, 1, "{info:?}");
+    assert_eq!(a.files(), ["2026-11-14-flug.igc"]);
+    assert_eq!(a.read("2026-11-14-flug.igc"), sky_igc());
 }
 
 #[test]

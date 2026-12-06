@@ -280,7 +280,7 @@ fn read(dir: &Path, file_name: &str) -> io::Result<IgcFile> {
 
 /// The file names come from the user interface. Accept only plain names of IGC files,
 /// so that a name like `../../something` can never reach a file outside the folder.
-fn is_flight_file_name(name: &str) -> bool {
+pub fn is_flight_file_name(name: &str) -> bool {
     name.ends_with(".igc")
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
@@ -326,6 +326,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn flight_file_names() {
+        assert!(is_flight_file_name("2026-11-26-101500.igc"));
+        assert!(!is_flight_file_name(".session-2026-11-26-101500.igc"));
+        assert!(!is_flight_file_name("../x.igc"));
+        assert!(!is_flight_file_name("a/b.igc"));
+        assert!(!is_flight_file_name("notes.txt"));
     }
 
     #[test]

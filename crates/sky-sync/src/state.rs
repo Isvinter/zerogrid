@@ -73,6 +73,19 @@ impl Entry {
     }
 }
 
+/// A file of the flights folder that is no entry's file, as it was last
+/// hashed: a flight without a detected takeoff, one that cannot be read as a
+/// flight, or a copy of a recording that lies here under another name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Seen {
+    #[serde(with = "sha_text")]
+    pub sha256: [u8; 32],
+    pub size: u64,
+    pub modified_ns: Option<u64>,
+    /// It goes to the account by itself (see `store::sendable`).
+    pub sendable: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct State {
     pub version: u32,
@@ -81,6 +94,11 @@ pub(crate) struct State {
     /// too large, …), with the reason; shown as problems.
     #[serde(default)]
     pub refused: BTreeMap<Uuid, String>,
+    /// The other files of the flights folder by name, so that they are not
+    /// hashed again each round and a recording of the server that lies here
+    /// already is not fetched.
+    #[serde(default)]
+    pub others: BTreeMap<String, Seen>,
 }
 
 impl Default for State {
@@ -89,6 +107,7 @@ impl Default for State {
             version: STATE_VERSION,
             entries: BTreeMap::new(),
             refused: BTreeMap::new(),
+            others: BTreeMap::new(),
         }
     }
 }
@@ -103,6 +122,14 @@ impl State {
 
     pub fn write(&self, dir: &Path) -> io::Result<()> {
         write_json(dir, STATE_FILE, self)
+    }
+
+    /// The name of a file of the folder that is no entry's file and holds `sha256`.
+    pub fn other_with(&self, sha256: &[u8; 32]) -> Option<String> {
+        self.others
+            .iter()
+            .find(|(_, seen)| &seen.sha256 == sha256)
+            .map(|(name, _)| name.clone())
     }
 
     /// The entry whose file lies in the folder under `name`.
@@ -302,6 +329,13 @@ mod tests {
         let mut state = State::default();
         state.entries.insert(Uuid::from_u128(1), entry());
         state.refused.insert(Uuid::from_u128(2), "invalid".into());
+        let seen = Seen {
+            sha256: [8; 32],
+            size: 99,
+            modified_ns: Some(1),
+            sendable: false,
+        };
+        state.others.insert("2026-11-26-090000.igc".into(), seen);
         state.write(&dir).unwrap();
         assert_eq!(State::read(&dir), state);
         // Nothing is left over next to it.

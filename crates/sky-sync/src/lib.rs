@@ -28,15 +28,16 @@ use std::time::Instant;
 use core_sync::error::SyncError;
 use core_sync::round::{Policy, Report, RoundError, run_round};
 use core_sync::sync_client::SyncClient;
-use core_transfer::MAX_IGC_BYTES;
+use core_transfer::recording_id;
+use core_transfer::wire::sha256;
 use serde::Serialize;
-use vario_engine::flights;
+use vario_engine::flights::{self, is_flight_file_name};
 
 pub use error::SkySyncError;
 
 use account::Account;
 use state::Folder;
-use store::{FolderStore, GONE, is_flight_file_name, modified_ns, now_ms, read_limited};
+use store::{FolderStore, GONE, flight_names, modified_ns, now_ms, read_limited, unchanged};
 
 /// What `SyncInfo::problem` says.
 mod problem {
@@ -181,12 +182,11 @@ impl SkySync {
 
     /// Flights in the folder that would go to the account (readable, takeoff detected).
     pub fn flights_to_claim(&self) -> Result<u32, SkySyncError> {
-        let listed = flights::list(&self.folder.flights_dir)?;
-        let count = listed
+        let dir = &self.folder.flights_dir;
+        let count = flight_names(dir)?
             .iter()
-            .filter(|flight| {
-                let bytes = read_limited(&self.folder.flights_dir.join(&flight.file_name));
-                store::sendable(flight, bytes.as_deref()).is_some()
+            .filter(|name| {
+                read_limited(&dir.join(name)).is_some_and(|b| store::sendable(&b).is_some())
             })
             .count();
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
@@ -212,7 +212,7 @@ impl SkySync {
             }
             pace.running = true;
         }
-        let result = self.run(&account, &token, cancel);
+        let result = self.run(&account, &token, forced, cancel);
         let mut problem = None;
         let mut failed = false;
         // Cancelled, or the sign-in changed meanwhile: nothing to keep of it.
@@ -261,10 +261,11 @@ impl SkySync {
         &self,
         account: &Account,
         token: &str,
+        forced: bool,
         cancel: &AtomicBool,
     ) -> Result<Report, RoundError> {
         let mut store = FolderStore::new(&self.folder, account.clone());
-        store.before_round()?;
+        store.before_round(forced, cancel)?;
         // The access goes to nobody but the server it was issued by.
         let client = SyncClient::new(&account.server, token)?;
         let policy = Policy { large_files: false };
@@ -295,7 +296,11 @@ impl SkySync {
         }
     }
 
-    /// The state of each flight of the folder, by file name; empty without an account.
+    /// The state of each flight of the folder, by file name; empty without an
+    /// account. A file shows the state of the entry whose recording it holds,
+    /// also a copy under a second name or one without a detected takeoff the
+    /// account has; one that is no entry's file waits if it goes to the
+    /// account by itself, else it is not synchronised.
     pub fn flight_states(&self) -> Result<HashMap<String, FlightSync>, SkySyncError> {
         let (account, state) = {
             let mut locked = self.folder.lock();
@@ -306,32 +311,48 @@ impl SkySync {
         }
         let dir = &self.folder.flights_dir;
         let mut states = HashMap::new();
-        for flight in flights::list(dir)? {
-            let meta = fs::metadata(dir.join(&flight.file_name)).ok();
-            let entry = state
-                .by_file_name(&flight.file_name)
+        for name in flight_names(dir)? {
+            let meta = fs::metadata(dir.join(&name)).ok();
+            let same = |size: u64, modified: Option<u64>| {
+                meta.as_ref()
+                    .is_some_and(|meta| unchanged(meta.len(), modified_ns(meta), (size, modified)))
+            };
+            let own = state
+                .by_file_name(&name)
                 .and_then(|id| state.entries.get(&id))
-                .filter(|e| {
-                    meta.as_ref().is_some_and(|meta| {
-                        e.size == meta.len()
-                            && e.modified_ns.is_some()
-                            && e.modified_ns == modified_ns(meta)
-                    })
-                });
+                .filter(|e| same(e.size, e.modified_ns));
+            // Not as the scan saw it, or no entry's file: by its content.
+            let (entry, sendable) = match own {
+                Some(entry) => (Some(entry), true),
+                None => {
+                    let seen = state
+                        .others
+                        .get(&name)
+                        .filter(|seen| same(seen.size, seen.modified_ns));
+                    let (sha, sendable) = match seen {
+                        Some(seen) => (Some(seen.sha256), seen.sendable),
+                        None => match read_limited(&dir.join(&name)) {
+                            Some(bytes) => {
+                                (Some(sha256(&bytes)), store::sendable(&bytes).is_some())
+                            }
+                            None => (None, false),
+                        },
+                    };
+                    let entry = sha
+                        .and_then(|sha| state.entries.get(&recording_id(&sha)))
+                        .filter(|e| !e.deleted);
+                    (entry, sendable)
+                }
+            };
             let shown = match entry {
                 Some(e) if e.has_problem() => FlightSync::Problem,
                 Some(e) if e.synced() => FlightSync::Synced,
                 Some(_) => FlightSync::Waiting,
                 // Not read yet by a round: goes up with the next one if it can.
-                None => {
-                    let fits = meta.is_some_and(|meta| meta.len() <= MAX_IGC_BYTES);
-                    match fits && flight.summary.is_some() && flight.takeoff_detected {
-                        true => FlightSync::Waiting,
-                        false => FlightSync::NotSynced,
-                    }
-                }
+                None if sendable => FlightSync::Waiting,
+                None => FlightSync::NotSynced,
             };
-            states.insert(flight.file_name, shown);
+            states.insert(name, shown);
         }
         Ok(states)
     }
