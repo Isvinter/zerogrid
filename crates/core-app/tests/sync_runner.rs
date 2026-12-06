@@ -1210,7 +1210,6 @@ fn routes_are_told_after_a_round() {
     trail.sync_resume();
     sign_in(&trail, "alex", "Trail");
     let route = save_route(&trail, &[(10.0, 32.0), (50.0, 32.0)]);
-    trail.sync_now();
     wait_until("the route with its plan at the server", || {
         plan_at_the_server(&world, "alex", route)
     });
@@ -1233,7 +1232,6 @@ fn routes_are_told_after_a_round() {
 
     // Taken while alex is open, told only after kim was signed in: not told.
     trail.rename_route(route, "Umbenannt").unwrap();
-    trail.sync_now();
     wait_until("the new name at the server", || {
         world.item("alex", route).unwrap().data["name"] == "Umbenannt"
     });
@@ -1255,6 +1253,27 @@ fn routes_are_told_after_a_round() {
         vec![vec![route]],
         "alex's routes told while kim is open"
     );
+}
+
+#[test]
+fn a_change_of_a_route_asks_for_a_round() {
+    let world = World::new("route-asks");
+    world.add_user("alex");
+    let app = world.app("base", AppKind::Base, &heard());
+    sign_in(&app, "alex", "Base");
+    core_app::testing::set_sync_manual(&app, true);
+    core_app::testing::take_sync_asked(&app);
+
+    let id = save_route(&app, &[(10.0, 32.0), (50.0, 32.0)]);
+    assert!(core_app::testing::take_sync_asked(&app), "save");
+    app.saved_route(id).unwrap();
+    assert!(!core_app::testing::take_sync_asked(&app), "load");
+    assert_eq!(app.save_planned_route("Runde").unwrap().id, id);
+    assert!(core_app::testing::take_sync_asked(&app), "save over");
+    app.rename_route(id, "Anders").unwrap();
+    assert!(core_app::testing::take_sync_asked(&app), "rename");
+    app.delete_route(id).unwrap();
+    assert!(core_app::testing::take_sync_asked(&app), "delete");
 }
 
 #[test]

@@ -495,8 +495,10 @@ impl App {
             )?,
         };
         *self.shared.routing.loaded() = Some(id);
-        let routes = inner.storage.list_routes()?;
-        routes
+        let routes = inner.storage.list_routes();
+        drop(inner);
+        self.shared.changed_locally();
+        routes?
             .into_iter()
             .find(|record| record.id == id)
             .ok_or(AppError::Storage(core_storage::StorageError::NotFound(id)))
@@ -587,21 +589,25 @@ impl App {
     }
 
     pub fn rename_route(&self, id: Uuid, name: &str) -> Result<(), AppError> {
-        Ok(self
-            .shared
+        self.shared
             .inner()
             .storage
-            .rename_route(id, name, now_ms())?)
+            .rename_route(id, name, now_ms())?;
+        self.shared.changed_locally();
+        Ok(())
     }
 
     /// Deletes a saved route; if it was loaded, "save" stores the planned
     /// route anew.
     pub fn delete_route(&self, id: Uuid) -> Result<(), AppError> {
         self.shared.inner().storage.delete_route(id, now_ms())?;
-        let mut loaded = self.shared.routing.loaded();
-        if *loaded == Some(id) {
-            *loaded = None;
+        {
+            let mut loaded = self.shared.routing.loaded();
+            if *loaded == Some(id) {
+                *loaded = None;
+            }
         }
+        self.shared.changed_locally();
         Ok(())
     }
 

@@ -526,7 +526,9 @@ fn same_route_on_both_before_the_first_sync() {
 fn takeover_from_the_desktop_with_an_account_goes_up() {
     let world = World::new("route-takeover");
     let id = save_new(&world.b, &TWO, "Vom Desktop");
+    core_app::testing::take_sync_asked(&world.a);
     take_over(&world.a, &world.b, &world.dir.join("share"), id);
+    assert!(core_app::testing::take_sync_asked(&world.a));
     let report = world.round(&world.a);
     assert_eq!(report.pushed, 1);
     assert_eq!(report.uploaded, 1);
