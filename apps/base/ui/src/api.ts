@@ -901,6 +901,8 @@ export const api = {
   routeLoad: (id: string) => invoke<RoutePlan>("route_load", { id }),
   routeDelete: (id: string) => invoke<void>("route_delete", { id }),
   /** The route the core plans now, and the saved one it stands for; `null` if none is planned. */
+  /** The saved route the core's plan stands for; unlike `routePlanned`, it does not count as seeing the plan. */
+  routeLoaded: () => invoke<string | null>("route_loaded"),
   routePlanned: () => invoke<PlannedRoute | null>("route_planned"),
   /** The planned route stays, but no longer stands for a saved one: "save" stores a new route. */
   routeDetach: () => invoke<void>("route_detach"),

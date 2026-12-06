@@ -244,6 +244,13 @@ pub async fn route_planned(app: State<'_, App>) -> CommandResult<Option<PlannedR
     }))
 }
 
+/// The saved route the planned route stands for. Unlike `route_planned`, no
+/// look at a plan the planner followed: the page asks it to decide.
+#[tauri::command]
+pub async fn route_loaded(app: State<'_, App>) -> CommandResult<Option<Uuid>> {
+    Ok(app.loaded_route())
+}
+
 /// The planned route stays, but no longer stands for the saved one: the
 /// next "save" stores a new route.
 #[tauri::command]

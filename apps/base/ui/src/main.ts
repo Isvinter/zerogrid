@@ -512,8 +512,6 @@ function syncedAccount(overview: AccountOverview): string | null {
 
 /** Tours that a round took from the server, one batch after the other. */
 let syncedTours: Promise<void> = Promise.resolve();
-/** The same for routes. */
-let syncedRoutes: Promise<void> = Promise.resolve();
 
 /**
  * Whose entries the page shows changed (`account-changed`): the sign-in page
@@ -529,7 +527,6 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   route.setSyncing(syncedAccount(overview) !== null);
   // What a round of the last account took is not shown for this one.
   syncedTours = Promise.resolve();
-  syncedRoutes = Promise.resolve();
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
   airspacePopup.hide();
@@ -778,7 +775,8 @@ async function start(): Promise<void> {
     syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
   });
   await events.onSyncRoutes((routes) => {
-    syncedRoutes = syncedRoutes.then(() => route.synced(routes)).catch(showError);
+    // The panel handles them one after the other, and "Speichern" waits for them.
+    void route.synced(routes);
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
 
