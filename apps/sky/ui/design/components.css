@@ -96,8 +96,11 @@
 
 .zg-card-title {
   margin: 0 0 var(--zg-space-1);
+  color: var(--zg-text);
   font-size: var(--zg-font-body);
   font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .zg-card-text {
@@ -164,6 +167,7 @@
 /* "‹ Einstellungen" at the top of a sub-page. */
 .zg-back {
   display: block;
+  align-self: flex-start;
   margin: 0 0 var(--zg-space-2);
   padding: var(--zg-space-1) 0;
   border: 0;

@@ -38,6 +38,7 @@ import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
 import { SyncStatusLine } from "./sync";
+import { SettingsOverview } from "./settings";
 import "./design/tokens.css";
 import "./design/components.css";
 import "./style.css";
@@ -58,6 +59,8 @@ const shell = new Shell((section) => {
   flightPane.setActive(section === "tours");
   // whisper-cli may have been installed while Base runs.
   if (section === "tours" || section === "settings") speech.refresh().catch(showError);
+  // The state of the server is read when it comes into sight (up to 5 s if it is away).
+  if (section === "settings" || section === "connections") void publish.refresh();
 });
 
 // --- messages ---------------------------------------------------------------
@@ -435,13 +438,21 @@ const search = new SearchPanel(view, {
   selectionCleared: () => route.cancelRouteHere(),
   showError,
 });
+/** The paired devices, for the line of the share under "Verbindungen". */
+let pairedDevices = 0;
 const pairing = new PairingPanel({
   showMessage: (text) => showMessage(text),
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),
+  ensureSharing: () => share.turnOn(),
+  devicesChanged: (count) => {
+    pairedDevices = count;
+    showConnections();
+  },
 });
-const share = new SharePanel({ showMessage, showError }, pairing);
+const share = new SharePanel({ showMessage, showError, connectionChanged: () => showConnections() }, pairing);
 const publish = new PublishPanel({
+  connectionChanged: () => showConnections(),
   changed: () => regions.redraw(),
   confirm: (text) => ask(text, { kind: "warning" }),
   showError,
@@ -488,6 +499,37 @@ const incoming = new IncomingPanel(tours, {
   },
 });
 
+// --- settings ---------------------------------------------------------------
+
+const settings = new SettingsOverview({
+  open: (section) => {
+    // Without an account there is nothing under "Konto": the server offers to sign in.
+    if (section === "account" && !signedIn) {
+      shell.show("connections");
+      return;
+    }
+    shell.show(section);
+    if (section === "account") void syncLine.refresh();
+  },
+  back: () => shell.show("settings"),
+});
+/** Whether an account is open; "Konto" has a section only then. */
+let signedIn = false;
+
+/** Who is signed in, in the row "Konto". */
+function showAccountRow(overview: AccountOverview): void {
+  signedIn = overview.state === "signed_in" && overview.current !== null;
+  settings.setAccount(signedIn ? (overview.current?.display ?? "") : "");
+}
+
+/** The two connections, on their cards and in the overview. */
+function showConnections(): void {
+  const shared = share.connectionState(pairedDevices);
+  $("share-state").textContent = shared.text;
+  $("share-state").dataset.state = shared.state;
+  settings.setConnections(publish.connectionState(), shared);
+}
+
 // --- accounts ---------------------------------------------------------------
 
 const accountGate = new AccountGate({
@@ -524,6 +566,7 @@ let syncedTours: Promise<void> = Promise.resolve();
 async function accountChanged(overview: AccountOverview): Promise<void> {
   accountGate.apply(overview);
   accountPanel.apply(overview);
+  showAccountRow(overview);
   publish.setNoAccount(overview.state === "no_accounts");
   syncLine.setAccount(syncedAccount(overview));
   tours.setSyncing(syncedAccount(overview) !== null);
@@ -555,6 +598,7 @@ async function loadAccounts(): Promise<void> {
       const accounts = await api.accountOverview();
       accountGate.apply(accounts);
       accountPanel.apply(accounts);
+      showAccountRow(accounts);
       publish.setNoAccount(accounts.state === "no_accounts");
       syncLine.setAccount(syncedAccount(accounts));
       tours.setSyncing(syncedAccount(accounts) !== null);
@@ -772,6 +816,8 @@ async function start(): Promise<void> {
     if (status.phase !== "running") {
       tours.refreshStates();
       route.refreshStates();
+      // What the round learnt about the server shows where its state is in sight.
+      if (shell.current() === "settings" || shell.current() === "connections") void publish.refresh();
     }
   });
   await events.onSyncTours((tracks) => {

@@ -288,64 +288,9 @@
           </div>
           <p id="catalog-hint" class="hint"></p>
           <ul id="region-list"></ul>
-          <div id="share">
-            <label class="check share-switch">
-              <input type="checkbox" id="share-on" class="switch" disabled />
-              <span id="share-on-label" data-i18n="share.toggle"></span>
-            </label>
-            <label class="check share-switch">
-              <input type="checkbox" id="share-autostart" class="switch" disabled />
-              <span data-i18n="share.autostart"></span>
-            </label>
-            <label class="field">
-              <span data-i18n="share.port"></span>
-              <input id="share-port" type="number" min="1" max="65535" step="1" />
-            </label>
-            <p id="share-none" class="hint" hidden></p>
-            <div id="share-details" hidden>
-              <label class="field" id="share-address-field" hidden>
-                <span data-i18n="share.address"></span>
-                <select id="share-address"></select>
-              </label>
-              <div class="copyable">
-                <code id="share-url"></code>
-                <button id="share-url-copy" data-i18n="share.copy"></button>
-              </div>
-              <div id="share-qr"></div>
-              <button id="pair-open" data-i18n="pair.open"></button>
-              <p class="hint" data-i18n="share.firewall"></p>
-              <div class="copyable">
-                <code id="share-firewall"></code>
-                <button id="share-firewall-copy" data-i18n="share.copy"></button>
-              </div>
-            </div>
-            <div id="devices" hidden>
-              <h3 id="devices-title" data-i18n="devices.title"></h3>
-              <ul id="device-list"></ul>
-            </div>
-          </div>
-          <div id="publish">
-            <h3 data-i18n="publish.title"></h3>
-            <label class="stacked">
-              <span data-i18n="publish.address"></span>
-              <input id="publish-address" type="text" spellcheck="false" autocomplete="off" />
-            </label>
-            <label class="stacked">
-              <span data-i18n="publish.key"></span>
-              <input id="publish-key" type="password" autocomplete="off" />
-            </label>
-            <div class="row">
-              <button id="publish-check" data-i18n="publish.check"></button>
-            </div>
-            <p id="publish-status" class="hint"></p>
-            <div id="account-first" class="row" hidden>
-              <button id="account-first-login" type="button" class="link" data-i18n="account.first_login"></button>
-              <button id="account-first-invite" type="button" class="link" data-i18n="account.first_invite"></button>
-            </div>
-            <div id="publish-server-only" hidden>
-              <h3 data-i18n="publish.server_only"></h3>
-              <ul id="publish-server-only-list"></ul>
-            </div>
+          <div id="publish-server-only" hidden>
+            <h3 data-i18n="publish.server_only"></h3>
+            <ul id="publish-server-only-list"></ul>
           </div>
         </section>
 
@@ -364,6 +309,22 @@
       </div>
 
       <div class="view" id="view-settings" hidden>
+        <div class="zg-group" id="settings-overview">
+          <button id="settings-account" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-account-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.account"></span>
+              <span class="zg-row-value" id="settings-account-value"></span>
+            </span>
+          </button>
+          <button id="settings-connections" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-connections-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.connections"></span>
+              <span class="zg-row-value" id="settings-connections-value"></span>
+            </span>
+          </button>
+        </div>
         <section id="tools">
           <h2 data-i18n="settings.tools"></h2>
           <div class="group">
@@ -423,7 +384,76 @@
 
       </div>
 
+      <div class="view" id="view-connections" hidden>
+        <button id="connections-back" class="zg-back" type="button" data-i18n="settings.back"></button>
+        <div class="zg-card" id="connection-server">
+          <h2 class="zg-card-title" data-i18n="connections.server.title"></h2>
+          <p class="zg-card-text" data-i18n="connections.server.text"></p>
+          <p id="publish-status" class="zg-status" data-state="off" role="status"></p>
+          <div id="publish">
+            <label class="stacked">
+              <span data-i18n="publish.address"></span>
+              <input id="publish-address" type="text" spellcheck="false" autocomplete="off" />
+            </label>
+            <label class="stacked">
+              <span data-i18n="publish.key"></span>
+              <input id="publish-key" type="password" autocomplete="off" />
+            </label>
+            <div class="row">
+              <button id="publish-check" data-i18n="publish.check"></button>
+            </div>
+            <div id="account-first" class="row" hidden>
+              <button id="account-first-login" type="button" class="link" data-i18n="account.first_login"></button>
+              <button id="account-first-invite" type="button" class="link" data-i18n="account.first_invite"></button>
+            </div>
+          </div>
+        </div>
+        <div class="zg-card" id="connection-share">
+          <h2 class="zg-card-title" data-i18n="connections.share.title"></h2>
+          <p class="zg-card-text" data-i18n="connections.share.text"></p>
+          <p id="share-state" class="zg-status" data-state="off" role="status"></p>
+          <div class="zg-card-actions">
+            <button id="pair-open" class="zg-btn primary" type="button" data-i18n="pair.open" hidden></button>
+          </div>
+          <div id="share">
+            <label class="check share-switch">
+              <input type="checkbox" id="share-on" class="switch" disabled />
+              <span id="share-on-label" data-i18n="share.toggle"></span>
+            </label>
+            <label class="check share-switch">
+              <input type="checkbox" id="share-autostart" class="switch" disabled />
+              <span data-i18n="share.autostart"></span>
+            </label>
+            <label class="field">
+              <span data-i18n="share.port"></span>
+              <input id="share-port" type="number" min="1" max="65535" step="1" />
+            </label>
+            <p id="share-none" class="hint" hidden></p>
+            <div id="share-details" hidden>
+              <label class="field" id="share-address-field" hidden>
+                <span data-i18n="share.address"></span>
+                <select id="share-address"></select>
+              </label>
+              <div class="copyable">
+                <code id="share-url"></code>
+                <button id="share-url-copy" data-i18n="share.copy"></button>
+              </div>
+              <p class="hint" data-i18n="share.firewall"></p>
+              <div class="copyable">
+                <code id="share-firewall"></code>
+                <button id="share-firewall-copy" data-i18n="share.copy"></button>
+              </div>
+            </div>
+            <div id="devices" hidden>
+              <h3 id="devices-title" data-i18n="devices.title"></h3>
+              <ul id="device-list"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="view" id="view-account" hidden>
+        <button id="account-back" class="zg-back" type="button" data-i18n="settings.back"></button>
         <section id="account-panel">
           <p id="account-notice" hidden></p>
           <p id="account-line"></p>

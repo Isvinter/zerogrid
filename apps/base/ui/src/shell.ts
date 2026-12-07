@@ -4,9 +4,14 @@ import { t } from "./i18n";
 
 export type ViewName = "plan" | "tours" | "maps" | "settings";
 export const VIEWS: ViewName[] = ["plan", "tours", "maps", "settings"];
-/** The sections of the rail, and "Konto", which the user's menu opens. */
-export type Section = ViewName | "account";
-const SECTIONS: Section[] = [...VIEWS, "account"];
+/**
+ * The sections of the rail, and the two that "Einstellungen" opens: "Konto"
+ * (also in the user's menu) and "Verbindungen".
+ */
+export type Section = ViewName | "account" | "connections";
+const SECTIONS: Section[] = [...VIEWS, "account", "connections"];
+/** The sections that belong to "Einstellungen" in the rail. */
+const IN_SETTINGS: Section[] = ["settings", "account", "connections"];
 
 const VIEW_KEY = "zerogrid.base.view";
 
@@ -33,16 +38,23 @@ export class Shell {
     return initialView(localStorage.getItem(VIEW_KEY));
   }
 
-  /** "Konto" is not remembered: it belongs to whoever is signed in. */
+  /**
+   * "Konto" is not remembered: it belongs to whoever is signed in. After
+   * "Verbindungen" Base opens "Einstellungen", the overview above it.
+   */
   show(view: Section): void {
     this.active = view;
-    if (view !== "account") localStorage.setItem(VIEW_KEY, view);
+    if (view === "connections") localStorage.setItem(VIEW_KEY, "settings");
+    else if (view !== "account") localStorage.setItem(VIEW_KEY, view);
     for (const other of SECTIONS) {
       (document.getElementById(`view-${other}`) as HTMLElement).hidden = other !== view;
     }
-    for (const other of VIEWS) this.button(other).setAttribute("aria-pressed", String(other === view));
+    for (const other of VIEWS) {
+      const pressed = other === view || (other === "settings" && IN_SETTINGS.includes(view));
+      this.button(other).setAttribute("aria-pressed", String(pressed));
+    }
     (document.getElementById("view-title") as HTMLElement).textContent =
-      view === "account" ? t("account.title") : t(`nav.${view}`);
+      view === "account" ? t("account.title") : view === "connections" ? t("connections.title") : t(`nav.${view}`);
     this.onChange(view);
   }
 

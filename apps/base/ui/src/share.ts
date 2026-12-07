@@ -1,13 +1,20 @@
-/** "Im Heimnetz freigeben" in the "Karten" panel: switch, port, address, QR code, firewall hint. Rendering only. */
+/**
+ * "Geräte im Heimnetz" under "Einstellungen → Verbindungen": switch, port, address,
+ * firewall hint. Rendering only. The one QR code a device scans is the pairing
+ * code ("Gerät verbinden", `pairing.ts`); it holds this address.
+ */
 import { api, events, type ShareStatus } from "./api";
 import { t } from "./i18n";
 import type { PairingPanel } from "./pairing";
+import type { ConnectionState } from "./settings";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 export interface SharePanelHost {
   showMessage(text: string, kind?: "info" | "error"): void;
   showError(error: unknown): void;
+  /** The state of the share may have changed. */
+  connectionChanged?(): void;
 }
 
 /**
@@ -90,6 +97,34 @@ export class SharePanel {
     this.render();
   }
 
+  /** Whether devices reach this Base now: the share runs and has an address. */
+  reachable(): boolean {
+    return (this.status?.running ?? false) && this.status?.url != null;
+  }
+
+  /**
+   * Switches the share on, as the switch does, for "Gerät verbinden"; true if
+   * devices reach it afterwards. Why not, is shown.
+   */
+  async turnOn(): Promise<boolean> {
+    if (this.reachable()) return true;
+    if (this.status?.running) {
+      this.host.showMessage(t("share.no_address"), "error");
+      return false;
+    }
+    $<HTMLInputElement>("share-on").checked = true;
+    await this.toggle();
+    if (this.status?.running && !this.reachable()) this.host.showMessage(t("share.no_address"), "error");
+    return this.reachable();
+  }
+
+  /** The share as "Verbindungen" shows it; `devices` are the paired ones. */
+  connectionState(devices: number): ConnectionState {
+    if (!this.status?.running) return { state: "off", text: t("connections.share.off") };
+    if (!this.reachable()) return { state: "error", text: t("share.no_address") };
+    return { state: "on", text: t(devices === 1 ? "connections.share.on_one" : "connections.share.on", { count: devices }) };
+  }
+
   private async toggle(): Promise<void> {
     const on = $<HTMLInputElement>("share-on").checked;
     this.busy = true;
@@ -145,6 +180,7 @@ export class SharePanel {
     // Keep what the user typed while the share is off.
     if (status && (running || port.value === "")) port.value = String(status.port);
 
+    this.host.connectionChanged?.();
     const shown = running && status?.url != null;
     $("share-none").hidden = !running || shown;
     $("share-none").textContent = running && !shown ? t("share.no_address") : "";
@@ -163,8 +199,6 @@ export class SharePanel {
     select.value = status.selected ?? "";
     $("share-address-field").hidden = status.addresses.length <= 1;
     $("share-url").textContent = status.url;
-    // The image comes from the core (`qr_svg`), not from outside.
-    $("share-qr").innerHTML = status.qr_svg ?? "";
     $("share-firewall").textContent = status.firewall_hint ?? "";
   }
 }

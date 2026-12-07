@@ -1,6 +1,6 @@
 /**
  * The self-test of accounts (`OUTDOOR_SELFTEST_ACCOUNTS`): signs in with an
- * invitation from "Karten → Server", takes over two tours, looks at the
+ * invitation from "Verbindungen → Server", takes over two tours, looks at the
  * section "Konto", locks right after typing into a note, tries a wrong
  * password, redeems a second invitation, switches back, and unlocks while
  * the address points elsewhere — all with real mouse and keyboard events.
@@ -9,7 +9,7 @@
  */
 import { api } from "./api";
 import { claimWhat } from "./account";
-import { clickElement, elementPng, errorCode, layoutProblems, openView, text, until, untilCore } from "./diagnostics";
+import { clickElement, elementPng, errorCode, layoutProblems, openConnections, openView, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import type { ToursPanel } from "./tours";
 
@@ -115,7 +115,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     });
 
     await run("server_offers_accounts", async () => {
-      await openView("maps");
+      await openConnections();
       await until("server overview", () => !$<HTMLButtonElement>("publish-check").disabled);
       const offeredBefore = !$("account-first").hidden;
       typeInto($<HTMLInputElement>("publish-address"), setup.address);
@@ -245,7 +245,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     });
 
     await run("other_server_unlocks_here", async () => {
-      await openView("maps");
+      await openConnections();
       // Port 1 of this machine: nothing listens there.
       typeInto($<HTMLInputElement>("publish-address"), "127.0.0.1:1");
       clickElement($("publish-check"));
