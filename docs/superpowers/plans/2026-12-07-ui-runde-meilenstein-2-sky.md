@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Code, Kommentare, Commit-Messages englisch; Texte der Oberfläche deutsch im Stil der vorhandenen (`ui/index.html`, `ui/app.js`).
-- Vor jedem Commit, Exit-Status nicht durch Pipes verdecken: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `node --test apps/sky/ui/tests/`, `python3 scripts/make-tokens.py --check`. Commit-Trailer: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+- Vor jedem Commit, Exit-Status nicht durch Pipes verdecken: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `node --test apps/sky/ui/tests/*.test.js`, `python3 scripts/make-tokens.py --check`. Commit-Trailer: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
 - **Keine Funktion geht verloren.** Jedes Bedienelement, das bleibt, behält seine `id`. Die Tabelle „heute → neu“ in Aufgabe 3, 4 und 5 wird abgehakt.
 - **Gespeicherte Werte behalten Schlüssel und Dateien** (`settings.txt`, `airspace-warning.txt`, `map-look.json`, `map-style.txt`, `map-source.txt`, `map-server.txt`, Thermik-Einstellungen, `transfer`, `sync`). Kein Tauri-Kommando ändert Namen oder Parameter.
 - **Flugansicht bleibt ablesbar:** Alles, was im Flug gelesen wird (Zahlen, Beschriftungen und Assistenzzeile auf „Instrumente“, Überlagerungen der Karte, Luftraumwarnung), benutzt weiter Skys eigene Farben `--ink`, `--paper`, `--muted`, `--climb`, `--sink` (alle ≥ 7:1). Die gemeinsamen `--zg-*`-Werte gelten für Einstellungen, Flüge, Reiter und Knöpfe. Keine Animation auf „Instrumente“.
@@ -45,7 +45,7 @@
 | `apps/sky/ui/style.css` | Aussehen; Skys eigene Farben bleiben für die Flugansicht. |
 | `design/components.css` | Neu: `.zg-list-row` (aufklappbare Listenzeile). Wird wie bisher nach `apps/sky/ui/design/` und `apps/base/ui/src/design/` erzeugt/kopiert (`scripts/make-tokens.py`). |
 | `apps/sky/src-tauri/src/smoke.rs` | Selbsttest auf die neuen Orte umstellen, neue Prüfungen. |
-| `.github/workflows/ci.yml` | `node --test apps/sky/ui/tests/` im vorhandenen Schritt mit Node. |
+| `.github/workflows/ci.yml` | `node --test apps/sky/ui/tests/*.test.js` im vorhandenen Schritt mit Node. |
 | `apps/sky/CLAUDE.md`, `README.md`, `PLAN.md` | Stand und Bedienung. |
 
 ---
@@ -81,13 +81,13 @@
   - `rowValues`: die Beispiele oben wörtlich; Warnung aus → „aus“; `regions: []` → „keine Region“; `airspaceFiles: []` → „Keine Daten“; `settings: null` (vor dem ersten Laden) → alle Werte `""`.
   - `resetPage`: `"vario"` lässt `toneAfterTakeoff`, `takeoffSpeedKmh`, `glideWindowS` stehen; `"takeoff"` lässt die vier Vario-Werte stehen; `current` wird nicht verändert; unbekannte Seite → unveränderte Kopie.
 
-- [ ] **Step 2: Rot sehen.** Run: `node --test apps/sky/ui/tests/` · Expected: FAIL, „Cannot find module '../logic.js'“.
+- [ ] **Step 2: Rot sehen.** Run: `node --test apps/sky/ui/tests/*.test.js` · Expected: FAIL, „Cannot find module '../logic.js'“.
 
 - [ ] **Step 3: `logic.js` schreiben.** Eine Datei, `"use strict"`, `const SkyLogic = (() => { … return { … }; })();` und am Ende `if (typeof module !== "undefined") module.exports = SkyLogic;`. Kein Zugriff auf `document` oder `window`.
 
-- [ ] **Step 4: Grün sehen.** Run: `node --test apps/sky/ui/tests/` · Expected: alle Tests `pass`, `fail 0`.
+- [ ] **Step 4: Grün sehen.** Run: `node --test apps/sky/ui/tests/*.test.js` · Expected: alle Tests `pass`, `fail 0`.
 
-- [ ] **Step 5: Einbinden.** In `index.html` `<script src="logic.js"></script>` vor `map.js`. In `ci.yml` im Job, der Node einrichtet, den Schritt `node --test apps/sky/ui/tests/` ergänzen.
+- [ ] **Step 5: Einbinden.** In `index.html` `<script src="logic.js"></script>` vor `map.js`. In `ci.yml` im Job, der Node einrichtet, den Schritt `node --test apps/sky/ui/tests/*.test.js` ergänzen.
 
 - [ ] **Step 6: Commit** – `git add apps/sky/ui/logic.js apps/sky/ui/tests apps/sky/ui/index.html .github/workflows/ci.yml` · „Add tested display logic for Sky's new views“.
 
@@ -323,7 +323,7 @@ Regeln:
 
 - [ ] **Step 1: Aussehen fertigstellen**, alle Selbsttest-Wege aus Aufgabe 3, Schritt 4 und der Lauf ohne alles noch einmal, hell und dunkel · Expected: Berichte wie zuvor, `script errors: []`.
 
-- [ ] **Step 2: Volle Prüfung.** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo test -p vario-app && node --test apps/sky/ui/tests/ && python3 scripts/make-tokens.py --check` · Expected: Exit 0.
+- [ ] **Step 2: Volle Prüfung.** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo test -p vario-app && node --test apps/sky/ui/tests/*.test.js && python3 scripts/make-tokens.py --check` · Expected: Exit 0.
 
 - [ ] **Step 3: Doku.** `apps/sky/CLAUDE.md`: neue Statuszeile „UI-Runde, Meilenstein 2“ (was gebaut ist, was nur unter Linux im Selbsttest geprüft ist), Absätze zu Einstellungen (neun Unterseiten, `showSettings`), Listen (aufklappen), Assistenzzeile, `logic.js` und `node --test`; der Befehl in „Arbeitsweise“. `README.md` und `PLAN.md`: Stand. Spec: die Entscheidungen aus „Festlegungen dieses Plans“ unten als Abschnitt „Beim Planen von Meilenstein 2 ergänzt“.
 
