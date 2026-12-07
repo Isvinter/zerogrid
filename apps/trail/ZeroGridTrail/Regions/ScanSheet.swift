@@ -2,28 +2,29 @@ import AVFoundation
 import SwiftUI
 import VisionKit
 
-/// The camera, looking for a QR code: by default the one the desktop shows beside
-/// its share. `found` gets what `accept` makes of the first code that is one;
-/// other codes are passed over. A code of an account, outside the page "Konto",
-/// is sent there. Where the camera cannot be used, it says why.
+/// The camera, looking for a QR code. `found` gets what `accept` makes of the
+/// first code that is one; other codes are passed over. The scanner of the
+/// settings takes every code of ZeroGrid. Where the camera cannot be used, it
+/// says why.
 struct ScanSheet: View {
     let title: String
     let hint: String
     let foreignHint: String
-    /// The scanner of the page "Konto": codes of accounts are its own.
+    /// Codes of accounts are this scanner's own, or `accept` sorts them out.
     let forAccounts: Bool
     /// The other way when the camera cannot be used; nil where there is none.
     let typeInstead: String?
     let accept: (String) -> String?
     let found: (String) -> Void
 
-    /// The address of the desktop's share.
-    init(found: @escaping (String) -> Void) {
+    /// Any code of ZeroGrid, as the settings scan it: `accept` says which.
+    init(codes accept: @escaping (String) -> String?, found: @escaping (String) -> Void) {
         self.init(
-            title: "QR-Code scannen", hint: "Halte die Kamera auf den QR-Code am Desktop.",
-            foreignHint: "Das ist kein Code der Freigabe. Er steht am Desktop unter Karten → Im Heimnetz freigeben.",
+            title: "QR-Code scannen", hint: "Halte die Kamera auf den QR-Code in Base.",
+            foreignHint: "Das ist kein Code von ZeroGrid. Base zeigt ihn unter Einstellungen → Verbindungen → "
+                + "„Gerät verbinden“.",
             typeInstead: "Die Adresse lässt sich stattdessen über „Adresse eingeben“ eintippen.",
-            accept: ShareAddress.accept, found: found)
+            forAccounts: true, accept: accept, found: found)
     }
 
     init(

@@ -188,7 +188,11 @@ private struct RootView: View {
             tracks.onChanged = { [weak transfer] in transfer?.refresh() }
             transfer.refresh()
             if let code = start.options.pairCode {
-                Task { await transfer.pair(code) }
+                Task {
+                    await transfer.pair(code)
+                    // As after a scan: the core stored the address of this Base.
+                    regions.reloadSources()
+                }
             }
             // What a round took from the server shows in the lists, in the tour looked at and
             // in the planner; the signs of the tours and routes follow each round.

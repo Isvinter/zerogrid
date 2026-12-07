@@ -65,6 +65,13 @@ struct PlanSheet: View {
         .sheet(isPresented: $regions.showing) {
             RegionsScreen(regions: regions, transfer: transfer)
         }
+        .modifier(SettingsPresenter(regions: regions, transfer: transfer, overRegions: false))
+        // "An Base senden" without a pairing: the way there is "Verbindungen".
+        .onChange(of: transfer.wantsPairing) { wanted in
+            guard wanted else { return }
+            transfer.wantsPairing = false
+            regions.openSettings(.connections)
+        }
         .sheet(isPresented: $showingRemoteRoutes) {
             RemoteRoutesList(plan: plan)
         }

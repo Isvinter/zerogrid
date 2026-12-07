@@ -37,6 +37,23 @@ const compass = (degrees) => COMPASS[Math.round(degrees / 45) % 8];
 
 // ---- Pages ----
 
+/**
+ * The settings show their overview (`null`) or exactly one subpage: "account" or
+ * "connections".
+ */
+function showSettings(sub) {
+  $("settings-home").hidden = sub !== null;
+  $("sub-account").hidden = sub !== "account";
+  $("sub-connections").hidden = sub !== "connections";
+  if (sub === null) {
+    // A subpage starts closed again: its address fields and armed buttons.
+    $("server-address").hidden = true;
+    $("base-address").hidden = true;
+  }
+  $("page-settings").scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+
 function showPage(name) {
   activePage = name;
   for (const page of document.querySelectorAll(".page")) {
@@ -51,6 +68,7 @@ function showPage(name) {
     updateMapStyle();
   }
   if (name === "settings") {
+    showSettings(null);
     loadAccount();
     updateMapStyle();
     refreshRegions();
@@ -673,6 +691,7 @@ const SEND_STATUS = {
 };
 
 const WHILE_RUNNING = "Senden geht nur, wenn Sky gestoppt ist.";
+const PAIR_WHILE_RUNNING = "Verbinden geht nur, wenn Sky gestoppt ist und nicht sendet.";
 
 /** The text for an error from Rust: a code gets its text, a sentence stays as it is. */
 function transferErrorText(error, failed = "Senden fehlgeschlagen") {
@@ -698,11 +717,56 @@ async function loadPairedBase() {
 }
 
 function showPairing() {
-  $("paired-base").hidden = !pairedBase;
-  $("paired-base").textContent = pairedBase ? `Gekoppelt mit Base (${pairedBase.address})` : "";
-  $("pair-base").hidden = Boolean(pairedBase);
   $("unpair-base").hidden = !pairedBase;
+  showConnections();
   showSendState();
+}
+
+/** State of Base at home: paired, an address for the maps only, or nothing. */
+function baseConnection() {
+  if (pairedBase) return { state: "on", text: `● verbunden · ${pairedBase.address}` };
+  if (regionList.source) {
+    return { state: "partial", text: "◐ nur Karten – zum Senden den QR-Code in Base scannen" };
+  }
+  return { state: "off", text: "○ nicht verbunden" };
+}
+
+/** State of the server: its catalog was read, it did not answer, or there is none. */
+function serverConnection() {
+  const { serverSource, serverError } = regionList;
+  if (serverSource && serverError) return { state: "error", text: "Server nicht erreichbar." };
+  if (serverSource && serverRead) return { state: "on", text: `● verbunden · ${serverSource}` };
+  return { state: "off", text: "○ nicht verbunden" };
+}
+
+/** The two cards of "Verbindungen" and the two rows on top of the settings. */
+function showConnections() {
+  const base = baseConnection();
+  const server = serverConnection();
+  for (const [id, shown] of [["base-state", base], ["server-state", server]]) {
+    $(id).textContent = shown.text;
+    $(id).dataset.state = shown.state;
+  }
+  $("base-address-open").textContent = regionList.source ? "Adresse ändern" : "Adresse eingeben";
+  $("server-address-open").textContent = regionList.serverSource ? "Adresse ändern" : "Adresse eingeben";
+  const mark = (shown) => (shown.state === "on" ? "●" : shown.state === "partial" ? "◐" : "○");
+  $("settings-connections-value").textContent = `${mark(server)} Server   ${mark(base)} Base`;
+  const account = syncInfo?.account;
+  $("settings-account-value").textContent =
+    account && !claimOpen ? `Angemeldet als ${account.display}` : "Nicht angemeldet";
+  showAccountHint();
+}
+
+/** Why "Konto" has nothing to sign in to, if so. */
+function showAccountHint() {
+  let text = "";
+  if ($("account").hidden) {
+    if (!regionList.serverSource) text = "Zuerst unter Verbindungen den Server eintragen.";
+    else if (regionList.serverError) text = "Server nicht erreichbar.";
+    else if (accountAsked) text = "Dieser Server hat keine Konten.";
+  }
+  $("account-none").textContent = text;
+  $("account-none").hidden = text === "";
 }
 
 async function loadTransfers() {
@@ -743,8 +807,9 @@ function showSendState() {
   // Without a pairing it only leads to the settings.
   sendNew.disabled = pairedBase !== null && (running || sending || batch === 0);
   $("cancel-send").hidden = !sending;
-  $("pair-base").disabled = sending;
-  $("unpair-base").disabled = sending;
+  // Not during a flight either: pairing waits until Sky is stopped, like sending.
+  $("pair-base").disabled = sending || running || pairing;
+  $("unpair-base").disabled = sending || running;
   for (const button of document.querySelectorAll("#flights [data-while-sending]")) {
     button.disabled =
       sending || (button.dataset.whileRunning !== undefined && running) || button.dataset.active === "yes";
@@ -841,7 +906,7 @@ window.__TAURI__.event.listen("flight-send", async ({ payload }) => {
 $("send-new").addEventListener("click", () => {
   if (!pairedBase) {
     showPage("settings");
-    $("pairing").scrollIntoView({ block: "center" });
+    showSettings("connections");
     return;
   }
   const batch = [...transfers.values()].filter((transfer) => transfer.in_batch);
@@ -883,30 +948,96 @@ setInterval(() => {
   if (waiting) refreshTransfers();
 }, WAITING_POLL_MS);
 
-$("pair-base").addEventListener("click", async () => {
-  const button = $("pair-base");
-  button.disabled = true;
-  $("pairing-message").textContent = "";
+let pairing = false; // the scanner is open or a pairing is on its way
+
+/** Where a message about a scanned code belongs: the open subpage. */
+function scanSay(text) {
+  if (!$("sub-account").hidden) accountSay(text);
+  else $("pairing-message").textContent = text;
+}
+
+/** Scans one code of ZeroGrid, whatever kind, and passes it on. */
+async function scanAnyCode() {
+  if (pairing) return;
+  pairing = true;
+  showSendState();
+  scanSay("");
   try {
     // The desktop smoke test has no camera and hands over its code instead (smoke.rs).
     const injected = window.smokePairCode;
     delete window.smokePairCode;
-    const scan = injected ? { address: injected } : await invoke("scan_pair_code");
-    if (scan.address) {
-      $("pairing-message").textContent = "Kopple mit Base …";
-      pairedBase = await invoke("pair_base", { code: scan.address });
-      $("pairing-message").textContent = "";
-      showPairing();
-      if (activePage === "flights") loadFlights();
-    } else if (scan.message) {
-      $("pairing-message").textContent = scan.message;
-    }
+    const scan = injected ? { kind: "pair", code: injected, message: null } : await invoke("scan_code");
+    await handleScanned(scan);
   } catch (error) {
-    $("pairing-message").textContent = transferErrorText(error, "Koppeln fehlgeschlagen");
+    scanSay("Scannen fehlgeschlagen: " + error);
   } finally {
+    pairing = false;
     showSendState();
   }
-});
+}
+
+/**
+ * Passes a scanned code on by its kind: "pair" pairs with Base, "map" sets the address
+ * of Base for the maps, "account" belongs to the subpage "Konto". Without a kind there
+ * is at most a sentence to show.
+ */
+async function handleScanned(scan) {
+  if (!scan.kind || !scan.code) {
+    if (scan.message) scanSay(scan.message);
+    return;
+  }
+  if (scan.kind === "account") {
+    if (activePage !== "settings") showPage("settings");
+    showSettings("account");
+    useAccountCode(scan.code);
+    return;
+  }
+  if (activePage !== "settings") showPage("settings");
+  showSettings("connections");
+  if (scan.kind === "map") {
+    $("set-map-source").value = scan.code;
+    await connectMapSource();
+    return;
+  }
+  // Like sending: not during a flight. The scanner of "Konto" is open then.
+  if (running || sending) {
+    $("pairing-message").textContent = PAIR_WHILE_RUNNING;
+    return;
+  }
+  try {
+    $("pairing-message").textContent = "Verbinde mit Base …";
+    pairedBase = await invoke("pair_base", { code: scan.code });
+    $("pairing-message").textContent = "";
+    // One code for both: the maps come from this Base now.
+    const source = await invoke("get_map_source");
+    $("set-map-source").value = source;
+    regionList.source = source;
+    catalogShown = false;
+    showPairing();
+    refreshRegions();
+    if (activePage === "flights") loadFlights();
+  } catch (error) {
+    $("pairing-message").textContent = transferErrorText(error, "Verbinden fehlgeschlagen");
+  }
+}
+
+$("pair-base").addEventListener("click", scanAnyCode);
+
+for (const [button, block, field] of [
+  ["base-address-open", "base-address", "set-map-source"],
+  ["server-address-open", "server-address", "set-map-server"],
+]) {
+  $(button).addEventListener("click", () => {
+    $(block).hidden = !$(block).hidden;
+    if (!$(block).hidden) $(field).focus();
+  });
+}
+
+$("settings-account").addEventListener("click", () => showSettings("account"));
+$("settings-connections").addEventListener("click", () => showSettings("connections"));
+for (const back of document.querySelectorAll("#page-settings .zg-back")) {
+  back.addEventListener("click", () => showSettings(null));
+}
 
 // A second tap within 3 s confirms: `confirm()` shows nothing in the iOS web view and
 // always answers "cancel".
@@ -917,7 +1048,7 @@ $("unpair-base").addEventListener("click", async () => {
     button.textContent = "Wirklich aufheben?";
     button.classList.add("on");
     $("pairing-message").textContent =
-      "Danach kann Sky erst nach neuem Koppeln Flüge senden.";
+      "Danach sendet Sky erst nach einem neuen Scan wieder Flüge. Die Karten bleiben.";
     unpairArmed = setTimeout(disarmUnpair, 3000);
     return;
   }
@@ -935,7 +1066,7 @@ $("unpair-base").addEventListener("click", async () => {
 function disarmUnpair() {
   clearTimeout(unpairArmed);
   unpairArmed = null;
-  $("unpair-base").textContent = "Kopplung aufheben";
+  $("unpair-base").textContent = "Verbindung aufheben";
   $("unpair-base").classList.remove("on");
   $("pairing-message").textContent = "";
 }
@@ -949,7 +1080,8 @@ function disarmUnpair() {
 // codes are taken out of their fields for the call only and never logged.
 
 let syncInfo = null; // SyncInfo from Rust: { account, running, last_sync_at_ms, problem, waiting, problems }
-let accountAvailable = false; // the server under "ZeroGrid Server" has accounts
+let accountAvailable = false; // the server under "Verbindungen" has accounts
+let accountAsked = false; // the server was asked whether it has accounts
 let accountRequest = 0; // answers to older requests are dropped
 let accountWorking = false; // a sign-in or sign-out is under way
 let claimOpen = false; // signed in, the question about the flights is not answered yet
@@ -1069,6 +1201,7 @@ async function loadAccount() {
   }
   if (request !== accountRequest) return;
   accountAvailable = available;
+  accountAsked = true;
   showAccount();
 }
 
@@ -1083,7 +1216,10 @@ function showAccount() {
   const info = syncInfo;
   const account = info?.account ?? null;
   const asking = !$("account-question").hidden;
-  $("account").hidden = !(account || accountAvailable || asking);
+  // A scanned invitation waits in its field for the new password.
+  const codeWaiting = $("account-code").value.trim() !== "";
+  $("account").hidden = !(account || accountAvailable || asking || codeWaiting);
+  showConnections();
   const signedIn = Boolean(account) && !claimOpen;
   // Signed out by the server: the account stays shown, signing in again is offered.
   $("account-signed-out").hidden = asking || (signedIn && info.problem !== "signed_out");
@@ -1160,7 +1296,7 @@ async function signIn(command, args, fields, invalidHint = "") {
       accountSay("");
       const use = await askOnPage(
         `Server ${error.server} verwenden?`,
-        "Die Adresse wird unter „ZeroGrid Server“ eingetragen.",
+        "Die Adresse wird unter „Verbindungen“ eingetragen.",
         "Verwenden",
         "Abbrechen",
       );
@@ -1197,13 +1333,15 @@ async function signIn(command, args, fields, invalidHint = "") {
   }
 }
 
-/** Stores the address of a scanned code under "ZeroGrid Server". */
+/** Stores the address of a scanned code as the server under "Verbindungen". */
 async function useServer(server) {
   try {
     $("set-map-server").value = await invoke("set_map_server", { source: server });
     regionList.serverSource = $("set-map-server").value;
     regionList.serverError = null;
     catalogShown = false;
+    serverRead = false;
+    accountAsked = false;
     refreshRegions();
     return true;
   } catch (error) {
@@ -1234,28 +1372,21 @@ $("account-redeem").addEventListener("click", () => {
   }
 });
 
-$("account-scan").addEventListener("click", async () => {
-  accountSay("");
-  try {
-    const scan = await invoke("account_scan_code");
-    if (!scan.address) {
-      if (scan.message) accountSay(scan.message);
-      return;
-    }
-    if (scan.address.trim().startsWith("zerogrid://invite?")) {
-      // An invitation waits for the new password.
-      $("account-code").value = scan.address.trim();
-      $("account-new-password").focus();
-      accountSay("Bitte ein neues Passwort eingeben und „Einlösen“ tippen.");
-    } else {
-      signIn("account_use_code", { code: scan.address, password: null }, []);
-    }
-  } catch (error) {
-    accountSay("Scannen fehlgeschlagen: " + error);
+/** A scanned code for an account: an invitation waits for a password, a login signs in. */
+function useAccountCode(code) {
+  if (code.trim().startsWith("zerogrid://invite?")) {
+    $("account-code").value = code.trim();
+    showAccount();
+    $("account-new-password").focus();
+    accountSay("Bitte ein neues Passwort eingeben und „Einlösen“ tippen.");
+  } else {
+    signIn("account_use_code", { code, password: null }, []);
   }
-});
+}
 
-// A second tap within 3 s confirms, as with "Kopplung aufheben".
+$("account-scan").addEventListener("click", scanAnyCode);
+
+// A second tap within 3 s confirms, as with "Verbindung aufheben".
 let signOutArmed = null;
 $("account-sign-out").addEventListener("click", async () => {
   const button = $("account-sign-out");
@@ -1371,7 +1502,7 @@ const settingInputs = [
   ["set-takeoff-speed", "out-takeoff-speed", "takeoffSpeedKmh", (v) => Math.round(v) + " km/h"],
 ];
 
-function showSettings() {
+function showSettingValues() {
   for (const [input, output, field, format] of settingInputs) {
     $(input).value = settings[field];
     $(output).textContent = format(settings[field]);
@@ -1393,7 +1524,7 @@ async function applySettings(changed) {
     // Rust rejected the values (or could not save them): show why.
     $("settings-message").textContent = "Nicht übernommen: " + error;
   }
-  showSettings();
+  showSettingValues();
 }
 
 for (const [input, output, field, format] of settingInputs) {
@@ -1601,6 +1732,8 @@ let mapLook = { dark: false, relief: false };
 
 function showMapLook() {
   document.documentElement.dataset.theme = mapLook.dark ? "dark" : "light";
+  // The shared components follow: dark on the iPhone is the OLED theme.
+  document.documentElement.dataset.zgTheme = mapLook.dark ? "oled" : "light";
   for (const button of document.querySelectorAll("#map-look button")) {
     button.classList.toggle("on", (button.dataset.look === "dark") === mapLook.dark);
   }
@@ -1946,6 +2079,7 @@ function showAirspaceCategories() {
 let regionList = { source: "", catalogError: null, serverSource: "", serverError: null, regions: [] };
 let regionRequest = 0; // answers to older requests are dropped
 let catalogShown = false; // the list already holds what Base or the server offers
+let serverRead = false; // the catalog of the server was read without an error
 const downloadProgress = new Map(); // region id -> { done, total }
 const progressViews = new Map(); // region id -> { bar, text } of the shown list
 
@@ -1976,6 +2110,7 @@ async function refreshRegions(withCatalog = true) {
       // the server answers, and its offers must not vanish on every refresh.
       if (catalog) {
         catalogShown = (!!list.source && !list.catalogError) || (!!list.serverSource && !list.serverError);
+        serverRead = !!list.serverSource && !list.serverError;
       }
       showRegionList();
     } catch (error) {
@@ -2004,7 +2139,8 @@ function showRegionList() {
   }
   $("regions-message").textContent = message;
   $("server-message").hidden = !serverError;
-  $("server-message").textContent = serverError ? "Server nicht erreichbar. (" + serverError + ")" : "";
+  $("server-message").textContent = serverError ? "(" + serverError + ")" : "";
+  showConnections();
 }
 
 const STATE_TEXT = {
@@ -2173,9 +2309,11 @@ async function connectMapSource() {
     $("set-map-source").value = source;
     regionList.source = source;
     catalogShown = false;
+    $("base-address").hidden = true;
+    showConnections();
     refreshRegions();
   } catch (error) {
-    $("regions-message").textContent = "Nicht übernommen: " + error;
+    $("pairing-message").textContent = "Nicht übernommen: " + error;
   }
 }
 
@@ -2189,29 +2327,17 @@ $("connect-map-server").addEventListener("click", async () => {
     regionList.serverSource = source;
     regionList.serverError = null;
     catalogShown = false;
+    serverRead = false;
+    $("server-address").hidden = true;
+    showConnections();
     refreshRegions();
     // Another server: an account at the old one is gone; the new one may have accounts.
     accountAvailable = false;
+    accountAsked = false;
     loadAccount();
   } catch (error) {
-    $("regions-message").textContent = "Server nicht übernommen: " + error;
-  }
-});
-
-$("scan-map-source").addEventListener("click", async () => {
-  $("scan-map-source").disabled = true;
-  try {
-    const scan = await invoke("scan_map_source");
-    if (scan.address) {
-      $("set-map-source").value = scan.address;
-      await connectMapSource();
-    } else if (scan.message) {
-      $("regions-message").textContent = scan.message;
-    }
-  } catch (error) {
-    $("regions-message").textContent = "Scannen fehlgeschlagen: " + error;
-  } finally {
-    $("scan-map-source").disabled = false;
+    $("server-message").hidden = false;
+    $("server-message").textContent = "Server nicht übernommen: " + error;
   }
 });
 
@@ -2221,7 +2347,6 @@ let scannerAvailable = false;
 async function showQrScanner() {
   try {
     scannerAvailable = (await invoke("permissions")).native;
-    $("scan-map-source").hidden = !scannerAvailable;
     showAccount();
   } catch (error) {
     console.warn("permissions", error);
@@ -2257,7 +2382,7 @@ async function pollTrack() {
 async function init() {
   render(null);
   settings = await invoke("get_settings");
-  showSettings();
+  showSettingValues();
   warningSettings = await invoke("get_warning_settings");
   showWarningSettings();
   onlineStyleUrl = await invoke("get_map_style");

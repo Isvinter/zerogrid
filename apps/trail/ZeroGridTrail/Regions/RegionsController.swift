@@ -15,7 +15,7 @@ enum RegionTexts {
         case "region_manifest": return "Die Beschreibung der Region ist ungültig"
         case "region_io": return "Kartendaten können nicht gelesen oder geschrieben werden (\(message))"
         case "no_catalog":
-            return "Noch keine Adresse des Desktops – unter „Regionen“ den QR-Code scannen oder die Adresse eingeben"
+            return "Noch keine Verbindung zu Base – unter Einstellungen → Verbindungen den QR-Code in Base scannen"
         case "route_import": return "Die Route vom Desktop kann nicht gelesen werden"
         default: return PlanTexts.error(code: code, fallback: message)
         }
@@ -61,6 +61,10 @@ final class RegionsController: ObservableObject {
     @Published var error: String?
     /// The screen "Regionen" is open.
     @Published var showing = false
+    /// The settings are open.
+    @Published var showingSettings = false
+    /// The page the settings open with; nil for their overview.
+    private(set) var settingsPage: SettingsPage?
 
     /// Deleting and switching, and every reading of the installed regions,
     /// one after the other: what the screen shows last is what was read last.
@@ -106,6 +110,23 @@ final class RegionsController: ObservableObject {
     /// Whether the desktop has a newer version of an installed region.
     func updateAvailable(_ id: String) -> Bool {
         list?.regions.first { $0.id == id }?.state == "update_available"
+    }
+
+    // MARK: The settings
+
+    /// Opens the settings, on `page` or on their overview.
+    func openSettings(_ page: SettingsPage?) {
+        settingsPage = page
+        showingSettings = true
+    }
+
+    /// Reads both addresses anew from the core and then the catalogs: pairing
+    /// with Base stored the address of its share.
+    func reloadSources() {
+        source = (try? host.core.catalogSource()) ?? source
+        serverSource = (try? host.core.serverSource()) ?? serverSource
+        list = nil
+        refresh()
     }
 
     // MARK: The catalog

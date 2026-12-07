@@ -1,6 +1,6 @@
 /**
  * The self-test of accounts (`OUTDOOR_SELFTEST_ACCOUNTS`): signs in with an
- * invitation from "Karten → Server", takes over two tours, looks at the
+ * invitation from "Verbindungen → Server", takes over two tours, looks at the
  * section "Konto", locks right after typing into a note, tries a wrong
  * password, redeems a second invitation, switches back, and unlocks while
  * the address points elsewhere — all with real mouse and keyboard events.
@@ -9,7 +9,7 @@
  */
 import { api } from "./api";
 import { claimWhat } from "./account";
-import { clickElement, elementPng, errorCode, layoutProblems, openView, text, until, untilCore } from "./diagnostics";
+import { clickElement, elementPng, errorCode, layoutProblems, openConnections, openView, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import type { ToursPanel } from "./tours";
 
@@ -115,7 +115,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     });
 
     await run("server_offers_accounts", async () => {
-      await openView("maps");
+      await openConnections();
       await until("server overview", () => !$<HTMLButtonElement>("publish-check").disabled);
       const offeredBefore = !$("account-first").hidden;
       typeInto($<HTMLInputElement>("publish-address"), setup.address);
@@ -154,8 +154,12 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const header = $("view-title").parentElement!.getBoundingClientRect();
       const placed = menu.left > title.left && Math.abs(menu.right - header.right) < 1 && menu.top < title.bottom;
       report.layout_problems = layoutProblems();
+      // "Zurück" of the section is its own button, not the link of the sign-in page.
+      const back = document.querySelector<HTMLElement>("#view-account .zg-back")!;
+      const backShown = back.offsetParent !== null;
       return (
         placed &&
+        backShown &&
         (report.layout_problems as string[]).length === 0 &&
         !$("view-account").hidden &&
         rows.length === 1 &&
@@ -221,6 +225,13 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const asked = questions;
       clickElement($("account-invite"));
       await until("invitation form", () => !$("account-invite-form").hidden);
+      // The link back to the known accounts, and the form again.
+      const back = document.querySelector<HTMLElement>("#account-gate .gate-links button[data-i18n='account.back']")!;
+      await until("link back", () => !back.hidden, 5000);
+      clickElement(back);
+      await until("known accounts", () => !$("account-unlock-part").hidden && back.hidden === true);
+      clickElement($("account-invite"));
+      await until("invitation form", () => !$("account-invite-form").hidden);
       await redeem(kimCode, kimPassword);
       await until("signed in as kim", () => !gateShown() && menuName() === "Kim", 20_000);
       await until("no tours of alex", () => tours.selected() === null && listed() === 0);
@@ -245,7 +256,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     });
 
     await run("other_server_unlocks_here", async () => {
-      await openView("maps");
+      await openConnections();
       // Port 1 of this machine: nothing listens there.
       typeInto($<HTMLInputElement>("publish-address"), "127.0.0.1:1");
       clickElement($("publish-check"));

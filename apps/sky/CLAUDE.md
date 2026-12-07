@@ -46,6 +46,7 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | Flüge an Base senden: Koppeln mit ZeroGrid Base per QR-Code, „Neue an Base senden“ und „An Base senden“ je Flug auf der Seite „Flüge“, Status je Flug, Sperre während des Flugs. Spezifikation: `docs/superpowers/specs/2026-12-01-fluege-sky-nach-base-design.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux gegen `share-serve --pair` geprüft (Koppeln über den Knopf, Senden, Status „gesendet“); am 2.12.2026 auf dem iPhone gegen die echte Base geprüft (Koppeln per Kamera, Senden einzeln und gesammelt, Abbrechen, Start und Hintergrund halten an, gelöschter Flug, `transfer` nicht im Backup, Trail alt und neu). Funde (u. a. Koppeln erst beim zweiten Versuch) und Offenes (Dialog „lokales Netzwerk“ nicht geprüft): `docs/superpowers/plans/2026-12-02-ergebnis-fluege-sky-mac.md` |
 | – | Regionen vom eigenen ZeroGrid Server (`apps/server`, über das VPN): zweites Feld „ZeroGrid Server“ unter „ZeroGrid Base im WLAN“ (`map-server.txt`), Regionsliste aus beiden Katalogen (`core_maps::read_offers`, je Region die neueste Version, bei Gleichstand Base), Hinweis „Server nicht erreichbar.“. Plan: `docs/superpowers/plans/2026-12-03-server-kartenbibliothek.md` | gebaut, mit Unit-Tests und am 3.12.2026 mit dem Desktop-Selbsttest auf Linux gegen einen echten `zerogrid-server` auf 127.0.0.1 geprüft (Adresse über das Feld, Region `mini` nur vom Server geladen; Server nicht erreichbar: Hinweis); am 4.12.2026 auf macOS (Unit-Tests, Selbsttest mit Server und unterwegs) und auf dem iPhone gegen einen echten Server im Heimnetz geprüft, mit einer aus Base veröffentlichten Region: alle Schritte bestanden, auch Server mitten im Laden beendet; VPN noch nicht geprüft. Fund (hängender Download nach WLAN aus/an) in `core-maps` behoben (30 s ohne Daten → „Verbindung unterbrochen“) und am selben Tag auf dem iPhone nachgetestet. Ergebnis: `docs/superpowers/plans/2026-12-04-ergebnis-server-mac.md` |
 | – | Konto und Abgleich der Flüge mit dem ZeroGrid Server (Meilenstein 4 von Konten und Abgleich): Abschnitt „Konto“ in den Einstellungen, Crate `sky-sync`, Zeichen je Flug, Löschen überall. Spec: `docs/superpowers/specs/2026-12-04-konten-touren-abgleich-design.md`, Plan: `docs/superpowers/plans/2026-12-06-flug-abgleich-meilenstein-4.md` | gebaut, mit Unit-Tests (`sky-sync`, `vario-app`) und dem Desktop-Selbsttest mit Konto auf Linux gegen einen echten `zerogrid-server` in einem Wegwerf-Ordner geprüft (Anmelden mit Rückfrage, Runde, Zeichen, Löschen überall, „Start“ während einer Runde); iOS-Build, Scanner und Backup noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md` |
+| – | UI-Runde, Meilenstein 1 (Grundlage): gemeinsame Werte und Bausteine aus `design/` (`ui/design/tokens.css`, `components.css`, erzeugt von `scripts/make-tokens.py`), Einstellungen beginnen mit „Konto“ und „Verbindungen“ als Unterseiten, ein Scan-Knopf für alle Codes (`scan_code`), ein Kopplungscode setzt auch die Adresse von Base. Spec: `docs/superpowers/specs/2026-12-07-ui-runde-design.md`, Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-1-grundlage.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles; mit `VARIO_SMOKE_PAIR` gegen `share-serve --pair`: Code ersetzt die Adresse, Aufheben lässt sie stehen; mit `VARIO_SMOKE_ACCOUNT` gegen einen Wegwerf-Server); iOS-Build, Kamera und Aussehen auf dem iPhone noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-grundlage-mac.md` |
 
 Den Status hier nach jeder Freigabe aktualisieren.
 
@@ -193,9 +194,11 @@ cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TE
 # Zeile direkt nach „Laden“ („wird geladen“) aus
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_BASE=127.0.0.1:<geschlossener Port> VARIO_SMOKE_SERVER=127.0.0.1:18770 target/debug/vario-app
 # Flüge an Base senden: share-serve --pair (freier Port, nicht 8765, eigener Ordner)
-# gibt `pair <code>` aus; der Selbsttest stoppt am Ende den Flug, koppelt über „Mit Base
-# koppeln“, sendet über „Neue an Base senden“ und gibt `sent: <n>` und den Status der
-# Flüge aus. Der Code gilt einmal: für jeden Lauf share-serve neu starten.
+# gibt `pair <code>` aus; der Selbsttest stoppt am Ende den Flug, trägt eine andere Adresse
+# ein, koppelt über „QR-Code in Base scannen“ (Einstellungen → Verbindungen), sendet über
+# „Neue an Base senden“, hebt die Verbindung auf und gibt `map source: <vorher> -> <nachher>`,
+# `unpaired: …`, `sent: <n>` und den Status der Flüge aus. Der Code gilt einmal: für jeden
+# Lauf share-serve neu starten.
 cargo run --release -p core-share --bin share-serve -- --data "$(mktemp -d)" --port 18765 --pair
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_PAIR='<code>' target/debug/vario-app
 # Konto und Abgleich: Server mit Wegwerf-Ordnern (library und data in einem mktemp-Ordner,
@@ -225,9 +228,13 @@ dem Brauneck, also in deren Testregion.
 In der Liste „Regionen“ (Seite Karte) hat jede installierte Region den Knopf „Anzeigen“:
 aus blendet sie aus, ohne sie zu löschen (blass, „ausgeblendet“; gemerkt in `maps/.disabled.json`
 von `core-maps`, bleibt über Neustart und Aktualisieren); die Karte und das Gelände nutzen sie dann nicht.
-Regionen kommen von zwei Adressen: „ZeroGrid Base im WLAN“ (`map-source.txt`) und „ZeroGrid
-Server“ (`map-server.txt`, der eigene `zerogrid-server` über das VPN, nur getippt, kein QR-Code,
-Lesen ohne Schlüssel; leer + „Verbinden“ entfernt die Adresse). Beide liegen im
+Die Einstellungen beginnen mit den Zeilen „Konto“ und „Verbindungen“; jede öffnet eine Unterseite
+(`showSettings(sub)` in `app.js`, `#sub-account`, `#sub-connections`), „‹ Einstellungen“ führt
+zurück. Jeder Selbsttest prüft das (`settings rows: …` bis `row values: …`).
+Regionen kommen von zwei Adressen, beide unter „Verbindungen“: Karte „Base zu Hause“
+(`map-source.txt`) und Karte „Server“ (`map-server.txt`, der eigene `zerogrid-server` über das
+VPN, nur getippt, kein QR-Code, Lesen ohne Schlüssel; leer + „Verbinden“ entfernt die Adresse).
+Die Felder stehen hinter „Adresse eingeben“ / „Adresse ändern“. Beide liegen im
 Konfigurationsordner, geprüft wie die von Base. Die Liste liest beide Kataloge gleichzeitig mit
 5 s Verbindungs-Zeitlimit (`CATALOG_CONNECT_TIMEOUT`); je Region gewinnt die höhere Version, bei
 Gleichstand Base; dieselbe Adresse in beiden Feldern zählt nur als Base. „Laden“ liest die
@@ -271,10 +278,13 @@ wird. Für saubere Flugliste und Start-/Landeerkennung jedem Lauf ein eigenes `T
 und nie zwei Läufe mit demselben Ordner gleichzeitig starten: Beim Start räumt die App
 übrig gebliebene Sitzungsdateien auf.
 
-Flüge an ZeroGrid Base senden: In den Einstellungen bei der Adresse von Base scannt „Mit
-Base koppeln“ den Code, den Base unter „Gerät koppeln“ zeigt (`zerogrid://pair?…`; der
-Scanner der Karten-Adresse lehnt ihn ab und umgekehrt). Danach steht dort „Gekoppelt mit
-Base (<Adresse>)“ mit „Kopplung aufheben“ (nach Rückfrage, nicht während des Sendens). Base
+Flüge an ZeroGrid Base senden: Unter „Einstellungen → Verbindungen“ scannt „QR-Code in Base
+scannen“ den Code, den Base unter „Gerät verbinden“ zeigt (`zerogrid://pair?…`). Es gibt nur
+noch diesen einen Scanner (`scan_code` in `send.rs`, `handleScanned` in `app.js`): Er nimmt
+auch eine reine Adresse (`http(s)://…`, nur Karten) und Codes für ein Konto (öffnet „Konto“).
+Koppeln setzt nach der Bestätigung von Base auch die Adresse der Karten. Danach steht dort
+„● verbunden · <Adresse>“ mit „Verbindung aufheben“ (zweiter Tipp, nicht während des Sendens
+und nicht im Flug); Aufheben lässt die Adresse stehen („◐ nur Karten – …“). Base
 zeigt Sky als „<Gerätename> (Sky)“. Auf der Seite „Flüge“ sendet „Neue an Base senden (n)“
 alle Flüge mit erkanntem Start, die noch nicht gesendet sind; „An Base senden“ sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (Base
@@ -298,8 +308,9 @@ hält schon jeder Fokusverlust des Fensters an: Beim Selbsttest mit `VARIO_SMOKE
 Fenster nicht anklicken oder wegschalten. Das Senden selbst steht in `src-tauri/src/send.rs`
 und `crates/core-transfer`.
 
-Konto und Abgleich mit dem ZeroGrid Server: Abschnitt „Konto“ in den Einstellungen unter
-„ZeroGrid Server“ (nur, wenn der Server dort Konten hat oder Sky ein Konto hat). Die Kommandos
+Konto und Abgleich mit dem ZeroGrid Server: Unterseite „Konto“ der Einstellungen (die Anmeldung
+nur, wenn der Server unter „Verbindungen“ Konten hat oder Sky ein Konto hat; sonst ein Satz, was
+fehlt). Die Kommandos
 und die Sperre („höchstens eine Runde, nie während das Vario läuft“, `SyncGate`) stehen in
 `src-tauri/src/sync.rs`, Konto, Stand und Lager in `crates/sky-sync`. Abgeglichen wird jede
 lesbare IGC-Datei mit erkanntem Start als Eintrag `recording` (Kennung aus dem Inhalt, wie beim
@@ -310,7 +321,7 @@ Start und vor und nach dem Anmelden ausgenommen); der Selbsttest nimmt
 `$TMPDIR/vario-smoke-test-sync`. Die Seite fragt alle 10 s nach einer Runde, `sky-sync` lässt
 nur alle 60 s eine laufen (nach Fehlern länger, bis 10 min); „Stop“, Löschen und „Jetzt
 abgleichen“ erzwingen eine. „Start“, Fokusverlust und eine neue Serveradresse brechen eine Runde
-sofort ab; im Flug-Ordner liegt nie eine halbe Datei. Eine neue Adresse unter „ZeroGrid Server“
+sofort ab; im Flug-Ordner liegt nie eine halbe Datei. Eine neue Serveradresse unter „Verbindungen“
 meldet das Konto ab, die Flüge bleiben. Nur „Löschen“ in Sky löscht überall; verschwindet eine
 Datei anders, holt Sky sie wieder. Passwort und Zugang stehen in keinem Log und keiner
 Fehlermeldung. Der Scanner (`VarioSensorsPlugin.swift`) lässt dafür auch `zerogrid://invite`

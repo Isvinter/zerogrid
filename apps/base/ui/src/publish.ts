@@ -15,10 +15,13 @@ import {
 } from "./api";
 import { bytes } from "./format";
 import { t, type MessageKey } from "./i18n";
+import type { ConnectionState } from "./settings";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 export interface PublishPanelHost {
+  /** The state of the connection to the server may have changed. */
+  connectionChanged?(): void;
   /** The rows of the region list must be drawn again. */
   changed(): void;
   confirm(text: string): Promise<boolean>;
@@ -345,11 +348,22 @@ export class PublishPanel {
       : t("publish.connected_free", { free: bytes(status.free_bytes) });
   }
 
+  /** The connection to the server as "Verbindungen" shows it: stands, fails, or none. */
+  connectionState(): ConnectionState {
+    const status = this.status;
+    if (!status || status.address === "") return { state: "off", text: t("connections.off") };
+    if (status.problem) return { state: "error", text: this.statusText() };
+    return { state: "on", text: this.statusText() };
+  }
+
   private renderSection(): void {
     const key = $<HTMLInputElement>("publish-key");
     key.placeholder = this.status?.key_set ? t("publish.key_saved") : "";
     $<HTMLButtonElement>("publish-check").disabled = this.checking;
-    $("publish-status").textContent = this.checking ? t("publish.checking") : this.statusText();
+    const connection = this.connectionState();
+    $("publish-status").textContent = this.checking ? t("publish.checking") : connection.text;
+    $("publish-status").dataset.state = this.checking ? "off" : connection.state;
+    this.host.connectionChanged?.();
     const offered = this.status !== null && this.status.address !== "" && this.status.accounts;
     $("account-first").hidden = this.checking || !this.noAccount || !offered;
     this.renderServerOnly();

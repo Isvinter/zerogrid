@@ -11,7 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { unsyncedWarning } from "./account";
 import { api, type LatLon } from "./api";
-import { clickElement, elementPng, errorCode, gate, openView, sleep, text, until, untilCore } from "./diagnostics";
+import { clickElement, elementPng, errorCode, gate, openConnections, openView, sleep, text, until, untilCore } from "./diagnostics";
 import { distance } from "./format";
 import { t } from "./i18n";
 import type { MapView } from "./map";
@@ -174,7 +174,7 @@ export async function syncSelfTest(
     });
 
     await run("signed_in_status_shown", async () => {
-      await openView("maps");
+      await openConnections();
       await until("server overview", () => !$<HTMLButtonElement>("publish-check").disabled);
       typeInto($<HTMLInputElement>("publish-address"), setup.address);
       clickElement($("publish-check"));

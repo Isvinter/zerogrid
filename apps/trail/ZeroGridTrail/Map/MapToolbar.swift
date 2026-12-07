@@ -76,14 +76,16 @@ struct MapToolbar: View {
     }
 }
 
-/// Above the location button: start a recording, the camera, and the settings of the guidance, the rests
-/// and the photos.
+/// Above the location button: start a recording, the camera, and the menu with "Einstellungen" and the
+/// settings of the guidance, the rests and the photos.
 struct MapSideButtons: View {
     @ObservedObject var recording: RecordingController
     /// Starts a recording; nil while one runs.
     var record: (() -> Void)?
     /// Opens the camera; the photo goes to the library. Nil during a recording.
     var camera: (() -> Void)?
+    /// Opens the settings ("Konto", "Verbindungen").
+    var settings: () -> Void
     @AppStorage(DeviationAlert.soundKey) private var deviationSound = true
     @AppStorage(TurnAnnouncer.notificationsKey) private var turnNotifications = false
     @AppStorage(TurnAnnouncer.speechKey) private var turnSpeech = false
@@ -92,6 +94,7 @@ struct MapSideButtons: View {
     var body: some View {
         VStack(spacing: 12) {
             Menu {
+                OpenSettingsButton(action: settings)
                 Toggle("Signalton bei Abweichung", isOn: $deviationSound)
                     .accessibilityIdentifier("deviation-sound")
                 Toggle("Abbiegehinweise als Mitteilung", isOn: $turnNotifications)

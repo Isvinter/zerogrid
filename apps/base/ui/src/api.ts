@@ -951,7 +951,7 @@ export const api = {
   transferAnswer: (uploadId: string, yes: boolean) => invoke<void>("transfer_answer", { uploadId, yes }),
 
   accountOverview: () => invoke<AccountOverview>("account_overview"),
-  /** Stores the address of "Karten → Server"; returns it as accounts use it. Sends no event. */
+  /** Stores the address of "Verbindungen → Server"; returns it as accounts use it. Sends no event. */
   accountSetServer: (address: string) => invoke<string>("account_set_server", { address }),
   accountSignIn: (login: string, password: string, claim: boolean) =>
     invoke<AccountInfo>("account_sign_in", { login, password, claim }),

@@ -3529,3 +3529,45 @@ fn flights_are_not_sent() {
     assert_eq!(errors, [&Some("flight_activity".to_owned()), &None]);
     assert!(world.same(tour));
 }
+
+// --- the pairing code also sets the address of the catalog ---------------------
+
+#[test]
+fn pairing_sets_the_catalog_source() {
+    let world = World::new("pair-source");
+    let phone = world.phone();
+    assert_eq!(phone.catalog_source().unwrap(), "");
+    phone.pair_with_base(&world.code(), "T").unwrap();
+    assert_eq!(phone.catalog_source().unwrap(), world.proxy.url());
+}
+
+#[test]
+fn pairing_replaces_another_catalog_source() {
+    let world = World::new("pair-source-replace");
+    let phone = world.phone();
+    phone.set_catalog_source("http://192.0.2.9:8765/").unwrap();
+    phone.pair_with_base(&world.code(), "T").unwrap();
+    assert_eq!(phone.catalog_source().unwrap(), world.proxy.url());
+}
+
+#[test]
+fn failed_pairing_keeps_source_and_pairing() {
+    let world = World::new("pair-source-failed");
+    let phone = world.phone();
+    let first = phone.pair_with_base(&world.code(), "T").unwrap();
+    phone.set_catalog_source("http://192.0.2.9:8765/").unwrap();
+
+    // A code that ran out.
+    let old = world
+        .receiver()
+        .start_pairing(&world.proxy.url(), now() - 11 * 60_000)
+        .unwrap()
+        .code
+        .to_url();
+    assert_eq!(
+        code_of(phone.pair_with_base(&old, "T")),
+        "transfer_pair_expired"
+    );
+    assert_eq!(phone.catalog_source().unwrap(), "http://192.0.2.9:8765/");
+    assert_eq!(phone.paired_base().unwrap(), Some(first));
+}

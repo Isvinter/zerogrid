@@ -18,6 +18,9 @@
  *  - OUTDOOR_SELFTEST_SHARE=1: switch the home-network share on and off with
  *    real clicks, read the catalog and routes from it, report, exit. Together
  *    with OUTDOOR_SNAPSHOT the picture shows the share controls.
+ *  - OUTDOOR_SELFTEST_CONNECTIONS=1: open "Einstellungen → Verbindungen" with
+ *    real clicks, check its two cards and what moved there, let "Gerät
+ *    verbinden" switch the share on, go back, report, exit.
  *  - OUTDOOR_SELFTEST_TRANSFER=<tour package>: switch the share on, pair a
  *    second app ("phone") with the real dialog, send tours from it, check what
  *    Base shows of them (list, message, questions, a note being typed), remove
@@ -555,7 +558,7 @@ async function shareSelfTest(shot: boolean): Promise<void> {
   const report: Record<string, unknown> = {};
   let png: number[] = [];
   try {
-    await openView("maps");
+    await openConnections();
     await until("share controls", () => !toggle().disabled);
     report.running_before = toggle().checked;
     clickElement(toggle());
@@ -564,7 +567,8 @@ async function shareSelfTest(shot: boolean): Promise<void> {
     report.url = url();
     report.addresses = (el("share-address") as HTMLSelectElement).options.length;
     report.address_choice_shown = el("share-address-field").offsetParent !== null;
-    report.qr_present = el("share-qr").querySelector("svg") !== null;
+    // The one code a device scans is the pairing code; the share shows none.
+    report.plain_qr_gone = document.getElementById("share-qr") === null;
     report.firewall_hint = text("share-firewall");
     const middle = (id: string) => {
       const box = el(id).getBoundingClientRect();
@@ -578,7 +582,7 @@ async function shareSelfTest(shot: boolean): Promise<void> {
     const routes = JSON.parse(await get(`${base}routes.json`)) as unknown[];
     report.routes = routes.length;
     report.layout_problems = layoutProblems();
-    if (shot) png = await elementPng("share");
+    if (shot) png = await elementPng("view-connections");
     clickElement(toggle());
     await until("share off", () => !toggle().checked && el("share-details").hidden && !toggle().disabled);
     report.running_after_off = (await invoke<{ running: boolean }>("share_status")).running;
@@ -590,7 +594,7 @@ async function shareSelfTest(shot: boolean): Promise<void> {
     report.ok =
       report.running_after_on === true &&
       Number(report.catalog_regions) >= 1 &&
-      report.qr_present === true &&
+      report.plain_qr_gone === true &&
       report.fetch_after_off_failed === true;
   } catch (e) {
     report.ok = false;
@@ -603,6 +607,132 @@ async function shareSelfTest(shot: boolean): Promise<void> {
   } else {
     await api.probeReport(report);
   }
+}
+
+/** The port the self-tests share on. */
+const TEST_SHARE_PORT = "38765";
+
+/** Opens "Einstellungen → Verbindungen" through the rail and the row, as a user does. */
+export async function openConnections(): Promise<void> {
+  await openView("settings");
+  clickElement(document.getElementById("settings-connections") as HTMLElement);
+  await until("section connections", () => !(document.getElementById("view-connections") as HTMLElement).hidden);
+  // Not the usual port: a Base that runs beside the test may share on it.
+  if (!(document.getElementById("share-on") as HTMLInputElement).checked) {
+    (document.getElementById("share-port") as HTMLInputElement).value = TEST_SHARE_PORT;
+  }
+}
+
+/**
+ * "Einstellungen" starts with "Konto" and "Verbindungen"; "Verbindungen" holds
+ * the server and the share, each on a card, and "Gerät verbinden" switches the
+ * share on by itself. No address goes into the report.
+ */
+async function connectionsSelfTest(): Promise<void> {
+  const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const inside = (id: string, view: string) => el(view)?.contains(el(id)) ?? false;
+  const report: Record<string, unknown> = {};
+  try {
+    await openView("settings");
+    const rows = [...document.querySelectorAll<HTMLElement>("#view-settings .zg-row .zg-row-title")];
+    report.first_rows = rows.slice(0, 2).map((row) => row.textContent);
+    report.rows_first_in_view = el("view-settings").firstElementChild === el("settings-overview");
+    report.account_row = text("settings-account-value");
+
+    // Nobody is signed in: "Konto" leads to the server, which offers to sign in.
+    clickElement(el("settings-account"));
+    await until("a section", () => Boolean(el("view-settings").hidden));
+    report.account_row_opens = !el("view-connections").hidden && Boolean(el("view-account").hidden);
+    clickElement(el("connections-back"));
+    await until("back in settings", () => !el("view-settings").hidden);
+
+    clickElement(el("settings-connections"));
+    await until("section connections", () => !el("view-connections").hidden);
+    report.title = text("view-title");
+    report.settings_pressed = el("rail-settings").getAttribute("aria-pressed");
+    const cards = [...document.querySelectorAll<HTMLElement>("#view-connections .zg-card")];
+    report.cards = cards.map((card) => [
+      card.querySelector(".zg-card-title")?.textContent,
+      card.querySelector(".zg-card-text")?.textContent,
+    ]);
+    report.plain_qr_gone = document.getElementById("share-qr") === null;
+    report.moved =
+      inside("publish-address", "view-connections") &&
+      inside("publish-key", "view-connections") &&
+      inside("publish-check", "view-connections") &&
+      inside("share-on", "view-connections") &&
+      inside("devices", "view-connections") &&
+      inside("pair-open", "view-connections");
+    report.stayed = inside("region-list", "view-maps") && inside("publish-server-only", "view-maps");
+
+    // "Gerät verbinden" is there with the share off, and switches it on itself.
+    const toggle = el<HTMLInputElement>("share-on");
+    await until("share controls", () => !toggle.disabled);
+    report.share_off_before = !toggle.checked;
+    report.share_state_off = [text("share-state"), el("share-state").dataset.state];
+    report.pair_button_while_off = el("pair-open").offsetParent !== null;
+    report.pair_button_text = text("pair-open");
+    const dialog = el<HTMLDialogElement>("pair-dialog");
+    el<HTMLInputElement>("share-port").value = TEST_SHARE_PORT;
+    const before = text("message");
+    clickElement(el("pair-open"));
+    await until("share on or told why not", () => (toggle.checked && !toggle.disabled) || text("message") !== before, 15_000);
+    const reachable = toggle.checked && !el("share-details").hidden;
+    report.reachable = reachable;
+    if (reachable) {
+      await until("pair dialog", () => dialog.open && dialog.querySelector("#pair-qr svg") !== null);
+      report.dialog_opened = true;
+      report.steps = text("pair-steps");
+      report.share_state_on = [text("share-state"), el("share-state").dataset.state];
+      clickElement(el("pair-close"));
+      await until("dialog closed", () => !dialog.open);
+    } else {
+      // No address in the home network: the hint instead of a code.
+      report.dialog_opened = dialog.open;
+      report.message = text("message");
+    }
+    report.overview_line = text("settings-connections-value");
+    report.layout_problems = layoutProblems();
+
+    clickElement(el("connections-back"));
+    await until("back in settings", () => !el("view-settings").hidden && Boolean(el("view-connections").hidden));
+    clickElement(el("settings-connections"));
+    await until("section connections", () => !el("view-connections").hidden);
+    report.remembered = localStorage.getItem("zerogrid.base.view");
+
+    if (toggle.checked) clickElement(toggle);
+    await until("share off", () => !toggle.checked && !toggle.disabled);
+
+    report.ok =
+      JSON.stringify(report.first_rows) === JSON.stringify(["Konto", "Verbindungen"]) &&
+      report.rows_first_in_view === true &&
+      report.account_row === "Nicht angemeldet" &&
+      report.account_row_opens === true &&
+      report.title === "Verbindungen" &&
+      report.settings_pressed === "true" &&
+      JSON.stringify(report.cards) ===
+        JSON.stringify([
+          ["Server", "Gleicht Touren ab und stellt Karten für unterwegs bereit."],
+          ["Geräte im Heimnetz", "Trail und Sky laden Karten und Routen von hier und senden Touren."],
+        ]) &&
+      report.plain_qr_gone === true &&
+      report.moved === true &&
+      report.stayed === true &&
+      report.share_off_before === true &&
+      JSON.stringify(report.share_state_off) === JSON.stringify(["○ Freigabe aus", "off"]) &&
+      report.pair_button_while_off === true &&
+      report.pair_button_text === "Gerät verbinden" &&
+      (reachable
+        ? report.dialog_opened === true && (report.share_state_on as string[])[1] === "on"
+        : report.dialog_opened === false && report.message === t("share.no_address")) &&
+      (report.layout_problems as string[]).length === 0 &&
+      report.remembered === "settings";
+  } catch (e) {
+    report.ok = false;
+    report.error = String(e);
+    report.message = text("message");
+  }
+  await api.probeReport(report);
 }
 
 /**
@@ -643,11 +773,13 @@ async function publishSelfTest(
     document.execCommand(value === "" ? "delete" : "insertText", false, value);
   };
   const connect = async (address: string, key: string, wanted: string) => {
+    await openConnections();
     typeInto(el<HTMLInputElement>("publish-address"), address);
     typeInto(el<HTMLInputElement>("publish-key"), key);
     clickElement(el("publish-check"));
     const checked = () => !el<HTMLButtonElement>("publish-check").disabled && status().startsWith(wanted);
     await until("status after check", checked, 20_000);
+    await openView("maps");
   };
   const rowIs = (state: string, timeoutMs = 30_000) =>
     until(`row ${state.replace(/_/g, " ")}`, () => rowText() === t(`publish.state.${state}` as MessageKey), timeoutMs);
@@ -685,7 +817,7 @@ async function publishSelfTest(
     await openView("maps");
     await until("region mini", () => row() !== null);
     await until("server overview", () => panel.loaded());
-    await run("no_column_without_address", async () => !row()!.querySelector(".publish-row") && status() === "");
+    await run("no_column_without_address", async () => !row()!.querySelector(".publish-row") && status() === t("connections.off"));
 
     await run("connected", async () => {
       await connect(target.address, target.key, t("publish.connected"));
@@ -910,7 +1042,7 @@ async function transferSelfTest(tools: TransferTools): Promise<void> {
 /** Switches the share on and pairs the "phone" through the dialog. */
 async function pairThePhone(): Promise<void> {
   const toggle = byId("share-on") as HTMLInputElement;
-  await openView("maps");
+  await openConnections();
   await until("share controls", () => !toggle.disabled);
   clickElement(toggle);
   await until("share url shown", () => !byId("share-details").hidden, 15_000);
@@ -927,7 +1059,7 @@ async function pairThePhone(): Promise<void> {
 /** Switches the share off again. */
 async function shareOff(): Promise<void> {
   const toggle = byId("share-on") as HTMLInputElement;
-  await openView("maps");
+  await openConnections();
   if (toggle.checked) clickElement(toggle);
   await until("share off", () => !toggle.checked && byId("share-details").hidden && !toggle.disabled);
 }
@@ -1030,9 +1162,10 @@ async function transferFirst(tools: TransferTools): Promise<void> {
   const realAnswer = api.transferAnswer;
   const realSetTours = view.setTours.bind(view);
   try {
-    await openView("maps");
+    await openConnections();
     await until("share controls", () => !toggle().disabled);
-    report.pairing_hidden_while_off = el("pair-open").offsetParent === null;
+    // "Gerät verbinden" is there with the share off: it would switch it on.
+    report.pairing_offered_while_off = el("pair-open").offsetParent !== null;
     clickElement(toggle());
     await until("share url shown", shareUrlShown, 15_000);
 
@@ -2002,7 +2135,7 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
   const flightIds = async () =>
     (await api.toursOverview()).flights.map((flight) => flight.id);
 
-  await openView("maps");
+  await openConnections();
   clickElement(el("pair-open"));
   await until("pair dialog", () => dialog().open && dialog().querySelector("#pair-qr svg") !== null);
   if ((await phoneCall("selftest_sky_pair", { name: SKY_NAME })) !== null) {
@@ -2249,7 +2382,7 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       !(await api.tracksList()).some((track) => track.id === t4);
 
     // --- the rest of the pairing --------------------------------------------------
-    await openView("maps");
+    await openConnections();
     await until("device listed", () => rows().length === 1);
     // A device that was removed can send nothing any more.
     clickElement(rows()[0]!.querySelector("button") as HTMLElement);
@@ -2285,13 +2418,13 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
     await skyFlight(tours, report);
 
     // And off for good.
-    await openView("maps");
+    await openConnections();
     clickElement(toggle());
     await until("share off", () => !toggle().checked && !shareUrlShown() && !toggle().disabled);
     report.running_after_off = (await invoke<{ running: boolean }>("share_status")).running;
     const sent = report.sent as { tours: number; error: string | null };
     report.ok =
-      report.pairing_hidden_while_off === true &&
+      report.pairing_offered_while_off === true &&
       report.autostart_saved === true &&
       report.old_code_closed_on_load === true &&
       report.copy_button_as_asked === true &&
@@ -4805,6 +4938,7 @@ export async function runDiagnostics(
   const search = await invoke<string | null>("selftest_search");
   if (search) return searchSelfTest(view, routePanel, search);
   const shot = await api.snapshotRequest();
+  if (await invoke<boolean>("selftest_connections")) return connectionsSelfTest();
   if (await invoke<boolean>("selftest_share")) return shareSelfTest(shot !== null);
   const publishTarget = await invoke<{ address: string; key: string } | null>("selftest_publish");
   if (publishTarget) return publishSelfTest(regions, publish, publishTarget, shot !== null);

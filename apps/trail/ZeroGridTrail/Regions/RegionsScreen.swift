@@ -1,17 +1,12 @@
 import SwiftUI
 
 /// The regions on the iPhone (switch on and off, update, delete) and those
-/// the desktop offers in the home network or the map package server offers
-/// (load).
+/// Base offers in the home network or the server offers (load). Where they
+/// come from is set under Einstellungen → Verbindungen.
 struct RegionsScreen: View {
     @ObservedObject var regions: RegionsController
     @ObservedObject var transfer: TransferController
     @State private var deleting: RegionSummary?
-    @State private var typing = false
-    @State private var scanning = false
-    @State private var address = ""
-    @State private var typingServer = false
-    @State private var serverAddress = ""
 
     var body: some View {
         NavigationStack {
@@ -34,36 +29,41 @@ struct RegionsScreen: View {
                     }
                 }
                 Section("Vom Desktop und vom Server") {
-                    sourceRow
+                    if regions.source.isEmpty && regions.serverSource.isEmpty {
+                        noConnection
+                    } else if regions.reading {
+                        ProgressView()
+                    }
                     if let failure = regions.list?.catalogError {
                         unreachable(failure)
                     }
-                    serverRow
                     if let failure = regions.serverError {
                         serverUnreachable(failure)
                     }
-                    AccountEntry(account: regions.account, hasServer: !regions.serverSource.isEmpty)
                     ForEach(regions.offered, id: \.id) { entry in
                         offeredRow(entry)
                     }
                 }
-                PairingSection(transfer: transfer)
             }
             // Only this and opening the screen read the catalog.
             .refreshable { await regions.read() }
             .navigationTitle("Regionen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    OpenSettingsButton { regions.openSettings(nil) }
+                        .labelStyle(.iconOnly)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Fertig") { regions.showing = false }
                         .accessibilityIdentifier("regions-done")
                 }
             }
         }
+        // Over this screen, which is a sheet itself.
+        .modifier(SettingsPresenter(regions: regions, transfer: transfer, overRegions: true))
         .onAppear {
             regions.refresh()
-            regions.account.refresh()
-            transfer.refresh()
         }
         .alert(
             "Region löschen?",
@@ -75,30 +75,6 @@ struct RegionsScreen: View {
         } message: { region in
             Text("„\(region.name)“ wird vom iPhone entfernt (\(Format.bytes(region.bytes))). "
                 + "Vom Desktop oder vom Server lässt sie sich wieder laden.")
-        }
-        .sheet(isPresented: $scanning) {
-            // The scanner closes itself; the core stores the address and the catalog is read.
-            ScanSheet { regions.setSource($0) }
-        }
-        .alert("Adresse des Desktops", isPresented: $typing) {
-            TextField("192.168.178.20:8765", text: $address)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Übernehmen") { regions.setSource(address) }
-            Button("Abbrechen", role: .cancel) {}
-        } message: {
-            Text("Sie steht am Desktop unter Karten → Im Heimnetz freigeben.")
-        }
-        .alert("Adresse des Servers", isPresented: $typingServer) {
-            TextField("10.8.0.1:8770", text: $serverAddress)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Übernehmen") { regions.setServerSource(serverAddress) }
-            Button("Abbrechen", role: .cancel) {}
-        } message: {
-            Text("Die Adresse des ZeroGrid-Servers, etwa im VPN. Leer lassen, um sie zu entfernen.")
         }
     }
 
@@ -138,37 +114,20 @@ struct RegionsScreen: View {
         }
     }
 
-    // MARK: From the desktop
+    // MARK: From Base and the server
 
-    @ViewBuilder private var sourceRow: some View {
+    private var noConnection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if regions.source.isEmpty {
-                Text("Noch keine Adresse. Sie steht am Desktop unter Karten → Im Heimnetz freigeben.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                HStack {
-                    Text(regions.source)
-                        .font(.callout.monospaced())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .accessibilityIdentifier("catalog-source")
-                    Spacer()
-                    if regions.reading { ProgressView() }
-                }
-            }
-            HStack {
-                Button("QR-Code scannen") { scanning = true }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("source-scan")
-                Button("Adresse eingeben") {
-                    address = regions.source
-                    typing = true
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("source-type")
-            }
+            Text("Noch keine Verbindung. Einstellungen → Verbindungen.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("regions-no-connection")
+            openConnections
         }
+    }
+
+    private var openConnections: some View {
+        OpenConnectionsButton { regions.openSettings(.connections) }
     }
 
     private func unreachable(_ failure: String) -> some View {
@@ -176,45 +135,17 @@ struct RegionsScreen: View {
             Text("Desktop nicht erreichbar: \(failure)")
                 .font(.callout)
                 .accessibilityIdentifier("catalog-error")
-            Text("Ist „Im Heimnetz freigeben“ am Desktop eingeschaltet, und sind beide Geräte im selben WLAN?")
+            Text("Ist die Freigabe in Base eingeschaltet (Einstellungen → Verbindungen), und sind beide Geräte "
+                + "im selben WLAN?")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Button("Erneut versuchen") { regions.refresh() }
-                .buttonStyle(.bordered)
-                .disabled(regions.reading)
-                .accessibilityIdentifier("catalog-retry")
-        }
-    }
-
-    // MARK: From the server
-
-    /// The address of the map package server; typed only, there is no QR code for it.
-    @ViewBuilder private var serverRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Server")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if regions.serverSource.isEmpty {
-                Text("Noch keine Serveradresse.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                HStack {
-                    Text(regions.serverSource)
-                        .font(.callout.monospaced())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .accessibilityIdentifier("server-source")
-                    Spacer()
-                    if regions.reading { ProgressView() }
-                }
+            HStack {
+                Button("Erneut versuchen") { regions.refresh() }
+                    .buttonStyle(.bordered)
+                    .disabled(regions.reading)
+                    .accessibilityIdentifier("catalog-retry")
+                openConnections
             }
-            Button("Adresse eingeben") {
-                serverAddress = regions.serverSource
-                typingServer = true
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("server-type")
         }
     }
 
@@ -226,10 +157,13 @@ struct RegionsScreen: View {
             Text(failure)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Button("Erneut versuchen") { regions.refresh() }
-                .buttonStyle(.bordered)
-                .disabled(regions.reading)
-                .accessibilityIdentifier("server-retry")
+            HStack {
+                Button("Erneut versuchen") { regions.refresh() }
+                    .buttonStyle(.bordered)
+                    .disabled(regions.reading)
+                    .accessibilityIdentifier("server-retry")
+                openConnections
+            }
         }
     }
 

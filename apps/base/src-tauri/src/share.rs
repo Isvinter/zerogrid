@@ -21,6 +21,8 @@ use crate::transfer::Transfer;
 
 /// Set to run the share self-test on start and exit (see README).
 const SELFTEST_SHARE_ENV: &str = "OUTDOOR_SELFTEST_SHARE";
+/// `OUTDOOR_SELFTEST_CONNECTIONS=1`: go through "Einstellungen → Verbindungen".
+const SELFTEST_CONNECTIONS_ENV: &str = "OUTDOOR_SELFTEST_CONNECTIONS";
 
 /// Hands out what the core of the app has; the core lives in the Tauri state.
 struct Content(AppHandle);
@@ -350,6 +352,11 @@ pub async fn share_set_autostart(handle: AppHandle, on: bool) -> CommandResult<(
 #[tauri::command]
 pub fn selftest_share() -> bool {
     std::env::var_os(SELFTEST_SHARE_ENV).is_some()
+}
+
+#[tauri::command]
+pub fn selftest_connections() -> bool {
+    std::env::var_os(SELFTEST_CONNECTIONS_ENV).is_some()
 }
 
 /// Reads `url` as text, for the self-test only.

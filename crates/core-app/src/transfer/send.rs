@@ -119,7 +119,8 @@ impl Default for Sending {
 impl App {
     /// Pairs with the Base that shows `code`, the content of its QR code, and
     /// tells it the name of this device. Replaces an earlier pairing, but only
-    /// once Base confirmed the new one. The status of the tours is kept for
+    /// once Base confirmed the new one; then the address in the code also becomes
+    /// the source of the catalog. The status of the tours is kept for
     /// each Base.
     pub fn pair_with_base(&self, code: &str, device_name: &str) -> Result<PairedBase, AppError> {
         let code = PairCode::parse(code)?;
@@ -137,7 +138,14 @@ impl App {
         let paired: Result<Map<String, Value>, Failure> =
             client.post(wire::PAIR_TARGET, &request, &Patience::new(&control));
         match paired {
-            Ok(_) => self.shared.store_pairing(&code),
+            Ok(_) => {
+                let base = self.shared.store_pairing(&code)?;
+                // One code for both: maps and routes come from the same Base. Only
+                // now, so that a code Base refused changes nothing. The pairing
+                // stands even if the address could not be written.
+                let _ = self.set_catalog_source(&code.address);
+                Ok(base)
+            }
             // Base does not know this code (any more).
             Err(Failure::Failed(TransferError::NotPaired)) => {
                 Err(TransferError::PairExpired.into())

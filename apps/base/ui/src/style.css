@@ -1,17 +1,17 @@
 /* Dark interface around a light map. Colours only through these variables. */
 :root {
   --rail: #0b1113;
-  --panel: #141d20;
-  --surface: #1b2629;
-  --bg: #22302f;
-  --selected: #21423a;
+  --panel: var(--zg-surface);
+  --surface: var(--zg-tile);
+  --bg: var(--zg-ground);
+  --selected: var(--zg-selected);
   --selected-text: #9fe6bf;
-  --text: #e8ecea;
-  --muted: #93a39d;
-  --line: #2c3a38;
-  --accent: #7fd1a6;
-  --accent-text: #0b1113;
-  --danger: #ff8a80;
+  --text: var(--zg-text);
+  --muted: var(--zg-muted);
+  --line: var(--zg-line);
+  --accent: var(--zg-accent);
+  --accent-text: var(--zg-on-accent);
+  --danger: var(--zg-danger);
   --warn-bg: #2e2716;
   --warn-line: #a87a2a;
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
@@ -265,7 +265,8 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 #region-list pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; max-height: 200px; overflow: auto; margin: 4px 0 0; }
 .area-handle { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #0b63ce; cursor: move; box-sizing: border-box; }
 #share [hidden] { display: none; }
-#share { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+/* On its card under "Verbindungen", below the state and "Gerät verbinden". */
+#share { margin-top: 8px; }
 #share .share-switch { margin-bottom: 8px; gap: 8px; }
 #share-port { width: 90px; }
 #share-port:disabled { color: var(--muted); background: var(--bg); }
@@ -285,9 +286,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
   flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px;
   background: var(--bg); border-radius: 6px; user-select: all;
 }
-#share-qr { width: 200px; height: 200px; margin: 4px auto 8px; }
-#share-qr svg { display: block; width: 200px; height: 200px; }
-#pair-open { width: 100%; margin-bottom: 8px; }
+#pair-open[hidden] { display: none; }
 #devices h3 { font-size: 1em; margin: 8px 0 6px; }
 #device-list { list-style: none; margin: 0; padding: 0; }
 #device-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -296,8 +295,9 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #device-list .meta { display: block; color: var(--muted); font-size: 12px; }
 #device-list button { flex: none; }
 #publish [hidden] { display: none; }
-#publish { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
-#publish h3 { font-size: 1em; margin: 4px 0 8px; }
+#publish { margin-top: 8px; }
+#publish-server-only { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+#publish-server-only[hidden] { display: none; }
 #publish .row { margin: 0; }
 #publish-server-only h3 { margin: 8px 0 6px; }
 #publish-server-only-list { list-style: none; margin: 0; padding: 0; }

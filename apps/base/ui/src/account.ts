@@ -141,7 +141,7 @@ export function lastSignedIn(accounts: AccountInfo[]): string | null {
 // --- the sign-in page ----------------------------------------------------------
 
 export interface AccountGateHost {
-  /** The address of "Karten → Server" was stored from this page. */
+  /** The address of "Verbindungen → Server" was stored from this page. */
   serverChanged(): void;
   /** How the account `user` was opened; `null`: at the server, nothing to tell. */
   unlocked(how: Unlocked | null, user: string): void;
@@ -154,13 +154,13 @@ const BEHIND = ["rail", "sidebar", "main-column", "pair-dialog"];
 
 /**
  * The sign-in page. It covers everything while nobody is signed in; while
- * the computer has no account it is opened from "Karten → Server" and can be
+ * the computer has no account it is opened from "Verbindungen → Server" and can be
  * left again.
  */
 export class AccountGate {
   private overview: AccountOverview | null = null;
   private mode: GateMode = "unlock";
-  /** Opened from "Karten → Server" while there is no account. */
+  /** Opened from "Verbindungen → Server" while there is no account. */
   private voluntary = false;
   /** The account chosen on the page. */
   private picked: string | null = null;
@@ -258,13 +258,13 @@ export class AccountGate {
     }
   }
 
-  /** "Konto anmelden" or "Einladung einlösen" in "Karten → Server", while there is no account. */
+  /** "Konto anmelden" or "Einladung einlösen" in "Verbindungen → Server", while there is no account. */
   async open(mode: "other" | "invite"): Promise<void> {
     this.voluntary = true;
     this.mode = mode;
     this.say("");
     try {
-      // The address may have been set in "Karten → Server" since.
+      // The address may have been set in "Verbindungen → Server" since.
       await this.refresh();
     } catch (e) {
       if (this.overview) this.apply(this.overview);

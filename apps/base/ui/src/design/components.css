@@ -1,0 +1,207 @@
+/* generated from design/components.css by scripts/make-tokens.py – do not edit */
+/* The shared building blocks of ZeroGrid Base and Sky. Colours and shapes only
+   through the tokens (--zg-*). Trail builds the same blocks in SwiftUI. */
+
+/* A list of rows or anything else that belongs together. */
+.zg-group {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 var(--zg-space-3);
+  padding: 0;
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-group);
+  background: var(--zg-tile);
+  overflow: hidden;
+}
+
+.zg-group-title {
+  margin: var(--zg-space-3) var(--zg-space-1) var(--zg-space-1);
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* A row of the settings: icon, title, below it the current value, and "›". */
+.zg-row {
+  display: flex;
+  align-items: center;
+  gap: var(--zg-space-3);
+  width: 100%;
+  margin: 0;
+  padding: var(--zg-space-3);
+  border: 0;
+  border-bottom: 1px solid var(--zg-line);
+  border-radius: 0;
+  background: none;
+  color: var(--zg-text);
+  font: inherit;
+  font-size: var(--zg-font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.zg-row:last-child {
+  border-bottom: 0;
+}
+
+.zg-row::after {
+  content: "›";
+  color: var(--zg-muted);
+  font-size: var(--zg-font-title);
+  line-height: 1;
+}
+
+.zg-row:focus-visible {
+  outline: 2px solid var(--zg-accent);
+  outline-offset: -2px;
+}
+
+.zg-row-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--zg-accent);
+}
+
+.zg-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.zg-row-title {
+  font-weight: 600;
+}
+
+.zg-row-value {
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+}
+
+/* A connection: what it is, one sentence on what it does, its state, its actions. */
+.zg-card {
+  margin: 0 0 var(--zg-space-3);
+  padding: var(--zg-space-3);
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-group);
+  background: var(--zg-tile);
+  color: var(--zg-text);
+}
+
+.zg-card-title {
+  margin: 0 0 var(--zg-space-1);
+  color: var(--zg-text);
+  font-size: var(--zg-font-body);
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.zg-card-text {
+  margin: 0 0 var(--zg-space-2);
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+}
+
+.zg-status {
+  margin: 0 0 var(--zg-space-2);
+  font-size: var(--zg-font-label);
+}
+
+.zg-status[data-state="on"] {
+  color: var(--zg-accent);
+}
+
+.zg-status[data-state="partial"] {
+  color: var(--zg-text);
+}
+
+.zg-status[data-state="off"] {
+  color: var(--zg-muted);
+}
+
+.zg-status[data-state="error"] {
+  color: var(--zg-danger);
+}
+
+.zg-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zg-space-2);
+}
+
+/* One main action per view is `.primary`; deleting is `.danger` and never primary. */
+.zg-btn {
+  padding: var(--zg-space-2) var(--zg-space-3);
+  border: 1px solid var(--zg-line);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-surface);
+  color: var(--zg-text);
+  font: inherit;
+  font-size: var(--zg-font-body);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.zg-btn.primary {
+  border-color: var(--zg-accent);
+  background: var(--zg-accent);
+  color: var(--zg-on-accent);
+}
+
+.zg-btn.danger {
+  color: var(--zg-danger);
+}
+
+.zg-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* "‹ Einstellungen" at the top of a sub-page. */
+.zg-back {
+  display: block;
+  align-self: flex-start;
+  margin: 0 0 var(--zg-space-2);
+  padding: var(--zg-space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--zg-accent);
+  font: inherit;
+  font-size: var(--zg-font-body);
+  cursor: pointer;
+}
+
+/* A small label above a large number, its unit small behind it. */
+.zg-tile {
+  padding: var(--zg-space-2) var(--zg-space-3);
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+  color: var(--zg-text);
+}
+
+.zg-tile-label {
+  display: block;
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+}
+
+.zg-tile-value {
+  font-size: var(--zg-font-title);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.zg-tile-unit {
+  margin-left: var(--zg-space-1);
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+  font-weight: 400;
+}

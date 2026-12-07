@@ -1,5 +1,6 @@
 /**
- * "Gerät koppeln": the dialog with the code, and the list of paired devices.
+ * "Gerät verbinden": the dialog with the code, and the list of paired devices.
+ * The code is the one QR code a device scans: it pairs and gives it the address.
  * The pairing key is only in the picture of the core; as text it is only here
  * with OUTDOOR_PAIR_CODE_COPY=1, and only for "Code kopieren".
  */
@@ -14,6 +15,10 @@ export interface PairingHost {
   showMessage(text: string): void;
   showError(error: unknown): void;
   confirm(text: string): Promise<boolean>;
+  /** Switches the share on if it is off; true if devices reach Base then. */
+  ensureSharing(): Promise<boolean>;
+  /** The number of paired devices changed. */
+  devicesChanged?(count: number): void;
 }
 
 type Phase = "code" | "expired" | "done";
@@ -42,7 +47,7 @@ export class PairingPanel {
   private devicesRead = 0;
 
   constructor(private readonly host: PairingHost) {
-    $("pair-open").addEventListener("click", () => void this.open());
+    $("pair-open").addEventListener("click", () => void this.connect());
     $("pair-close").addEventListener("click", () => this.close());
     $("pair-renew").addEventListener("click", () => void this.request(this.session));
     $("pair-copy").addEventListener("click", () => void this.copyCode());
@@ -72,13 +77,25 @@ export class PairingPanel {
   /** What the share shows now: the button, the list, and whether a code still fits. */
   update(status: ShareStatus | null): void {
     const available = (status?.pairing ?? false) && (status?.running ?? false) && status?.url != null;
-    $("pair-open").hidden = !available;
+    // Always there once Base can take devices: it switches the share on itself.
+    $("pair-open").hidden = !(status?.pairing ?? false);
     $("devices").hidden = !(status?.pairing ?? false);
     this.lastAddress = available ? (status?.selected ?? null) : null;
     // The core closed the code when sharing stopped or the address changed.
     if (!available || this.lastAddress !== this.address) this.close();
     if (status?.pairing) void this.refreshDevices();
-    else $("device-list").replaceChildren();
+    else {
+      $("device-list").replaceChildren();
+      this.host.devicesChanged?.(0);
+    }
+  }
+
+  /** "Gerät verbinden": with the share off, it is switched on first. */
+  private async connect(): Promise<void> {
+    if (this.dialog.open) return;
+    // Shows the address through `update` before the code is made for it.
+    if (!(await this.host.ensureSharing())) return;
+    await this.open();
   }
 
   /**
@@ -217,6 +234,7 @@ export class PairingPanel {
     // An older answer must not replace a newer one.
     if (read !== this.devicesRead) return;
     $("device-list").replaceChildren(...devices.map((device) => this.row(device)));
+    this.host.devicesChanged?.(devices.length);
   }
 
   private row(device: Device): HTMLElement {

@@ -186,6 +186,7 @@ fn main() -> ExitCode {
             share::share_start,
             share::share_stop,
             share::selftest_share,
+            share::selftest_connections,
             share::selftest_fetch,
             share::share_set_autostart,
             airspace::airspace_overview,

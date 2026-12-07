@@ -111,7 +111,7 @@ final class TransferController: ObservableObject {
         }
     }
 
-    /// "Kopplung aufheben"; not while sending.
+    /// "Verbindung aufheben": ends the pairing, the address of the maps stays; not while sending.
     func unpair() {
         guard !sending, !pairing else { return }
         let core = core

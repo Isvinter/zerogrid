@@ -161,6 +161,36 @@ final class TransferUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["transfer-message"].exists, "a cancel shows no message")
     }
 
+    /// Review focus 6: "Verbindung aufheben" ends the sending only; the address
+    /// the pairing code set stays, and with it the maps and routes.
+    func testUnpairKeepsAddress() throws {
+        let app = try pairedApp()
+        // One code for both: pairing set the address of the share.
+        let paired = app.waitForStatus("address from the code") { ($0.values["source"] ?? "-") != "-" }
+        let source = try XCTUnwrap(paired.values["source"])
+
+        app.openSettings()
+        app.descendants(matching: .any)["settings-connections"].tap()
+        let state = app.staticTexts["pair-status"]
+        XCTAssertTrue(state.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["catalog-source"].label, source)
+
+        app.buttons["pair-remove"].tap()
+        // The button of the question, not the one of the card that opened it.
+        let confirm = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@", "Verbindung aufheben", "pair-remove")
+        ).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+
+        let unpaired = app.waitForStatus("unpaired") { $0.int("paired") == 0 }
+        XCTAssertEqual(unpaired.values["source"], source)
+        let mapsOnly = app.staticTexts["base-state"]
+        XCTAssertTrue(mapsOnly.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["catalog-source"].label, source)
+        XCTAssertFalse(app.buttons["pair-remove"].exists)
+    }
+
     func testStatusSurvivesRestart() throws {
         let app = try pairedApp()
         app.recordWalk()
