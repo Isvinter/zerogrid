@@ -29,13 +29,7 @@ const EVENT: &str = "flight-send";
 
 const WHILE_RUNNING: &str = "Senden geht nur, wenn Sky gestoppt ist.";
 const ALREADY_SENDING: &str = "Es wird schon gesendet.";
-const PAIR_CODE_FOR_MAPS: &str = "Das ist ein Kopplungscode. Bitte „Mit Base koppeln“ nutzen.";
-const MAP_CODE_FOR_PAIRING: &str =
-    "Das ist kein Kopplungscode. Base zeigt ihn unter „Gerät koppeln“.";
 const NO_FOLDER: &str = "Kein Ordner für das Senden.";
-const ACCOUNT_CODE_FOR_OTHERS: &str =
-    "Das ist ein Code für ein Konto. Bitte unter „Konto“ scannen.";
-const NOT_AN_ACCOUNT_CODE: &str = "Das ist kein Code für ein Konto.";
 const NOT_A_ZEROGRID_CODE: &str = "Das ist kein Code von ZeroGrid.";
 const PAIR_CODE_PREFIX: &str = "zerogrid://pair?";
 /// An invitation and a code of "Gerät hinzufügen" (`core_sync::link`).
@@ -236,26 +230,6 @@ pub fn code_kind(text: &str) -> CodeKind {
     }
 }
 
-/// `scan` if it found a code of the kind `wanted`, was cancelled or failed; otherwise
-/// a hint for the user instead of the code.
-pub fn only(scan: QrScan, wanted: CodeKind) -> QrScan {
-    match &scan.address {
-        Some(code) if code_kind(code) != wanted => QrScan {
-            address: None,
-            message: Some(
-                match (wanted, code_kind(code)) {
-                    (CodeKind::Account, _) => NOT_AN_ACCOUNT_CODE,
-                    (_, CodeKind::Account) => ACCOUNT_CODE_FOR_OTHERS,
-                    (CodeKind::Map, _) => PAIR_CODE_FOR_MAPS,
-                    (CodeKind::Pair, _) => MAP_CODE_FOR_PAIRING,
-                }
-                .to_owned(),
-            ),
-        },
-        _ => scan,
-    }
-}
-
 /// A scanned code, sorted by what it is for, so that every scanner of the app takes
 /// every code of ZeroGrid and the page passes it on to where it belongs.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -363,13 +337,6 @@ pub(crate) async fn blocking<T: Send + 'static>(
 #[tauri::command]
 pub fn paired_base(transfer: State<'_, Transfer>) -> Option<PairedBase> {
     transfer.outbox.as_ref()?.paired()
-}
-
-/// Scans the pairing code that Base shows; other codes are refused with a hint.
-#[tauri::command]
-pub async fn scan_pair_code(app: AppHandle) -> Result<QrScan, String> {
-    let scan = blocking(move || app.vario_sensors().scan_qr()).await?;
-    Ok(only(scan, CodeKind::Pair))
 }
 
 /// Pairs with the Base whose code this is. Sky tells it "<device name> (Sky)".
@@ -721,61 +688,15 @@ mod tests {
         assert_eq!(code_kind(&format!("  {pair}\n")), CodeKind::Pair);
         assert_eq!(code_kind("http://192.0.2.1:8765/"), CodeKind::Map);
         assert_eq!(code_kind("https://maps.example/"), CodeKind::Map);
-
-        let scanned = |address: &str| QrScan {
-            address: Some(address.to_owned()),
-            message: None,
-        };
-        // Each scan button refuses the other kind with a hint.
-        let refused = only(scanned(pair), CodeKind::Map);
-        assert_eq!(refused.address, None);
-        assert_eq!(
-            refused.message.as_deref(),
-            Some("Das ist ein Kopplungscode. Bitte „Mit Base koppeln“ nutzen.")
-        );
-        let refused = only(scanned("http://192.0.2.1:8765/"), CodeKind::Pair);
-        assert_eq!(refused.address, None);
-        assert!(refused.message.is_some());
-        // Its own kind, a cancel and a camera problem pass unchanged.
-        assert_eq!(only(scanned(pair), CodeKind::Pair), scanned(pair));
-        assert_eq!(only(QrScan::default(), CodeKind::Pair), QrScan::default());
-        let problem = QrScan {
-            address: None,
-            message: Some("Kein Zugriff".to_owned()),
-        };
-        assert_eq!(only(problem.clone(), CodeKind::Map), problem);
     }
 
     #[test]
-    fn account_codes_go_only_to_the_account() {
+    fn account_codes_are_recognised() {
         let invite = "zerogrid://invite?v=1&code=ABCDEFGHJKLM";
         let login =
             "zerogrid://login?v=1&server=http%3A%2F%2F192.0.2.1%3A8770%2F&code=ABCDEFGHJKLM";
         assert_eq!(code_kind(invite), CodeKind::Account);
         assert_eq!(code_kind(&format!(" {login}\n")), CodeKind::Account);
-        let scanned = |address: &str| QrScan {
-            address: Some(address.to_owned()),
-            message: None,
-        };
-        assert_eq!(only(scanned(invite), CodeKind::Account), scanned(invite));
-        assert_eq!(only(scanned(login), CodeKind::Account), scanned(login));
-        for wanted in [CodeKind::Map, CodeKind::Pair] {
-            let refused = only(scanned(invite), wanted);
-            assert_eq!(refused.address, None);
-            assert_eq!(
-                refused.message.as_deref(),
-                Some("Das ist ein Code für ein Konto. Bitte unter „Konto“ scannen.")
-            );
-        }
-        let pair = "zerogrid://pair?v=1&a=http://192.0.2.1:8765/&b=x&d=y&k=z";
-        for other in [pair, "http://192.0.2.1:8765/"] {
-            let refused = only(scanned(other), CodeKind::Account);
-            assert_eq!(refused.address, None);
-            assert_eq!(
-                refused.message.as_deref(),
-                Some("Das ist kein Code für ein Konto.")
-            );
-        }
     }
 
     #[test]

@@ -116,6 +116,21 @@
 
     <!-- Settings -->
     <section id="page-settings" class="page">
+      <div id="settings-home">
+      <div class="zg-group" id="settings-overview">
+        <button id="settings-account" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Konto</span>
+            <span class="zg-row-value" id="settings-account-value"></span>
+          </span>
+        </button>
+        <button id="settings-connections" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Verbindungen</span>
+            <span class="zg-row-value" id="settings-connections-value"></span>
+          </span>
+        </button>
+      </div>
       <h2>Karte</h2>
       <h3>Offline-Karten</h3>
       <div class="row" id="offline-style">
@@ -143,105 +158,6 @@
         da, zeigt die Karte sie offline; außerhalb davon bleibt sie leer.
       </p>
       <p id="regions-message" class="hint"></p>
-      <p id="server-message" class="hint" hidden></p>
-      <div class="setting">
-        <label for="set-map-source">ZeroGrid Base im WLAN</label>
-        <input id="set-map-source" type="text" inputmode="url" placeholder="192.168.1.20:8765"
-          autocapitalize="off" autocorrect="off" spellcheck="false" />
-        <small>
-          In ZeroGrid Base die Freigabe einschalten, dann den QR-Code scannen oder die
-          dort angezeigte Adresse eintragen. iPhone und Desktop müssen im selben WLAN sein.
-          App beim Laden offen lassen; ein unterbrochener Download geht beim nächsten Laden
-          weiter.
-        </small>
-      </div>
-      <div class="row">
-        <button id="scan-map-source" class="button" hidden>QR-Code scannen</button>
-        <button id="connect-map-source" class="button">Verbinden</button>
-      </div>
-      <div class="setting" id="pairing">
-        <p id="paired-base" hidden></p>
-        <div class="row">
-          <button id="pair-base" class="button">Mit Base koppeln</button>
-          <button id="unpair-base" class="button" hidden>Kopplung aufheben</button>
-        </div>
-        <p id="pairing-message" class="hint"></p>
-        <small>
-          Zum Senden der Flüge an das Flugbuch: in ZeroGrid Base „Gerät koppeln“ wählen
-          und den Code scannen. Gesendet wird auf der Seite „Flüge“.
-        </small>
-      </div>
-      <div class="setting">
-        <label for="set-map-server">ZeroGrid Server</label>
-        <input id="set-map-server" type="text" inputmode="url" placeholder="10.8.0.1:8770"
-          autocapitalize="off" autocorrect="off" spellcheck="false" />
-        <small>
-          Der eigene ZeroGrid Server, erreichbar über das VPN. Seine Regionen stehen mit
-          denen von Base in der Liste; geladen wird jeweils die neueste. Leer lassen und
-          „Verbinden“ drücken entfernt ihn. Mit einem Konto (unten) gleicht Sky die Flüge
-          mit dem Server ab.
-        </small>
-      </div>
-      <div class="row">
-        <button id="connect-map-server" class="button">Verbinden</button>
-      </div>
-      <!-- Shown only if the server has accounts, or this device has one. -->
-      <div id="account" hidden>
-        <h3>Konto</h3>
-        <div id="account-signed-out">
-          <div class="setting">
-            <label for="account-login">Anmeldename</label>
-            <input id="account-login" type="text" autocomplete="username"
-              autocapitalize="off" autocorrect="off" spellcheck="false" />
-          </div>
-          <div class="setting">
-            <label for="account-password">Passwort</label>
-            <input id="account-password" type="password" autocomplete="current-password" />
-          </div>
-          <div class="row">
-            <button id="account-sign-in" class="button">Anmelden</button>
-          </div>
-          <div class="row account-gap">
-            <button id="account-scan" class="button" hidden>Code scannen</button>
-          </div>
-          <div class="setting">
-            <label for="account-code">Einladungscode</label>
-            <input id="account-code" type="text" autocapitalize="characters" autocorrect="off"
-              spellcheck="false" />
-          </div>
-          <div class="setting">
-            <label for="account-new-password">Neues Passwort</label>
-            <input id="account-new-password" type="password" autocomplete="new-password" />
-          </div>
-          <div class="row">
-            <button id="account-redeem" class="button">Einlösen</button>
-          </div>
-          <small class="hint">
-            Die Einladung kommt vom Betreiber des Servers. Ein Code von „Gerät hinzufügen“ in
-            ZeroGrid Base geht ohne Passwort.
-          </small>
-        </div>
-        <div id="account-question" hidden>
-          <p id="account-question-text"></p>
-          <p id="account-question-detail" class="hint" hidden></p>
-          <div class="row">
-            <button id="account-question-yes" class="button primary">Ja</button>
-            <button id="account-question-no" class="button">Nein</button>
-          </div>
-        </div>
-        <div id="account-signed-in" hidden>
-          <p id="account-name"></p>
-          <div class="row account-state">
-            <span id="account-status"></span>
-            <button id="account-sync-now" class="button">Jetzt abgleichen</button>
-          </div>
-          <p id="account-waiting" class="hint"></p>
-          <div class="row">
-            <button id="account-sign-out" class="button">Abmelden</button>
-          </div>
-        </div>
-        <p id="account-message" class="hint"></p>
-      </div>
       <h3>Thermikkarte</h3>
       <div class="setting">
         <label for="set-thermal-season">Jahreszeit</label>
@@ -422,6 +338,126 @@
       </table>
       <h2>Protokoll (alle 10 s, Zeiten in UTC)</h2>
       <div id="log"></div>
+      </div>
+      <!-- The subpages of the settings: exactly one of the three is shown. -->
+      <div class="subpage" id="sub-account" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Konto</h2>
+        <p id="account-none" class="hint"></p>
+        <!-- Shown only if the server has accounts, or this device has one. -->
+      <div id="account" hidden>
+        <div id="account-signed-out">
+          <div class="setting">
+            <label for="account-login">Anmeldename</label>
+            <input id="account-login" type="text" autocomplete="username"
+              autocapitalize="off" autocorrect="off" spellcheck="false" />
+          </div>
+          <div class="setting">
+            <label for="account-password">Passwort</label>
+            <input id="account-password" type="password" autocomplete="current-password" />
+          </div>
+          <div class="row">
+            <button id="account-sign-in" class="button">Anmelden</button>
+          </div>
+          <div class="row account-gap">
+            <button id="account-scan" class="button" hidden>Code scannen</button>
+          </div>
+          <div class="setting">
+            <label for="account-code">Einladungscode</label>
+            <input id="account-code" type="text" autocapitalize="characters" autocorrect="off"
+              spellcheck="false" />
+          </div>
+          <div class="setting">
+            <label for="account-new-password">Neues Passwort</label>
+            <input id="account-new-password" type="password" autocomplete="new-password" />
+          </div>
+          <div class="row">
+            <button id="account-redeem" class="button">Einlösen</button>
+          </div>
+          <small class="hint">
+            Die Einladung kommt vom Betreiber des Servers. Ein Code von „Gerät hinzufügen“ in
+            ZeroGrid Base (Einstellungen → Konto) geht ohne Passwort.
+          </small>
+        </div>
+        <div id="account-question" hidden>
+          <p id="account-question-text"></p>
+          <p id="account-question-detail" class="hint" hidden></p>
+          <div class="row">
+            <button id="account-question-yes" class="button primary">Ja</button>
+            <button id="account-question-no" class="button">Nein</button>
+          </div>
+        </div>
+        <div id="account-signed-in" hidden>
+          <p id="account-name"></p>
+          <div class="row account-state">
+            <span id="account-status"></span>
+            <button id="account-sync-now" class="button">Jetzt abgleichen</button>
+          </div>
+          <p id="account-waiting" class="hint"></p>
+          <div class="row">
+            <button id="account-sign-out" class="button">Abmelden</button>
+          </div>
+        </div>
+        <p id="account-message" class="hint"></p>
+      </div>
+      </div>
+      <div class="subpage" id="sub-connections" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Verbindungen</h2>
+        <div class="zg-card" id="connection-server">
+          <h3 class="zg-card-title">Server</h3>
+          <p class="zg-card-text">Für unterwegs: gleicht Flüge mit deinem Konto ab und bietet Karten zum Laden an.</p>
+          <p id="server-state" class="zg-status" data-state="off" role="status"></p>
+          <p id="server-message" class="hint" hidden></p>
+          <div class="zg-card-actions">
+            <button id="server-address-open" class="zg-btn" type="button">Adresse eingeben</button>
+          </div>
+          <div id="server-address" hidden>
+            <div class="setting">
+              <label for="set-map-server">Adresse des Servers</label>
+              <input id="set-map-server" type="text" inputmode="url" placeholder="10.8.0.1:8770"
+                autocapitalize="off" autocorrect="off" spellcheck="false" />
+              <small>
+                Der eigene ZeroGrid Server, erreichbar über das VPN. Leer lassen und
+                „Verbinden“ drücken entfernt ihn. Angemeldet wird unter „Konto“.
+              </small>
+            </div>
+            <div class="row">
+              <button id="connect-map-server" class="button">Verbinden</button>
+            </div>
+          </div>
+        </div>
+        <div class="zg-card" id="connection-base">
+          <h3 class="zg-card-title">Base zu Hause</h3>
+          <p class="zg-card-text">Im selben WLAN: lädt Karten direkt vom Rechner und schickt Flüge hin – ohne Server.</p>
+          <p id="base-state" class="zg-status" data-state="off" role="status"></p>
+          <p id="pairing-message" class="hint"></p>
+          <div class="zg-card-actions">
+            <button id="pair-base" class="zg-btn primary" type="button">QR-Code in Base scannen</button>
+            <button id="base-address-open" class="zg-btn" type="button">Adresse eingeben</button>
+            <button id="unpair-base" class="zg-btn" type="button" hidden>Verbindung aufheben</button>
+          </div>
+          <small class="hint">
+            In ZeroGrid Base unter „Einstellungen → Verbindungen“ „Gerät verbinden“ wählen
+            und den Code scannen. Gesendet wird auf der Seite „Flüge“.
+          </small>
+          <div id="base-address" hidden>
+            <div class="setting">
+              <label for="set-map-source">Adresse von Base</label>
+              <input id="set-map-source" type="text" inputmode="url" placeholder="192.168.1.20:8765"
+                autocapitalize="off" autocorrect="off" spellcheck="false" />
+              <small>
+                Nur für Karten: die Adresse, die Base unter „Verbindungen“ zeigt. iPhone und
+                Rechner müssen im selben WLAN sein. Leer lassen und „Verbinden“ drücken
+                entfernt sie.
+              </small>
+            </div>
+            <div class="row">
+              <button id="connect-map-source" class="button">Verbinden</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <nav id="tabs">

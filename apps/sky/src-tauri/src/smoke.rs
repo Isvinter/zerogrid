@@ -39,7 +39,7 @@ const DARK_ENV_VAR: &str = "VARIO_SMOKE_DARK";
 /// How long the region download may take.
 const DOWNLOAD_TIME: Duration = Duration::from_secs(120);
 /// A pairing code from Base (e.g. `share-serve --pair`): if set, the smoke test stops
-/// the flight at the end, pairs through "Mit Base koppeln" in the settings and sends
+/// the flight at the end, pairs through "QR-Code in Base scannen" under "Verbindungen" and sends
 /// through "Neue an Base senden" on the flight page. There is no camera on the desktop:
 /// the code is handed to the pairing button instead of being scanned.
 const PAIR_ENV_VAR: &str = "VARIO_SMOKE_PAIR";
@@ -145,6 +145,7 @@ pub fn maybe_run(app: &AppHandle) {
         if std::env::var_os("VARIO_SMOKE_OPENAIP").is_some() {
             update_from_openaip(&window);
         }
+        check_connections(&window);
         if let Some(code) = pair_code() {
             pair_and_send(&window, &code);
         }
@@ -382,6 +383,86 @@ pub fn smoke_note(text: String) {
     }
 }
 
+/// Goes through "Einstellungen → Konto / Verbindungen" while the flight runs: the two
+/// rows on top, the two cards, an address without a pairing ("nur Karten"), the lock of
+/// the scan button during the flight, and an account code that arrives under
+/// "Verbindungen" and belongs to "Konto". What it changed is put back.
+fn check_connections(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const press = (selector) => document.querySelector(selector).click();
+          const shown = (id) => $(id).offsetParent !== null;
+          const invoke = window.__TAURI__.core.invoke;
+          press("[data-page=settings]");
+          await wait(300);
+          const rows = [...document.querySelectorAll("#page-settings .zg-row-title")]
+            .slice(0, 2).map((row) => row.textContent).join(", ");
+          const overviewFirst = $("settings-overview") === $("settings-home").firstElementChild;
+          press("#settings-connections");
+          await wait(300);
+          const cards = [...document.querySelectorAll("#sub-connections .zg-card")]
+            .map((card) => card.querySelector(".zg-card-title").textContent + ": " +
+                           card.querySelector(".zg-card-text").textContent).join(" | ");
+          const moved = ["set-map-source", "connect-map-source", "pair-base", "unpair-base",
+                         "set-map-server", "connect-map-server"]
+            .every((id) => $("sub-connections").contains($(id)));
+          const oldScanGone = $("scan-map-source") === null;
+          const sourceBefore = await invoke("get_map_source");
+          const paired = await invoke("paired_base");
+          const stateBefore = $("base-state").textContent;
+          // An address and no pairing: maps only.
+          let mapsOnly = "(skipped: paired or an address is set)";
+          if (!paired && !sourceBefore) {
+            press("#base-address-open");
+            await wait(100);
+            const fieldShown = shown("set-map-source");
+            $("set-map-source").value = "192.0.2.1:8765";
+            press("#connect-map-source");
+            await wait(500);
+            mapsOnly = $("base-state").textContent + " [" + $("base-state").dataset.state + "]" +
+              " field shown: " + fieldShown;
+            $("set-map-source").value = "";
+            press("#connect-map-source");
+            await wait(500);
+          }
+          const stateAfter = $("base-state").textContent;
+          const lockedWhileRunning = $("toggle").textContent === "Stopp" ? $("pair-base").disabled : "not running";
+          // A code for an account, scanned here, belongs to "Konto".
+          handleScanned({ kind: "account", code: "zerogrid://invite?v=1&code=ABCDEFGHJKLM", message: null });
+          await wait(300);
+          const passedOn = !$("sub-account").hidden && $("sub-connections").hidden &&
+            shown("account-code") && $("account-code").value === "zerogrid://invite?v=1&code=ABCDEFGHJKLM";
+          $("account-code").value = "";
+          // Something foreign: one sentence, nothing stored.
+          handleScanned({ kind: null, code: null, message: "Das ist kein Code von ZeroGrid." });
+          const refused = $("account-message").textContent;
+          press("#sub-account .zg-back");
+          await wait(200);
+          const back = !$("settings-home").hidden && $("sub-account").hidden;
+          invoke("smoke_note", { text:
+            "settings rows: " + rows + " (first: " + overviewFirst + ")" +
+            "\nconnection cards: " + cards +
+            "\nmoved: " + moved + ", old scan button gone: " + oldScanGone +
+            "\nbase state: " + stateBefore + " -> maps only: " + mapsOnly + " -> " + stateAfter +
+            "\nserver state: " + $("server-state").textContent +
+            "\npair button locked while running: " + lockedWhileRunning +
+            "\naccount code passed on: " + passedOn +
+            "\nforeign code: " + refused +
+            "\nback to the overview: " + back +
+            "\nrow values: " + $("settings-account-value").textContent + " | " +
+              $("settings-connections-value").textContent +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "connections check failed: " + error +
+                  "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##,
+    );
+    if !wait_for_note(Duration::from_secs(20), "connections report") {
+        eprintln!("smoke test: the connections report did not arrive");
+    }
+}
+
 fn pair_code() -> Option<String> {
     std::env::var(PAIR_ENV_VAR)
         .ok()
@@ -409,14 +490,27 @@ fn pair_and_send(window: &tauri::WebviewWindow, code: &str) {
           await until("the stop", () => $("toggle").textContent === "Start" && !$("toggle").disabled, 15);
           press("[data-page=settings]");
           await wait(300);
+          press("#settings-connections");
+          await wait(300);
+          // Another address than the one in the code, so that pairing is seen to replace it.
+          if (!(await window.__TAURI__.core.invoke("get_map_source"))) {
+            $("set-map-source").value = "192.0.2.1:8765";
+            press("#connect-map-source");
+            await wait(500);
+          }
+          const sourceBefore = await window.__TAURI__.core.invoke("get_map_source");
           // Instead of the camera: the button takes this code once.
           window.smokePairCode = CODE;
           press("#pair-base");
           // The button is locked until the pairing has ended.
-          await until("the pairing", () => !$("paired-base").hidden ||
+          const isPaired = () => $("base-state").dataset.state === "on";
+          await until("the pairing", () => isPaired() ||
             (!$("pair-base").disabled && $("pairing-message").textContent), 30);
-          const paired = $("paired-base").hidden ? "no: " + $("pairing-message").textContent
-                                                  : $("paired-base").textContent;
+          const paired = isPaired() ? $("base-state").textContent
+                                    : "no: " + $("pairing-message").textContent;
+          // One code for both: the address of the maps is the one in the code now.
+          const sourceAfter = await window.__TAURI__.core.invoke("get_map_source");
+          const stateAfter = $("base-state").textContent;
           press("[data-page=flights]");
           // Locked until the page has read the status of the flights.
           await until("the send button", () => !$("send-new").disabled, 10);
@@ -437,8 +531,22 @@ fn pair_and_send(window: &tauri::WebviewWindow, code: &str) {
             .map((flight) => flight.file_name + "=" + flight.status).join(", ");
           const shown = [...document.querySelectorAll("#flights .flight-send-status")]
             .map((element) => element.textContent).join(", ");
+          // "Verbindung aufheben" (two taps): the pairing goes, the address stays.
+          press("[data-page=settings]");
+          await wait(300);
+          press("#settings-connections");
+          await wait(300);
+          press("#unpair-base");
+          await wait(200);
+          press("#unpair-base");
+          await until("the end of the pairing", () => !isPaired(), 10);
+          const sourceUnpaired = await window.__TAURI__.core.invoke("get_map_source");
+          const stateUnpaired = $("base-state").textContent;
           window.__TAURI__.core.invoke("smoke_note", { text:
             "paired: " + paired +
+            "\nmap source: " + JSON.stringify(sourceBefore) + " -> " + JSON.stringify(sourceAfter) +
+              " (" + stateAfter + ")" +
+            "\nunpaired: " + JSON.stringify(sourceUnpaired) + " (" + stateUnpaired + ")" +
             "\noffered: " + offered +
             "\nsent: " + sent +
             "\nsummary: " + JSON.stringify(summary) +

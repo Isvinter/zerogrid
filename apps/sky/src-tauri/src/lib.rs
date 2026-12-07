@@ -29,7 +29,7 @@ use serde::Serialize;
 
 use crate::settings::{SettingsDto, WarningDto};
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_vario_sensors::{Permissions, QrScan, SensorStart, VarioSensorsExt};
+use tauri_plugin_vario_sensors::{Permissions, SensorStart, VarioSensorsExt};
 use vario_audio::alert::Alert;
 use vario_audio::voice::ToneControl;
 use vario_engine::flights::{self, FlightEntry};
@@ -220,17 +220,6 @@ async fn permissions(app: AppHandle) -> Result<Permissions, String> {
 #[tauri::command]
 async fn open_settings(app: AppHandle) -> Result<(), String> {
     app.vario_sensors().open_settings()
-}
-
-/// Scans the QR code of the share of ZeroGrid Base; a pairing code is refused with a
-/// hint. The camera stays open until a code is found or the user cancels, so this waits
-/// on a thread meant for blocking work.
-#[tauri::command]
-async fn scan_map_source(app: AppHandle) -> Result<QrScan, String> {
-    let scan = tauri::async_runtime::spawn_blocking(move || app.vario_sensors().scan_qr())
-        .await
-        .map_err(|error| error.to_string())??;
-    Ok(send::only(scan, send::CodeKind::Map))
 }
 
 /// Installed offline map regions and the map style for them. Reads the regions folder
@@ -669,7 +658,6 @@ pub fn run() {
             acknowledge_warning,
             get_map_source,
             set_map_source,
-            scan_map_source,
             get_map_server,
             set_map_server,
             map_regions,
@@ -679,7 +667,6 @@ pub fn run() {
             set_region_enabled,
             dismiss_interrupted_session,
             send::paired_base,
-            send::scan_pair_code,
             send::scan_code,
             send::pair_base,
             send::unpair_base,
@@ -692,7 +679,6 @@ pub fn run() {
             sync::account_claim_count,
             sync::account_sign_in,
             sync::account_redeem_invite,
-            sync::account_scan_code,
             sync::account_use_code,
             sync::account_sign_out,
             sync::account_sync,

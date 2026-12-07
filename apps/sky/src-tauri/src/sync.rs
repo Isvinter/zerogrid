@@ -23,9 +23,9 @@ use core_sync::error::SyncError;
 use serde::Serialize;
 use sky_sync::{FlightSync, SignIn, SkySync, SkySyncError, SyncInfo};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_vario_sensors::{QrScan, VarioSensorsExt};
+use tauri_plugin_vario_sensors::VarioSensorsExt;
 
-use crate::send::{self, CodeKind, blocking, keep_out_of_backup};
+use crate::send::{blocking, keep_out_of_backup};
 use crate::{AppState, flights_dir, share, smoke};
 
 /// The event with the [`SyncInfo`] at the end of each round.
@@ -334,14 +334,6 @@ pub async fn account_redeem_invite(
         sign_in(app, sync, SignIn::Invite { code, password })
     })
     .await
-}
-
-/// Scans the code of an invitation or of "Gerät hinzufügen" in Base; other codes are
-/// refused with a hint.
-#[tauri::command]
-pub async fn account_scan_code(app: AppHandle) -> Result<QrScan, String> {
-    let scan = blocking(move || app.vario_sensors().scan_qr()).await?;
-    Ok(send::only(scan, CodeKind::Account))
 }
 
 /// Uses a code: with a password an invitation, without one a code of "Gerät

@@ -460,9 +460,31 @@ body {
   margin-top: 8px;
   accent-color: var(--ink);
 }
-#paired-base {
-  margin: 4px 0 8px;
-  font-weight: 600;
+/* ---- Settings: overview and subpages ---- */
+#settings-home[hidden],
+.subpage[hidden] {
+  display: none;
+}
+#settings-overview {
+  margin-bottom: 16px;
+}
+.subpage .zg-card {
+  margin-bottom: 12px;
+}
+.subpage .zg-card .hint {
+  display: block;
+  margin-top: 8px;
+}
+.subpage .zg-card [hidden] {
+  display: none;
+}
+#server-address,
+#base-address {
+  margin-top: 12px;
+}
+#server-message:empty,
+#account-none:empty {
+  display: none;
 }
 #send-message:empty,
 #pairing-message:empty,
