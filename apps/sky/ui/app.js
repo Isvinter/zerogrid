@@ -37,21 +37,44 @@ const compass = (degrees) => COMPASS[Math.round(degrees / 45) % 8];
 
 // ---- Pages ----
 
-/**
- * The settings show their overview (`null`) or exactly one subpage: "account" or
- * "connections".
- */
+// The subpages of the settings, in the order of their rows: row `settings-<name>`,
+// page `sub-<name>`.
+const SETTINGS_PAGES = [
+  "account", "connections", "vario", "warning", "takeoff", "maps", "thermal", "airspace", "sensors",
+];
+
+/** The settings show their overview (`null`) or exactly one of SETTINGS_PAGES. */
 function showSettings(sub) {
   $("settings-home").hidden = sub !== null;
-  $("sub-account").hidden = sub !== "account";
-  $("sub-connections").hidden = sub !== "connections";
+  for (const name of SETTINGS_PAGES) $("sub-" + name).hidden = sub !== name;
   if (sub === null) {
     // A subpage starts closed again: its address fields and armed buttons.
     $("server-address").hidden = true;
     $("base-address").hidden = true;
+    showRowValues();
   }
   $("page-settings").scrollTop = 0;
   window.scrollTo(0, 0);
+}
+
+// What the rows of the overview need that no other variable holds.
+let offlineVariant = null; // "flying" or "topo", as Rust says
+let airspaceFileList = null; // the files of the last reading
+
+/** The current values under the titles of the overview's rows. */
+function showRowValues() {
+  const values = SkyLogic.rowValues({
+    settings,
+    warning: warningSettings,
+    mapStyle: offlineVariant,
+    mapLook,
+    regions: regionList.regions,
+    thermal: thermalSettings,
+    airspaceFiles: airspaceFileList,
+  });
+  for (const [name, text] of Object.entries(values)) {
+    $(`settings-${name}-value`).textContent = text;
+  }
 }
 
 function showPage(name) {
@@ -133,7 +156,7 @@ function render(status) {
 
   renderRecording(status?.recording ?? null, status?.flight ?? null);
   renderWarnings(status?.airspaceWarnings ?? []);
-  if (activePage === "settings") renderSensors(status);
+  if (activePage === "settings" && !$("sub-sensors").hidden) renderSensors(status);
 }
 
 // ---- Assist row ----
@@ -284,6 +307,7 @@ function showWarningSettings() {
   const enabled = $("warning-enabled");
   enabled.classList.toggle("on", warningSettings.enabled);
   enabled.textContent = warningSettings.enabled ? "Warnung an" : "Warnung aus";
+  showRowValues();
   $("warning-categories").replaceChildren(
     ...AIRSPACE_CATEGORIES.map(([category, label]) => {
       const button = document.createElement("button");
@@ -1085,8 +1109,9 @@ for (const [button, block, field] of [
   });
 }
 
-$("settings-account").addEventListener("click", () => showSettings("account"));
-$("settings-connections").addEventListener("click", () => showSettings("connections"));
+for (const name of SETTINGS_PAGES) {
+  $("settings-" + name).addEventListener("click", () => showSettings(name));
+}
 for (const back of document.querySelectorAll("#page-settings .zg-back")) {
   back.addEventListener("click", () => showSettings(null));
 }
@@ -1565,16 +1590,20 @@ function showSettingValues() {
   toneAfterTakeoff.textContent = settings.toneAfterTakeoff
     ? "Ton erst ab Start: an"
     : "Ton erst ab Start: aus";
+  showRowValues();
 }
 
-async function applySettings(changed) {
+// The values of "Start und Landung"; their messages stand on that page.
+const TAKEOFF_FIELDS = ["toneAfterTakeoff", "takeoffSpeedKmh", "glideWindowS"];
+
+async function applySettings(changed, message = "settings-message") {
   try {
     await invoke("set_settings", { settings: changed });
     settings = changed;
-    $("settings-message").textContent = "";
+    $(message).textContent = "";
   } catch (error) {
     // Rust rejected the values (or could not save them): show why.
-    $("settings-message").textContent = "Nicht übernommen: " + error;
+    $(message).textContent = "Nicht übernommen: " + error;
   }
   showSettingValues();
 }
@@ -1586,16 +1615,17 @@ for (const [input, output, field, format] of settingInputs) {
     $(output).textContent = format(Number($(input).value));
   });
   $(input).addEventListener("change", () => {
-    applySettings({ ...settings, [field]: Number($(input).value) });
+    const message = TAKEOFF_FIELDS.includes(field) ? "takeoff-message" : "settings-message";
+    applySettings({ ...settings, [field]: Number($(input).value) }, message);
   });
 }
 
 $("set-glide-window").addEventListener("change", () => {
-  applySettings({ ...settings, glideWindowS: Number($("set-glide-window").value) });
+  applySettings({ ...settings, glideWindowS: Number($("set-glide-window").value) }, "takeoff-message");
 });
 
 $("set-tone-after-takeoff").addEventListener("click", () => {
-  applySettings({ ...settings, toneAfterTakeoff: !settings.toneAfterTakeoff });
+  applySettings({ ...settings, toneAfterTakeoff: !settings.toneAfterTakeoff }, "takeoff-message");
 });
 
 $("reset-settings").addEventListener("click", async () => {
@@ -1668,6 +1698,7 @@ function showThermalSettings() {
   $("thermal").classList.toggle("on", thermalSettings.enabled);
   $("set-thermal-season").value = thermalSettings.season;
   $("set-thermal-daytime").value = thermalSettings.dayTime;
+  showRowValues();
   showThermalOpacity();
 }
 
@@ -1762,6 +1793,8 @@ let onlineStyleUrl = null;
 let currentStyle = null;
 
 function showOfflineStyle(variant) {
+  offlineVariant = variant;
+  showRowValues();
   for (const button of document.querySelectorAll("#offline-style button")) {
     button.classList.toggle("on", button.dataset.style === variant);
   }
@@ -1773,7 +1806,7 @@ for (const button of document.querySelectorAll("#offline-style button")) {
       await invoke("set_offline_map_style", { style: button.dataset.style });
       await updateMapStyle();
     } catch (error) {
-      $("settings-message").textContent = "Nicht übernommen: " + error;
+      $("maps-message").textContent = "Nicht übernommen: " + error;
     }
   });
 }
@@ -1793,6 +1826,7 @@ function showMapLook() {
     button.classList.toggle("on", (button.dataset.relief === "on") === mapLook.relief);
   }
   $("map-relief").hidden = !mapLook.dark;
+  showRowValues();
   FlightMap.setLook(mapLook);
   // The opacity slider belongs to the look shown now.
   showThermalOpacity();
@@ -1804,14 +1838,14 @@ async function saveMapLook(next) {
     await invoke("set_map_look", { look: next });
     mapLook = next;
     showMapLook();
-    $("settings-message").textContent = "";
+    $("maps-message").textContent = "";
     if (next.dark !== previous.dark) {
       await updateMapStyle();
       // The airspace list shows the colours of the current look.
       loadAirspaces();
     }
   } catch (error) {
-    $("settings-message").textContent = "Nicht übernommen: " + error;
+    $("maps-message").textContent = "Nicht übernommen: " + error;
   }
 }
 
@@ -1847,9 +1881,9 @@ $("save-map-style").addEventListener("click", async () => {
     $("set-map-style").value = url;
     onlineStyleUrl = url;
     await updateMapStyle();
-    $("settings-message").textContent = "";
+    $("maps-message").textContent = "";
   } catch (error) {
-    $("settings-message").textContent = "Nicht übernommen: " + error;
+    $("maps-message").textContent = "Nicht übernommen: " + error;
   }
 });
 
@@ -2009,6 +2043,8 @@ $("close-airspace-info").addEventListener("click", () => {
 });
 
 function showAirspaceFiles(files) {
+  airspaceFileList = files;
+  showRowValues();
   $("airspace-none").hidden = files.length > 0;
   $("airspace-files").replaceChildren(
     ...files.map((file) => {
@@ -2113,7 +2149,7 @@ function showAirspaceCategories() {
           FlightMap.setAirspaceHidden(hiddenAirspace);
           showAirspaceCategories();
         } catch (error) {
-          $("settings-message").textContent = "Nicht übernommen: " + error;
+          $("airspace-update-message").textContent = "Nicht übernommen: " + error;
         }
       });
       return button;
@@ -2175,6 +2211,7 @@ async function refreshRegions(withCatalog = true) {
 
 function showRegionList() {
   const { regions, source, catalogError, serverSource, serverError } = regionList;
+  showRowValues();
   progressViews.clear();
   $("regions").replaceChildren(...regions.map(regionElement));
   $("regions-none").hidden = regions.length > 0;

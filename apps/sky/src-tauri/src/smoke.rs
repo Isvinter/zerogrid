@@ -146,7 +146,7 @@ pub fn maybe_run(app: &AppHandle) {
         if std::env::var_os("VARIO_SMOKE_OPENAIP").is_some() {
             update_from_openaip(&window);
         }
-        check_connections(&window);
+        check_settings(&window);
         if let Some(code) = pair_code() {
             pair_and_send(&window, &code);
         }
@@ -412,9 +412,19 @@ fn check_instruments(window: &tauri::WebviewWindow) {
             " permissions " + ($("permissions").offsetParent === null);
           lastPermissions = null;
           const landing = lastLanding;
+          const fix = lastCourseFix;
           lastLanding = null;
           showAssist();
           const empty = height();
+          // A landing point 2 km north while flying east: the arrow points left. (The
+          // real one needs a region with terrain, which an empty HOME has not.)
+          lastCourseFix = { latitudeDeg: 47, longitudeDeg: 11, courseDeg: 90 };
+          lastLanding = { latitudeDeg: 47.018, longitudeDeg: 11, distanceM: 2001 };
+          showAssist();
+          const toLanding = line() + " | arrow " +
+            ($("assist-arrow").hidden ? "none" : $("assist-arrow").style.transform) +
+            " | button " + !$("assist-button").hidden;
+          lastCourseFix = fix;
           lastPermissions = real;
           lastLanding = landing;
           showAssist();
@@ -423,6 +433,7 @@ fn check_instruments(window: &tauri::WebviewWindow) {
             "assist now: " + now +
             "\nassist: " + denied +
             "\nassist height while empty: " + empty +
+            "\nassist with a landing point: " + toLanding +
             "\norder: " + order +
             "\ntile labels: " + labels +
             "\nboxes hidden while running: " + boxes +
@@ -437,7 +448,7 @@ fn check_instruments(window: &tauri::WebviewWindow) {
 /// rows on top, the two cards, an address without a pairing ("nur Karten"), the lock of
 /// the scan button during the flight, and an account code that arrives under
 /// "Verbindungen" and belongs to "Konto". What it changed is put back.
-fn check_connections(window: &tauri::WebviewWindow) {
+fn check_settings(window: &tauri::WebviewWindow) {
     NOTED.store(false, Ordering::Relaxed);
     let _ = window.eval(
         r##"(async () => {
@@ -447,15 +458,51 @@ fn check_connections(window: &tauri::WebviewWindow) {
           const invoke = window.__TAURI__.core.invoke;
           press("[data-page=settings]");
           await wait(300);
-          const rows = [...document.querySelectorAll("#page-settings .zg-row-title")]
-            .slice(0, 2).map((row) => row.textContent).join(", ");
+          const rows = [...document.querySelectorAll("#settings-home .zg-row-title")]
+            .map((row) => row.textContent).join(", ");
+          const groups = [...document.querySelectorAll("#settings-home .zg-group-title")]
+            .map((title) => title.textContent).join(", ");
           const overviewFirst = $("settings-overview") === $("settings-home").firstElementChild;
+          const homeOnlyRows = $("settings-home").querySelector("input, select, .button") === null;
+          // Every row opens its subpage, and only that; "‹ Einstellungen" leads back.
+          const SUBPAGES = {
+            account: [],
+            connections: [],
+            vario: ["set-climb", "set-sink", "set-volume", "set-damping", "settings-message",
+                    "tone-climb", "tone-sink", "reset-settings"],
+            warning: ["warning-enabled", "warning-categories", "set-warn-horizontal", "set-warn-vertical",
+                      "set-warn-lookahead", "set-warn-volume", "warning-message", "alert-near",
+                      "alert-alarm", "reset-warning"],
+            takeoff: ["set-tone-after-takeoff", "set-takeoff-speed", "set-glide-window",
+                      "takeoff-message", "reset-takeoff"],
+            maps: ["offline-style", "map-look", "map-relief", "regions", "regions-none",
+                   "regions-message", "set-map-style", "save-map-style", "maps-message"],
+            thermal: ["set-thermal-season", "set-thermal-daytime", "set-thermal-opacity",
+                      "thermal-size", "clear-thermal"],
+            airspace: ["airspace-files", "airspace-countries", "update-airspaces",
+                       "airspace-update-message", "airspace-none", "airspace-categories"],
+            sensors: ["sensors", "log"],
+          };
+          const subpages = [];
+          const moved = [];
+          for (const [name, ids] of Object.entries(SUBPAGES)) {
+            press("#settings-" + name);
+            await wait(150);
+            const open = [...document.querySelectorAll("#page-settings .subpage")]
+              .filter((page) => !page.hidden).map((page) => page.id);
+            const only = open.length === 1 && open[0] === "sub-" + name && $("settings-home").hidden;
+            subpages.push(name + ":" + only + ":" + ($("sub-" + name)?.querySelector("h2")?.textContent ?? "?"));
+            moved.push(name + ":" + ids.every((id) => $("sub-" + name)?.contains($(id))));
+            document.querySelector("#sub-" + name + " .zg-back")?.click();
+            await wait(100);
+            if ($("settings-home").hidden) subpages.push(name + ": no way back");
+          }
           press("#settings-connections");
           await wait(300);
           const cards = [...document.querySelectorAll("#sub-connections .zg-card")]
             .map((card) => card.querySelector(".zg-card-title").textContent + ": " +
                            card.querySelector(".zg-card-text").textContent).join(" | ");
-          const moved = ["set-map-source", "connect-map-source", "pair-base", "unpair-base",
+          const movedConnections = ["set-map-source", "connect-map-source", "pair-base", "unpair-base",
                          "set-map-server", "connect-map-server"]
             .every((id) => $("sub-connections").contains($(id)));
           const oldScanGone = $("scan-map-source") === null;
@@ -502,8 +549,12 @@ fn check_connections(window: &tauri::WebviewWindow) {
           const back = !$("settings-home").hidden && $("sub-account").hidden;
           invoke("smoke_note", { text:
             "settings rows: " + rows + " (first: " + overviewFirst + ")" +
+            "\nsettings groups: " + groups +
+            "\nsubpages: " + subpages.join(" ") +
+            "\nmoved: " + moved.join(" ") +
+            "\nhome has only rows: " + homeOnlyRows +
             "\nconnection cards: " + cards +
-            "\nmoved: " + moved + ", old scan button gone: " + oldScanGone +
+            "\nmoved to connections: " + movedConnections + ", old scan button gone: " + oldScanGone +
             "\nbase state: " + stateBefore + " -> maps only: " + mapsOnly + " -> " + stateAfter +
             "\nserver state: " + $("server-state").textContent +
             "\npair button locked while running: " + lockedWhileRunning +
@@ -511,8 +562,8 @@ fn check_connections(window: &tauri::WebviewWindow) {
             "\naccount code passed on: " + passedOn +
             "\nforeign code: " + refused +
             "\nback to the overview: " + back +
-            "\nrow values: " + $("settings-account-value").textContent + " | " +
-              $("settings-connections-value").textContent +
+            "\nrow values: " + [...document.querySelectorAll("#settings-home .zg-row-value")]
+              .map((value) => value.textContent).join(" | ") +
             "\nscript errors: " + JSON.stringify(window.scriptErrors) });
         })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
           { text: "connections check failed: " + error +
@@ -1018,7 +1069,10 @@ fn env_address(name: &str) -> Option<String> {
 fn download_region(window: &tauri::WebviewWindow, field: &str, address: &str) {
     // The download reports its end as an event; listen to it here in Rust.
     let ended = listen_for_download_end(window);
-    let _ = window.eval("document.querySelector('[data-page=settings]').click()");
+    let _ = window.eval(
+        "document.querySelector('[data-page=settings]').click(); \
+         document.getElementById('settings-maps')?.click();",
+    );
     std::thread::sleep(Duration::from_secs(1));
     let address = serde_json::to_string(address).unwrap_or_default();
     let _ = window.eval(format!(
@@ -1082,6 +1136,7 @@ fn away_from_home(window: &tauri::WebviewWindow, base: &str, server: &str) {
             .filter((button) => button.textContent === "Laden");
           const searching = () => $("regions-message").textContent.startsWith("Suche");
           press("[data-page=settings]");
+          press("#settings-maps");
           await wait(500);
           $("set-map-source").value = BASE;
           press("#connect-map-source");
@@ -1106,6 +1161,7 @@ fn away_from_home(window: &tauri::WebviewWindow, base: &str, server: &str) {
           press("[data-page=map]");
           await wait(300);
           press("[data-page=settings]");
+          press("#settings-maps");
           await wait(100);
           await until("the refresh", () => changes > 0 && !searching(), 15);
           observer.disconnect();
@@ -1143,6 +1199,9 @@ fn report_regions(window: &tauri::WebviewWindow) {
     let _ = window.eval(
         r##"(async () => {
           const list = await window.__TAURI__.core.invoke("map_regions", { catalog: true });
+          document.querySelector("[data-page=settings]").click();
+          document.getElementById("settings-maps")?.click();
+          await new Promise((done) => setTimeout(done, 1500));
           window.__TAURI__.core.invoke("smoke_note", { text:
             "server field: " + $("set-map-server").value +
             "\nregion list: source=" + JSON.stringify(list.source) +

@@ -123,7 +123,7 @@
       </small>
     </section>
 
-    <!-- Settings -->
+    <!-- Settings: an overview of rows, each opens its subpage -->
     <section id="page-settings" class="page">
       <div id="settings-home">
       <div class="zg-group" id="settings-overview">
@@ -140,215 +140,57 @@
           </span>
         </button>
       </div>
-      <h2>Karte</h2>
-      <h3>Offline-Karten</h3>
-      <div class="row" id="offline-style">
-        <button data-style="flying" class="button">Flugkarte</button>
-        <button data-style="topo" class="button">Topo (Wandern)</button>
+      <h3 class="zg-group-title">Fliegen</h3>
+      <div class="zg-group">
+        <button id="settings-vario" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Vario und Ton</span>
+            <span class="zg-row-value" id="settings-vario-value"></span>
+          </span>
+        </button>
+        <button id="settings-warning" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Luftraumwarnung</span>
+            <span class="zg-row-value" id="settings-warning-value"></span>
+          </span>
+        </button>
+        <button id="settings-takeoff" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Start und Landung</span>
+            <span class="zg-row-value" id="settings-takeoff-value"></span>
+          </span>
+        </button>
       </div>
-      <div class="row" id="map-look">
-        <button data-look="light" class="button">Hell</button>
-        <button data-look="dark" class="button">Dunkel</button>
+      <h3 class="zg-group-title">Karte</h3>
+      <div class="zg-group">
+        <button id="settings-maps" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Karten und Darstellung</span>
+            <span class="zg-row-value" id="settings-maps-value"></span>
+          </span>
+        </button>
+        <button id="settings-thermal" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Thermikkarte</span>
+            <span class="zg-row-value" id="settings-thermal-value"></span>
+          </span>
+        </button>
+        <button id="settings-airspace" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Luftraumdaten</span>
+            <span class="zg-row-value" id="settings-airspace-value"></span>
+          </span>
+        </button>
       </div>
-      <div class="row" id="map-relief" hidden>
-        <button data-relief="off" class="button">Relief aus</button>
-        <button data-relief="on" class="button">Relief an</button>
+      <div class="zg-group">
+        <button id="settings-sensors" class="zg-row" type="button">
+          <span class="zg-row-text">
+            <span class="zg-row-title">Sensoren und Protokoll</span>
+          </span>
+        </button>
       </div>
-      <small class="hint">
-        Flugkarte: kräftiges Gelände, Gipfel mit Höhe, Seilbahnen rot, Stromleitungen gestrichelt, Start- und Landeplätze, Hindernisse.
-        Topo: ausführlich mit Wegen, Hütten und Pisten.
-      </small>
-      <h3>Regionen</h3>
-      <div id="regions"></div>
-      <p id="regions-none" class="hint">
-        Keine Region installiert. Regionen von ZeroGrid Base oder vom Server laden (unten) oder als Ordner mit
-        <code>manifest.json</code> aus ZeroGrid Base in den Ordner <b>maps</b> der
-        App kopieren: am Mac im Finder iPhone wählen → Dateien → ZeroGrid Sky. Sind Regionen
-        da, zeigt die Karte sie offline; außerhalb davon bleibt sie leer.
-      </p>
-      <p id="regions-message" class="hint"></p>
-      <h3>Thermikkarte</h3>
-      <div class="setting">
-        <label for="set-thermal-season">Jahreszeit</label>
-        <select id="set-thermal-season">
-          <option value="auto">Automatisch</option>
-          <option value="all">Ganzes Jahr</option>
-          <option value="jan">Winter (Mitte Nov. – Mitte März)</option>
-          <option value="apr">Frühling (Mitte Feb. – Mitte Juni)</option>
-          <option value="jul">Sommer (Mitte Mai – Mitte Sept.)</option>
-          <option value="oct">Herbst (Mitte Aug. – Mitte Dez.)</option>
-        </select>
       </div>
-      <div class="setting">
-        <label for="set-thermal-daytime">Tageszeit</label>
-        <select id="set-thermal-daytime">
-          <option value="auto">Automatisch</option>
-          <option value="all">Ganzer Tag</option>
-          <option value="morning">Morgens (bis 7 h nach Sonnenaufgang)</option>
-          <option value="midday">Mittags (5–11 h nach Sonnenaufgang)</option>
-          <option value="evening">Abends (ab 7 h nach Sonnenaufgang)</option>
-        </select>
-      </div>
-      <div class="setting">
-        <label for="set-thermal-opacity"><span id="thermal-opacity-label">Deckkraft</span>
-          <output id="out-thermal-opacity"></output></label>
-        <input id="set-thermal-opacity" type="range" min="10" max="100" step="5" />
-        <small>Eigener Wert für die helle und die dunkle Karte; gilt für den Modus, der gerade an ist.</small>
-      </div>
-      <p id="thermal-size" class="hint"></p>
-      <div class="row">
-        <button id="clear-thermal" class="button">Thermik-Speicher leeren</button>
-      </div>
-      <small class="hint">
-        Wahrscheinlichkeit von Thermik aus vergangenen Streckenflügen, keine Vorhersage.
-        Geladen wird nur, was du bei eingeschalteter Thermikkarte ansiehst; es bleibt auf dem
-        Gerät. Zur Vorbereitung Tageszeit auf „Mittags“ stellen und das Fluggebiet bei Zoom 10
-        oder näher ansehen, danach wieder „Automatisch“. Ohne Netz zeigt Sky, was gespeichert
-        ist, notfalls eine andere Tageszeit. Daten © thermal.kk7.ch (M. von Känel), Lizenz
-        CC BY-NC-SA 4.0.
-      </small>
-      <h3>Online-Karte</h3>
-      <div class="setting">
-        <label for="set-map-style">Kartenstil (URL)</label>
-        <input id="set-map-style" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" />
-        <small>
-          Adresse eines MapLibre-Stils, verwendet ohne installierte Region. Standard:
-          OpenFreeMap. Leer lassen für den Standard.
-        </small>
-      </div>
-      <div class="row">
-        <button id="save-map-style" class="button">Kartenstil übernehmen</button>
-      </div>
-
-      <h2>Vario und Flug</h2>
-      <div class="setting">
-        <label for="set-climb">Steigton ab <output id="out-climb"></output></label>
-        <input id="set-climb" type="range" min="0" max="2" step="0.1" />
-      </div>
-      <div class="setting">
-        <label for="set-sink">Sinkton ab <output id="out-sink"></output></label>
-        <input id="set-sink" type="range" min="-6" max="-0.5" step="0.1" />
-      </div>
-      <div class="setting">
-        <label for="set-volume">Lautstärke <output id="out-volume"></output></label>
-        <input id="set-volume" type="range" min="0" max="1" step="0.05" />
-      </div>
-      <div class="setting">
-        <label for="set-damping">Dämpfung <output id="out-damping"></output></label>
-        <input id="set-damping" type="range" min="0" max="5" step="0.1" />
-        <small>Mittelungszeit des Varios: größer ist ruhiger, reagiert aber später.</small>
-      </div>
-      <div class="setting">
-        <label for="set-glide-window">Gleitzahl-Zeitraum</label>
-        <select id="set-glide-window">
-          <option value="10">10 s</option><option value="20">20 s</option>
-          <option value="30">30 s</option><option value="60">60 s</option>
-        </select>
-        <small>Länger ist ruhiger, zeigt nach einem Windsprung aber länger den alten Wert.</small>
-      </div>
-      <div class="setting">
-        <button id="set-tone-after-takeoff" class="button">Ton erst ab Start</button>
-        <small>Vario- und Warnton bleiben bis zum erkannten Start stumm, wie „Auto Silent“
-          am Flymaster.</small>
-      </div>
-      <div class="setting">
-        <label for="set-takeoff-speed">Startgeschwindigkeit ohne Gelände
-          <output id="out-takeoff-speed"></output></label>
-        <input id="set-takeoff-speed" type="range" min="5" max="50" step="1" />
-        <small>Nur wo keine Region installiert ist; sonst erkennt Sky den Start an der Höhe
-          über dem Gelände.</small>
-      </div>
-      <div id="settings-message"></div>
-      <div class="row">
-        <button id="tone-climb" class="button" disabled>Testton Steigen</button>
-        <button id="tone-sink" class="button" disabled>Testton Sinken</button>
-      </div>
-      <small class="hint">Testtöne gehen nur, während das Vario läuft.</small>
-      <div class="row" style="margin-top: 14px">
-        <button id="reset-settings" class="button">Standardwerte</button>
-      </div>
-
-      <h2>Lufträume</h2>
-      <div id="airspace-files"></div>
-      <div class="row" id="airspace-countries"></div>
-      <div class="row">
-        <button id="update-airspaces" class="button">Lufträume aktualisieren</button>
-      </div>
-      <p id="airspace-update-message" class="hint"></p>
-      <small class="hint">
-        Lädt die gewählten Länder aus dem öffentlichen Export von openAIP, nur wenn es dort
-        etwas Neues gibt. Braucht Internet. Luftraumdaten © openAIP (openaip.net),
-        Lizenz CC BY-NC 4.0.
-      </small>
-      <p id="airspace-none" class="hint">
-        Keine Luftraumdateien. Oben „Lufträume aktualisieren“ oder OpenAir-Dateien (<code>.txt</code>, z. B. von openaip.net) in
-        den Ordner <b>airspace</b> der App kopieren: am Mac im Finder iPhone wählen →
-        Dateien → ZeroGrid Sky → airspace. Die App liest sie beim Öffnen der Einstellungen neu.
-      </p>
-      <div class="row" id="airspace-categories"></div>
-      <small class="hint">
-        Angetippte Arten zeigt die Karte. Die Daten sind nicht amtlich: vor dem Flug mit
-        aktueller Luftfahrtkarte und NOTAMs prüfen.
-      </small>
-      <h3>Luftraumwarnung</h3>
-      <div class="row">
-        <button id="warning-enabled" class="button">Warnung an</button>
-      </div>
-      <div class="row" id="warning-categories"></div>
-      <small class="hint">
-        Angetippte Arten warnen, unabhängig davon, was die Karte zeigt. Aktivierungszeiten
-        und NOTAMs kennt die App nicht: Gefahren- und Sperrgebiete warnen immer.
-      </small>
-      <div class="setting">
-        <label for="set-warn-horizontal">Abstand waagerecht <output id="out-warn-horizontal"></output></label>
-        <input id="set-warn-horizontal" type="range" min="200" max="3000" step="100" />
-      </div>
-      <div class="setting">
-        <label for="set-warn-vertical">Abstand senkrecht <output id="out-warn-vertical"></output></label>
-        <input id="set-warn-vertical" type="range" min="30" max="500" step="10" />
-      </div>
-      <div class="setting">
-        <label for="set-warn-lookahead">Vorwarnzeit <output id="out-warn-lookahead"></output></label>
-        <input id="set-warn-lookahead" type="range" min="0" max="90" step="5" />
-        <small>
-          Warnt, wenn Kurs, Geschwindigkeit und Steigen in dieser Zeit in den Luftraum
-          führen (nicht beim Kreisen).
-        </small>
-      </div>
-      <div class="setting">
-        <label for="set-warn-volume">Lautstärke Warnton <output id="out-warn-volume"></output></label>
-        <input id="set-warn-volume" type="range" min="0" max="1" step="0.05" />
-      </div>
-      <div id="warning-message"></div>
-      <div class="row">
-        <button id="alert-near" class="button" disabled>Test Vorwarnung</button>
-        <button id="alert-alarm" class="button" disabled>Test Alarm</button>
-      </div>
-      <small class="hint">
-        Testtöne gehen nur, während das Vario läuft. Ohne GPS-Position seit 30 s enden
-        Warnungen von selbst.
-      </small>
-      <div class="row" style="margin-top: 14px">
-        <button id="reset-warning" class="button">Standardwerte</button>
-      </div>
-
-      <h2>Sensoren</h2>
-      <table>
-        <thead>
-          <tr>
-            <th></th>
-            <th>Anzahl</th>
-            <th>Rate Hz</th>
-            <th>Alter s</th>
-            <th>längste Pause s</th>
-          </tr>
-        </thead>
-        <tbody id="sensors"></tbody>
-      </table>
-      <h2>Protokoll (alle 10 s, Zeiten in UTC)</h2>
-      <div id="log"></div>
-      </div>
-      <!-- The subpages of the settings: exactly one of the three is shown. -->
+      <!-- The subpages of the settings: at most one of them is shown. -->
       <div class="subpage" id="sub-account" hidden>
         <button class="zg-back" type="button">‹ Einstellungen</button>
         <h2>Konto</h2>
@@ -466,6 +308,236 @@
             </div>
           </div>
         </div>
+      </div>
+      <div class="subpage" id="sub-vario" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Vario und Ton</h2>
+      <div class="setting">
+        <label for="set-climb">Steigton ab <output id="out-climb"></output></label>
+        <input id="set-climb" type="range" min="0" max="2" step="0.1" />
+      </div>
+      <div class="setting">
+        <label for="set-sink">Sinkton ab <output id="out-sink"></output></label>
+        <input id="set-sink" type="range" min="-6" max="-0.5" step="0.1" />
+      </div>
+      <div class="setting">
+        <label for="set-volume">Lautstärke <output id="out-volume"></output></label>
+        <input id="set-volume" type="range" min="0" max="1" step="0.05" />
+      </div>
+      <div class="setting">
+        <label for="set-damping">Dämpfung <output id="out-damping"></output></label>
+        <input id="set-damping" type="range" min="0" max="5" step="0.1" />
+        <small>Mittelungszeit des Varios: größer ist ruhiger, reagiert aber später.</small>
+      </div>
+      <div id="settings-message"></div>
+      <div class="row">
+        <button id="tone-climb" class="button" disabled>Testton Steigen</button>
+        <button id="tone-sink" class="button" disabled>Testton Sinken</button>
+      </div>
+      <small class="hint">Testtöne gehen nur, während das Vario läuft.</small>
+      <div class="row" style="margin-top: 14px">
+        <button id="reset-settings" class="button">Standardwerte</button>
+      </div>
+      </div>
+      <div class="subpage" id="sub-warning" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Luftraumwarnung</h2>
+      <div class="row">
+        <button id="warning-enabled" class="button">Warnung an</button>
+      </div>
+      <div class="row" id="warning-categories"></div>
+      <small class="hint">
+        Angetippte Arten warnen, unabhängig davon, was die Karte zeigt. Aktivierungszeiten
+        und NOTAMs kennt die App nicht: Gefahren- und Sperrgebiete warnen immer.
+      </small>
+      <div class="setting">
+        <label for="set-warn-horizontal">Abstand waagerecht <output id="out-warn-horizontal"></output></label>
+        <input id="set-warn-horizontal" type="range" min="200" max="3000" step="100" />
+      </div>
+      <div class="setting">
+        <label for="set-warn-vertical">Abstand senkrecht <output id="out-warn-vertical"></output></label>
+        <input id="set-warn-vertical" type="range" min="30" max="500" step="10" />
+      </div>
+      <div class="setting">
+        <label for="set-warn-lookahead">Vorwarnzeit <output id="out-warn-lookahead"></output></label>
+        <input id="set-warn-lookahead" type="range" min="0" max="90" step="5" />
+        <small>
+          Warnt, wenn Kurs, Geschwindigkeit und Steigen in dieser Zeit in den Luftraum
+          führen (nicht beim Kreisen).
+        </small>
+      </div>
+      <div class="setting">
+        <label for="set-warn-volume">Lautstärke Warnton <output id="out-warn-volume"></output></label>
+        <input id="set-warn-volume" type="range" min="0" max="1" step="0.05" />
+      </div>
+      <div id="warning-message"></div>
+      <div class="row">
+        <button id="alert-near" class="button" disabled>Test Vorwarnung</button>
+        <button id="alert-alarm" class="button" disabled>Test Alarm</button>
+      </div>
+      <small class="hint">
+        Testtöne gehen nur, während das Vario läuft. Ohne GPS-Position seit 30 s enden
+        Warnungen von selbst.
+      </small>
+      <div class="row" style="margin-top: 14px">
+        <button id="reset-warning" class="button">Standardwerte</button>
+      </div>
+      </div>
+      <div class="subpage" id="sub-takeoff" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Start und Landung</h2>
+      <div class="setting">
+        <button id="set-tone-after-takeoff" class="button">Ton erst ab Start</button>
+        <small>Vario- und Warnton bleiben bis zum erkannten Start stumm, wie „Auto Silent“
+          am Flymaster.</small>
+      </div>
+      <div class="setting">
+        <label for="set-takeoff-speed">Startgeschwindigkeit ohne Gelände
+          <output id="out-takeoff-speed"></output></label>
+        <input id="set-takeoff-speed" type="range" min="5" max="50" step="1" />
+        <small>Nur wo keine Region installiert ist; sonst erkennt Sky den Start an der Höhe
+          über dem Gelände.</small>
+      </div>
+      <div class="setting">
+        <label for="set-glide-window">Gleitzahl-Zeitraum</label>
+        <select id="set-glide-window">
+          <option value="10">10 s</option><option value="20">20 s</option>
+          <option value="30">30 s</option><option value="60">60 s</option>
+        </select>
+        <small>Länger ist ruhiger, zeigt nach einem Windsprung aber länger den alten Wert.</small>
+      </div>
+      <div id="takeoff-message"></div>
+      <div class="row" style="margin-top: 14px">
+        <button id="reset-takeoff" class="button">Standardwerte</button>
+      </div>
+      </div>
+      <div class="subpage" id="sub-maps" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Karten und Darstellung</h2>
+      <div class="row" id="offline-style">
+        <button data-style="flying" class="button">Flugkarte</button>
+        <button data-style="topo" class="button">Topo (Wandern)</button>
+      </div>
+      <div class="row" id="map-look">
+        <button data-look="light" class="button">Hell</button>
+        <button data-look="dark" class="button">Dunkel</button>
+      </div>
+      <div class="row" id="map-relief" hidden>
+        <button data-relief="off" class="button">Relief aus</button>
+        <button data-relief="on" class="button">Relief an</button>
+      </div>
+      <small class="hint">
+        Flugkarte: kräftiges Gelände, Gipfel mit Höhe, Seilbahnen rot, Stromleitungen gestrichelt, Start- und Landeplätze, Hindernisse.
+        Topo: ausführlich mit Wegen, Hütten und Pisten.
+      </small>
+      <div id="maps-message"></div>
+      <h3>Regionen</h3>
+      <div id="regions"></div>
+      <p id="regions-none" class="hint">
+        Keine Region installiert. Regionen von ZeroGrid Base oder vom Server laden (Einstellungen → Verbindungen) oder als Ordner mit
+        <code>manifest.json</code> aus ZeroGrid Base in den Ordner <b>maps</b> der
+        App kopieren: am Mac im Finder iPhone wählen → Dateien → ZeroGrid Sky. Sind Regionen
+        da, zeigt die Karte sie offline; außerhalb davon bleibt sie leer.
+      </p>
+      <p id="regions-message" class="hint"></p>
+      <h3>Online-Karte</h3>
+      <div class="setting">
+        <label for="set-map-style">Kartenstil (URL)</label>
+        <input id="set-map-style" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <small>
+          Adresse eines MapLibre-Stils, verwendet ohne installierte Region. Standard:
+          OpenFreeMap. Leer lassen für den Standard.
+        </small>
+      </div>
+      <div class="row">
+        <button id="save-map-style" class="button">Kartenstil übernehmen</button>
+      </div>
+      </div>
+      <div class="subpage" id="sub-thermal" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Thermikkarte</h2>
+      <div class="setting">
+        <label for="set-thermal-season">Jahreszeit</label>
+        <select id="set-thermal-season">
+          <option value="auto">Automatisch</option>
+          <option value="all">Ganzes Jahr</option>
+          <option value="jan">Winter (Mitte Nov. – Mitte März)</option>
+          <option value="apr">Frühling (Mitte Feb. – Mitte Juni)</option>
+          <option value="jul">Sommer (Mitte Mai – Mitte Sept.)</option>
+          <option value="oct">Herbst (Mitte Aug. – Mitte Dez.)</option>
+        </select>
+      </div>
+      <div class="setting">
+        <label for="set-thermal-daytime">Tageszeit</label>
+        <select id="set-thermal-daytime">
+          <option value="auto">Automatisch</option>
+          <option value="all">Ganzer Tag</option>
+          <option value="morning">Morgens (bis 7 h nach Sonnenaufgang)</option>
+          <option value="midday">Mittags (5–11 h nach Sonnenaufgang)</option>
+          <option value="evening">Abends (ab 7 h nach Sonnenaufgang)</option>
+        </select>
+      </div>
+      <div class="setting">
+        <label for="set-thermal-opacity"><span id="thermal-opacity-label">Deckkraft</span>
+          <output id="out-thermal-opacity"></output></label>
+        <input id="set-thermal-opacity" type="range" min="10" max="100" step="5" />
+        <small>Eigener Wert für die helle und die dunkle Karte; gilt für den Modus, der gerade an ist.</small>
+      </div>
+      <p id="thermal-size" class="hint"></p>
+      <div class="row">
+        <button id="clear-thermal" class="button">Thermik-Speicher leeren</button>
+      </div>
+      <small class="hint">
+        Wahrscheinlichkeit von Thermik aus vergangenen Streckenflügen, keine Vorhersage.
+        Geladen wird nur, was du bei eingeschalteter Thermikkarte ansiehst; es bleibt auf dem
+        Gerät. Zur Vorbereitung Tageszeit auf „Mittags“ stellen und das Fluggebiet bei Zoom 10
+        oder näher ansehen, danach wieder „Automatisch“. Ohne Netz zeigt Sky, was gespeichert
+        ist, notfalls eine andere Tageszeit. Daten © thermal.kk7.ch (M. von Känel), Lizenz
+        CC BY-NC-SA 4.0.
+      </small>
+      </div>
+      <div class="subpage" id="sub-airspace" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Luftraumdaten</h2>
+      <div id="airspace-files"></div>
+      <div class="row" id="airspace-countries"></div>
+      <div class="row">
+        <button id="update-airspaces" class="button">Lufträume aktualisieren</button>
+      </div>
+      <p id="airspace-update-message" class="hint"></p>
+      <small class="hint">
+        Lädt die gewählten Länder aus dem öffentlichen Export von openAIP, nur wenn es dort
+        etwas Neues gibt. Braucht Internet. Luftraumdaten © openAIP (openaip.net),
+        Lizenz CC BY-NC 4.0.
+      </small>
+      <p id="airspace-none" class="hint">
+        Keine Luftraumdateien. Oben „Lufträume aktualisieren“ oder OpenAir-Dateien (<code>.txt</code>, z. B. von openaip.net) in
+        den Ordner <b>airspace</b> der App kopieren: am Mac im Finder iPhone wählen →
+        Dateien → ZeroGrid Sky → airspace. Die App liest sie beim Öffnen der Einstellungen neu.
+      </p>
+      <div class="row" id="airspace-categories"></div>
+      <small class="hint">
+        Angetippte Arten zeigt die Karte. Die Daten sind nicht amtlich: vor dem Flug mit
+        aktueller Luftfahrtkarte und NOTAMs prüfen.
+      </small>
+      </div>
+      <div class="subpage" id="sub-sensors" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Sensoren und Protokoll</h2>
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th>Anzahl</th>
+            <th>Rate Hz</th>
+            <th>Alter s</th>
+            <th>längste Pause s</th>
+          </tr>
+        </thead>
+        <tbody id="sensors"></tbody>
+      </table>
+      <h3>Protokoll (alle 10 s, Zeiten in UTC)</h3>
+      <div id="log"></div>
       </div>
     </section>
 
