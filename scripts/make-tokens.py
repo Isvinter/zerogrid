@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the design tokens of the three apps from `design/tokens.json`.
+"""Writes the design tokens of the three apps from `design/tokens.json`, and
+copies the shared components (`design/components.css`) to Base and Sky.
 
     python3 scripts/make-tokens.py           write every output
     python3 scripts/make-tokens.py --check   exit 1 if an output is stale
@@ -16,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "design" / "tokens.json"
+COMPONENTS = ROOT / "design" / "components.css"
 NOTICE = "generated from design/tokens.json by scripts/make-tokens.py – do not edit"
 
 # The roles of a theme, in the order of the outputs.
@@ -146,12 +148,21 @@ def render_swift(tokens: dict) -> str:
     return "\n".join(lines)
 
 
+def render_components() -> str:
+    """The shared components as they are, under a notice."""
+    source = COMPONENTS.read_text(encoding="utf-8")
+    return f"/* generated from design/components.css by scripts/make-tokens.py – do not edit */\n{source}"
+
+
 def outputs(tokens: dict) -> dict[str, str]:
     """Every output by its path below the root of the repository."""
     css = render_css(tokens)
+    components = render_components()
     return {
         "apps/base/ui/src/design/tokens.css": css,
+        "apps/base/ui/src/design/components.css": components,
         "apps/sky/ui/design/tokens.css": css,
+        "apps/sky/ui/design/components.css": components,
         "apps/trail/ZeroGridTrail/Design/Tokens.swift": render_swift(tokens),
     }
 

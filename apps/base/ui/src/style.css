@@ -1,17 +1,17 @@
 /* Dark interface around a light map. Colours only through these variables. */
 :root {
   --rail: #0b1113;
-  --panel: #141d20;
-  --surface: #1b2629;
-  --bg: #22302f;
-  --selected: #21423a;
+  --panel: var(--zg-surface);
+  --surface: var(--zg-tile);
+  --bg: var(--zg-ground);
+  --selected: var(--zg-selected);
   --selected-text: #9fe6bf;
-  --text: #e8ecea;
-  --muted: #93a39d;
-  --line: #2c3a38;
-  --accent: #7fd1a6;
-  --accent-text: #0b1113;
-  --danger: #ff8a80;
+  --text: var(--zg-text);
+  --muted: var(--zg-muted);
+  --line: var(--zg-line);
+  --accent: var(--zg-accent);
+  --accent-text: var(--zg-on-accent);
+  --danger: var(--zg-danger);
   --warn-bg: #2e2716;
   --warn-line: #a87a2a;
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.45);

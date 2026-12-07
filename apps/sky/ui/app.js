@@ -1601,6 +1601,8 @@ let mapLook = { dark: false, relief: false };
 
 function showMapLook() {
   document.documentElement.dataset.theme = mapLook.dark ? "dark" : "light";
+  // The shared components follow: dark on the iPhone is the OLED theme.
+  document.documentElement.dataset.zgTheme = mapLook.dark ? "oled" : "light";
   for (const button of document.querySelectorAll("#map-look button")) {
     button.classList.toggle("on", (button.dataset.look === "dark") === mapLook.dark);
   }

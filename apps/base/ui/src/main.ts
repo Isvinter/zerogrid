@@ -38,6 +38,8 @@ import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
 import { SyncStatusLine } from "./sync";
+import "./design/tokens.css";
+import "./design/components.css";
 import "./style.css";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;

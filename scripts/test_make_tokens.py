@@ -145,5 +145,65 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class ComponentsTest(unittest.TestCase):
+    SOURCE = ROOT / "design" / "components.css"
+
+    def test_components_use_only_tokens(self):
+        css = self.SOURCE.read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b", css), "a colour outside the tokens")
+        self.assertNotIn("rgb(", css)
+
+    def test_components_have_the_classes(self):
+        css = self.SOURCE.read_text(encoding="utf-8")
+        for name in (
+            ".zg-group",
+            ".zg-group-title",
+            ".zg-row",
+            ".zg-row-icon",
+            ".zg-row-text",
+            ".zg-row-title",
+            ".zg-row-value",
+            ".zg-card",
+            ".zg-card-title",
+            ".zg-card-text",
+            ".zg-status",
+            ".zg-card-actions",
+            ".zg-btn",
+            ".zg-back",
+            ".zg-tile",
+            ".zg-tile-label",
+            ".zg-tile-value",
+            ".zg-tile-unit",
+        ):
+            self.assertRegex(css, re.escape(name) + r"[\s,.:{\[]", name)
+        for state in ("on", "partial", "off", "error"):
+            self.assertIn(f'[data-state="{state}"]', css)
+
+    def test_components_are_copied_and_checked(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+
+        def run(*arguments):
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--out-root", str(root), *arguments],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(run().returncode, 0)
+        source = self.SOURCE.read_text(encoding="utf-8")
+        for app in ("apps/base/ui/src/design", "apps/sky/ui/design"):
+            copy = (root / app / "components.css").read_text(encoding="utf-8")
+            notice, _, rest = copy.partition("\n")
+            self.assertIn("generated from design/components.css", notice)
+            self.assertEqual(rest, source)
+        changed = root / "apps/base/ui/src/design/components.css"
+        changed.write_text(changed.read_text(encoding="utf-8") + "x", encoding="utf-8")
+        result = run("--check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("apps/base/ui/src/design/components.css", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
