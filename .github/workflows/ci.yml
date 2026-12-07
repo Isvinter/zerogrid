@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Design tokens match their source
+        run: python3 -m unittest scripts/test_make_tokens.py && python3 scripts/make-tokens.py --check
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

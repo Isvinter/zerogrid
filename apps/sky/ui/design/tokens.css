@@ -1,0 +1,54 @@
+/* generated from design/tokens.json by scripts/make-tokens.py – do not edit */
+
+:root,
+[data-zg-theme="light"] {
+  --zg-ground: #f2f4f1;
+  --zg-surface: #ffffff;
+  --zg-tile: #eef1ee;
+  --zg-tile-border: transparent;
+  --zg-text: #1c2420;
+  --zg-muted: #647069;
+  --zg-line: #dfe4e0;
+  --zg-accent: #1f7a52;
+  --zg-on-accent: #ffffff;
+  --zg-selected: #dff1e8;
+  --zg-danger: #b3261e;
+  --zg-radius-tile: 12px;
+  --zg-radius-group: 14px;
+  --zg-radius-sheet: 20px;
+  --zg-space-1: 4px;
+  --zg-space-2: 8px;
+  --zg-space-3: 12px;
+  --zg-space-4: 16px;
+  --zg-font-label: 11px;
+  --zg-font-body: 14px;
+  --zg-font-title: 20px;
+}
+
+[data-zg-theme="oled"] {
+  --zg-ground: #000000;
+  --zg-surface: #000000;
+  --zg-tile: #000000;
+  --zg-tile-border: #2c3a38;
+  --zg-text: #ffffff;
+  --zg-muted: #c8c8c8;
+  --zg-line: #3a3a3a;
+  --zg-accent: #7fd1a6;
+  --zg-on-accent: #0b1113;
+  --zg-selected: #0f2a22;
+  --zg-danger: #ff7a70;
+}
+
+[data-zg-theme="base"] {
+  --zg-ground: #22302f;
+  --zg-surface: #141d20;
+  --zg-tile: #1b2629;
+  --zg-tile-border: transparent;
+  --zg-text: #e8ecea;
+  --zg-muted: #93a39d;
+  --zg-line: #2c3a38;
+  --zg-accent: #7fd1a6;
+  --zg-on-accent: #0b1113;
+  --zg-selected: #21423a;
+  --zg-danger: #ff8a80;
+}
