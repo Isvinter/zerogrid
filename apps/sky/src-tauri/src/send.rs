@@ -36,6 +36,7 @@ const NO_FOLDER: &str = "Kein Ordner für das Senden.";
 const ACCOUNT_CODE_FOR_OTHERS: &str =
     "Das ist ein Code für ein Konto. Bitte unter „Konto“ scannen.";
 const NOT_AN_ACCOUNT_CODE: &str = "Das ist kein Code für ein Konto.";
+const NOT_A_ZEROGRID_CODE: &str = "Das ist kein Code von ZeroGrid.";
 const PAIR_CODE_PREFIX: &str = "zerogrid://pair?";
 /// An invitation and a code of "Gerät hinzufügen" (`core_sync::link`).
 const ACCOUNT_CODE_PREFIXES: [&str; 2] = ["zerogrid://invite?", "zerogrid://login?"];
@@ -255,6 +256,54 @@ pub fn only(scan: QrScan, wanted: CodeKind) -> QrScan {
     }
 }
 
+/// A scanned code, sorted by what it is for, so that every scanner of the app takes
+/// every code of ZeroGrid and the page passes it on to where it belongs.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ScannedCode {
+    /// "pair", "account" or "map"; `None` when cancelled, failed or foreign.
+    pub kind: Option<&'static str>,
+    /// The code as scanned, without surrounding blanks.
+    pub code: Option<String>,
+    /// Why there is no code, in words for the user; `None` when cancelled.
+    pub message: Option<String>,
+}
+
+pub fn scanned(scan: QrScan) -> ScannedCode {
+    let Some(text) = scan.address else {
+        return ScannedCode {
+            kind: None,
+            code: None,
+            message: scan.message,
+        };
+    };
+    let text = text.trim();
+    let kind = match code_kind(text) {
+        CodeKind::Pair => Some("pair"),
+        CodeKind::Account => Some("account"),
+        CodeKind::Map => share::scanned_source(text).map(|_| "map"),
+    };
+    match kind {
+        Some(kind) => ScannedCode {
+            kind: Some(kind),
+            code: Some(text.to_owned()),
+            message: None,
+        },
+        None => ScannedCode {
+            kind: None,
+            code: None,
+            message: Some(NOT_A_ZEROGRID_CODE.to_owned()),
+        },
+    }
+}
+
+/// Scans any code of ZeroGrid: the pairing code of Base, a code for an account, or
+/// the plain address of the share.
+#[tauri::command]
+pub async fn scan_code(app: AppHandle) -> Result<ScannedCode, String> {
+    let scan = blocking(move || app.vario_sensors().scan_qr()).await?;
+    Ok(scanned(scan))
+}
+
 // --- flights -------------------------------------------------------------------------
 
 fn flight_file(dir: &Path, entry: &flights::FlightEntry) -> FlightFile {
@@ -341,7 +390,15 @@ pub async fn pair_base(app: AppHandle, code: String) -> Result<PairedBase, Strin
         };
         keep_out_of_backup(&app, transfer.dir.as_deref());
         match &paired {
-            Ok(base) => transfer_log::write(&format!("paired with {}", base.address)),
+            Ok(base) => {
+                transfer_log::write(&format!("paired with {}", base.address));
+                // One code for both: the maps come from the same Base. Only now, so
+                // that a code Base refused changes nothing; the pairing stands even
+                // if the address could not be written.
+                if let Err(error) = share::save_source(&app, &base.address) {
+                    transfer_log::write(&format!("address of Base not saved: {error}"));
+                }
+            }
             Err(error) => transfer_log::write(&format!("pairing failed: {}", error.code())),
         }
         paired.map_err(error_code)
@@ -506,6 +563,75 @@ mod tests {
     use core_transfer::client::{Patience, Stop};
 
     use super::*;
+
+    #[test]
+    fn scanned_sorts_the_three_kinds() {
+        let scan = |text: &str| {
+            scanned(QrScan {
+                address: Some(text.to_owned()),
+                message: None,
+            })
+        };
+        let pair = "zerogrid://pair?v=1&a=http://192.0.2.1:8765/&b=x&d=y&k=z";
+        let login =
+            "zerogrid://login?v=1&server=http%3A%2F%2F192.0.2.1%3A8770%2F&code=ABCDEFGHJKLM";
+        let invite = "zerogrid://invite?v=1&code=ABCDEFGHJKLM";
+        let address = "http://192.0.2.1:8765/";
+        for (text, kind) in [
+            (pair, "pair"),
+            (login, "account"),
+            (invite, "account"),
+            (address, "map"),
+        ] {
+            let found = scan(text);
+            assert_eq!(found.kind, Some(kind), "{text}");
+            assert_eq!(found.code.as_deref(), Some(text));
+            assert_eq!(found.message, None);
+        }
+        // Surrounding blanks do not count.
+        assert_eq!(scan(&format!(" {pair}\n")).code.as_deref(), Some(pair));
+    }
+
+    #[test]
+    fn scanned_refuses_foreign_codes() {
+        for text in [
+            "WIFI:S:x;;",
+            "",
+            "https://",
+            "192.0.2.1:8765",
+            "http://a b/",
+        ] {
+            let found = scanned(QrScan {
+                address: Some(text.to_owned()),
+                message: None,
+            });
+            assert_eq!(found.kind, None, "{text}");
+            assert_eq!(found.code, None, "{text}");
+            assert_eq!(
+                found.message.as_deref(),
+                Some("Das ist kein Code von ZeroGrid."),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn scanned_passes_cancel_and_failure_through() {
+        assert_eq!(
+            scanned(QrScan::default()),
+            ScannedCode {
+                kind: None,
+                code: None,
+                message: None
+            }
+        );
+        let failed = scanned(QrScan {
+            address: None,
+            message: Some("Keine Kamera.".to_owned()),
+        });
+        assert_eq!(failed.kind, None);
+        assert_eq!(failed.message.as_deref(), Some("Keine Kamera."));
+    }
 
     #[test]
     fn gate_refuses_while_running() {

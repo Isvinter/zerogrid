@@ -680,6 +680,7 @@ pub fn run() {
             dismiss_interrupted_session,
             send::paired_base,
             send::scan_pair_code,
+            send::scan_code,
             send::pair_base,
             send::unpair_base,
             send::flight_transfers,

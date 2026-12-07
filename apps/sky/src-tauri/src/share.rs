@@ -160,6 +160,21 @@ pub fn normalise_source(source: &str) -> String {
     out
 }
 
+/// A scanned text as the address of the share, if it is one: written out with
+/// `http://` or `https://`, as Base shows it, and valid. Anything else (a WLAN, a
+/// ticket) is no address, even where typing it would be taken as a host.
+pub fn scanned_source(text: &str) -> Option<String> {
+    let text = text.trim();
+    let rest = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"))?;
+    if rest.is_empty() {
+        return None;
+    }
+    let source = normalise_source(text);
+    check_source(&source).ok().map(|()| source)
+}
+
 /// Checks a normalised address: only `http(s)://` with a host and no spaces.
 fn check_source(source: &str) -> Result<(), String> {
     if source.is_empty() {
