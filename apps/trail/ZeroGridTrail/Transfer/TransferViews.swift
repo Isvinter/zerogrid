@@ -98,9 +98,6 @@ struct SendTourButton: View {
                     .onTapGesture { transfer.message = nil }
             }
         }
-        .sheet(isPresented: $transfer.wantsPairing) {
-            PairScanSheet(transfer: transfer)
-        }
     }
 }
 

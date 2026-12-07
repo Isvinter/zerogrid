@@ -1,34 +1,27 @@
 import SwiftUI
 
-/// The entry "Konto" under the server's address in "Regionen". Greyed out
-/// until an address is entered, unless an account is already on the iPhone.
+/// The row "Konto" on top of the settings. Greyed out until the server has an
+/// address, unless an account is already on the iPhone.
 struct AccountEntry: View {
     @ObservedObject var account: AccountController
-    /// The field "Server" holds an address.
+    /// "Verbindungen" holds an address of the server.
     let hasServer: Bool
 
     var body: some View {
         let state = account.status?.state ?? "no_account"
         let usable = hasServer || state != "no_account"
-        NavigationLink {
-            AccountView(account: account)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Konto")
-                if !usable {
-                    Text("Zuerst die Adresse des Servers eintragen")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else if state == "signed_in" {
-                    Text("Angemeldet als \(account.accountName)")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else if state == "disconnected" {
-                    Text("Nicht mehr mit dem Server verbunden")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
+        let value: String
+        if !usable {
+            value = "Zuerst unter Verbindungen den Server eintragen"
+        } else if state == "signed_in" {
+            value = "Angemeldet als \(account.accountName)"
+        } else if state == "disconnected" {
+            value = "Nicht mehr mit dem Server verbunden"
+        } else {
+            value = "Nicht angemeldet"
+        }
+        return NavigationLink(value: SettingsPage.account) {
+            SettingsRow(symbol: "person.crop.circle", title: "Konto", value: value)
         }
         .disabled(!usable)
         .accessibilityIdentifier("account-entry")
@@ -40,6 +33,9 @@ struct AccountEntry: View {
 /// can sign in again.
 struct AccountView: View {
     @ObservedObject var account: AccountController
+    /// The scanner of the settings; it takes the codes of Base too and sends
+    /// them to "Verbindungen". Nil: only codes of accounts, used here.
+    var scanner: CodeScanner?
     @State private var login = ""
     @State private var password = ""
     @State private var inviteCode = ""
@@ -88,7 +84,7 @@ struct AccountView: View {
         .sheet(isPresented: $scanning, onDismiss: {
             guard let text = scannedText else { return }
             scannedText = nil
-            account.scanned(text)
+            if let scanner { scanner.found(text) } else { account.scanned(text) }
         }) {
             ScanSheet(
                 title: "Code scannen",
@@ -96,7 +92,10 @@ struct AccountView: View {
                 foreignHint: AccountTexts.notAnAccountCode,
                 typeInstead: "Eine Einladung lässt sich stattdessen über „Einladungscode eingeben“ eintippen.",
                 forAccounts: true,
-                accept: { [account] text in account.isAccountCode(text) ? text : nil },
+                accept: { [account, scanner] text in
+                    if let scanner { return scanner.accept(text) }
+                    return account.isAccountCode(text) ? text : nil
+                },
                 found: { text in scannedText = text })
         }
         .alert(
@@ -118,7 +117,7 @@ struct AccountView: View {
             Button("Verwenden") { account.useScannedServer(question) }
             Button("Abbrechen", role: .cancel) { account.serverQuestion = nil }
         } message: { _ in
-            Text("Die Adresse wird unter „Server“ eingetragen.")
+            Text("Die Adresse wird unter „Verbindungen“ als Server eingetragen.")
         }
         .confirmationDialog(
             "Sollen deine Touren auf diesem iPhone bleiben?",

@@ -37,6 +37,26 @@ extension XCUIApplication {
         return waitForStatus("mini installed", timeout: 30) { $0.list("regions") == ["mini:1"] }
     }
 
+    /// Opens the settings through the "…" menu of the map.
+    func openSettings() {
+        buttons["map-settings"].tap()
+        let entry = buttons["open-settings"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertTrue(buttons["settings-done"].waitForExistence(timeout: 5))
+    }
+
+    /// From the open screen "Regionen" to "Einstellungen → Verbindungen".
+    func openConnectionsFromRegions() {
+        buttons["open-connections"].firstMatch.tap()
+        XCTAssertTrue(buttons["pair-scan"].waitForExistence(timeout: 5))
+    }
+
+    func closeSettings() {
+        buttons["settings-done"].tap()
+        XCTAssertTrue(buttons["settings-done"].waitForNonExistence(timeout: 5))
+    }
+
     func closeRegions() {
         buttons["regions-done"].tap()
         XCTAssertTrue(buttons["regions-done"].waitForNonExistence(timeout: 5))
@@ -145,7 +165,32 @@ final class RegionsUITests: XCTestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         XCTAssertTrue(message.label.contains("Desktop nicht erreichbar"), message.label)
         XCTAssertTrue(app.buttons["catalog-retry"].exists)
+        // The address itself stands under "Verbindungen", one tap away.
+        app.openConnectionsFromRegions()
         XCTAssertEqual(app.staticTexts["catalog-source"].label, "http://127.0.0.1:9/")
+        XCTAssertFalse(app.staticTexts["pair-status"].exists)
+    }
+
+    /// The settings begin with "Konto" and "Verbindungen", in this order.
+    func testSettingsStartWithAccountAndConnections() {
+        let app = XCUIApplication.selftest(withMini: true)
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.openSettings()
+
+        let account = app.descendants(matching: .any)["account-entry"]
+        let connections = app.descendants(matching: .any)["settings-connections"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        XCTAssertTrue(connections.exists)
+        XCTAssertLessThan(account.frame.minY, connections.frame.minY)
+        // Without a server "Konto" says where to begin.
+        XCTAssertTrue(account.label.contains("Zuerst unter Verbindungen den Server eintragen"), account.label)
+
+        connections.tap()
+        XCTAssertTrue(app.buttons["pair-scan"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["base-state"].label, "○ nicht verbunden")
+        XCTAssertEqual(app.staticTexts["server-state"].label, "○ nicht verbunden")
+        XCTAssertTrue(app.buttons["server-type"].exists)
+        app.closeSettings()
     }
 
     /// Review focus 3: a download that was stopped goes on where it was.
@@ -183,8 +228,10 @@ final class RegionsUITests: XCTestCase {
         // No address yet: nothing to read, nothing offered.
         let empty = app.waitForStatus("list without a catalog") { $0.int("catalog") == 0 }
         XCTAssertEqual(empty.int("catalog_error"), 0)
-        XCTAssertFalse(app.staticTexts["catalog-source"].exists)
+        XCTAssertTrue(app.staticTexts["regions-no-connection"].exists)
 
+        app.openConnectionsFromRegions()
+        XCTAssertFalse(app.staticTexts["catalog-source"].exists)
         app.buttons["source-type"].tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -193,7 +240,11 @@ final class RegionsUITests: XCTestCase {
 
         app.waitForStatus("catalog read") { $0.int("catalog") == 1 && $0.int("catalog_error") == 0 }
         XCTAssertEqual(app.staticTexts["catalog-source"].label, "http://\(host):\(port)/")
-        XCTAssertTrue(app.buttons["region-load-mini"].exists)
+        // An address without a pairing: the maps, no sending.
+        XCTAssertEqual(
+            app.staticTexts["base-state"].label, "◐ nur Karten – zum Senden den QR-Code in Base scannen")
+        app.closeSettings()
+        XCTAssertTrue(app.buttons["region-load-mini"].waitForExistence(timeout: 5))
     }
 
     /// The simulator has no camera: the scanner says so and leaves the way to type.
@@ -204,8 +255,9 @@ final class RegionsUITests: XCTestCase {
         let app = XCUIApplication.selftest(withMini: false)
         app.waitForStatus("map rendered") { $0.rendered }
         app.buttons["regions-hint-open"].tap()
+        app.openConnectionsFromRegions()
 
-        app.buttons["source-scan"].tap()
+        app.buttons["pair-scan"].tap()
 
         let hint = app.staticTexts["scan-unavailable"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))

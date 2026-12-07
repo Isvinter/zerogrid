@@ -116,7 +116,8 @@ struct MapScreen: View {
                     record: recording.active || recording.ended != nil || recording.choosingActivity
                         ? nil : { recording.requestStart() },
                     // During a recording "Foto" in the bar takes its place.
-                    camera: recording.active ? nil : { media.openCamera() })
+                    camera: recording.active ? nil : { media.openCamera() },
+                    settings: { regions.openSettings(nil) })
                 LocationButton(accuracy: controller.locationAccuracy, on: controller.locating) {
                     controller.toggleLocation()
                 }
@@ -316,6 +317,7 @@ private struct SelfTestStatus: View {
         parts.append("library=\(media.librarySaved)")
         parts.append("voice=\(media.voiceRecording ? 1 : 0)")
         parts.append("paired=\(transfer.base == nil ? 0 : 1)")
+        parts.append("source=\(regions.source.isEmpty ? "-" : regions.source)")
         parts.append("sending=\(transfer.sending ? 1 : 0)")
         let waypoints = plan.request.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
         if let first = waypoints.first {
