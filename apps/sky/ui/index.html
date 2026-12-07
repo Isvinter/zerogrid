@@ -33,11 +33,20 @@
         </div>
       </div>
 
+      <!-- One line of fixed height: the place of the thermal assistant. Until then the
+           most important of a missing permission, an interrupted recording, the landing
+           point. -->
+      <div id="assist" data-kind="empty">
+        <span id="assist-arrow" hidden>▲</span>
+        <span id="assist-text"></span>
+        <button id="assist-button" class="zg-btn" type="button" hidden></button>
+      </div>
+
       <div class="tiles">
         <div><b id="altitude">–</b><span>Höhe m</span></div>
         <div><b id="speed">–</b><span>km/h</span></div>
         <div><b id="course">–</b><span id="course-label">Kurs</span></div>
-        <div><b id="glide">–</b><span>GZ</span></div>
+        <div><b id="glide">–</b><span>Gleitzahl</span></div>
         <div><b id="wind">–</b><span id="wind-label">Wind km/h</span></div>
       </div>
 

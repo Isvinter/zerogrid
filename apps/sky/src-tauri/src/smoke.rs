@@ -93,6 +93,7 @@ pub fn maybe_run(app: &AppHandle) {
             );
         }
         std::thread::sleep(run_time() / 2);
+        check_instruments(&window);
         // Visit the map so that errors in creating it are caught as well.
         let _ = window.eval("document.querySelector('[data-page=map]').click()");
         std::thread::sleep(run_time() / 2);
@@ -166,6 +167,10 @@ pub fn maybe_run(app: &AppHandle) {
              (document.getElementById('wind-box').hidden ? '' : \
               document.getElementById('wind-box').innerText.replace(/\\s+/g, ' ').trim()) + '|' + \
              FlightMap.landingCount() + \
+             '\\nassist: ' + document.getElementById('assist').dataset.kind + ' | ' + \
+             document.getElementById('assist-text').innerText + ' | arrow ' + \
+             (document.getElementById('assist-arrow').hidden ? 'none' : \
+              document.getElementById('assist-arrow').style.transform) + \
              '\\nflight phase: ' + (lastFlight ? lastFlight.phase + ' · ' + \
               (lastFlight.flightS == null ? '–' : Math.round(lastFlight.flightS) + ' s') : 'none') + \
              '\\ntakeoff detected: ' + (document.querySelectorAll('#flights .flight').length === 0 ? 'no flight' : \
@@ -381,6 +386,51 @@ pub fn smoke_note(text: String) {
     if enabled() && !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         println!("{text}");
     }
+}
+
+/// The instruments while the flight runs: the assist row between the vario and the
+/// tiles keeps its height whatever it shows, a missing permission stands in it, and the
+/// long boxes stay away during the flight.
+fn check_instruments(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const height = () => Math.round($("assist").getBoundingClientRect().height);
+          const line = () => $("assist").dataset.kind + " | " + $("assist-text").textContent +
+            " | height " + height();
+          const now = line();
+          const order = [...$("page-instruments").children]
+            .map((child) => child.id || child.className).join(", ");
+          const labels = [...document.querySelectorAll(".tiles span")]
+            .map((label) => label.textContent).join(", ");
+          const real = lastPermissions;
+          lastPermissions = { location: "denied", preciseLocation: true, motion: "authorized" };
+          showAssist();
+          const denied = line() + " | button " + $("assist-button").textContent;
+          const boxes = "interrupted " + ($("interrupted").offsetParent === null) +
+            " permissions " + ($("permissions").offsetParent === null);
+          lastPermissions = null;
+          const landing = lastLanding;
+          lastLanding = null;
+          showAssist();
+          const empty = height();
+          lastPermissions = real;
+          lastLanding = landing;
+          showAssist();
+          await wait(50);
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "assist now: " + now +
+            "\nassist: " + denied +
+            "\nassist height while empty: " + empty +
+            "\norder: " + order +
+            "\ntile labels: " + labels +
+            "\nboxes hidden while running: " + boxes +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "instruments check failed: " + error }));"##,
+    );
+    wait_for_note(Duration::from_secs(10), "instruments report");
 }
 
 /// Goes through "Einstellungen → Konto / Verbindungen" while the flight runs: the two

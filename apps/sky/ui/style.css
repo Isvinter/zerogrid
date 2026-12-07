@@ -192,16 +192,54 @@ body {
   font-size: 18px;
   font-weight: 600;
 }
+/* The assist row: always the same height, so nothing below it moves in flight. */
+#assist {
+  flex: none;
+  height: 56px;
+  margin-top: 10px;
+  padding: 0 4px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-left: 4px solid transparent;
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#assist[data-kind="permission"] {
+  border-left-color: var(--sink);
+}
+#assist-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#assist-arrow {
+  flex: none;
+  width: 24px;
+  text-align: center;
+  font-size: 20px;
+  line-height: 1;
+}
+#assist-button {
+  flex: none;
+  min-height: 40px;
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--ink);
+}
 .tiles {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 8px;
-  margin: 14px 0;
+  margin: 10px 0 14px;
   text-align: center;
 }
 .tiles div {
-  border: 2px solid var(--ink);
-  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--zg-radius-tile);
   padding: 8px 2px;
   min-width: 0;
 }
@@ -214,13 +252,22 @@ body {
 }
 .tiles span {
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 #toggle {
   width: 100%;
   min-height: 60px;
   font-size: 20px;
+  border-radius: var(--zg-radius-tile);
+}
+/* "Start" is the one main action; "Stopp" stays neutral. */
+#toggle.primary {
+  color: var(--zg-on-accent);
+  background: var(--zg-accent);
+  border-color: var(--zg-accent);
 }
 #recording {
   margin-top: 8px;

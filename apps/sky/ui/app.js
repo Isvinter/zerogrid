@@ -127,11 +127,58 @@ function render(status) {
   renderGlide(status?.glideRatio ?? null);
   renderWind(status?.wind ?? null);
   FlightMap.setLanding(status?.landing ?? null);
+  lastLanding = status?.landing ?? null;
+  lastCourseFix = fix ?? null;
+  showAssist();
 
   renderRecording(status?.recording ?? null, status?.flight ?? null);
   renderWarnings(status?.airspaceWarnings ?? []);
   if (activePage === "settings") renderSensors(status);
 }
+
+// ---- Assist row ----
+//
+// One line of fixed height between the vario and the tiles: the place of the thermal
+// assistant. Until it exists the line shows the most important of a missing permission,
+// an interrupted recording and the landing point (SkyLogic.assistLine). The long boxes
+// below the tiles say the same in full, but only on the ground: in flight the tiles
+// keep their place.
+
+let lastPermissions = null; // the answer of "permissions", or null
+let interruptedShown = false; // the last recording ended unexpectedly, not yet dismissed
+let lastLanding = null; // the landing point of the last status, or null
+let lastCourseFix = null; // the fix of the last status, or null
+
+function showAssist() {
+  const line = SkyLogic.assistLine({
+    permission: lastPermissions,
+    interrupted: interruptedShown,
+    landing: lastLanding,
+    fix: lastCourseFix,
+  });
+  const row = $("assist");
+  // Called five times a second: touch the page only when something changed.
+  const shown = JSON.stringify(line);
+  if (row.dataset.shown !== shown) {
+    row.dataset.shown = shown;
+    row.dataset.kind = line.kind;
+    $("assist-text").textContent = line.text;
+    $("assist-button").hidden = line.button === null;
+    $("assist-button").textContent = line.button ?? "";
+    $("assist-arrow").hidden = line.arrowDeg === null;
+    $("assist-arrow").style.transform = line.arrowDeg === null ? "" : `rotate(${line.arrowDeg}deg)`;
+  }
+  $("interrupted").hidden = running || !interruptedShown;
+  $("permissions").hidden = running || $("permission-problems").childElementCount === 0;
+}
+
+$("assist-button").addEventListener("click", () => {
+  if ($("assist").dataset.kind === "interrupted") {
+    hideInterrupted();
+  } else {
+    invoke("open_settings").catch((error) => console.warn("open_settings", error));
+  }
+});
 
 // ---- Glide ratio and wind (estimated in Rust; shown here) ----
 
@@ -354,6 +401,7 @@ function setRunning(value) {
   $("alert-near").disabled = !running;
   $("alert-alarm").disabled = !running;
   showSendState();
+  showAssist();
   if (!running) {
     testTone = null;
     showTestTone();
@@ -375,8 +423,9 @@ async function toggle() {
     } else {
       const info = await invoke("start");
       FlightMap.clearTrack();
+      // A new start is the answer to the note about the last recording.
+      interruptedShown = false;
       setRunning(true);
-      $("interrupted").hidden = true;
       const s = info.sensors;
       $("info").textContent = s.native
         ? `Barometer: ${s.altimeter ? "ja" : "NEIN"} · Bewegung: ${s.motion ? "ja" : "NEIN"} · ` +
@@ -434,7 +483,8 @@ function permissionProblems(p) {
 async function checkPermissions() {
   let problems = [];
   try {
-    problems = permissionProblems(await invoke("permissions"));
+    lastPermissions = await invoke("permissions");
+    problems = permissionProblems(lastPermissions);
   } catch (error) {
     console.warn("permissions", error);
   }
@@ -447,7 +497,7 @@ async function checkPermissions() {
       return item;
     }),
   );
-  $("permissions").hidden = problems.length === 0;
+  showAssist();
 }
 
 $("open-settings").addEventListener("click", () => {
@@ -490,11 +540,13 @@ async function checkInterrupted() {
     text += "Es wurde keine Position aufgezeichnet.";
   }
   $("interrupted-text").textContent = text;
-  $("interrupted").hidden = false;
+  interruptedShown = true;
+  showAssist();
 }
 
 function hideInterrupted() {
-  $("interrupted").hidden = true;
+  interruptedShown = false;
+  showAssist();
   invoke("dismiss_interrupted_session").catch((error) => console.warn(error));
 }
 
