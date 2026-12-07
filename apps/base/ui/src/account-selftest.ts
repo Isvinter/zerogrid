@@ -154,8 +154,12 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const header = $("view-title").parentElement!.getBoundingClientRect();
       const placed = menu.left > title.left && Math.abs(menu.right - header.right) < 1 && menu.top < title.bottom;
       report.layout_problems = layoutProblems();
+      // "Zurück" of the section is its own button, not the link of the sign-in page.
+      const back = document.querySelector<HTMLElement>("#view-account .zg-back")!;
+      const backShown = back.offsetParent !== null;
       return (
         placed &&
+        backShown &&
         (report.layout_problems as string[]).length === 0 &&
         !$("view-account").hidden &&
         rows.length === 1 &&
@@ -219,6 +223,13 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
 
     await run("kim_without_claim", async () => {
       const asked = questions;
+      clickElement($("account-invite"));
+      await until("invitation form", () => !$("account-invite-form").hidden);
+      // The link back to the known accounts, and the form again.
+      const back = document.querySelector<HTMLElement>("#account-gate .gate-links button[data-i18n='account.back']")!;
+      await until("link back", () => !back.hidden, 5000);
+      clickElement(back);
+      await until("known accounts", () => !$("account-unlock-part").hidden && back.hidden === true);
       clickElement($("account-invite"));
       await until("invitation form", () => !$("account-invite-form").hidden);
       await redeem(kimCode, kimPassword);

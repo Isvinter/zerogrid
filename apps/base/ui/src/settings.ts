@@ -26,7 +26,7 @@ export class SettingsOverview {
     $("settings-account").addEventListener("click", () => host.open("account"));
     $("settings-connections").addEventListener("click", () => host.open("connections"));
     $("connections-back").addEventListener("click", () => host.back());
-    $("account-back").addEventListener("click", () => host.back());
+    $("account-section-back").addEventListener("click", () => host.back());
     this.setAccount("");
     this.setConnections({ state: "off", text: "" }, { state: "off", text: "" });
   }

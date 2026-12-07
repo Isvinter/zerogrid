@@ -639,6 +639,13 @@ async function connectionsSelfTest(): Promise<void> {
     report.rows_first_in_view = el("view-settings").firstElementChild === el("settings-overview");
     report.account_row = text("settings-account-value");
 
+    // Nobody is signed in: "Konto" leads to the server, which offers to sign in.
+    clickElement(el("settings-account"));
+    await until("a section", () => Boolean(el("view-settings").hidden));
+    report.account_row_opens = !el("view-connections").hidden && Boolean(el("view-account").hidden);
+    clickElement(el("connections-back"));
+    await until("back in settings", () => !el("view-settings").hidden);
+
     clickElement(el("settings-connections"));
     await until("section connections", () => !el("view-connections").hidden);
     report.title = text("view-title");
@@ -699,6 +706,8 @@ async function connectionsSelfTest(): Promise<void> {
     report.ok =
       JSON.stringify(report.first_rows) === JSON.stringify(["Konto", "Verbindungen"]) &&
       report.rows_first_in_view === true &&
+      report.account_row === "Nicht angemeldet" &&
+      report.account_row_opens === true &&
       report.title === "Verbindungen" &&
       report.settings_pressed === "true" &&
       JSON.stringify(report.cards) ===

@@ -66,3 +66,16 @@ Neubau des Kerns gebraucht; ein Fund zur Benennung in Base (siehe „Funde am Ge
    Code, aber die beiden Namen liegen zu nah beieinander. Vorschlag für einen späteren
    Meilenstein: deutlicher benennen oder im Dialog sagen, wofür der Code ist (Konto für unterwegs
    / Senden an Base im Heimnetz).
+
+## Nachtrag auf Linux (End-Check)
+
+1. **Prüfung 7 (c) „ohne Konto“ nachgeholt: bestanden.** Base mit leerem Datenordner: Die Zeile
+   „Konto“ zeigt „Nicht angemeldet“ und öffnet „Verbindungen“. Der Selbsttest
+   `OUTDOOR_SELFTEST_CONNECTIONS` prüft das jetzt mit.
+2. **Fehler in Base gefunden und behoben: doppelte Kennung `account-back`.** Der neue Knopf
+   „Zurück“ im Abschnitt „Konto“ trug dieselbe Kennung wie der Link „Zurück“ der Anmeldeseite.
+   Folge: Der Knopf im Abschnitt war versteckt, sobald die Anmeldeseite bei den bekannten Konten
+   stand, und der Link der Anmeldeseite (von „Anderes Konto“ oder „Einladung“ zurück zu den
+   bekannten Konten) erschien nie. Der Knopf im Abschnitt heißt jetzt `account-section-back`; der
+   Selbsttest `OUTDOOR_SELFTEST_ACCOUNTS` prüft beide (vorher rot, jetzt grün). Am Gerät fiel
+   das nicht auf, weil die Seitenleiste auch ohne „Zurück“ weiterführt.
