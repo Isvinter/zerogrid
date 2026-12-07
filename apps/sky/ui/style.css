@@ -461,47 +461,70 @@ body {
 }
 
 /* ---- Flights ---- */
-.flight {
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  padding: 10px;
-  margin-bottom: 10px;
-}
-.flight-title {
-  font-size: 18px;
-  font-weight: 800;
-}
-.flight-facts,
-.flight-send-status,
+/* The rows are the shared `.zg-list-row`; here only what Sky adds. */
 .flight-states {
-  margin: 2px 0 8px;
+  margin: 0 0 8px;
   color: var(--muted);
   font-size: 14px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
-.flight .issues {
+.flight-states .flight-sync {
+  font-weight: 600;
+}
+.zg-list-body .hint {
+  margin: 0 0 8px;
+}
+.zg-list-body .flight-delete-hint {
+  margin: 8px 0 0;
+}
+.zg-list-body .issues {
   margin: 4px 0 8px;
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.flight .button {
-  min-height: 44px;
+.zg-list-body details {
+  margin-bottom: 8px;
+}
+.zg-list-progress progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin-bottom: 4px;
+  accent-color: var(--zg-accent);
+}
+.zg-list-progress .button {
+  width: 100%;
+  margin-top: 8px;
+}
+.flight-sync[data-state="problem"] {
+  color: var(--zg-danger);
+  border-color: var(--zg-danger);
 }
 
-/* ---- Sending to ZeroGrid Base ---- */
+/* ---- Flights: sending to Base, the synchronisation, or where to set them up ---- */
 #send-box {
   margin-bottom: 14px;
 }
-#send-box .button {
-  min-height: 44px;
+#send-box .row {
+  margin-bottom: 8px;
 }
 #send-progress progress {
   width: 100%;
-  height: 12px;
+  height: 10px;
+  accent-color: var(--zg-accent);
+}
+#send-progress-text {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#flights-setup .button {
+  width: 100%;
   margin-top: 8px;
-  accent-color: var(--ink);
+}
+#flights-sync {
+  font-size: 14px;
+  font-weight: 600;
 }
 /* ---- Flights and settings: the shared look ----
    Read on the ground, so they take the colours of the family. Sky's own names point to
@@ -690,16 +713,6 @@ body {
 #account-question p {
   margin: 0 0 8px;
 }
-.flight-sync {
-  margin-left: 8px;
-}
-.flight-sync[data-state="problem"] {
-  color: var(--ink);
-}
-.flight-sync[data-state="not_synced"] {
-  text-decoration: underline dotted;
-  cursor: pointer;
-}
 
 /* ---- Settings ---- */
 /* Three fixed levels: group (h2, with a rule above), section (h3), setting text (16px). */
@@ -813,15 +826,6 @@ td.bad {
 }
 
 /* ---- Regions ---- */
-.region progress {
-  width: 100%;
-  height: 12px;
-  accent-color: var(--ink);
-}
-.region-hidden .flight-title,
-.region-hidden .flight-facts {
-  opacity: 0.5;
-}
 #regions-message:empty {
   display: none;
 }

@@ -100,7 +100,11 @@ pub fn maybe_run(app: &AppHandle) {
         // The flight list, then the first flight on the map.
         let _ = window.eval("document.querySelector('[data-page=flights]').click()");
         std::thread::sleep(Duration::from_secs(1));
-        let _ = window.eval("document.querySelector('.flight .button')?.click()");
+        // A tap opens the row, its first action shows the flight.
+        let _ = window.eval(
+            "document.querySelector('#flights .zg-list-head')?.click(); \
+             document.querySelector('#flights .zg-list-actions .button')?.click()",
+        );
         std::thread::sleep(Duration::from_secs(1));
         // Tap the middle of the map like a user would, with following on (the map moves
         // under the finger). The events go to whatever lies on top there, as with a real
@@ -150,8 +154,12 @@ pub fn maybe_run(app: &AppHandle) {
         if let Some(code) = pair_code() {
             pair_and_send(&window, &code);
         }
+        let with_account = account.is_some();
         if let (Some(address), Some((login, password))) = (env_address(SERVER_ENV_VAR), account) {
             account_round_trip(&app, &window, &address, &login, &password);
+        }
+        if pair_code().is_none() && !with_account {
+            check_lists(&window);
         }
         let _ = window.eval(
             "window.__TAURI__.core.invoke('smoke_report', { text: \
@@ -386,6 +394,60 @@ pub fn smoke_note(text: String) {
     if enabled() && !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         println!("{text}");
     }
+}
+
+/// Stops the flight and goes through the list of flights without Base and account: the
+/// sentence that leads to "Verbindungen", a row that opens on a tap and stays open when
+/// the list is drawn again, and a delete button that is not armed after that.
+fn check_lists(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const visible = (element) => element !== null && element.offsetParent !== null;
+          if ($("toggle").textContent === "Stopp") $("toggle").click();
+          await wait(1500);
+          document.querySelector("[data-page=flights]").click();
+          await wait(1000);
+          const setup = (visible($("flights-setup")) ? $("flights-setup").innerText.replace(/\s+/g, " ").trim() : "(hidden)") +
+            " | send button " + visible($("send-new")) + " | sync line " + visible($("flights-sync"));
+          const row = () => document.querySelector("#flights .zg-list-row");
+          const head = () => row().querySelector(".zg-list-head");
+          const state = () => "buttons in head " + head().querySelectorAll("button").length +
+            " marks " + head().querySelectorAll(".zg-list-mark").length +
+            " expanded " + head().getAttribute("aria-expanded");
+          const actions = () => [...row().querySelectorAll(".zg-list-actions .button")]
+            .filter(visible).map((button) => button.textContent).join(", ");
+          const before = state() + " actions [" + actions() + "]";
+          head().click();
+          await wait(100);
+          const opened = state() + " actions [" + actions() + "]";
+          await loadFlights();
+          const redrawn = head().getAttribute("aria-expanded");
+          const remove = () => [...row().querySelectorAll(".button")].find((b) => b.textContent.includes("öschen"));
+          remove().click();
+          const armed = remove().textContent;
+          await loadFlights();
+          const afterRedraw = remove().textContent + " (flights " + document.querySelectorAll("#flights .zg-list-row").length + ")";
+          head().click();
+          await wait(100);
+          const closed = head().getAttribute("aria-expanded");
+          $("flights-open-connections").click();
+          await wait(300);
+          const open = [...document.querySelectorAll("#page-settings .subpage")]
+            .filter((page) => !page.hidden).map((page) => page.id).join(",");
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "flights setup: " + setup +
+            "\nflight row: " + before + " -> " + opened +
+            "\nstill expanded after redraw: " + redrawn +
+            "\ndelete: " + armed + " -> after redraw: " + afterRedraw +
+            "\nsecond tap closes: " + closed +
+            "\nopens connections: " + open + " page " + activePage +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "lists check failed: " + error }));"##,
+    );
+    wait_for_note(Duration::from_secs(15), "lists report");
 }
 
 /// The instruments while the flight runs: the assist row between the vario and the
@@ -1103,8 +1165,10 @@ fn download_region(window: &tauri::WebviewWindow, field: &str, address: &str) {
     ));
     std::thread::sleep(Duration::from_secs(3));
     let _ = window.eval(
-        "[...document.querySelectorAll('#regions .button')] \
-         .find((b) => b.textContent === 'Laden' || b.textContent === 'Aktualisieren')?.click()",
+        "const load = [...document.querySelectorAll('#regions .button')] \
+           .find((b) => b.textContent === 'Laden' || b.textContent === 'Aktualisieren'); \
+         load?.closest('.zg-list-row').querySelector('.zg-list-head').click(); \
+         load?.click()",
     );
     wait_for_download_end(&ended);
 }
@@ -1223,9 +1287,30 @@ fn report_regions(window: &tauri::WebviewWindow) {
           const list = await window.__TAURI__.core.invoke("map_regions", { catalog: true });
           document.querySelector("[data-page=settings]").click();
           document.getElementById("settings-maps")?.click();
-          await new Promise((done) => setTimeout(done, 1500));
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          await wait(1500);
+          // Each row: its one mark and the actions it opens. Then "Ausblenden" and back.
+          const described = () => [...document.querySelectorAll("#regions .region")].map((row) =>
+            row.querySelector(".zg-list-title").textContent +
+            " [" + (row.querySelector(".zg-list-mark")?.textContent ?? "no mark") + "] " +
+            [...row.querySelectorAll(".zg-list-actions .button")].map((b) => b.textContent).join("/")).join(" | ");
+          const rowsBefore = described();
+          const action = (label) => [...document.querySelectorAll("#regions .zg-list-actions .button")]
+            .find((b) => b.textContent === label);
+          let hiding = "(no installed region)";
+          if (action("Ausblenden")) {
+            action("Ausblenden").closest(".zg-list-row").querySelector(".zg-list-head").click();
+            action("Ausblenden").click();
+            await wait(2500);
+            hiding = described();
+            action("Einblenden")?.click();
+            await wait(2500);
+            hiding += " -> " + described();
+          }
           window.__TAURI__.core.invoke("smoke_note", { text:
-            "server field: " + $("set-map-server").value +
+            "region rows: " + rowsBefore +
+            "\nhidden and back: " + hiding +
+            "\nserver field: " + $("set-map-server").value +
             "\nregion list: source=" + JSON.stringify(list.source) +
             " catalogError=" + JSON.stringify(list.catalogError) +
             " serverSource=" + JSON.stringify(list.serverSource) +

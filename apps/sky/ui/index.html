@@ -104,9 +104,11 @@
     <!-- Recorded flights -->
     <section id="page-flights" class="page">
       <h2>Flüge</h2>
+      <!-- How the flights get away from here: to Base, to the account, or where to set
+           that up. -->
       <div id="send-box">
         <div class="row">
-          <button id="send-new" class="button primary">Mit Base koppeln</button>
+          <button id="send-new" class="button primary" hidden>Neue an Base senden</button>
           <button id="cancel-send" class="button" hidden>Abbrechen</button>
         </div>
         <div id="send-progress" hidden>
@@ -114,6 +116,11 @@
           <div id="send-progress-text" class="flight-facts"></div>
         </div>
         <p id="send-message" class="hint"></p>
+        <p id="flights-sync" class="hint" hidden></p>
+        <div id="flights-setup" hidden>
+          <p class="hint">Zum Senden an Base oder zum Abgleich mit dem Server eine Verbindung einrichten.</p>
+          <button id="flights-open-connections" class="button" type="button">Verbindungen öffnen</button>
+        </div>
       </div>
       <div id="flights-message" class="hint"></div>
       <div id="flights"></div>
