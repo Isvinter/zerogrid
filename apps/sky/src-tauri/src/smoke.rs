@@ -429,6 +429,15 @@ fn check_connections(window: &tauri::WebviewWindow) {
           }
           const stateAfter = $("base-state").textContent;
           const lockedWhileRunning = $("toggle").textContent === "Stopp" ? $("pair-base").disabled : "not running";
+          // A pairing code that arrives during the flight (the scanner of "Konto" is not
+          // locked): refused with a sentence, Base is not asked.
+          let pairWhileRunning = "not running";
+          if ($("toggle").textContent === "Stopp") {
+            await handleScanned({ kind: "pair", code: "zerogrid://pair?v=1&a=http://192.0.2.1:8765/&b=x&d=y&k=z", message: null });
+            pairWhileRunning = $("pairing-message").textContent + " [paired: " +
+              ((await invoke("paired_base")) !== null) + "]";
+            $("pairing-message").textContent = "";
+          }
           // A code for an account, scanned here, belongs to "Konto".
           handleScanned({ kind: "account", code: "zerogrid://invite?v=1&code=ABCDEFGHJKLM", message: null });
           await wait(300);
@@ -448,6 +457,7 @@ fn check_connections(window: &tauri::WebviewWindow) {
             "\nbase state: " + stateBefore + " -> maps only: " + mapsOnly + " -> " + stateAfter +
             "\nserver state: " + $("server-state").textContent +
             "\npair button locked while running: " + lockedWhileRunning +
+            "\npair code while running: " + pairWhileRunning +
             "\naccount code passed on: " + passedOn +
             "\nforeign code: " + refused +
             "\nback to the overview: " + back +

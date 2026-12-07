@@ -766,6 +766,16 @@ Konsequenzen schon jetzt:
 > die neue Crate `sky-sync` hält Konto und Stand in eigenen Dateien (`sync`, nicht im Backup) und
 > ist das Lager über dem Flug-Ordner. Der Server bleibt unverändert. Übergabe für den Test auf Mac
 > und iPhone: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md`.
+>
+> **Stand (2026-12-07):** UI-Runde aller drei Apps, Entwurf
+> `docs/superpowers/specs/2026-12-07-ui-runde-design.md`, vier Meilensteine (Grundlage → Sky →
+> Base → Trail). Meilenstein 1 (Plan
+> `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-1-grundlage.md`): eine Wertequelle
+> `design/tokens.json` mit erzeugten Dateien für Base, Sky und Trail; „Konto“ und „Verbindungen“
+> oben in den Einstellungen aller drei Apps; Base zeigt nur noch einen QR-Code („Gerät verbinden“),
+> der koppelt und am Gerät die Adresse für die Karten setzt (`pair_with_base` im Kern, nach
+> bestätigter Kopplung). Kein neues Schema, der Server bleibt unverändert. Übergabe für den Test
+> auf Mac und iPhone: `docs/superpowers/plans/2026-12-07-uebergabe-ui-grundlage-mac.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

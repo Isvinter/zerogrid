@@ -458,6 +458,31 @@ Festlegung (Claude): beides in diesem Meilenstein.
 - Aufteilung der unteren Blattstufe in Trail, wenn es eng wird.
 - Animationen: sparsam, nichts in der Flugansicht.
 
+## Beim Planen von Meilenstein 1 ergänzt
+
+Beim Planen und Bauen der Grundlage entschieden (Claude), zum Gegenlesen:
+
+1. **Der Code setzt die Adresse erst nach bestätigter Kopplung.** Ein abgelaufener oder
+   abgelehnter Code ändert nichts. Kann die Adresse danach nicht gespeichert werden, bleibt die
+   Kopplung trotzdem bestehen.
+2. **Eine gescannte reine Adresse zählt nur mit `http://` oder `https://`.** Getippt genügt
+   weiter `192.168.178.20:8765`.
+3. **Base, Zeile „Konto“ ohne Anmeldung** führt zu „Verbindungen“, weil dort die Anmeldung am
+   Server steht. Der Zustand am Server heißt „● verbunden · … frei“ (vorher „✓ …“) und ohne
+   Adresse „○ nicht verbunden“. „Gerät verbinden“ ist auch bei ausgeschalteter Freigabe da und
+   schaltet sie ein.
+4. **Sky:** „QR-Code in Base scannen“ bleibt auch gekoppelt sichtbar (ein neuer Scan koppelt neu)
+   und ist wie „Verbindung aufheben“ gesperrt, solange Sky läuft oder sendet. „Konto“ zeigt die
+   Anmeldung auch für eine gescannte Einladung, wenn noch kein Server eingetragen ist; antwortet
+   der Server nicht, steht dort „Server nicht erreichbar.“.
+5. **Trail:** Die Einstellungen sind ein eigener Schirm über „…“ → „Einstellungen“ und über das
+   Zahnrad in „Regionen“. „Regionen“ zeigt keine Adressen mehr, nur „Verbindungen öffnen“.
+   Antwortet Base gerade nicht (unterwegs der Normalfall), steht in der Karte „○ gerade nicht
+   erreichbar“ in gedämpfter Farbe, nicht in Rot. „An Base senden“ ohne Kopplung öffnet
+   „Verbindungen“ statt direkt die Kamera.
+6. **Selbsttests von Base** geben auf Port 38765 frei, damit eine daneben laufende Base nicht
+   stört.
+
 ## Festlegungen (Claude)
 
 1. Reihenfolge Grundlage → Sky → Base → Trail.

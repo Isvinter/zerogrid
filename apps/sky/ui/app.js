@@ -691,6 +691,7 @@ const SEND_STATUS = {
 };
 
 const WHILE_RUNNING = "Senden geht nur, wenn Sky gestoppt ist.";
+const PAIR_WHILE_RUNNING = "Verbinden geht nur, wenn Sky gestoppt ist und nicht sendet.";
 
 /** The text for an error from Rust: a code gets its text, a sentence stays as it is. */
 function transferErrorText(error, failed = "Senden fehlgeschlagen") {
@@ -996,6 +997,11 @@ async function handleScanned(scan) {
   if (scan.kind === "map") {
     $("set-map-source").value = scan.code;
     await connectMapSource();
+    return;
+  }
+  // Like sending: not during a flight. The scanner of "Konto" is open then.
+  if (running || sending) {
+    $("pairing-message").textContent = PAIR_WHILE_RUNNING;
     return;
   }
   try {

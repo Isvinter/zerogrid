@@ -72,10 +72,14 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   Auch die Flüge stehen hier: IGC-Dateien importieren, Flüge von Hand eintragen, nach „Flüge“ und
   Zeitraum filtern, Summe ansehen (siehe [Flugbuch](#flugbuch)).
 - **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
-  herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen und
-  Routen im Heimnetz freigeben (siehe [Im Heimnetz freigeben](#im-heimnetz-freigeben)), Regionen
+  herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen
   auf den eigenen Server veröffentlichen (siehe
   [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)).
+- **Einstellungen** – oben **Konto** und **Verbindungen**, an derselben Stelle wie in Trail und
+  Sky. „Verbindungen“ hat zwei Karten: **Server** (Adresse, Schlüssel, Zustand) und **Geräte im
+  Heimnetz** (Freigabe, „Gerät verbinden“, gekoppelte Geräte; siehe
+  [Im Heimnetz freigeben](#im-heimnetz-freigeben)). Jede Karte sagt in einem Satz, wofür sie da
+  ist, und zeigt ihren Zustand („● verbunden“, „○ nicht verbunden“).
 - **Einstellungen → Werkzeuge**
   - **Aufzeichnung → Start / Pause / Fortsetzen / Stopp.** Jeder Punkt wird sofort
     gespeichert. Wird die App während einer Aufzeichnung beendet, bietet sie beim nächsten
@@ -127,12 +131,13 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_BUILD_SCRIPT=<datei>` | anderes Bauskript (Tests, z. B. `crates/region-builder/tests/fixtures/fake-build.sh`) |
 | `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
 | `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
-| `OUTDOOR_SELFTEST_SHARE=1` | schaltet „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
-| `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Karten → Server**: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
-| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät koppeln“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
-| `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Karten → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), das Menü, **Konto** (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
+| `OUTDOOR_SELFTEST_CONNECTIONS=1` | prüft mit echten Mausereignissen den Aufbau der Einstellungen: oben „Konto“ und „Verbindungen“, die zwei Karten mit ihren Sätzen, „Gerät verbinden“ bei ausgeschalteter Freigabe (schaltet sie ein und öffnet den Code), die Zustände in Karte und Übersicht und dass es den QR-Code mit der bloßen Adresse nicht mehr gibt. Gibt das Ergebnis als JSON aus, beendet die App. Die Selbsttests geben auf Port 38765 frei, damit eine daneben laufende Base auf 8765 nicht stört |
+| `OUTDOOR_SELFTEST_SHARE=1` | schaltet unter „Einstellungen → Verbindungen“ „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
+| `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Einstellungen → Verbindungen → Server** und die Regionsliste unter „Karten“: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
+| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät verbinden“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Einstellungen → Verbindungen → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), das Menü, **Konto** (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
 | `OUTDOOR_SELFTEST_SYNC=<adresse>` | mit `OUTDOOR_SELFTEST_SYNC_CODE=<einladung für alex>` (ein Server mit Konten und Abgleich): prüft den [Abgleich](#abgleich) mit einem zweiten Gerät, einer zweiten App der Art Trail im Unterordner `peer` des Datenordners, die sich mit dem im Test getippten Passwort am selben Konto anmeldet. Mit echten Maus- und Tastatureingaben: Adresse eintragen und Einladung einlösen, **Konto** zeigt „Noch nicht abgeglichen“ oder „✓ abgeglichen …“; eine Tour mit Foto vom zweiten Gerät erscheint ohne Neuladen mit dem Zeichen „Am Server“, das Foto ist kurz danach zu sehen; Umbenennen und eine neue Notiz in Base kommen beim zweiten Gerät an; benennt das zweite Gerät die Tour um, während in Base in ihre Notiz getippt wird, ändert sich der Name, und der getippte Text bleibt mit Cursor und Fokus (und kommt danach beim zweiten Gerät an); löscht es die Tour, verschwindet sie mit dem Hinweis „Diese Tour wurde auf einem anderen Gerät gelöscht.“; „Jetzt abgleichen“ (danach „✓ abgeglichen gerade eben“); zuletzt eine Tour in Base anlegen, bis sie am Server ist, und „Dieses Konto von diesem Rechner entfernen“, erst mit falschem Passwort („Passwort falsch“), dann mit dem richtigen: Base ist ohne Konto, die Liste leer, und das zweite Gerät hat die Tour. In diesem Test gleichen beide jede Sekunde ab statt alle 5 Minuten. Das Ergebnis (JSON) enthält weder Adresse noch Code noch Passwort; die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_SYNC=127.0.0.1:18773 OUTDOOR_SELFTEST_SYNC_CODE="$C" …` (siehe [Abgleich](#abgleich)). Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto** mit dem Stand, mit zusätzlich `OUTDOOR_SELFTEST_SYNC_SHOT=tours` eines der Tourliste mit den Zeichen |
-| `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät koppeln“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
+| `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät verbinden“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
 
 ## Touren
@@ -349,14 +354,16 @@ bietet Base sie weiter an; iPhone und Sky haben ihren eigenen Schalter.
 
 ### Im Heimnetz freigeben
 
-**Karten → Im Heimnetz freigeben** startet einen kleinen Server, der die installierten
+**Einstellungen → Verbindungen → Geräte im Heimnetz**: Der Schalter „Im Heimnetz freigeben“ startet einen kleinen Server, der die installierten
 Regionen und die gespeicherten Routen ausliefert. Ohne gekoppeltes Gerät und ohne offene
 Kopplung ist das alles: nur lesen, nur `GET`. Mit einem gekoppelten Gerät oder einer offenen
 Kopplung nimmt er außerdem Touren und Flüge von diesem Gerät an, siehe
 [Touren von Trail empfangen](#touren-von-trail-empfangen). Er lauscht auf
 allen Schnittstellen auf dem Port aus dem Feld **Port** (Standard 8765, nur bei ausgeschaltetem
-Schalter änderbar; ein geänderter Port wird gespeichert). Die App zeigt die Adresse als Text und
-als QR-Code; hat der Rechner mehrere Heimnetz-Adressen, lässt sich die gezeigte wählen. Lässt die
+Schalter änderbar; ein geänderter Port wird gespeichert). Die App zeigt die Adresse als Text;
+hat der Rechner mehrere Heimnetz-Adressen, lässt sich die gezeigte wählen. Einen QR-Code gibt es
+nur noch einen: den von **Gerät verbinden**. Er koppelt das Gerät und trägt dort zugleich diese
+Adresse für Karten und Routen ein. Wer nur Karten laden will, tippt die Adresse am Gerät ein. Lässt die
 Firewall den Port nicht durch, nennt die App den passenden Befehl, z. B.
 `sudo ufw allow from 192.168.x.0/24 to any port 8765 proto tcp`. Ist der Port belegt, bleibt der
 Schalter aus. Schalter aus oder App beenden stoppt den Server sofort, auch laufende Downloads.
@@ -368,9 +375,13 @@ Base nimmt Touren von gekoppelten Geräten an: von Trail auf dem iPhone (siehe [
 vom Testprogramm `tour-send` (siehe unten). Von Sky nimmt es Flüge an, siehe **Flüge von Sky**
 weiter unten; `tour-send --sky` sendet wie Sky.
 
-**Einrichten:** Unter **Karten → Im Heimnetz freigeben** die Freigabe einschalten. „Beim Start von
+**Einrichten:** Unter **Einstellungen → Verbindungen** auf **Gerät verbinden** klicken. Ist die
+Freigabe aus, schaltet der Knopf sie ein. „Beim Start von
 Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nach einem Neustart aus.
-**Gerät koppeln** zeigt einen QR-Code, den Trail scannt. Er gilt für ein Gerät und 10 Minuten;
+Der Dialog zeigt einen QR-Code, den Trail oder Sky unter „Einstellungen → Verbindungen“ mit
+**QR-Code in Base scannen** liest. Der Code koppelt das Gerät und setzt dort die Adresse von Base
+für die Karten; eine andere Adresse, die dort stand, wird ersetzt, aber erst, wenn Base die
+Kopplung bestätigt hat. Er gilt für ein Gerät und 10 Minuten;
 „Neuer Code“ macht einen neuen, „Schließen“ schließt den Dialog und macht einen noch
 nicht benutzten Code ungültig. Danach steht „Gekoppelt mit
 „Name““ da, und das Gerät erscheint unter „Gekoppelte Geräte“ mit dem Tag der Kopplung und
@@ -402,11 +413,13 @@ Flug in Base gelöscht, fragt Base über der Liste: „Der Flug vom … von „�
 Neu anlegen?“. **Neu anlegen** holt nur diese Aufzeichnung als neuen Flug zurück, ohne die
 früheren Einträge, Fotos und Notizen, wie beim erneuten Import. **Nein** lässt den Flug gelöscht.
 
-**Senden aus Sky:** In Sky unter **Einstellungen**, bei der Adresse von Base, scannt **Mit Base
-koppeln** den Code aus „Gerät koppeln“ in Base. Danach steht dort „Gekoppelt mit Base (<Adresse>)“
-mit **Kopplung aufheben** (nach Rückfrage, nicht während des Sendens). Auf der Seite **Flüge** sendet
+**Senden aus Sky:** In Sky unter **Einstellungen → Verbindungen**, Karte „Base zu Hause“, scannt
+**QR-Code in Base scannen** den Code aus „Gerät verbinden“ in Base. Danach steht dort
+„● verbunden · <Adresse>“ mit **Verbindung aufheben** (zweimal tippen; nicht während des Sendens
+und nicht im Flug). Aufheben beendet nur das Senden: Die Adresse bleibt, die Karte zeigt dann
+„◐ nur Karten – zum Senden den QR-Code in Base scannen“. Auf der Seite **Flüge** sendet
 **Neue an Base senden (n)** alle Flüge mit erkanntem Start, die noch nicht gesendet sind; ohne Kopplung
-heißt der Knopf „Mit Base koppeln“ und führt zu den Einstellungen. **An Base senden** sendet einen
+heißt der Knopf „Mit Base koppeln“ und führt zu „Verbindungen“. **An Base senden** sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (dann fragt
 Base wieder). Bei jedem Flug steht, ob er „nicht gesendet“, „gesendet“, „In Base bestätigen“
 (wartet in Base auf die Antwort auf „… wurde in Base gelöscht. Neu anlegen?“; auf „derselbe Flug?“
@@ -625,8 +638,9 @@ spielt innerhalb dieser 30 Tage eine Sicherung von `data` zurück.
 ### Konten in Base
 
 Solange Base kein Konto kennt, arbeitet es wie bisher ohne Anmeldung. Hat der Server unter
-**Karten → Server** Konten, stehen unter der Statuszeile „Konto anmelden“ und „Einladung
-einlösen“. Die Adresse ist dieselbe wie zum Veröffentlichen; Konten nutzen davon nur Schema,
+**Einstellungen → Verbindungen → Server** Konten, stehen unter der Statuszeile „Konto anmelden“
+und „Einladung einlösen“; die Zeile **Konto** oben in den Einstellungen führt ohne Konto dorthin
+und mit Konto zur Seite „Konto“. Die Adresse ist dieselbe wie zum Veröffentlichen; Konten nutzen davon nur Schema,
 Rechner und Port.
 
 - **Erste Anmeldung:** Liegen schon Touren, Routen oder Flüge auf dem Rechner, fragt Base, ob
@@ -728,8 +742,8 @@ Version (Schema 12).
   Erst danach eine zweite Base am selben Konto anmelden. Gleicht eine neue Base zuerst ab, macht sie
   aus den Aufzeichnungen eigene, leere Flüge, und die Base mit dem Flugbuch gibt ihre Aufzeichnungen
   an diese ab: Flüge doppelt, der Track im einen, Felder und Fotos im anderen.
-- **Sky** (Einstellungen → **Konto**, unter „ZeroGrid Server“; der Abschnitt erscheint, wenn der
-  Server dort Konten hat): anmelden mit Anmeldename und Passwort, mit **Code scannen** (QR-Code
+- **Sky** (Einstellungen → **Konto**; die Seite bietet die Anmeldung, wenn der Server unter
+  „Verbindungen“ Konten hat, sonst sagt sie, was fehlt): anmelden mit Anmeldename und Passwort, mit **Code scannen** (QR-Code
   aus „Gerät hinzufügen“ in Base, nur auf dem iPhone) oder über **Einladungscode**: mit „Neues
   Passwort“ eine Einladung, ohne Passwort ein Code aus „Gerät hinzufügen“ (eine Einladung ohne
   Passwort: „Den Code gibt es nicht. Für eine Einladung bitte auch ein neues Passwort eingeben.“).
@@ -755,7 +769,7 @@ Version (Schema 12).
   Verschwindet eine Datei anders (Dateien-App, Backup), ist das keine Löschung: Sky holt sie
   wieder.
 - **Abmelden** in Sky (zweimal tippen) lässt alle Flüge auf dem Gerät. Danach kann sich auch ein
-  anderes Konto anmelden. Eine andere Adresse unter „ZeroGrid Server“ meldet Sky ebenfalls ab.
+  anderes Konto anmelden. Eine andere Serveradresse unter „Verbindungen“ meldet Sky ebenfalls ab.
 - Das Senden an Base mit Kopplung bleibt daneben, wie unter [Touren von Trail empfangen](#touren-von-trail-empfangen) beschrieben.
 
 #### Was zu sichern ist
@@ -786,16 +800,16 @@ kill %1
 
 ### Auf den Server veröffentlichen
 
-**Karten → Server** (unter „Im Heimnetz freigeben“): Adresse des Servers (z. B.
+**Einstellungen → Verbindungen → Server**: Adresse des Servers (z. B.
 `http://10.8.0.1:8770` oder kurz `10.8.0.1:8770`) und den Schlüssel aus der Konfiguration
 (`upload_key`) eintragen, dann **Verbindung prüfen**. Das speichert beides und fragt den Server;
-die Zeile darunter sagt „✓ verbunden · … frei“, „Server nicht erreichbar“, „Unter dieser Adresse
+die Statuszeile der Karte sagt „● verbunden · … frei“, „○ nicht verbunden“ (keine Adresse), „Server nicht erreichbar“, „Unter dieser Adresse
 antwortet kein ZeroGrid-Server“ oder „Schlüssel falsch“. Base speichert den Schlüssel im
 Klartext in seiner Datenbank und zeigt ihn danach nicht mehr: Das Feld bleibt leer mit dem
 Hinweis „gespeichert“. Ein leeres Feld behält den gespeicherten Schlüssel, ein neuer ersetzt ihn.
 Die Adresse gilt nur fürs Veröffentlichen; sie hat nichts mit dem Katalog von Base zu tun.
 
-Ist eine Adresse eingetragen, steht in jeder installierten Region, was der Server von ihr hat:
+Ist eine Adresse eingetragen, steht unter **Karten** in jeder installierten Region, was der Server von ihr hat:
 
 | Zeile | Knopf |
 |---|---|
@@ -1035,7 +1049,7 @@ unset ZEROGRID_TEST_PHONE_DIR
 ```
 
 Statt `share-serve` lässt sich auch Base selbst nehmen
-(`OUTDOOR_DATA_DIR=$(mktemp -d)`, Freigabe einschalten, „Gerät koppeln“, mit
+(`OUTDOOR_DATA_DIR=$(mktemp -d)`, „Einstellungen → Verbindungen → Gerät verbinden“, mit
 `OUTDOOR_PAIR_CODE_COPY=1` auch „Code kopieren“).
 
 ## iOS
@@ -1077,12 +1091,22 @@ Signiert wird mit dem „Personal Team“ aus `project.yml` (Profil gilt 7 Tage)
 muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut
 werden.
 
-**Regionen vom Desktop laden:** Am Desktop **Karten → Im Heimnetz freigeben** einschalten.
-Auf dem iPhone „Regionen“ öffnen: über den Knopf im Hinweis auf der Karte, solange noch keine
-Region da ist, sonst im ganz hochgezogenen Bereich neben „Routen“. **„QR-Code scannen“** liest
-die Adresse vom Bildschirm des Desktops, **„Adresse eingeben“** nimmt sie getippt
-(`192.168.178.20:8765` genügt). Beim ersten Mal fragt iOS nach dem Zugriff auf das lokale
-Netzwerk und auf die Kamera.
+**Einstellungen:** Erster Eintrag im „…“-Menü der Karte und das Zahnrad im Schirm „Regionen“.
+Oben stehen **Konto** und **Verbindungen**, wie in Sky und Base. „Verbindungen“ hat zwei Karten
+mit je einem Satz und einem Zustand: **Server** („Für unterwegs: gleicht Touren mit deinem Konto
+ab und bietet Karten zum Laden an.“) und **Base zu Hause** („Im selben WLAN: lädt Karten und
+Routen direkt vom Rechner und schickt Touren hin – ohne Server.“). Der eine Scan-Knopf nimmt jeden
+Code von ZeroGrid und reicht ihn weiter: Ein Code für ein Konto, unter „Verbindungen“ gescannt,
+öffnet „Konto“, und umgekehrt.
+
+**Regionen vom Desktop laden:** In Base unter **Einstellungen → Verbindungen** „Gerät verbinden“
+wählen und in Trail unter **Einstellungen → Verbindungen** mit **„QR-Code in Base scannen“**
+lesen: Das koppelt und trägt die Adresse ein. Wer nur Karten will, nimmt **„Adresse eingeben“**
+(`192.168.178.20:8765` genügt); die Karte zeigt dann „◐ nur Karten – zum Senden den QR-Code in
+Base scannen“. Beim ersten Mal fragt iOS nach dem Zugriff auf das lokale Netzwerk und auf die
+Kamera. Danach „Regionen“ öffnen: über den Knopf im Hinweis auf der Karte, solange noch keine
+Region da ist, sonst im ganz hochgezogenen Bereich neben „Routen“. Ohne Adresse steht dort
+„Noch keine Verbindung. Einstellungen → Verbindungen.“ mit dem Knopf „Verbindungen öffnen“.
 
 - **Vom Desktop:** die Regionen, die der Desktop anbietet. „Laden“ holt eine, mit
   Fortschrittsbalken. „Abbrechen“ oder ein ausgeschalteter Desktop verwirft nichts: Das
@@ -1092,9 +1116,9 @@ Netzwerk und auf die Kamera.
   Region aus Karte, Höhen und Routing heraus, ohne sie zu löschen, auch über ein Update
   hinweg. „Aktualisieren“ erscheint, wenn der Desktop eine neuere Fassung hat. Wischen nach
   links bietet „Löschen“, mit Rückfrage.
-- **Server:** Unter der Zeile für Base nimmt **„Adresse eingeben“** die Adresse des eigenen
-  [ZeroGrid Servers](#zerogrid-server) (z. B. `10.8.0.1:8770`, über das VPN; leer entfernt
-  sie). Seine Regionen stehen mit denen von Base unter „Vom Desktop und vom Server“; geladen
+- **Server:** Unter **Einstellungen → Verbindungen** nimmt die Karte „Server“ über **„Adresse
+  eingeben“** die Adresse des eigenen [ZeroGrid Servers](#zerogrid-server) (z. B.
+  `10.8.0.1:8770`, über das VPN; leer entfernt sie). Seine Regionen stehen mit denen von Base unter „Vom Desktop und vom Server“; geladen
   wird jeweils die neueste Version. Ist er nicht erreichbar, steht „Server nicht erreichbar.“
   mit dem Grund da. Routen und Touren gehen weiter nur an Base.
 - Den Katalog liest die App nur, wenn „Regionen“ geöffnet oder die Liste heruntergezogen
@@ -1107,13 +1131,13 @@ Routen über den [Abgleich](#abgleich)). Die Liste zeigt je Route, was „Übern
 iPhone gelöscht“ (holt sie zurück) oder „Auf dem iPhone geändert“. Im letzten Fall kommt die
 Desktop-Fassung als Kopie „… (Desktop)“ dazu, und die eigene Fassung bleibt.
 
-**Touren an Base senden:** Einmal koppeln: In Base unter **Karten → Im Heimnetz freigeben**
-„Gerät koppeln“ wählen, in Trail unter „Regionen“ im Abschnitt „Touren an Base senden“ **„Mit Base
-koppeln“** tippen und den QR-Code scannen. Danach steht dort „Mit Base gekoppelt“ mit der
-Adresse. „Kopplung aufheben“ (nach Rückfrage, nicht während des Sendens) nimmt sie zurück.
+**Touren an Base senden:** Einmal verbinden, wie oben: In Base „Gerät verbinden“, in Trail unter
+**Einstellungen → Verbindungen** **„QR-Code in Base scannen“**. Danach steht in der Karte „Base zu
+Hause“ „● verbunden“ mit der Adresse. „Verbindung aufheben“ (nach Rückfrage, nicht während des
+Sendens) beendet das Senden; Adresse, Karten und Routen bleiben.
 
 - **Einzeln:** In einer Tour sendet **„An Base senden“** (über „Tour exportieren“) diese eine Tour.
-  Ohne Kopplung öffnet der Knopf den Scanner; danach noch einmal tippen.
+  Ohne Kopplung öffnet der Knopf „Einstellungen → Verbindungen“; nach dem Scan noch einmal tippen.
 - **Gesammelt:** Über der Liste „Tracks“ sendet **„Neue an Base senden (n)“** alle Touren, die
   noch nicht gesendet sind oder seit dem Senden Neues haben. Eine Tour mit offener Rückfrage
   nimmt es nur mit, wenn sie seit der Frage Neues hat. In Base gelöschte Touren überspringt es.
@@ -1185,6 +1209,13 @@ cargo fmt --all --check
 (cd apps/base/ui && pnpm typecheck)
 scripts/measure-performance.sh               # Messprotokoll neu aufnehmen (Release-Build, ~3 min)
 ```
+
+**Gestaltung:** Farben, Radien, Abstände und Schriftgrößen aller drei Apps stehen einmal in
+`design/tokens.json`, die gemeinsamen Bausteine für Base und Sky (Gruppen, Zeilen, Karten,
+Zustand, Knöpfe, Kacheln) in `design/components.css`. `python3 scripts/make-tokens.py` erzeugt
+daraus die eingecheckten Dateien `apps/base/ui/src/design/`, `apps/sky/ui/design/` und
+`apps/trail/ZeroGridTrail/Design/Tokens.swift`; `--check` (auch in der CI) meldet, wenn sie
+nicht zum Stand passen. Die erzeugten Dateien nicht von Hand ändern. Mehr in `design/README.md`.
 
 Die Kern-Crates müssen für Mobilgeräte kompilierbar bleiben; das prüft die CI
 (`.github/workflows/ci.yml`). Lokal ohne Android-NDK/Xcode geht das für die Crates ohne
