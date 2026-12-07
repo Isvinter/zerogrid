@@ -331,8 +331,8 @@ body {
   position: absolute;
   z-index: 2;
   background: var(--paper);
-  border: 2px solid var(--ink);
-  border-radius: 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--zg-radius-tile);
   font-weight: 700;
 }
 #map-readout {
@@ -453,8 +453,10 @@ body {
   box-shadow: 0 0 0 1px var(--ink);
 }
 .position-marker {
-  width: 26px;
-  height: 26px;
+  width: 60px;
+  height: 60px;
+  /* Taps go to the map below, not to the cone. */
+  pointer-events: none;
 }
 .position-marker svg {
   display: block;

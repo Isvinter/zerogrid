@@ -237,10 +237,13 @@ const FlightMap = (() => {
   function markerElement() {
     const element = document.createElement("div");
     element.className = "position-marker";
-    // Arrow pointing up; rotated to the course over ground.
+    // A round dot, and in front of it a cone of 60° that shows the course over ground:
+    // the marker is rotated to it. Without a course there is no cone.
     element.innerHTML =
-      '<svg viewBox="0 0 26 26" width="26" height="26">' +
-      '<path d="M13 1 L23 24 L13 19 L3 24 Z" style="fill:var(--ink);stroke:var(--paper)" stroke-width="2" stroke-linejoin="round"/>' +
+      '<svg viewBox="0 0 60 60" width="60" height="60">' +
+      '<path class="position-cone" d="M30 30 L13 0.6 A34 34 0 0 1 47 0.6 Z" style="fill:var(--ink)" fill-opacity="0.3"/>' +
+      '<circle cx="30" cy="30" r="9" style="fill:var(--ink)"/>' +
+      '<circle cx="30" cy="30" r="7" style="fill:var(--ink);stroke:var(--paper)" stroke-width="2.5"/>' +
       "</svg>";
     return element;
   }
@@ -620,7 +623,9 @@ const FlightMap = (() => {
 
   function showPosition() {
     marker.setLngLat([position.longitude, position.latitude]);
-    marker.setRotation(position.course ?? 0);
+    const hasCourse = Number.isFinite(position.course);
+    marker.setRotation(hasCourse ? position.course : 0);
+    marker.getElement().querySelector(".position-cone").style.display = hasCourse ? "" : "none";
     marker.addTo(map);
     if (follow) map.jumpTo({ center: [position.longitude, position.latitude] });
   }
@@ -699,6 +704,13 @@ const FlightMap = (() => {
         else if (follow && position) map.jumpTo({ center: [position.longitude, position.latitude] });
         updateLandingHint();
       }
+    },
+
+    /** For the self-test: whether the cone shows, and where the marker points. */
+    markerState() {
+      if (!marker || !position) return { cone: false, rotation: null };
+      const cone = marker.getElement().querySelector(".position-cone");
+      return { cone: cone.style.display !== "none", rotation: Math.round(marker.getRotation()) };
     },
 
     /** Latest position; `course` in degrees or null. */

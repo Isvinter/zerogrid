@@ -175,6 +175,9 @@ pub fn maybe_run(app: &AppHandle) {
              (document.getElementById('wind-box').hidden ? '' : \
               document.getElementById('wind-box').innerText.replace(/\\s+/g, ' ').trim()) + '|' + \
              FlightMap.landingCount() + \
+             '\\nmarker: ' + JSON.stringify(FlightMap.markerState()) + ' without course: ' + \
+             (lastFix ? (FlightMap.setPosition(lastFix.latitude, lastFix.longitude, null), \
+              JSON.stringify(FlightMap.markerState())) : 'no fix') + \
              '\\nassist: ' + document.getElementById('assist').dataset.kind + ' | ' + \
              document.getElementById('assist-text').innerText + ' | arrow ' + \
              (document.getElementById('assist-arrow').hidden ? 'none' : \
