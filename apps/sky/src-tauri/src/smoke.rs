@@ -497,6 +497,26 @@ fn check_settings(window: &tauri::WebviewWindow) {
             await wait(100);
             if ($("settings-home").hidden) subpages.push(name + ": no way back");
           }
+          // "Standardwerte" resets the values of its own page only.
+          const change = async (id, value) => {
+            $(id).value = value;
+            $(id).dispatchEvent(new Event("change"));
+            await wait(300);
+          };
+          await change("set-climb", "1");
+          await change("set-takeoff-speed", "30");
+          press("#reset-settings");
+          await wait(500);
+          const afterVario = await invoke("get_settings");
+          $("reset-takeoff").click();
+          await wait(500);
+          const afterTakeoff = await invoke("get_settings");
+          const resets = "reset vario: climb " + afterVario.climbThresholdMps +
+            " takeoff speed " + afterVario.takeoffSpeedKmh +
+            "\nreset takeoff: takeoff speed " + afterTakeoff.takeoffSpeedKmh +
+            " shown " + $("out-takeoff-speed").textContent;
+          const primaries = Object.keys(SUBPAGES)
+            .map((name) => name + ":" + $("sub-" + name).querySelectorAll(".primary").length).join(" ");
           press("#settings-connections");
           await wait(300);
           const cards = [...document.querySelectorAll("#sub-connections .zg-card")]
@@ -553,6 +573,8 @@ fn check_settings(window: &tauri::WebviewWindow) {
             "\nsubpages: " + subpages.join(" ") +
             "\nmoved: " + moved.join(" ") +
             "\nhome has only rows: " + homeOnlyRows +
+            "\n" + resets +
+            "\nprimary buttons per subpage: " + primaries +
             "\nconnection cards: " + cards +
             "\nmoved to connections: " + movedConnections + ", old scan button gone: " + oldScanGone +
             "\nbase state: " + stateBefore + " -> maps only: " + mapsOnly + " -> " + stateAfter +

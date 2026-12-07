@@ -1628,8 +1628,12 @@ $("set-tone-after-takeoff").addEventListener("click", () => {
   applySettings({ ...settings, toneAfterTakeoff: !settings.toneAfterTakeoff }, "takeoff-message");
 });
 
+// "Standardwerte" stands on two pages and resets the values of its own page only.
 $("reset-settings").addEventListener("click", async () => {
-  applySettings(await invoke("default_settings"));
+  applySettings(SkyLogic.resetPage("vario", settings, await invoke("default_settings")));
+});
+$("reset-takeoff").addEventListener("click", async () => {
+  applySettings(SkyLogic.resetPage("takeoff", settings, await invoke("default_settings")), "takeoff-message");
 });
 
 function showTestTone() {

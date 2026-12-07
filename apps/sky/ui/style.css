@@ -290,10 +290,6 @@ body {
 #interrupted .button {
   width: 100%;
 }
-#offline-style .button.on {
-  background: var(--ink);
-  color: var(--paper);
-}
 #permissions {
   margin-bottom: 12px;
   padding: 8px 12px 12px;
@@ -507,7 +503,137 @@ body {
   margin-top: 8px;
   accent-color: var(--ink);
 }
+/* ---- Flights and settings: the shared look ----
+   Read on the ground, so they take the colours of the family. Sky's own names point to
+   them here, and every older rule below follows. The instruments and the map keep the
+   high contrast of --ink on --paper. */
+#page-flights,
+#page-settings {
+  --ink: var(--zg-text);
+  --paper: var(--zg-surface);
+  --muted: var(--zg-muted);
+  --line: var(--zg-line);
+  --sink: var(--zg-danger);
+  color: var(--zg-text);
+  background: var(--zg-ground);
+}
+#page-flights .button,
+#page-settings .button {
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--zg-text);
+  background: var(--zg-surface);
+  border: 1px solid var(--zg-line);
+  border-radius: var(--zg-radius-tile);
+}
+#page-flights .button.primary,
+#page-settings .button.primary {
+  color: var(--zg-on-accent);
+  background: var(--zg-accent);
+  border-color: var(--zg-accent);
+}
+/* A switch that is on, or the chosen one of several. */
+#page-flights .button.on,
+#page-settings .button.on {
+  color: var(--zg-text);
+  background: var(--zg-selected);
+  border-color: var(--zg-accent);
+}
+#page-flights .button.danger,
+#page-settings .button.danger {
+  color: var(--zg-danger);
+}
+/* Two choices side by side as one control. */
+.row.segment {
+  gap: 0;
+  flex-wrap: nowrap;
+  margin-bottom: 8px;
+}
+#page-settings .row.segment .button {
+  border-radius: 0;
+}
+#page-settings .row.segment .button:first-child {
+  border-radius: var(--zg-radius-tile) 0 0 var(--zg-radius-tile);
+}
+#page-settings .row.segment .button:last-child {
+  border-radius: 0 var(--zg-radius-tile) var(--zg-radius-tile) 0;
+}
+#page-settings .row.segment .button + .button {
+  margin-left: -1px;
+}
+#page-settings .row.segment .button.on {
+  position: relative;
+}
+
 /* ---- Settings: overview and subpages ---- */
+#settings-home .zg-group-title {
+  border: 0;
+  padding: 0;
+}
+.subpage h2 {
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--zg-font-title);
+}
+.subpage h3 {
+  margin: 20px 0 8px;
+  color: var(--zg-muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+/* One setting: title left, value right, the control below, a sentence if needed. */
+.subpage .setting {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+}
+.subpage .zg-card .setting {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.subpage .setting output {
+  flex: none;
+  margin-left: 12px;
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#settings-message:empty,
+#takeoff-message:empty,
+#maps-message:empty,
+#warning-message:empty {
+  display: none;
+}
+.subpage .setting input[type="range"] {
+  accent-color: var(--zg-accent);
+}
+.subpage .setting .button {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.subpage select,
+.subpage input[type="text"],
+.subpage input[type="password"] {
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--zg-text);
+  background: var(--zg-surface);
+  border: 1px solid var(--zg-line);
+  border-radius: var(--zg-radius-tile);
+}
+.subpage .row {
+  margin-bottom: 8px;
+}
+.subpage > .hint,
+.subpage > small.hint {
+  margin: 4px 2px 12px;
+}
 #settings-home[hidden],
 .subpage[hidden] {
   display: none;
@@ -642,7 +768,9 @@ input[type="password"] {
   -webkit-user-select: text;
   user-select: text;
 }
-#settings-message {
+#settings-message,
+#takeoff-message,
+#maps-message {
   min-height: 1.4em;
   margin: 8px 0;
   font-size: 13px;
