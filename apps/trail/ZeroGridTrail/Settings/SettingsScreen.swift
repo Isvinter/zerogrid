@@ -31,25 +31,31 @@ struct SettingsScreen: View {
             }
             .navigationTitle("Einstellungen")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { regions.showingSettings = false }
-                        .accessibilityIdentifier("settings-done")
-                }
-            }
+            .toolbar { doneButton }
             .navigationDestination(for: SettingsPage.self) { page in
-                switch page {
-                case .account:
-                    AccountView(account: account, scanner: scanner)
-                case .connections:
-                    ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
+                // "Fertig" on every page: a pushed page does not show the toolbar of the list.
+                Group {
+                    switch page {
+                    case .account:
+                        AccountView(account: account, scanner: scanner)
+                    case .connections:
+                        ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
+                    }
                 }
+                .toolbar { doneButton }
             }
         }
         .onAppear {
             regions.refresh()
             account.refresh()
             transfer.refresh()
+        }
+    }
+
+    private var doneButton: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Fertig") { regions.showingSettings = false }
+                .accessibilityIdentifier("settings-done")
         }
     }
 
