@@ -483,6 +483,36 @@ Beim Planen und Bauen der Grundlage entschieden (Claude), zum Gegenlesen:
 6. **Selbsttests von Base** geben auf Port 38765 frei, damit eine daneben laufende Base nicht
    stört.
 
+## Beim Planen von Meilenstein 2 ergänzt
+
+Beim Planen und Bauen von Sky entschieden (Claude), zum Gegenlesen:
+
+1. **Assistenzzeile:** 56 px hoch, eine Zeile. Rangfolge: fehlende Berechtigung („Einstellungen“)
+   → unterbrochene Aufzeichnung („OK“) → Hinweis „Standort nur beim Verwenden“ → Landepunkt
+   („Landepunkt ▲ 1,2 km“, Pfeil relativ zum Kurs) → leer. Die ausführlichen Kästen stehen nur
+   noch bei gestopptem Vario unter den Kacheln; „Start“ nimmt den Hinweis auf die unterbrochene
+   Aufzeichnung weg, wie bisher.
+2. **Farben:** „Instrumente“ und die Karte behalten Skys kontraststarke Farben (7:1). Die
+   gemeinsamen Farben gelten für „Start“, die Reiter, „Flüge“ und „Einstellungen“.
+3. **„Standardwerte“ je Unterseite:** „Vario und Ton“ setzt Steigen, Sinken, Lautstärke und
+   Dämpfung zurück; „Start und Landung“ hat einen eigenen Knopf für Ton erst ab Start,
+   Startgeschwindigkeit und Gleitzahl-Zeitraum.
+4. **Lufträume:** „Luftraumdaten“ enthält Dateien, Länder, „Lufträume aktualisieren“ und welche
+   Arten die Karte zeigt; „Luftraumwarnung“ enthält, welche Arten warnen, und die Abstände. Die
+   Zeile „Luftraumdaten“ zeigt „2 Dateien · 412 Lufträume“ (ein Datum kennt Sky nicht).
+5. **Listen:** Ein Flug zeigt eine Marke: gekoppelt den Stand bei Base, sonst das Zeichen des
+   Abgleichs; das andere steht in der aufgeklappten Zeile, ebenso der Grund für „– nicht
+   abgeglichen“ (kein Tipp auf die Marke mehr). Eine installierte, aktuelle Region zeigt keine
+   Marke. „Auf Karte“ heißt „Ansehen“.
+6. **Seite „Flüge“:** gekoppelt „Neue an Base senden (n)“, mit Konto „Server: <Stand>“, ohne
+   beides ein Satz mit „Verbindungen öffnen“. Den Knopf „Mit Base koppeln“ gibt es nicht mehr.
+7. **Standortpunkt:** runder Punkt mit Kegel (60°) statt des Pfeils; ohne Kurs kein Kegel.
+8. **Meldungen** stehen auf der Unterseite ihres Reglers (`#maps-message`, `#takeoff-message`).
+9. **Tests:** rechenbare Teile in `ui/logic.js` mit `node --test` (in der CI), alles andere im
+   Desktop-Selbsttest.
+10. **Verschoben:** Symbole in den Einstellungszeilen von Sky kommen mit dem gemeinsamen
+    Symbolsatz in Meilenstein 3.
+
 ## Festlegungen (Claude)
 
 1. Reihenfolge Grundlage → Sky → Base → Trail.

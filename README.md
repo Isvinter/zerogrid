@@ -1207,6 +1207,7 @@ cargo test -p core-routing -p core-app       # dieselben Crates ohne Valhalla
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 (cd apps/base/ui && pnpm typecheck)
+node --test apps/sky/ui/tests/*.test.js      # Anzeige-Logik von Sky, ohne Browser
 scripts/measure-performance.sh               # Messprotokoll neu aufnehmen (Release-Build, ~3 min)
 ```
 

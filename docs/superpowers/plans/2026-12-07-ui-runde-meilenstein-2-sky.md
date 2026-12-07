@@ -72,7 +72,7 @@
     - `airspace`: „2 Dateien · 412 Lufträume“ („1 Datei“) oder „Keine Daten“; unlesbare Dateien zählen als Datei mit 0 Lufträumen.
   - `resetPage(page, current, defaults) -> settings` – Kopie von `current`, in der nur die Felder der Seite aus `defaults` stammen: `"vario"` → `climbThresholdMps`, `sinkThresholdMps`, `volume`, `dampingS`; `"takeoff"` → `toneAfterTakeoff`, `takeoffSpeedKmh`, `glideWindowS`.
 
-- [ ] **Step 1: Tests schreiben** in `apps/sky/ui/tests/logic.test.js` (`node:test`, `node:assert/strict`, `require("../logic.js")`). Je Funktion mindestens die Fälle:
+- [x] **Step 1: Tests schreiben** in `apps/sky/ui/tests/logic.test.js` (`node:test`, `node:assert/strict`, `require("../logic.js")`). Je Funktion mindestens die Fälle:
   - `bearingDeg`: nach Norden 0, nach Osten 90 (±0,5), über 180° Länge hinweg kein Sprung.
   - `relativeDeg(10, 350) === 20`, `relativeDeg(350, 10) === 340`.
   - `distanceText(849) === "850 m"`, `distanceText(999) === "1,0 km"`, `distanceText(1249) === "1,2 km"`.
@@ -81,15 +81,15 @@
   - `rowValues`: die Beispiele oben wörtlich; Warnung aus → „aus“; `regions: []` → „keine Region“; `airspaceFiles: []` → „Keine Daten“; `settings: null` (vor dem ersten Laden) → alle Werte `""`.
   - `resetPage`: `"vario"` lässt `toneAfterTakeoff`, `takeoffSpeedKmh`, `glideWindowS` stehen; `"takeoff"` lässt die vier Vario-Werte stehen; `current` wird nicht verändert; unbekannte Seite → unveränderte Kopie.
 
-- [ ] **Step 2: Rot sehen.** Run: `node --test apps/sky/ui/tests/*.test.js` · Expected: FAIL, „Cannot find module '../logic.js'“.
+- [x] **Step 2: Rot sehen.** Run: `node --test apps/sky/ui/tests/*.test.js` · Expected: FAIL, „Cannot find module '../logic.js'“.
 
-- [ ] **Step 3: `logic.js` schreiben.** Eine Datei, `"use strict"`, `const SkyLogic = (() => { … return { … }; })();` und am Ende `if (typeof module !== "undefined") module.exports = SkyLogic;`. Kein Zugriff auf `document` oder `window`.
+- [x] **Step 3: `logic.js` schreiben.** Eine Datei, `"use strict"`, `const SkyLogic = (() => { … return { … }; })();` und am Ende `if (typeof module !== "undefined") module.exports = SkyLogic;`. Kein Zugriff auf `document` oder `window`.
 
-- [ ] **Step 4: Grün sehen.** Run: `node --test apps/sky/ui/tests/*.test.js` · Expected: alle Tests `pass`, `fail 0`.
+- [x] **Step 4: Grün sehen.** Run: `node --test apps/sky/ui/tests/*.test.js` · Expected: alle Tests `pass`, `fail 0`.
 
-- [ ] **Step 5: Einbinden.** In `index.html` `<script src="logic.js"></script>` vor `map.js`. In `ci.yml` im Job, der Node einrichtet, den Schritt `node --test apps/sky/ui/tests/*.test.js` ergänzen.
+- [x] **Step 5: Einbinden.** In `index.html` `<script src="logic.js"></script>` vor `map.js`. In `ci.yml` im Job, der Node einrichtet, den Schritt `node --test apps/sky/ui/tests/*.test.js` ergänzen.
 
-- [ ] **Step 6: Commit** – `git add apps/sky/ui/logic.js apps/sky/ui/tests apps/sky/ui/index.html .github/workflows/ci.yml` · „Add tested display logic for Sky's new views“.
+- [x] **Step 6: Commit** – `git add apps/sky/ui/logic.js apps/sky/ui/tests apps/sky/ui/index.html .github/workflows/ci.yml` · „Add tested display logic for Sky's new views“.
 
 ---
 
@@ -121,7 +121,7 @@ Regeln:
 - `#toggle`: „Start“ in Akzent (`--zg-accent`/`--zg-on-accent`), „Stopp“ neutral mit Rand in `--ink`. Höhe 60 px bleibt.
 - Vario-Balken und `#climb` bleiben in Größe und Farben.
 
-- [ ] **Step 1: Selbsttest erweitern (rot).** In `smoke.rs` eine Prüfung `check_instruments(window)`, aufgerufen direkt nach dem ersten Druck auf „Start“ und der halben Laufzeit (vor dem Wechsel zur Karte). Sie meldet per `smoke_note`:
+- [x] **Step 1: Selbsttest erweitern (rot).** In `smoke.rs` eine Prüfung `check_instruments(window)`, aufgerufen direkt nach dem ersten Druck auf „Start“ und der halben Laufzeit (vor dem Wechsel zur Karte). Sie meldet per `smoke_note`:
   - `assist: <kind> | <text> | height <px>` und `assist height while empty: <px>` (beide gleich, 56),
   - `order: ` die `id`s/Klassen der Kinder von `#page-instruments` in Reihenfolge,
   - `tile labels: ` die fünf Beschriftungen,
@@ -129,13 +129,13 @@ Regeln:
 
   Run: `cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 target/debug/vario-app` · Expected: Bericht enthält `script errors` mit `showAssist is not defined` oder die Zeile `assist:` fehlt.
 
-- [ ] **Step 2: Aufbau, `showAssist()` und Aussehen bauen.** `checkPermissions` merkt sich die rohe Antwort in `lastPermissions`, `checkInterrupted`/`hideInterrupted` setzen `interruptedShown`, `render` merkt sich `status?.landing` und den Fix; alle drei rufen `showAssist()`. `setRunning` blendet die Kästen aus bzw. wieder ein.
+- [x] **Step 2: Aufbau, `showAssist()` und Aussehen bauen.** `checkPermissions` merkt sich die rohe Antwort in `lastPermissions`, `checkInterrupted`/`hideInterrupted` setzen `interruptedShown`, `render` merkt sich `status?.landing` und den Fix; alle drei rufen `showAssist()`. `setRunning` blendet die Kästen aus bzw. wieder ein.
 
-- [ ] **Step 3: Grün sehen.** Derselbe Lauf · Expected: `assist: permission | Kein Standortzugriff | height 56`, `assist height while empty: 56`, `order:` wie oben, `tile labels: Höhe m, km/h, Kurs…, Gleitzahl, Wind…`, `boxes while running: interrupted true permissions true`, `script errors: []`, Exit 0.
+- [x] **Step 3: Grün sehen.** Derselbe Lauf · Expected: `assist: permission | Kein Standortzugriff | height 56`, `assist height while empty: 56`, `order:` wie oben, `tile labels: Höhe m, km/h, Kurs…, Gleitzahl, Wind…`, `boxes while running: interrupted true permissions true`, `script errors: []`, Exit 0.
 
-- [ ] **Step 4: Landepunkt in der Zeile.** Run mit `VARIO_SMOKE_RUN_S=450` · Expected: Der Bericht nennt `assist: landing | Landepunkt … km` oder `… m`.
+- [x] **Step 4: Landepunkt in der Zeile.** Run mit `VARIO_SMOKE_RUN_S=450` · Expected: Der Bericht nennt `assist: landing | Landepunkt … km` oder `… m`.
 
-- [ ] **Step 5: Commit** – „Give Sky's instruments an assist row and the shared look“.
+- [x] **Step 5: Commit** – „Give Sky's instruments an assist row and the shared look“.
 
 ---
 
@@ -161,15 +161,15 @@ Jede Unterseite beginnt mit `<button class="zg-back" type="button">‹ Einstellu
 
 **Heute → neu** (alle `id`s bleiben; abhaken):
 
-- [ ] `sub-vario`: `set-climb`, `set-sink`, `set-volume`, `set-damping` (mit Erklärsatz), `settings-message`, `tone-climb`, `tone-sink` mit Hinweis, `reset-settings`.
-- [ ] `sub-warning`: `warning-enabled`, `warning-categories` mit Hinweis, `set-warn-horizontal`, `set-warn-vertical`, `set-warn-lookahead`, `set-warn-volume`, `warning-message`, `alert-near`, `alert-alarm` mit Hinweis, `reset-warning`.
-- [ ] `sub-takeoff`: `set-tone-after-takeoff`, `set-takeoff-speed`, `set-glide-window` (je mit Erklärsatz), neu `takeoff-message` und `reset-takeoff` („Standardwerte“).
-- [ ] `sub-maps`: `offline-style`, `map-look`, `map-relief` mit Hinweis; `regions`, `regions-none`, `regions-message`; `set-map-style`, `save-map-style`. Neu `maps-message` für Fehler von Hell/Dunkel (bisher `settings-message`).
-- [ ] `sub-thermal`: `set-thermal-season`, `set-thermal-daytime`, `set-thermal-opacity`, `thermal-size`, `clear-thermal`, Hinweis mit Quellenangabe.
-- [ ] `sub-airspace`: `airspace-files`, `airspace-countries`, `update-airspaces`, `airspace-update-message`, Hinweis mit Quellenangabe, `airspace-none`, `airspace-categories` mit Hinweis („Angetippte Arten zeigt die Karte“).
-- [ ] `sub-sensors`: Tabelle mit `sensors`, Überschrift „Protokoll (alle 10 s, Zeiten in UTC)“, `log`.
-- [ ] `sub-account`, `sub-connections`: unverändert.
-- [ ] Im Text von `regions-none` heißt „(unten)“ neu „(Einstellungen → Verbindungen)“.
+- [x] `sub-vario`: `set-climb`, `set-sink`, `set-volume`, `set-damping` (mit Erklärsatz), `settings-message`, `tone-climb`, `tone-sink` mit Hinweis, `reset-settings`.
+- [x] `sub-warning`: `warning-enabled`, `warning-categories` mit Hinweis, `set-warn-horizontal`, `set-warn-vertical`, `set-warn-lookahead`, `set-warn-volume`, `warning-message`, `alert-near`, `alert-alarm` mit Hinweis, `reset-warning`.
+- [x] `sub-takeoff`: `set-tone-after-takeoff`, `set-takeoff-speed`, `set-glide-window` (je mit Erklärsatz), neu `takeoff-message` und `reset-takeoff` („Standardwerte“).
+- [x] `sub-maps`: `offline-style`, `map-look`, `map-relief` mit Hinweis; `regions`, `regions-none`, `regions-message`; `set-map-style`, `save-map-style`. Neu `maps-message` für Fehler von Hell/Dunkel (bisher `settings-message`).
+- [x] `sub-thermal`: `set-thermal-season`, `set-thermal-daytime`, `set-thermal-opacity`, `thermal-size`, `clear-thermal`, Hinweis mit Quellenangabe.
+- [x] `sub-airspace`: `airspace-files`, `airspace-countries`, `update-airspaces`, `airspace-update-message`, Hinweis mit Quellenangabe, `airspace-none`, `airspace-categories` mit Hinweis („Angetippte Arten zeigt die Karte“).
+- [x] `sub-sensors`: Tabelle mit `sensors`, Überschrift „Protokoll (alle 10 s, Zeiten in UTC)“, `log`.
+- [x] `sub-account`, `sub-connections`: unverändert.
+- [x] Im Text von `regions-none` heißt „(unten)“ neu „(Einstellungen → Verbindungen)“.
 
 Regeln:
 - Genau eine von Übersicht und Unterseiten ist sichtbar. Ein Tipp auf den Reiter „Einstellungen“ zeigt die Übersicht (wie heute `showSettings(null)`); die offene Unterseite wird nicht gespeichert.
@@ -177,7 +177,7 @@ Regeln:
 - `renderSensors` läuft nur, solange `sub-sensors` sichtbar ist.
 - Was `showPage("settings")` heute lädt (`loadAccount`, `updateMapStyle`, `refreshRegions`, `loadAirspaces`, `showThermalSize`), bleibt dort: Die Zeilenwerte brauchen es.
 
-- [ ] **Step 1: Selbsttest umstellen (rot).** In `check_connections` (umbenennen in `check_settings`) zusätzlich melden:
+- [x] **Step 1: Selbsttest umstellen (rot).** In `check_connections` (umbenennen in `check_settings`) zusätzlich melden:
   - `settings groups: ` die Gruppentitel, `settings rows: ` alle neun Zeilentitel in Reihenfolge,
   - `subpages: ` für jeden der neun Namen: Zeile drücken, 150 ms warten, `<name>:<genau eine Unterseite sichtbar>:<Titel der h2>`, dann `.zg-back` drücken und prüfen, dass die Übersicht da ist,
   - `moved: ` für die Listen oben je Unterseite, ob sie alle ihre `id`s enthält (ein Wahrheitswert je Unterseite),
@@ -188,13 +188,13 @@ Regeln:
 
   Run wie in Aufgabe 2 · Expected: `settings rows:` nennt nur „Konto, Verbindungen“, `subpages:` fehlt oder meldet Fehler.
 
-- [ ] **Step 2: `index.html` umbauen, `showSettings` verallgemeinern** (eine Liste der Namen; `hidden` je Unterseite), Klicks auf Zeilen und `.zg-back` über die Liste verdrahten, `showRowValues()` schreiben. Abstände: Übersicht und Unterseiten auf `--zg-ground`, Gruppen wie in Meilenstein 1.
+- [x] **Step 2: `index.html` umbauen, `showSettings` verallgemeinern** (eine Liste der Namen; `hidden` je Unterseite), Klicks auf Zeilen und `.zg-back` über die Liste verdrahten, `showRowValues()` schreiben. Abstände: Übersicht und Unterseiten auf `--zg-ground`, Gruppen wie in Meilenstein 1.
 
-- [ ] **Step 3: Grün sehen.** Derselbe Lauf · Expected: `settings groups: Fliegen, Karte`, neun Zeilen in der Reihenfolge der Tabelle, jede Unterseite `…:true:<Titel>`, `moved:` nur `true`, `home has only rows: true`, `row values:` z. B. `Nicht angemeldet | ○ Server  ○ Base | Steigen ab +0,2 · Sinken ab −2,5 | an · … | Ton erst ab Start | Flugkarte · Hell · keine Region | Automatisch · Automatisch | Keine Daten`, `script errors: []`.
+- [x] **Step 3: Grün sehen.** Derselbe Lauf · Expected: `settings groups: Fliegen, Karte`, neun Zeilen in der Reihenfolge der Tabelle, jede Unterseite `…:true:<Titel>`, `moved:` nur `true`, `home has only rows: true`, `row values:` z. B. `Nicht angemeldet | ○ Server  ○ Base | Steigen ab +0,2 · Sinken ab −2,5 | an · … | Ton erst ab Start | Flugkarte · Hell · keine Region | Automatisch · Automatisch | Keine Daten`, `script errors: []`.
 
-- [ ] **Step 4: Die übrigen Selbsttest-Wege laufen lassen**, je mit eigenem `HOME`/`TMPDIR`: `VARIO_SMOKE_DARK=1`; `VARIO_SMOKE_SERVER` gegen einen Wegwerf-Server mit Region (Befehle in `apps/sky/CLAUDE.md`); `VARIO_SMOKE_PAIR` gegen `share-serve --pair`; `VARIO_SMOKE_ACCOUNT`. Expected: je der Bericht wie vor dem Umbau (Region geladen, `map source: … -> …`, `sent: 1`, Anmeldung mit Rückfrage), `script errors: []`.
+- [x] **Step 4: Die übrigen Selbsttest-Wege laufen lassen**, je mit eigenem `HOME`/`TMPDIR`: `VARIO_SMOKE_DARK=1`; `VARIO_SMOKE_SERVER` gegen einen Wegwerf-Server mit Region (Befehle in `apps/sky/CLAUDE.md`); `VARIO_SMOKE_PAIR` gegen `share-serve --pair`; `VARIO_SMOKE_ACCOUNT`. Expected: je der Bericht wie vor dem Umbau (Region geladen, `map source: … -> …`, `sent: 1`, Anmeldung mit Rückfrage), `script errors: []`.
 
-- [ ] **Step 5: Commit** – „Turn Sky's settings into an overview with subpages“.
+- [x] **Step 5: Commit** – „Turn Sky's settings into an overview with subpages“.
 
 ---
 
@@ -214,17 +214,17 @@ Regeln:
 - Die Klasse `.button` bleibt für Elemente, die `app.js` damit anlegt, und bekommt dasselbe Aussehen wie `.zg-btn` (Radius, Rand `--zg-line`, Höhe 44 px; auf „Instrumente“ und der Karte weiter Rand in `--ink`).
 - Tabelle der Sensoren und Protokoll unverändert im Inhalt, Schrift und Linien aus den Werten.
 
-- [ ] **Step 1: Selbsttest erweitern (rot).** In `check_settings`: auf `sub-vario` `set-climb` auf 1,0 setzen (`value` setzen, `change` auslösen), auf `sub-takeoff` `set-takeoff-speed` auf 30; `reset-settings` drücken → melden `reset vario: climb <Wert> takeoff speed <Wert>`; dann `reset-takeoff` drücken → `reset takeoff: takeoff speed <Wert>`. Werte aus `invoke("get_settings")` lesen. Dazu `primary buttons per subpage: ` die Anzahl je Unterseite.
+- [x] **Step 1: Selbsttest erweitern (rot).** In `check_settings`: auf `sub-vario` `set-climb` auf 1,0 setzen (`value` setzen, `change` auslösen), auf `sub-takeoff` `set-takeoff-speed` auf 30; `reset-settings` drücken → melden `reset vario: climb <Wert> takeoff speed <Wert>`; dann `reset-takeoff` drücken → `reset takeoff: takeoff speed <Wert>`. Werte aus `invoke("get_settings")` lesen. Dazu `primary buttons per subpage: ` die Anzahl je Unterseite.
 
   Run · Expected: `reset vario: climb 0.2 takeoff speed 15` (heute setzt der Knopf alles zurück) und `reset-takeoff` fehlt → Fehler im Bericht.
 
-- [ ] **Step 2: Zurücksetzen je Unterseite und Aussehen bauen.**
+- [x] **Step 2: Zurücksetzen je Unterseite und Aussehen bauen.**
 
-- [ ] **Step 3: Grün sehen.** Expected: `reset vario: climb 0.2 takeoff speed 30`, `reset takeoff: takeoff speed 15`, `primary buttons per subpage:` höchstens 1 je Seite, `script errors: []`.
+- [x] **Step 3: Grün sehen.** Expected: `reset vario: climb 0.2 takeoff speed 30`, `reset takeoff: takeoff speed 15`, `primary buttons per subpage:` höchstens 1 je Seite, `script errors: []`.
 
-- [ ] **Step 4: Ansehen.** Mit `VARIO_SMOKE_DARK=1` und ohne je einen Lauf; wenn der Selbsttest Bilder schreiben kann, je Unterseite eines, sonst die Unterseiten in `cargo run -p vario-app` mit `HOME=$(mktemp -d)` von Hand durchgehen. Nichts überlappt, kein Text läuft aus seiner Zeile, bei 390 px Breite.
+- [x] **Step 4: Ansehen.** Mit `VARIO_SMOKE_DARK=1` und ohne je einen Lauf; wenn der Selbsttest Bilder schreiben kann, je Unterseite eines, sonst die Unterseiten in `cargo run -p vario-app` mit `HOME=$(mktemp -d)` von Hand durchgehen. Nichts überlappt, kein Text läuft aus seiner Zeile, bei 390 px Breite.
 
-- [ ] **Step 5: Commit** – „Style Sky's settings pages and reset values per page“.
+- [x] **Step 5: Commit** – „Style Sky's settings pages and reset values per page“.
 
 ---
 
@@ -243,30 +243,30 @@ Baustein `.zg-list-row` (Spec 1.5):
 - Wird die Liste neu gezeichnet, bleibt die Zeile mit dem Schlüssel aus `openRows` aufgeklappt.
 
 **Flüge, heute → neu** (abhaken):
-- [ ] „Auf Karte“ → Aktion „Ansehen“ (erste Aktion, Akzent).
-- [ ] „An Base senden“ → Aktion (nur gekoppelt und sendbar; gesperrt im Flug und beim Senden wie heute, `data-while-sending`, `data-while-running`).
-- [ ] „Löschen“ → Aktion in Gefahrfarbe mit zweitem Tipp („Wirklich löschen?“, 3 s) und dem Satz „…löscht den Flug überall…“ bei Konto; gesperrt beim laufenden Flug und beim Senden.
-- [ ] Fakten wie heute (Dauer · max. Höhe · km · „ohne erkannten Start“, „läuft · “).
-- [ ] Eine Marke: der Stand bei Base, wenn gekoppelt (`SEND_STATUS`, „kann nicht gesendet werden“), sonst das Zeichen des Abgleichs (`syncMark`). Sind beide da, steht das zweite aufgeklappt über den Aktionen, zusammen mit dem Grund (`why`).
-- [ ] Der Schlüssel ist der Dateiname; `element.dataset.fileName` bleibt.
+- [x] „Auf Karte“ → Aktion „Ansehen“ (erste Aktion, Akzent).
+- [x] „An Base senden“ → Aktion (nur gekoppelt und sendbar; gesperrt im Flug und beim Senden wie heute, `data-while-sending`, `data-while-running`).
+- [x] „Löschen“ → Aktion in Gefahrfarbe mit zweitem Tipp („Wirklich löschen?“, 3 s) und dem Satz „…löscht den Flug überall…“ bei Konto; gesperrt beim laufenden Flug und beim Senden.
+- [x] Fakten wie heute (Dauer · max. Höhe · km · „ohne erkannten Start“, „läuft · “).
+- [x] Eine Marke: der Stand bei Base, wenn gekoppelt (`SEND_STATUS`, „kann nicht gesendet werden“), sonst das Zeichen des Abgleichs (`syncMark`). Sind beide da, steht das zweite aufgeklappt über den Aktionen, zusammen mit dem Grund (`why`).
+- [x] Der Schlüssel ist der Dateiname; `element.dataset.fileName` bleibt.
 
 **Regionen, heute → neu** (abhaken):
-- [ ] „Laden“ / „Aktualisieren“ → erste Aktion (Akzent).
-- [ ] Schalter „Anzeigen“ → Aktion „Ausblenden“ / „Einblenden“ (ruft `set_region_enabled` wie heute), Marke „ausgeblendet“.
-- [ ] „Löschen“ → Aktion in Gefahrfarbe mit zweitem Tipp.
-- [ ] „Abbrechen“ beim Laden → in der Zeile, mit Fortschrittsbalken und Text (`progressViews`).
-- [ ] Marke nach Rang: „wird geladen“, „Update verfügbar“, „ausgeblendet“, „verfügbar“; installiert und aktuell: keine Marke. Fakten: Größe · „Stand <Datum>“ (· „neu: <Datum>“).
+- [x] „Laden“ / „Aktualisieren“ → erste Aktion (Akzent).
+- [x] Schalter „Anzeigen“ → Aktion „Ausblenden“ / „Einblenden“ (ruft `set_region_enabled` wie heute), Marke „ausgeblendet“.
+- [x] „Löschen“ → Aktion in Gefahrfarbe mit zweitem Tipp.
+- [x] „Abbrechen“ beim Laden → in der Zeile, mit Fortschrittsbalken und Text (`progressViews`).
+- [x] Marke nach Rang: „wird geladen“, „Update verfügbar“, „ausgeblendet“, „verfügbar“; installiert und aktuell: keine Marke. Fakten: Größe · „Stand <Datum>“ (· „neu: <Datum>“).
 
 **Luftraumdateien** (`showAirspaceFiles`): dieselbe Zeile; Aktion „Löschen“; „Meldungen“ (`details`) steht aufgeklappt unter den Aktionen.
 
 **Seite „Flüge“**, `#send-box` wird zur Statuszeile:
-- [ ] Gekoppelt: `send-new` „Neue an Base senden (n)“ (Akzent, gesperrt wie heute), `cancel-send`, `send-progress`, `send-message` wie heute.
-- [ ] Nicht gekoppelt, mit Konto: `send-new` versteckt; neu `#flights-sync` mit dem Stand des Abgleichs (`syncStatusText(syncInfo)`, derselbe Text wie unter „Konto“).
-- [ ] Gekoppelt und Konto: beides.
-- [ ] Weder Base noch Konto: neu `#flights-setup`: „Zum Senden an Base oder zum Abgleich mit dem Server eine Verbindung einrichten.“ mit Knopf `#flights-open-connections` „Verbindungen öffnen“ (`showPage("settings")`, dann `showSettings("connections")`). Den Text „Mit Base koppeln“ gibt es nicht mehr.
-- [ ] Der Hinweis zu den IGC-Dateien am Ende bleibt.
+- [x] Gekoppelt: `send-new` „Neue an Base senden (n)“ (Akzent, gesperrt wie heute), `cancel-send`, `send-progress`, `send-message` wie heute.
+- [x] Nicht gekoppelt, mit Konto: `send-new` versteckt; neu `#flights-sync` mit dem Stand des Abgleichs (`syncStatusText(syncInfo)`, derselbe Text wie unter „Konto“).
+- [x] Gekoppelt und Konto: beides.
+- [x] Weder Base noch Konto: neu `#flights-setup`: „Zum Senden an Base oder zum Abgleich mit dem Server eine Verbindung einrichten.“ mit Knopf `#flights-open-connections` „Verbindungen öffnen“ (`showPage("settings")`, dann `showSettings("connections")`). Den Text „Mit Base koppeln“ gibt es nicht mehr.
+- [x] Der Hinweis zu den IGC-Dateien am Ende bleibt.
 
-- [ ] **Step 1: Selbsttest umstellen (rot).** 
+- [x] **Step 1: Selbsttest umstellen (rot).** 
   - Der Weg „erster Flug auf die Karte“ in `maybe_run`: erste Zeile aufklappen (`.zg-list-row > button`), dann die erste Aktion drücken.
   - Neue Prüfung `check_lists(window)` nach dem Stopp des Flugs (im Lauf ohne Kopplung und Konto): meldet `flights setup: <Text> | button <sichtbar>`, `flight row: buttons in head <n> marks <n> expanded <true/false>` vor und nach dem Tipp, `actions: ` die Texte der Aktionen; dann `loadFlights()` aufrufen und `still expanded: <true/false>`; „Löschen“ einmal drücken, `loadFlights()`, und melden `armed after redraw: <Text des Knopfs>` (erwartet „Löschen“: Ein neu gezeichneter Knopf ist nie scharf); dann `flights-open-connections` drücken → `opens connections: <sub-connections sichtbar und sonst keine>`.
   - Im Lauf mit `VARIO_SMOKE_PAIR`: `pair_and_send` klappt die Zeile auf, bevor es Elemente der Zeile liest; es meldet zusätzlich `send box: <Text von send-new>`.
@@ -274,15 +274,15 @@ Baustein `.zg-list-row` (Spec 1.5):
 
   Run ohne alles · Expected: `flight row:`-Zeile fehlt bzw. Fehler „Cannot read properties of null“.
 
-- [ ] **Step 2: `.zg-list-row` in `design/components.css`**, `python3 scripts/make-tokens.py` (schreibt die Kopien), dann `listRow` und die drei Listen umbauen, `#send-box` wie oben. `refreshFlightsIfChanged` und der 5-s-Takt zeichnen wie heute neu; `openRows` hält die aufgeklappte Zeile.
+- [x] **Step 2: `.zg-list-row` in `design/components.css`**, `python3 scripts/make-tokens.py` (schreibt die Kopien), dann `listRow` und die drei Listen umbauen, `#send-box` wie oben. `refreshFlightsIfChanged` und der 5-s-Takt zeichnen wie heute neu; `openRows` hält die aufgeklappte Zeile.
 
-- [ ] **Step 3: Grün sehen.** Run ohne alles · Expected: `flights setup: Zum Senden an Base … | button true`, `flight row: buttons in head 0 marks 0 expanded false` → `expanded true`, `actions: Ansehen, Löschen`, `still expanded: true`, `armed after redraw: Löschen`, `opens connections: true`, `script errors: []`.
+- [x] **Step 3: Grün sehen.** Run ohne alles · Expected: `flights setup: Zum Senden an Base … | button true`, `flight row: buttons in head 0 marks 0 expanded false` → `expanded true`, `actions: Ansehen, Löschen`, `still expanded: true`, `armed after redraw: Löschen`, `opens connections: true`, `script errors: []`.
 
-- [ ] **Step 4: Die Wege mit Base, Server und Konto.** `VARIO_SMOKE_PAIR`: `send box: Neue an Base senden (1)`, `sent: 1`, Marke „gesendet“. `VARIO_SMOKE_SERVER` mit Region: Marke „verfügbar“ → nach dem Laden keine → „ausgeblendet“. `VARIO_SMOKE_ACCOUNT` (`VARIO_SMOKE_RUN_S=30`): Zeichen des Abgleichs als Marke, Löschen über die aufgeklappte Zeile löscht am Server, `#flights-sync` zeigt den Stand.
+- [x] **Step 4: Die Wege mit Base, Server und Konto.** `VARIO_SMOKE_PAIR`: `send box: Neue an Base senden (1)`, `sent: 1`, Marke „gesendet“. `VARIO_SMOKE_SERVER` mit Region: Marke „verfügbar“ → nach dem Laden keine → „ausgeblendet“. `VARIO_SMOKE_ACCOUNT` (`VARIO_SMOKE_RUN_S=30`): Zeichen des Abgleichs als Marke, Löschen über die aufgeklappte Zeile löscht am Server, `#flights-sync` zeigt den Stand.
 
-- [ ] **Step 5: Base läuft weiter.** `pnpm --dir apps/base/ui typecheck && pnpm --dir apps/base/ui build` und `python3 scripts/make-tokens.py --check` · Expected: Exit 0 (Base bekommt die neue Klasse, benutzt sie noch nicht).
+- [x] **Step 5: Base läuft weiter.** `pnpm --dir apps/base/ui typecheck && pnpm --dir apps/base/ui build` und `python3 scripts/make-tokens.py --check` · Expected: Exit 0 (Base bekommt die neue Klasse, benutzt sie noch nicht).
 
-- [ ] **Step 6: Commit** – „Make Sky's lists expand on tap and tidy the flights page“.
+- [x] **Step 6: Commit** – „Make Sky's lists expand on tap and tidy the flights page“.
 
 ---
 
@@ -300,13 +300,13 @@ Regeln:
 - Überlagerungen: Orte und Inhalte unverändert; Radius `--zg-radius-tile`, Rand 1,5 px `--ink`, Grund `--paper`; „Folgen“ und „Thermik“ an: Grund `--ink`, Schrift `--paper` wie heute. Mindesthöhe der Knöpfe 44 px bleibt.
 - Der gespeicherte Flug, Lufträume, Landekreuz, Thermik: unverändert.
 
-- [ ] **Step 1: Selbsttest erweitern (rot).** Im Abschlussbericht `marker: cone <true/false> rotation <Grad>`; dazu vor dem Stopp einmal `FlightMap.setPosition(lat, lon, null)` mit der letzten Position und `marker without course: cone <…>`, danach die echte Position zurück. Run · Expected: Fehler „FlightMap.markerState is not a function“.
+- [x] **Step 1: Selbsttest erweitern (rot).** Im Abschlussbericht `marker: cone <true/false> rotation <Grad>`; dazu vor dem Stopp einmal `FlightMap.setPosition(lat, lon, null)` mit der letzten Position und `marker without course: cone <…>`, danach die echte Position zurück. Run · Expected: Fehler „FlightMap.markerState is not a function“.
 
-- [ ] **Step 2: Marker und Aussehen der Überlagerungen bauen.**
+- [x] **Step 2: Marker und Aussehen der Überlagerungen bauen.**
 
-- [ ] **Step 3: Grün sehen.** Expected: `marker: cone true rotation <Zahl>`, `marker without course: cone false`, `tapped airspaces:` und `glide/wind/landing:` wie vorher, `script errors: []`. Mit `VARIO_SMOKE_DARK=1` noch einmal.
+- [x] **Step 3: Grün sehen.** Expected: `marker: cone true rotation <Zahl>`, `marker without course: cone false`, `tapped airspaces:` und `glide/wind/landing:` wie vorher, `script errors: []`. Mit `VARIO_SMOKE_DARK=1` noch einmal.
 
-- [ ] **Step 4: Commit** – „Show the course as a cone at Sky's position dot“.
+- [x] **Step 4: Commit** – „Show the course as a cone at Sky's position dot“.
 
 ---
 
@@ -321,13 +321,13 @@ Regeln:
 - Seiten „Flüge“ und „Einstellungen“: Grund `--zg-ground`, Überschriften `--zg-font-title`. „Instrumente“ und „Karte“: Grund `--paper`.
 - In `style.css` steht danach keine Regel mehr, die nichts trifft (entfernte Klassen `.flight …`, `#send-box …` usw. aufräumen): `grep` je Selektor gegen `index.html` und `app.js`.
 
-- [ ] **Step 1: Aussehen fertigstellen**, alle Selbsttest-Wege aus Aufgabe 3, Schritt 4 und der Lauf ohne alles noch einmal, hell und dunkel · Expected: Berichte wie zuvor, `script errors: []`.
+- [x] **Step 1: Aussehen fertigstellen**, alle Selbsttest-Wege aus Aufgabe 3, Schritt 4 und der Lauf ohne alles noch einmal, hell und dunkel · Expected: Berichte wie zuvor, `script errors: []`.
 
-- [ ] **Step 2: Volle Prüfung.** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo test -p vario-app && node --test apps/sky/ui/tests/*.test.js && python3 scripts/make-tokens.py --check` · Expected: Exit 0.
+- [x] **Step 2: Volle Prüfung.** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo test -p vario-app && node --test apps/sky/ui/tests/*.test.js && python3 scripts/make-tokens.py --check` · Expected: Exit 0.
 
-- [ ] **Step 3: Doku.** `apps/sky/CLAUDE.md`: neue Statuszeile „UI-Runde, Meilenstein 2“ (was gebaut ist, was nur unter Linux im Selbsttest geprüft ist), Absätze zu Einstellungen (neun Unterseiten, `showSettings`), Listen (aufklappen), Assistenzzeile, `logic.js` und `node --test`; der Befehl in „Arbeitsweise“. `README.md` und `PLAN.md`: Stand. Spec: die Entscheidungen aus „Festlegungen dieses Plans“ unten als Abschnitt „Beim Planen von Meilenstein 2 ergänzt“.
+- [x] **Step 3: Doku.** `apps/sky/CLAUDE.md`: neue Statuszeile „UI-Runde, Meilenstein 2“ (was gebaut ist, was nur unter Linux im Selbsttest geprüft ist), Absätze zu Einstellungen (neun Unterseiten, `showSettings`), Listen (aufklappen), Assistenzzeile, `logic.js` und `node --test`; der Befehl in „Arbeitsweise“. `README.md` und `PLAN.md`: Stand. Spec: die Entscheidungen aus „Festlegungen dieses Plans“ unten als Abschnitt „Beim Planen von Meilenstein 2 ergänzt“.
 
-- [ ] **Step 4: Übergabe schreiben** (`…-uebergabe-ui-sky-mac.md`), nach dem Muster von `2026-12-07-uebergabe-ui-grundlage-mac.md`: Schritte am Mac (`cargo test -p vario-app`, `node --test`, Desktop-Selbsttest, `cargo tauri ios build`, Installieren als Update) und die Prüfliste am Gerät:
+- [x] **Step 4: Übergabe schreiben** (`…-uebergabe-ui-sky-mac.md`), nach dem Muster von `2026-12-07-uebergabe-ui-grundlage-mac.md`: Schritte am Mac (`cargo test -p vario-app`, `node --test`, Desktop-Selbsttest, `cargo tauri ios build`, Installieren als Update) und die Prüfliste am Gerät:
   1. Update über `main`: Einstellungen, Kopplung, Konto, Regionen, Flüge sind noch da.
   2. Instrumente hell und dunkel in der Sonne lesbar; Assistenzzeile leer, mit fehlender Berechtigung (Standort auf „Nie“ stellen), nach hartem Beenden während einer Aufzeichnung.
   3. Jede der neun Unterseiten: jeder Regler wirkt und bleibt nach Neustart; „Standardwerte“ je Seite; Testtöne.
@@ -338,7 +338,7 @@ Regeln:
   8. Bedienung mit einer Hand und Handschuh: Reiter, Start/Stopp, Quittieren.
   Ergebnisse nach `docs/superpowers/plans/2026-12-07-ergebnis-ui-sky-mac.md`.
 
-- [ ] **Step 5: Commit** – „Finish Sky's new look and hand it over to the Mac“. Danach anhalten, zeigen und fragen, ob der Branch für den Mac gepusht werden soll.
+- [x] **Step 5: Commit** – „Finish Sky's new look and hand it over to the Mac“. Danach anhalten, zeigen und fragen, ob der Branch für den Mac gepusht werden soll.
 
 ---
 
