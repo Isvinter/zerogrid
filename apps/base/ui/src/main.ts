@@ -49,12 +49,18 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const view = new MapView("map");
 new SidebarSize($("sidebar"), $("sidebar-grip"), () => view.resize());
+/** The lists with a bar, by the owner the bar knows them by. */
+const LISTS: Record<string, string> = { regions: "region-list", "server-only": "publish-server-only-list", routes: "route-list" };
 /** The bar of the selected row of a list; `Escape` takes the selection back. */
-const actionBar = new ActionBar($("action-bar"), (owner) => {
-  if (owner === "regions") regions.select(null);
-  else if (owner === "server-only") publish.select(null);
-  else if (owner === "routes") route.select(null);
-});
+const actionBar = new ActionBar(
+  $("action-bar"),
+  (owner) => {
+    if (owner === "regions") regions.select(null);
+    else if (owner === "server-only") publish.select(null);
+    else if (owner === "routes") route.select(null);
+  },
+  (owner) => document.getElementById(LISTS[owner] ?? ""),
+);
 
 /** No row stays selected and no menu open where the lists are out of sight. */
 function dropSelection(): void {
@@ -82,8 +88,9 @@ const shell = new Shell(
     flightPane.setActive(area === "tours");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
-    // The state of the server is read when it comes into sight (up to 5 s if it is away).
-    if (area === "settings") void publish.refresh();
+    // The state of the server is read when it comes into sight (up to 5 s if it is away),
+    // in "Einstellungen" and with the marks of the server in "Meine Karten".
+    if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
   },
   // The account entry of the rail opens "Konto" and reads it again.
   () => {
@@ -899,7 +906,7 @@ async function start(): Promise<void> {
       tours.refreshStates();
       route.refreshStates();
       // What the round learnt about the server shows where its state is in sight.
-      if (parentOf(shell.current()) === "settings") void publish.refresh();
+      if (parentOf(shell.current()) === "settings" || shell.current() === "maps-regions") void publish.refresh();
     }
   });
   await events.onSyncTours((tracks) => {

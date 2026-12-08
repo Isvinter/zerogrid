@@ -1,7 +1,7 @@
 /** The width of the sidebar: dragged at its right edge, remembered, and kept within the window. */
 
 import { t } from "./i18n";
-import { clampSidebar, parseSidebar, SIDEBAR_DEFAULT, SIDEBAR_MIN } from "./ui-logic";
+import { clampSidebar, parseSidebar, SIDEBAR_DEFAULT, SIDEBAR_MIN, sidebarKeyWish } from "./ui-logic";
 
 /** Where the width the user wants for the sidebar is kept, in pixels. */
 export const SIDEBAR_WIDTH_KEY = "zerogrid.base.sidebar-width";
@@ -45,19 +45,17 @@ export class SidebarSize {
     this.onResize();
   }
 
-  /** Takes a new wish, shows it and saves it. */
+  /** Takes a new wish and saves it as it is; the window may be too narrow to show all of it. */
   private set(wanted: number): void {
-    this.wanted = clampSidebar(wanted, innerWidth);
-    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(this.wanted));
+    this.wanted = wanted;
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(wanted));
     this.apply();
   }
 
   private key(e: KeyboardEvent): void {
-    const shown = this.sidebar.getBoundingClientRect().width;
-    if (e.key === "ArrowLeft") this.set(shown - KEY_STEP);
-    else if (e.key === "ArrowRight") this.set(shown + KEY_STEP);
-    else if (e.key === "Home") this.set(SIDEBAR_DEFAULT);
-    else return;
+    const wanted = sidebarKeyWish(e.key, this.sidebar.getBoundingClientRect().width, KEY_STEP);
+    if (wanted === null) return;
+    this.set(wanted);
     e.preventDefault();
   }
 

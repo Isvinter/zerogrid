@@ -15,7 +15,7 @@ import {
   type PublishStatus,
   type RegionInfo,
 } from "./api";
-import { listRow, setSelected, type BarContent } from "./action-bar";
+import { fillList, listRow, setSelected, type BarContent } from "./action-bar";
 import { bytes } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { ConnectionState } from "./settings";
@@ -99,6 +99,8 @@ export class PublishPanel {
   private readonly finishing = new Map<string, { text: string; request: number }>();
   /** Being removed from the server. */
   private readonly removing = new Set<string>();
+  /** The newest read of `refresh`, while it runs. */
+  private reading: Promise<void> | null = null;
   /** The selected row of "Nur auf dem Server". */
   private selected: string | null = null;
 
@@ -128,6 +130,24 @@ export class PublishPanel {
   /** Reads what the server has; up to about 5 s when it cannot be reached. */
   async refresh(): Promise<void> {
     const request = ++this.request;
+    const reading = this.read(request);
+    this.reading = reading;
+    try {
+      await reading;
+    } finally {
+      if (this.reading === reading) this.reading = null;
+    }
+  }
+
+  /**
+   * Reads what the server has when its state comes into sight; a read that
+   * runs already is enough, and none is started beside it.
+   */
+  refreshInSight(): Promise<void> {
+    return this.reading ?? this.refresh();
+  }
+
+  private async read(request: number): Promise<void> {
     try {
       const status = await api.publishOverview();
       if (request === this.request) this.show(status, request);
@@ -381,8 +401,9 @@ export class PublishPanel {
     const only = this.serverOnly();
     $("publish-server-only").hidden = only.length === 0;
     if (!only.some((region) => region.id === this.selected)) this.selected = null;
-    $("publish-server-only-list").replaceChildren(
-      ...only.map((region) => {
+    fillList(
+      $("publish-server-only-list"),
+      only.map((region) => {
         const error = this.errors.has(region.id);
         return listRow({
           key: region.id,

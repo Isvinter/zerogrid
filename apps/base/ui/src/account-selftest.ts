@@ -229,10 +229,6 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await until("sign-in page", gateShown, 20_000);
       await until("nothing of alex behind", () => listed() === 0);
       report.rail_account_after_lock = $("rail-account").hidden ? "hidden" : menuName();
-      // No menu and no bar of actions stays open behind the sign-in page.
-      const shown = (selector: string) =>
-        [...document.querySelectorAll<HTMLElement>(selector)].some((el) => el.offsetParent !== null);
-      report.nothing_open_behind_gate = !shown(".zg-menu") && !shown(".zg-action-bar");
       return menuName() === "" && tours.selected() === null && pickChecked() === "Alex";
     });
 
@@ -313,6 +309,27 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const server = made.replace(/\/$/, "");
       await until("tours of alex", () => listed() === 2);
       return preselected && text("account-notice") === t("account.other_server", { server });
+    });
+
+    // A lock that comes without a change of section, as from outside: the open tour with its
+    // menu "⋯" open closes, and no menu stays open behind the sign-in page. No row with the bar
+    // of actions can be selected here (no region, no saved route), so the bar is not exercised:
+    // it is hidden all along.
+    await run("nothing_open_behind_gate", async () => {
+      await openView("tours");
+      await until("tours of alex", () => listed() === 2);
+      await openTour(document.querySelector<HTMLElement>("#track-list li[data-id]")!.dataset.id!);
+      clickElement($("track-more"));
+      await until("menu of the tour", () => document.querySelector(".zg-menu") !== null);
+      const before = !$("view-tours").hidden && tours.selected() !== null;
+      await api.accountLock();
+      await until("sign-in page", gateShown, 20_000);
+      await until("tour closed", () => tours.selected() === null);
+      const shown = (selector: string) =>
+        [...document.querySelectorAll<HTMLElement>(selector)].some((el) => el.offsetParent !== null);
+      report.nothing_open_behind_gate = !shown(".zg-menu") && !shown(".zg-action-bar");
+      // Still the same section: only `accountChanged` closed the menu.
+      return before && !$("view-tours").hidden && report.nothing_open_behind_gate === true;
     });
 
     report.ok =

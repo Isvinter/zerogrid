@@ -15,6 +15,18 @@ export function clampSidebar(wanted: number, windowWidth: number): number {
   return Math.min(max, Math.max(SIDEBAR_MIN, Math.round(w)));
 }
 
+/**
+ * The wish after a key on the sidebar's grip: `Home` the default, an arrow
+ * the width shown moved by `step`. Never below the minimum, but it may be
+ * wider than this window allows, for a wider one; clampSidebar shows it.
+ * `null`: not a key of the grip.
+ */
+export function sidebarKeyWish(key: string, shown: number, step: number): number | null {
+  if (key === "Home") return SIDEBAR_DEFAULT;
+  if (key !== "ArrowLeft" && key !== "ArrowRight") return null;
+  return Math.max(SIDEBAR_MIN, Math.round(shown + (key === "ArrowLeft" ? -step : step)));
+}
+
 /** The saved wish; clamping to the current window is left to clampSidebar. */
 export function parseSidebar(saved: string | null): number {
   if (saved === null || saved.trim() === "") return SIDEBAR_DEFAULT;

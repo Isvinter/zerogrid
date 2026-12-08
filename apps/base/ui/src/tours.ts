@@ -22,7 +22,7 @@ import {
   type TrackRecord,
   type TrackStats,
 } from "./api";
-import { closeMenu, listRow, openMenu } from "./action-bar";
+import { closeMenu, listRow, openMenu, rowToFocus, visible } from "./action-bar";
 import { flightTiles } from "./flight-pane";
 import { dateTime, distance, elevation, hours, kilometres, renderRows, speed, statsRows } from "./format";
 import { currentLocale, t, type MessageKey } from "./i18n";
@@ -43,6 +43,14 @@ import {
   type Period,
   type TourItem,
 } from "./tour-filter";
+
+/** Whether the user is typing in a field that is in sight; the focus is not taken from there. */
+function typingInSight(): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !visible(active)) return false;
+  if (active instanceof HTMLInputElement) return !["checkbox", "radio", "button", "range"].includes(active.type);
+  return active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || active.isContentEditable;
+}
 
 /** What the panel needs from the page around it. */
 export interface ToursHost {
@@ -331,7 +339,10 @@ export class ToursPanel {
     back.setAttribute("aria-label", t("tours.back.label"));
     // Not `action()`: going back takes no message away.
     back.addEventListener("click", () => {
-      this.close().catch((e) => this.host.showError(e));
+      const open = this.selectedId;
+      this.close()
+        .then(() => this.focusList(open))
+        .catch((e) => this.host.showError(e));
     });
     const more = $("track-more");
     more.innerHTML = icon("more", 18);
@@ -344,7 +355,12 @@ export class ToursPanel {
         closeMenu(more);
         return;
       }
-      openMenu(more, [{ id: "delete", label: t("tracks.delete"), danger: true, run: this.action(() => this.deleteShown()) }]);
+      const list = () => rowToFocus($("track-list"));
+      const remove = this.action(async () => {
+        await this.deleteShown();
+        this.focusList(null);
+      });
+      openMenu(more, [{ id: "delete", label: t("tracks.delete"), danger: true, run: remove }], list);
     });
     // Not `action()`: committing a name by leaving the field must not take away a message with a button
     // (leaving the field for "Anzeigen" would remove the button before its click).
@@ -386,6 +402,27 @@ export class ToursPanel {
   async close(): Promise<void> {
     if (!(await this.commitName())) return;
     await this.select(null);
+  }
+
+  /**
+   * The user opened tour `id` from the list: the focus goes to "‹", in the
+   * view that took the place of the list. Not if another tour is open by now
+   * or the user types somewhere.
+   */
+  private focusOpen(id: string): void {
+    if (this.detail?.record.id !== id || typingInSight()) return;
+    $("track-back").focus({ preventScroll: true });
+  }
+
+  /**
+   * The user went back to the list, or deleted the open tour: the focus goes to
+   * the row of tour `id` (else the first row), instead of being lost with the
+   * view. Not if a tour is open again or the user types somewhere.
+   */
+  private focusList(id: string | null): void {
+    if (this.selectedId !== null || typingInSight()) return;
+    const row = rowToFocus($("track-list"), id ?? undefined);
+    if (visible(row)) row.focus({ preventScroll: true });
   }
 
   /** Who is signed in, named under the name of a tour; `null`: nobody. */
@@ -1292,16 +1329,16 @@ export class ToursPanel {
   private renderList(): void {
     this.renderTotal();
     const list = $("track-list");
-    // A new list must not move what the user is on: the place in it and the tick that has the focus.
+    // A new list must not move what the user is on: the place in it and the row or tick that has the focus.
     const scroll = list.scrollTop;
     const focus = document.activeElement;
-    const focused =
-      focus instanceof HTMLInputElement && list.contains(focus) ? (focus.closest("li")?.dataset.id ?? null) : null;
+    const tick = focus instanceof HTMLInputElement;
+    const focused = focus instanceof HTMLElement && list.contains(focus) ? (focus.closest("li")?.dataset.id ?? null) : null;
     this.fillList(list);
     list.scrollTop = scroll;
     if (focused === null) return;
     for (const item of list.querySelectorAll<HTMLElement>("li[data-id]")) {
-      if (item.dataset.id === focused) item.querySelector("input")?.focus({ preventScroll: true });
+      if (item.dataset.id === focused) (tick ? item.querySelector("input") : item)?.focus({ preventScroll: true });
     }
   }
 
@@ -1327,7 +1364,10 @@ export class ToursPanel {
           sign: syncBadge(this.states[id]) ?? undefined,
           lead: tick,
           selected,
-          onClick: this.action(() => this.select(id)),
+          onClick: this.action(async () => {
+            await this.select(id);
+            this.focusOpen(id);
+          }),
         });
         row.classList.toggle("no-track", tick === undefined);
         return row;

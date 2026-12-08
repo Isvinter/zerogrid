@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clampSidebar, parseSidebar, regionRow } from "../src/ui-logic.ts";
+import { clampSidebar, parseSidebar, regionRow, sidebarKeyWish } from "../src/ui-logic.ts";
 
 test("clampSidebar", () => {
   assert.equal(clampSidebar(340, 1600), 340);
@@ -20,6 +20,24 @@ test("parseSidebar", () => {
   assert.equal(parseSidebar("-5"), 340);
   assert.equal(parseSidebar("99999"), 99999);
   assert.equal(parseSidebar("412"), 412);
+});
+
+test("sidebarKeyWish", () => {
+  // Home: the default as the wish, also in a window too narrow to show it.
+  assert.equal(sidebarKeyWish("Home", 280, 16), 340);
+  // The arrows move from the width shown; the wish may be wider than this window allows.
+  assert.equal(sidebarKeyWish("ArrowRight", 300, 16), 316);
+  assert.equal(sidebarKeyWish("ArrowLeft", 300, 16), 284);
+  assert.equal(sidebarKeyWish("ArrowRight", 300.4, 16), 316);
+  // Never below the minimum.
+  assert.equal(sidebarKeyWish("ArrowLeft", 280, 16), 280);
+  // Other keys are not the grip's.
+  assert.equal(sidebarKeyWish("ArrowUp", 300, 16), null);
+  assert.equal(sidebarKeyWish("Enter", 300, 16), null);
+  // A window too narrow: the wish is kept, the width shown is clamped, and it comes back when the window grows.
+  const wish = sidebarKeyWish("Home", 280, 16);
+  assert.equal(clampSidebar(wish, 560), 280);
+  assert.equal(clampSidebar(wish, 1600), 340);
 });
 
 const base = {

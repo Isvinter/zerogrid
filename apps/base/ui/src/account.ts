@@ -1,6 +1,6 @@
 /**
- * Accounts in Base: the sign-in page over everything (`AccountGate`), the
- * user's menu and the section "Konto" (`AccountPanel`). The core decides;
+ * Accounts in Base: the sign-in page over everything (`AccountGate`) and
+ * the section "Konto" (`AccountPanel`). The core decides;
  * the page shows what it says. Passwords and codes are taken out of their
  * fields with every try, live only as long as that try, and are never logged.
  */
@@ -494,7 +494,7 @@ export class AccountGate {
   }
 }
 
-// --- the user's menu and the section "Konto" --------------------------------------
+// --- the section "Konto" ----------------------------------------------------------
 
 export interface AccountPanelHost {
   /** "Abmelden": saves what the page still holds and locks. */

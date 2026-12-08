@@ -40,6 +40,10 @@ interface OpenMenu {
   element: HTMLElement;
   anchor: HTMLElement;
   items: BarAction[];
+  /** Where the focus goes when it leaves the menu and the anchor is gone. */
+  fallback?: () => HTMLElement | null;
+  /** Where the anchor was when the menu was placed. */
+  at?: { top: number; left: number };
 }
 
 /** One menu at a time. */
@@ -49,47 +53,104 @@ let menu: OpenMenu | null = null;
 function placeMenu(open: OpenMenu): void {
   const anchor = open.anchor.getBoundingClientRect();
   const box = open.element.getBoundingClientRect();
+  open.at = { top: anchor.top, left: anchor.left };
   const above = anchor.top - box.height - 4;
   open.element.style.top = `${above >= 0 ? above : anchor.bottom + 4}px`;
   open.element.style.left = `${Math.max(4, Math.min(anchor.right - box.width, innerWidth - box.width - 4))}px`;
 }
 
-/** Opens a menu of `items` at `anchor`; it closes on a click beside it, `Escape` or a choice. */
-export function openMenu(anchor: HTMLElement, items: BarAction[]): void {
+/** Whether `el` is in the page and drawn (not in a hidden part of it). */
+export const visible = (el: HTMLElement | null): el is HTMLElement => el !== null && el.isConnected && el.getClientRects().length > 0;
+
+/** The entries of the menu that can be chosen now. */
+const entries = (open: OpenMenu) => [...open.element.querySelectorAll<HTMLButtonElement>(".zg-menu-item:not(:disabled)")];
+
+/** The focus back on the anchor, or where `fallback` says if the anchor is gone. */
+function giveBack(open: OpenMenu): void {
+  const target = visible(open.anchor) ? open.anchor : (open.fallback?.() ?? null);
+  if (visible(target)) target.focus({ preventScroll: true });
+}
+
+/** Runs entry `index` of the open menu `open`; the focus goes back first, where the entry may move it on. */
+function choose(open: OpenMenu, index: number): void {
+  // The newest `run` of this entry: the list may have been drawn again meanwhile.
+  const run = open.items[index]?.run;
+  closeMenu();
+  giveBack(open);
+  run?.();
+}
+
+/** The arrows, Home and End move among the entries that can be chosen; Enter and Space choose. */
+function menuKey(open: OpenMenu, e: KeyboardEvent): void {
+  const list = entries(open);
+  const at = list.indexOf(document.activeElement as HTMLButtonElement);
+  let next: number;
+  if (e.key === "ArrowDown") next = at < 0 ? 0 : (at + 1) % list.length;
+  else if (e.key === "ArrowUp") next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = list.length - 1;
+  else if (e.key === "Enter" || e.key === " ") {
+    // Not left to the button: that would run the entry a second time.
+    e.preventDefault();
+    if (at >= 0) choose(open, Number(list[at].dataset.index));
+    return;
+  } else if (e.key === "Tab") {
+    // The menu sits at the end of the page: closing gives the focus back to the anchor,
+    // and Tab goes on from there, as if the menu were there.
+    closeMenu();
+    return;
+  } else return;
+  e.preventDefault();
+  list[next]?.focus({ preventScroll: true });
+}
+
+/**
+ * Opens a menu of `items` at `anchor` with the focus on its first entry that
+ * can be chosen; it closes on a click beside it, `Escape`, `Tab`, a choice, a
+ * scroll of what holds the anchor or a resized window. `fallback` takes the
+ * focus when the menu closes and the anchor has gone meanwhile.
+ */
+export function openMenu(anchor: HTMLElement, items: BarAction[], fallback?: () => HTMLElement | null): void {
   closeMenu();
   const element = document.createElement("div");
   element.className = "zg-menu";
   element.setAttribute("role", "menu");
-  const open: OpenMenu = { element, anchor, items };
+  const open: OpenMenu = { element, anchor, items, fallback };
   items.forEach((item, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = item.danger ? "zg-menu-item danger" : "zg-menu-item";
     button.setAttribute("role", "menuitem");
+    // Only the entry with the focus is reached by Tab; the arrows lead to the others.
+    button.tabIndex = -1;
     button.dataset.action = item.id;
+    button.dataset.index = String(index);
     button.textContent = item.label;
     button.disabled = item.disabled !== undefined;
     if (item.disabled !== undefined) button.title = item.disabled;
-    button.addEventListener("click", () => {
-      // The newest `run` of this entry: the list may have been drawn again meanwhile.
-      const run = open.items[index]?.run;
-      closeMenu();
-      run?.();
-    });
+    button.addEventListener("click", () => choose(open, index));
     element.append(button);
   });
+  element.addEventListener("keydown", (e) => menuKey(open, e));
   document.body.append(element);
   anchor.setAttribute("aria-expanded", "true");
   menu = open;
   placeMenu(open);
+  entries(open)[0]?.focus({ preventScroll: true });
 }
 
-/** Closes the open menu; with `anchor` only the one opened there. */
+/**
+ * Closes the open menu; with `anchor` only the one opened there. A menu that
+ * had the focus gives it back, so that it is not lost with the menu.
+ */
 export function closeMenu(anchor?: HTMLElement): void {
   if (!menu || (anchor !== undefined && menu.anchor !== anchor)) return;
-  menu.element.remove();
-  menu.anchor.setAttribute("aria-expanded", "false");
+  const open = menu;
+  const focused = open.element.contains(document.activeElement);
   menu = null;
+  open.element.remove();
+  open.anchor.setAttribute("aria-expanded", "false");
+  if (focused) giveBack(open);
 }
 
 document.addEventListener(
@@ -101,6 +162,31 @@ document.addEventListener(
   },
   true,
 );
+// Before anything else hears it: one `Escape` closes one thing, and an open menu is on top.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "Escape" || !menu) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const open = menu;
+    closeMenu();
+    giveBack(open);
+  },
+  true,
+);
+// The menu is placed once and does not follow its anchor: a scroll that moves the anchor
+// (not the bar, which stays at the foot of the sidebar) closes it.
+document.addEventListener(
+  "scroll",
+  () => {
+    if (!menu?.at) return;
+    const now = menu.anchor.getBoundingClientRect();
+    if (Math.abs(now.top - menu.at.top) > 1 || Math.abs(now.left - menu.at.left) > 1) closeMenu();
+  },
+  true,
+);
+window.addEventListener("resize", () => closeMenu());
 
 // --- the bar -------------------------------------------------------------------
 
@@ -114,10 +200,14 @@ export class ActionBar {
   private readonly buttons: HTMLElement;
   private readonly more: HTMLButtonElement;
 
-  /** `dismiss(owner)`: `Escape` takes back the selection of that list. */
+  /**
+   * `dismiss(owner)`: `Escape` takes back the selection of that list.
+   * `listOf(owner)`: the list the focus goes to when the bar goes away with it.
+   */
   constructor(
     private readonly element: HTMLElement,
     dismiss: (owner: string) => void,
+    private readonly listOf: (owner: string) => HTMLElement | null,
   ) {
     element.classList.add("zg-action-bar");
     element.hidden = true;
@@ -145,16 +235,19 @@ export class ActionBar {
     this.more.setAttribute("aria-expanded", "false");
     this.more.addEventListener("click", () => {
       if (menu?.anchor === this.more) closeMenu();
-      else if (this.content) openMenu(this.more, this.content.menu);
+      else if (this.content) {
+        const { owner, key } = this.content;
+        openMenu(this.more, this.content.menu, () => rowToFocus(this.listOf(owner), key));
+      }
     });
     element.replaceChildren(this.title, this.note, this.error, this.log, this.buttons);
 
     document.addEventListener("keydown", (e) => {
+      // An open menu took it already (see above).
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // `Escape` in a field belongs to the field (a search, a name being typed).
       if ((e.target as HTMLElement | null)?.closest?.("input, select, textarea")) return;
-      if (menu) closeMenu();
-      else if (this.content) dismiss(this.content.owner);
+      if (this.content) dismiss(this.content.owner);
     });
   }
 
@@ -187,8 +280,14 @@ export class ActionBar {
   hide(owner?: string): void {
     if (owner !== undefined && this.content?.owner !== owner) return;
     if (menu?.anchor === this.more) closeMenu();
+    const focused = this.element.contains(document.activeElement);
+    const list = this.content ? this.listOf(this.content.owner) : null;
+    const key = this.content?.key;
     this.content = null;
     this.element.hidden = true;
+    // The bar went with the focus in it (after "Löschen", or `Escape` on "⋯"): the list takes it.
+    const row = focused ? rowToFocus(list, key) : null;
+    if (visible(row)) row.focus({ preventScroll: true });
   }
 
   shown(): { owner: string; key: string } | null {
@@ -201,6 +300,9 @@ export class ActionBar {
   }
 
   private drawButtons(content: BarContent): void {
+    // Drawn again under the focus: the button it was on keeps it.
+    const active = document.activeElement as HTMLElement | null;
+    const focused = active && this.buttons.contains(active) ? (active === this.more ? "" : (active.dataset.action ?? null)) : null;
     const button = (action: BarAction, primary: boolean) => {
       const el = document.createElement("button");
       el.type = "button";
@@ -222,10 +324,34 @@ export class ActionBar {
       ...content.actions.map((action) => button(action, false)),
       ...(content.menu.length > 0 ? [this.more] : []),
     );
+    if (focused === null) return;
+    const again = focused === "" ? this.more : this.buttons.querySelector<HTMLElement>(`[data-action="${focused}"]`);
+    const target = visible(again) ? again : rowToFocus(this.listOf(content.owner), content.key);
+    if (visible(target)) target.focus({ preventScroll: true });
   }
 }
 
 // --- a row of a list -----------------------------------------------------------
+
+/**
+ * What of `list` takes the focus: the row of `key` if it is listed, else the
+ * selected one, else the first; without rows the list itself.
+ */
+export function rowToFocus(list: HTMLElement | null, key?: string): HTMLElement | null {
+  if (!list) return null;
+  const rows = [...list.querySelectorAll<HTMLElement>(".zg-list-row")];
+  return rows.find((row) => row.dataset.id === key) ?? rows.find((row) => row.hasAttribute("data-selected")) ?? rows[0] ?? list;
+}
+
+/** Puts `items` into `list`; the focus on a row (or the list) stays there, on the row of the same key if it is still listed. */
+export function fillList(list: HTMLElement, items: HTMLElement[]): void {
+  const active = document.activeElement;
+  const focused =
+    active === list ? "" : active instanceof HTMLElement && active.parentElement === list ? (active.dataset.id ?? "") : null;
+  list.replaceChildren(...items);
+  if (focused === null || list.contains(document.activeElement)) return;
+  rowToFocus(list, focused)?.focus({ preventScroll: true });
+}
 
 export interface ListRow {
   key: string;

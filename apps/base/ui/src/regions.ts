@@ -15,7 +15,7 @@ import {
   type RegionsOverview,
   type StepProgress,
 } from "./api";
-import { listRow, setSelected, type BarAction, type BarContent } from "./action-bar";
+import { fillList, listRow, setSelected, type BarAction, type BarContent } from "./action-bar";
 import { bytes } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { MapView } from "./map";
@@ -381,8 +381,8 @@ export class RegionsPanel {
   /** Selects the row of region `id` (`null`: none); the bar follows. */
   select(id: string | null): void {
     this.selected = id;
-    // Taken back (also by leaving the page): a build running on selects nothing later.
-    if (id === null) this.selectBuilt = false;
+    // Taken back (also by leaving the page) or another row chosen: a build running on selects nothing later.
+    this.selectBuilt = false;
     for (const item of document.querySelectorAll<HTMLElement>("#region-list > li")) {
       setSelected(item, item.dataset.id === id);
     }
@@ -434,7 +434,7 @@ export class RegionsPanel {
     if (this.selected !== null && !overview.regions.some((region) => region.id === this.selected)) {
       this.selected = null;
     }
-    $("region-list").replaceChildren(...overview.regions.map((region) => this.row(region)));
+    fillList($("region-list"), overview.regions.map((region) => this.row(region)));
     this.updateBar();
   }
 

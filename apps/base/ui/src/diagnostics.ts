@@ -285,8 +285,65 @@ async function regionsSelfTest(view: MapView, regions: RegionsPanel, publish: Pu
     report.menu_survives_redraw = document.querySelector(".zg-menu") !== null;
     clickElement(el("action-more"));
 
+    // "⋯" from the keyboard: Enter opens it with the focus on its first entry, the arrows,
+    // Home and End move among the entries, a redraw keeps the focus, Escape gives it back to "⋯".
+    const more = el("action-more");
+    const enabled = () =>
+      [...(menuShown()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]
+        .filter((b) => !b.disabled)
+        .map((b) => b.dataset.action ?? "");
+    const at = () =>
+      menuShown()?.contains(document.activeElement) ? ((document.activeElement as HTMLElement).dataset.action ?? null) : null;
+    more.focus();
+    pressKey("Enter");
+    await until("menu by keyboard", () => menuShown() !== null);
+    const ids = enabled();
+    const keys: Record<string, unknown> = { entries: ids, open: at() };
+    pressKey("ArrowDown");
+    keys.down = at();
+    pressKey("ArrowUp");
+    keys.up = at();
+    pressKey("ArrowUp");
+    keys.wrap_up = at();
+    pressKey("ArrowDown");
+    keys.wrap_down = at();
+    pressKey("End");
+    keys.end = at();
+    regions.redraw();
+    keys.redraw = at();
+    pressKey("Home");
+    keys.home = at();
+    pressKey("Escape");
+    keys.escape_closed = menuShown() === null;
+    keys.escape_focus = document.activeElement === more;
+    pressKey("Enter");
+    await until("menu by keyboard again", () => menuShown() !== null);
+    pressKey("Tab");
+    keys.tab_closed = menuShown() === null;
+    keys.tab_focus = document.activeElement === more;
+    report.menu_keys = keys;
+    report.menu_keys_ok =
+      ids.length >= 2 &&
+      keys.open === ids[0] &&
+      keys.down === ids[1] &&
+      keys.up === ids[0] &&
+      keys.wrap_up === ids.at(-1) &&
+      keys.wrap_down === ids[0] &&
+      keys.end === ids.at(-1) &&
+      keys.redraw === ids.at(-1) &&
+      keys.home === ids[0] &&
+      keys.escape_closed === true &&
+      keys.escape_focus === true &&
+      keys.tab_closed === true &&
+      keys.tab_focus === true;
+
     // Hiding keeps the region in the list but takes it off the map; showing brings it back.
-    await barAction("hide");
+    // "Ausblenden" chosen with the arrows and Enter; the focus goes back to "⋯".
+    pressKey("Enter");
+    await until("menu for hiding", () => menuShown() !== null);
+    for (let i = 0; i < ids.length && at() !== "hide"; i++) pressKey("ArrowDown");
+    pressKey("Enter");
+    report.menu_enter_focus = document.activeElement === more && menuShown() === null;
     await until("region hidden", () => mark() === t("maps.mark.hidden"));
     await until("sources hidden", () => !sources().includes("basemap"));
     report.hidden_mark = mark();
@@ -310,6 +367,8 @@ async function regionsSelfTest(view: MapView, regions: RegionsPanel, publish: Pu
     report.delete_asked = asked;
     report.bar_after_delete = barState();
     report.after_delete = mark();
+    // The bar went away with "⋯" in it: the focus is in the list, not lost.
+    report.focus_after_delete = el(LIST).contains(document.activeElement);
 
     // A second click and `Escape` take the selection back.
     await selectRow(LIST, id);
@@ -332,12 +391,15 @@ async function regionsSelfTest(view: MapView, regions: RegionsPanel, publish: Pu
       report.bar_belongs_to_selection === true &&
       report.selection_survives_redraw === true &&
       report.menu_survives_redraw === true &&
+      report.menu_keys_ok === true &&
+      report.menu_enter_focus === true &&
       report.hidden_mark === t("maps.mark.hidden") &&
       report.hidden_dimmed === true &&
       ((report.hidden_menu as string[] | undefined) ?? []).includes(t("maps.unhide")) &&
       !(report.sources_hidden as string[]).includes("basemap") &&
       asked.length === 1 &&
       report.bar_after_delete === null &&
+      report.focus_after_delete === true &&
       report.deselected === true &&
       (report.layout_problems as string[]).length === 0;
   } catch (e) {
@@ -675,6 +737,17 @@ async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<s
   escape(document.body);
   report.escape_drops_selection = barState() === null && !listItem("route-list", again)?.hasAttribute("data-selected");
   report.route_layout_problems = layoutProblems();
+}
+
+/**
+ * Presses `key` on whatever has the focus. Keys of a script click nothing by
+ * themselves: an Enter or Space that nothing took clicks the focused button,
+ * as the browser would.
+ */
+export function pressKey(key: string): void {
+  const target = (document.activeElement as HTMLElement | null) ?? document.body;
+  const taken = !target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  if (!taken && (key === "Enter" || key === " ") && target instanceof HTMLButtonElement) target.click();
 }
 
 /** Clicks `el` with real mouse events at its centre, as a user would. */
@@ -1259,7 +1332,7 @@ async function publishSelfTest(
       const fine =
         waiting?.note === t("publish.waiting") &&
         !waiting.menu.includes(t("maps.delete")) &&
-        JSON.stringify(cancelInRow) === JSON.stringify([t("publish.cancel")]);
+        JSON.stringify(cancelInRow) === JSON.stringify([t("maps.cancel")]);
       await markIs("maps.mark.on_server");
       stopWatching();
       const after = barState();
@@ -3990,6 +4063,16 @@ async function photosSelfTest(
   report.arrow_left_label = text("photo-title");
   el("track-name").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
   report.arrow_in_text_field_kept = text("photo-title") === report.arrow_left_label;
+  // The arrows on the sidebar's grip size the sidebar and page nothing.
+  const grip = el("sidebar-grip");
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+  report.arrow_on_grip_kept = text("photo-title") === report.arrow_left_label;
+  // One Escape closes one thing: the tour's open menu first, the photo with the next.
+  clickElement(el("track-more"));
+  await until("menu of the tour", () => document.querySelector(".zg-menu") !== null);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  report.escape_closes_menu_only = document.querySelector(".zg-menu") === null && !el("photo-viewer").hidden;
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   report.escape_closed = el("photo-viewer").hidden;
   // Ticked tours show their photo pins too; a click on one selects that tour and opens the photo.
@@ -4068,6 +4151,8 @@ async function photosSelfTest(
     report.pin_numbers_after_style_reload === true &&
     /^Foto 2 · /.test(report.arrow_left_label as string) &&
     report.arrow_in_text_field_kept === true &&
+    report.arrow_on_grip_kept === true &&
+    report.escape_closes_menu_only === true &&
     report.group_hover_thumbs === 4 &&
     report.group_hover_inside_map === true &&
     (report.group_hover_height as number) <= 320 &&
@@ -5824,8 +5909,17 @@ async function listChecks(panel: ToursPanel, zip: string, report: Record<string,
     list.scrollTop = list.scrollHeight;
     const before = list.scrollTop;
     const rows = [...list.querySelectorAll<HTMLElement>("li[data-id]")];
-    await openTour(rows.at(-1)!.dataset.id!);
+    const last = rows.at(-1)!.dataset.id!;
+    // The focus follows the user: on "‹" in the open tour, back on the tour's row in the list.
+    const focusOn = (what: string, target: () => Element | null) =>
+      until(what, () => target() !== null && document.activeElement === target(), 5_000).then(
+        () => true,
+        () => document.activeElement?.id || document.activeElement?.tagName || null,
+      );
+    await openTour(last);
+    results.focus_on_open = await focusOn("focus on back", () => el("track-back"));
     await backToList();
+    results.focus_on_close = await focusOn("focus on the row", () => listItem("track-list", last));
     results.list_scroll_kept = (before > 0 && list.scrollTop === before) || [before, list.scrollTop];
   } finally {
     list.removeAttribute("style");

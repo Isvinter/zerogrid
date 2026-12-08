@@ -10,7 +10,7 @@
  * round changed or deleted is followed in the planner (see `synced`).
  */
 import { save } from "@tauri-apps/plugin-dialog";
-import { listRow, setSelected, type BarContent } from "./action-bar";
+import { fillList, listRow, setSelected, type BarContent } from "./action-bar";
 import {
   api,
   isCommandError,
@@ -912,10 +912,11 @@ export class RoutePanel {
       const empty = document.createElement("li");
       empty.className = "empty";
       empty.textContent = t("route.empty");
-      list.replaceChildren(empty);
+      fillList(list, [empty]);
     } else {
-      list.replaceChildren(
-        ...records.map((record) => {
+      fillList(
+        list,
+        records.map((record) => {
           const ascent = record.ascent_m === null ? "" : ` · ↑ ${elevation(record.ascent_m)}`;
           const profiles = profileNames(record.profile.split("+") as Profile[]);
           const item = listRow({

@@ -401,7 +401,6 @@ export const de = {
   "publish.update": "Auf Server aktualisieren",
   "publish.removing": "Wird vom Server entfernt …",
   "publish.remove": "Vom Server entfernen",
-  "publish.cancel": "Abbrechen",
   "publish.replace_confirm": "Auf dem Server liegt eine neuere Version. Ersetzen?",
   "publish.remove_confirm": "{name} vom Server entfernen? Die Region in Base bleibt.",
   "publish.server_only": "Nur auf dem Server",

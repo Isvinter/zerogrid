@@ -161,7 +161,8 @@ export class PhotoStrip {
     $("photo-next").addEventListener("click", () => this.step(1));
     $("photo-delete").addEventListener("click", this.action(() => this.deleteCurrent()));
     document.addEventListener("keydown", (e) => {
-      if (this.current === null || $("photo-viewer").hidden || typing(e.target)) return;
+      // Taken already, e.g. the arrows by the sidebar's grip or `Escape` by an open menu.
+      if (e.defaultPrevented || this.current === null || $("photo-viewer").hidden || typing(e.target)) return;
       if (e.key === "ArrowLeft") this.step(-1);
       else if (e.key === "ArrowRight") this.step(1);
       else if (e.key === "Escape") this.close();
