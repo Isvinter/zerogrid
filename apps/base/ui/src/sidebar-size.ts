@@ -17,6 +17,8 @@ export class SidebarSize {
   private wanted = parseSidebar(localStorage.getItem(SIDEBAR_WIDTH_KEY));
   /** The wish when dragging started; `null` while not dragging. */
   private dragFrom: number | null = null;
+  /** How far right of the sidebar's edge the grip was pressed, so that the edge does not jump at the first move. */
+  private grabOffset = 0;
 
   constructor(
     private readonly sidebar: HTMLElement,
@@ -60,22 +62,26 @@ export class SidebarSize {
     e.preventDefault();
     this.stop();
     this.dragFrom = this.wanted;
+    this.grabOffset = e.clientX - this.sidebar.getBoundingClientRect().right;
     // Nothing is selected and the map does not see the mouse meanwhile, see style.css.
     document.body.classList.add("resizing");
     window.addEventListener("mousemove", this.move);
     window.addEventListener("mouseup", this.release);
+    // Alt-Tab with the button held: the page never hears the release.
+    window.addEventListener("blur", this.stop);
   }
 
-  private stop(): void {
+  private readonly stop = (): void => {
     if (this.dragFrom === null) return;
     const from = this.dragFrom;
     this.dragFrom = null;
     window.removeEventListener("mousemove", this.move);
     window.removeEventListener("mouseup", this.release);
+    window.removeEventListener("blur", this.stop);
     document.body.classList.remove("resizing");
     // A click without a move keeps a wish the window is too narrow for.
     if (this.wanted !== from) localStorage.setItem(SIDEBAR_WIDTH_KEY, String(this.wanted));
-  }
+  };
 
   private readonly move = (e: MouseEvent): void => {
     // The button was released where the page could not see it.
@@ -83,7 +89,10 @@ export class SidebarSize {
       this.stop();
       return;
     }
-    this.wanted = clampSidebar(e.clientX - this.sidebar.getBoundingClientRect().left, innerWidth);
+    this.wanted = clampSidebar(
+      e.clientX - this.sidebar.getBoundingClientRect().left - this.grabOffset,
+      innerWidth,
+    );
     this.apply();
   };
 

@@ -2954,6 +2954,13 @@ async function sidebarSelfTest(): Promise<Record<string, unknown>> {
   const settle = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
   check("map_follows_before", mapFollows(), true);
+  // Nothing of the grip lies over the sidebar and its scrollbar.
+  check(
+    "grip_clear_of_sidebar",
+    Math.round(grip.getBoundingClientRect().left) >=
+      Math.round((document.getElementById("sidebar") as HTMLElement).getBoundingClientRect().right),
+    true,
+  );
   drag(grip, 120, 0);
   await settle();
   check("sidebar_dragged", sidebarWidth(), SIDEBAR_DEFAULT + 120);
