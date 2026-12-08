@@ -388,6 +388,7 @@ export class RoutePanel {
         button.type = "button";
         button.dataset.action = action;
         button.className = primary ? "primary" : "";
+        if (primary) button.dataset.main = "";
         button.textContent = t(label);
         button.addEventListener("click", run);
         return button;
@@ -954,15 +955,29 @@ export class RoutePanel {
   }
 
   /**
-   * "Route bearbeiten" is the main action of "Planen" (in accent) unless the
-   * search card, "Route hierher" or the bar of a selected route offers its own:
-   * one main action in sight at a time.
+   * One main action (in accent) in "Planen", by a fixed order: an open choice
+   * of "Route hierher" (when it offers one; "Tippe auf den Start" does not),
+   * then "Route" of an open search card, then "Laden" of
+   * the selected route in the bar, then "Wegpunkte setzen". Everything below
+   * the first one in sight is shown as a normal button meanwhile; nothing is
+   * closed or deselected for it. Every change of these four calls this.
    */
   markMainAction(): void {
     const here = $("route-here");
-    const other =
-      !$("search-card").hidden || (!here.hidden && here.querySelector(".primary") !== null) || this.selected !== null;
-    $("route-edit").classList.toggle("primary", !other);
+    const load = this.selected !== null ? $("action-bar").querySelector<HTMLElement>('button[data-action="load"]') : null;
+    const order: [HTMLElement | null, boolean][] = [
+      [here.querySelector<HTMLElement>("[data-main]"), !here.hidden],
+      [$("search-route"), !$("search-card").hidden],
+      [load, load !== null],
+      [$("route-edit"), true],
+    ];
+    let taken = false;
+    for (const [button, open] of order) {
+      if (!button) continue;
+      const main: boolean = open && !taken;
+      button.classList.toggle("primary", main);
+      taken ||= main;
+    }
   }
 
   /** Deletes a saved route; with an account it asks first, as it goes on all devices. */

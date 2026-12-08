@@ -466,7 +466,7 @@ Beim Planen und Bauen der Grundlage entschieden (Claude), zum Gegenlesen:
    abgelehnter Code ändert nichts. Kann die Adresse danach nicht gespeichert werden, bleibt die
    Kopplung trotzdem bestehen.
 2. **Eine gescannte reine Adresse zählt nur mit `http://` oder `https://`.** Getippt genügt
-   weiter `192.168.178.20:8765`.
+   weiter `192.0.2.20:8765`.
 3. **Base, Zeile „Konto“ ohne Anmeldung** führt zu „Verbindungen“, weil dort die Anmeldung am
    Server steht. Der Zustand am Server heißt „● verbunden · … frei“ (vorher „✓ …“) und ohne
    Adresse „○ nicht verbunden“. „Gerät verbinden“ ist auch bei ausgeschalteter Freigabe da und
@@ -548,9 +548,10 @@ Beim Planen und Bauen von Base entschieden (Claude), zum Gegenlesen:
     offenen Tour, damit sie sichtbar bleiben, solange eine Tour offen ist.
 12. **Der Griff der Seitenleiste** liegt ganz auf der Seite der Karte neben der Kante (nicht halb
     darüber), damit er die Bildlaufleiste der Seitenleiste nicht verdeckt.
-13. **Eine Hauptaktion je Ansicht:** „Wegpunkte setzen“ ist die Hauptaktion von „Planen“, gibt
-    den Akzent aber ab, solange die Trefferkarte der Suche („Route hierher“), die Auswahl bei
-    „Route hierher“ oder die Leiste einer gewählten Route („Laden“) offen ist. Ebenso gibt
+13. **Eine Hauptaktion je Ansicht:** In „Planen“ hat den Akzent, was oben in dieser Reihe offen
+    ist: die Auswahl bei „Route hierher“, dann „Route“ der offenen Trefferkarte, dann „Laden“ der
+    gewählten Route in der Leiste, sonst „Wegpunkte setzen“; alles darunter ist so lange ein
+    normaler Knopf, und nichts wird dafür geschlossen oder abgewählt. Ebenso gibt
     „Importieren …“ ihn an „Speichern“ ab, solange das Formular „+ Flug“ offen ist. Eine offene
     Tour und das Flugbuch haben keine Hauptaktion.
 14. **Leiste:** Bei 64 px Breite passt „Einstellungen“ nicht unter das Symbol; dort steht „Einstell.“.

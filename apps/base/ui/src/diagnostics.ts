@@ -3151,6 +3151,93 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     const hereShown = () => !el("route-here").hidden;
     const nearby = { lat: lat + 0.002, lon: lon + 0.002 };
 
+    /**
+     * One main action in "Planen" whatever is open, by its order: a choice of
+     * "Route hierher", "Route" of the search card, "Laden" of the selected
+     * route, "Wegpunkte setzen". Opened and closed in both orders with clicks;
+     * after each step exactly one accent, and the one the order names.
+     */
+    const mainActionOrder = async () => {
+      const routeRows = () => [...document.querySelectorAll<HTMLElement>("#route-list > li[data-id]")];
+      const before = new Set(routeRows().map((r) => r.dataset.id));
+      clickElement(el("route-save"));
+      await until("route saved", () => routeRows().some((r) => !before.has(r.dataset.id)));
+      // The route stays open: "Route hierher" offers its choice only then.
+      const id = routeRows().find((r) => !before.has(r.dataset.id))!.dataset.id!;
+      const accent = () => visiblePrimaries().map((b) => b.id || b.dataset.action || "?").join();
+      const steps: string[] = [];
+      let fine = true;
+      const expect = async (step: string, want: string) => {
+        await sleep(100);
+        const got = accent();
+        steps.push(`${step}:${got}`);
+        if (got !== want) fine = false;
+      };
+      const select = () => selectRow("route-list", id);
+      const deselect = async () => {
+        clickElement(listItem("route-list", id)!.querySelector<HTMLElement>(".zg-list-head")!);
+        await until("row deselected", () => listItem("route-list", id)?.hasAttribute("data-selected") === false);
+      };
+      const openCard = async () => {
+        view.map.jumpTo({ center: [centre.lon, centre.lat], zoom: 14 });
+        await type("");
+        await type(query);
+        clickElement(hits()[0] as HTMLElement);
+        await until("card", () => !el("search-card").hidden);
+      };
+      const openChoice = async () => {
+        await routeToHit(0);
+        await until("choice", () => action("new") !== null);
+      };
+      const cancelChoice = async () => {
+        clickElement(action("cancel") as HTMLElement);
+        await until("choice gone", () => !hereShown());
+      };
+      // Search card and a selected route, closed card first and route first.
+      await select();
+      await expect("route", "load");
+      await openCard();
+      await expect("route+card", "search-route");
+      await pressBack();
+      await expect("route", "load");
+      await deselect();
+      await expect("none", "route-edit");
+      await openCard();
+      await expect("card", "search-route");
+      await select();
+      await expect("card+route", "search-route");
+      await deselect();
+      await expect("card", "search-route");
+      await pressBack();
+      await expect("none", "route-edit");
+      // A choice of "Route hierher" and a selected route, in both orders.
+      await select();
+      await openChoice();
+      await expect("route+choice", "new");
+      await cancelChoice();
+      await expect("route+card", "search-route");
+      await pressBack();
+      await expect("route", "load");
+      await deselect();
+      await expect("none", "route-edit");
+      await openChoice();
+      await expect("choice", "new");
+      await select();
+      await expect("choice+route", "new");
+      await deselect();
+      await expect("choice", "new");
+      await cancelChoice();
+      await expect("card", "search-route");
+      await pressBack();
+      await expect("none", "route-edit");
+      report.main_action_steps = steps;
+      report.main_action_order = fine;
+      // The saved route goes again, through "⋯".
+      await select();
+      await barAction("delete");
+      await until("route deleted", () => listItem("route-list", id) === null);
+    };
+
     view.map.jumpTo({ center: [centre.lon, centre.lat], zoom: 14 });
     await type(query);
     const rows = hits();
@@ -3461,6 +3548,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     await until("route of two points", () => waypoints().length === 2);
     await until("card closed", () => el("search-card").hidden === true);
     report.categories_back_after_route = !el("search-categories").hidden && lodgingButton().getAttribute("aria-pressed") === "false";
+    await mainActionOrder();
     await clearRoute();
 
     report.layout_problems = layoutProblems();
@@ -3474,6 +3562,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
       "back_restores_list", "back_restores_camera", "back_keeps_query", "back_after_two_hits",
       "back_during_fit", "back_cancels_route_here", "route_here_cancelled_on_leave", "drag_moved_map", "slow_answer_keeps_drag",
       "app_move_starts_new_area", "categories_back_after_route", "card_is_main_action", "edit_main_again",
+      "main_action_order",
     ].every((key) => report[key] === true);
   } catch (e) {
     report.ok = false;

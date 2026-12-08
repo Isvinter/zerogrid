@@ -36,7 +36,9 @@ Ergebnis:
    „Einstell.“ statt „Einstellungen“, weil das ganze Wort nicht unter das Symbol passt. Ist das
    für dich gut lesbar?
 2. Ganz unten steht dein Name. Ein Klick darauf öffnet **Einstellungen → Konto**.
-3. Dort **Abmelden** klicken. Die Anmeldeseite erscheint, dahinter ist alles gesperrt.
+3. Dort **Abmelden** in der unteren Knopfreihe klicken (neben „Passwort ändern“), nicht das
+   „Abmelden“ neben einem Gerät in der Liste „Geräte“: Das meldet jenes Gerät ab. Die
+   Anmeldeseite erscheint, dahinter ist alles gesperrt.
 4. Wieder anmelden. Du bist wieder in Base, mit deinen Daten.
 
 Ergebnis:
@@ -53,6 +55,9 @@ Ergebnis:
    und neu starten: Die gewählte Breite ist wieder da.
 6. Beim Ziehen über die Karte hinaus loslassen: Das Ziehen hört auf, die Karte verschiebt sich
    nicht.
+7. Eine Tour mit Fotos öffnen und den Rand ganz nach links ziehen (280 px). Passen die vier
+   Kacheln, die Reiter und das Fotoraster noch, ohne dass etwas abgeschnitten ist oder
+   übereinander liegt?
 
 Ergebnis:
 
@@ -63,8 +68,9 @@ Ergebnis:
    Tempo).
 2. **Alle Werte** aufklappen: die genauen Werte wie früher.
 3. Reiter **Fotos (n)**: Die Zahl stimmt, die Fotos stehen als Vorschaubilder im Raster (drei
-   nebeneinander). Sind die Vorschaubilder zu sehen? (Im Bild der Selbsttests waren sie das
-   nicht; das liegt an der Aufnahme, das Raster selbst ist geprüft.)
+   nebeneinander). Zeigt jede Kachel das Foto selbst, nicht eine leere oder graue Fläche? (Die
+   automatischen Tests können die Bilder in den Kacheln nicht sehen, nur dass das Raster
+   stimmt; ob die Fotos darin erscheinen, prüfst nur du.)
 4. Ein Foto anklicken: Es öffnet sich groß über der Karte, im Raster und im Filmstreifen ist es
    gleich markiert.
 5. **+ Foto hinzufügen** (letzte Kachel): Der Dateidialog deines Systems öffnet sich. Ein
@@ -156,7 +162,10 @@ Ergebnis:
 1. Base gibt es nur dunkel. Ist alles gut lesbar, auch bei Tageslicht am Fenster?
 2. Im Menü **Kartenansicht** nacheinander „Topo Sommer“, „Topo Winter“ und „Flugkarte“ wählen:
    Seitenleiste und Menü bleiben gut lesbar, egal wie hell die Karte ist.
-3. In jeder Ansicht ist höchstens ein Knopf grün hinterlegt. „Löschen“ ist nie grün, sondern rot
+3. In jeder Ansicht ist höchstens ein Knopf grün hinterlegt. In **Planen** ist grün der erste
+   sichtbare in dieser Reihe: die Auswahl bei „Route hierher“, „Route“ der Trefferkarte, „Laden“
+   einer gewählten Route, „Wegpunkte setzen“. Probier zwei davon zugleich offen: Es bleibt einer
+   grün. „Löschen“ ist nie grün, sondern rot
    geschrieben.
 
 Ergebnis:
