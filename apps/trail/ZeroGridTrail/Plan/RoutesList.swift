@@ -56,6 +56,8 @@ struct SavedLists: View {
     @ObservedObject var regions: RegionsController
     @ObservedObject var tracks: TracksController
     @ObservedObject var transfer: TransferController
+    /// Opens "Regionen".
+    let openRegions: () -> Void
     let fromDesktop: () -> Void
 
     var body: some View {
@@ -76,7 +78,7 @@ struct SavedLists: View {
             .frame(maxWidth: 220)
             .accessibilityIdentifier("saved-lists")
             Spacer()
-            Button("Regionen") { regions.showing = true }
+            Button("Regionen", action: openRegions)
                 .font(.callout)
                 .textCase(nil)
                 .accessibilityIdentifier("regions-open")

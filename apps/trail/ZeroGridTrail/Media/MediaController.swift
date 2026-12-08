@@ -43,7 +43,7 @@ final class FakeLibrary: LibrarySaver {
 
 /// What the sheet "Notiz" is open for.
 enum NoteTarget: Identifiable {
-    /// "Text" in the recording bar: a note to the running section.
+    /// "Text" above the sheet: a note to the running section.
     case recording
     /// A new note to a section (`nil`: the whole tour) of a track or of the recording that runs.
     case section(track: String, section: Int?)
@@ -158,7 +158,7 @@ final class MediaController: ObservableObject {
 
     // MARK: Photos
 
-    /// "Foto" in the recording bar or the camera on the map; asks for the camera at the first use.
+    /// "Foto" above the sheet or the camera on the map; asks for the camera at the first use.
     func openCamera() {
         guard camera.available else {
             message = "Dieses Gerät hat keine Kamera."
@@ -214,7 +214,7 @@ final class MediaController: ObservableObject {
 
     // MARK: Notes
 
-    /// "Text" in the recording bar.
+    /// "Text" above the sheet.
     func openNote() {
         note = .recording
     }

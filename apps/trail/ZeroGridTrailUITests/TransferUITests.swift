@@ -143,6 +143,7 @@ final class TransferUITests: XCTestCase {
         shutter.tap()
         app.waitForStatus("photo") { $0.int("media") == 1 }
         Thread.sleep(forTimeInterval: 3)
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
         app.buttons["track-save"].tap()

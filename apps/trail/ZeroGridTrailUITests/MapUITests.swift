@@ -16,6 +16,8 @@ struct MapStatus {
     func int(_ key: String) -> Int { values[key].flatMap(Int.init) ?? -1 }
     func double(_ key: String) -> Double? { values[key].flatMap(Double.init) }
     var rendered: Bool { values["rendered"] == "1" }
+    /// The step of the sheet: `collapsed`, `half` or `full`.
+    var sheet: String { values["sheet"] ?? "" }
 }
 
 extension XCUIApplication {
@@ -75,6 +77,9 @@ final class MapUITests: XCTestCase {
         XCTAssertGreaterThan(status.int("served"), 0, "MapLibre did not ask the URL protocol")
         XCTAssertEqual(status.int("failed"), 0)
         XCTAssertFalse(app.staticTexts["no-region-hint"].exists)
+        // The sheet starts at its lower step.
+        XCTAssertEqual(status.sheet, "collapsed")
+        XCTAssertEqual(app.otherElements["sheet-step"].value as? String, "collapsed")
     }
 
     func testEmptyStartShowsHint() {
@@ -102,6 +107,7 @@ final class MapUITests: XCTestCase {
         XCTAssertEqual(summer.int("failed"), 0)
         XCTAssertEqual(try XCTUnwrap(summer.double("zoom")), 13, accuracy: 0.01)
 
+        app.showTemporarySettings()
         app.buttons["base-winter"].tap()
         let winter = app.waitForStatus("contour lines drawn in winter") {
             $0.values["base"] == "topo-winter" && $0.rendered && $0.int("contours") > 0
@@ -120,7 +126,9 @@ final class MapUITests: XCTestCase {
     }
 
     private func switchTo(_ base: String, in app: XCUIApplication) -> MapStatus {
-        app.buttons["base-\(base)"].tap()
+        let button = app.buttons["base-\(base)"]
+        if !(button.exists && button.isHittable) { app.showTemporarySettings() }
+        button.tap()
         return app.waitForStatus("\(base) map rendered") { $0.values["base"] == "topo-\(base)" && $0.rendered }
     }
 
@@ -134,6 +142,7 @@ final class MapUITests: XCTestCase {
     func testReliefSliderHidesAndShows() {
         let app = XCUIApplication.selftest(withMini: true, fixture: "mini-contours", zoom: 13)
         app.waitForStatus("map rendered") { $0.rendered }
+        app.showTemporarySettings()
         app.buttons["look-dark"].tap()
         // Without relief, the dark map still draws the contour lines.
         app.waitForStatus("dark map with contour lines, no relief") {
@@ -152,6 +161,7 @@ final class MapUITests: XCTestCase {
     func testReliefWithoutContours() {
         let app = XCUIApplication.selftest(withMini: true, zoom: 13)
         app.waitForStatus("map rendered") { $0.rendered }
+        app.showTemporarySettings()
         app.buttons["look-dark"].tap()
         app.waitForStatus("dark map rendered") { $0.values["dark"] == "1" && $0.rendered }
         app.sliders["relief-strength"].adjust(toNormalizedSliderPosition: 0.7)
@@ -162,6 +172,7 @@ final class MapUITests: XCTestCase {
     func testDarkMapSurvivesReload() throws {
         let app = XCUIApplication.selftest(withMini: true)
         app.waitForStatus("map rendered") { $0.rendered }
+        app.showTemporarySettings()
         app.buttons["look-dark"].tap()
         app.waitForStatus("dark map rendered") { $0.values["dark"] == "1" && $0.rendered }
         app.sliders["relief-strength"].adjust(toNormalizedSliderPosition: 0.7)

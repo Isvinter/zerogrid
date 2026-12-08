@@ -140,4 +140,26 @@ final class GuideUITests: XCTestCase {
         app.waitForStatus("third point", timeout: 90) { $0.int("waypoints") == 3 && $0.int("planning") == 0 }
         XCTAssertFalse(app.otherElements["map-point"].exists)
     }
+
+    /// Guiding without a recording: the tiles count since the guidance began, "Noch bis Ziel"
+    /// has a value; instead of pause and end, "Führen beenden"; "Route" is one tap away.
+    func testTripTilesWhileGuidingWithoutRecording() throws {
+        let app = try launch()
+        app.buttons["guide-toggle"].tap()
+        XCTAssertTrue(app.otherElements["guide-bar"].waitForExistence(timeout: 10))
+        app.raiseSheet(to: .half)
+
+        let tripPage = app.buttons["half-trip"]
+        XCTAssertTrue(tripPage.waitForExistence(timeout: 5))
+        XCTAssertTrue(tripPage.isSelected)
+        let toDestination = app.descendants(matching: .any)["trip-tile-toDestination"]
+        XCTAssertTrue(toDestination.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "value != %@", "–"), evaluatedWith: toDestination)
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.buttons["recording-pause"].exists)
+        XCTAssertTrue(app.buttons["trip-guide-stop"].exists)
+
+        app.buttons["half-route"].tap()
+        XCTAssertTrue(app.buttons["route-save"].waitForExistence(timeout: 5))
+    }
 }

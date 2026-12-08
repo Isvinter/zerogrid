@@ -59,9 +59,11 @@ final class RegionsController: ObservableObject {
     @Published private(set) var downloads: [String: Download] = [:]
     /// A failure worth telling the user.
     @Published var error: String?
-    /// The screen "Regionen" is open.
+    /// The screen "Regionen" is open. Set from outside only by the bridge in
+    /// `TrailSheet`, which turns `SheetModel.open(.maps)` into it until the tab "Karten" exists.
     @Published var showing = false
-    /// The settings are open.
+    /// The settings are open. Outside "Regionen" set only by the bridge in `TrailSheet`,
+    /// which turns `SheetModel.openSettings(_:)` into it until the tab "Einstellungen" exists.
     @Published var showingSettings = false
     /// The page the settings open with; nil for their overview.
     private(set) var settingsPage: SettingsPage?
@@ -114,7 +116,8 @@ final class RegionsController: ObservableObject {
 
     // MARK: The settings
 
-    /// Opens the settings, on `page` or on their overview.
+    /// Opens the settings, on `page` or on their overview. Everywhere but in
+    /// "Regionen", call `SheetModel.openSettings(_:)` instead.
     func openSettings(_ page: SettingsPage?) {
         settingsPage = page
         showingSettings = true

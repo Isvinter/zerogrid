@@ -37,9 +37,10 @@ extension XCUIApplication {
         return waitForStatus("mini installed", timeout: 30) { $0.list("regions") == ["mini:1"] }
     }
 
-    /// Opens the settings through the "…" menu of the map.
+    /// Opens the settings; until the tab "Einstellungen" (task 6) through the
+    /// temporary entry at the end of the sheet.
     func openSettings() {
-        buttons["map-settings"].tap()
+        showTemporarySettings()
         let entry = buttons["open-settings"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()

@@ -31,16 +31,63 @@ final class MediaUITests: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
     }
 
-    /// "Foto", "Notiz" and "Text" in the bar, each at least 56 pt high.
+    /// "Foto", "Sprachnotiz" and "Text" above the sheet, each at least 56 pt high.
     func testBarShowsMediaButtons() {
         let app = recordingApp()
-        for (identifier, label) in [("media-photo", "Foto"), ("media-voice", "Notiz"), ("media-text", "Text")] {
+        for (identifier, label) in [("media-photo", "Foto"), ("media-voice", "Sprachnotiz"), ("media-text", "Text")] {
             let button = app.buttons[identifier]
             XCTAssertTrue(button.exists, identifier)
             XCTAssertTrue(button.label.contains(label), button.label)
             XCTAssertGreaterThanOrEqual(button.frame.height, 56, identifier)
         }
-        XCTAssertFalse(app.buttons["camera"].exists, "the bar's photo takes the place of the camera")
+        XCTAssertFalse(app.buttons["camera"].exists, "the row's photo takes the place of the camera")
+    }
+
+    /// During a recording the three are one tap away at the lower and the half step;
+    /// all the way up the sheet covers the map, and they go.
+    func testMediaRowStaysOneTapAway() {
+        let app = recordingApp()
+        let identifiers = ["media-photo", "media-voice", "media-text"]
+        for identifier in identifiers {
+            XCTAssertTrue(app.buttons[identifier].exists, identifier)
+            XCTAssertTrue(app.buttons[identifier].isHittable, identifier)
+        }
+        app.raiseSheet(to: .half)
+        for identifier in identifiers {
+            XCTAssertTrue(app.buttons[identifier].exists, identifier)
+            XCTAssertTrue(app.buttons[identifier].isHittable, identifier)
+        }
+        app.raiseSheet(to: .full)
+        for identifier in identifiers {
+            XCTAssertTrue(app.buttons[identifier].waitForNonExistence(timeout: 5), identifier)
+        }
+    }
+
+    /// Review focus 3: a voice note that runs keeps "Stopp" in reach when the sheet goes all the way up.
+    func testVoiceNoteKeepsRowWhenSheetIsRaised() {
+        let app = recordingApp()
+        app.buttons["media-voice"].tap()
+        app.waitForStatus("note running") { $0.int("voice") == 1 }
+
+        app.raiseSheet(to: .full)
+        let voice = app.buttons["media-voice"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        XCTAssertTrue(voice.isHittable)
+        voice.tap()
+        app.waitForStatus("note ended") { $0.int("voice") == 0 }
+        XCTAssertTrue(voice.waitForNonExistence(timeout: 5), "the row goes with the note")
+        app.waitForStatus("note kept") { $0.int("media") == 1 }
+    }
+
+    /// The camera on the map only without a recording; "Aufzeichnen" not while one runs.
+    func testCameraButtonOnlyWithoutRecording() {
+        let app = XCUIApplication.replaying(arguments: ["-media-fakes"])
+        app.waitForStatus("map rendered") { $0.rendered }
+        XCTAssertTrue(app.buttons["camera"].exists)
+        app.startRecording("hike")
+        XCTAssertTrue(app.buttons["media-photo"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["camera"].exists)
+        XCTAssertFalse(app.buttons["record"].exists)
     }
 
     func testPhotoDuringRecording() {
@@ -98,6 +145,7 @@ final class MediaUITests: XCTestCase {
         takePhoto(app)
         addText(app, "Rast am See")
         app.waitForStatus("two media") { $0.int("media") == 2 }
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-discard"].waitForExistence(timeout: 5))
         app.buttons["track-discard"].tap()

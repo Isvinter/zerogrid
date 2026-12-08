@@ -91,6 +91,7 @@ final class TracksUITests: XCTestCase {
         shutter.tap()
         app.waitForStatus("photo") { $0.int("media") == 1 }
         Thread.sleep(forTimeInterval: 3)
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
         app.buttons["track-save"].tap()
@@ -168,6 +169,7 @@ extension XCUIApplication {
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording("hike")
         whileRecording(app)
+        app.raiseSheet(to: .half, file: file, line: line)
         XCTAssertTrue(app.staticTexts["rest-hint"].waitForExistence(timeout: 60), file: file, line: line)
         app.buttons["recording-activity"].tap()
         app.buttons["switch-bike"].tap()

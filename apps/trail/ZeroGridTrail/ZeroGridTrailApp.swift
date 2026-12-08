@@ -29,7 +29,7 @@ private struct RootView: View {
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
-            SyncController)
+            SyncController, SheetModel, TripController)
         case failed(String)
     }
 
@@ -42,11 +42,11 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media, let transfer, let sync):
+            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                start: start)
+                sheet: sheet, trip: trip, start: start)
                 .onChange(of: scenePhase) { scene in
                     switch scene {
                     case .active:
@@ -209,8 +209,12 @@ private struct RootView: View {
                 tracks?.accountChanged()
                 plan?.accountChanged()
             }
+            // Where the sheet stands and what it shows; the figures of the trip for its tiles.
+            let sheet = SheetModel()
+            let trip = TripController(core: start.host.core)
             phase = .ready(
-                start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync)
+                start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
+                sheet, trip)
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it.
             if scenePhase != .background { sync.enteredForeground() }

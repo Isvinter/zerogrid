@@ -57,7 +57,7 @@ final class FakeAudio: AudioSource {
     }
 }
 
-/// "Notiz" in the recording bar: held, it records until let go; a short tap
+/// "Sprachnotiz" in the row above the sheet: held, it records until let go; a short tap
 /// starts it, and the next tap ends it.
 struct VoiceButton: View {
     @ObservedObject var media: MediaController
@@ -65,9 +65,10 @@ struct VoiceButton: View {
 
     var body: some View {
         MediaButtonLabel(
-            title: media.voiceRecording ? "Stopp" : "Notiz",
+            title: media.voiceRecording ? "Stopp" : "Sprachnotiz",
             symbol: media.voiceRecording ? "stop.circle.fill" : "mic",
-            highlighted: media.voiceRecording
+            highlighted: media.voiceRecording,
+            accent: true
         )
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -83,7 +84,7 @@ struct VoiceButton: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(media.voiceRecording ? "Stopp" : "Notiz")
+        .accessibilityLabel(media.voiceRecording ? "Stopp" : "Sprachnotiz")
         .accessibilityIdentifier("media-voice")
         .accessibilityValue(media.voiceRecording ? "läuft" : "")
         // VoiceOver's double tap: start, and end with the next.
@@ -94,13 +95,28 @@ struct VoiceButton: View {
     }
 }
 
-/// The look of the big buttons in the recording bar; at least 56 pt high, for gloves.
+/// The look of the big buttons above the sheet; at least 56 pt high, for gloves.
 struct MediaButtonLabel: View {
     let title: String
     let symbol: String
+    /// Filled in the colour of the recording: the voice note runs.
     var highlighted = false
+    /// Filled in the accent: the main button of the row.
+    var accent = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: ZG.Radius.group)
+        Group {
+            if let fill {
+                content.background(fill, in: shape)
+            } else {
+                content.panelBackground(in: shape)
+            }
+        }
+        .contentShape(shape)
+    }
+
+    private var content: some View {
         VStack(spacing: 2) {
             Image(systemName: symbol)
                 .font(.title3)
@@ -109,11 +125,12 @@ struct MediaButtonLabel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(highlighted ? Color.white : Color.primary)
+        .foregroundStyle(highlighted ? Color.white : (accent ? ZG.Color.onAccent : Color.primary))
         .frame(maxWidth: .infinity, minHeight: 56)
-        .tileBackground(
-            in: RoundedRectangle(cornerRadius: ZG.Radius.tile),
-            fill: highlighted ? Color(TrackOverlay.recordingColor) : nil)
-        .contentShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var fill: Color? {
+        if highlighted { return Color(TrackOverlay.recordingColor) }
+        return accent ? ZG.Color.accent : nil
     }
 }

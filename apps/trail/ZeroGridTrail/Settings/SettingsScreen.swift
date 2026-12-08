@@ -103,7 +103,7 @@ struct SettingsScreen: View {
     }
 }
 
-/// "Einstellungen", for the menu of the map and the bar of "Regionen".
+/// "Einstellungen", for the bar of "Regionen" and, for now, the end of the sheet.
 struct OpenSettingsButton: View {
     let action: () -> Void
 
