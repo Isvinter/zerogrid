@@ -164,6 +164,8 @@ sehen war), in `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
    Nichts verdeckt die Notch oder den Griff des Blatts. Ziehe das Blatt ganz hoch und öffne die
    Suche: In beiden Fällen sind beide Reihen weg. Plane eine Route, die die Karte ins Bild rückt:
    Ihr Ende liegt frei über dem Blatt, nicht dahinter. Dasselbe gilt für einen Suchtreffer.
+   Tippe in die Suche, sodass die Tastatur erscheint: Der Standort-Knopf rechts steht dann
+   vermutlich über der Tastatur statt dahinter. Stört das oder ist es so recht?
    - Ergebnis:
 3. **Aufzeichnung.** Starte sie aus dem Blatt. Foto · Sprachnotiz · Text liegen in der unteren und
    in der halben Stufe direkt über dem Blatt und wandern mit. Mit Handschuh sind sie gut zu
@@ -188,9 +190,9 @@ sehen war), in `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
    das schmalste iPhone, das du hast? Der Entwurf lässt die Aufteilung am Gerät entscheiden;
    wenn es eng ist, wandern Rückgängig und Leeren in die halbe Stufe. Plane mit dem Blatt in der
    unteren Stufe eine Route, die nicht gelingt (etwa ein Wegpunkt mitten im Wasser): Oben auf der
-   Karte steht ein roter Hinweis, und das Teilstück ist in der Farbe für Fehler gezeichnet; die
-   Angabe, welche Teilstücke fehlen, steht nur auf der Seite „Route“ der halben Stufe. Merkst du in
-   der unteren Stufe, dass etwas nicht stimmt?
+   Karte steht ein roter Hinweis, der das erste misslungene Teilstück nennt, und das Teilstück ist
+   in der Farbe für Fehler gezeichnet; wie viele Teilstücke fehlen, steht nur auf der Seite
+   „Route“ der halben Stufe. Merkst du in der unteren Stufe, dass etwas nicht stimmt?
    - Ergebnis:
 6. **Die Reiter.** Routen: aufklappen, Laden, Umbenennen, Löschen, Wischen. Touren: Ansehen, An
    Base senden, Löschen (mit Rückfrage; mit Konto sagt sie, dass die Tour auf allen Geräten
