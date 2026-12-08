@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Writes the design tokens of the three apps from `design/tokens.json`, and
-copies the shared components (`design/components.css`) to Base and Sky.
+copies the shared components (`design/components.css`) to Base and Sky and writes
+the shared icon set (`design/icons.json`) for both.
 
     python3 scripts/make-tokens.py           write every output
     python3 scripts/make-tokens.py --check   exit 1 if an output is stale
@@ -18,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "design" / "tokens.json"
 COMPONENTS = ROOT / "design" / "components.css"
+ICONS = ROOT / "design" / "icons.json"
 NOTICE = "generated from design/tokens.json by scripts/make-tokens.py – do not edit"
 
 # The roles of a theme, in the order of the outputs.
@@ -154,15 +156,66 @@ def render_components() -> str:
     return f"/* generated from design/components.css by scripts/make-tokens.py – do not edit */\n{source}"
 
 
+def render_icons_ts(icons: dict[str, str]) -> str:
+    """The icon set for Base: bodies of a 24 × 24 box, drawn by `icon()` in `icons.ts`."""
+    names = " | ".join(json.dumps(name) for name in icons)
+    lines = [
+        "// generated from design/icons.json by scripts/make-tokens.py – do not edit",
+        "",
+        f"export type ZgIcon = {names};",
+        "",
+        "/** The inner markup of each icon for viewBox 0 0 24 24, stroke 2 (Lucide, ISC licence). */",
+        "export const ZG_ICONS: Record<ZgIcon, string> = {",
+    ]
+    for name, body in icons.items():
+        lines.append(f"  {name}: {json.dumps(body, ensure_ascii=False)},")
+    lines += ["};", ""]
+    return "\n".join(lines)
+
+
+def render_icons_js(icons: dict[str, str]) -> str:
+    """The icon set for Sky, a plain script (no modules) that defines `ZgIcons`."""
+    lines = [
+        "// generated from design/icons.json by scripts/make-tokens.py – do not edit",
+        "",
+        '"use strict";',
+        "",
+        "const ZgIcons = (() => {",
+        "  const bodies = {",
+    ]
+    for name, body in icons.items():
+        lines.append(f"    {name}: {json.dumps(body, ensure_ascii=False)},")
+    lines += [
+        "  };",
+        "  return {",
+        "    names: Object.keys(bodies),",
+        "    /** The icon as an SVG string; it takes its colour from the text colour. */",
+        "    svg(name, size = 20) {",
+        "      return (",
+        '        `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" ` +',
+        '        `fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ` +',
+        '        `stroke-linejoin="round" aria-hidden="true">${bodies[name]}</svg>`',
+        "      );",
+        "    },",
+        "  };",
+        "})();",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def outputs(tokens: dict) -> dict[str, str]:
     """Every output by its path below the root of the repository."""
     css = render_css(tokens)
     components = render_components()
+    icons = json.loads(ICONS.read_text(encoding="utf-8"))
     return {
         "apps/base/ui/src/design/tokens.css": css,
         "apps/base/ui/src/design/components.css": components,
         "apps/sky/ui/design/tokens.css": css,
         "apps/sky/ui/design/components.css": components,
+        "apps/base/ui/src/design/icons.ts": render_icons_ts(icons),
+        "apps/sky/ui/design/icons.js": render_icons_js(icons),
         "apps/trail/ZeroGridTrail/Design/Tokens.swift": render_swift(tokens),
     }
 

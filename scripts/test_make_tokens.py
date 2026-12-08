@@ -205,5 +205,49 @@ class ComponentsTest(unittest.TestCase):
         self.assertIn("apps/base/ui/src/design/components.css", result.stderr)
 
 
+ICON_NAMES = (
+    "account", "connections", "server", "base", "map", "tour", "route", "flight",
+    "photo", "voice", "text", "settings", "speech", "advanced", "about", "build",
+    "airspace", "vario", "warning", "takeoff", "thermal", "sensors", "more",
+)  # fmt: skip
+ICON_FILES = ("apps/base/ui/src/design/icons.ts", "apps/sky/ui/design/icons.js")
+
+
+class IconsTest(unittest.TestCase):
+    SOURCE = ROOT / "design" / "icons.json"
+
+    def test_outputs_have_both_icon_files_with_every_name(self):
+        outputs = make_tokens.outputs(TOKENS)
+        for path in ICON_FILES:
+            self.assertIn(path, outputs)
+            self.assertIn("generated from design/icons.json", outputs[path].splitlines()[0])
+            for name in ICON_NAMES:
+                self.assertRegex(outputs[path], rf"\b{name}\b", f"{path}/{name}")
+
+    def test_the_source_has_exactly_these_names(self):
+        icons = json.loads(self.SOURCE.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(icons), sorted(ICON_NAMES))
+
+    def test_icons_are_plain_shapes(self):
+        import xml.etree.ElementTree as ET
+
+        icons = json.loads(self.SOURCE.read_text(encoding="utf-8"))
+        for name, body in icons.items():
+            self.assertNotIn("<script", body, name)
+            self.assertNotIn("<svg", body, name)
+            root = ET.fromstring(f"<g>{body}</g>")
+            for element in root.iter():
+                self.assertIn(element.tag, ("g", "path", "circle", "rect", "line"), name)
+
+    def test_icon_files_are_valid_for_their_language(self):
+        outputs = make_tokens.outputs(TOKENS)
+        ts = outputs[ICON_FILES[0]]
+        self.assertIn("export type ZgIcon", ts)
+        self.assertIn("export const ZG_ICONS: Record<ZgIcon, string>", ts)
+        js = outputs[ICON_FILES[1]]
+        self.assertIn("const ZgIcons", js)
+        self.assertNotIn("export ", js)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,11 @@ window.addEventListener("unhandledrejection", (event) =>
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
 
+// The icons of the shared set (design/icons.json) go where the page names them.
+for (const slot of document.querySelectorAll("[data-icon]")) {
+  slot.innerHTML = ZgIcons.svg(slot.dataset.icon, 20);
+}
+
 let running = false;
 let testTone = null;
 let testAlert = null; // warning sound under test: "near", "alarm" or null

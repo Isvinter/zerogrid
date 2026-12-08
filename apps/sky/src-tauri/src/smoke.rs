@@ -529,6 +529,8 @@ fn check_settings(window: &tauri::WebviewWindow) {
             .map((title) => title.textContent).join(", ");
           const overviewFirst = $("settings-overview") === $("settings-home").firstElementChild;
           const homeOnlyRows = $("settings-home").querySelector("input, select, .button") === null;
+          const rowIcons = [...document.querySelectorAll("#settings-home .zg-row")]
+            .filter((row) => row.querySelector(".zg-row-icon svg") !== null).length;
           // Every row opens its subpage, and only that; "‹ Einstellungen" leads back.
           const SUBPAGES = {
             account: [],
@@ -638,6 +640,7 @@ fn check_settings(window: &tauri::WebviewWindow) {
             "\nsubpages: " + subpages.join(" ") +
             "\nmoved: " + moved.join(" ") +
             "\nhome has only rows: " + homeOnlyRows +
+            "\nrow icons: " + rowIcons +
             "\n" + resets +
             "\nprimary buttons per subpage: " + primaries +
             "\nconnection cards: " + cards +
