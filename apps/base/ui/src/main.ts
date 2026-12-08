@@ -53,6 +53,7 @@ new SidebarSize($("sidebar"), $("sidebar-grip"), () => view.resize());
 const actionBar = new ActionBar($("action-bar"), (owner) => {
   if (owner === "regions") regions.select(null);
   else if (owner === "server-only") publish.select(null);
+  else if (owner === "routes") route.select(null);
 });
 
 /** No row stays selected and no menu open where the lists are out of sight. */
@@ -60,6 +61,7 @@ function dropSelection(): void {
   closeMenu();
   regions.select(null);
   publish.select(null);
+  route.select(null);
   actionBar.hide();
 }
 
@@ -494,6 +496,14 @@ const route = new RoutePanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
   routeHereDone: () => search.routeDone(),
+  showBar: (content) => {
+    if (content === null) {
+      actionBar.hide("routes");
+      return;
+    }
+    actionBar.show(content);
+  },
+  confirm: (text) => ask(text, { kind: "warning" }),
 });
 const search = new SearchPanel(view, {
   routeHere: (hit) => void route.routeHere({ lat: hit.lat, lon: hit.lon }),

@@ -236,14 +236,8 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .stages li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .stages .meta { color: var(--muted); white-space: nowrap; }
 :is(#route-chart, #flight-chart) .scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
-#route-list { list-style: none; margin: 8px 0 0; padding: 0; }
-#route-list li { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
-#route-list li:hover { background: var(--bg); }
-#route-list li.empty { color: var(--muted); cursor: default; }
-/* The name tells routes apart: it keeps its width, the details give way first. */
-#route-list .name { flex: 0 1 auto; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#route-list .meta { flex: 1 1 0; min-width: 4em; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#route-list button { flex: none; padding: 0 6px; border: none; background: none; color: var(--danger); }
+#route-list { margin-top: 8px; }
+#route-list li.empty { padding: 6px 8px; color: var(--muted); }
 .waypoint-marker {
   width: 24px; height: 24px; border-radius: 50%; background: #0b63ce; color: #fff; cursor: grab;
   border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);

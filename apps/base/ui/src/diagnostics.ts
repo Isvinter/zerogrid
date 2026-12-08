@@ -471,7 +471,7 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
   await api.probeReport(report);
 }
 
-async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promise<void> {
+async function routeSelfTest(view: MapView, panel: RoutePanel, spec: string, exit: boolean): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
@@ -550,6 +550,7 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
       el("route-save").click();
       await until("route saved", () => document.querySelectorAll("#route-list li[data-id]").length > saved);
       report.saved = text("route-list");
+      await routeListSteps(view, panel, report);
     }
     // How long the core takes for the same route, without the page around it.
     const request = {
@@ -569,7 +570,18 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
     report.ok =
       !el("route-result").hidden &&
       report.waypoints_locked_outside_plan === true &&
-      report.waypoints_editable_in_plan === true;
+      report.waypoints_editable_in_plan === true &&
+      report.route_row_buttons === 0 &&
+      report.route_bar_ok === true &&
+      report.not_loaded_by_one_click === true &&
+      report.loaded_by_bar === true &&
+      report.loaded_stays_selected === true &&
+      report.selection_survives_refresh === true &&
+      report.menu_survives_refresh === true &&
+      report.deleted_by_menu === true &&
+      report.loaded_by_double_click === true &&
+      report.escape_in_field_keeps_selection === true &&
+      report.escape_drops_selection === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -577,6 +589,73 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
   }
   if (exit) await api.probeReport(report);
   else api.log("info", JSON.stringify(report));
+}
+
+/**
+ * The list of saved routes, with the newest route saved: a click selects and
+ * loads nothing, "Laden" in the bar loads, the selection and an open menu
+ * outlast a redraw of the list, a double click loads at once and "Löschen" in
+ * "⋯" deletes (without an account without asking) and hides the bar.
+ */
+async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<string, unknown>): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const rows = () => [...document.querySelectorAll<HTMLElement>("#route-list > li[data-id]")];
+  const row = rows()[0];
+  if (!row) throw new Error("no saved route listed");
+  const id = row.dataset.id!;
+  const name = (el("route-name") as HTMLInputElement).value;
+  const shown = () => view.routeColors().length > 0 && !el("route-result").hidden;
+  report.route_row_buttons = rowButtons("route-list", id).length;
+  clickElement(el("route-clear"));
+  await until("route cleared", () => !shown());
+  await selectRow("route-list", id);
+  report.route_bar = barState();
+  const bar = report.route_bar as ReturnType<typeof barState>;
+  report.route_bar_ok =
+    bar?.title === name &&
+    bar.primary === t("route.load") &&
+    bar.actions.length === 0 &&
+    JSON.stringify(bar.menu) === JSON.stringify([t("route.delete")]);
+  await sleep(500);
+  report.not_loaded_by_one_click = !shown() && view.waypointPositions().length === 0;
+  await barAction("load");
+  await until("route loaded", shown);
+  report.loaded_by_bar = (el("route-name") as HTMLInputElement).value === name;
+  report.loaded_stays_selected = listItem("route-list", id)?.hasAttribute("data-selected") === true && barPrimary() === t("route.load");
+  // Drawn again as after a round of the sync, with the menu open: both stay.
+  clickElement(el("action-more"));
+  await until("menu", () => document.querySelector(".zg-menu") !== null);
+  const before = listItem("route-list", id);
+  panel.refreshStates();
+  await panel.synced([]);
+  const after = listItem("route-list", id);
+  report.selection_survives_refresh =
+    before !== after && after?.hasAttribute("data-selected") === true && barState()?.title === name;
+  report.menu_survives_refresh = document.querySelector(".zg-menu [data-action='delete']") !== null;
+  // Leave the menu open for "Löschen".
+  clickElement(document.querySelector<HTMLElement>(".zg-menu [data-action='delete']")!);
+  await until("route deleted", () => rows().length === 0);
+  report.deleted_by_menu = barState() === null && el("route-list").querySelector(".empty") !== null;
+  // Saved again and double-clicked after "Verwerfen": loaded at once and selected.
+  clickElement(el("route-save"));
+  await until("saved again", () => rows().length === 1);
+  const again = rows()[0]!.dataset.id!;
+  clickElement(el("route-clear"));
+  await until("cleared again", () => !shown());
+  doubleClick(listItem("route-list", again)!.querySelector<HTMLElement>(".zg-list-head") ?? listItem("route-list", again)!);
+  await until("loaded by double click", shown);
+  report.loaded_by_double_click = listItem("route-list", again)?.hasAttribute("data-selected") === true && barState()?.title === name;
+  // `Escape` typed in a field belongs to the field; elsewhere it takes the selection back.
+  const escape = (target: HTMLElement) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const field = el("route-name");
+  field.focus();
+  escape(field);
+  report.escape_in_field_keeps_selection = barState()?.title === name;
+  field.blur();
+  escape(document.body);
+  report.escape_drops_selection = barState() === null && !listItem("route-list", again)?.hasAttribute("data-selected");
+  report.route_layout_problems = layoutProblems();
 }
 
 /** Clicks `el` with real mouse events at its centre, as a user would. */
@@ -5417,7 +5496,7 @@ export async function runDiagnostics(
   const publishTarget = await invoke<{ address: string; key: string } | null>("selftest_publish");
   if (publishTarget) return publishSelfTest(regions, publish, publishTarget, shot !== null);
   const route = await invoke<string | null>("selftest_route");
-  if (route) await routeSelfTest(view, route, shot === null);
+  if (route) await routeSelfTest(view, routePanel, route, shot === null);
   if (shot) await snapshot(view, shot.view, shot.style);
   const build = await invoke<string | null>("selftest_build");
   if (build) await buildSelfTest(view, build);

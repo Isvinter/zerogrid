@@ -150,6 +150,8 @@ export class ActionBar {
 
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      // `Escape` in a field belongs to the field (a search, a name being typed).
+      if ((e.target as HTMLElement | null)?.closest?.("input, select, textarea")) return;
       if (menu) closeMenu();
       else if (this.content) dismiss(this.content.owner);
     });
@@ -231,6 +233,8 @@ export interface ListRow {
   mark?: string;
   /** The mark in the colour of danger, as "Fehler". */
   markDanger?: boolean;
+  /** A sign drawn as it is in place of `mark`, as that of the sync state. */
+  sign?: HTMLElement;
   dimmed?: boolean;
   selected: boolean;
   /** Shown also without selection: progress and "Abbrechen" of something under way. */
@@ -260,7 +264,8 @@ export function listRow(row: ListRow): HTMLLIElement {
   facts.textContent = row.facts;
   text.append(title, facts);
   head.append(text);
-  if (row.mark) {
+  if (row.sign) head.append(row.sign);
+  else if (row.mark) {
     const mark = document.createElement("span");
     mark.className = row.markDanger ? "zg-list-mark danger" : "zg-list-mark";
     mark.textContent = row.mark;

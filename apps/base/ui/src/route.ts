@@ -10,6 +10,7 @@
  * round changed or deleted is followed in the planner (see `synced`).
  */
 import { save } from "@tauri-apps/plugin-dialog";
+import { listRow, setSelected, type BarContent } from "./action-bar";
 import {
   api,
   isCommandError,
@@ -55,7 +56,13 @@ export interface RoutePanelHost {
   showError(error: unknown): void;
   /** A route to the search result is on the map. */
   routeHereDone(): void;
+  /** The bar of the selected saved route; `null` hides it. */
+  showBar(content: BarContent | null): void;
+  confirm(text: string): Promise<boolean>;
 }
+
+/** The owner of the bar while a saved route is selected. */
+const OWNER = "routes";
 
 /** Where "Route hierher" stands while it needs something from the user. */
 type RouteHereStep = "idle" | "choosing" | "waiting" | "tap";
@@ -86,8 +93,12 @@ export class RoutePanel {
   /** The saved routes and their sync states as last read. */
   private records: RouteRecord[] = [];
   private states: SyncStates = {};
-  /** Whether the open account syncs: only then a route shows its sign. */
+  /** Whether the open account syncs: only then a route shows its sign and "Löschen" asks. */
   private syncing = false;
+  /** The selected saved route; its actions stand in the bar. */
+  private selected: string | null = null;
+  /** For self-tests: answers the question of "Löschen" instead of the dialog. */
+  autoConfirm: ((question: string) => boolean) | null = null;
   /**
    * The saved route the planner stands for (loaded or saved here), its name
    * then and `planStarts` then: a plan begun since is a change made here.
@@ -697,6 +708,8 @@ export class RoutePanel {
    * route go, so it ends first, and none is handled while the route loads.
    */
   private load(record: RouteRecord): Promise<void> {
+    // The route loaded stays selected, also after a double click toggled it.
+    this.select(record.id);
     const op = ++this.op;
     this.syncedChain = this.syncedChain.then(() => this.loadNow(record, op));
     return this.syncedChain;
@@ -877,48 +890,83 @@ export class RoutePanel {
     this.renderList();
   }
 
+  /** Selects the saved route `id` (`null`: none); the bar follows. */
+  select(id: string | null): void {
+    this.selected = id;
+    for (const item of document.querySelectorAll<HTMLElement>("#route-list > li[data-id]")) {
+      setSelected(item, item.dataset.id === id);
+    }
+    this.updateBar();
+  }
+
   private renderList(): void {
     const records = this.records;
     const list = $("route-list");
+    // A route gone from the list takes its selection and the bar with it.
+    if (!records.some((record) => record.id === this.selected)) this.selected = null;
     if (records.length === 0) {
       const empty = document.createElement("li");
       empty.className = "empty";
       empty.textContent = t("route.empty");
       list.replaceChildren(empty);
+    } else {
+      list.replaceChildren(
+        ...records.map((record) => {
+          const ascent = record.ascent_m === null ? "" : ` · ↑ ${elevation(record.ascent_m)}`;
+          const profiles = profileNames(record.profile.split("+") as Profile[]);
+          const item = listRow({
+            key: record.id,
+            title: record.name,
+            facts: `${profiles} · ${distance(record.distance_m)}${ascent}`,
+            sign: (this.syncing ? syncBadge(this.states[record.id]) : null) ?? undefined,
+            selected: this.selected === record.id,
+            onClick: () => this.select(this.selected === record.id ? null : record.id),
+          });
+          item.addEventListener("dblclick", () => void this.load(record));
+          return item;
+        }),
+      );
+    }
+    this.updateBar();
+  }
+
+  /** Shows the bar of the selected route as it is listed now, or hides it. */
+  private updateBar(): void {
+    const record = this.records.find((one) => one.id === this.selected);
+    if (!record) {
+      this.selected = null;
+      this.host.showBar(null);
       return;
     }
-    list.replaceChildren(
-      ...records.map((record) => {
-        const item = document.createElement("li");
-        item.dataset.id = record.id;
-        const name = document.createElement("span");
-        name.className = "name";
-        name.textContent = record.name;
-        const meta = document.createElement("span");
-        meta.className = "meta";
-        const ascent = record.ascent_m === null ? "" : ` · ↑ ${elevation(record.ascent_m)}`;
-        const profiles = profileNames(record.profile.split("+") as Profile[]);
-        meta.textContent = `${profiles} · ${distance(record.distance_m)}${ascent}`;
-        const remove = document.createElement("button");
-        remove.textContent = "✕";
-        remove.title = t("route.delete");
-        remove.addEventListener("click", (e) => {
-          e.stopPropagation();
-          api.routeDelete(record.id).then(() => {
-            // The core lets it go too: "Speichern" stores a new route.
-            if (this.loaded?.id === record.id) {
-              this.loaded = null;
-              this.op++;
-            }
-            return this.refreshList();
-          }, this.host.showError);
-        });
-        const badge = this.syncing ? syncBadge(this.states[record.id]) : null;
-        item.append(name, meta, ...(badge ? [badge] : []), remove);
-        item.addEventListener("click", () => void this.load(record));
-        return item;
-      }),
-    );
+    this.host.showBar({
+      owner: OWNER,
+      key: record.id,
+      title: record.name,
+      primary: { id: "load", label: t("route.load"), run: () => void this.load(record) },
+      actions: [],
+      menu: [{ id: "delete", label: t("route.delete"), danger: true, run: () => void this.remove(record) }],
+    });
+  }
+
+  /** Deletes a saved route; with an account it asks first, as it goes on all devices. */
+  private async remove(record: RouteRecord): Promise<void> {
+    if (this.syncing) {
+      const question = t("route.delete.confirm", { name: record.name });
+      const go = this.autoConfirm ? this.autoConfirm(question) : await this.host.confirm(question);
+      if (!go) return;
+    }
+    try {
+      await api.routeDelete(record.id);
+    } catch (e) {
+      this.host.showError(e);
+      return;
+    }
+    // The core lets it go too: "Speichern" stores a new route.
+    if (this.loaded?.id === record.id) {
+      this.loaded = null;
+      this.op++;
+    }
+    await this.refreshList();
   }
 }
 

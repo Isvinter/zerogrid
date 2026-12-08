@@ -380,6 +380,8 @@ export class RegionsPanel {
   /** Selects the row of region `id` (`null`: none); the bar follows. */
   select(id: string | null): void {
     this.selected = id;
+    // Taken back (also by leaving the page): a build running on selects nothing later.
+    if (id === null) this.selectBuilt = false;
     for (const item of document.querySelectorAll<HTMLElement>("#region-list > li")) {
       setSelected(item, item.dataset.id === id);
     }
