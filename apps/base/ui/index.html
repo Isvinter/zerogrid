@@ -81,6 +81,9 @@
       </div>
 
       <div class="view" id="view-tours" hidden>
+        <!-- Above the list and an open tour alike, so that they stay in sight. -->
+        <ul id="flight-questions" class="questions" hidden></ul>
+        <ul id="transfer-questions" class="questions" hidden></ul>
         <section id="tours">
           <div class="row">
             <button id="flight-add" type="button" data-i18n="flights.add"></button>
@@ -138,8 +141,6 @@
               <button id="flight-start-save" type="submit" data-i18n="flights.start.save"></button>
             </form>
           </div>
-          <ul id="flight-questions" class="questions" hidden></ul>
-          <ul id="transfer-questions" class="questions" hidden></ul>
           <ul id="track-list" class="zg-list" role="listbox"></ul>
         </section>
 

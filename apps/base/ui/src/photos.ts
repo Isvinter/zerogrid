@@ -180,6 +180,7 @@ export class PhotoStrip {
     });
 
     tours.onSelect((detail) => this.update(detail));
+    tours.countPhotosWith(() => this.count());
     tours.onShown((details) => this.showPins(details));
     view.onPhotoPins({
       open: (id) => this.openAny(id),
@@ -214,6 +215,11 @@ export class PhotoStrip {
   /** Scrolls the filmstrip to the photo shown large, which may have been opened while the strip was hidden. */
   showSelected(): void {
     document.querySelector("#filmstrip button.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** How many photos of the selected tour the filmstrip and the grid show. */
+  count(): number {
+    return this.photos.length;
   }
 
   /** Lets the user choose photos and adds them to the selected tour. */

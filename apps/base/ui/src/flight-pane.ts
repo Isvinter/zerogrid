@@ -5,7 +5,7 @@
  * with a line saying so instead of its data.
  */
 import type { FlightData, FlightProfilePoint, LatLon, TrackDetail } from "./api";
-import { climb, distance, elevation, hours, renderRows, speed } from "./format";
+import { climb, distance, elevation, hours, kilometres, renderRows, speed } from "./format";
 import { t, type MessageKey } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView } from "./map";
@@ -96,8 +96,8 @@ export function flightTiles(detail: TrackDetail): [MessageKey, string][] {
     ["pane.duration", known(flight?.data?.duration_s ?? flight?.entry.duration_s ?? null, hours)],
     ["pane.highest", value("pane.highest")],
     ["pane.difference", value("pane.difference")],
-    // Short, as on the tiles of a tour.
-    ["tours.tile.distance", value("pane.distance")],
+    // Short and in kilometres, as on the tiles of a tour.
+    ["tours.tile.distance", known(flight?.data?.distance_m ?? null, kilometres)],
   ];
 }
 

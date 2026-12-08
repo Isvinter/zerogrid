@@ -576,10 +576,7 @@ const incoming = new IncomingPanel(tours, {
   errorText,
   showTours: () => shell.show("tours"),
   // The questions stand above the list: an open tour closes first.
-  revealFlightQuestion: async (recording) => {
-    await tours.close();
-    flightLog.revealQuestion(recording);
-  },
+  revealFlightQuestion: (recording) => flightLog.revealQuestion(recording),
   // A name that was typed is saved first; if that fails nothing is opened.
   saveNote: async () => {
     // Its error is shown by then.

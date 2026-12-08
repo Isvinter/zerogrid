@@ -1540,7 +1540,12 @@ async function transferVerify(tools: TransferTools): Promise<void> {
       questions.every((question) => question.name !== null && question.device === PHONE_NAME) &&
       // In the order of the core, which is the order of the page.
       shown.map(questionText).join("\n") === expected.join("\n") &&
-      shown.every((item) => questionButtons(item).length === 2 && questionButtons(item).every((b) => !b.disabled)) &&
+      shown.every(
+        (item) =>
+          item.getClientRects().length > 0 &&
+          questionButtons(item).length === 2 &&
+          questionButtons(item).every((b) => !b.disabled),
+      ) &&
       document.querySelector("dialog[open]") === null &&
       tools.tours.selected() === null;
     report.ok = report.questions_after_restart === true;
@@ -1899,7 +1904,6 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     field.focus();
     const typedName = `${field.value} neu`;
     field.value = typedName;
-    field.dispatchEvent(new Event("input", { bubbles: true }));
     await invoke("selftest_phone_track", { tour: tour2 });
     await phoneResend();
     await until("question", () => questionItems().length === 1, 20_000);
@@ -1911,15 +1915,19 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       no?.textContent === "Nein" &&
       !yes!.disabled &&
       !no!.disabled &&
-      !el("transfer-questions").hidden &&
+      asking!.getClientRects().length > 0 &&
       (el("transfer-questions").compareDocumentPosition(el("track-list")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
       document.querySelector("dialog[open]") === null &&
       document.activeElement === field &&
       field.value === typedName &&
       asking!.querySelector("b") === null;
-    // The question stands in the list: "‹" leads there and saves the typed name, as a person does.
-    const openId = tours.selected()!.record.id;
-    await backToList();
+    // The tour stays open, and the question is in sight above it.
+    report.question_visible_with_open_tour =
+      (asking!.getClientRects().length > 0 &&
+        !el("track-detail").hidden &&
+        tours.selected() !== null &&
+        (asking!.compareDocumentPosition(el("track-detail")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) ||
+      "question not in sight";
     // "Ja", clicked twice: one answer, both buttons disabled at once.
     const detailCalls: string[] = [];
     api.trackDetail = async (id) => {
@@ -1944,9 +1952,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       drawn.slice(drawnAt).some((lines) => lines.some(({ id }) => id === tour2));
     api.trackDetail = realDetail;
     const yesAnswered = answers.length === 1 && disabledAtOnce && questionItems().length === 0;
-    const nameSaved = listItem("track-list", openId)?.querySelector(".zg-list-title")?.textContent === typedName;
-    selectionKept = selectionKept && ticked && nameSaved;
-    await openTour(openId);
+    selectionKept = selectionKept && ticked && field.value === typedName;
     await idle(view);
 
     // --- what was loaded or read before must not win over what is newer -------------------
@@ -2479,8 +2485,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     api.trackRename = realRename;
     tours.received = realReceived;
 
-    // A question replaced by a newer one is a new line with usable buttons; they stand in the list.
-    await backToList();
+    // A question replaced by a newer one is a new line with usable buttons.
     await invoke("selftest_phone_track", { tour: tour2 });
     await phoneResend();
     await until("second question", () => questionItems().length === 1, 20_000);
@@ -2507,6 +2512,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     report.question_replaced =
       oldBusy &&
       replacedAt &&
+      newItem.getClientRects().length > 0 &&
       questionButtons(newItem).length === 2 &&
       questionButtons(newItem).every((button) => !button.disabled) &&
       questionItems().length === 1 &&
@@ -2631,8 +2637,8 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
       () => undefined,
     );
     const box = line()?.getBoundingClientRect();
-    // The flight that was open is closed: the question above the list is in sight.
-    report.question_visible = (line()?.getClientRects().length ?? 0) > 0 && el("track-detail").hidden;
+    // The question is in sight, also while the flight before stays open.
+    report.question_visible = (line()?.getClientRects().length ?? 0) > 0;
     waitingShown =
       report.question_visible === true &&
       label === flightReceivedText(waiting.start_ms, SKY_NAME) &&
@@ -2723,7 +2729,12 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
     report.questions_after_reload =
       there.map((item) => item.dataset.id).join() === stage.questions.map((one) => one.id).join() &&
       there.map(questionText).join("\n") === stage.questions.map((one) => one.text).join("\n") &&
-      there.every((item) => questionButtons(item).length === 2 && questionButtons(item).every((b) => !b.disabled)) &&
+      there.every(
+        (item) =>
+          item.getClientRects().length > 0 &&
+          questionButtons(item).length === 2 &&
+          questionButtons(item).every((b) => !b.disabled),
+      ) &&
       document.querySelector("dialog[open]") === null;
     const item = (id: string) => document.querySelector<HTMLElement>(`#transfer-questions li[data-id="${id}"]`);
     const answer = async (id: string, yes: boolean) => {
@@ -2904,6 +2915,7 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       report.abandoned_load_not_cached === true &&
       report.note_untouched === true &&
       report.questions_shown_without_dialog === true &&
+      report.question_visible_with_open_tour === true &&
       report.questions_texts_right === true &&
       report.questions_after_reload === true &&
       report.answers_work === true &&

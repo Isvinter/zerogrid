@@ -287,6 +287,7 @@ export class ToursPanel {
   private accountEpoch = 0;
   private readonly overviewListeners: ((overview: ToursOverview) => void)[] = [];
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
+  private countPhotos: () => number = () => 0;
   private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
 
@@ -767,6 +768,14 @@ export class ToursPanel {
     this.detail = detail;
     this.renderDetail();
     this.notify();
+    // After the filmstrip heard of the tour: it counts what it shows.
+    const photos = this.countPhotos();
+    $("tab-button-photos").textContent = photos > 0 ? t("tours.tab.photos_count", { count: photos }) : t("tours.tab.photos");
+  }
+
+  /** Where the photos tab gets its number from: the photos the filmstrip and the grid show. */
+  countPhotosWith(count: () => number): void {
+    this.countPhotos = count;
   }
 
   /** Loads the selected tour again, e.g. after its photos or notes changed. */
@@ -1376,8 +1385,6 @@ export class ToursPanel {
     if (!detail) return;
     this.showName(this.itemOf(detail));
     this.renderHead();
-    const photos = detail.media.filter((media) => media.record.kind === "photo").length;
-    $("tab-button-photos").textContent = photos > 0 ? t("tours.tab.photos_count", { count: photos }) : t("tours.tab.photos");
     this.showTab(this.tab);
     const flight = isFlight(detail.record);
     // A flight has its values in the pane below the map.
@@ -1431,6 +1438,8 @@ export class ToursPanel {
     const entry = this.item(record.id)?.flight;
     $("track-export").hidden = isFlight(record) && !(flight && entry?.has_track);
     $("track-export").textContent = t(isFlight(record) ? "flights.export" : "tracks.export");
+    // Without a button the footer would be a lone line.
+    document.querySelector<HTMLElement>(".tour-foot")!.hidden = $("track-export").hidden;
     $<HTMLInputElement>("track-name").disabled = entry?.confirmed === false;
   }
 

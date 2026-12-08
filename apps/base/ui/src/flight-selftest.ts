@@ -897,8 +897,6 @@ export async function flightSelfTest(
         await state.work(recording);
         return gaggleId;
       };
-      // The questions stand above the list.
-      await backToList();
       await tours.refresh();
       await sleep(1200);
       return state;
@@ -1215,24 +1213,19 @@ export async function flightSelfTest(
 
     await check("answers", async () => {
       const gaggle = await flightAt(14, 13);
-      // The questions stand in the list; the flight is opened while the answer is under way.
-      await backToList();
+      await open(gaggle);
       await ready();
       const item = questions()[0]!;
       const [yes, no] = buttons(item);
       const calls: string[] = [];
-      const answering = gate();
-      api.flightAnswer = async (recording, flight, same) => {
+      api.flightAnswer = (recording, flight, same) => {
         calls.push(`${flight === gaggle}:${same}`);
-        await answering.opened;
         return real.flightAnswer(recording, flight, same);
       };
       clickElement(yes!);
       const locked = yes!.disabled && no!.disabled;
       clickElement(yes!);
       clickElement(no!);
-      await open(gaggle);
-      answering.open();
       await until("question gone", () => questions().length === 0);
       // The open flight is loaded again.
       await until("recording added", () => tours.selected()?.flight?.recordings.length === 2);
@@ -1288,13 +1281,10 @@ export async function flightSelfTest(
       await tours.refresh();
       const name = el<HTMLInputElement>("track-name");
       const locked = name.disabled;
-      // The question stands in the list.
-      await backToList();
       await ready();
       clickElement(buttons(questions()[0]!)[1]!);
-      await until("question answered", () => questions().length === 0);
-      await open(shell);
-      const confirmed = tours.item(shell)?.flight?.confirmed === true && !name.disabled;
+      await until("question answered", () => questions().length === 0 && !name.disabled);
+      const confirmed = tours.item(shell)?.flight?.confirmed === true && tours.selected()?.record.id === shell;
       deleteInMenu();
       await until("deleted", () => !rowIds().includes(shell));
       return (locked && confirmed && rows().length === 4 && tours.selected() === null) || { locked, confirmed };
@@ -1791,7 +1781,7 @@ export async function flightSelfTest(
       for (const [name, way] of Object.entries(ways)) {
         await openView("tours");
         await open(handId);
-        tours.showTab("logbook");
+        clickElement(el("tab-button-logbook"));
         type("flight-pilot", `Pilot ${name}`);
         await way();
         const stored = async () => (await flightOf(handId)).fields.pilot === `Pilot ${name}`;
@@ -1900,7 +1890,7 @@ export async function flightSelfTest(
       if (imported !== id) await remove(imported);
       await open(id);
       // A tour has no "Flugbuch", so another tab is open.
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       // Typed and emptied again is no value.
       type("flight-start-at", "12:00");
       halfType("flight-start-at");
@@ -2244,7 +2234,7 @@ export async function flightSelfTest(
     await check("pane_values", async () => {
       const gaggle = await flightAt(14, 13);
       await open(gaggle);
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       const labels = [...el("flight-values").querySelectorAll("dt")].map((one) => one.textContent).join("|");
       const both = (a: string, b: string) => `${a} / ${b}`;
       const textsOf = (data: FlightData, about: string) => [
@@ -2562,7 +2552,7 @@ export async function flightSelfTest(
       const sky = await flightAt(14, 15);
       await open(sky);
       // The tours before had another tab.
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       await tours.importPaths([photo]);
       await until("tabs there", () => visible("flight-tabs"));
       const page = document.body.style;
@@ -2817,7 +2807,7 @@ export async function flightSelfTest(
       api.trackDetail = async (one) => ({ ...(await real.trackDetail(one)), flight: null });
       await open(await flightAt(14, 15));
       await open(id);
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       const damaged = state();
       const noRecordings = el("flight-recordings").hidden;
       api.trackDetail = real.trackDetail;
@@ -2838,7 +2828,7 @@ export async function flightSelfTest(
       const before = new Set(rowIds());
       await tours.importPaths([await write("ask.igc", markedWithoutTakeoff(15, 8))]);
       const shell = rowIds().find((id) => !before.has(id))!;
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       await sleep(800);
       const button = el("flight-confirm");
       const offered = !button.hidden && el("flight-confirm-question").hidden;
@@ -2857,21 +2847,21 @@ export async function flightSelfTest(
         answered.push(same);
         return real.flightAnswer(recording, flight, same);
       };
-      // The question stands in the list behind the open flight: there the second click finds the text.
-      clickPoint(...point, 2);
+      clickPoint(...middle(buttons(questions()[0]!)[0]!), 2);
       await until("text instead of the button", () => button.hidden && !el("flight-confirm-question").hidden);
       const wanted = text("flight-confirm-question") === "Bitte die Frage oben beantworten";
-      await backToList();
-      // Nor does a second click on the question itself.
-      clickPoint(...middle(buttons(questions()[0]!)[0]!), 2);
-      await sleep(100);
+      // The question the hint points to is in sight above the open flight.
+      const asked = questions()[0]!;
+      report.question_visible_with_open_flight =
+        (asked.getClientRects().length > 0 &&
+          !el("track-detail").hidden &&
+          tours.selected()?.record.id === shell &&
+          (asked.compareDocumentPosition(el("track-detail")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) ||
+        "question not in sight";
       const none = answered.length;
       await ready();
       clickElement(buttons(questions()[0]!)[1]!);
-      await until("answered", () => tours.item(shell)?.flight?.confirmed === true);
-      await open(shell);
-      tours.showTab("logbook");
-      await until("confirmed", () => !input("flight-pilot").disabled);
+      await until("confirmed", () => tours.item(shell)?.flight?.confirmed === true && !input("flight-pilot").disabled);
       const done = el("flight-unconfirmed").hidden && tours.selected()?.record.id === shell;
       await remove(shell);
       return (offered && calls === 1 && none === 0 && wanted && done) || { offered, calls, none, wanted, done };
@@ -2879,11 +2869,9 @@ export async function flightSelfTest(
 
     await check("answer_renews_the_open_flight", async () => {
       // An answer about one flight, while another one that it changed is open.
-      // The questions stand in the list: the flight is opened while the answer is under way.
       const [gaggle, sky] = [await flightAt(14, 13), await flightAt(14, 15)];
-      const answering = gate();
+      await open(sky);
       const state = await ask(["a"], async () => {
-        await answering.opened;
         state.recordings = [];
         api.trackDetail = async (id) => {
           const detail = await real.trackDetail(id);
@@ -2892,10 +2880,6 @@ export async function flightSelfTest(
         };
       });
       clickPoint(...middle(yes()), 1);
-      await sleep(100);
-      await open(sky);
-      tours.showTab("logbook");
-      answering.open();
       await until("loaded again", () => text("recording-list").includes("Neu geladen"));
       return gaggle === gaggleId && state.calls.join() === "a:true";
     });
@@ -2907,7 +2891,7 @@ export async function flightSelfTest(
       const count = () => Number(text("flight-total-text").split(" ")[0]);
       const before = count();
       await open(id);
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       const locked = () =>
         ["track-name", ...FIELDS, ...TIMES, "recording-save"].map((one) => input(one).disabled).join();
       const first = [locked(), document.querySelectorAll("#recording-list button:not([hidden])").length].join();
@@ -2974,7 +2958,7 @@ export async function flightSelfTest(
 
     await check("notes_and_photos", async () => {
       await open(handId);
-      tours.showTab("notes");
+      clickElement(el("tab-button-notes"));
       clickElement(el("note-new"));
       await until("note open", () => !el("note-editor").hidden);
       await tours.importPaths([photo]);
@@ -3050,7 +3034,7 @@ export async function flightSelfTest(
       clickElement(el("flight-start-edit"));
       clickElement(el("flight-add"));
       await open(await flightAt(14, 15));
-      tours.showTab("logbook");
+      clickElement(el("tab-button-logbook"));
       changeOverview((overview) => {
         const long = "Sehr-langer-Name-ohne-Leerzeichen-".repeat(5);
         overview.flights[0]!.takeoff_site = long;
