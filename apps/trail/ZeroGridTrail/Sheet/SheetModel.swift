@@ -63,18 +63,24 @@ enum SheetLayout {
             locationButton: step != .full)
     }
 
-    /// Distance from the bottom of the screen to the lower edge of what sits above the sheet.
     /// The step shows the chosen tour, unless a link drew the tabs up over it.
     static func showsTour(selected: Bool, overTour: Bool) -> Bool {
         selected && !overTour
     }
 
-    static func bottomInset(step: SheetStep, containerHeight: CGFloat) -> CGFloat {
+    /// Distance from the bottom of the screen to the lower edge of what sits above the sheet.
+    /// A height detent does not count the bottom safe area, so the lower step stands
+    /// `safeAreaBottom` higher than its height; the half step is measured from the screen edge.
+    static func bottomInset(step: SheetStep, containerHeight: CGFloat, safeAreaBottom: CGFloat) -> CGFloat {
         switch step {
-        case .collapsed: return collapsedHeight + 10
+        case .collapsed: return collapsedHeight + 10 + safeAreaBottom
         case .half, .full: return containerHeight / 2 + 10
         }
     }
+
+    /// Bottom padding for fitting a route or hits into view: the lower step, its
+    /// bottom safe area on iPhones with a home indicator (34 pt) and a gap.
+    static let fitBottom: CGFloat = collapsedHeight + 58
 }
 
 /// Where the sheet stands and what it shows.

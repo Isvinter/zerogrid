@@ -127,21 +127,26 @@ struct MapScreen: View {
                 }
             }
             .padding()
-            // Measured from the bottom edge of the screen, as `SheetLayout.bottomInset` counts.
-            GeometryReader { geometry in
-                VStack(alignment: .trailing, spacing: ZG.Space.s3) {
-                    MapSideColumn(controller: controller, media: media, chrome: chrome)
-                    // At the full step the sheet itself carries the row while a voice note runs.
-                    if chrome.mediaRow && sheet.step != .full {
-                        MediaRow(media: media)
+            // The outer reader keeps the safe area and so knows its bottom inset; the inner one
+            // reaches the bottom edge of the screen, from where `SheetLayout.bottomInset` counts.
+            GeometryReader { outer in
+                let safeAreaBottom = outer.safeAreaInsets.bottom
+                GeometryReader { geometry in
+                    VStack(alignment: .trailing, spacing: ZG.Space.s3) {
+                        MapSideColumn(controller: controller, media: media, chrome: chrome)
+                        // At the full step the sheet itself carries the row while a voice note runs.
+                        if chrome.mediaRow && sheet.step != .full {
+                            MediaRow(media: media)
+                        }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, SheetLayout.bottomInset(
+                        step: sheet.step, containerHeight: geometry.size.height, safeAreaBottom: safeAreaBottom))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .animation(.easeOut(duration: 0.2), value: sheet.step)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, SheetLayout.bottomInset(step: sheet.step, containerHeight: geometry.size.height))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .animation(.easeOut(duration: 0.2), value: sheet.step)
+                .ignoresSafeArea(edges: .bottom)
             }
-            .ignoresSafeArea(edges: .bottom)
             if start.options.selftest {
                 SelfTestStatus(
                     controller: controller, plan: plan, regions: regions, guide: guide, recording: recording,

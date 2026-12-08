@@ -35,9 +35,11 @@ final class SheetLayoutTests: XCTestCase {
     }
 
     func testBottomInset() {
-        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, containerHeight: 844), 142)
-        XCTAssertEqual(SheetLayout.bottomInset(step: .half, containerHeight: 844), 432)
-        XCTAssertEqual(SheetLayout.bottomInset(step: .full, containerHeight: 844), 432)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, containerHeight: 844, safeAreaBottom: 0), 142)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, containerHeight: 844, safeAreaBottom: 34), 176)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .half, containerHeight: 844, safeAreaBottom: 0), 432)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .half, containerHeight: 844, safeAreaBottom: 34), 432)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .full, containerHeight: 844, safeAreaBottom: 34), 432)
     }
 
     func testStepFollowsTheDetent() {

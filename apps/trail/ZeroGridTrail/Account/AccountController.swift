@@ -144,7 +144,7 @@ final class AccountController: ObservableObject {
     var onChanged: (() -> Void)?
 
     /// Stores the address of a scanned code as the server's address (the
-    /// field "Server" in "Regionen"); false if it was not stored.
+    /// card "Server" in "Einstellungen → Verbindungen"); false if it was not stored.
     var useServer: (@MainActor (String) async -> Bool)?
 
     private let core: CoreApp

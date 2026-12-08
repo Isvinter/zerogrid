@@ -199,6 +199,20 @@ final class MediaControllerTests: XCTestCase {
         XCTAssertEqual(media.shotsTaken, 2)
     }
 
+    /// The recording ends right after a shot, before its library copy is made: the photo stays in the tour.
+    func testShotDuringRecordingStaysInTheTourWhenRecordingEndsAtOnce() async {
+        let media = controller()
+        media.openCamera()
+        media.capturePhoto(MediaFakes.jpeg())
+        recording = false
+        await media.photosSaved()
+        XCTAssertEqual(core.calls.count, 1)
+        XCTAssertEqual(core.calls.first?.kind, "photo")
+        XCTAssertEqual(mediaFiles.count, 1)
+        XCTAssertEqual(library.saved.count, 1)
+        XCTAssertNil(media.message)
+    }
+
     /// "Fertig" right after a shot does not wait for it, and the photo is kept.
     func testClosingWhileSavingKeepsThePhoto() async {
         let media = controller()

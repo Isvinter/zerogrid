@@ -87,6 +87,7 @@ final class RegionsUITests: XCTestCase {
         let catalog = app.mapStatus
         XCTAssertEqual(catalog.int("catalog"), 1)
         XCTAssertEqual(catalog.int("catalog_error"), 0)
+        XCTAssertTrue(app.buttons["region-row-mini"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["region-row-mini"].label.contains("Sylvenstein (Test)"))
 
         app.loadMini()

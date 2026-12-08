@@ -199,7 +199,7 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
             sw: CLLocationCoordinate2D(latitude: south, longitude: west),
             ne: CLLocationCoordinate2D(latitude: north, longitude: east))
         let camera = mapView.cameraThatFitsCoordinateBounds(
-            bounds, edgePadding: UIEdgeInsets(top: 150, left: 40, bottom: 170, right: 40))
+            bounds, edgePadding: UIEdgeInsets(top: 150, left: 40, bottom: SheetLayout.fitBottom, right: 40))
         mapView.setCamera(camera, animated: true)
     }
 

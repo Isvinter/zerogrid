@@ -48,8 +48,9 @@ private struct RootView: View {
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
                 sheet: sheet, trip: trip, start: start)
                 .onChange(of: scenePhase) { scene in
-                    // The compass of the cone runs only while the map is on screen.
+                    // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
+                    trip.setVisible(scene == .active)
                     switch scene {
                     case .active:
                         sync.enteredForeground()
@@ -227,6 +228,7 @@ private struct RootView: View {
             if scenePhase != .background {
                 sync.enteredForeground()
                 map.setMapVisible(true)
+                trip.setVisible(true)
             }
         case .failure(let error):
             phase = .failed(describe(error))

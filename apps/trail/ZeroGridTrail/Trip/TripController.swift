@@ -2,7 +2,8 @@ import Combine
 import Foundation
 
 /// The figures of the trip for the tiles: asks the core once a second while
-/// a recording or the guidance runs, and keeps the chosen tiles.
+/// a recording or the guidance runs and the app is in front, and keeps the
+/// chosen tiles.
 @MainActor
 final class TripController: ObservableObject {
     /// What the core said last.
@@ -17,6 +18,10 @@ final class TripController: ObservableObject {
     private let core: CoreApp
     private let defaults: UserDefaults
     private var ticking: Task<Void, Never>?
+    /// A recording or the guidance runs.
+    private var running = false
+    /// The app is in front; nobody sees the tiles otherwise.
+    private var visible = false
 
     init(core: CoreApp, defaults: UserDefaults = .standard) {
         self.core = core
@@ -27,23 +32,36 @@ final class TripController: ObservableObject {
         tiles = TripTile.load(defaults)
     }
 
-    /// Asks once a second while `on`; off, it asks a last time, so that the
-    /// figures of the ended trip go.
+    /// A recording or the guidance runs (`on`); ended, it asks a last time, so
+    /// that the figures of the ended trip go.
     func setRunning(_ on: Bool) {
-        if on {
-            guard ticking == nil else { return }
-            refresh()
-            ticking = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    guard !Task.isCancelled, let self else { return }
-                    self.refresh()
-                }
-            }
-        } else {
+        running = on
+        updatePolling()
+        if !on { refresh() }
+    }
+
+    /// The app came to the front (`on`) or left it.
+    func setVisible(_ on: Bool) {
+        visible = on
+        updatePolling()
+    }
+
+    /// Asks once a second while a trip runs and the app is in front; at the
+    /// start at once, so that the tiles show fresh figures.
+    private func updatePolling() {
+        guard running && visible else {
             ticking?.cancel()
             ticking = nil
-            refresh()
+            return
+        }
+        guard ticking == nil else { return }
+        refresh()
+        ticking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.refresh()
+            }
         }
     }
 

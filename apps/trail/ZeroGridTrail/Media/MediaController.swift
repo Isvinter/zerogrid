@@ -184,16 +184,22 @@ final class MediaController: ObservableObject {
         cameraShown = true
     }
 
-    /// A shot of the camera; the camera stays open. The shots are saved one
-    /// after the other, in the order taken, also when the camera closes meanwhile.
+    /// A shot of the camera; the camera stays open. During a recording (asked
+    /// at each shot) Trail keeps the photo and the core learns of it at once;
+    /// the library copies follow one after the other, in the order taken, also
+    /// when the camera closes or the recording ends meanwhile.
     func capturePhoto(_ image: Data, metadata: [String: Any] = [:]) {
         shotsTaken += 1
         let date = Date()
         let fix = lastFix()
+        let photo = PhotoMetadata.stamp(image, date: date, location: fix, camera: metadata) ?? image
+        let kept = keepInTour(photo)
+        // A photo Trail could not keep goes to the library in any case.
+        guard !kept || saveToLibrary else { return }
         let previous = saving
         saving = Task {
-            await previous?.value
-            await savePhoto(image, metadata: metadata, date: date, location: fix)
+            _ = await previous?.value
+            await saveInLibrary(photo, date: date, location: fix)
         }
     }
 
@@ -202,26 +208,19 @@ final class MediaController: ObservableObject {
         await saving?.value
     }
 
-    /// During a recording (asked anew for each shot) Trail keeps the photo and
-    /// the core learns of it, and the library gets a copy if so set; without a
-    /// recording it only goes to the library.
-    private func savePhoto(_ image: Data, metadata: [String: Any], date: Date, location fix: CLLocation?) async {
-        let photo = PhotoMetadata.stamp(image, date: date, location: fix, camera: metadata) ?? image
-        var kept = false
-        if isRecording() {
-            let (url, relative) = newFileURL(ext: "jpg")
-            do {
-                try photo.write(to: url, options: .atomic)
-                kept = true
-                register(kind: "photo", source: "camera", file: relative, text: nil, what: "Das Foto")
-            } catch {
-                message = "Das Foto konnte nicht gesichert werden: \(describe(error))"
-            }
+    /// Writes the photo to `media/` and tells the core, while a recording runs;
+    /// true if the file was written.
+    private func keepInTour(_ photo: Data) -> Bool {
+        guard isRecording() else { return false }
+        let (url, relative) = newFileURL(ext: "jpg")
+        do {
+            try photo.write(to: url, options: .atomic)
+        } catch {
+            message = "Das Foto konnte nicht gesichert werden: \(describe(error))"
+            return false
         }
-        // A photo Trail could not keep goes to the library in any case.
-        if !kept || saveToLibrary {
-            await saveInLibrary(photo, date: date, location: fix)
-        }
+        register(kind: "photo", source: "camera", file: relative, text: nil, what: "Das Foto")
+        return true
     }
 
     private func saveInLibrary(_ photo: Data, date: Date, location: CLLocation?) async {
@@ -382,8 +381,8 @@ enum MediaFakes {
 }
 
 /// The camera, the sheet "Notiz", a photo full screen, the photo library and
-/// the question before deleting, presented from the plan sheet, since the map
-/// already presents that sheet.
+/// the question before deleting, presented from the sheet of the map, since the
+/// map already presents that sheet.
 struct MediaPresenter: ViewModifier {
     @ObservedObject var media: MediaController
     @ObservedObject var tracks: TracksController
