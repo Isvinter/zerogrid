@@ -1,7 +1,8 @@
 /**
  * The "Touren" section: the list of tours and flights with its filters and the
  * total of the flights, import of tour packages, GPX and IGC files and photos,
- * and the tours shown on the map.
+ * and the tours shown on the map. Opening a tour puts its own view in place of
+ * the list: name, "⋯", what and when, four tiles, tabs and "Exportieren".
  */
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -19,9 +20,13 @@ import {
   type ToursOverview,
   type TrackDetail,
   type TrackRecord,
+  type TrackStats,
 } from "./api";
-import { dateTime, distance, elevation, hours, renderRows, statsRows } from "./format";
-import { currentLocale, t } from "./i18n";
+import { closeMenu, listRow, openMenu, rowToFocus, visible } from "./action-bar";
+import { flightTiles } from "./flight-pane";
+import { dateTime, distance, elevation, hours, kilometres, renderRows, speed, statsRows } from "./format";
+import { currentLocale, t, type MessageKey } from "./i18n";
+import { icon } from "./icons";
 import type { MapView } from "./map";
 import { ListReads } from "./list-reads";
 import { RenameQueue } from "./renames";
@@ -39,6 +44,14 @@ import {
   type TourItem,
 } from "./tour-filter";
 
+/** Whether the user is typing in a field that is in sight; the focus is not taken from there. */
+function typingInSight(): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !visible(active)) return false;
+  if (active instanceof HTMLInputElement) return !["checkbox", "radio", "button", "range"].includes(active.type);
+  return active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || active.isContentEditable;
+}
+
 /** What the panel needs from the page around it. */
 export interface ToursHost {
   showMessage(text: string): void;
@@ -55,10 +68,10 @@ export interface ToursHost {
   gpxActivity(): Activity;
 }
 
-export type TourTab = "logbook" | "notes" | "sections";
-const TABS: TourTab[] = ["logbook", "notes", "sections"];
-/** The one shown if the one before is not there. */
-const FIRST_TAB = { flight: "logbook", tour: "notes" } as const;
+export type TourTab = "logbook" | "photos" | "notes" | "sections";
+const TABS: TourTab[] = ["logbook", "photos", "notes", "sections"];
+/** The one a tour opens with, and the one shown if the one asked for is not there. */
+const FIRST_TAB = { flight: "logbook", tour: "photos" } as const;
 
 /** What to do with the parts of a tour that are not in the core yet. */
 export interface DeleteHandler {
@@ -170,6 +183,41 @@ function metaOf({ record, flight }: TourItem, begin: number): string {
   return parts.join(" · ");
 }
 
+/** The four tiles of a tour; "–" for each without statistics. */
+function tourTiles(stats: TrackStats | null): [MessageKey, string][] {
+  return [
+    ["tours.tile.distance", stats ? kilometres(stats.distance_m) : "–"],
+    ["tours.tile.ascent", stats ? `${elevation(stats.ascent_m)} ↑` : "–"],
+    ["tours.tile.duration", stats ? hours(stats.total_time_s) : "–"],
+    ["tours.tile.speed", stats ? speed(stats.avg_moving_speed_mps) : "–"],
+  ];
+}
+
+/** Tiles of a label, a number and its unit, which is what follows the number ("12,30 km", "850 m ↑"). */
+function renderTiles(target: HTMLElement, tiles: [MessageKey, string][]): void {
+  target.replaceChildren(
+    ...tiles.map(([key, text]) => {
+      const [, number = text, unit = ""] = /^(.*\d)\s+(\D+)$/.exec(text) ?? [];
+      const tile = document.createElement("div");
+      tile.className = "zg-tile";
+      const label = document.createElement("span");
+      label.className = "zg-tile-label";
+      label.textContent = t(key);
+      const value = document.createElement("span");
+      value.className = "zg-tile-value";
+      value.textContent = number;
+      tile.append(label, value);
+      if (unit) {
+        const small = document.createElement("span");
+        small.className = "zg-tile-unit";
+        small.textContent = unit;
+        tile.append(small);
+      }
+      return tile;
+    }),
+  );
+}
+
 function fillSelect(id: string, label: string, options: [string, string][]): void {
   const select = $<HTMLSelectElement>(id);
   select.setAttribute("aria-label", label);
@@ -197,6 +245,10 @@ export class ToursPanel {
   private readonly details = new Map<string, TrackDetail>();
   private section: number | null = null;
   private tab: TourTab = "logbook";
+  /** Where the list was scrolled to when a tour was opened. */
+  private listScroll = 0;
+  /** The name of the account open, for the line under the name of a tour. */
+  private person: string | null = null;
   /** Counts selections so that a slow, older one does not overwrite a newer one. */
   private request = 0;
   /** Counts `showOnMap` calls, for the same reason. */
@@ -243,6 +295,7 @@ export class ToursPanel {
   private accountEpoch = 0;
   private readonly overviewListeners: ((overview: ToursOverview) => void)[] = [];
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
+  private countPhotos: () => number = () => 0;
   private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
 
@@ -281,7 +334,34 @@ export class ToursPanel {
         this.host.showMessage(t("tracks.exported", { path }));
       }),
     );
-    $("track-delete").addEventListener("click", this.action(() => this.deleteShown()));
+    const back = $("track-back");
+    back.title = t("tours.back.label");
+    back.setAttribute("aria-label", t("tours.back.label"));
+    // Not `action()`: going back takes no message away.
+    back.addEventListener("click", () => {
+      const open = this.selectedId;
+      this.close()
+        .then(() => this.focusList(open))
+        .catch((e) => this.host.showError(e));
+    });
+    const more = $("track-more");
+    more.innerHTML = icon("more", 18);
+    more.title = t("action.more");
+    more.setAttribute("aria-label", t("action.more"));
+    more.addEventListener("click", () => {
+      // A tour that is still being loaded has no actions yet.
+      if (!this.detail) return;
+      if (more.getAttribute("aria-expanded") === "true") {
+        closeMenu(more);
+        return;
+      }
+      const list = () => rowToFocus($("track-list"));
+      const remove = this.action(async () => {
+        await this.deleteShown();
+        this.focusList(null);
+      });
+      openMenu(more, [{ id: "delete", label: t("tracks.delete"), danger: true, run: remove }], list);
+    });
     // Not `action()`: committing a name by leaving the field must not take away a message with a button
     // (leaving the field for "Anzeigen" would remove the button before its click).
     const nameField = $<HTMLInputElement>("track-name");
@@ -313,6 +393,42 @@ export class ToursPanel {
         this.filtersChanged();
       });
     }
+  }
+
+  /**
+   * Back to the list. A name that was typed is saved first; if that fails,
+   * the tour stays open, as it does for "Anzeigen".
+   */
+  async close(): Promise<void> {
+    if (!(await this.commitName())) return;
+    await this.select(null);
+  }
+
+  /**
+   * The user opened tour `id` from the list: the focus goes to "‹", in the
+   * view that took the place of the list. Not if another tour is open by now
+   * or the user types somewhere.
+   */
+  private focusOpen(id: string): void {
+    if (this.detail?.record.id !== id || typingInSight()) return;
+    $("track-back").focus({ preventScroll: true });
+  }
+
+  /**
+   * The user went back to the list, or deleted the open tour: the focus goes to
+   * the row of tour `id` (else the first row), instead of being lost with the
+   * view. Not if a tour is open again or the user types somewhere.
+   */
+  private focusList(id: string | null): void {
+    if (this.selectedId !== null || typingInSight()) return;
+    const row = rowToFocus($("track-list"), id ?? undefined);
+    if (visible(row)) row.focus({ preventScroll: true });
+  }
+
+  /** Who is signed in, named under the name of a tour; `null`: nobody. */
+  setPerson(name: string | null): void {
+    this.person = name;
+    this.renderHead();
   }
 
   /** The selected tour with its sections and media, if one is selected. */
@@ -676,11 +792,27 @@ export class ToursPanel {
     if (request === this.request) this.view.fitLine(detail.line);
   }
 
-  /** Shows a tour as the selected one and tells the photos and notes at once. */
+  /**
+   * Shows a tour as the selected one and tells the photos and notes at once.
+   * Another tour opens with its first tab, and the menu of the one before
+   * closes.
+   */
   private setDetail(detail: TrackDetail | null): void {
+    if (detail?.record.id !== this.detail?.record.id) {
+      closeMenu($("track-more"));
+      if (detail) this.tab = FIRST_TAB[isFlight(detail.record) ? "flight" : "tour"];
+    }
     this.detail = detail;
     this.renderDetail();
     this.notify();
+    // After the filmstrip heard of the tour: it counts what it shows.
+    const photos = this.countPhotos();
+    $("tab-button-photos").textContent = photos > 0 ? t("tours.tab.photos_count", { count: photos }) : t("tours.tab.photos");
+  }
+
+  /** Where the photos tab gets its number from: the photos the filmstrip and the grid show. */
+  countPhotosWith(count: () => number): void {
+    this.countPhotos = count;
   }
 
   /** Loads the selected tour again, e.g. after its photos or notes changed. */
@@ -796,6 +928,8 @@ export class ToursPanel {
       else if (change.field === "launch") flight.fields.launch = change.value;
       else flight.fields[change.field] = change.value === "" ? null : change.value;
     }
+    // The pilot is named under the name.
+    if (this.detail?.record.id === id) this.renderHead();
   }
 
   /** A flight was added: it is shown and selected, whatever the filters hide. */
@@ -1195,16 +1329,16 @@ export class ToursPanel {
   private renderList(): void {
     this.renderTotal();
     const list = $("track-list");
-    // A new list must not move what the user is on: the place in it and the tick that has the focus.
+    // A new list must not move what the user is on: the place in it and the row or tick that has the focus.
     const scroll = list.scrollTop;
     const focus = document.activeElement;
-    const focused =
-      focus instanceof HTMLInputElement && list.contains(focus) ? (focus.closest("li")?.dataset.id ?? null) : null;
+    const tick = focus instanceof HTMLInputElement;
+    const focused = focus instanceof HTMLElement && list.contains(focus) ? (focus.closest("li")?.dataset.id ?? null) : null;
     this.fillList(list);
     list.scrollTop = scroll;
     if (focused === null) return;
     for (const item of list.querySelectorAll<HTMLElement>("li[data-id]")) {
-      if (item.dataset.id === focused) item.querySelector("input")?.focus({ preventScroll: true });
+      if (item.dataset.id === focused) (tick ? item.querySelector("input") : item)?.focus({ preventScroll: true });
     }
   }
 
@@ -1221,53 +1355,51 @@ export class ToursPanel {
       ...items.map((item) => {
         const { id } = item.record;
         const selected = id === this.selectedId;
-        const line = document.createElement("li");
-        line.dataset.id = id;
-        line.classList.toggle("selected", selected);
-        const title = document.createElement("span");
-        title.className = "name";
-        title.textContent = this.titleOfItem(item);
-        const meta = document.createElement("span");
-        meta.className = "meta";
-        meta.textContent = metaOf(item, beginOf(item));
-        const text = document.createElement("div");
-        text.className = "text";
-        text.append(title, meta);
-        line.append(text);
-        // Without an account there are no states, and no tour or flight has a sign.
-        const badge = syncBadge(this.states[id]);
-        if (badge) line.append(badge);
-        line.addEventListener("click", this.action(() => this.select(id)));
-        if (!this.hasBox(item)) {
-          line.classList.add("no-track");
-          return line;
-        }
-        const tick = document.createElement("input");
-        tick.type = "checkbox";
-        tick.title = t("tours.show");
-        tick.setAttribute("aria-label", t("tours.show"));
-        // The selected tour is always on the map.
-        tick.checked = selected || this.ticked.has(id);
-        tick.disabled = selected;
-        tick.style.accentColor = this.colorOf(id) ?? "";
-        tick.addEventListener("click", (e) => e.stopPropagation());
-        tick.addEventListener(
-          "change",
-          this.action(async () => {
-            if (tick.checked) {
-              this.ticked.add(id);
-              this.colors.add(id);
-            } else {
-              this.untick(id);
-            }
-            tick.style.accentColor = this.colorOf(id) ?? "";
-            await this.showOnMap();
+        const tick = this.hasBox(item) ? this.tick(id, selected) : undefined;
+        const row = listRow({
+          key: id,
+          title: this.titleOfItem(item),
+          facts: metaOf(item, beginOf(item)),
+          // Without an account there are no states, and no tour or flight has a sign.
+          sign: syncBadge(this.states[id]) ?? undefined,
+          lead: tick,
+          selected,
+          onClick: this.action(async () => {
+            await this.select(id);
+            this.focusOpen(id);
           }),
-        );
-        line.prepend(tick);
-        return line;
+        });
+        row.classList.toggle("no-track", tick === undefined);
+        return row;
       }),
     );
+  }
+
+  /** The tick of a tour in the list: whether it is shown on the map besides the open one. */
+  private tick(id: string, selected: boolean): HTMLInputElement {
+    const tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.title = t("tours.show");
+    tick.setAttribute("aria-label", t("tours.show"));
+    // The selected tour is always on the map.
+    tick.checked = selected || this.ticked.has(id);
+    tick.disabled = selected;
+    tick.style.accentColor = this.colorOf(id) ?? "";
+    tick.addEventListener("click", (e) => e.stopPropagation());
+    tick.addEventListener(
+      "change",
+      this.action(async () => {
+        if (tick.checked) {
+          this.ticked.add(id);
+          this.colors.add(id);
+        } else {
+          this.untick(id);
+        }
+        tick.style.accentColor = this.colorOf(id) ?? "";
+        await this.showOnMap();
+      }),
+    );
+    return tick;
   }
 
   /** The total of the flights in the chosen period, whichever tour is open. */
@@ -1288,12 +1420,15 @@ export class ToursPanel {
 
   private renderDetail(): void {
     const detail = this.detail;
-    $("track-detail").hidden = detail === null;
+    this.showOpen(detail !== null);
     this.renderControls();
     if (!detail) return;
     this.showName(this.itemOf(detail));
+    this.renderHead();
     this.showTab(this.tab);
     const flight = isFlight(detail.record);
+    // A flight has its values in the pane below the map.
+    $("track-all").hidden = flight;
     $("track-stats").hidden = flight;
     $("track-dem-hint").hidden = flight;
     const rows = detail.record.stats ? statsRows(detail.record.stats) : [];
@@ -1310,6 +1445,29 @@ export class ToursPanel {
     this.renderSections(detail.sections);
   }
 
+  /** The list, or the open tour in its place; the list is where it was when the tour was opened. */
+  private showOpen(open: boolean): void {
+    const list = $("tours");
+    if (list.hidden === open) return;
+    if (open) this.listScroll = $("track-list").scrollTop;
+    list.hidden = open;
+    $("track-detail").hidden = !open;
+    if (!open) $("track-list").scrollTop = this.listScroll;
+  }
+
+  /** What the open tour is, when it was and who was there, and its four tiles. */
+  private renderHead(): void {
+    const detail = this.detail;
+    if (!detail) return;
+    const flight = isFlight(detail.record);
+    // For a flight the pilot of the logbook, else whoever is signed in.
+    const person = flight ? detail.flight?.fields.pilot?.trim() || null : this.person;
+    const parts = [t(`activity.${detail.record.activity}`), day(beginOf(this.itemOf(detail)))];
+    if (person) parts.push(person);
+    $("track-subtitle").textContent = parts.join(" · ");
+    renderTiles($("track-tiles"), flight ? flightTiles(detail) : tourTiles(detail.record.stats));
+  }
+
   /**
    * Flights are exported as the original of their recording, if there is one,
    * and an unconfirmed one keeps its name; only the newest list knows that.
@@ -1320,6 +1478,8 @@ export class ToursPanel {
     const entry = this.item(record.id)?.flight;
     $("track-export").hidden = isFlight(record) && !(flight && entry?.has_track);
     $("track-export").textContent = t(isFlight(record) ? "flights.export" : "tracks.export");
+    // Without a button the footer would be a lone line.
+    document.querySelector<HTMLElement>(".tour-foot")!.hidden = $("track-export").hidden;
     $<HTMLInputElement>("track-name").disabled = entry?.confirmed === false;
   }
 

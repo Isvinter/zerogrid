@@ -22,6 +22,8 @@ export interface SearchPanelHost {
   routeHere(hit: SearchHit): void;
   /** The chosen hit is gone: a route to it is no longer being set up. */
   selectionCleared(): void;
+  /** The card of the chosen hit was opened or closed. */
+  cardToggled(): void;
   showError(error: unknown): void;
 }
 
@@ -199,7 +201,7 @@ export class SearchPanel {
     $("search-categories").hidden = true;
     $("search-card-title").textContent = hitTitle(hit);
     $("search-card-details").textContent = hitDetails(hit);
-    $("search-card").hidden = false;
+    this.showCard(true);
   }
 
   /** From the chosen hit back to the list and the view it was opened from, without searching. */
@@ -231,7 +233,12 @@ export class SearchPanel {
     this.markCategory(null);
     this.renderResults(null);
     this.showCategoriesIfEmpty();
-    $("search-card").hidden = true;
+    this.showCard(false);
+  }
+
+  private showCard(on: boolean): void {
+    $("search-card").hidden = !on;
+    this.host.cardToggled();
   }
 
   private showCategoriesIfEmpty(): void {
@@ -243,7 +250,7 @@ export class SearchPanel {
     this.returnTo = null;
     this.selected = null;
     this.view.showSearchPin(null);
-    $("search-card").hidden = true;
+    this.showCard(false);
   }
 }
 

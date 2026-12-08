@@ -1,61 +1,80 @@
-/** The sections of Base behind the icon rail; shows one at a time and remembers the last. */
-import { ICONS } from "./icons";
+/** The areas of Base behind the icon rail and their subpages; shows one section at a time. */
+import { ICONS, icon } from "./icons";
 import { t } from "./i18n";
 
 export type ViewName = "plan" | "tours" | "maps" | "settings";
 export const VIEWS: ViewName[] = ["plan", "tours", "maps", "settings"];
+/** Base always opens with the tours (user's choice), whatever was open last. */
+export const START_VIEW: ViewName = "tours";
+
 /**
- * The sections of the rail, and the two that "Einstellungen" opens: "Konto"
- * (also in the user's menu) and "Verbindungen".
+ * Every section of the sidebar and the area of the rail it belongs to. A
+ * subpage is one more entry here, a `<div class="view" id="view-<section>">`
+ * that starts with a `[data-back]` button, and its `title.<section>`.
  */
-export type Section = ViewName | "account" | "connections";
-const SECTIONS: Section[] = [...VIEWS, "account", "connections"];
-/** The sections that belong to "Einstellungen" in the rail. */
-const IN_SETTINGS: Section[] = ["settings", "account", "connections"];
+const PARENTS = {
+  plan: "plan",
+  tours: "tours",
+  maps: "maps",
+  settings: "settings",
+  account: "settings",
+  connections: "settings",
+  speech: "settings",
+  advanced: "settings",
+  about: "settings",
+  "maps-regions": "maps",
+  "maps-build": "maps",
+  "maps-airspace": "maps",
+} as const satisfies Record<string, ViewName>;
 
-const VIEW_KEY = "zerogrid.base.view";
+export type Section = keyof typeof PARENTS;
+const SECTIONS = Object.keys(PARENTS) as Section[];
 
-/** The section to open on start; anything unknown (say, from a later version) opens "plan". */
-export function initialView(saved: string | null): ViewName {
-  return VIEWS.find((view) => view === saved) ?? "plan";
+/** The area of the rail a section belongs to: the area itself, or the one a subpage lies under. */
+export function parentOf(section: Section): ViewName {
+  return PARENTS[section];
 }
 
 export class Shell {
-  private active: Section = "plan";
+  private active: Section = START_VIEW;
 
-  constructor(private readonly onChange: (view: Section) => void) {
+  constructor(
+    private readonly onChange: (section: Section) => void,
+    onAccount: () => void,
+  ) {
     for (const view of VIEWS) {
       const button = this.button(view);
-      button.innerHTML = ICONS[view];
+      button.innerHTML = `${ICONS[view]}<span class="rail-label"></span>`;
+      this.label(button).textContent = t(`nav.${view}`);
       button.title = t(`nav.${view}`);
       button.setAttribute("aria-label", t(`nav.${view}`));
       button.addEventListener("click", () => this.show(view));
     }
+    // "Einstellungen" in full where it fits under its icon, else shortened.
+    const settings = this.label(this.button("settings"));
+    if (settings.scrollWidth > settings.clientWidth) settings.textContent = t("nav.settings.short");
+    const account = this.accountButton();
+    account.innerHTML = `${icon("account", 20)}<span class="rail-label"></span>`;
+    account.addEventListener("click", onAccount);
+    for (const back of document.querySelectorAll<HTMLElement>("[data-back]")) {
+      const parent = parentOf(back.closest(".view")!.id.slice("view-".length) as Section);
+      // Only "Einstellungen" and "Karten" have subpages.
+      back.textContent = t(parent === "maps" ? "maps.back" : "settings.back");
+      back.addEventListener("click", () => this.show(parent));
+    }
   }
 
-  /** The section saved from the last session. */
-  static saved(): ViewName {
-    return initialView(localStorage.getItem(VIEW_KEY));
-  }
-
-  /**
-   * "Konto" is not remembered: it belongs to whoever is signed in. After
-   * "Verbindungen" Base opens "Einstellungen", the overview above it.
-   */
-  show(view: Section): void {
-    this.active = view;
-    if (view === "connections") localStorage.setItem(VIEW_KEY, "settings");
-    else if (view !== "account") localStorage.setItem(VIEW_KEY, view);
+  /** In a subpage its area stays pressed in the rail; the account entry never is. */
+  show(section: Section): void {
+    this.active = section;
     for (const other of SECTIONS) {
-      (document.getElementById(`view-${other}`) as HTMLElement).hidden = other !== view;
+      (document.getElementById(`view-${other}`) as HTMLElement).hidden = other !== section;
     }
-    for (const other of VIEWS) {
-      const pressed = other === view || (other === "settings" && IN_SETTINGS.includes(view));
-      this.button(other).setAttribute("aria-pressed", String(pressed));
+    for (const view of VIEWS) {
+      this.button(view).setAttribute("aria-pressed", String(view === parentOf(section)));
     }
-    (document.getElementById("view-title") as HTMLElement).textContent =
-      view === "account" ? t("account.title") : view === "connections" ? t("connections.title") : t(`nav.${view}`);
-    this.onChange(view);
+    (document.getElementById("view-title") as HTMLElement).textContent = t(`title.${section}`);
+    this.onChange(section);
   }
 
   current(): Section {
@@ -67,7 +86,25 @@ export class Shell {
     this.button(view).classList.toggle("badge", on);
   }
 
+  /** The account entry at the foot of the rail: who is signed in; `null` hides it. */
+  setAccount(name: string | null): void {
+    const account = this.accountButton();
+    account.hidden = name === null;
+    this.label(account).textContent = name ?? "";
+    account.title = name === null ? "" : t("account.menu", { name });
+    if (name === null) account.removeAttribute("aria-label");
+    else account.setAttribute("aria-label", t("account.menu", { name }));
+  }
+
   private button(view: ViewName): HTMLButtonElement {
     return document.getElementById(`rail-${view}`) as HTMLButtonElement;
+  }
+
+  private accountButton(): HTMLButtonElement {
+    return document.getElementById("rail-account") as HTMLButtonElement;
+  }
+
+  private label(button: HTMLElement): HTMLElement {
+    return button.querySelector(".rail-label") as HTMLElement;
   }
 }

@@ -5,7 +5,7 @@
  * with a line saying so instead of its data.
  */
 import type { FlightData, FlightProfilePoint, LatLon, TrackDetail } from "./api";
-import { climb, distance, elevation, hours, renderRows, speed } from "./format";
+import { climb, distance, elevation, hours, kilometres, renderRows, speed } from "./format";
 import { t, type MessageKey } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView } from "./map";
@@ -80,6 +80,24 @@ function dataRows(data: FlightData): [MessageKey, string][] {
     ["pane.speed", known(data.avg_speed_mps, speed)],
     ["pane.climb", climbs(max, max !== null && max <= 0 && "pane.no_climb", about)],
     ["pane.sink", climbs(min, min !== null && min >= 0 && "pane.no_sink", about)],
+  ];
+}
+
+/**
+ * The four tiles of a flight in its view: flight time, highest point, height
+ * difference and distance, as `dataRows` writes them. A flight by hand has
+ * only its time; "–" stands for what is not known.
+ */
+export function flightTiles(detail: TrackDetail): [MessageKey, string][] {
+  const flight = detail.flight;
+  const rows = flight?.data ? dataRows(flight.data) : [];
+  const value = (key: MessageKey) => rows.find(([row]) => row === key)?.[1] ?? "–";
+  return [
+    ["pane.duration", known(flight?.data?.duration_s ?? flight?.entry.duration_s ?? null, hours)],
+    ["pane.highest", value("pane.highest")],
+    ["pane.difference", value("pane.difference")],
+    // Short and in kilometres, as on the tiles of a tour.
+    ["tours.tile.distance", known(flight?.data?.distance_m ?? null, kilometres)],
   ];
 }
 

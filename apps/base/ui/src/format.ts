@@ -10,6 +10,11 @@ export function distance(metres: number): string {
   return metres < 1000 ? `${number(metres, 0)} m` : `${number(metres / 1000, 2)} km`;
 }
 
+/** A distance always in kilometres, such as "0,85 km". */
+export function kilometres(metres: number): string {
+  return `${number(metres / 1000, 2)} km`;
+}
+
 export function duration(seconds: number): string {
   const s = Math.round(seconds);
   const pad = (n: number) => String(n).padStart(2, "0");

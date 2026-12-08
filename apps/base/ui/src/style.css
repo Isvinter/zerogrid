@@ -25,22 +25,24 @@ body { display: flex; background: var(--panel); }
 #main-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #map-wrap { flex: 1; min-height: 0; position: relative; }
 #map { position: absolute; inset: 0; }
+/* The rail: an icon of 20 px above a name of one line per entry. */
 #rail {
-  width: 48px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 10px 0; background: var(--rail);
 }
 .rail-button {
-  position: relative; width: 38px; height: 38px; padding: 0; display: grid; place-items: center;
+  position: relative; width: 56px; padding: 6px 2px 5px; display: flex; flex-direction: column; align-items: center; gap: 3px;
   border: none; border-radius: 10px; background: none; color: var(--muted);
 }
+.rail-label { max-width: 100%; font-size: 10px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rail-button:hover:not([aria-pressed="true"]) { color: var(--text); background: var(--surface); }
 .rail-button.bottom { margin-top: auto; }
-.rail-button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.rail-button[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
 .rail-button.badge::after {
-  content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%;
+  content: ""; position: absolute; top: 4px; right: 10px; width: 8px; height: 8px; border-radius: 50%;
   background: var(--accent); box-shadow: 0 0 0 2px var(--rail);
 }
-.rail-button.badge[aria-pressed="true"]::after { background: var(--accent-text); box-shadow: 0 0 0 2px var(--accent); }
+.rail-button.badge[aria-pressed="true"]::after { box-shadow: 0 0 0 2px var(--selected); }
 .view { display: flex; flex-direction: column; gap: 10px; }
 .view[hidden] { display: none; }
 #sidebar {
@@ -49,19 +51,27 @@ body { display: flex; background: var(--panel); }
 }
 h1 { font-size: 20px; font-weight: 650; margin: 2px 2px 4px; }
 h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
-section { background: var(--surface); border-radius: 10px; padding: 12px; }
+section { background: var(--surface); border-radius: var(--zg-radius-group); padding: 12px; }
 .group h2 { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; color: var(--text); }
 .group + .group { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+/* The edge of the sidebar: 8 px over the map beside it, taking no room and keeping clear of the sidebar's scrollbar. */
+#sidebar-grip { position: relative; z-index: 10; flex: none; width: 8px; margin: 0 -8px 0 0; cursor: col-resize; outline: none; }
+#sidebar-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 4px; }
+#sidebar-grip:is(:hover, :focus-visible)::after, body.resizing #sidebar-grip::after { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+body.resizing :is(#map, #photo-hover) { pointer-events: none; }
 /* Sections keep the height of their content; the sidebar scrolls instead. */
 #sidebar > *, .view > * { flex-shrink: 0; }
-section.grow { flex: 1 0 auto; min-height: 200px; display: flex; flex-direction: column; }
 #recovery { border: 1px solid var(--warn-line); background: var(--warn-bg); }
 .row { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+/* A long choice shrinks with a narrow sidebar instead of sticking out. */
+.field > select { min-width: 0; }
 .check { display: flex; align-items: center; gap: 6px; }
 .hint { color: var(--muted); margin: 4px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
+/* Made for the mouse: at least 32 px high. */
 button, select, textarea, input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="time"] {
-  font: inherit; color: inherit; padding: 6px 10px; border-radius: 8px;
+  font: inherit; color: inherit; padding: 6px 10px; border-radius: var(--zg-radius-tile); min-height: 32px;
   border: 1px solid var(--line); background: var(--bg);
 }
 select {
@@ -82,28 +92,24 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 .stats div { display: flex; flex-direction: column; }
 .stats dt { color: var(--muted); font-size: 12px; }
 .stats dd { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
-#track-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 260px; display: flex; flex-direction: column; gap: 4px; }
-#track-list li {
-  flex: none; padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: var(--bg);
-}
-#track-list li:hover:not(.selected):not(.empty) { background: var(--line); }
-#track-list li.selected { background: var(--selected); color: var(--selected-text); }
-#track-list li.selected .meta { color: var(--selected-text); opacity: 0.8; }
-#track-list input[type="checkbox"] { margin: 0; flex: none; }
+/* "Touren": the list fills the sidebar and scrolls in itself; an open tour takes its place. Both lie on the
+   sidebar itself, as the lists of "Karten" do, so that rows, tiles and tabs stand out on their own ground. */
+#view-tours { flex: 1 0 auto; }
+#view-tours > section { background: none; padding: 0; }
+#tours { flex: 1 0 auto; display: flex; flex-direction: column; }
+#tours[hidden] { display: none; }
+#tours > * { flex-shrink: 0; }
+#track-list { flex: 1 0 0; min-height: 160px; overflow-y: auto; }
+#track-list input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: 0; }
 #track-list input[type="checkbox"]:disabled { opacity: 1; cursor: default; }
 /* As far right as with a box. */
-#track-list li.no-track { padding-left: 29px; }
-#track-list input[type="checkbox"] { width: 13px; height: 13px; }
-#track-list .text { flex: 1; min-width: 0; }
-#track-list :is(.name, .meta) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#track-list .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-#track-list .empty { color: var(--muted); cursor: default; background: none; }
-/* The sign of a tour's sync state, at the right of its line. */
+#track-list .no-track .zg-list-head { padding-left: calc(2 * var(--zg-space-3) + 13px); }
+#track-list :is(.zg-list-title, .zg-list-facts) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#track-list .empty { padding: 6px 8px; color: var(--muted); }
 /* The sign of the sync state, in the tour list and the route list. */
 :is(#track-list, #route-list) .tour-sync { flex: none; display: grid; place-items: center; color: var(--muted); }
 :is(#track-list, #route-list) .tour-sync[data-state="synced"] { color: var(--accent); }
 :is(#track-list, #route-list) .tour-sync[data-state="error"] { color: var(--danger); }
-#track-list li.selected .tour-sync { color: var(--selected-text); }
 #tours .row { justify-content: flex-end; }
 .filters { display: flex; gap: 6px; margin-bottom: 8px; }
 .filters[hidden] { display: none; }
@@ -111,14 +117,14 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 .filters input { width: 100%; min-width: 0; }
 /* "Gesamter Zeitraum" needs more room. */
 #tour-period { flex-grow: 2; }
-#flight-total { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; }
+#flight-total { border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; }
 #flight-total .sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
 #flight-total small { display: block; color: var(--muted); }
 #flight-total small[hidden] { display: none; }
 #flight-start { margin-top: 8px; }
 #flight-start input { width: 90px; flex: none; margin: 0; }
 input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--danger); }
-#flight-new { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; }
+#flight-new { border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; }
 #flight-new .row { margin: 8px 0 0; }
 /* Two in a row, also where the second one is hidden. */
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
@@ -132,18 +138,40 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 /* Questions about received tours and about flights: in the flow of the page, no dialog. */
 .questions { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .questions[hidden] { display: none; }
-.questions li { padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+#view-tours > .questions { margin: 0; }
+.questions li { padding: 8px; border-radius: var(--zg-radius-tile); border: 1px solid var(--line); background: var(--bg); }
 .questions .text { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
 :is(.questions, #flight-unconfirmed, #flight-hand, #flight-recordings)[aria-busy="true"] button { opacity: 0.45; cursor: default; }
 .questions .row { justify-content: flex-end; margin: 0; }
-.tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
-.tabs button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }
-.tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.tabs:not(.zg-seg) { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
+.tabs:not(.zg-seg) button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }
+.tabs:not(.zg-seg) button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+/* An open tour: "‹", its name as a heading that is a field, "⋯"; what and when; tiles; tabs; "Exportieren". */
+#track-detail { display: flex; flex-direction: column; gap: 8px; }
+#track-detail[hidden] { display: none; }
+.tour-head { display: flex; align-items: center; gap: 4px; }
+.tour-head .zg-back { margin: 0; padding: 0 6px 0 0; font-size: var(--zg-font-title); line-height: 1; }
+#track-name {
+  flex: 1; min-width: 0; margin: 0; padding: 2px 6px; border-color: transparent; background: none;
+  font-size: 17px; font-weight: 700;
+}
+#track-name:is(:hover, :focus):not(:disabled) { border-color: var(--line); }
+#track-more { flex: none; }
+#track-subtitle { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#track-all[hidden] { display: none; }
+#track-all summary { cursor: pointer; color: var(--muted); }
+#track-detail .zg-seg { margin-top: 4px; }
 #track-detail .tab[hidden] { display: none; }
 #track-stats[hidden] { display: none; }
+.tour-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.tour-foot[hidden] { display: none; }
+/* Tiles of at least 86 px: three columns at the usual 340 px of the sidebar, four from about 410 px, five from about 500 px (a scrollbar beside them takes a little more). */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 4px; }
+#tab-photos button { aspect-ratio: 1; }
+#tab-photos #photo-add-tile { padding: 4px; border: 1px dashed var(--accent); color: var(--accent); font-size: 12px; }
 #flight-unconfirmed {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
-  border: 1px solid var(--warn-line); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);
+  border: 1px solid var(--warn-line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);
 }
 #flight-unconfirmed[hidden] { display: none; }
 #flight-recordings h3 { margin: 12px 0 6px; font-size: 14px; }
@@ -191,7 +219,7 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 .legend { list-style: none; display: flex; gap: 10px; margin: 0 0 10px; padding: 0; color: var(--muted); font-size: 12px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -2px; }
 input[type="range"] { flex: 1; accent-color: var(--accent); }
-#about summary { cursor: pointer; color: var(--muted); }
+#airspace-countries { margin-bottom: 8px; }
 #about ul { margin: 4px 0; padding-left: 18px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #legend { margin-bottom: 10px; }
 #legend summary { cursor: pointer; color: var(--muted); }
@@ -204,14 +232,13 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .lines img.icon { flex: none; width: 18px; height: 18px; margin: 0 4px; }
 .lines i.band { border-top-width: 6px; opacity: 0.55; }
 .stacked { display: flex; flex-direction: column; gap: 4px; }
-#region-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-#region-list li { background: var(--bg); border-radius: 8px; padding: 8px; }
-#region-list li.region-hidden .name, #region-list li.region-hidden .meta { opacity: 0.5; }
-#region-list .region-enabled { display: flex; align-items: center; gap: 4px; margin-right: auto; }
-#region-list .name { font-weight: 600; }
-#region-list .meta { color: var(--muted); margin: 2px 0 6px; }
-#region-list .row { margin: 0; }
-#region-list progress { width: 100%; height: 8px; margin-bottom: 6px; accent-color: var(--accent); }
+/* "Meine Karten": the list, "Nur auf dem Server" below it, the catalog folded away at the end. */
+#publish-server-only[hidden] { display: none; }
+#catalog summary { cursor: pointer; color: var(--muted); }
+#catalog[open] summary { margin-bottom: 8px; }
+/* "⋯" at the top right of the action bar, beside the name: it never wraps below two long actions. */
+#action-bar .zg-action-more { position: absolute; top: var(--zg-space-2); right: var(--zg-space-3); margin: 0; }
+#action-bar .zg-action-bar-title { padding-right: 40px; }
 #message { margin: 0; min-height: 1.4em; color: var(--danger); overflow-wrap: anywhere; }
 #message.info { color: var(--muted); }
 #message button { margin-left: 8px; }
@@ -233,14 +260,8 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .stages li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .stages .meta { color: var(--muted); white-space: nowrap; }
 :is(#route-chart, #flight-chart) .scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
-#route-list { list-style: none; margin: 8px 0 0; padding: 0; }
-#route-list li { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
-#route-list li:hover { background: var(--bg); }
-#route-list li.empty { color: var(--muted); cursor: default; }
-/* The name tells routes apart: it keeps its width, the details give way first. */
-#route-list .name { flex: 0 1 auto; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#route-list .meta { flex: 1 1 0; min-width: 4em; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#route-list button { flex: none; padding: 0 6px; border: none; background: none; color: var(--danger); }
+#route-list { margin-top: 8px; }
+#route-list li.empty { padding: 6px 8px; color: var(--muted); }
 .waypoint-marker {
   width: 24px; height: 24px; border-radius: 50%; background: #0b63ce; color: #fff; cursor: grab;
   border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
@@ -259,10 +280,6 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
   border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.35), 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
-#build { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
-#build h3 { font-size: 1em; margin: 4px 0 8px; }
-#region-list details { margin: 0 0 6px; }
-#region-list pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; max-height: 200px; overflow: auto; margin: 4px 0 0; }
 .area-handle { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #0b63ce; cursor: move; box-sizing: border-box; }
 #share [hidden] { display: none; }
 /* On its card under "Verbindungen", below the state and "Gerät verbinden". */
@@ -287,6 +304,9 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
   background: var(--bg); border-radius: 6px; user-select: all;
 }
 #pair-open[hidden] { display: none; }
+/* The half sentence under "Gerät verbinden" and "Gerät hinzufügen": which of the two codes it gives. */
+#pair-open-hint, #account-add-device-hint { flex-basis: 100%; margin: 0; min-height: 0; }
+#pair-open[hidden] + #pair-open-hint { display: none; }
 #devices h3 { font-size: 1em; margin: 8px 0 6px; }
 #device-list { list-style: none; margin: 0; padding: 0; }
 #device-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -296,21 +316,9 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #device-list button { flex: none; }
 #publish [hidden] { display: none; }
 #publish { margin-top: 8px; }
-#publish-server-only { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
-#publish-server-only[hidden] { display: none; }
 #publish .row { margin: 0; }
-#publish-server-only h3 { margin: 8px 0 6px; }
-#publish-server-only-list { list-style: none; margin: 0; padding: 0; }
-#publish-server-only-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
-#publish-server-only-list .text { flex: 1; min-width: 0; }
-#publish-server-only-list .name { display: block; overflow-wrap: anywhere; }
-#publish-server-only-list .meta { display: block; color: var(--muted); font-size: 12px; }
-#publish-server-only-list button { flex: none; }
-#region-list .publish-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
-#region-list .publish-text { color: var(--muted); margin: 0 0 6px; font-variant-numeric: tabular-nums; }
-.publish-error { display: block; color: var(--danger); margin: 4px 0 0; overflow-wrap: anywhere; }
 #pair-dialog {
-  max-width: 340px; padding: 16px; border: 1px solid var(--line); border-radius: 12px;
+  max-width: 340px; padding: 16px; border: 1px solid var(--line); border-radius: var(--zg-radius-tile);
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);
 }
 #pair-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
@@ -327,7 +335,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #search-input { width: 100%; }
 .search-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .search-chips[hidden] { display: none; }
-.search-chips button { padding: 3px 8px; font-size: 12px; border-radius: 12px; }
+.search-chips button { padding: 3px 8px; font-size: 12px; }
 .search-chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 #search-results { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
 #search-results[hidden] { display: none; }
@@ -345,13 +353,13 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 /* Floating map menu, top left so that it stays clear of MapLibre's controls. */
 #map-menu {
   position: absolute; top: 10px; left: 10px; z-index: 2; width: 280px; max-height: calc(100% - 20px); overflow-y: auto;
-  background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); padding: 8px 12px;
+  background: var(--panel); border-radius: var(--zg-radius-tile); box-shadow: var(--shadow); padding: 8px 12px;
 }
 #map-menu summary { cursor: pointer; font-weight: 600; }
 #map-menu[open] summary { margin-bottom: 8px; }
 #map-menu #legend { margin-bottom: 0; }
 #map-menu .check { margin: 6px 0; }
-button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 /* MapLibre's popups and controls sit on the light map and stay light. */
 .maplibregl-popup, .maplibregl-ctrl {
   --panel: #ffffff; --bg: #f2f4f1; --text: #1c2420; --muted: #647069; --line: #dfe4e0; --danger: #b3261e;
@@ -359,7 +367,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 }
 
 /* Photos of the selected tour, floating over the map. The map stays visible on the left. */
-.floating { position: absolute; z-index: 3; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); }
+.floating { position: absolute; z-index: 3; background: var(--surface); border-radius: var(--zg-radius-tile); box-shadow: var(--shadow); }
 /* Wins over the `display` of each window, whose id counts more than this selector. */
 .floating[hidden] { display: none !important; }
 button.icon { padding: 4px 10px; min-width: 34px; }
@@ -368,12 +376,14 @@ button.icon svg { display: block; margin: auto; }
   left: 12px; right: 12px; bottom: 34px; height: 78px; padding: 8px;
   display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden;
 }
-#filmstrip button { flex: none; width: 62px; height: 62px; padding: 0; overflow: hidden; border: 2px solid transparent; background: var(--bg); }
-#filmstrip button img { width: 100%; height: 100%; object-fit: cover; display: block; }
-#filmstrip button.selected { border-color: var(--accent); }
-#filmstrip button.add { font-size: 22px; color: var(--muted); }
+/* The tiles of a photo: in the filmstrip and in the tab "Fotos" of a tour alike, see photos.ts. */
+:is(#filmstrip, #tab-photos) button { padding: 0; overflow: hidden; border: 2px solid transparent; background: var(--bg); }
+:is(#filmstrip, #tab-photos) button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+:is(#filmstrip, #tab-photos) button.selected { border-color: var(--accent); }
 /* A photo whose file is not on this computer: its text instead of the picture. */
-#filmstrip button.pending { cursor: default; }
+:is(#filmstrip, #tab-photos) button.pending { cursor: default; }
+#filmstrip button { flex: none; width: 62px; height: 62px; }
+#filmstrip button.add { font-size: 22px; color: var(--muted); }
 .photo-pending {
   display: grid; place-items: center; width: 100%; height: 100%; padding: 3px; overflow: hidden;
   color: var(--muted); font-size: 10px; line-height: 1.2; text-align: center; white-space: normal;
@@ -447,26 +457,12 @@ button.icon svg { display: block; margin: auto; }
 .airspace-footer { margin-top: 8px; color: #666; font-size: 11px; }
 .airspace-item + .airspace-footer { padding-top: 6px; border-top: 1px solid #ddd; }
 
-/* Accounts: the user's menu in the header of the sidebar, the section "Konto",
-   and the sign-in page over everything. */
-#sidebar > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-#sidebar > header h1 { min-width: 0; }
-#account-menu-box { position: relative; flex: none; }
-#account-menu-box[hidden] { display: none; }
-#account-menu { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#account-menu-list {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 140px;
-  display: flex; flex-direction: column; gap: 2px; padding: 4px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
-}
-#account-menu-list[hidden] { display: none; }
-#account-menu-list button { border: none; background: none; text-align: left; }
-#account-menu-list button:hover { background: var(--line); }
+/* Accounts: the section "Konto" and the sign-in page over everything. */
 #account-first { margin: 6px 0 0; }
 #account-first[hidden] { display: none; }
 #account-panel h3 { font-size: 1em; margin: 12px 0 6px; }
 #account-line { margin: 0; overflow-wrap: anywhere; }
-#account-notice { margin: 0 0 8px; padding: 8px; border-radius: 8px; border: 1px solid var(--warn-line); background: var(--warn-bg); }
+#account-notice { margin: 0 0 8px; padding: 8px; border-radius: var(--zg-radius-tile); border: 1px solid var(--warn-line); background: var(--warn-bg); }
 #account-notice[hidden] { display: none; }
 #account-devices { list-style: none; margin: 0 0 8px; padding: 0; }
 #account-devices li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -476,7 +472,8 @@ button.icon svg { display: block; margin: auto; }
 #account-devices .this { flex: none; color: var(--muted); font-size: 12px; }
 #account-devices button { flex: none; }
 #account-devices-error[hidden], #account-device-code[hidden], #account-password-form[hidden] { display: none; }
-#account-device-code { margin: 0 0 8px; padding: 8px; border-radius: 8px; background: var(--bg); text-align: center; }
+#account-device-code { margin: 0 0 8px; padding: 8px; border-radius: var(--zg-radius-tile); background: var(--bg); text-align: center; }
+#account-device-code h3 { margin-top: 0; }
 #account-device-qr { width: 200px; height: 200px; margin: 0 auto 8px; }
 #account-device-qr svg { display: block; width: 200px; height: 200px; }
 #account-device-code-text { display: block; font-size: 18px; letter-spacing: 0.08em; }
@@ -486,7 +483,7 @@ button.icon svg { display: block; margin: auto; }
   background: var(--panel);
 }
 #account-gate[hidden] { display: none; }
-#account-gate .gate-card { width: min(440px, calc(100% - 32px)); padding: 20px 22px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+#account-gate .gate-card { width: min(440px, calc(100% - 32px)); padding: 20px 22px; border-radius: var(--zg-radius-tile); background: var(--surface); box-shadow: var(--shadow); }
 #account-gate .gate-brand { text-align: center; margin: 0 0 16px; }
 #account-gate h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0 0 10px; }
 #account-gate .gate-part[hidden], #account-gate .stacked[hidden] { display: none; }
@@ -502,7 +499,7 @@ button.icon svg { display: block; margin: auto; }
 #account-gate .gate-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 #account-gate .gate-links [hidden] { display: none; }
 #account-confirm {
-  max-width: 420px; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  max-width: 420px; border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 16px;
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);
 }
 #account-confirm::backdrop { background: rgba(0, 0, 0, 0.5); }
@@ -517,12 +514,12 @@ button.icon svg { display: block; margin: auto; }
 #account-remove { max-width: 14em; text-align: left; }
 #account-panel .row { align-items: flex-start; }
 #account-remove-dialog {
-  max-width: 420px; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  max-width: 420px; border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 16px;
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);
 }
 #account-remove-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 #account-remove-dialog p { margin: 0 0 8px; overflow-wrap: anywhere; }
-#account-remove-unsynced { padding: 8px; border-radius: 8px; border: 1px solid var(--warn-line); background: var(--warn-bg); }
+#account-remove-unsynced { padding: 8px; border-radius: var(--zg-radius-tile); border: 1px solid var(--warn-line); background: var(--warn-bg); }
 #account-remove-dialog .stacked input { margin: 0; }
 #account-remove-message { min-height: 1.4em; color: var(--muted); }
 #account-remove-message.error { color: var(--danger); }

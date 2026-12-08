@@ -9,7 +9,18 @@
  */
 import { api } from "./api";
 import { claimWhat } from "./account";
-import { clickElement, elementPng, errorCode, layoutProblems, openConnections, openView, text, until, untilCore } from "./diagnostics";
+import {
+  clickElement,
+  elementPng,
+  errorCode,
+  layoutProblems,
+  openConnections,
+  openTour,
+  openView,
+  text,
+  until,
+  untilCore,
+} from "./diagnostics";
 import { t } from "./i18n";
 import type { ToursPanel } from "./tours";
 
@@ -58,7 +69,8 @@ function clickAt(x: number, y: number): Element | null {
 }
 
 const gateShown = () => !$("account-gate").hidden;
-const menuName = () => ($("account-menu-box").hidden ? "" : text("account-menu"));
+/** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
+const menuName = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
 const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
 const confirmOpen = () => $<HTMLDialogElement>("account-confirm").open;
 
@@ -80,10 +92,14 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
   new MutationObserver(() => {
     if (confirmOpen()) questions++;
   }).observe($("account-confirm"), { attributes: true, attributeFilter: ["open"] });
-  const openMenu = async (entry: "account-open" | "account-lock") => {
-    clickElement($("account-menu"));
-    await until("menu open", () => !$("account-menu-list").hidden);
-    clickElement($(entry));
+  const openAccount = async () => {
+    clickElement($("rail-account"));
+    await until("section konto", () => !$("view-account").hidden);
+  };
+  // "Abmelden" is in the section "Konto".
+  const lock = async () => {
+    await openAccount();
+    clickElement($("account-lock"));
   };
   const redeem = async (code: string, password: string) => {
     typeInto($<HTMLInputElement>("account-invite-code"), code);
@@ -111,7 +127,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await openView("tours");
       await tours.importPaths(setup.tours);
       await until("two tours", () => listed() === 2);
-      return !gateShown() && $("account-menu-box").hidden === true;
+      return !gateShown() && $("rail-account").hidden === true;
     });
 
     await run("server_offers_accounts", async () => {
@@ -137,22 +153,28 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     await run("signed_in_as_alex", async () => {
       clickElement($("account-confirm-yes"));
       await until("signed in", () => !gateShown() && menuName() === "Alex", 20_000);
+      report.rail_account = menuName();
       await openView("tours");
       await until("tours of alex", () => listed() === 2);
       return $("account-first").hidden === true;
     });
 
     await run("account_section", async () => {
-      await openMenu("account-open");
+      await openAccount();
       await until("devices", () => document.querySelectorAll("#account-devices li").length > 0, 20_000);
       const rows = [...document.querySelectorAll("#account-devices li")];
       const here = rows[0]?.querySelector(".this")?.textContent ?? "";
       const line = text("account-line");
-      // The menu stands at the top right of the sidebar, beside the title, in the real window.
-      const menu = $("account-menu").getBoundingClientRect();
-      const title = $("view-title").getBoundingClientRect();
-      const header = $("view-title").parentElement!.getBoundingClientRect();
-      const placed = menu.left > title.left && Math.abs(menu.right - header.right) < 1 && menu.top < title.bottom;
+      // The account entry stands in the rail below "Einstellungen", which stays pressed; it never is.
+      const entry = $("rail-account").getBoundingClientRect();
+      const settings = $("rail-settings").getBoundingClientRect();
+      const placed =
+        $("rail").contains($("rail-account")) &&
+        entry.top >= settings.bottom &&
+        $("rail-settings").getAttribute("aria-pressed") === "true" &&
+        $("rail-account").getAttribute("aria-pressed") !== "true" &&
+        $("rail-account").getAttribute("aria-label") === t("account.menu", { name: "Alex" });
+      report.lock_in_panel = $("account-panel").contains($("account-lock"));
       report.layout_problems = layoutProblems();
       // "Zurück" of the section is its own button, not the link of the sign-in page.
       const back = document.querySelector<HTMLElement>("#view-account .zg-back")!;
@@ -176,24 +198,37 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const code = text("account-device-code-text");
       const svg = $("account-device-qr").querySelector("svg") !== null;
       const format = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(code);
+      // The code says what it is for, apart from the one of "Gerät verbinden".
+      report.device_code_title = text("account-device-code-title");
+      report.device_code_purpose = text("account-device-code-purpose");
       clickElement($("account-device-code-close"));
-      return svg && format && text("account-device-code-text") === "";
+      return (
+        svg &&
+        format &&
+        text("account-device-code-text") === "" &&
+        report.device_code_title === "Gerät am Konto anmelden · Server" &&
+        report.device_code_purpose ===
+          "Dieser Code meldet Trail oder Sky an deinem Konto am Server an, für den Abgleich unterwegs. Am Gerät: Einstellungen → Konto → „Code scannen“."
+      );
     });
 
     let noteTourId = "";
     await run("locked_right_after_typing", async () => {
       await openView("tours");
       noteTourId = await noteTour();
-      clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${CSS.escape(noteTourId)}"]`)!);
+      await openTour(noteTourId);
       await until("tour open", () => tours.selected()?.record.id === noteTourId);
+      // Who was out on the tour: the signed-in person.
+      report.subtitle_has_person = text("track-subtitle").endsWith(" · Alex") || text("track-subtitle");
       clickElement($("tab-button-notes"));
       clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
       await until("note editor", () => !$("note-editor").hidden);
       typeInto($<HTMLTextAreaElement>("note-text"), typed);
       // At once, without waiting for the note to be saved.
-      await openMenu("account-lock");
+      await lock();
       await until("sign-in page", gateShown, 20_000);
       await until("nothing of alex behind", () => listed() === 0);
+      report.rail_account_after_lock = $("rail-account").hidden ? "hidden" : menuName();
       return menuName() === "" && tours.selected() === null && pickChecked() === "Alex";
     });
 
@@ -239,7 +274,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     });
 
     await run("alex_again_with_note", async () => {
-      await openMenu("account-lock");
+      await lock();
       await until("sign-in page", gateShown, 20_000);
       const picks = [...document.querySelectorAll<HTMLElement>("#account-picks .account-pick")];
       const alex = picks.find((pick) => pick.textContent === "Alex");
@@ -261,13 +296,13 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       typeInto($<HTMLInputElement>("publish-address"), "127.0.0.1:1");
       clickElement($("publish-check"));
       await until("closed port", () => text("publish-status") === t("publish.problem.unreachable"), 20_000);
-      await openMenu("account-lock");
+      await lock();
       await until("sign-in page", gateShown, 20_000);
       // Signed in last, by the time the core keeps.
       const preselected = pickChecked() === "Alex";
       await unlock(alexPassword);
       await until("signed in as alex", () => !gateShown() && menuName() === "Alex", 20_000);
-      await openMenu("account-open");
+      await openAccount();
       await until("notice", () => !$("account-notice").hidden);
       // Where the account was made, written as the page writes addresses; never reported.
       const made = /^https?:\/\//i.test(setup.address) ? setup.address : `http://${setup.address}`;
@@ -276,7 +311,34 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       return preselected && text("account-notice") === t("account.other_server", { server });
     });
 
-    report.ok = Object.values(steps).every((value) => value === true);
+    // A lock that comes without a change of section, as from outside: the open tour with its
+    // menu "⋯" open closes, and no menu stays open behind the sign-in page. No row with the bar
+    // of actions can be selected here (no region, no saved route), so the bar is not exercised:
+    // it is hidden all along.
+    await run("nothing_open_behind_gate", async () => {
+      await openView("tours");
+      await until("tours of alex", () => listed() === 2);
+      await openTour(document.querySelector<HTMLElement>("#track-list li[data-id]")!.dataset.id!);
+      clickElement($("track-more"));
+      await until("menu of the tour", () => document.querySelector(".zg-menu") !== null);
+      const before = !$("view-tours").hidden && tours.selected() !== null;
+      await api.accountLock();
+      await until("sign-in page", gateShown, 20_000);
+      await until("tour closed", () => tours.selected() === null);
+      const shown = (selector: string) =>
+        [...document.querySelectorAll<HTMLElement>(selector)].some((el) => el.offsetParent !== null);
+      report.nothing_open_behind_gate = !shown(".zg-menu") && !shown(".zg-action-bar");
+      // Still the same section: only `accountChanged` closed the menu.
+      return before && !$("view-tours").hidden && report.nothing_open_behind_gate === true;
+    });
+
+    report.ok =
+      Object.values(steps).every((value) => value === true) &&
+      report.rail_account === "Alex" &&
+      report.rail_account_after_lock === "hidden" &&
+      report.lock_in_panel === true &&
+      report.nothing_open_behind_gate === true &&
+      report.subtitle_has_person === true;
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);

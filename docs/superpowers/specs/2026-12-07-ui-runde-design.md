@@ -466,7 +466,7 @@ Beim Planen und Bauen der Grundlage entschieden (Claude), zum Gegenlesen:
    abgelehnter Code ändert nichts. Kann die Adresse danach nicht gespeichert werden, bleibt die
    Kopplung trotzdem bestehen.
 2. **Eine gescannte reine Adresse zählt nur mit `http://` oder `https://`.** Getippt genügt
-   weiter `192.168.178.20:8765`.
+   weiter `192.0.2.20:8765`.
 3. **Base, Zeile „Konto“ ohne Anmeldung** führt zu „Verbindungen“, weil dort die Anmeldung am
    Server steht. Der Zustand am Server heißt „● verbunden · … frei“ (vorher „✓ …“) und ohne
    Adresse „○ nicht verbunden“. „Gerät verbinden“ ist auch bei ausgeschalteter Freigabe da und
@@ -512,6 +512,53 @@ Beim Planen und Bauen von Sky entschieden (Claude), zum Gegenlesen:
    Desktop-Selbsttest.
 10. **Verschoben:** Symbole in den Einstellungszeilen von Sky kommen mit dem gemeinsamen
     Symbolsatz in Meilenstein 3.
+
+## Beim Planen von Meilenstein 3 ergänzt
+
+Beim Planen und Bauen von Base entschieden (Claude), zum Gegenlesen:
+
+1. **Base startet immer mit „Touren“** und merkt sich den zuletzt offenen Bereich nicht mehr.
+2. **„Karten“ und „Einstellungen“ sind Übersichten mit Unterseiten.** Der Katalog (Adresse oder
+   Ordner, aus dem Regionen geladen werden) steht eingeklappt am Ende von „Meine Karten“.
+3. **Tour-Ansicht ersetzt die Liste** in der Seitenleiste; „‹“ führt zurück. Die acht Werte von
+   bisher stehen eingeklappt unter „Alle Werte“. Das Häkchen „Auf der Karte zeigen“ bleibt in der
+   Liste. Liste und offene Tour liegen direkt auf der Seitenleiste (ohne eigene Kachel), damit
+   Zeilen, Kacheln und Reiter sich abheben.
+4. **Kein Knopf „Farbe“.** Es gibt keine Farbwahl je Tour (Entscheidung vom 29.11.: die gewählte
+   Tour violett, angehakte feste andere Farben); eine Farbwahl wäre eine neue Funktion.
+5. **Fotos:** Der Reiter „Fotos (n)“ ist ein Raster derselben Kacheln wie im Filmstreifen, je
+   mindestens 86 px breit (drei Spalten bei 340 px, mehr bei breiterer Seitenleiste); die letzte
+   Kachel ist „+ Foto hinzufügen“. Ein Klick öffnet dasselbe Fotofenster über der Karte. Der
+   Filmstreifen über der Karte bleibt vorerst zusätzlich; ob er weg kann, entscheidet der Nutzer
+   am fertigen Stand.
+6. **Die zwei Codes:** Die Knöpfe heißen weiter „Gerät verbinden“ und „Gerät hinzufügen“, mit je
+   einem halben Satz darunter („im Heimnetz, ohne Server“ / „am Konto, über den Server“); jeder
+   Dialog sagt im ersten Satz, wofür der Code ist, und nennt am Ende den anderen.
+7. **Listen:** Regionen und Routen nach „erst auswählen, dann handeln“; eine Route lädt nicht mehr
+   beim ersten Klick, sondern über „Laden“ oder Doppelklick. „Löschen“ einer Region fragt nach;
+   „Löschen“ einer Route fragt nur mit Konto nach (dort gilt es für alle Geräte). „⋯“ steht oben
+   rechts in der Aktionsleiste neben dem Namen, damit es bei zwei langen Aktionen nicht in eine
+   zweite Zeile rutscht.
+8. **„Person“ in der Tour-Ansicht** ist bei Flügen der Pilot, sonst der Name des angemeldeten
+   Kontos; ohne Konto entfällt sie.
+9. **Kacheln eines Flugs:** Flugzeit, Höchster Punkt, Höhenunterschied, Strecke.
+10. **Symbole:** ein gemeinsamer Satz in `design/icons.json` für Base und Sky; aufs iPhone kommen
+    sie mit dem nächsten Sky-Build am Mac.
+11. **Rückfragen** zu empfangenen Touren und zu Flügen stehen über der Liste und über einer
+    offenen Tour, damit sie sichtbar bleiben, solange eine Tour offen ist.
+12. **Der Griff der Seitenleiste** liegt ganz auf der Seite der Karte neben der Kante (nicht halb
+    darüber), damit er die Bildlaufleiste der Seitenleiste nicht verdeckt.
+13. **Eine Hauptaktion je Ansicht:** In „Planen“ hat den Akzent, was oben in dieser Reihe offen
+    ist: die Auswahl bei „Route hierher“, dann „Route“ der offenen Trefferkarte, dann „Laden“ der
+    gewählten Route in der Leiste, sonst „Wegpunkte setzen“; alles darunter ist so lange ein
+    normaler Knopf, und nichts wird dafür geschlossen oder abgewählt. Ebenso gibt
+    „Importieren …“ ihn an „Speichern“ ab, solange das Formular „+ Flug“ offen ist. Eine offene
+    Tour und das Flugbuch haben keine Hauptaktion.
+14. **Leiste:** Bei 64 px Breite passt „Einstellungen“ nicht unter das Symbol; dort steht „Einstell.“.
+15. **Lufträume:** Die Zeile in „Karten“ zeigt „Stand {Datum}“ ohne Uhrzeit.
+16. **Tests:** rechenbare Teile in `apps/base/ui/src/ui-logic.ts` mit `node --test` (in der CI),
+    alles andere in den Selbsttests mit echten Mausereignissen. Base wird auf Linux gebaut und
+    vom Nutzer hier geprüft (Prüfliste `docs/superpowers/plans/2026-12-08-pruefliste-ui-base.md`).
 
 ## Festlegungen (Claude)
 

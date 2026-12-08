@@ -206,6 +206,54 @@
   font-weight: 400;
 }
 
+/* Tiles side by side: as many columns as fit, at least two. */
+.zg-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--zg-space-2);
+}
+
+/* Tabs as one segmented control; the chosen one in the colour of selection, its text in accent. */
+.zg-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+}
+
+.zg-seg > button {
+  flex: 1;
+  min-width: 0;
+  padding: var(--zg-space-1) var(--zg-space-2);
+  border: 0;
+  border-radius: calc(var(--zg-radius-tile) - 2px);
+  background: none;
+  color: var(--zg-muted);
+  font: inherit;
+  font-size: var(--zg-font-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.zg-seg > button[aria-selected="true"] {
+  background: var(--zg-selected);
+  color: var(--zg-accent);
+  font-weight: 600;
+}
+
+.zg-seg > button:focus-visible {
+  outline: 2px solid var(--zg-accent);
+  outline-offset: -2px;
+}
+
+.zg-seg > button[hidden] {
+  display: none;
+}
+
 /* A row of a list (maps, flights, tours): a title, one line of facts, at most one mark.
    No buttons in it: a tap opens the row and shows its actions below. Something under
    way shows its progress in the row, also while it is closed. */
@@ -291,4 +339,161 @@
 
 .zg-list-actions > * {
   flex: 1;
+}
+
+/* Base: a click selects the row, its actions stand in the bar at the foot of the sidebar. */
+.zg-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.zg-list-row[role="option"] {
+  cursor: pointer;
+}
+
+.zg-list-row[data-selected] {
+  border-color: var(--zg-accent);
+  background: var(--zg-selected);
+}
+
+.zg-list-row[role="option"]:focus-visible {
+  outline: 2px solid var(--zg-accent);
+  outline-offset: -2px;
+}
+
+.zg-list-mark.danger {
+  border-color: var(--zg-danger);
+  color: var(--zg-danger);
+}
+
+.zg-list-row[role="option"] .zg-list-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zg-space-1) var(--zg-space-2);
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.zg-list-row[role="option"] .zg-list-progress progress {
+  flex: 1 0 100%;
+  height: 8px;
+  accent-color: var(--zg-accent);
+}
+
+.zg-list-row[role="option"] .zg-list-progress span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The bar of the selected row: its name on one line, what it says, its actions, "⋯". */
+.zg-action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zg-space-2);
+  margin-top: auto;
+  padding: var(--zg-space-3);
+  border: 1px solid var(--zg-accent);
+  border-radius: var(--zg-radius-group);
+  background: var(--zg-surface);
+  color: var(--zg-text);
+}
+
+.zg-action-bar[hidden] {
+  display: none;
+}
+
+.zg-action-bar-title {
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.zg-action-bar-note,
+.zg-action-bar-error {
+  margin: 0;
+  font-size: var(--zg-font-label);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.zg-action-bar-note {
+  color: var(--zg-muted);
+}
+
+.zg-action-bar-error {
+  color: var(--zg-danger);
+}
+
+.zg-action-bar :is(p, details)[hidden] {
+  display: none;
+}
+
+.zg-action-bar-log summary {
+  color: var(--zg-muted);
+  cursor: pointer;
+}
+
+.zg-action-bar-log pre {
+  max-height: 200px;
+  margin: var(--zg-space-1) 0 0;
+  overflow: auto;
+  font-size: var(--zg-font-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.zg-action-bar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zg-space-2);
+}
+
+.zg-action-more {
+  margin-left: auto;
+}
+
+/* The "⋯" menu: rare actions and deleting. */
+.zg-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: var(--zg-space-1);
+  border: 1px solid var(--zg-line);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-surface);
+}
+
+.zg-menu-item {
+  padding: var(--zg-space-2) var(--zg-space-3);
+  border: 0;
+  border-radius: var(--zg-radius-tile);
+  background: none;
+  color: var(--zg-text);
+  font: inherit;
+  font-size: var(--zg-font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.zg-menu-item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--zg-selected);
+  outline: none;
+}
+
+.zg-menu-item.danger {
+  color: var(--zg-danger);
+}
+
+.zg-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

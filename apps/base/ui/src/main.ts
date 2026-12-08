@@ -31,14 +31,16 @@ import { PublishPanel } from "./publish";
 import { renderLegend } from "./legend";
 import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
-import { Shell } from "./shell";
+import { parentOf, Shell, START_VIEW } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
 import { SyncStatusLine } from "./sync";
-import { SettingsOverview } from "./settings";
+import { MapsOverview, SettingsOverview } from "./settings";
+import { ActionBar, closeMenu } from "./action-bar";
+import { SidebarSize } from "./sidebar-size";
 import "./design/tokens.css";
 import "./design/components.css";
 import "./style.css";
@@ -46,22 +48,57 @@ import "./style.css";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const view = new MapView("map");
-const shell = new Shell((section) => {
-  route.setActive(section === "plan");
-  search.setActive(section === "plan");
-  regions.setActive(section === "maps");
-  view.setTrackVisible(section === "tours");
-  airspacePopup.hide();
-  applyAutoStyle();
-  photos.setActive(section === "tours");
-  notes.setActive(section === "tours");
-  flightLog.setActive(section === "tours");
-  flightPane.setActive(section === "tours");
-  // whisper-cli may have been installed while Base runs.
-  if (section === "tours" || section === "settings") speech.refresh().catch(showError);
-  // The state of the server is read when it comes into sight (up to 5 s if it is away).
-  if (section === "settings" || section === "connections") void publish.refresh();
-});
+new SidebarSize($("sidebar"), $("sidebar-grip"), () => view.resize());
+/** The lists with a bar, by the owner the bar knows them by. */
+const LISTS: Record<string, string> = { regions: "region-list", "server-only": "publish-server-only-list", routes: "route-list" };
+/** The bar of the selected row of a list; `Escape` takes the selection back. */
+const actionBar = new ActionBar(
+  $("action-bar"),
+  (owner) => {
+    if (owner === "regions") regions.select(null);
+    else if (owner === "server-only") publish.select(null);
+    else if (owner === "routes") route.select(null);
+  },
+  (owner) => document.getElementById(LISTS[owner] ?? ""),
+);
+
+/** No row stays selected and no menu open where the lists are out of sight. */
+function dropSelection(): void {
+  closeMenu();
+  regions.select(null);
+  publish.select(null);
+  route.select(null);
+  actionBar.hide();
+}
+
+const shell = new Shell(
+  (section) => {
+    const area = parentOf(section);
+    dropSelection();
+    route.setActive(area === "plan");
+    search.setActive(area === "plan");
+    regions.setActive(section === "maps-build");
+    if (section === "maps") showMapsValues();
+    view.setTrackVisible(area === "tours");
+    airspacePopup.hide();
+    applyAutoStyle();
+    photos.setActive(area === "tours");
+    notes.setActive(area === "tours");
+    flightLog.setActive(area === "tours");
+    flightPane.setActive(area === "tours");
+    // whisper-cli may have been installed while Base runs.
+    if (area === "tours" || area === "settings") speech.refresh().catch(showError);
+    // The state of the server is read when it comes into sight (up to 5 s if it is away),
+    // in "Einstellungen" and with the marks of the server in "Meine Karten".
+    if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
+  },
+  // The account entry of the rail opens "Konto" and reads it again.
+  () => {
+    shell.show("account");
+    void syncLine.refresh();
+    void accountPanel.refresh();
+  },
+);
 
 // --- messages ---------------------------------------------------------------
 
@@ -247,9 +284,21 @@ function renderRecording(status: RecordingStatus): void {
 let recordingRuns = false;
 let recordingInterrupted = false;
 
-/** The tools live in "Einstellungen"; a dot there shows a recording out of sight. */
+/**
+ * The tools live in "Einstellungen → Erweitert"; a dot on the rail and the
+ * value of the row show a recording out of sight.
+ */
 function markTools(): void {
   shell.setBadge("settings", recordingRuns || recordingInterrupted);
+  settings.setAdvanced(
+    t(
+      recordingRuns
+        ? "settings.advanced.recording"
+        : recordingInterrupted
+          ? "settings.advanced.interrupted"
+          : "settings.advanced.idle",
+    ),
+  );
 }
 
 function renderRecovery(interrupted: TrackRecord | null): void {
@@ -317,6 +366,7 @@ const airspacePanel = new AirspacePanel((overview) => {
     (feature) => (feature as { properties?: { category?: string } }).properties?.category !== "other",
   ).length;
   applyAirspaceToggle();
+  showMapsValues();
 }, showError);
 const airspacePopup = new AirspacePopup($("map-wrap"));
 let airspaceClicks = 0;
@@ -377,8 +427,19 @@ function changeStyleByHand(): void {
 /** The map style chosen before the area selection switched to the online map. */
 let styleBeforeSelection: BaseStyle | null = null;
 
+const mapsOverview = new MapsOverview({ open: (section) => shell.show(section) });
+
+/** The values of the rows of "Karten". */
+function showMapsValues(): void {
+  mapsOverview.set("regions", regions.summary());
+  const building = regions.buildingName();
+  mapsOverview.set("build", building === null ? t("maps.row.build.idle") : t("maps.row.build.running", { name: building }));
+  mapsOverview.set("airspace", airspacePanel.summary());
+}
+
 const regions = new RegionsPanel(view, {
   onOverview: (next) => {
+    showMapsValues();
     // A region shown or hidden inside the bounds of another changes neither bounds nor elevation.
     const shownRegions = (o: RegionsOverview | null) =>
       JSON.stringify(o?.regions.filter((r) => r.installed_version !== null && r.enabled).map((r) => r.id));
@@ -426,16 +487,35 @@ const regions = new RegionsPanel(view, {
   },
   showMessage: (text) => showMessage(text),
   showError,
+  showBar: (content) => {
+    if (content === null) {
+      actionBar.hide("regions");
+      return;
+    }
+    // One list of the page has a selection at a time.
+    publish.select(null);
+    actionBar.show(content);
+  },
+  opened: (section) => shell.show(section),
 });
 
 const route = new RoutePanel(view, {
   showMessage: (text) => showMessage(text),
   showError,
   routeHereDone: () => search.routeDone(),
+  showBar: (content) => {
+    if (content === null) {
+      actionBar.hide("routes");
+      return;
+    }
+    actionBar.show(content);
+  },
+  confirm: (text) => ask(text, { kind: "warning" }),
 });
 const search = new SearchPanel(view, {
   routeHere: (hit) => void route.routeHere({ lat: hit.lat, lon: hit.lon }),
   selectionCleared: () => route.cancelRouteHere(),
+  cardToggled: () => route.markMainAction(),
   showError,
 });
 /** The paired devices, for the line of the share under "Verbindungen". */
@@ -454,6 +534,15 @@ const share = new SharePanel({ showMessage, showError, connectionChanged: () => 
 const publish = new PublishPanel({
   connectionChanged: () => showConnections(),
   changed: () => regions.redraw(),
+  progressed: (id) => regions.onPublishProgress(id),
+  showBar: (content) => {
+    if (content === null) {
+      actionBar.hide("server-only");
+      return;
+    }
+    regions.select(null);
+    actionBar.show(content);
+  },
   confirm: (text) => ask(text, { kind: "warning" }),
   showError,
   openSignIn: (mode) => void accountGate.open(mode),
@@ -478,7 +567,11 @@ tours.onSelect((detail) => {
 const flightLog = new FlightLog(tours, { showMessage, showNotice, clearMessage, showError, describeError });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const flightPane = new FlightPane(view, tours, photos);
-const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
+const speech = new SpeechSettings({
+  showMessage: (text) => showMessage(text),
+  showError,
+  stateChanged: (text) => settings.setSpeech(text),
+});
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
 view.onEmptyClick((at, point) => void explainAirspaces(at, point).catch(showError));
 view.onStyleChange(() => airspacePopup.hide());
@@ -490,6 +583,7 @@ const incoming = new IncomingPanel(tours, {
   showError,
   errorText,
   showTours: () => shell.show("tours"),
+  // The questions stand above the list and above an open tour alike: nothing needs to close first.
   revealFlightQuestion: (recording) => flightLog.revealQuestion(recording),
   // A name that was typed is saved first; if that fails nothing is opened.
   saveNote: async () => {
@@ -511,15 +605,16 @@ const settings = new SettingsOverview({
     shell.show(section);
     if (section === "account") void syncLine.refresh();
   },
-  back: () => shell.show("settings"),
 });
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
 
-/** Who is signed in, in the row "Konto". */
+/** Who is signed in, in the row "Konto", at the foot of the rail and under the name of a tour. */
 function showAccountRow(overview: AccountOverview): void {
   signedIn = overview.state === "signed_in" && overview.current !== null;
   settings.setAccount(signedIn ? (overview.current?.display ?? "") : "");
+  shell.setAccount(signedIn ? (overview.current?.display ?? "") : null);
+  tours.setPerson(signedIn ? (overview.current?.display ?? null) : null);
 }
 
 /** The two connections, on their cards and in the overview. */
@@ -537,10 +632,6 @@ const accountGate = new AccountGate({
   unlocked: (how, user) => accountPanel.setUnlocked(how, user),
 });
 const accountPanel = new AccountPanel({
-  openSection: () => {
-    shell.show("account");
-    void syncLine.refresh();
-  },
   lock: () => lockAccount().catch(showError),
   // Whatever fails here goes with the account.
   save: () => flushAll(CLOSE_WAIT_MS).then(
@@ -576,7 +667,8 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
   airspacePopup.hide();
-  if (shell.current() === "account" && overview.state !== "signed_in") shell.show(Shell.saved());
+  dropSelection();
+  if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {
     if (result.status === "rejected") showError(result.reason);
@@ -755,7 +847,7 @@ async function start(): Promise<void> {
   await pairing.start();
   translateDocument();
   // Show a section at once, so that a failure further down still leaves a usable panel.
-  shell.show(Shell.saved());
+  shell.show(START_VIEW);
   await watchClose();
   // Before anything shows entries: nobody signed in, the sign-in page covers them.
   await events.onAccountChanged((overview) => void accountChanged(overview).catch(showError));
@@ -784,10 +876,7 @@ async function start(): Promise<void> {
   $<HTMLSelectElement>("map-style").addEventListener("change", changeStyleByHand);
   $<HTMLInputElement>("airspace-toggle").checked = localStorage.getItem(AIRSPACE_KEY) === "true";
   $<HTMLInputElement>("airspace-toggle").addEventListener("change", applyAirspaceToggle);
-  $("airspace-load").addEventListener("click", () => {
-    shell.show("maps");
-    $("airspace-section").scrollIntoView({ block: "start" });
-  });
+  $("airspace-load").addEventListener("click", () => shell.show("maps-airspace"));
   $<HTMLInputElement>("auto-flying").checked = localStorage.getItem(AUTO_FLYING_KEY) !== "false";
   $<HTMLInputElement>("auto-flying").addEventListener("change", (e) => {
     localStorage.setItem(AUTO_FLYING_KEY, String((e.target as HTMLInputElement).checked));
@@ -817,7 +906,7 @@ async function start(): Promise<void> {
       tours.refreshStates();
       route.refreshStates();
       // What the round learnt about the server shows where its state is in sight.
-      if (shell.current() === "settings" || shell.current() === "connections") void publish.refresh();
+      if (parentOf(shell.current()) === "settings" || shell.current() === "maps-regions") void publish.refresh();
     }
   });
   await events.onSyncTours((tracks) => {

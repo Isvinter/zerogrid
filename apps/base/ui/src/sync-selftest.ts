@@ -11,7 +11,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { unsyncedWarning } from "./account";
 import { api, type LatLon } from "./api";
-import { clickElement, elementPng, errorCode, gate, openConnections, openView, sleep, text, until, untilCore } from "./diagnostics";
+import {
+  barAction,
+  barState,
+  clickElement,
+  deleteInMenu,
+  elementPng,
+  errorCode,
+  gate,
+  openConnections,
+  openTour as openTourRow,
+  openView,
+  selectRow,
+  sleep,
+  text,
+  until,
+  untilCore,
+} from "./diagnostics";
 import { distance } from "./format";
 import { t } from "./i18n";
 import type { MapView } from "./map";
@@ -97,11 +113,19 @@ function pressEnter(input: HTMLElement): void {
 
 const row = (id: string) => document.querySelector<HTMLElement>(`#track-list li[data-id="${CSS.escape(id)}"]`);
 const badgeOf = (id: string) => row(id)?.querySelector<HTMLElement>(".tour-sync")?.dataset.state ?? null;
-const titleOf = (id: string) => row(id)?.querySelector(".name")?.textContent ?? null;
+const titleOf = (id: string) => row(id)?.querySelector(".zg-list-title")?.textContent ?? null;
 const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
-const menuName = () => ($("account-menu-box").hidden ? "" : text("account-menu"));
+/** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
+const menuName = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
 const routeRow = (id: string) => document.querySelector<HTMLElement>(`#route-list li[data-id="${CSS.escape(id)}"]`);
 const routeBadge = (id: string) => routeRow(id)?.querySelector<HTMLElement>(".tour-sync") ?? null;
+const routeTitle = (row: HTMLElement) => row.querySelector(".zg-list-title")?.textContent ?? null;
+
+/** Loads a saved route as a user does: select its row, then "Laden" in the bar. */
+async function loadRoute(id: string): Promise<void> {
+  await selectRow("route-list", id);
+  await barAction("load");
+}
 
 /** Clicks the map at `at` with real mouse events on its canvas, as `clickMap` in `diagnostics.ts`. */
 async function clickMapAt(view: MapView, at: LatLon): Promise<void> {
@@ -123,7 +147,7 @@ export async function syncSelfTest(
 ): Promise<void> {
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
-  const run = async (name: string, check: () => Promise<boolean>) => {
+  const run = async (name: string, check: () => Promise<unknown>) => {
     try {
       steps[name] = await check();
     } catch (e) {
@@ -131,13 +155,12 @@ export async function syncSelfTest(
     }
   };
   const password = newPassword();
-  const openMenu = async (entry: "account-open" | "account-lock") => {
-    clickElement($("account-menu"));
-    await until("menu open", () => !$("account-menu-list").hidden);
-    clickElement($(entry));
+  const openAccount = async () => {
+    clickElement($("rail-account"));
+    await until("section konto", () => !$("view-account").hidden);
   };
   const openTour = async (id: string) => {
-    clickElement(row(id)!.querySelector<HTMLElement>(".name")!);
+    await openTourRow(id);
     await until("tour open", () => tours.selected()?.record.id === id);
   };
   let png: number[] = [];
@@ -186,8 +209,7 @@ export async function syncSelfTest(
       typeInto($<HTMLInputElement>("account-invite-repeat"), password);
       clickElement($("account-invite-submit"));
       await until("signed in", () => $("account-gate").hidden && menuName() === "Alex", 20_000);
-      await openMenu("account-open");
-      await until("section konto", () => !$("view-account").hidden);
+      await openAccount();
       const status = () => text("sync-status");
       await until("sync status", () => status() === t("sync.never") || status().startsWith("✓ abgeglichen "), 20_000);
       const shown = !$("account-sync").hidden && !$("sync-now").hidden;
@@ -197,7 +219,7 @@ export async function syncSelfTest(
     });
     if (shot && setup.shot === "account") {
       // Both devices listed, after a round, and no message of a later step below.
-      await openMenu("account-open");
+      await openAccount();
       await until("two devices", () => document.querySelectorAll("#account-devices li").length === 2, 20_000);
       await until("synced", () => text("sync-status").startsWith("✓ abgeglichen ") && text("sync-backlog") === "", 20_000);
       png = await elementPng("sidebar");
@@ -290,16 +312,45 @@ export async function syncSelfTest(
       return kept && caret;
     });
 
-    await run("deleted_on_peer", async () => {
+    await run("name_follows", async () =>
+      $<HTMLInputElement>("track-name").value === peerName && titleOf(tourId) === peerName,
+    );
+
+    // A photo from the other device: the tab and its grid count it, the note being typed stays.
+    await run("photos_tab_label_follows", async () => {
+      const field = $<HTMLTextAreaElement>("note-text");
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      document.execCommand("insertText", false, " weiter");
+      const typed = field.value;
+      const label = () => $("tab-button-photos").textContent;
+      const before = label();
+      await peer({ op: "add_photo", tour: tourId });
+      await until("photo counted", () => label() === "Fotos (2)", 30_000);
+      const grid = $("tab-photos").querySelectorAll("button[data-id]").length;
+      const kept = field.value === typed && document.activeElement === field;
+      $("tab-button-notes").focus();
+      return (before === "Fotos (1)" && grid === 2 && kept) || { before, now: label(), grid, kept };
+    });
+
+    await run("back_on_list_after_remote_delete", async () => {
+      // The menu "⋯" is open when the tour goes.
+      clickElement($("track-more"));
+      const menuOpen = document.querySelector(".zg-menu") !== null;
       await peer({ op: "delete", tour: tourId });
       await until("tour gone", () => row(tourId) === null, 30_000);
       await until("view closed", () => tours.selected() === null);
-      return $("track-detail").hidden && text("message").includes(t("sync.deleted_elsewhere"));
+      return (
+        menuOpen &&
+        $("track-detail").hidden &&
+        !$("tours").hidden &&
+        document.querySelector(".zg-menu") === null &&
+        text("message").includes(t("sync.deleted_elsewhere"))
+      );
     });
 
     await run("sync_now", async () => {
-      await openMenu("account-open");
-      await until("section konto", () => !$("view-account").hidden);
+      await openAccount();
       const button = $<HTMLButtonElement>("sync-now");
       let running = false;
       const watch = new MutationObserver(() => {
@@ -353,18 +404,25 @@ export async function syncSelfTest(
       // The section stays open, nothing is clicked: the round brings it.
       await until("route listed", () => routeRow(routeId) !== null, 30_000);
       await until("route synced", () => routeBadge(routeId)?.dataset.state === "synced", 30_000);
-      const name = routeRow(routeId)!.querySelector(".name")?.textContent;
+      const name = routeTitle(routeRow(routeId)!);
       return name === routeName && routeBadge(routeId)!.title === t("sync.badge.synced");
     });
     if (shot && setup.shot === "routes") png = await elementPng("sidebar");
 
     await run("peer_plan_followed", async () => {
-      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await loadRoute(routeId);
       await until("route loaded", () => waypoints().length === 2 && !$("route-result").hidden);
       const longer = await peerSaveRoute(routeId, routeName, [a, b, c]);
       await until("new plan shown", () => waypoints().length === 3 && shownDistance().includes(distance(longer.distance_m)), 30_000);
       const planned = await api.routePlanned();
-      return longer.id === routeId && planned?.id === routeId && !text("message").includes(t("route.changed_elsewhere"));
+      // The list was drawn again by the round: the loaded route stays selected with its bar.
+      const selected = routeRow(routeId)?.hasAttribute("data-selected") === true && barState()?.title === routeName;
+      return (
+        selected &&
+        longer.id === routeId &&
+        planned?.id === routeId &&
+        !text("message").includes(t("route.changed_elsewhere"))
+      );
     });
 
     let third = { id: "", distance_m: 0 };
@@ -393,7 +451,7 @@ export async function syncSelfTest(
       clickElement($("route-save"));
       const own = () =>
         [...document.querySelectorAll<HTMLElement>("#route-list li[data-id]")].find(
-          (li) => li.querySelector(".name")?.textContent === ownName,
+          (li) => routeTitle(li) === ownName,
         );
       await until("own route listed", () => own() !== undefined);
       ownId = own()!.dataset.id!;
@@ -419,10 +477,20 @@ export async function syncSelfTest(
 
     await run("loaded_deleted_on_peer", async () => {
       const kept = waypoints();
+      // Selected while it goes: the bar goes with it.
+      await selectRow("route-list", ownId);
+      const barBefore = barState()?.title === ownName;
       await peer({ op: "delete_route", route: ownId });
       await until("told", () => text("message") === t("route.deleted_elsewhere"), 30_000);
       const planned = await api.routePlanned();
-      return routeRow(ownId) === null && sameWaypoints(waypoints(), kept) && planned !== null && planned.id === null;
+      return (
+        barBefore &&
+        barState() === null &&
+        routeRow(ownId) === null &&
+        sameWaypoints(waypoints(), kept) &&
+        planned !== null &&
+        planned.id === null
+      );
     });
 
     // A change undone is still a change here: the core takes the new plan in
@@ -430,7 +498,7 @@ export async function syncSelfTest(
     // the same. The same as the core taking it in while a plan is computed here.
     let fourth = { id: "", distance_m: 0 };
     await run("undone_edit_detached", async () => {
-      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await loadRoute(routeId);
       await until("route loaded", () => waypoints().length === 2 && shownDistance().includes(distance(third.distance_m)));
       // What the page saves after loading is the saved request itself.
       if (await api.routeIsUnsaved(route.shownRequest())) return false;
@@ -463,7 +531,7 @@ export async function syncSelfTest(
     // "Speichern" after the core took a newer plan in, before the page is told
     // (the event is held back): the screen's version is stored as a new route.
     await run("save_before_round_told", async () => {
-      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await loadRoute(routeId);
       await until("route loaded", () => waypoints().length === 2 && shownDistance().includes(distance(fourth.distance_m)));
       const kept = waypoints();
       const ids = () => [...document.querySelectorAll<HTMLElement>("#route-list li[data-id]")].map((li) => li.dataset.id!);
@@ -507,7 +575,7 @@ export async function syncSelfTest(
     // shown and stays the saved one, no old plan is written over it.
     await run("save_while_plan_read", async () => {
       const old = (await peerRoutes()).find((one) => one.id === routeId)?.distance_m ?? 0;
-      clickElement(routeRow(routeId)!.querySelector<HTMLElement>(".name")!);
+      await loadRoute(routeId);
       await until("route loaded", () => waypoints().length === 3 && shownDistance().includes(distance(old)));
       const listedBefore = document.querySelectorAll("#route-list li[data-id]").length;
       const realPlanned = api.routePlanned;
@@ -571,7 +639,7 @@ export async function syncSelfTest(
           await answer.opened;
           return plan;
         };
-        clickElement(routeRow(copyId)!.querySelector<HTMLElement>(".name")!);
+        await loadRoute(copyId);
         await until("load held", () => loads === 1, 15_000);
         inCoreWhileLoading = await api.routeLoaded();
         clickElement($("route-save"));
@@ -604,8 +672,18 @@ export async function syncSelfTest(
     });
 
     await run("route_deleted_reaches_peer", async () => {
-      clickElement(routeRow(routeId)!.querySelector<HTMLElement>("button")!);
-      await until("route gone", () => routeRow(routeId) === null);
+      // With an account "Löschen" asks first: it deletes on all devices.
+      const asked: string[] = [];
+      route.autoConfirm = (question) => (asked.push(question), true);
+      try {
+        await selectRow("route-list", routeId);
+        await barAction("delete");
+        await until("route gone", () => routeRow(routeId) === null);
+      } finally {
+        route.autoConfirm = null;
+      }
+      if (JSON.stringify(asked) !== JSON.stringify([t("route.delete.confirm", { name: routeName })])) return false;
+      if (barState() !== null) return false;
       await untilCore("peer lost the route", async () => !(await peerRoutes()).some((one) => one.id === routeId), 30_000);
       return true;
     });
@@ -677,7 +755,7 @@ export async function syncSelfTest(
         return true;
       };
       try {
-        clickElement($("track-delete"));
+        deleteInMenu();
         await until("flight gone", () => row(flight.flight) === null, 15_000);
       } finally {
         tours.autoConfirm = null;
@@ -705,8 +783,7 @@ export async function syncSelfTest(
     });
 
     await run("remove_wrong_password", async () => {
-      await openMenu("account-open");
-      await until("section konto", () => !$("view-account").hidden);
+      await openAccount();
       clickElement($("account-remove"));
       const dialog = $<HTMLDialogElement>("account-remove-dialog");
       await until("remove dialog", () => dialog.open);

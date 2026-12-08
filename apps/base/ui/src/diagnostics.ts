@@ -4,7 +4,8 @@
  *  - OUTDOOR_FPS_PROBE: animate the map, report frame timing, exit.
  *  - OUTDOOR_STARTUP_PROBE: report when the page was ready and the map drawn, exit.
  *  - OUTDOOR_SELFTEST_SPEED=<factor>: replay speed of OUTDOOR_SELFTEST (default 100).
- *  - OUTDOOR_SNAPSHOT=<png file>: save a picture of the map, exit.
+ *  - OUTDOOR_SNAPSHOT=<png file>: save a picture of the map, exit; with
+ *    OUTDOOR_SNAPSHOT_STYLE=window:<what> one of the whole window, see `showForSnapshot`.
  *  - OUTDOOR_SELFTEST_REGIONS=<catalog>: download, show and delete the first
  *    region of a catalog through the real controls, report, exit.
  *  - OUTDOOR_SELFTEST_BUILD=<west>,<south>,<east>,<north>;<name>: choose the
@@ -75,7 +76,10 @@ import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-co
 import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
-import { initialView, VIEWS, type ViewName } from "./shell";
+import type { SettingsPage } from "./settings";
+import { parentOf, VIEWS, type Section, type ViewName } from "./shell";
+import { SIDEBAR_WIDTH_KEY } from "./sidebar-size";
+import { SIDEBAR_DEFAULT, SIDEBAR_MIN } from "./ui-logic";
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -87,6 +91,14 @@ export async function until(what: string, condition: () => boolean, timeoutMs = 
   }
 }
 
+/** The nearest box between `el` and `block` that scrolls up and down, if any. */
+function scrolledIn(el: HTMLElement, block: HTMLElement): HTMLElement | null {
+  for (let up = el.parentElement; up && up !== block; up = up.parentElement) {
+    if (["auto", "scroll"].includes(getComputedStyle(up).overflowY)) return up;
+  }
+  return null;
+}
+
 /** Things in the sidebar that stick out of their section or lie on top of the next one. */
 export function layoutProblems(): string[] {
   const problems: string[] = [];
@@ -96,10 +108,17 @@ export function layoutProblems(): string[] {
   blocks.forEach((block, i) => {
     const box = block.getBoundingClientRect();
     for (const el of block.querySelectorAll<HTMLElement>("*")) {
-      const inner = el.getBoundingClientRect();
-      if (inner.width === 0 || inner.height === 0) continue;
+      const seen = el.getBoundingClientRect();
+      if (seen.width === 0 || seen.height === 0) continue;
       // What a closed <details> holds is not shown, whatever its box says.
       if (el.tagName !== "SUMMARY" && el.closest("details:not([open])")) continue;
+      // Nor what a list that scrolls in itself has scrolled out of its sight; the list itself is checked.
+      const scroller = scrolledIn(el, block);
+      const sight = scroller?.getBoundingClientRect();
+      const inner = sight
+        ? { left: seen.left, right: seen.right, top: Math.max(seen.top, sight.top), bottom: Math.min(seen.bottom, sight.bottom) }
+        : seen;
+      if (inner.bottom <= inner.top) continue;
       const name = el.id || el.className || el.tagName;
       if (inner.right > box.right + 0.5 || inner.left < box.left - 0.5) problems.push(`${name} wider than its section`);
       if (inner.bottom > box.bottom + 0.5) problems.push(`${name} below its section`);
@@ -150,7 +169,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
   try {
-    await openView("settings");
+    await openSettingsPage("advanced");
     const tracksBefore = document.querySelectorAll("#track-list li[data-id]").length;
     (el("activity") as HTMLSelectElement).value = "bike";
     // If the previous run ended mid-recording, take it up again instead of starting anew.
@@ -163,9 +182,10 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await api.locationStartReplay(gpxPath, (await invoke<number | null>("selftest_speed")) ?? 100);
     if (!report.recovery_offered) click("rec-start");
     await until("recording phase", () => !el("rec-pause").hidden);
+    report.advanced_value_while_recording = text("settings-advanced-value");
     await openView("plan");
     report.badge_while_recording = el("rail-settings").classList.contains("badge");
-    await openView("settings");
+    await openSettingsPage("advanced");
     const atStart = view.liveLinePointCount();
     await until("live points", () => view.liveLinePointCount() > atStart + 100, 600_000);
     report.marker_on_map = document.querySelector(".position-marker") !== null;
@@ -195,8 +215,13 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     report.legend_entries = document.querySelectorAll("#legend-list li").length;
     report.attribution_lines = document.querySelectorAll("#about-attribution li").length;
     report.message = text("message");
+    report.advanced_value_after_stop = text("settings-advanced-value");
     report.ok =
-      report.badge_while_recording === true && report.badge_after_stop === false && report.tours_shown_after_stop === true;
+      report.advanced_value_while_recording === "Aufzeichnung läuft" &&
+      report.advanced_value_after_stop === "GPS-Wiedergabe, Aufzeichnung" &&
+      report.badge_while_recording === true &&
+      report.badge_after_stop === false &&
+      report.tours_shown_after_stop === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -205,52 +230,185 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
   await api.probeReport(report);
 }
 
-async function regionsSelfTest(view: MapView, catalog: string): Promise<void> {
+/**
+ * Downloads, hides, shows and deletes the first region of `catalog` in "Karten
+ * → Meine Karten", all through selecting its row and the bar with real clicks;
+ * checks that the selection, the bar and an open menu survive the list being
+ * drawn again and that the bar keeps to the selected row.
+ */
+async function regionsSelfTest(view: MapView, regions: RegionsPanel, publish: PublishPanel, catalog: string): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
-  const firstRegion = () => document.querySelector<HTMLElement>("#region-list li");
-  const meta = () => firstRegion()?.querySelector(".meta")?.textContent ?? "";
-  const press = (label: string) =>
-    [...(firstRegion()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === label)?.click();
+  const LIST = "region-list";
+  const first = () => document.querySelector<HTMLElement>(`#${LIST} > li`);
+  let id = "";
+  const mark = () => rowMark(LIST, id);
+  const title = () => listItem(LIST, id)?.querySelector(".zg-list-title")?.textContent ?? "";
   // While a style is being replaced there is none.
   const sources = () => Object.keys(view.map.getStyle()?.sources ?? {});
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const report: Record<string, unknown> = {};
   try {
-    await openView("maps");
+    await openSection("maps-regions");
+    report.catalog_open_without_source = (el("catalog") as HTMLDetailsElement).open;
     (el("catalog-source") as HTMLInputElement).value = catalog;
-    el("catalog-apply").click();
-    await until("catalog listed", () => firstRegion() !== null);
-    report.offered = `${firstRegion()?.querySelector(".name")?.textContent} – ${meta()}`;
+    clickElement(el("catalog-apply"));
+    await until("catalog listed", () => first() !== null);
+    id = first()!.dataset.id!;
+    report.offered = `${title()} – ${mark()}`;
+    report.bar_before_selection = barState();
     report.sources_before = sources();
-    press("Herunterladen");
-    await until("region installed", () => meta().includes("installiert"), 120_000);
+    await selectRow(LIST, id);
+    report.bar_available = barState()?.primary;
+    await barAction("download");
+    // At once, before the first progress: the row shows the download with "Abbrechen".
+    report.row_buttons_while_loading = rowButtons(LIST, id).length;
+    report.cancel_in_row = rowButtons(LIST, id)[0]?.textContent;
+    await until("region installed", () => barPrimary() === t("maps.show"), 120_000);
     await until("offline sources", () => sources().includes("basemap"));
-    report.installed = meta();
+    report.row_buttons_after = rowButtons(LIST, id).length;
     report.sources_installed = sources();
     report.message_installed = el("message").textContent;
+    const installed = barState();
+    report.bar_installed = installed;
+
+    // The bar keeps to the selected row while other rows and the server change.
+    regions.onProgress({ region: `${id}-other`, done: 1, total: 2 });
+    await publish.refresh();
+    report.bar_belongs_to_selection = same(barState(), installed) && barState()?.title === title();
+
+    regions.redraw();
+    report.selection_survives_redraw =
+      listItem(LIST, id)?.getAttribute("aria-selected") === "true" && same(barState(), installed);
+    clickElement(el("action-more"));
+    await until("menu", () => document.querySelector(".zg-menu") !== null);
+    regions.redraw();
+    report.menu_survives_redraw = document.querySelector(".zg-menu") !== null;
+    clickElement(el("action-more"));
+
+    // "⋯" from the keyboard: Enter opens it with the focus on its first entry, the arrows,
+    // Home and End move among the entries, a redraw keeps the focus, Escape gives it back to "⋯".
+    const more = el("action-more");
+    const enabled = () =>
+      [...(menuShown()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]
+        .filter((b) => !b.disabled)
+        .map((b) => b.dataset.action ?? "");
+    const at = () =>
+      menuShown()?.contains(document.activeElement) ? ((document.activeElement as HTMLElement).dataset.action ?? null) : null;
+    more.focus();
+    pressKey("Enter");
+    await until("menu by keyboard", () => menuShown() !== null);
+    const ids = enabled();
+    const keys: Record<string, unknown> = { entries: ids, open: at() };
+    pressKey("ArrowDown");
+    keys.down = at();
+    pressKey("ArrowUp");
+    keys.up = at();
+    pressKey("ArrowUp");
+    keys.wrap_up = at();
+    pressKey("ArrowDown");
+    keys.wrap_down = at();
+    pressKey("End");
+    keys.end = at();
+    regions.redraw();
+    keys.redraw = at();
+    pressKey("Home");
+    keys.home = at();
+    pressKey("Escape");
+    keys.escape_closed = menuShown() === null;
+    keys.escape_focus = document.activeElement === more;
+    pressKey("Enter");
+    await until("menu by keyboard again", () => menuShown() !== null);
+    pressKey("Tab");
+    keys.tab_closed = menuShown() === null;
+    keys.tab_focus = document.activeElement === more;
+    report.menu_keys = keys;
+    report.menu_keys_ok =
+      ids.length >= 2 &&
+      keys.open === ids[0] &&
+      keys.down === ids[1] &&
+      keys.up === ids[0] &&
+      keys.wrap_up === ids.at(-1) &&
+      keys.wrap_down === ids[0] &&
+      keys.end === ids.at(-1) &&
+      keys.redraw === ids.at(-1) &&
+      keys.home === ids[0] &&
+      keys.escape_closed === true &&
+      keys.escape_focus === true &&
+      keys.tab_closed === true &&
+      keys.tab_focus === true;
+
     // Hiding keeps the region in the list but takes it off the map; showing brings it back.
-    const shown = () => firstRegion()?.querySelector<HTMLInputElement>(".region-enabled input");
-    report.switch_label = firstRegion()?.querySelector(".region-enabled")?.textContent?.trim();
-    shown()?.click();
-    await until("region hidden", () => meta().includes("ausgeblendet") && shown()?.checked === false);
+    // "Ausblenden" chosen with the arrows and Enter; the focus goes back to "⋯".
+    pressKey("Enter");
+    await until("menu for hiding", () => menuShown() !== null);
+    for (let i = 0; i < ids.length && at() !== "hide"; i++) pressKey("ArrowDown");
+    pressKey("Enter");
+    report.menu_enter_focus = document.activeElement === more && menuShown() === null;
+    await until("region hidden", () => mark() === t("maps.mark.hidden"));
     await until("sources hidden", () => !sources().includes("basemap"));
-    report.hidden = meta();
-    report.hidden_dimmed = firstRegion()?.classList.contains("region-hidden");
+    report.hidden_mark = mark();
+    report.hidden_dimmed = listItem(LIST, id)?.hasAttribute("data-dimmed");
+    report.hidden_menu = barState()?.menu;
     report.sources_hidden = sources();
-    shown()?.click();
-    await until("region shown", () => !meta().includes("ausgeblendet") && shown()?.checked === true);
+    await barAction("unhide");
+    await until("region shown", () => mark() !== t("maps.mark.hidden"));
     await until("sources back", () => sources().includes("basemap"));
-    report.shown_again = meta();
-    press("Löschen");
-    await until("region deleted", () => meta().includes("nicht geladen"));
+    report.shown_again_mark = mark();
+
+    const asked: string[] = [];
+    regions.autoConfirm = (question) => {
+      asked.push(question);
+      return true;
+    };
+    await barAction("delete");
+    await until("region deleted", () => mark() === t("maps.mark.available"));
     await until("sources gone", () => !sources().includes("basemap"));
-    report.after_delete = meta();
-    report.ok = true;
+    regions.autoConfirm = null;
+    report.delete_asked = asked;
+    report.bar_after_delete = barState();
+    report.after_delete = mark();
+    // The bar went away with "⋯" in it: the focus is in the list, not lost.
+    report.focus_after_delete = el(LIST).contains(document.activeElement);
+
+    // A second click and `Escape` take the selection back.
+    await selectRow(LIST, id);
+    clickElement(listItem(LIST, id)!.querySelector<HTMLElement>(".zg-list-head")!);
+    const secondClick = barState() === null && !listItem(LIST, id)!.hasAttribute("data-selected");
+    await selectRow(LIST, id);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    report.deselected = secondClick && barState() === null && !listItem(LIST, id)!.hasAttribute("data-selected");
+    report.layout_problems = layoutProblems();
+
+    const menu = (installed?.menu ?? []).join("|");
+    report.ok =
+      report.catalog_open_without_source === true &&
+      report.bar_before_selection === null &&
+      report.bar_available === t("maps.download") &&
+      report.row_buttons_while_loading === 1 &&
+      report.row_buttons_after === 0 &&
+      menu.includes(t("maps.hide")) &&
+      menu.includes(t("maps.delete")) &&
+      report.bar_belongs_to_selection === true &&
+      report.selection_survives_redraw === true &&
+      report.menu_survives_redraw === true &&
+      report.menu_keys_ok === true &&
+      report.menu_enter_focus === true &&
+      report.hidden_mark === t("maps.mark.hidden") &&
+      report.hidden_dimmed === true &&
+      ((report.hidden_menu as string[] | undefined) ?? []).includes(t("maps.unhide")) &&
+      !(report.sources_hidden as string[]).includes("basemap") &&
+      asked.length === 1 &&
+      report.bar_after_delete === null &&
+      report.focus_after_delete === true &&
+      report.deselected === true &&
+      (report.layout_problems as string[]).length === 0;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
     report.message = el("message").textContent;
     report.hint = el("catalog-hint").textContent;
   }
+  regions.autoConfirm = null;
   await api.probeReport(report);
 }
 
@@ -328,16 +486,26 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     if (progress.index > 0) steps.push(`${progress.index}/${progress.total} ${progress.step}`);
   });
   // The id is made from the name; the list shows the name of the built package.
-  const row = () => (id ? document.querySelector<HTMLElement>(`#region-list li[data-id="${id}"]`) : null) ?? undefined;
+  const row = () => (id ? listItem("region-list", id) : null) ?? undefined;
+  // After "Bauen", Base stands on "Meine Karten" with the new row selected and "Abbrechen" in it.
+  let landed = false;
+  const lands = new MutationObserver(() => {
+    const item = row();
+    landed ||=
+      !el("view-maps-regions").hidden &&
+      item?.getAttribute("aria-selected") === "true" &&
+      rowButtons("region-list", id).some((b) => b.textContent === t("maps.cancel"));
+  });
+  lands.observe(el("region-list"), { subtree: true, childList: true, attributes: true });
   try {
-    await openView("maps");
+    await openSection("maps-build");
     const [box, name, template] = spec.split(";");
     const bbox = (box ?? "").split(",").map(Number) as Bbox;
     if (bbox.length !== 4 || bbox.some(Number.isNaN) || !name || (template && template !== "urlaub"))
       throw new Error("expected <w>,<s>,<e>,<n>;<name>[;urlaub]");
     await until("build status", () => !(el("build-pick") as HTMLButtonElement).disabled || text("build-hint") !== "");
     report.hint_before = text("build-hint");
-    el("build-pick").click();
+    clickElement(el("build-pick"));
     await chooseArea(view, bbox, report);
     const input = el("build-name") as HTMLInputElement;
     input.value = name;
@@ -352,19 +520,22 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     await until("estimate", () => text("build-estimate").startsWith("ca."), 60_000);
     report.estimate = text("build-estimate");
     report.layout_problems = layoutProblems();
-    el("build-start").click();
+    clickElement(el("build-start"));
     await until("build started", () => row() !== undefined, 60_000);
     // A real build of a large area takes a long time; a failed one ends the test at once.
-    const installed = () => row()?.querySelector(".meta")?.textContent?.includes("installiert") ?? false;
+    const installed = () =>
+      row() !== undefined && rowButtons("region-list", id).length === 0 && barPrimary() === t("maps.show");
     const ended = () => [t("error.build_failed"), t("maps.build.cancelled")].some((s) => text("message").startsWith(s));
     await until("region built", () => installed() || ended(), 4 * 3600_000);
     if (!installed()) throw new Error("build ended without an installed region");
     report.id = row()?.dataset.id;
-    report.meta = row()?.querySelector(".meta")?.textContent;
-    report.buttons = [...(row()?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
+    report.lands_on_regions = landed;
+    report.facts = row()?.querySelector(".zg-list-facts")?.textContent;
+    report.bar = barState();
+    report.row_buttons = rowButtons("region-list", id).map((b) => b.textContent);
     report.message = text("message");
     report.layout_problems_after = layoutProblems();
-    report.ok = true;
+    report.ok = landed;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -372,12 +543,13 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     report.hint = text("build-hint");
     report.estimate = text("build-estimate");
   }
+  lands.disconnect();
   unlisten();
   report.steps_seen = steps;
   await api.probeReport(report);
 }
 
-async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promise<void> {
+async function routeSelfTest(view: MapView, panel: RoutePanel, spec: string, exit: boolean): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
@@ -456,6 +628,7 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
       el("route-save").click();
       await until("route saved", () => document.querySelectorAll("#route-list li[data-id]").length > saved);
       report.saved = text("route-list");
+      await routeListSteps(view, panel, report);
     }
     // How long the core takes for the same route, without the page around it.
     const request = {
@@ -475,7 +648,19 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
     report.ok =
       !el("route-result").hidden &&
       report.waypoints_locked_outside_plan === true &&
-      report.waypoints_editable_in_plan === true;
+      report.waypoints_editable_in_plan === true &&
+      report.route_row_buttons === 0 &&
+      report.route_bar_ok === true &&
+      report.route_bar_main_action === true &&
+      report.not_loaded_by_one_click === true &&
+      report.loaded_by_bar === true &&
+      report.loaded_stays_selected === true &&
+      report.selection_survives_refresh === true &&
+      report.menu_survives_refresh === true &&
+      report.deleted_by_menu === true &&
+      report.loaded_by_double_click === true &&
+      report.escape_in_field_keeps_selection === true &&
+      report.escape_drops_selection === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -483,6 +668,86 @@ async function routeSelfTest(view: MapView, spec: string, exit: boolean): Promis
   }
   if (exit) await api.probeReport(report);
   else api.log("info", JSON.stringify(report));
+}
+
+/**
+ * The list of saved routes, with the newest route saved: a click selects and
+ * loads nothing, "Laden" in the bar loads, the selection and an open menu
+ * outlast a redraw of the list, a double click loads at once and "Löschen" in
+ * "⋯" deletes (without an account without asking) and hides the bar.
+ */
+async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<string, unknown>): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const rows = () => [...document.querySelectorAll<HTMLElement>("#route-list > li[data-id]")];
+  const row = rows()[0];
+  if (!row) throw new Error("no saved route listed");
+  const id = row.dataset.id!;
+  const name = (el("route-name") as HTMLInputElement).value;
+  const shown = () => view.routeColors().length > 0 && !el("route-result").hidden;
+  report.route_row_buttons = rowButtons("route-list", id).length;
+  clickElement(el("route-clear"));
+  await until("route cleared", () => !shown());
+  await selectRow("route-list", id);
+  report.route_bar = barState();
+  const bar = report.route_bar as ReturnType<typeof barState>;
+  report.route_bar_ok =
+    bar?.title === name &&
+    bar.primary === t("route.load") &&
+    bar.actions.length === 0 &&
+    JSON.stringify(bar.menu) === JSON.stringify([t("route.delete")]);
+  // The bar's "Laden" is the one main action while a route is selected.
+  report.route_bar_main_action = visiblePrimaries().length === 1 && barPrimary() === t("route.load");
+  await sleep(500);
+  report.not_loaded_by_one_click = !shown() && view.waypointPositions().length === 0;
+  await barAction("load");
+  await until("route loaded", shown);
+  report.loaded_by_bar = (el("route-name") as HTMLInputElement).value === name;
+  report.loaded_stays_selected = listItem("route-list", id)?.hasAttribute("data-selected") === true && barPrimary() === t("route.load");
+  // Drawn again as after a round of the sync, with the menu open: both stay.
+  clickElement(el("action-more"));
+  await until("menu", () => document.querySelector(".zg-menu") !== null);
+  const before = listItem("route-list", id);
+  panel.refreshStates();
+  await panel.synced([]);
+  const after = listItem("route-list", id);
+  report.selection_survives_refresh =
+    before !== after && after?.hasAttribute("data-selected") === true && barState()?.title === name;
+  report.menu_survives_refresh = document.querySelector(".zg-menu [data-action='delete']") !== null;
+  // Leave the menu open for "Löschen".
+  clickElement(document.querySelector<HTMLElement>(".zg-menu [data-action='delete']")!);
+  await until("route deleted", () => rows().length === 0);
+  report.deleted_by_menu = barState() === null && el("route-list").querySelector(".empty") !== null;
+  // Saved again and double-clicked after "Verwerfen": loaded at once and selected.
+  clickElement(el("route-save"));
+  await until("saved again", () => rows().length === 1);
+  const again = rows()[0]!.dataset.id!;
+  clickElement(el("route-clear"));
+  await until("cleared again", () => !shown());
+  doubleClick(listItem("route-list", again)!.querySelector<HTMLElement>(".zg-list-head") ?? listItem("route-list", again)!);
+  await until("loaded by double click", shown);
+  report.loaded_by_double_click = listItem("route-list", again)?.hasAttribute("data-selected") === true && barState()?.title === name;
+  // `Escape` typed in a field belongs to the field; elsewhere it takes the selection back.
+  const escape = (target: HTMLElement) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const field = el("route-name");
+  field.focus();
+  escape(field);
+  report.escape_in_field_keeps_selection = barState()?.title === name;
+  field.blur();
+  escape(document.body);
+  report.escape_drops_selection = barState() === null && !listItem("route-list", again)?.hasAttribute("data-selected");
+  report.route_layout_problems = layoutProblems();
+}
+
+/**
+ * Presses `key` on whatever has the focus. Keys of a script click nothing by
+ * themselves: an Enter or Space that nothing took clicks the focused button,
+ * as the browser would.
+ */
+export function pressKey(key: string): void {
+  const target = (document.activeElement as HTMLElement | null) ?? document.body;
+  const taken = !target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  if (!taken && (key === "Enter" || key === " ") && target instanceof HTMLButtonElement) target.click();
 }
 
 /** Clicks `el` with real mouse events at its centre, as a user would. */
@@ -502,6 +767,24 @@ export function clickElement(el: HTMLElement): void {
 export async function elementPng(id: string): Promise<number[]> {
   const source = document.getElementById(id);
   if (!source) return [];
+  return drawPng(source, Math.ceil(source.getBoundingClientRect().width) + 24, Math.ceil(source.scrollHeight) + 40, 12);
+}
+
+/**
+ * Draws a copy of `source` at `width` × `height` into a PNG, `scale` times as large.
+ * The copy keeps the theme of the page (its variables are set on `:root`,
+ * which inside the picture would be the SVG) and what was typed; pictures that
+ * are shown get copied in, since an SVG image loads nothing.
+ */
+async function drawPng(
+  source: HTMLElement,
+  width: number,
+  height: number,
+  padding: number,
+  adjust?: (copy: HTMLElement) => void,
+  scale = 2,
+  beneath?: (context: CanvasRenderingContext2D) => void,
+): Promise<number[]> {
   const copy = source.cloneNode(true) as HTMLElement;
   // What the user entered lives in properties, which a copy does not keep.
   const fields = source.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select");
@@ -517,18 +800,36 @@ export async function elementPng(id: string): Promise<number[]> {
       });
     }
   });
+  const images = source.querySelectorAll<HTMLImageElement>("img");
+  copy.querySelectorAll<HTMLImageElement>("img").forEach((image, i) => {
+    const original = images[i];
+    if (!original?.complete || original.naturalWidth === 0 || original.src.startsWith("data:")) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = original.naturalWidth;
+    canvas.height = original.naturalHeight;
+    try {
+      canvas.getContext("2d")?.drawImage(original, 0, 0);
+      image.src = canvas.toDataURL("image/jpeg", 0.85);
+    } catch {
+      // A picture from elsewhere that may not be read stays empty.
+    }
+  });
+  adjust?.(copy);
   const css = [...document.styleSheets]
     .flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText))
-    .join("\n");
-  const width = Math.ceil(source.getBoundingClientRect().width) + 24;
-  const height = Math.ceil(source.scrollHeight) + 40;
+    .join("\n")
+    .replaceAll(":root", ":root, [data-snapshot]");
   const page = document.createElement("div");
   page.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
-  page.style.cssText = `width:${width}px;padding:12px;background:#ffffff;font:14px/1.4 system-ui,sans-serif`;
+  page.dataset.snapshot = "";
+  const theme = document.documentElement.dataset.zgTheme;
+  if (theme) page.dataset.zgTheme = theme;
+  // What is drawn beneath shows through where the copy has no ground of its own.
+  const ground = beneath ? "transparent" : "var(--panel)";
+  page.style.cssText = `width:${width}px;height:${height}px;padding:${padding}px;background:${ground}`;
   const style = document.createElement("style");
   style.textContent = css;
   page.append(style, copy);
-  const scale = 2;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="0 0 ${width} ${height}">` +
     `<foreignObject x="0" y="0" width="${width}" height="${height}">${new XMLSerializer().serializeToString(page)}</foreignObject></svg>`;
@@ -543,8 +844,7 @@ export async function elementPng(id: string): Promise<number[]> {
   canvas.height = height * scale;
   const context = canvas.getContext("2d");
   if (!context) return [];
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
+  beneath?.(context);
   context.drawImage(image, 0, 0);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   return blob ? Array.from(new Uint8Array(await blob.arrayBuffer())) : [];
@@ -612,21 +912,164 @@ async function shareSelfTest(shot: boolean): Promise<void> {
 /** The port the self-tests share on. */
 const TEST_SHARE_PORT = "38765";
 
+/**
+ * Opens a section through the rail and, for a subpage, the row of its
+ * overview, as a user does; "Konto" needs an account.
+ */
+export async function openSection(section: Section): Promise<void> {
+  const area = parentOf(section);
+  await openView(area);
+  if (section === area) return;
+  const row = area === "maps" ? `maps-row-${section.slice("maps-".length)}` : `settings-${section}`;
+  clickElement(document.getElementById(row) as HTMLElement);
+  await until(`section ${section}`, () => !(document.getElementById(`view-${section}`) as HTMLElement).hidden);
+}
+
+/** Opens a page of "Einstellungen" through the rail and its row, as a user does; "Konto" needs an account. */
+export async function openSettingsPage(page: Exclude<SettingsPage, "account">): Promise<void> {
+  await openSection(page);
+}
+
+/** The row `key` of the list `listId`. */
+export const listItem = (listId: string, key: string) =>
+  document.querySelector<HTMLElement>(`#${listId} > li[data-id="${CSS.escape(key)}"]`);
+
+/** Selects the row `key` of the list `listId` with a click, unless it is selected already. */
+export async function selectRow(listId: string, key: string): Promise<void> {
+  const row = () => listItem(listId, key);
+  await until(`row ${key.replace(/[^a-z0-9 ]/gi, " ")}`, () => row() !== null);
+  if (row()!.hasAttribute("data-selected")) return;
+  clickElement(row()!.querySelector<HTMLElement>(".zg-list-head")!);
+  await until("row selected", () => row()?.hasAttribute("data-selected") === true);
+}
+
+/** Goes back from an open tour to the list with "‹", as a user does; nothing if the list is shown. */
+export async function backToList(): Promise<void> {
+  const list = document.getElementById("tours") as HTMLElement;
+  if (!list.hidden) return;
+  clickElement(document.getElementById("track-back") as HTMLElement);
+  await until("tour list", () => !list.hidden);
+}
+
+/** Opens a tour with a click on its row; an open tour is left with "‹" first. */
+export async function openTour(id: string): Promise<void> {
+  await backToList();
+  const row = () => listItem("track-list", id);
+  await until("row of the tour", () => row() !== null);
+  clickElement(row()!.querySelector<HTMLElement>(".zg-list-title")!);
+  await until("tour open", () => !(document.getElementById("track-detail") as HTMLElement).hidden);
+}
+
+/** "Löschen" in the menu "⋯" of the open tour, both clicked at once. */
+export function deleteInMenu(): void {
+  const more = document.getElementById("track-more") as HTMLElement;
+  if (more.getAttribute("aria-expanded") !== "true") clickElement(more);
+  const item = document.querySelector<HTMLElement>('.zg-menu [role="menuitem"][data-action="delete"]');
+  if (!item) throw new Error("no delete in the menu of the tour");
+  clickElement(item);
+}
+
+const barShown = () => {
+  const bar = document.getElementById("action-bar") as HTMLElement;
+  return bar.hidden ? null : bar;
+};
+const menuShown = () => document.querySelector<HTMLElement>(".zg-menu");
+
+/** The main action of the bar, without opening anything; `null`: none or no bar. */
+export const barPrimary = () => barShown()?.querySelector(".zg-action-bar-buttons .primary")?.textContent ?? null;
+
+/** Clicks the action `id` in the bar, or opens "⋯" and clicks it there. */
+export async function barAction(id: string): Promise<void> {
+  const bar = barShown();
+  if (!bar) throw new Error("no action bar");
+  const button = bar.querySelector<HTMLElement>(`.zg-action-bar-buttons [data-action="${id}"]`);
+  if (button) {
+    clickElement(button);
+    return;
+  }
+  if (!menuShown()) clickElement(document.getElementById("action-more") as HTMLElement);
+  await until("menu", () => menuShown() !== null);
+  const item = menuShown()!.querySelector<HTMLElement>(`[role="menuitem"][data-action="${id}"]`);
+  if (!item) throw new Error(`no action ${id}`);
+  clickElement(item);
+}
+
+/** What the bar shows; the entries of "⋯" are read by opening it, unless it is open. `null`: no bar. */
+export function barState(): {
+  title: string;
+  primary: string | null;
+  actions: string[];
+  menu: string[];
+  note: string | null;
+  error: string | null;
+} | null {
+  const bar = barShown();
+  if (!bar) return null;
+  const shownText = (selector: string) => {
+    const el = bar.querySelector<HTMLElement>(selector);
+    return el && !el.hidden ? (el.textContent ?? "") : null;
+  };
+  const buttons = [...bar.querySelectorAll<HTMLElement>(".zg-action-bar-buttons button[data-action]")];
+  const more = document.getElementById("action-more") as HTMLElement;
+  let menu: string[] = [];
+  if (bar.contains(more)) {
+    const wasOpen = menuShown() !== null;
+    if (!wasOpen) clickElement(more);
+    menu = [...(menuShown()?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].map((b) => b.textContent ?? "");
+    if (!wasOpen) clickElement(more);
+  }
+  return {
+    title: shownText(".zg-action-bar-title") ?? "",
+    primary: buttons.find((b) => b.classList.contains("primary"))?.textContent ?? null,
+    actions: buttons.filter((b) => !b.classList.contains("primary")).map((b) => b.textContent ?? ""),
+    menu,
+    note: shownText(".zg-action-bar-note"),
+    error: shownText(".zg-action-bar-error"),
+  };
+}
+
+/** The mark of the row `key` of the list `listId`; `null`: none. */
+export const rowMark = (listId: string, key: string) =>
+  listItem(listId, key)?.querySelector(".zg-list-mark")?.textContent ?? null;
+
+/** Buttons in the row `key` of the list `listId` ("Abbrechen" while something runs). */
+export const rowButtons = (listId: string, key: string) =>
+  [...(listItem(listId, key)?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+
 /** Opens "Einstellungen → Verbindungen" through the rail and the row, as a user does. */
 export async function openConnections(): Promise<void> {
-  await openView("settings");
-  clickElement(document.getElementById("settings-connections") as HTMLElement);
-  await until("section connections", () => !(document.getElementById("view-connections") as HTMLElement).hidden);
+  await openSettingsPage("connections");
   // Not the usual port: a Base that runs beside the test may share on it.
   if (!(document.getElementById("share-on") as HTMLInputElement).checked) {
     (document.getElementById("share-port") as HTMLInputElement).value = TEST_SHARE_PORT;
   }
 }
 
+/** What each subpage of "Einstellungen" holds; every control there keeps its id. */
+const SETTINGS_PAGE_IDS: Record<string, string[]> = {
+  connections: [
+    "publish-status", "publish-address", "publish-key", "publish-check", "account-first-login", "account-first-invite",
+    "share-state", "pair-open", "share-on", "share-autostart", "share-port", "share-none", "share-address", "share-url",
+    "share-url-copy", "share-firewall", "share-firewall-copy", "device-list",
+  ],
+  account: [
+    "account-notice", "account-line", "account-sync", "account-devices", "account-add-device", "account-device-code",
+    "account-change-password", "account-remove", "account-password-form", "account-panel-message", "account-lock",
+  ],
+  speech: ["speech-status", "speech-help", "whisper-download", "whisper-cancel", "whisper-progress", "whisper-language"],
+  advanced: [
+    "activity", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-phase", "live-stats", "loc-replay", "loc-speed",
+    "loc-gpsd", "loc-stop", "follow", "loc-status",
+  ],
+  about: ["about-attribution"],
+};
+
 /**
- * "Einstellungen" starts with "Konto" and "Verbindungen"; "Verbindungen" holds
- * the server and the share, each on a card, and "Gerät verbinden" switches the
- * share on by itself. No address goes into the report.
+ * "Einstellungen" is only rows: "Konto", "Verbindungen", "Spracherkennung",
+ * "Erweitert" and "Über ZeroGrid", each opening its own page; "Verbindungen"
+ * holds the server and the share, each on a card, and "Gerät verbinden"
+ * switches the share on by itself and says what its code is for. No address
+ * goes into the report.
  */
 async function connectionsSelfTest(): Promise<void> {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -635,9 +1078,35 @@ async function connectionsSelfTest(): Promise<void> {
   try {
     await openView("settings");
     const rows = [...document.querySelectorAll<HTMLElement>("#view-settings .zg-row .zg-row-title")];
-    report.first_rows = rows.slice(0, 2).map((row) => row.textContent);
+    report.rows = rows.map((row) => row.textContent);
+    report.only_rows = el("view-settings").querySelector("input, select, section") === null;
     report.rows_first_in_view = el("view-settings").firstElementChild === el("settings-overview");
     report.account_row = text("settings-account-value");
+    report.advanced_value = text("settings-advanced-value");
+
+    // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
+    const subpages: Record<string, unknown> = {};
+    for (const page of ["speech", "advanced", "about"] as const) {
+      clickElement(el(`settings-${page}`));
+      await until(`section ${page}`, () => !el(`view-${page}`).hidden);
+      const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
+      const back = el(`view-${page}`).querySelector<HTMLElement>("[data-back]")!;
+      const result = {
+        alone: JSON.stringify(shown) === JSON.stringify([`view-${page}`]),
+        title: text("view-title") === t(`title.${page}`),
+        back_text: back.textContent === "‹ Einstellungen",
+        layout: layoutProblems().length === 0,
+        back: false,
+      };
+      clickElement(back);
+      await until("back in settings", () => !el("view-settings").hidden && Boolean(el(`view-${page}`).hidden));
+      result.back = true;
+      subpages[page] = result;
+    }
+    report.subpages = subpages;
+    report.moved = Object.fromEntries(
+      Object.entries(SETTINGS_PAGE_IDS).map(([page, ids]) => [page, ids.filter((id) => !inside(id, `view-${page}`))]),
+    );
 
     // Nobody is signed in: "Konto" leads to the server, which offers to sign in.
     clickElement(el("settings-account"));
@@ -656,14 +1125,7 @@ async function connectionsSelfTest(): Promise<void> {
       card.querySelector(".zg-card-text")?.textContent,
     ]);
     report.plain_qr_gone = document.getElementById("share-qr") === null;
-    report.moved =
-      inside("publish-address", "view-connections") &&
-      inside("publish-key", "view-connections") &&
-      inside("publish-check", "view-connections") &&
-      inside("share-on", "view-connections") &&
-      inside("devices", "view-connections") &&
-      inside("pair-open", "view-connections");
-    report.stayed = inside("region-list", "view-maps") && inside("publish-server-only", "view-maps");
+    report.stayed = inside("region-list", "view-maps-regions") && inside("publish-server-only", "view-maps-regions");
 
     // "Gerät verbinden" is there with the share off, and switches it on itself.
     const toggle = el<HTMLInputElement>("share-on");
@@ -672,6 +1134,7 @@ async function connectionsSelfTest(): Promise<void> {
     report.share_state_off = [text("share-state"), el("share-state").dataset.state];
     report.pair_button_while_off = el("pair-open").offsetParent !== null;
     report.pair_button_text = text("pair-open");
+    report.pair_hint = el("pair-open-hint").offsetParent !== null ? text("pair-open-hint") : null;
     const dialog = el<HTMLDialogElement>("pair-dialog");
     el<HTMLInputElement>("share-port").value = TEST_SHARE_PORT;
     const before = text("message");
@@ -683,6 +1146,11 @@ async function connectionsSelfTest(): Promise<void> {
       await until("pair dialog", () => dialog.open && dialog.querySelector("#pair-qr svg") !== null);
       report.dialog_opened = true;
       report.steps = text("pair-steps");
+      // Shown in the open dialog: what the code is for, and where the other one is.
+      const seen = (id: string) => (el(id).getClientRects().length > 0 ? text(id) : null);
+      report.pair_purpose = seen("pair-purpose");
+      report.pair_other = seen("pair-other");
+      report.pair_title = text("pair-title");
       report.share_state_on = [text("share-state"), el("share-state").dataset.state];
       clickElement(el("pair-close"));
       await until("dialog closed", () => !dialog.open);
@@ -698,14 +1166,19 @@ async function connectionsSelfTest(): Promise<void> {
     await until("back in settings", () => !el("view-settings").hidden && Boolean(el("view-connections").hidden));
     clickElement(el("settings-connections"));
     await until("section connections", () => !el("view-connections").hidden);
-    report.remembered = localStorage.getItem("zerogrid.base.view");
 
     if (toggle.checked) clickElement(toggle);
     await until("share off", () => !toggle.checked && !toggle.disabled);
 
     report.ok =
-      JSON.stringify(report.first_rows) === JSON.stringify(["Konto", "Verbindungen"]) &&
+      JSON.stringify(report.rows) ===
+        JSON.stringify(["Konto", "Verbindungen", "Spracherkennung", "Erweitert", "Über ZeroGrid"]) &&
+      report.only_rows === true &&
       report.rows_first_in_view === true &&
+      report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&
+      Object.values(subpages).every((page) => Object.values(page as object).every((value) => value === true)) &&
+      Object.values(report.moved as Record<string, string[]>).every((missing) => missing.length === 0) &&
+      report.pair_hint === "im Heimnetz, ohne Server" &&
       report.account_row === "Nicht angemeldet" &&
       report.account_row_opens === true &&
       report.title === "Verbindungen" &&
@@ -716,17 +1189,20 @@ async function connectionsSelfTest(): Promise<void> {
           ["Geräte im Heimnetz", "Trail und Sky laden Karten und Routen von hier und senden Touren."],
         ]) &&
       report.plain_qr_gone === true &&
-      report.moved === true &&
       report.stayed === true &&
       report.share_off_before === true &&
       JSON.stringify(report.share_state_off) === JSON.stringify(["○ Freigabe aus", "off"]) &&
       report.pair_button_while_off === true &&
       report.pair_button_text === "Gerät verbinden" &&
       (reachable
-        ? report.dialog_opened === true && (report.share_state_on as string[])[1] === "on"
+        ? report.dialog_opened === true &&
+          (report.share_state_on as string[])[1] === "on" &&
+          report.pair_title === "Gerät verbinden · Heimnetz" &&
+          report.pair_purpose ===
+            "Dieser Code verbindet Trail oder Sky mit dieser Base im selben WLAN: Karten und Routen laden, Touren und Flüge herschicken – ohne Server." &&
+          report.pair_other === "Für das Konto unterwegs: Einstellungen → Konto → „Gerät hinzufügen“."
         : report.dialog_opened === false && report.message === t("share.no_address")) &&
-      (report.layout_problems as string[]).length === 0 &&
-      report.remembered === "settings";
+      (report.layout_problems as string[]).length === 0;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -736,10 +1212,12 @@ async function connectionsSelfTest(): Promise<void> {
 }
 
 /**
- * Publishes the region `mini` to the server at `target.address` through the
- * "Server" part of "Karten" with real clicks: connect, publish, update after a
- * newer version, remove, then a wrong key and a closed port. Neither address
- * nor key, nor any message that could hold them, goes into the report.
+ * Publishes the region `mini` to the server at `target.address` with real
+ * clicks: connect in "Verbindungen", then select its row in "Meine Karten" and
+ * use the bar: publish, update after a newer version, remove, a wrong key and
+ * a closed port; at last publish it again, delete it here and remove it from
+ * "Nur auf dem Server". Neither address nor key, nor any message that could
+ * hold them, goes into the report.
  */
 async function publishSelfTest(
   regions: RegionsPanel,
@@ -749,6 +1227,7 @@ async function publishSelfTest(
 ): Promise<void> {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const ID = "mini";
+  const LIST = "region-list";
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
   const run = async (name: string, check: () => Promise<unknown>) => {
@@ -758,19 +1237,28 @@ async function publishSelfTest(
       steps[name] = errorCode(e);
     }
   };
-  const row = () => document.querySelector<HTMLElement>(`#region-list li[data-id="${CSS.escape(ID)}"]`);
-  const rowText = () => row()?.querySelector(".publish-text")?.textContent ?? "";
-  const rowButton = () => row()?.querySelector<HTMLButtonElement>(".publish-button") ?? null;
-  const deleteButton = () =>
-    [...(row()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-      (button) => button.textContent === t("maps.delete"),
-    ) ?? null;
+  const row = () => listItem(LIST, ID);
+  const mark = () => rowMark(LIST, ID);
+  /** The marks in the order they were seen, each once in a row. */
+  const marks: string[] = [];
+  const noteMark = () => {
+    const now = mark();
+    // While it uploads the row shows its progress instead of a mark.
+    if (now !== null && marks[marks.length - 1] !== now) marks.push(now);
+  };
+  const bar = () => document.getElementById("action-bar") as HTMLElement;
+  const barButton = (id: string) => bar().querySelector<HTMLButtonElement>(`.zg-action-bar-buttons [data-action="${id}"]`);
   const status = () => text("publish-status");
   /** Types like a person: into the focused field. */
   const typeInto = (input: HTMLInputElement, value: string) => {
     input.focus();
     input.select();
     document.execCommand(value === "" ? "delete" : "insertText", false, value);
+  };
+  /** Back on "Meine Karten" with `mini` selected. */
+  const select = async () => {
+    await openSection("maps-regions");
+    await selectRow(LIST, ID);
   };
   const connect = async (address: string, key: string, wanted: string) => {
     await openConnections();
@@ -779,10 +1267,10 @@ async function publishSelfTest(
     clickElement(el("publish-check"));
     const checked = () => !el<HTMLButtonElement>("publish-check").disabled && status().startsWith(wanted);
     await until("status after check", checked, 20_000);
-    await openView("maps");
+    await select();
   };
-  const rowIs = (state: string, timeoutMs = 30_000) =>
-    until(`row ${state.replace(/_/g, " ")}`, () => rowText() === t(`publish.state.${state}` as MessageKey), timeoutMs);
+  const markIs = (key: MessageKey, timeoutMs = 30_000) =>
+    until(`mark ${key.slice("maps.mark.".length).replace(/_/g, " ")}`, () => mark() === t(key), timeoutMs);
   const base = /^https?:\/\//.test(target.address) ? target.address : `http://${target.address}`;
   const catalog = async () => {
     const url = `${base.replace(/\/?$/, "/")}catalog.json`;
@@ -792,52 +1280,69 @@ async function publishSelfTest(
     return listed.regions.find((region) => region.id === ID) ?? null;
   };
   /**
-   * Watches the row from a click until it says "aktuell": it must never go back to
-   * the state before the upload with a button that works. Returns the states seen.
+   * Watches row and bar from a click until the mark says "auf dem Server": the
+   * row must never go back to the mark before the upload with its action usable.
    */
   const stale: string[] = [];
-  const watchRow = (before: string) => {
+  const watchRow = (before: MessageKey, action: string) => {
     const look = () => {
-      const button = rowButton();
-      if (rowText() === t(`publish.state.${before}` as MessageKey) && button !== null && !button.disabled) {
-        stale.push(before);
-      }
+      noteMark();
+      const button = barButton(action);
+      if (mark() === t(before) && button !== null && !button.disabled) stale.push(action);
     };
     const observer = new MutationObserver(look);
-    observer.observe(el("region-list"), { subtree: true, childList: true, characterData: true, attributes: true });
+    for (const target of [el(LIST), bar()]) {
+      observer.observe(target, { subtree: true, childList: true, characterData: true, attributes: true });
+    }
     return () => observer.disconnect();
   };
   const asked: string[] = [];
-  panel.autoConfirm = (question) => {
+  const answer = (question: string) => {
     asked.push(question);
     return true;
   };
+  panel.autoConfirm = answer;
+  regions.autoConfirm = answer;
   let png: number[] = [];
   try {
-    await openView("maps");
+    await openSection("maps-regions");
     await until("region mini", () => row() !== null);
     await until("server overview", () => panel.loaded());
-    await run("no_column_without_address", async () => !row()!.querySelector(".publish-row") && status() === t("connections.off"));
+    await selectRow(LIST, ID);
+    await run("nothing_without_address", async () => {
+      const state = barState();
+      return mark() === null && status() === t("connections.off") && !JSON.stringify(state).includes(t("publish.publish"));
+    });
 
     await run("connected", async () => {
       await connect(target.address, target.key, t("publish.connected"));
       const key = el<HTMLInputElement>("publish-key");
       const hidden = key.value === "" && key.placeholder === t("publish.key_saved");
-      return hidden && rowText() === t("publish.state.not_published");
+      noteMark();
+      return hidden && mark() === t("maps.mark.only_here") && barButton("publish") !== null;
     });
 
     await run("published", async () => {
-      const stopWatching = watchRow("not_published");
-      clickElement(rowButton()!);
-      // Before the core answers, the region waits and must stay as it is.
-      const waiting = rowText() === t("publish.waiting") && rowButton()?.textContent === t("publish.cancel");
-      const locked = deleteButton()?.disabled === true;
-      report.waiting_shown = waiting;
-      report.delete_locked = locked;
-      await rowIs("current");
+      const stopWatching = watchRow("maps.mark.only_here", "publish");
+      await barAction("publish");
+      // Before the core answers, the region waits, says so in the bar and cannot be deleted.
+      const waiting = barState();
+      report.note_while_waiting = waiting;
+      const cancelInRow = rowButtons(LIST, ID).map((b) => b.textContent);
+      const fine =
+        waiting?.note === t("publish.waiting") &&
+        !waiting.menu.includes(t("maps.delete")) &&
+        JSON.stringify(cancelInRow) === JSON.stringify([t("maps.cancel")]);
+      await markIs("maps.mark.on_server");
       stopWatching();
-      const unlocked = deleteButton()?.disabled === false;
-      return waiting && locked && unlocked && row()!.querySelector(".publish-error") === null;
+      const after = barState();
+      return (
+        fine &&
+        (after?.menu.includes(t("maps.delete")) ?? false) &&
+        (after?.menu.includes(t("publish.remove")) ?? false) &&
+        after?.error === null &&
+        rowButtons(LIST, ID).length === 0
+      );
     });
 
     await run("catalog_lists_mini", async () => (await catalog()) !== null);
@@ -846,49 +1351,43 @@ async function publishSelfTest(
     await run("server_older", async () => {
       bumped = await invoke<string>("selftest_publish_bump");
       await regions.refresh();
-      await rowIs("server_older");
-      return rowButton()?.textContent === t("publish.update");
+      await markIs("maps.mark.server_older");
+      noteMark();
+      return barButton("publish_update")?.textContent === t("publish.update");
     });
 
-    await run("row_one_line", async () => {
-      // As high as the name of the region: one line.
-      const name = row()!.querySelector<HTMLElement>(".name")!.getBoundingClientRect();
-      const words = row()!.querySelector<HTMLElement>(".publish-text")!.getBoundingClientRect();
-      const ours = rowButton()!.getBoundingClientRect();
-      const theirs = deleteButton()!.getBoundingClientRect();
+    await run("layout", async () => {
       report.layout_problems = layoutProblems();
-      report.row_heights = [Math.round(words.height), Math.round(name.height)];
-      // The button starts at the left edge like the other buttons of the region and is as high.
-      const start = row()!.querySelector<HTMLElement>(".row")!.getBoundingClientRect().left;
-      const placed = Math.abs(ours.height - theirs.height) < 1 && Math.abs(ours.left - start) < 1;
-      return words.height <= name.height + 0.5 && placed && (report.layout_problems as string[]).length === 0;
+      return (report.layout_problems as string[]).length === 0;
     });
-    if (shot) png = await elementPng("regions-section");
+    if (shot) png = await elementPng("view-maps-regions");
 
     await run("updated", async () => {
-      const stopWatching = watchRow("server_older");
-      clickElement(rowButton()!);
-      await rowIs("current");
+      const stopWatching = watchRow("maps.mark.server_older", "publish_update");
+      await barAction("publish_update");
+      await markIs("maps.mark.on_server");
       stopWatching();
       return (await catalog())?.version === bumped;
     });
 
-    await run("no_stale_button_after_done", async () => stale.length === 0 || stale.join(" "));
+    await run("no_stale_action_after_done", async () => stale.length === 0 || stale.join(" "));
 
     await run("removed", async () => {
-      clickElement(rowButton()!);
-      await rowIs("not_published");
-      const name = row()!.querySelector(".name")?.textContent ?? "";
+      await barAction("unpublish");
+      await markIs("maps.mark.only_here");
+      noteMark();
+      const name = row()!.querySelector(".zg-list-title")?.textContent ?? "";
       return (
         asked.length === 1 &&
         asked[0] === t("publish.remove_confirm", { name }) &&
         (await catalog()) === null &&
-        rowButton()?.textContent === t("publish.publish")
+        barButton("publish") !== null
       );
     });
+    report.marks = marks;
 
     const blocked = (wanted: string) => {
-      const button = rowButton();
+      const button = barButton("publish");
       return button !== null && button.disabled && button.title === wanted;
     };
     await run("wrong_key", async () => {
@@ -903,12 +1402,43 @@ async function publishSelfTest(
       await connect("127.0.0.1:1", "", wanted);
       return status() === wanted && blocked(wanted);
     });
-    report.ok = Object.values(steps).every((value) => value === true);
+
+    await run("server_only", async () => {
+      await connect(target.address, target.key, t("publish.connected"));
+      await barAction("publish");
+      await markIs("maps.mark.on_server");
+      const before = asked.length;
+      const name = row()!.querySelector(".zg-list-title")?.textContent ?? "";
+      await barAction("delete");
+      await until("deleted here", () => row() === null);
+      const deleteAsked = asked[before] === t("maps.delete.confirm", { name });
+      await until("listed as server only", () => !el("publish-server-only").hidden);
+      const barGone = barState() === null;
+      await selectRow("publish-server-only-list", ID);
+      const offered = barState();
+      await barAction("unpublish");
+      await until("gone from the server", () => el("publish-server-only").hidden === true);
+      report.server_only_bar = offered;
+      return (
+        deleteAsked &&
+        barGone &&
+        JSON.stringify(offered?.actions) === JSON.stringify([t("publish.remove")]) &&
+        asked[before + 1] === t("publish.remove_confirm", { name }) &&
+        barState() === null &&
+        (await catalog()) === null
+      );
+    });
+    const wantedMarks = ["only_here", "on_server", "server_older", "on_server", "only_here"].map((key) =>
+      t(`maps.mark.${key}` as MessageKey),
+    );
+    report.marks_ok = JSON.stringify(marks) === JSON.stringify(wantedMarks);
+    report.ok = Object.values(steps).every((value) => value === true) && report.marks_ok === true;
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);
   }
   panel.autoConfirm = null;
+  regions.autoConfirm = null;
   if (shot) {
     api.log("info", JSON.stringify(report));
     await api.snapshotSave(png);
@@ -1122,7 +1652,12 @@ async function transferVerify(tools: TransferTools): Promise<void> {
       questions.every((question) => question.name !== null && question.device === PHONE_NAME) &&
       // In the order of the core, which is the order of the page.
       shown.map(questionText).join("\n") === expected.join("\n") &&
-      shown.every((item) => questionButtons(item).length === 2 && questionButtons(item).every((b) => !b.disabled)) &&
+      shown.every(
+        (item) =>
+          item.getClientRects().length > 0 &&
+          questionButtons(item).length === 2 &&
+          questionButtons(item).every((b) => !b.disabled),
+      ) &&
       document.querySelector("dialog[open]") === null &&
       tools.tours.selected() === null;
     report.ok = report.questions_after_restart === true;
@@ -1288,7 +1823,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       one.is_new &&
       name1 !== "" &&
       trackIds().join() === tour1 &&
-      item1?.querySelector(".name")?.textContent === name1 &&
+      item1?.querySelector(".zg-list-title")?.textContent === name1 &&
       messageLabel() === `Tour „${name1}“ von „${name}“ empfangen` &&
       showButton()?.textContent === "Anzeigen" &&
       el("message").querySelector("b") === null &&
@@ -1302,16 +1837,21 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await idle(view);
     const fromMaps =
       el("view-maps").hidden &&
-      document.querySelector(`#track-list li[data-id="${tour1}"]`)?.classList.contains("selected") === true &&
+      listItem("track-list", tour1)?.hasAttribute("data-selected") === true &&
+      !el("track-detail").hidden &&
       !showButton()?.disabled;
 
     // A second tour, ticked, then the first one is selected with a photo open.
     const [tour2] = await invoke<string[]>("selftest_phone_new_tours", { names: [PHONE_TOURS[0]] });
     await phoneResend();
     await until("second tour received", () => seen.received.length >= 2 && trackIds().includes(tour2!));
+    // Ticked in the list, then the first one is opened again.
+    await backToList();
     const tick = document.querySelector<HTMLInputElement>(`#track-list li[data-id="${tour2}"] input`)!;
     clickElement(tick);
+    await openTour(tour1);
     await until("second tour on the map", () => view.tourCount() === 2);
+    await until("filmstrip again", () => photoCount() >= 1);
     clickElement(document.querySelector<HTMLElement>("#filmstrip button[data-id]")!);
     await until("photo open", () => !el("photo-viewer").hidden);
     await idle(view);
@@ -1338,6 +1878,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       }
       return detail;
     };
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const area = el("note-text") as HTMLTextAreaElement;
@@ -1446,12 +1987,15 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     clickElement(showButton()!);
     await until("tour shown from tours", () => tours.selected()?.record.id === last.track_id);
     const saved = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text");
+    // The other tour was open: the new one takes its place.
     report.show_opens_tour =
       fromMaps &&
       refused &&
       saved?.record.text === `Z${more}` &&
       el("view-maps").hidden &&
-      !el("view-tours").hidden;
+      !el("view-tours").hidden &&
+      !el("track-detail").hidden &&
+      el("tours").hidden;
     await idle(view);
 
     // --- questions ---------------------------------------------------------------
@@ -1483,12 +2027,19 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       no?.textContent === "Nein" &&
       !yes!.disabled &&
       !no!.disabled &&
-      !el("transfer-questions").hidden &&
+      asking!.getClientRects().length > 0 &&
       (el("transfer-questions").compareDocumentPosition(el("track-list")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
       document.querySelector("dialog[open]") === null &&
       document.activeElement === field &&
       field.value === typedName &&
       asking!.querySelector("b") === null;
+    // The tour stays open, and the question is in sight above it.
+    report.question_visible_with_open_tour =
+      (asking!.getClientRects().length > 0 &&
+        !el("track-detail").hidden &&
+        tours.selected() !== null &&
+        (asking!.compareDocumentPosition(el("track-detail")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) ||
+      "question not in sight";
     // "Ja", clicked twice: one answer, both buttons disabled at once.
     const detailCalls: string[] = [];
     api.trackDetail = async (id) => {
@@ -1518,10 +2069,9 @@ async function transferFirst(tools: TransferTools): Promise<void> {
 
     // --- what was loaded or read before must not win over what is newer -------------------
     const tickOf = (id: string) => document.querySelector<HTMLInputElement>(`#track-list li[data-id="${id}"] input`)!;
-    const nameInList = (id: string) =>
-      document.querySelector(`#track-list li[data-id="${id}"] .name`)?.textContent ?? null;
+    const nameInList = (id: string) => listItem("track-list", id)?.querySelector(".zg-list-title")?.textContent ?? null;
     const selectInList = async (id: string) => {
-      clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${id}"] .name`)!);
+      await openTour(id);
       await until("tour selected", () => tours.selected()?.record.id === id);
     };
     /** Types like a person: into the focused field, so that leaving it fires `change`. */
@@ -1839,6 +2389,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await selectInList(tour1);
     // A blank note: leaving it keeps its notice, which comes beside the button; the note itself keeps its text.
     const eighth = await messageFor("Acht");
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const noteBefore = (await realDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
@@ -1927,6 +2478,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await selectInList(tour1);
     const sixteenth = await messageFor("Sechzehn");
     const btn16 = showButton() ?? document.createElement("button");
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const holdSave = gate();
@@ -1960,6 +2512,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await selectInList(tour1);
     const seventeenth = await messageFor("Siebzehn");
     const btn17 = showButton() ?? document.createElement("button");
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const holdNote = gate();
@@ -2002,8 +2555,8 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       return lastShown.find((d) => d.record.id === id)?.media.length === (await mediaOf(id));
     };
     const away = async () => {
-      // Another tour is selected, so that this one is only ticked, or not shown at all.
-      await selectInList(tour2!);
+      // Back to the list, so that this one is only ticked, or not shown at all.
+      await backToList();
     };
     const receiveWith = async (mode: "hold" | "fail"): Promise<void> => {
       await selectInList(tour1);
@@ -2071,6 +2624,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     report.question_replaced =
       oldBusy &&
       replacedAt &&
+      newItem.getClientRects().length > 0 &&
       questionButtons(newItem).length === 2 &&
       questionButtons(newItem).every((button) => !button.disabled) &&
       questionItems().length === 1 &&
@@ -2176,7 +2730,8 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
     tours.selected()?.record.id === flight &&
     !el("view-tours").hidden &&
     kind.value === "flight" &&
-    document.querySelector(`#track-list li[data-id="${flight}"]`)?.classList.contains("selected") === true &&
+    listItem("track-list", flight)?.hasAttribute("data-selected") === true &&
+    !el("track-detail").hidden &&
     profileShown();
 
   // Another file of the same flight waits for "Derselbe Flug?": "Anzeigen" leads there.
@@ -2194,7 +2749,10 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
       () => undefined,
     );
     const box = line()?.getBoundingClientRect();
+    // The question is in sight, also while the flight before stays open.
+    report.question_visible = (line()?.getClientRects().length ?? 0) > 0;
     waitingShown =
+      report.question_visible === true &&
       label === flightReceivedText(waiting.start_ms, SKY_NAME) &&
       box !== undefined &&
       box.top >= 0 &&
@@ -2213,13 +2771,12 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
 
   // --- deleted in Base and sent again: the question, "Nein" -----------------------
   await openView("tours");
-  const item = document.querySelector<HTMLElement>(`#track-list li[data-id="${flight}"] .name`);
-  if (item && tours.selected()?.record.id !== flight) {
-    clickElement(item);
+  if (tours.selected()?.record.id !== flight) {
+    await openTour(flight);
     await until("flight selected", () => tours.selected()?.record.id === flight);
   }
   tours.autoConfirm = () => true;
-  clickElement(el("track-delete"));
+  deleteInMenu();
   await until("flight deleted", () => !trackIds().includes(flight));
   tours.autoConfirm = null;
   const before = await flightIds();
@@ -2284,7 +2841,12 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
     report.questions_after_reload =
       there.map((item) => item.dataset.id).join() === stage.questions.map((one) => one.id).join() &&
       there.map(questionText).join("\n") === stage.questions.map((one) => one.text).join("\n") &&
-      there.every((item) => questionButtons(item).length === 2 && questionButtons(item).every((b) => !b.disabled)) &&
+      there.every(
+        (item) =>
+          item.getClientRects().length > 0 &&
+          questionButtons(item).length === 2 &&
+          questionButtons(item).every((b) => !b.disabled),
+      ) &&
       document.querySelector("dialog[open]") === null;
     const item = (id: string) => document.querySelector<HTMLElement>(`#transfer-questions li[data-id="${id}"]`);
     const answer = async (id: string, yes: boolean) => {
@@ -2360,12 +2922,12 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       return list;
     };
     const t4 = stage.tours[3]!;
-    clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${t4}"] .name`)!);
+    await openTour(t4);
     await until("tour selected", () => tours.selected()?.record.id === t4);
     tours.autoConfirm = () => true;
     const older = tours.refresh().then(() => "ok", () => "error");
     await until("read held", () => listHeld > 0);
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("deleted in the list", () => !trackIds().includes(t4), 8000).catch(() => undefined);
     listGate.open();
     const olderOutcome = await older;
@@ -2465,6 +3027,7 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       report.abandoned_load_not_cached === true &&
       report.note_untouched === true &&
       report.questions_shown_without_dialog === true &&
+      report.question_visible_with_open_tour === true &&
       report.questions_texts_right === true &&
       report.questions_after_reload === true &&
       report.answers_work === true &&
@@ -2486,9 +3049,22 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
 }
 
 
-/** Saves a picture of the map once everything in view is drawn (OUTDOOR_SNAPSHOT). */
-async function snapshot(view: MapView, target: [number, number, number] | null, style: string | null): Promise<void> {
+/**
+ * Saves a picture of the map once everything in view is drawn (OUTDOOR_SNAPSHOT).
+ * With the style `window:<what>` it is a picture of the whole window instead,
+ * after opening `what` with real clicks (see `showForSnapshot`).
+ */
+async function snapshot(
+  view: MapView,
+  tours: ToursPanel,
+  target: [number, number, number] | null,
+  style: string | null,
+): Promise<void> {
   const map = view.map;
+  if (style?.startsWith("window:")) {
+    await windowSnapshot(view, tours, style.slice("window:".length), target);
+    return;
+  }
   if (style) {
     const select = document.getElementById("map-style") as HTMLSelectElement;
     select.value = style;
@@ -2505,6 +3081,76 @@ async function snapshot(view: MapView, target: [number, number, number] | null, 
     map.triggerRepaint();
   });
   await api.snapshotSave(blob ? Array.from(new Uint8Array(await blob.arrayBuffer())) : []);
+}
+
+/**
+ * Opens what a picture of the window is to show, with real clicks: a section
+ * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
+ * one of the list, open), `region` (the first row of "Meine Karten" selected),
+ * `region-menu` (and its "⋯" open), `route` (the first saved route selected)
+ * or `pair` (the dialog "Gerät verbinden").
+ */
+async function showForSnapshot(tours: ToursPanel, what: string): Promise<void> {
+  const firstRow = (list: string, wanted: (id: string) => boolean = () => true) => {
+    const ids = [...document.querySelectorAll<HTMLElement>(`#${list} > li[data-id]`)].map((row) => row.dataset.id!);
+    const id = ids.find(wanted);
+    if (!id) throw new Error(`nothing to show in ${list}`);
+    return id;
+  };
+  if (what === "tour" || what === "flight") {
+    await openView("tours");
+    await until("tours listed", () => document.querySelector("#track-list > li[data-id]") !== null);
+    await openTour(firstRow("track-list", (id) => (tours.item(id)?.flight != null) === (what === "flight")));
+  } else if (what === "region" || what === "region-menu") {
+    await openSection("maps-regions");
+    await selectRow("region-list", firstRow("region-list"));
+    if (what === "region-menu") clickElement(document.getElementById("action-more") as HTMLElement);
+  } else if (what === "route") {
+    await openView("plan");
+    await selectRow("route-list", firstRow("route-list"));
+  } else if (what === "pair") {
+    await openConnections();
+    clickElement(document.getElementById("pair-open") as HTMLElement);
+    await until("pairing code", () => document.querySelector("#pair-qr svg") !== null, 15_000);
+  } else {
+    await openSection(what as Section);
+  }
+}
+
+/** A picture of the whole window after `showForSnapshot(what)`; the map is copied in as a picture. */
+async function windowSnapshot(
+  view: MapView,
+  tours: ToursPanel,
+  what: string,
+  target: [number, number, number] | null,
+): Promise<void> {
+  const map = view.map;
+  await showForSnapshot(tours, what);
+  if (target) map.jumpTo({ center: [target[0], target[1]], zoom: target[2] });
+  await sleep(500);
+  await until("map drawn", () => map.loaded() && map.areTilesLoaded(), 30_000).catch(() => undefined);
+  await sleep(1500);
+  // A copy of the canvas would be empty: the drawing buffer is only readable while a frame is presented.
+  const blob = await new Promise<Blob | null>((resolve) => {
+    map.once("render", () => map.getCanvas().toBlob(resolve, "image/png"));
+    map.triggerRepaint();
+  });
+  const mapPicture = await createImageBitmap(blob ?? new Blob());
+  const mapBox = map.getContainer().getBoundingClientRect();
+  // Where the sidebar was scrolled to, as the copy is drawn from its top.
+  const scrolled = (document.getElementById("sidebar") as HTMLElement).scrollTop;
+  const drawMap = (context: CanvasRenderingContext2D) =>
+    context.drawImage(mapPicture, mapBox.left, mapBox.top, mapBox.width, mapBox.height);
+  const png = await drawPng(document.body, innerWidth, innerHeight, 0, (copy) => {
+    copy.style.background = "transparent";
+    const top = copy.querySelector<HTMLElement>("#sidebar > *");
+    if (top && scrolled > 0) top.style.marginTop = `${-scrolled}px`;
+    // A dialog opened as modal would lie in the middle above a dimmed window.
+    for (const dialog of copy.querySelectorAll<HTMLElement>("dialog[open]")) {
+      dialog.style.cssText = "position:fixed;inset:0;margin:auto;height:fit-content;z-index:1000";
+    }
+  }, 1, drawMap);
+  await api.snapshotSave(png);
 }
 
 async function startupProbe(view: MapView): Promise<void> {
@@ -2577,6 +3223,93 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
       Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
     const hereShown = () => !el("route-here").hidden;
     const nearby = { lat: lat + 0.002, lon: lon + 0.002 };
+
+    /**
+     * One main action in "Planen" whatever is open, by its order: a choice of
+     * "Route hierher", "Route" of the search card, "Laden" of the selected
+     * route, "Wegpunkte setzen". Opened and closed in both orders with clicks;
+     * after each step exactly one accent, and the one the order names.
+     */
+    const mainActionOrder = async () => {
+      const routeRows = () => [...document.querySelectorAll<HTMLElement>("#route-list > li[data-id]")];
+      const before = new Set(routeRows().map((r) => r.dataset.id));
+      clickElement(el("route-save"));
+      await until("route saved", () => routeRows().some((r) => !before.has(r.dataset.id)));
+      // The route stays open: "Route hierher" offers its choice only then.
+      const id = routeRows().find((r) => !before.has(r.dataset.id))!.dataset.id!;
+      const accent = () => visiblePrimaries().map((b) => b.id || b.dataset.action || "?").join();
+      const steps: string[] = [];
+      let fine = true;
+      const expect = async (step: string, want: string) => {
+        await sleep(100);
+        const got = accent();
+        steps.push(`${step}:${got}`);
+        if (got !== want) fine = false;
+      };
+      const select = () => selectRow("route-list", id);
+      const deselect = async () => {
+        clickElement(listItem("route-list", id)!.querySelector<HTMLElement>(".zg-list-head")!);
+        await until("row deselected", () => listItem("route-list", id)?.hasAttribute("data-selected") === false);
+      };
+      const openCard = async () => {
+        view.map.jumpTo({ center: [centre.lon, centre.lat], zoom: 14 });
+        await type("");
+        await type(query);
+        clickElement(hits()[0] as HTMLElement);
+        await until("card", () => !el("search-card").hidden);
+      };
+      const openChoice = async () => {
+        await routeToHit(0);
+        await until("choice", () => action("new") !== null);
+      };
+      const cancelChoice = async () => {
+        clickElement(action("cancel") as HTMLElement);
+        await until("choice gone", () => !hereShown());
+      };
+      // Search card and a selected route, closed card first and route first.
+      await select();
+      await expect("route", "load");
+      await openCard();
+      await expect("route+card", "search-route");
+      await pressBack();
+      await expect("route", "load");
+      await deselect();
+      await expect("none", "route-edit");
+      await openCard();
+      await expect("card", "search-route");
+      await select();
+      await expect("card+route", "search-route");
+      await deselect();
+      await expect("card", "search-route");
+      await pressBack();
+      await expect("none", "route-edit");
+      // A choice of "Route hierher" and a selected route, in both orders.
+      await select();
+      await openChoice();
+      await expect("route+choice", "new");
+      await cancelChoice();
+      await expect("route+card", "search-route");
+      await pressBack();
+      await expect("route", "load");
+      await deselect();
+      await expect("none", "route-edit");
+      await openChoice();
+      await expect("choice", "new");
+      await select();
+      await expect("choice+route", "new");
+      await deselect();
+      await expect("choice", "new");
+      await cancelChoice();
+      await expect("card", "search-route");
+      await pressBack();
+      await expect("none", "route-edit");
+      report.main_action_steps = steps;
+      report.main_action_order = fine;
+      // The saved route goes again, through "⋯".
+      await select();
+      await barAction("delete");
+      await until("route deleted", () => listItem("route-list", id) === null);
+    };
 
     view.map.jumpTo({ center: [centre.lon, centre.lat], zoom: 14 });
     await type(query);
@@ -2676,7 +3409,10 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     await clickCanvas(dots()[loneDot()] as { lat: number; lon: number });
     await until("card", () => !el("search-card").hidden);
     await settled();
+    // "Route hierher" is the one main action while the card is open; "Route bearbeiten" gives way.
+    report.card_is_main_action = visiblePrimaries().map((b) => b.id).join() === "search-route";
     await pressBack();
+    report.edit_main_again = visiblePrimaries().map((b) => b.id).join() === "route-edit";
     api.searchText = realSearchText;
     report.back_restores_list = titles().join("|") === listBefore && text("search-notes") === notesBefore && dots().length > 0;
     report.back_restores_camera = sameCamera(view.camera(), overview);
@@ -2885,6 +3621,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     await until("route of two points", () => waypoints().length === 2);
     await until("card closed", () => el("search-card").hidden === true);
     report.categories_back_after_route = !el("search-categories").hidden && lodgingButton().getAttribute("aria-pressed") === "false";
+    await mainActionOrder();
     await clearRoute();
 
     report.layout_problems = layoutProblems();
@@ -2897,7 +3634,8 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
       "dots_survive_style_change", "picking_ignores_dot", "dots_gone_after_route",
       "back_restores_list", "back_restores_camera", "back_keeps_query", "back_after_two_hits",
       "back_during_fit", "back_cancels_route_here", "route_here_cancelled_on_leave", "drag_moved_map", "slow_answer_keeps_drag",
-      "app_move_starts_new_area", "categories_back_after_route",
+      "app_move_starts_new_area", "categories_back_after_route", "card_is_main_action", "edit_main_again",
+      "main_action_order",
     ].every((key) => report[key] === true);
   } catch (e) {
     report.ok = false;
@@ -2929,13 +3667,117 @@ export async function openView(view: ViewName): Promise<void> {
   await until(`section ${view}`, () => !(document.getElementById(`view-${view}`) as HTMLElement).hidden);
 }
 
-/** Goes through every section of the rail and checks what it shows. */
+/** The buttons in accent that the sidebar shows now: its main actions. */
+export const visiblePrimaries = () =>
+  [...document.querySelectorAll<HTMLElement>("#sidebar .primary")].filter((button) => button.getClientRects().length > 0);
+
+/** Where the shell self-test keeps its report while the page is loaded again. */
+const SHELL_RELOAD_KEY = "zerogrid.selftest.shell";
+
+/** The section the sidebar shows. */
+const visibleSection = () =>
+  document.querySelector<HTMLElement>("#sidebar > .view:not([hidden])")?.id.slice("view-".length) ?? null;
+
+const sidebarWidth = (): number => (document.getElementById("sidebar") as HTMLElement).getBoundingClientRect().width;
+
+/** Drags, double-clicks and keys the edge of the sidebar; each entry is `true` or what was seen instead. */
+async function sidebarSelfTest(): Promise<Record<string, unknown>> {
+  const grip = document.getElementById("sidebar-grip");
+  if (!grip) throw new Error('no element "sidebar-grip"');
+  const result: Record<string, unknown> = {};
+  const check = (name: string, seen: unknown, expected: unknown) => {
+    result[name] = seen === expected || { seen, expected };
+  };
+  // The map starts where the sidebar ends (the grip lies over the edge and takes no room).
+  const mapFollows = () =>
+    (document.getElementById("map") as HTMLElement).getBoundingClientRect().left ===
+    (document.getElementById("sidebar") as HTMLElement).getBoundingClientRect().right;
+  const saved = () => localStorage.getItem(SIDEBAR_WIDTH_KEY);
+  const settle = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  check("map_follows_before", mapFollows(), true);
+  // Nothing of the grip lies over the sidebar and its scrollbar.
+  check(
+    "grip_clear_of_sidebar",
+    Math.round(grip.getBoundingClientRect().left) >=
+      Math.round((document.getElementById("sidebar") as HTMLElement).getBoundingClientRect().right),
+    true,
+  );
+  drag(grip, 120, 0);
+  await settle();
+  check("sidebar_dragged", sidebarWidth(), SIDEBAR_DEFAULT + 120);
+  check("sidebar_saved", saved(), String(SIDEBAR_DEFAULT + 120));
+  check("map_follows_after", mapFollows(), true);
+  drag(grip, -2000, 0);
+  check("sidebar_min", sidebarWidth(), SIDEBAR_MIN);
+  drag(grip, 5000, 0);
+  check("sidebar_max", sidebarWidth(), Math.max(SIDEBAR_MIN, Math.floor(innerWidth / 2)));
+
+  // Let go over the map, which does not see the mouse while dragging: dragging still ends.
+  drag(grip, -100, 0, { release: false });
+  const during = sidebarWidth();
+  const resizingDuring = document.body.classList.contains("resizing");
+  const map = document.getElementById("map") as HTMLElement;
+  const box = map.getBoundingClientRect();
+  map.dispatchEvent(
+    new MouseEvent("mouseup", { clientX: box.left + 50, clientY: box.top + 50, button: 0, buttons: 0, bubbles: true }),
+  );
+  mouseAt("mousemove", box.left + 200, box.top + 50, 1);
+  check(
+    "drag_released_over_map",
+    resizingDuring && !document.body.classList.contains("resizing") && sidebarWidth() === during,
+    true,
+  );
+
+  doubleClick(grip);
+  check("sidebar_reset", sidebarWidth(), SIDEBAR_DEFAULT);
+  check("sidebar_reset_saved", saved(), String(SIDEBAR_DEFAULT));
+
+  grip.focus();
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  check("key_right", sidebarWidth(), SIDEBAR_DEFAULT + 16);
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+  check("key_home", sidebarWidth(), SIDEBAR_DEFAULT);
+  check("grip_role", grip.getAttribute("role"), "separator");
+  return result;
+}
+
+/**
+ * Goes through every section of the rail and checks what it shows. First it
+ * looks at what Base starts with: fresh, and after loading the page again
+ * with the section that earlier versions remembered (and a broken saved
+ * sidebar width). Then it resizes the sidebar.
+ */
 async function shellSelfTest(view: MapView): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
-  const report: Record<string, unknown> = {};
+  const kept = sessionStorage.getItem(SHELL_RELOAD_KEY);
+  const report: Record<string, unknown> = kept === null ? {} : (JSON.parse(kept) as Record<string, unknown>);
+  if (kept === null) {
+    report.start_view = visibleSection();
+    report.sidebar_default = sidebarWidth();
+    localStorage.setItem("zerogrid.base.view", "maps");
+    // The same reload checks that a broken saved width gives the default.
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, "abc");
+    sessionStorage.setItem(SHELL_RELOAD_KEY, JSON.stringify(report));
+    location.reload();
+    return;
+  }
+  sessionStorage.removeItem(SHELL_RELOAD_KEY);
   try {
-    report.initial_view_fallback =
-      initialView("foo") === "plan" && initialView(null) === "plan" && initialView("maps") === "maps";
+    report.start_view_after_old_key = visibleSection();
+    report.sidebar_bad_value = sidebarWidth();
+    const sidebar = await sidebarSelfTest();
+    report.sidebar = sidebar;
+    const label = (id: string) => el(id).querySelector<HTMLElement>(".rail-label");
+    report.rail_labels = VIEWS.map((v) => label(`rail-${v}`)?.textContent ?? "");
+    // Each name on one line, whole: "Einstellungen" is shortened where it would not fit.
+    report.rail_labels_fit = VIEWS.every((v) => {
+      const box = label(`rail-${v}`);
+      return box !== null && box.scrollWidth <= box.clientWidth;
+    });
+    report.rail_width = el("rail").getBoundingClientRect().width;
+    report.rail_account_hidden = el("rail-account").hidden && el("rail-account").offsetParent === null;
+    report.account_menu_gone = document.getElementById("account-menu") === null;
     const views: Record<string, { shown: boolean; title: string; pressed: string | null; layout_problems: string[] }> = {};
     for (const view of VIEWS) {
       await openView(view);
@@ -2947,7 +3789,44 @@ async function shellSelfTest(view: MapView): Promise<void> {
       };
     }
     report.views = views;
-    report.remembered = localStorage.getItem("zerogrid.base.view");
+
+    // One main action in accent per section and subpage ("Konto" needs an account and is left out).
+    const sections: Section[] = [
+      "plan", "tours", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections", "speech",
+      "advanced", "about",
+    ];
+    const primaries: Record<string, number> = {};
+    for (const section of sections) {
+      await openSection(section);
+      primaries[section] = visiblePrimaries().length;
+    }
+    report.primary_per_view = Object.values(primaries).every((n) => n <= 1) || primaries;
+
+    // Nothing sticks out at the narrowest, the usual and the widest sidebar, set by dragging its edge.
+    const grip = el("sidebar-grip");
+    const layouts: Record<string, Record<string, string[]>> = {};
+    const widths: number[] = [];
+    for (const width of [SIDEBAR_MIN, SIDEBAR_DEFAULT, Math.floor(innerWidth / 2)]) {
+      drag(grip, width - sidebarWidth(), 0);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const seen = sidebarWidth();
+      widths.push(seen);
+      for (const section of sections) {
+        await openSection(section);
+        const problems = layoutProblems();
+        if (problems.length > 0) (layouts[String(seen)] ??= {})[section] = problems;
+      }
+    }
+    doubleClick(grip);
+    report.layout_widths = widths;
+    report.layout_at_widths =
+      (Object.keys(layouts).length === 0 &&
+        JSON.stringify(widths) === JSON.stringify([SIDEBAR_MIN, SIDEBAR_DEFAULT, Math.floor(innerWidth / 2)])) ||
+      layouts;
+
+    // The pressed entry: its colour on its ground, readable.
+    const pressed = getComputedStyle(el("rail-settings"));
+    report.pressed_colour_ok = contrast(pressed.color, pressed.backgroundColor) >= 4.5;
 
     // The shared map belongs to the active section.
     await openView("plan");
@@ -2958,11 +3837,62 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.track_visible_in_tours = view.isLayerVisible("track");
     await openView("maps");
     report.track_hidden_outside_tours = !view.isLayerVisible("track");
+
+    // "Karten": three rows, each opening its page; "‹ Karten" leads back.
+    report.maps_rows = [...document.querySelectorAll("#maps-overview .zg-row-title")].map((row) => row.textContent);
+    const subpages: Record<string, unknown> = {};
+    for (const section of ["maps-regions", "maps-build", "maps-airspace"] as const) {
+      await openSection(section);
+      const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view")].filter((v) => !v.hidden).map((v) => v.id);
+      const title = text("view-title");
+      const back = el(`view-${section}`).querySelector<HTMLElement>("[data-back]")!;
+      const backText = back.textContent;
+      const problems = layoutProblems();
+      clickElement(back);
+      await until("back in maps", () => !el("view-maps").hidden);
+      const fine =
+        shown.length === 1 &&
+        shown[0] === `view-${section}` &&
+        title === t(`title.${section}`) &&
+        backText === t("maps.back") &&
+        problems.length === 0;
+      subpages[section] = fine || { shown, title, backText, problems };
+    }
+    report.maps_subpages = subpages;
+    const moved: Record<string, string[]> = {
+      "view-maps-regions": [
+        "region-list", "publish-server-only", "publish-server-only-list", "catalog", "catalog-source", "catalog-choose",
+        "catalog-apply", "catalog-hint",
+      ],
+      "view-maps-build": [
+        "build", "build-pick", "build-name", "build-template", "build-template-hint", "build-estimate", "build-start",
+        "build-hint",
+      ],
+      "view-maps-airspace": ["airspace-section", "airspace-countries", "airspace-update", "airspace-loaded", "airspace-results"],
+    };
+    const misplaced = Object.entries(moved).flatMap(([page, ids]) =>
+      ids.filter((id) => !(document.getElementById(id) && el(page).contains(el(id)))),
+    );
+    report.maps_moved = misplaced.length === 0 || misplaced;
+
+    // Leaving "Neue Karte bauen" ends choosing an area, by "‹ Karten" as by the rail.
+    const mapStyle = () => (el("map-style") as HTMLSelectElement).value;
+    await openSection("maps-build");
     clickElement(el("build-pick"));
-    const styleDuringPick = (el("map-style") as HTMLSelectElement).value;
+    const styleDuringBackPick = mapStyle();
+    clickElement(el("view-maps-build").querySelector<HTMLElement>("[data-back]")!);
+    await until("back in maps", () => !el("view-maps").hidden);
+    report.area_selection_stopped_by_back =
+      !view.isDrawingArea() &&
+      styleDuringBackPick === "online" &&
+      mapStyle() !== "online" &&
+      text("build-pick") === t("maps.build.pick");
+    await openSection("maps-build");
+    clickElement(el("build-pick"));
+    const styleDuringPick = mapStyle();
     await openView("plan");
     report.area_selection_stopped =
-      !view.isDrawingArea() && styleDuringPick === "online" && (el("map-style") as HTMLSelectElement).value !== "online";
+      !view.isDrawingArea() && styleDuringPick === "online" && mapStyle() !== "online" && text("build-pick") === t("maps.build.pick");
     report.search_visible_in_plan = view.isLayerVisible("search");
 
     // The map menu opens over the map, clear of MapLibre's controls.
@@ -2979,15 +3909,32 @@ async function shellSelfTest(view: MapView): Promise<void> {
       "track_visible_in_tours",
       "track_hidden_outside_tours",
       "area_selection_stopped",
+      "area_selection_stopped_by_back",
       "search_visible_in_plan",
       "map_menu_clear",
       "map_menu_has_style",
       "contrast_ok",
     ];
+    const labels = JSON.stringify(report.rail_labels);
     report.ok =
-      report.initial_view_fallback === true &&
-      report.remembered === "settings" &&
+      report.start_view === "tours" &&
+      report.start_view_after_old_key === "tours" &&
+      (labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstell."])) &&
+      report.rail_labels_fit === true &&
+      report.rail_width === 64 &&
+      report.rail_account_hidden === true &&
+      report.account_menu_gone === true &&
+      JSON.stringify(report.maps_rows) === JSON.stringify(["Meine Karten", "Neue Karte bauen", "Lufträume"]) &&
+      Object.values(subpages).every((v) => v === true) &&
+      report.maps_moved === true &&
+      report.pressed_colour_ok === true &&
+      report.sidebar_default === SIDEBAR_DEFAULT &&
+      report.sidebar_bad_value === SIDEBAR_DEFAULT &&
+      Object.values(sidebar).every((v) => v === true) &&
       ownership.every((key) => report[key] === true) &&
+      report.primary_per_view === true &&
+      report.layout_at_widths === true &&
       Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
   } catch (e) {
     report.ok = false;
@@ -3093,9 +4040,14 @@ async function photosSelfTest(
     asked.push(question);
     return true;
   };
+  const tabBefore = photosTab();
+  const gridBefore = el("tab-photos").children.length;
   clickElement(el("photo-delete"));
   await until("deleted", () => strip().length === 3);
   report.delete_asked = asked;
+  // The tab and its grid count one less.
+  report.photos_tab_label_after_delete = [tabBefore, photosTab()];
+  report.grid_tiles_after_delete = [gridBefore, el("tab-photos").children.length];
   report.after_delete_label = text("photo-title");
   report.after_delete_open = !el("photo-viewer").hidden;
   await idle(view);
@@ -3111,6 +4063,16 @@ async function photosSelfTest(
   report.arrow_left_label = text("photo-title");
   el("track-name").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
   report.arrow_in_text_field_kept = text("photo-title") === report.arrow_left_label;
+  // The arrows on the sidebar's grip size the sidebar and page nothing.
+  const grip = el("sidebar-grip");
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+  report.arrow_on_grip_kept = text("photo-title") === report.arrow_left_label;
+  // One Escape closes one thing: the tour's open menu first, the photo with the next.
+  clickElement(el("track-more"));
+  await until("menu of the tour", () => document.querySelector(".zg-menu") !== null);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  report.escape_closes_menu_only = document.querySelector(".zg-menu") === null && !el("photo-viewer").hidden;
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   report.escape_closed = el("photo-viewer").hidden;
   // Ticked tours show their photo pins too; a click on one selects that tour and opens the photo.
@@ -3122,17 +4084,25 @@ async function photosSelfTest(
   report.strip_of_other_tour = strip().length;
   const tick = () =>
     document.querySelector<HTMLInputElement>(`#track-list li[data-id="${zugspitze.record.id}"] input[type="checkbox"]`)!;
+  // Ticked in the list, beside the other tour, which is opened again.
+  await backToList();
   clickElement(tick());
-  await until("ticked tour shown", () => tick().checked && view.tourCount() === 2);
+  await until("tour ticked", () => tick().checked && view.tourCount() === 1);
+  await openTour(other!.record.id);
+  await until("ticked tour shown", () => view.tourCount() === 2);
   view.fitLine(zugspitze.line);
   await idle(view);
   report.pins_of_ticked_tour = view.photoPinCount();
+  await backToList();
   clickElement(tick());
-  await until("tour unticked", () => !tick().checked && view.tourCount() === 1);
+  await until("tour unticked", () => !tick().checked && view.tourCount() === 0);
   await idle(view);
   report.pins_after_untick = view.photoPinCount();
   clickElement(tick());
-  await until("tour ticked again", () => tick().checked && view.tourCount() === 2);
+  await until("tour ticked again", () => tick().checked && view.tourCount() === 1);
+  await openTour(other!.record.id);
+  await until("ticked tour shown again", () => view.tourCount() === 2);
+  view.fitLine(zugspitze.line);
   await idle(view);
   report.pins_after_tick_again = view.photoPinCount();
   const firstPin = photoPins(zugspitze)[0]!;
@@ -3175,10 +4145,14 @@ async function photosSelfTest(
     /^Foto 3 · /.test(report.after_delete_label as string) &&
     report.after_delete_open === true &&
     report.pins_after_delete === 3 &&
+    JSON.stringify(report.photos_tab_label_after_delete) === JSON.stringify(["Fotos (4)", "Fotos (3)"]) &&
+    JSON.stringify(report.grid_tiles_after_delete) === JSON.stringify([5, 4]) &&
     report.pins_after_style_reload === 3 &&
     report.pin_numbers_after_style_reload === true &&
     /^Foto 2 · /.test(report.arrow_left_label as string) &&
     report.arrow_in_text_field_kept === true &&
+    report.arrow_on_grip_kept === true &&
+    report.escape_closes_menu_only === true &&
     report.group_hover_thumbs === 4 &&
     report.group_hover_inside_map === true &&
     (report.group_hover_height as number) <= 320 &&
@@ -3232,12 +4206,13 @@ function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0):
 async function modelDownloadCase(): Promise<Record<string, unknown>> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const result: Record<string, unknown> = {};
-  await openView("settings");
+  await openSettingsPage("speech");
   result.download_shown = !el("whisper-download").hidden;
   result.cancel_hidden_before = el("whisper-cancel").hidden;
   clickElement(el("whisper-download"));
   await until("download running", () => !el("whisper-cancel").hidden && /[1-9]\d* %/.test(text("whisper-progress")));
   result.progress_text = text("whisper-progress");
+  result.row_while_loading = text("settings-speech-value");
   clickElement(el("whisper-cancel"));
   await until("download cancelled", () => el("whisper-cancel").hidden && !el("whisper-download").hidden);
   result.model_after_cancel = (await api.whisperStatus()).model;
@@ -3249,6 +4224,7 @@ async function modelDownloadCase(): Promise<Record<string, unknown>> {
   result.ok =
     result.download_shown === true &&
     result.cancel_hidden_before === true &&
+    /^wird geladen … \d+ %$/.test(result.row_while_loading as string) &&
     result.model_after_cancel === false &&
     status.model === true &&
     status.model_size_bytes > 0 &&
@@ -3370,9 +4346,10 @@ async function notesSelfTest(
   report.transcribe_enabled = !transcribe().disabled;
   report.transcribe_tooltip = transcribe().title;
   if (missing) {
-    await openView("settings");
+    await openSettingsPage("speech");
     report.whisper_missing_case = {
       transcribe_disabled: transcribe().disabled,
+      row_value: text("settings-speech-value"),
       speech_status: text("speech-status"),
       help_shown: !el("speech-help").hidden && text("speech-help").includes("README"),
       download_shown: !el("whisper-download").hidden,
@@ -3380,10 +4357,11 @@ async function notesSelfTest(
     report.settings_layout_problems = layoutProblems();
     await openView("tours");
   } else if (!canTranscribe) {
-    await openView("settings");
+    await openSettingsPage("speech");
     const now = await api.whisperStatus();
     report.model_missing_case = {
       transcribe_disabled: transcribe().disabled,
+      row_value: text("settings-speech-value"),
       speech_status: text("speech-status"),
       download_shown: !el("whisper-download").hidden,
       nothing_downloaded: !now.model && now.downloading === null,
@@ -3507,6 +4485,8 @@ async function notesSelfTest(
   await untilCore("edit saved on tour change", async () => (await recordOf()).text === "Eibsee");
   const revBefore = (await recordOf()).rev;
   await panel.select(detail.record.id);
+  // Opened again, the tour shows its first tab.
+  clickElement(el("tab-button-notes"));
   clickElement(textNote());
   report.tour_switch_saved = area().value === "Eibsee";
   area().dispatchEvent(new Event("change"));
@@ -3543,9 +4523,10 @@ async function notesSelfTest(
   report.notes_asked = asked;
   report.editor_closed_after_delete = el("note-editor").hidden;
   // The speech recognition settings.
-  await openView("settings");
+  await openSettingsPage("speech");
   report.speech_status = text("speech-status");
-  report.speech_title = document.querySelector("#speech h2")?.textContent ?? "";
+  report.speech_row_value = text("settings-speech-value");
+  report.speech_title = text("view-title");
   const language = el("whisper-language") as HTMLSelectElement;
   language.value = "auto";
   language.dispatchEvent(new Event("change"));
@@ -3588,7 +4569,7 @@ async function notesSelfTest(
     asked.length === (canTranscribe ? 2 : 1) &&
     asked[asked.length - 1] === t("notes.delete_confirm") &&
     report.editor_closed_after_delete === true &&
-    report.speech_title === t("speech.title") &&
+    report.speech_title === t("title.speech") &&
     report.language_saved === true &&
     (report.settings_layout_problems as string[]).length === 0 &&
     (download === null || download.ok === true);
@@ -3600,6 +4581,7 @@ async function notesSelfTest(
       report.transcribe_tooltip !== "" &&
       c.transcribe_disabled === true &&
       (c.speech_status as string).includes("nicht gefunden") &&
+      c.row_value === "whisper-cli fehlt" &&
       c.help_shown === true
     );
   }
@@ -3611,12 +4593,14 @@ async function notesSelfTest(
       report.transcribe_tooltip === t("error.whisper_model_missing") &&
       c.transcribe_disabled === true &&
       (c.speech_status as string).includes(t("speech.model_missing")) &&
+      c.row_value === "Modell fehlt" &&
       c.download_shown === true &&
       c.nothing_downloaded === true
     );
   }
   return (
     common &&
+    report.speech_row_value === "bereit" &&
     report.transcribe_enabled === true &&
     report.transcribe_busy_at_once === true &&
     report.transcribe_released_after_no === true &&
@@ -3729,6 +4713,7 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
       return;
     }
     await panel.importPaths([zip]);
+    clickElement(document.getElementById("tab-button-notes")!);
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     if (mode === "hang") api.mediaSetText = () => new Promise(() => undefined);
     if (mode === "fail") api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
@@ -3941,6 +4926,8 @@ async function tourChecks(
   };
 
   await check("late_line_of_unticked_tour_ignored", async () => {
+    // Ticks are in the list.
+    await backToList();
     const shown = view.tourCount();
     const held = holdDetail(third);
     clickElement(tick(third));
@@ -3957,7 +4944,7 @@ async function tourChecks(
     const held = holdDetail(fourth);
     clickElement(tick(fourth));
     await until("details asked for", () => held.waiting);
-    clickElement(row(fourth)!);
+    await openTour(fourth);
     await until("tour shown", () => panel.selected()?.record.id === fourth);
     await sleep(200);
     held.release();
@@ -3974,13 +4961,19 @@ async function tourChecks(
   });
 
   await panel.select(second);
+  /** "Löschen" of the open tour, clicked by a script while no tour is shown: nothing may happen. */
+  const deleteHidden = () => {
+    el("track-more").click();
+    document.querySelector<HTMLElement>('.zg-menu [data-action="delete"]')?.click();
+    return document.querySelector(".zg-menu") === null;
+  };
   await check("old_tour_unusable_while_another_loads", async () => {
     const calls = catchChanges();
     const held = holdDetail(third);
-    clickElement(row(third)!);
+    await backToList();
+    clickElement(row(third)!.querySelector<HTMLElement>(".zg-list-title")!);
     await until("details asked for", () => held.waiting);
-    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
-    (el("track-delete") as HTMLButtonElement).click();
+    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden, deleteHidden()];
     (el("track-name") as HTMLInputElement).value = "Falscher Name";
     // As typing does: the page counts a name as typed by its `input` event.
     el("track-name").dispatchEvent(new Event("input", { bubbles: true }));
@@ -3999,10 +4992,10 @@ async function tourChecks(
     const calls = catchChanges();
     api.trackDetail = (id) =>
       id === third ? Promise.reject({ code: "storage", message: "self-test" }) : real.trackDetail(id);
-    clickElement(row(third)!);
+    await backToList();
+    clickElement(row(third)!.querySelector<HTMLElement>(".zg-list-title")!);
     await until("failure shown", () => text("message").includes("self-test"));
-    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
-    (el("track-delete") as HTMLButtonElement).click();
+    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden, deleteHidden()];
     await sleep(200);
     return (hidden.every((ok) => ok) && calls.length + asked.length === 0) || { hidden, calls, asked };
   });
@@ -4017,7 +5010,7 @@ async function tourChecks(
       void panel.select(third);
       return true;
     };
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("deleted", () => calls.length > 0);
     await until("other tour shown", () => panel.selected()?.record.id === third, 3000).catch(() => undefined);
     const right = asked.length === 1 && calls.join() === `delete ${second}` && !el("track-detail").hidden;
@@ -4030,7 +5023,7 @@ async function tourChecks(
     for (const id of [home, second, third, fourth]) {
       await panel.select(id);
       answer(false);
-      clickElement(el("track-delete"));
+      deleteInMenu();
       await sleep(100);
       questions.push(...asked.map((question) => question.replace(/^„.*“/, (name) => (id === home ? name : "T"))));
     }
@@ -4054,7 +5047,7 @@ async function tourChecks(
     el("track-name").dispatchEvent(new Event("change"));
     await until("renamed", () => row(third)!.textContent!.includes("Neuer Name"));
     answer(false);
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await sleep(100);
     return (asked.length === 1 && asked[0]!.startsWith("„Neuer Name“")) || asked;
   });
@@ -4063,6 +5056,7 @@ async function tourChecks(
   await check("delete_waits_for_note_saves", async () => {
     const order: string[] = [];
     await panel.select(fourth);
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
     api.mediaSetText = async (id, value) => {
       order.push("saving");
@@ -4078,7 +5072,7 @@ async function tourChecks(
       return real.trackDelete(id);
     };
     type("Letzter Text");
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("tour deleted", () => row(fourth) === null, 5000);
     await sleep(1500);
     const flushed = await notes.flush(1000);
@@ -4088,11 +5082,12 @@ async function tourChecks(
 
   await check("failed_edit_goes_with_its_tour", async () => {
     await panel.select(third);
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
     api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
     type("Nicht zu speichern");
     const before = await notes.flush(1000);
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("tour deleted", () => row(third) === null, 5000);
     const after = await notes.flush(1000);
     return (before === "failed" && after === "saved") || { before, after };
@@ -4135,6 +5130,7 @@ async function tourChecks(
 
   // Last, as a queue that does not recover loses every later edit.
   await check("save_queue_recovers", async () => {
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     const hidden = notes as unknown as { render: () => void };
     hidden.render = () => {
@@ -4229,10 +5225,12 @@ async function tourColorsSelfTest(
     const has = (id: string, hex: string) =>
       getComputedStyle(tick(id)).accentColor.replace(/\s/g, "") === `rgb(${rgb(hex).join(",")})`;
     const choose = async (id: string) => {
-      clickElement(item(id).querySelector<HTMLElement>(".name")!);
+      await openTour(id);
       await until("tour selected", () => panel.selected()?.record.id === id);
     };
+    /** Ticks are set in the list, with no tour open. */
     const set = async (id: string, on: boolean) => {
+      await backToList();
       if (tick(id).checked === on) return;
       const count = view.tourCount();
       clickElement(tick(id));
@@ -4244,7 +5242,6 @@ async function tourColorsSelfTest(
     let b = panel.selected()!.record.id;
     try {
       await set(a, false);
-      await choose(a);
       await set(b, false);
       // Only selecting takes no colour.
       for (const id of [b, a, b]) {
@@ -4258,7 +5255,6 @@ async function tourColorsSelfTest(
       await choose(b);
       found.push(has(a, C[0]!));
       await set(a, false);
-      await choose(a);
       await set(b, true);
       found.push(has(b, C[0]!));
       // A deleted tour gives its colour back.
@@ -4266,7 +5262,6 @@ async function tourColorsSelfTest(
       await panel.refresh();
       await panel.importPaths([gpx]);
       b = panel.selected()!.record.id;
-      await choose(a);
       await set(b, true);
       found.push(has(b, C[0]!));
     } finally {
@@ -4738,6 +5733,26 @@ async function photoSizeSelfTest(
     return (changed && fits && saved() === null) || { changed, fits, saved: saved() };
   });
 
+  // A wider sidebar: more photos side by side in the tab, and the photo view still inside the map.
+  await check("wide_sidebar", async () => {
+    clickElement(el("tab-button-photos"));
+    await openPhoto();
+    const grip = el("sidebar-grip");
+    try {
+      drag(grip, 200, 0);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await sleep(300);
+      const viewer = el("photo-viewer").getBoundingClientRect();
+      const map = wrap.getBoundingClientRect();
+      const inside =
+        viewer.left >= map.left - 1 && viewer.right <= map.right + 1 && viewer.top >= map.top - 1 && viewer.bottom <= map.bottom + 1;
+      const columns = gridColumns();
+      return (columns >= 4 && inside) || { columns, inside, sidebar: sidebarWidth() };
+    } finally {
+      doubleClick(grip);
+    }
+  });
+
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   return Object.values(results).every((result) => result === true);
 }
@@ -4760,9 +5775,9 @@ function reloadWith(state: Reloaded): void {
 /** Selects the only tour and opens its first photo. */
 async function openFirstPhoto(): Promise<void> {
   await openView("tours");
-  const name = () => document.querySelector<HTMLElement>("#track-list li[data-id] .name");
-  await until("tours listed", () => name() !== null);
-  clickElement(name()!);
+  const row = () => document.querySelector<HTMLElement>("#track-list li[data-id]");
+  await until("tours listed", () => row() !== null);
+  await openTour(row()!.dataset.id!);
   const photo = () => document.querySelector<HTMLElement>("#filmstrip button[data-id]");
   await until("filmstrip", () => photo() !== null);
   clickElement(photo()!);
@@ -4796,6 +5811,124 @@ async function afterReload({ stage, report, shown }: Reloaded): Promise<void> {
   await api.probeReport(report);
 }
 
+/** The photos tab: its label, and the tiles of its grid without "+ Foto hinzufügen". */
+const photosTab = () => document.getElementById("tab-button-photos")!.textContent ?? "";
+const gridPhotos = () => [...document.querySelectorAll<HTMLElement>("#tab-photos button[data-id]")];
+const gridColumns = () =>
+  getComputedStyle(document.getElementById("tab-photos")!).gridTemplateColumns.split(" ").filter((part) => part).length;
+
+/**
+ * The view of the package's tour, open after its import: the list hidden, the
+ * line below the name, the tiles, "Alle Werte", the tabs and the grid of
+ * photos, which looks like the filmstrip and opens the same photo view.
+ */
+async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<string, unknown>): Promise<void> {
+  const results: Record<string, unknown> = {};
+  report.tour_view = results;
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const strip = () => [...document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")];
+  const seen = (name: string, value: unknown, ok: boolean) => {
+    results[name] = ok || value;
+  };
+  seen("list_hidden_while_open", [el("tours").hidden, el("track-detail").hidden], el("tours").hidden && !el("track-detail").hidden);
+  // An open tour has no main action in accent.
+  const accents = visiblePrimaries().map((button) => button.id);
+  seen("no_main_action", accents, accents.length === 0);
+  // The package's tour began at 1 800 000 000 000 ms, on 15 January 2027.
+  seen("subtitle", text("track-subtitle"), text("track-subtitle") === "Wandern · 15.01.2027");
+  const tiles = [...el("track-tiles").querySelectorAll<HTMLElement>(".zg-tile")].map((tile) => ({
+    label: tile.querySelector(".zg-tile-label")?.textContent ?? "",
+    value: `${tile.querySelector(".zg-tile-value")?.textContent ?? ""} ${tile.querySelector(".zg-tile-unit")?.textContent ?? ""}`.trim(),
+  }));
+  seen(
+    "tiles",
+    tiles,
+    tiles.map((tile) => tile.label).join() === "Strecke,Aufstieg,Dauer,Tempo" &&
+      tiles.every((tile) => tile.value !== "" && tile.value !== "–" && !tile.value.includes("NaN")) &&
+      tiles[0]!.value.endsWith(" km") &&
+      tiles[1]!.value.endsWith(" m ↑") &&
+      tiles[2]!.value.endsWith(" h") &&
+      tiles[3]!.value.endsWith(" km/h"),
+  );
+  const rows = el("track-stats").children.length;
+  seen("all_values_rows", rows, (rows === 8 || rows === 11) && !el("track-all").hidden);
+  const chosen = [...document.querySelectorAll<HTMLElement>("#track-detail [role=tab]")]
+    .filter((tab) => tab.getAttribute("aria-selected") === "true")
+    .map((tab) => tab.dataset.tab);
+  seen("first_tab", chosen, chosen.join() === "photos" && !el("tab-photos").hidden);
+  seen("photos_tab_label", photosTab(), photosTab() === `Fotos (${strip().length})` && strip().length > 0);
+  const grid = [...el("tab-photos").children] as HTMLElement[];
+  seen("grid_tiles", grid.length, grid.length === strip().length + 1);
+  seen("grid_columns", gridColumns(), gridColumns() === 3);
+  const last = grid.at(-1);
+  seen("add_tile", last?.outerHTML, last?.id === "photo-add-tile" && (last.textContent ?? "").includes("Foto hinzufügen"));
+  const look = (tile: HTMLElement | undefined) =>
+    tile && [tile.title, tile.querySelector("img")?.getAttribute("src") ?? "", tile.querySelector(".photo-pending")?.textContent ?? ""].join("|");
+  const different = strip().filter((tile) => look(tile) !== look(gridPhotos().find((one) => one.dataset.id === tile.dataset.id)));
+  seen("same_look", different.map((tile) => tile.dataset.id), different.length === 0 && gridPhotos().length === strip().length);
+  const first = gridPhotos().find((tile) => tile.querySelector("img") !== null);
+  if (first) clickElement(first);
+  const marked = (selector: string) =>
+    [...document.querySelectorAll<HTMLElement>(`${selector} button.selected`)].map((tile) => tile.dataset.id).join();
+  seen(
+    "grid_opens_viewer",
+    [el("photo-viewer").hidden, marked("#tab-photos"), marked("#filmstrip")],
+    first !== undefined &&
+      !el("photo-viewer").hidden &&
+      marked("#tab-photos") === first.dataset.id &&
+      marked("#filmstrip") === first.dataset.id,
+  );
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  // The photo took the map to its place: the whole tour again, as after the import.
+  await sleep(700);
+  view.fitLine(panel.selected()!.line);
+  await sleep(700);
+  await until("map stands still", () => !view.map.isMoving());
+  await idle(view);
+}
+
+/**
+ * The list stays where it was while a tour is open, and "‹" brings it back.
+ * Four more tours give it something to scroll; its height is made small for
+ * that, whatever the window.
+ */
+async function listChecks(panel: ToursPanel, zip: string, report: Record<string, unknown>): Promise<void> {
+  const results: Record<string, unknown> = {};
+  report.list = results;
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const home = panel.selected()!.record.id;
+  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
+  const more: string[] = [];
+  for (let i = 0; i < 4; i++) more.push((await api.trackImportGpx(gpx, "hike"))[0]!.id);
+  await panel.refresh();
+  const list = el("track-list");
+  try {
+    await backToList();
+    results.back_shows_list = (!el("tours").hidden && el("track-detail").hidden && panel.selected() === null) || panel.selected();
+    Object.assign(list.style, { flex: "none", minHeight: "0", height: "150px" });
+    list.scrollTop = list.scrollHeight;
+    const before = list.scrollTop;
+    const rows = [...list.querySelectorAll<HTMLElement>("li[data-id]")];
+    const last = rows.at(-1)!.dataset.id!;
+    // The focus follows the user: on "‹" in the open tour, back on the tour's row in the list.
+    const focusOn = (what: string, target: () => Element | null) =>
+      until(what, () => target() !== null && document.activeElement === target(), 5_000).then(
+        () => true,
+        () => document.activeElement?.id || document.activeElement?.tagName || null,
+      );
+    await openTour(last);
+    results.focus_on_open = await focusOn("focus on back", () => el("track-back"));
+    await backToList();
+    results.focus_on_close = await focusOn("focus on the row", () => listItem("track-list", last));
+    results.list_scroll_kept = (before > 0 && list.scrollTop === before) || [before, list.scrollTop];
+  } finally {
+    list.removeAttribute("style");
+  }
+  for (const id of more) await api.trackDelete(id);
+  await panel.refresh();
+  await openTour(home);
+}
+
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
 async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, zip: string): Promise<void> {
   const kept = sessionStorage.getItem(RELOAD_KEY);
@@ -4820,6 +5953,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     report.message_second = text("message");
     report.questions = asked.slice();
     report.selected = panel.selected()?.record.name ?? null;
+    await tourViewChecks(view, panel, report);
     report.sections = document.querySelectorAll("#tab-sections li").length;
     report.rest_shown = text("tab-sections").includes(t("tours.rest"));
     // A click on a section highlights it on the map.
@@ -4840,6 +5974,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
     const photoSizeOk = await photoSizeSelfTest(view, panel, report);
     const second = await tourChecks(view, panel, notes, zip, report);
+    await listChecks(panel, zip, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];
     let yes = true;
@@ -4848,8 +5983,18 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       return yes;
     };
     const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
-    clickElement(document.getElementById("track-delete") as HTMLElement);
+    const more = document.getElementById("track-more") as HTMLElement;
+    clickElement(more);
+    const entries = [...document.querySelectorAll<HTMLElement>('.zg-menu [role="menuitem"]')];
+    report.delete_in_menu =
+      entries.some((entry) => entry.textContent === t("tracks.delete") && entry.dataset.action === "delete") &&
+      document.getElementById("track-delete") === null;
+    deleteInMenu();
     await until("tour deleted", () => listed() === 1);
+    report.back_on_list_after_delete =
+      !(document.getElementById("tours") as HTMLElement).hidden &&
+      (document.getElementById("track-detail") as HTMLElement).hidden;
+    report.menu_closed = document.querySelector(".zg-menu") === null && more.getAttribute("aria-expanded") === "false";
     report.tour_delete_asked = questions;
     // Declined, nothing of the drop goes into the tour shown before.
     await panel.select(second);
@@ -4878,6 +6023,11 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       Object.values(report.checks as object).every((result) => result === true) &&
       report.listed === true &&
       report.no_duplicate === true &&
+      Object.values(report.tour_view as object).every((result) => result === true) &&
+      Object.values(report.list as object).every((result) => result === true) &&
+      report.delete_in_menu === true &&
+      report.back_on_list_after_delete === true &&
+      report.menu_closed === true &&
       (report.questions as string[]).length === 0 &&
       photosOk &&
       notesOk &&
@@ -4943,12 +6093,12 @@ export async function runDiagnostics(
   const publishTarget = await invoke<{ address: string; key: string } | null>("selftest_publish");
   if (publishTarget) return publishSelfTest(regions, publish, publishTarget, shot !== null);
   const route = await invoke<string | null>("selftest_route");
-  if (route) await routeSelfTest(view, route, shot === null);
-  if (shot) await snapshot(view, shot.view, shot.style);
+  if (route) await routeSelfTest(view, routePanel, route, shot === null);
+  if (shot) await snapshot(view, toursPanel, shot.view, shot.style);
   const build = await invoke<string | null>("selftest_build");
   if (build) await buildSelfTest(view, build);
   const catalog = await invoke<string | null>("selftest_regions");
-  if (catalog) await regionsSelfTest(view, catalog);
+  if (catalog) await regionsSelfTest(view, regions, publish, catalog);
   if (await api.probeEnabled()) await fpsProbe(view);
   const gpx = await invoke<string | null>("selftest_gpx");
   if (gpx) await selfTest(view, gpx);

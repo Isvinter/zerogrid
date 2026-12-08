@@ -1,7 +1,9 @@
 /**
- * The "Server" part of "Karten": where Base publishes regions to, the state of
- * each installed region on the server, and the regions only the server has.
- * The rows of the region list ask `stateOf` and `element`. Rendering only.
+ * Publishing regions: where Base publishes to ("Verbindungen → Server"), the
+ * state of each installed region on the server, and the list of regions only
+ * the server has ("Nur auf dem Server", a click selects, its action stands in
+ * the bar). The rows of "Meine Karten" ask `serverState` and `note` and act
+ * through `run`. Rendering only.
  */
 import {
   api,
@@ -13,9 +15,11 @@ import {
   type PublishStatus,
   type RegionInfo,
 } from "./api";
+import { fillList, listRow, setSelected, type BarContent } from "./action-bar";
 import { bytes } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { ConnectionState } from "./settings";
+import type { ServerState } from "./ui-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -24,25 +28,34 @@ export interface PublishPanelHost {
   connectionChanged?(): void;
   /** The rows of the region list must be drawn again. */
   changed(): void;
+  /** Only the numbers of the upload of a region changed: its row and the bar follow, nothing is drawn again. */
+  progressed(id: string): void;
+  /** The bar of the selected row of "Nur auf dem Server"; `null` hides it. */
+  showBar(content: BarContent | null): void;
   confirm(text: string): Promise<boolean>;
   showError(error: unknown): void;
   /** "Konto anmelden" or "Einladung einlösen" while this computer has no account. */
   openSignIn(mode: "other" | "invite"): void;
 }
 
-/** What the row of an installed region shows of the server; see `stateOf`. */
-export interface PublishRow {
+/** What the server part of a region says; see `note`. */
+export interface PublishNote {
+  /** "Wartet …", "Auf dem Server: aktuell", what is wrong with the server; empty without an address. */
   text: string;
-  /** Uploading or waiting: building, updating and deleting the region must wait. */
-  busy: boolean;
   /** The upload in percent while it runs. */
   percent: number | null;
-  button: { label: string; run: (region: RegionInfo) => void } | null;
-  /** Why the button cannot be used (the status line), or `null`. */
-  blocked: string | null;
   /** What went wrong the last time, in German. */
   error: string | null;
+  /**
+   * Why the actions on the server cannot be used now (the server reports a
+   * problem, the region is being removed), or, while it is busy, why it
+   * cannot be cancelled; `null`: they can.
+   */
+  blocked: string | null;
 }
+
+/** The list the bar shows a row of. */
+const OWNER = "server-only";
 
 /** The German text for an error of an upload or a removal. */
 export function publishErrorText(error: CommandError): string {
@@ -86,6 +99,10 @@ export class PublishPanel {
   private readonly finishing = new Map<string, { text: string; request: number }>();
   /** Being removed from the server. */
   private readonly removing = new Set<string>();
+  /** The newest read of `refresh`, while it runs. */
+  private reading: Promise<void> | null = null;
+  /** The selected row of "Nur auf dem Server". */
+  private selected: string | null = null;
 
   /** This computer has no account yet: the server may offer to sign in. */
   private noAccount = false;
@@ -113,6 +130,24 @@ export class PublishPanel {
   /** Reads what the server has; up to about 5 s when it cannot be reached. */
   async refresh(): Promise<void> {
     const request = ++this.request;
+    const reading = this.read(request);
+    this.reading = reading;
+    try {
+      await reading;
+    } finally {
+      if (this.reading === reading) this.reading = null;
+    }
+  }
+
+  /**
+   * Reads what the server has when its state comes into sight; a read that
+   * runs already is enough, and none is started beside it.
+   */
+  refreshInSight(): Promise<void> {
+    return this.reading ?? this.refresh();
+  }
+
+  private async read(request: number): Promise<void> {
     try {
       const status = await api.publishOverview();
       if (request === this.request) this.show(status, request);
@@ -141,84 +176,76 @@ export class PublishPanel {
     return this.status !== null;
   }
 
-  /** `null` without an address: then the region list shows nothing of the server. */
-  stateOf(id: string): PublishRow | null {
+  /** What the server has of the installed region `id`, as `regionRow` reads it. */
+  serverState(id: string): ServerState {
     const status = this.status;
-    if (!status || status.address === "") return null;
-    const error = this.errors.get(id) ?? null;
-    const blocked = status.problem ? this.statusText() : null;
-    const row = (text: string, button: PublishRow["button"] = null, busy = false, percent: number | null = null) => ({
-      text,
-      busy,
-      percent,
-      button,
-      blocked: button && !busy ? blocked : null,
-      error,
-    });
-    const cancel = { label: t("publish.cancel"), run: () => void this.cancel(id) };
-    if (status.running?.region === id) {
-      const { phase, done, total } = status.running;
-      if (phase === "verifying") return row(t("publish.verifying"), null, true);
-      const percent = total > 0 ? Math.floor((done * 100) / total) : 0;
-      return row(t("publish.uploading", { percent }), cancel, true, percent);
-    }
-    if (status.queue.includes(id) || this.starting.has(id)) return row(t("publish.waiting"), cancel, true);
-    // The state from before the upload is out of date: no button until the core tells the new one.
-    const finishing = this.finishing.get(id);
-    if (finishing) return row(finishing.text);
+    if (!status || status.address === "") return "none";
+    // Ended, but the new state is not told yet: no action until it is.
+    if (this.busy(id) || this.finishing.has(id)) return "busy";
     const known = status.regions.find((region) => region.id === id);
     // Without the catalog of the server its state is not known.
-    if (!known) {
-      return row(status.problem ? this.statusText() : t("publish.state.not_published"), this.publishButton(false));
+    if (!known) return status.problem ? "unknown" : "not_published";
+    return known.state;
+  }
+
+  /** What the server part of region `id` says; see `PublishNote`. */
+  note(id: string): PublishNote {
+    const status = this.status;
+    const error = this.errors.get(id) ?? null;
+    const note = (text: string, blocked: string | null = null, percent: number | null = null) => ({
+      text,
+      percent,
+      error,
+      blocked,
+    });
+    if (!status || status.address === "") return note("");
+    if (status.running?.region === id) {
+      const { phase, done, total } = status.running;
+      if (phase === "verifying") return note(t("publish.verifying"), t("publish.verifying"));
+      const percent = total > 0 ? Math.floor((done * 100) / total) : 0;
+      return note(t("publish.uploading", { percent }), null, percent);
     }
-    const text = t(`publish.state.${known.state}`);
-    switch (known.state) {
-      case "not_published":
-        return row(text, this.publishButton(false));
-      case "current":
-        return row(text, { label: t("publish.remove"), run: (region) => void this.remove(region.id, region.name) });
-      case "server_older":
-        return row(text, { label: t("publish.update"), run: (region) => void this.start(region.id, false) });
-      case "server_newer":
-        return row(text, this.publishButton(true));
+    if (status.queue.includes(id) || this.starting.has(id)) return note(t("publish.waiting"));
+    // The state from before the upload is out of date: the text shown last, nothing to do.
+    const finishing = this.finishing.get(id);
+    if (finishing) return note(finishing.text, finishing.text);
+    const known = status.regions.find((region) => region.id === id);
+    const text = known
+      ? t(`publish.state.${known.state}`)
+      : status.problem
+        ? this.statusText()
+        : t("publish.state.not_published");
+    return note(text, this.blocked(id));
+  }
+
+  /** Runs an action of the bar or the row of `region`. */
+  run(action: "publish" | "publish_update" | "unpublish" | "cancel_publish", region: RegionInfo): void {
+    switch (action) {
+      case "publish":
+        void this.start(region.id, this.serverState(region.id) === "server_newer");
+        break;
+      case "publish_update":
+        void this.start(region.id, false);
+        break;
+      case "unpublish":
+        void this.remove(region.id, region.name);
+        break;
+      case "cancel_publish":
+        void this.cancel(region.id);
+        break;
     }
   }
 
-  /** The part of the row of `region` that tells what the server has. */
-  element(region: RegionInfo, state: PublishRow): HTMLElement {
-    const part = document.createElement("div");
-    part.className = "publish-row";
-    const text = document.createElement("div");
-    text.className = "publish-text";
-    text.textContent = state.text;
-    part.append(text);
-    if (state.percent !== null) {
-      const bar = document.createElement("progress");
-      bar.max = 100;
-      bar.value = state.percent;
-      part.append(bar);
-    }
-    // A region without files has nothing to publish.
-    if (state.button && region.size > 0) {
-      const line = document.createElement("div");
-      line.className = "row";
-      const button = document.createElement("button");
-      button.className = "publish-button";
-      button.textContent = state.button.label;
-      const run = state.button.run;
-      button.disabled = state.blocked !== null || this.removing.has(region.id);
-      if (state.blocked) button.title = state.blocked;
-      button.addEventListener("click", () => run(region));
-      line.append(button);
-      part.append(line);
-    }
-    if (state.error) {
-      const error = document.createElement("p");
-      error.className = "publish-error";
-      error.textContent = state.error;
-      part.append(error);
-    }
-    return part;
+  /** Uploading or waiting: building, updating and deleting the region must wait. */
+  private busy(id: string): boolean {
+    const status = this.status;
+    return status?.running?.region === id || status?.queue.includes(id) === true || this.starting.has(id);
+  }
+
+  /** Why nothing can be done on the server with region `id` now, or `null`. */
+  private blocked(id: string): string | null {
+    if (this.removing.has(id)) return t("publish.removing");
+    return this.status?.problem ? this.statusText() : null;
   }
 
   onProgress(progress: PublishProgress): void {
@@ -228,23 +255,14 @@ export class PublishPanel {
     status.running = progress;
     status.queue = status.queue.filter((id) => id !== progress.region);
     this.starting.delete(progress.region);
-    if (changedPhase) {
-      this.host.changed();
-      return;
-    }
     // Only the numbers changed: no new buttons under the pointer.
-    const state = this.stateOf(progress.region);
-    const item = document.querySelector<HTMLElement>(`#region-list li[data-id="${CSS.escape(progress.region)}"] .publish-row`);
-    if (!state || !item) return;
-    const text = item.querySelector(".publish-text");
-    if (text) text.textContent = state.text;
-    const bar = item.querySelector("progress");
-    if (bar && state.percent !== null) bar.value = state.percent;
+    if (changedPhase) this.host.changed();
+    else this.host.progressed(progress.region);
   }
 
   /** An entry may end after the same region was queued again: the core tells what is true now. */
   onDone(done: PublishDone): void {
-    const shown = this.stateOf(done.region)?.text ?? "";
+    const shown = this.note(done.region).text;
     this.starting.delete(done.region);
     if (!done.error) this.errors.delete(done.region);
     else if (done.error.code !== "publish_cancelled") this.errors.set(done.region, publishErrorText(done.error));
@@ -279,10 +297,6 @@ export class PublishPanel {
       this.checking = false;
       this.renderSection();
     }
-  }
-
-  private publishButton(replace: boolean): PublishRow["button"] {
-    return { label: t("publish.publish"), run: (region) => void this.start(region.id, replace) };
   }
 
   private async start(id: string, replaceNewer: boolean): Promise<void> {
@@ -369,39 +383,63 @@ export class PublishPanel {
     this.renderServerOnly();
   }
 
-  private renderServerOnly(): void {
+  /** Selects the row of "Nur auf dem Server" with `id` (`null`: none); the bar follows. */
+  select(id: string | null): void {
+    this.selected = id;
+    for (const item of document.querySelectorAll<HTMLElement>("#publish-server-only-list > li")) {
+      setSelected(item, item.dataset.id === id);
+    }
+    this.updateBar();
+  }
+
+  private serverOnly(): PublishStatus["server_only"] {
     const status = this.status;
-    const only = status && status.address !== "" ? status.server_only : [];
+    return status && status.address !== "" ? status.server_only : [];
+  }
+
+  private renderServerOnly(): void {
+    const only = this.serverOnly();
     $("publish-server-only").hidden = only.length === 0;
-    const blocked = status?.problem ? this.statusText() : null;
-    $("publish-server-only-list").replaceChildren(
-      ...only.map((region) => {
-        const item = document.createElement("li");
-        item.dataset.id = region.id;
-        const text = document.createElement("div");
-        text.className = "text";
-        const name = document.createElement("span");
-        name.className = "name";
-        name.textContent = region.name;
-        const meta = document.createElement("span");
-        meta.className = "meta";
-        meta.textContent = bytes(region.size);
-        text.append(name, meta);
-        const error = this.errors.get(region.id);
-        if (error) {
-          const line = document.createElement("span");
-          line.className = "publish-error";
-          line.textContent = error;
-          text.append(line);
-        }
-        const button = document.createElement("button");
-        button.textContent = t("publish.remove");
-        button.disabled = blocked !== null || this.removing.has(region.id);
-        if (blocked) button.title = blocked;
-        button.addEventListener("click", () => void this.remove(region.id, region.name));
-        item.append(text, button);
-        return item;
+    if (!only.some((region) => region.id === this.selected)) this.selected = null;
+    fillList(
+      $("publish-server-only-list"),
+      only.map((region) => {
+        const error = this.errors.has(region.id);
+        return listRow({
+          key: region.id,
+          title: region.name,
+          facts: bytes(region.size),
+          mark: error ? t("maps.mark.error") : undefined,
+          markDanger: error,
+          selected: this.selected === region.id,
+          onClick: () => this.select(this.selected === region.id ? null : region.id),
+        });
       }),
     );
+    this.updateBar();
+  }
+
+  private updateBar(): void {
+    const region = this.serverOnly().find((r) => r.id === this.selected);
+    if (!region) {
+      this.selected = null;
+      this.host.showBar(null);
+      return;
+    }
+    this.host.showBar({
+      owner: OWNER,
+      key: region.id,
+      title: region.name,
+      error: this.errors.get(region.id),
+      actions: [
+        {
+          id: "unpublish",
+          label: t("publish.remove"),
+          run: () => void this.remove(region.id, region.name),
+          disabled: this.blocked(region.id) ?? undefined,
+        },
+      ],
+      menu: [],
+    });
   }
 }

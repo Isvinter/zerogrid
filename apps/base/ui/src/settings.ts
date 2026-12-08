@@ -1,8 +1,11 @@
 /**
- * The top of "Einstellungen": the rows "Konto" and "Verbindungen", in the same
- * place as in Trail and Sky. Each row shows its state and opens its own section.
+ * The overviews of "Einstellungen" and "Karten": rows only, each showing its
+ * state and opening its own page. "Einstellungen": "Konto" and "Verbindungen"
+ * at the top, in the same place as in Trail and Sky, then "Spracherkennung",
+ * "Erweitert" and "Über ZeroGrid". "Karten": "Meine Karten", "Neue Karte
+ * bauen" and "Lufträume".
  */
-import { SETTINGS_ICONS } from "./icons";
+import { MAPS_ICONS, SETTINGS_ICONS } from "./icons";
 import { t } from "./i18n";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -13,20 +16,20 @@ export interface ConnectionState {
   text: string;
 }
 
+/** The pages behind the rows, in their order. */
+const PAGES = ["account", "connections", "speech", "advanced", "about"] as const;
+export type SettingsPage = (typeof PAGES)[number];
+
 export interface SettingsHost {
-  open(section: "account" | "connections"): void;
-  /** Back to the overview, from one of its sections. */
-  back(): void;
+  open(section: SettingsPage): void;
 }
 
 export class SettingsOverview {
   constructor(host: SettingsHost) {
-    $("settings-account-icon").innerHTML = SETTINGS_ICONS.account;
-    $("settings-connections-icon").innerHTML = SETTINGS_ICONS.connections;
-    $("settings-account").addEventListener("click", () => host.open("account"));
-    $("settings-connections").addEventListener("click", () => host.open("connections"));
-    $("connections-back").addEventListener("click", () => host.back());
-    $("account-section-back").addEventListener("click", () => host.back());
+    for (const page of PAGES) {
+      $(`settings-${page}-icon`).innerHTML = SETTINGS_ICONS[page];
+      $(`settings-${page}`).addEventListener("click", () => host.open(page));
+    }
     this.setAccount("");
     this.setConnections({ state: "off", text: "" }, { state: "off", text: "" });
   }
@@ -41,5 +44,38 @@ export class SettingsOverview {
     const dot = (connection: ConnectionState) => (connection.state === "on" ? "●" : "○");
     $("settings-connections-value").textContent =
       `${dot(server)} ${t("settings.connections.server")}   ${dot(share)} ${t("settings.connections.share")}`;
+  }
+
+  /** Whether speech recognition can run, or what it lacks. */
+  setSpeech(text: string): void {
+    $("settings-speech-value").textContent = text;
+  }
+
+  /** What "Erweitert" holds, or the recording that runs there. */
+  setAdvanced(text: string): void {
+    $("settings-advanced-value").textContent = text;
+  }
+}
+
+/** The pages behind the rows of "Karten", in their order. */
+const MAPS_PAGES = ["regions", "build", "airspace"] as const;
+type MapsRow = (typeof MAPS_PAGES)[number];
+export type MapsPage = `maps-${MapsRow}`;
+
+export interface MapsHost {
+  open(section: MapsPage): void;
+}
+
+export class MapsOverview {
+  constructor(host: MapsHost) {
+    for (const page of MAPS_PAGES) {
+      $(`maps-row-${page}-icon`).innerHTML = MAPS_ICONS[page];
+      $(`maps-row-${page}`).addEventListener("click", () => host.open(`maps-${page}`));
+    }
+  }
+
+  /** The value under the title of a row, e.g. "4 Regionen · 5,7 GB". */
+  set(row: MapsRow, text: string): void {
+    $(`maps-row-${row}-value`).textContent = text;
   }
 }

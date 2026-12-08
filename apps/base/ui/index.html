@@ -11,17 +11,11 @@
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
       <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
+      <button id="rail-account" class="rail-button" type="button" hidden></button>
     </nav>
     <aside id="sidebar">
       <header>
         <h1 id="view-title"></h1>
-        <div id="account-menu-box" hidden>
-          <button id="account-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-list"></button>
-          <div id="account-menu-list" role="menu" hidden>
-            <button id="account-open" type="button" role="menuitem" data-i18n="account.title"></button>
-            <button id="account-lock" type="button" role="menuitem" data-i18n="account.lock"></button>
-          </div>
-        </div>
       </header>
 
       <section id="recovery" hidden>
@@ -81,12 +75,19 @@
               <button id="route-export" data-i18n="route.export"></button>
             </div>
           </div>
-          <ul id="route-list"></ul>
+        </section>
+
+        <section>
+          <h2 data-i18n="route.list.title"></h2>
+          <ul id="route-list" class="zg-list" role="listbox" tabindex="-1"></ul>
         </section>
 
       </div>
 
       <div class="view" id="view-tours" hidden>
+        <!-- Above the list and an open tour alike, so that they stay in sight. -->
+        <ul id="flight-questions" class="questions" hidden></ul>
+        <ul id="transfer-questions" class="questions" hidden></ul>
         <section id="tours">
           <div class="row">
             <button id="flight-add" type="button" data-i18n="flights.add"></button>
@@ -144,21 +145,25 @@
               <button id="flight-start-save" type="submit" data-i18n="flights.start.save"></button>
             </form>
           </div>
-          <ul id="flight-questions" class="questions" hidden></ul>
-          <ul id="transfer-questions" class="questions" hidden></ul>
-          <ul id="track-list"></ul>
+          <ul id="track-list" class="zg-list" role="listbox" tabindex="-1"></ul>
         </section>
 
         <section id="track-detail" hidden>
-          <input id="track-name" type="text" />
-          <dl id="track-stats" class="stats"></dl>
-          <p id="track-dem-hint" class="hint"></p>
-          <div class="row">
-            <button id="track-export" data-i18n="tracks.export"></button>
-            <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
-          </div>
-          <div class="tabs" role="tablist">
+          <header class="tour-head">
+            <button id="track-back" class="zg-back" type="button" data-i18n="tours.back"></button>
+            <input id="track-name" type="text" />
+            <button id="track-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
+          </header>
+          <p id="track-subtitle"></p>
+          <div id="track-tiles" class="zg-tiles"></div>
+          <details id="track-all">
+            <summary data-i18n="tours.all_values"></summary>
+            <dl id="track-stats" class="stats"></dl>
+            <p id="track-dem-hint" class="hint"></p>
+          </details>
+          <div class="tabs zg-seg" role="tablist">
             <button id="tab-button-logbook" type="button" role="tab" data-tab="logbook" data-i18n="tours.tab.logbook"></button>
+            <button id="tab-button-photos" type="button" role="tab" data-tab="photos" data-i18n="tours.tab.photos"></button>
             <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
             <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
           </div>
@@ -233,6 +238,7 @@
               </div>
             </div>
           </div>
+          <div id="tab-photos" class="tab photo-grid" role="tabpanel" hidden></div>
           <div id="tab-notes" class="tab" role="tabpanel">
             <ul id="note-list"></ul>
             <p id="note-none" class="hint" data-i18n="notes.none"></p>
@@ -248,36 +254,48 @@
             <button id="note-new" type="button" data-i18n="notes.new"></button>
           </div>
           <ul id="tab-sections" class="tab" role="tabpanel" hidden></ul>
+          <footer class="tour-foot">
+            <button id="track-export" type="button" data-i18n="tracks.export"></button>
+          </footer>
         </section>
 
       </div>
 
       <div class="view" id="view-maps" hidden>
-        <section id="regions-section">
-          <h2 data-i18n="maps.regions"></h2>
-          <div id="build">
-            <h3 data-i18n="maps.build.title"></h3>
-            <div class="row">
-              <button id="build-pick" data-i18n="maps.build.pick"></button>
-            </div>
-            <label class="stacked">
-              <span data-i18n="maps.build.name"></span>
-              <input id="build-name" type="text" />
-            </label>
-            <label class="stacked">
-              <span data-i18n="maps.build.template"></span>
-              <select id="build-template" autocomplete="off">
-                <option value="outdoor" data-i18n="maps.template.outdoor"></option>
-                <option value="urlaub" data-i18n="maps.template.urlaub"></option>
-              </select>
-            </label>
-            <p id="build-template-hint" class="hint"></p>
-            <p id="build-estimate" class="hint"></p>
-            <div class="row">
-              <button id="build-start" class="primary" data-i18n="maps.build.start"></button>
-            </div>
-            <p id="build-hint" class="hint"></p>
-          </div>
+        <div class="zg-group" id="maps-overview">
+          <button id="maps-row-regions" class="zg-row" type="button">
+            <span class="zg-row-icon" id="maps-row-regions-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="maps.row.regions"></span>
+              <span class="zg-row-value" id="maps-row-regions-value"></span>
+            </span>
+          </button>
+          <button id="maps-row-build" class="zg-row" type="button">
+            <span class="zg-row-icon" id="maps-row-build-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="maps.row.build"></span>
+              <span class="zg-row-value" id="maps-row-build-value"></span>
+            </span>
+          </button>
+          <button id="maps-row-airspace" class="zg-row" type="button">
+            <span class="zg-row-icon" id="maps-row-airspace-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="maps.row.airspace"></span>
+              <span class="zg-row-value" id="maps-row-airspace-value"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div class="view" id="view-maps-regions" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <ul id="region-list" class="zg-list" role="listbox" tabindex="-1" aria-labelledby="view-title"></ul>
+        <div id="publish-server-only" hidden>
+          <h2 id="publish-server-only-title" class="zg-group-title" data-i18n="publish.server_only"></h2>
+          <ul id="publish-server-only-list" class="zg-list" role="listbox" tabindex="-1" aria-labelledby="publish-server-only-title"></ul>
+        </div>
+        <details id="catalog">
+          <summary data-i18n="maps.catalog.title"></summary>
           <label class="stacked">
             <span data-i18n="maps.catalog"></span>
             <input id="catalog-source" type="text" spellcheck="false" />
@@ -287,15 +305,38 @@
             <button id="catalog-apply" data-i18n="maps.catalog.apply"></button>
           </div>
           <p id="catalog-hint" class="hint"></p>
-          <ul id="region-list"></ul>
-          <div id="publish-server-only" hidden>
-            <h3 data-i18n="publish.server_only"></h3>
-            <ul id="publish-server-only-list"></ul>
-          </div>
-        </section>
+        </details>
+      </div>
 
+      <div class="view" id="view-maps-build" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="build">
+          <div class="row">
+            <button id="build-pick" data-i18n="maps.build.pick"></button>
+          </div>
+          <label class="stacked">
+            <span data-i18n="maps.build.name"></span>
+            <input id="build-name" type="text" />
+          </label>
+          <label class="stacked">
+            <span data-i18n="maps.build.template"></span>
+            <select id="build-template" autocomplete="off">
+              <option value="outdoor" data-i18n="maps.template.outdoor"></option>
+              <option value="urlaub" data-i18n="maps.template.urlaub"></option>
+            </select>
+          </label>
+          <p id="build-template-hint" class="hint"></p>
+          <p id="build-estimate" class="hint"></p>
+          <div class="row">
+            <button id="build-start" class="primary" data-i18n="maps.build.start"></button>
+          </div>
+          <p id="build-hint" class="hint"></p>
+        </section>
+      </div>
+
+      <div class="view" id="view-maps-airspace" hidden>
+        <button class="zg-back" data-back type="button"></button>
         <section id="airspace-section">
-          <h2 data-i18n="airspace.title"></h2>
           <div id="airspace-countries"></div>
           <div class="row">
             <button id="airspace-update" class="primary" data-i18n="airspace.load"></button>
@@ -305,7 +346,6 @@
           <p class="hint" data-i18n="airspace.hint"></p>
           <p class="hint" data-i18n="airspace.source"></p>
         </section>
-
       </div>
 
       <div class="view" id="view-settings" hidden>
@@ -325,8 +365,50 @@
             </span>
           </button>
         </div>
+        <div class="zg-group" id="settings-more">
+          <button id="settings-speech" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-speech-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.speech"></span>
+              <span class="zg-row-value" id="settings-speech-value"></span>
+            </span>
+          </button>
+          <button id="settings-advanced" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-advanced-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.advanced"></span>
+              <span class="zg-row-value" id="settings-advanced-value"></span>
+            </span>
+          </button>
+          <button id="settings-about" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-about-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.about"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div class="view" id="view-speech" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="speech">
+          <p id="speech-status" class="hint"></p>
+          <p id="speech-help" class="hint" data-i18n="speech.help" hidden></p>
+          <div class="row">
+            <button id="whisper-download" type="button" data-i18n="speech.download" hidden></button>
+            <button id="whisper-cancel" type="button" data-i18n="speech.cancel" hidden></button>
+            <span id="whisper-progress" role="status" hidden></span>
+          </div>
+          <label class="field">
+            <span data-i18n="speech.language"></span>
+            <select id="whisper-language"></select>
+          </label>
+        </section>
+      </div>
+
+      <div class="view" id="view-advanced" hidden>
+        <button class="zg-back" data-back type="button"></button>
         <section id="tools">
-          <h2 data-i18n="settings.tools"></h2>
           <div class="group">
             <h2 data-i18n="recording.title"></h2>
             <label class="field">
@@ -358,34 +440,20 @@
           </div>
 
         </section>
+      </div>
 
-        <section id="speech">
-          <h2 data-i18n="speech.title"></h2>
-          <p id="speech-status" class="hint"></p>
-          <p id="speech-help" class="hint" data-i18n="speech.help" hidden></p>
-          <div class="row">
-            <button id="whisper-download" type="button" data-i18n="speech.download" hidden></button>
-            <button id="whisper-cancel" type="button" data-i18n="speech.cancel" hidden></button>
-            <span id="whisper-progress" role="status" hidden></span>
-          </div>
-          <label class="field">
-            <span data-i18n="speech.language"></span>
-            <select id="whisper-language"></select>
-          </label>
-        </section>
-
-        <details id="about">
-          <summary data-i18n="about.title"></summary>
+      <div class="view" id="view-about" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="about">
           <p class="hint" data-i18n="about.data"></p>
           <ul id="about-attribution"></ul>
           <p class="hint" data-i18n="about.software"></p>
           <p class="hint" data-i18n="about.slope"></p>
-        </details>
-
+        </section>
       </div>
 
       <div class="view" id="view-connections" hidden>
-        <button id="connections-back" class="zg-back" type="button" data-i18n="settings.back"></button>
+        <button id="connections-back" class="zg-back" data-back type="button"></button>
         <div class="zg-card" id="connection-server">
           <h2 class="zg-card-title" data-i18n="connections.server.title"></h2>
           <p class="zg-card-text" data-i18n="connections.server.text"></p>
@@ -414,6 +482,7 @@
           <p id="share-state" class="zg-status" data-state="off" role="status"></p>
           <div class="zg-card-actions">
             <button id="pair-open" class="zg-btn primary" type="button" data-i18n="pair.open" hidden></button>
+            <p id="pair-open-hint" class="hint" data-i18n="pair.open.hint"></p>
           </div>
           <div id="share">
             <label class="check share-switch">
@@ -453,7 +522,7 @@
       </div>
 
       <div class="view" id="view-account" hidden>
-        <button id="account-section-back" class="zg-back" type="button" data-i18n="settings.back"></button>
+        <button id="account-section-back" class="zg-back" data-back type="button"></button>
         <section id="account-panel">
           <p id="account-notice" hidden></p>
           <p id="account-line"></p>
@@ -463,16 +532,21 @@
           <p id="account-devices-error" class="hint" hidden></p>
           <div class="row">
             <button id="account-add-device" type="button" data-i18n="account.add_device"></button>
+            <p id="account-add-device-hint" class="hint" data-i18n="account.add_device.hint"></p>
           </div>
           <div id="account-device-code" hidden>
+            <h3 id="account-device-code-title" data-i18n="account.device_code.title"></h3>
+            <p id="account-device-code-purpose" class="hint" data-i18n="account.device_code.purpose"></p>
             <div id="account-device-qr"></div>
             <code id="account-device-code-text"></code>
             <p class="hint" data-i18n="account.device_code.valid"></p>
+            <p id="account-device-code-other" class="hint" data-i18n="account.device_code.other"></p>
             <button id="account-device-code-close" type="button" data-i18n="account.device_code.close"></button>
           </div>
           <div class="row">
             <button id="account-change-password" type="button" data-i18n="account.change_password"></button>
             <button id="account-remove" type="button" data-i18n="account.remove"></button>
+            <button id="account-lock" type="button" data-i18n="account.lock"></button>
           </div>
           <div id="account-password-form" hidden>
             <label class="stacked">
@@ -496,8 +570,10 @@
         </section>
       </div>
 
+      <div id="action-bar" hidden></div>
       <p id="message" role="status"></p>
     </aside>
+    <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <div id="main-column">
       <div id="map-wrap">
         <main id="map"></main>
@@ -574,6 +650,7 @@
     </div>
     <dialog id="pair-dialog" aria-labelledby="pair-title">
       <h2 id="pair-title" data-i18n="pair.title"></h2>
+      <p id="pair-purpose" data-i18n="pair.purpose"></p>
       <div id="pair-code">
         <p id="pair-steps" data-i18n="pair.steps"></p>
         <div id="pair-qr"></div>
@@ -586,6 +663,7 @@
         <button id="pair-renew" data-i18n="pair.renew"></button>
       </div>
       <p id="pair-done" hidden><span id="pair-done-text"></span></p>
+      <p id="pair-other" class="hint" data-i18n="pair.other"></p>
       <div class="row dialog-buttons">
         <button id="pair-close" data-i18n="pair.close"></button>
       </div>

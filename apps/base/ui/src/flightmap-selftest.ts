@@ -5,7 +5,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "./api";
-import { checksInto, clickElement, openView, sleep, text, until } from "./diagnostics";
+import { checksInto, clickElement, openTour, openView, sleep, text, until } from "./diagnostics";
 import type { AirspacePanel } from "./airspace";
 import { AUTO_CASES, autoStyle } from "./flight-map";
 import { t } from "./i18n";
@@ -50,8 +50,7 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, dir }:
   };
   const flightIds = async () => (await api.toursOverview()).flights.map((flight) => flight.id);
   const select = async (id: string) => {
-    const row = document.querySelector<HTMLElement>(`#track-list li[data-id="${id}"] .name`)!;
-    clickElement(row);
+    await openTour(id);
     await until("flight shown", () => tours.selected()?.record.id === id);
   };
   const importFlight = async (path: string) => {
@@ -76,7 +75,10 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, dir }:
       if (el<HTMLInputElement>("airspace-toggle").checked) throw new Error("airspaces were on at the start");
       clickElement(el("airspace-toggle"));
       await until("hint", () => !el("airspace-none").hidden, 5000);
-      return el("airspace-load") !== null;
+      // The link leads to the page of the airspaces.
+      clickElement(el("airspace-load"));
+      await until("airspace page", () => !el("view-maps-airspace").hidden, 5000);
+      return text("view-title") === t("title.maps-airspace");
     });
 
     await invoke("selftest_flightmap_prepare", { fixtures: dir });

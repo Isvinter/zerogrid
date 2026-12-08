@@ -1,6 +1,6 @@
 /**
- * Accounts in Base: the sign-in page over everything (`AccountGate`), the
- * user's menu and the section "Konto" (`AccountPanel`). The core decides;
+ * Accounts in Base: the sign-in page over everything (`AccountGate`) and
+ * the section "Konto" (`AccountPanel`). The core decides;
  * the page shows what it says. Passwords and codes are taken out of their
  * fields with every try, live only as long as that try, and are never logged.
  */
@@ -494,11 +494,9 @@ export class AccountGate {
   }
 }
 
-// --- the user's menu and the section "Konto" --------------------------------------
+// --- the section "Konto" ----------------------------------------------------------
 
 export interface AccountPanelHost {
-  /** Shows the section "Konto". */
-  openSection(): void;
   /** "Abmelden": saves what the page still holds and locks. */
   lock(): Promise<void>;
   /** Saves what the page still holds, before the account is removed; never fails. */
@@ -525,7 +523,7 @@ function date(ms: number): string {
 /** An address as people write it: without the slash at the end. */
 const shortAddress = (address: string) => address.replace(/\/$/, "");
 
-/** The user's menu (name, "Konto", "Abmelden") and the section "Konto". */
+/** The section "Konto", with "Abmelden"; the rail shows who is signed in. */
 export class AccountPanel {
   private overview: AccountOverview | null = null;
   /** How the open account was unlocked, if that is worth telling. */
@@ -539,22 +537,7 @@ export class AccountPanel {
   private removeOpened = 0;
 
   constructor(private readonly host: AccountPanelHost) {
-    $("account-menu").addEventListener("click", () => this.toggleMenu());
-    $("account-open").addEventListener("click", () => {
-      this.toggleMenu(false);
-      this.host.openSection();
-      void this.refresh();
-    });
-    $("account-lock").addEventListener("click", () => {
-      this.toggleMenu(false);
-      void this.host.lock();
-    });
-    document.addEventListener("click", (e) => {
-      if (e.target instanceof Node && !$("account-menu-box").contains(e.target)) this.toggleMenu(false);
-    });
-    $("account-menu-box").addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this.toggleMenu(false);
-    });
+    $("account-lock").addEventListener("click", () => void this.host.lock());
     $("account-add-device").addEventListener("click", () => void this.addDevice());
     $("account-device-code-close").addEventListener("click", () => this.closeCode());
     $("account-change-password").addEventListener("click", () => this.showPasswordForm(true));
@@ -585,7 +568,7 @@ export class AccountPanel {
     await this.refreshDevices();
   }
 
-  /** Whose account the menu and the section show; nothing of another one stays. */
+  /** Whose account the section shows; nothing of another one stays. */
   apply(overview: AccountOverview): void {
     const before = this.overview?.current?.user_id ?? null;
     const now = overview.current?.user_id ?? null;
@@ -601,24 +584,14 @@ export class AccountPanel {
       $("account-devices-error").hidden = true;
       this.say("");
     }
-    const current = overview.current;
-    $("account-menu-box").hidden = overview.state !== "signed_in" || current === null;
-    if (!current) this.toggleMenu(false);
-    $("account-menu").textContent = current?.display ?? "";
-    $("account-menu").setAttribute("aria-label", t("account.menu", { name: current?.display ?? "" }));
     this.render();
-    if (before !== now && current && !$("view-account").hidden) void this.refreshDevices();
+    if (before !== now && overview.current && !$("view-account").hidden) void this.refreshDevices();
   }
 
   /** Told by the sign-in page; `null`: nothing to tell. */
   setUnlocked(how: Unlocked | null, user: string): void {
     this.notice = how === null ? null : { how, user };
     this.render();
-  }
-
-  private toggleMenu(open = $("account-menu-list").hidden): void {
-    $("account-menu-list").hidden = !open;
-    $("account-menu").setAttribute("aria-expanded", String(open));
   }
 
   private render(): void {
