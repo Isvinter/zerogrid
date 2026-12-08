@@ -48,6 +48,8 @@ private struct RootView: View {
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
                 sheet: sheet, trip: trip, start: start)
                 .onChange(of: scenePhase) { scene in
+                    // The compass of the cone runs only while the map is on screen.
+                    controller.setMapVisible(scene == .active)
                     switch scene {
                     case .active:
                         sync.enteredForeground()
@@ -78,9 +80,10 @@ private struct RootView: View {
                 replay = try? GPXReplay(contentsOf: URL(fileURLWithPath: path), speedUp: start.options.replaySpeed ?? 10)
             }
             let location = LocationService(core: start.host.core, manager: replay)
+            let heading: HeadingProviding? = start.options.fakeHeading.map { FakeHeading(degrees: $0) }
             let map = MapController(
                 core: start.host.core, location: location, bounds: start.bounds, zoom: start.options.startZoom ?? 11,
-                centre: start.options.startCenter)
+                centre: start.options.startCenter, heading: heading)
             let plan = PlanController(core: start.host.core, map: map)
             plan.failPlansAfter = start.options.failPlansAfter
             // Runs no round before it knows the network and the app is in the foreground.
@@ -221,7 +224,10 @@ private struct RootView: View {
                 sheet, trip)
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it.
-            if scenePhase != .background { sync.enteredForeground() }
+            if scenePhase != .background {
+                sync.enteredForeground()
+                map.setMapVisible(true)
+            }
         case .failure(let error):
             phase = .failed(describe(error))
         }

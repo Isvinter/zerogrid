@@ -324,6 +324,7 @@ private struct SelfTestStatus: View {
             parts.append("guide=off")
         }
         parts.append("following=\(guide.following ? 1 : 0)")
+        parts.append("heading=\(controller.headingOnMap.map { String(format: "%.0f", $0) } ?? "-")")
         parts.append("mode=\(plan.mode.rawValue)")
         parts.append("sheet=\(sheet.step.name)")
         parts.append("section=\(tracks.selectedSection?.status ?? "-")")
