@@ -61,6 +61,12 @@ test("regionRow table", () => {
   });
 });
 
+test("regionRow update_available while published", () => {
+  assert.deepEqual(row({ state: "update_available", server: "busy", buildable: true }), {
+    mark: "update_available", inRow: "cancel_publish", primary: "show", actions: [], menu: ["hide"],
+  });
+});
+
 test("regionRow special cases", () => {
   const u = row({ state: "update_available", server: "not_published", buildable: true });
   assert.equal(u.menu[0], "rebuild");
@@ -89,6 +95,10 @@ test("regionRow invariants over all inputs", () => {
         });
         const all = [v.inRow, v.primary, ...v.actions, ...v.menu].filter(Boolean);
         assert.ok(v.actions.length <= 2);
+        if (server === "busy" && !(bits & 8) && (state === "installed" || state === "update_available")) {
+          const banned = ["update", "rebuild", "delete", "publish", "publish_update", "unpublish"];
+          for (const x of all) assert.ok(!banned.includes(x), JSON.stringify([state, bits, v]));
+        }
         assert.ok(!v.actions.includes("delete"));
         assert.notEqual(v.primary, "delete");
         assert.equal(new Set(all).size, all.length, JSON.stringify([state, server, bits, v]));

@@ -125,8 +125,8 @@ export function regionRow(i: RegionRowInput): RegionRowView {
     return {
       mark,
       inRow: "cancel_publish",
-      primary: update ? "update" : "show",
-      actions: update ? ["show"] : [],
+      primary: "show",
+      actions: [],
       menu: [toggle],
     };
   }
