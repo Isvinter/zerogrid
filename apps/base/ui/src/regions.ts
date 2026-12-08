@@ -328,7 +328,6 @@ export class RegionsPanel {
     await this.refresh();
   }
 
-
   /** Shows or hides an installed region; the map and search follow via `refresh`. */
   private async setEnabled(region: RegionInfo, enabled: boolean): Promise<void> {
     try {
@@ -344,14 +343,17 @@ export class RegionsPanel {
     return $<HTMLSelectElement>("build-template").value === "urlaub" ? "urlaub" : "outdoor";
   }
 
+  /** "Bauen nicht möglich, es fehlt …", or `null` if nothing is missing (or not known yet). */
+  private missingText(): string | null {
+    if (!this.status || this.status.missing.length === 0) return null;
+    return t("maps.build.missing", { list: this.status.missing.map(missingName).join(", ") });
+  }
+
   /** Why no build can start now, or `null`. */
   private buildBlocked(): string | null {
     if (this.building !== null) return t("maps.build.busy");
     if (this.status === null) return t("maps.build.checking");
-    if (this.status.missing.length > 0) {
-      return t("maps.build.missing", { list: this.status.missing.map(missingName).join(", ") });
-    }
-    return null;
+    return this.missingText();
   }
 
   private canBuild(): boolean {
@@ -366,13 +368,12 @@ export class RegionsPanel {
     $<HTMLButtonElement>("build-start").disabled =
       !this.canBuild() || this.area === null || name === "" || this.estimate === null;
     $("build-hint").textContent =
-      this.status && this.status.missing.length > 0
-        ? t("maps.build.missing", { list: this.status.missing.map(missingName).join(", ") })
-        : !this.selecting
-          ? ""
-          : this.area === null
-            ? t(this.view.isDrawingArea() ? "maps.build.pick_second" : "maps.build.pick_hint")
-            : [t("maps.build.adjust_hint"), name === "" ? t("maps.build.name_hint") : ""].join(" ").trim();
+      this.missingText() ??
+      (!this.selecting
+        ? ""
+        : this.area === null
+          ? t(this.view.isDrawingArea() ? "maps.build.pick_second" : "maps.build.pick_hint")
+          : [t("maps.build.adjust_hint"), name === "" ? t("maps.build.name_hint") : ""].join(" ").trim());
   }
 
   // --- the list ---------------------------------------------------------------

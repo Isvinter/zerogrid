@@ -46,10 +46,32 @@ cargo run --release -p zerogrid-base
 cargo run --release -p zerogrid-base --no-default-features   # ohne Valhalla
 ```
 
-Nach Änderungen am Frontend `pnpm build` wiederholen.
+Nach Änderungen am Frontend `pnpm build` wiederholen. Die rechenbaren Teile der Oberfläche
+(Breite der Seitenleiste, Marke und Aktionen einer Region) prüft ohne Bauen und ohne Fenster:
 
-In der App wählt die Leiste links einen von vier Bereichen; Base merkt sich den zuletzt
-gewählten. Die Karte gehört allen Bereichen: geplante Route und laufende Aufzeichnung sind
+```sh
+node --test apps/base/ui/tests/*.test.mjs
+```
+
+In der App wählt die Leiste links einen von vier Bereichen, jeder mit Symbol und Namen
+(„Einstellungen“ heißt dort „Einstell.“, wenn das ganze Wort unter dem Symbol keinen Platz hat).
+Base startet immer mit „Touren“. Unter „Einstellungen“ steht in der Leiste der Name der
+angemeldeten Person; ein Klick darauf öffnet **Einstellungen → Konto**, dort steht auch
+„Abmelden“. „Karten“ und „Einstellungen“ sind Übersichten aus Zeilen; jede Zeile
+öffnet ihre Seite, „‹ Karten“ bzw. „‹ Einstellungen“ führt zurück.
+
+Die Seitenleiste lässt sich an ihrem rechten Rand ziehen, zwischen 280 px und der halben
+Fensterbreite (mit dem Rand im Fokus auch mit den Pfeiltasten, `Home` stellt zurück). Ein
+Doppelklick auf den Rand stellt die Standardbreite von 340 px her; Base merkt sich die Breite.
+Je Ansicht ist höchstens ein Knopf grün hinterlegt: die Hauptaktion.
+
+**Listen** (Regionen, Routen): Ein Klick wählt eine Zeile, unten in der Seitenleiste erscheint
+dann eine Leiste mit ihrem Namen, der Hauptaktion, bis zu zwei weiteren Aktionen und „⋯“ für
+Seltenes und Löschen. Ein zweiter Klick auf die Zeile oder `Escape` nimmt die Auswahl zurück.
+Was gerade läuft (Laden, Hochladen, Bauen), zeigt seinen Fortschritt mit „Abbrechen“ in der
+Zeile selbst. Touren und Flüge sind die Ausnahme: Ein Klick öffnet sie.
+
+Die Karte gehört allen Bereichen: geplante Route und laufende Aufzeichnung sind
 überall zu sehen, Suchtreffer nur in „Planen“, die Tracks der gewählten und der angehakten
 Touren nur in „Touren“.
 Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links auf der Karte.
@@ -58,33 +80,45 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   setzen“, in die Karte klicken (siehe [Routenplanung](#routenplanung)). Wer den Bereich
   verlässt, beendet das Setzen von Wegpunkten.
 - **Touren** – Liste (neueste zuerst; Häkchen blenden weitere Touren auf der Karte
-  ein: die gewählte ist violett, die anderen haben andere Farben, alle einen weißen Rand), Statistik, Abschnitte (ein Klick hebt sie auf der Karte hervor), Umbenennen,
-  GPX-Export, Löschen. „Importieren …“ oder Dateien auf das Fenster ziehen: Tourpakete aus
+  ein: die gewählte ist violett, die anderen haben andere Farben, alle einen weißen Rand). Ein
+  Klick öffnet die Tour an Stelle der Liste: oben „‹“ (zurück zur Liste), der Name (zum
+  Umbenennen hineinklicken) und „⋯“ mit „Löschen“; darunter Art · Datum · Person (bei Flügen
+  der Pilot, sonst das angemeldete Konto), vier Kacheln mit Strecke, Aufstieg, Dauer und Tempo
+  (bei Flügen Flugzeit, Höchster Punkt, Höhenunterschied, Strecke), eingeklappt „Alle Werte“,
+  die Reiter **Fotos (n)**, **Notizen** und **Abschnitte** (ein Klick hebt einen Abschnitt auf
+  der Karte hervor; bei Flügen steht **Flugbuch** davor) und unten „Als GPX exportieren …“.
+  Rückfragen zu empfangenen Touren und zu Flügen stehen über der Liste und über einer offenen
+  Tour. „Importieren …“ oder Dateien auf das Fenster ziehen: Tourpakete aus
   Trail (ZIP), GPX-Dateien und Fotos in die gewählte Tour. Ein zweiter Import desselben Pakets
   übernimmt nur neue Fotos und Notizen. Die Fotos aller angezeigten Touren (der gewählten und der
   angehakten) stehen als Pins auf der Karte (die Fotos einer Pause an einem Pin, nahe Pins je
   nach Zoom zusammengefasst; die Maus über einem Pin zeigt Vorschaubilder),
-  die der gewählten Tour auch im Filmstreifen unter der Karte. Ein Klick öffnet das Foto groß
+  die der gewählten Tour auch im Filmstreifen unter der Karte und im Reiter „Fotos“. Ein Klick öffnet das Foto groß
   rechts neben der Karte; die Pfeile oder die Pfeiltasten blättern, Escape schließt, der
   Papierkorb löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
   und bearbeiten (siehe [Touren](#touren)). Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
   Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
   Auch die Flüge stehen hier: IGC-Dateien importieren, Flüge von Hand eintragen, nach „Flüge“ und
   Zeitraum filtern, Summe ansehen (siehe [Flugbuch](#flugbuch)).
-- **Karten** – neue Region auf der Karte wählen und bauen, Katalog einstellen, Regionen
-  herunterladen, anzeigen und löschen (siehe [Offline-Karten](#offline-karten)), Regionen
-  auf den eigenen Server veröffentlichen (siehe
+- **Karten** – drei Zeilen: **Meine Karten** (Regionen herunterladen, anzeigen, aus- und
+  einblenden, löschen, auf den eigenen Server veröffentlichen; darunter „Nur auf dem Server“ und
+  eingeklappt der Katalog), **Neue Karte bauen** (Gebiet auf der Karte wählen, Vorlage, bauen)
+  und **Lufträume** (siehe [Offline-Karten](#offline-karten) und
   [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)).
 - **Einstellungen** – oben **Konto** und **Verbindungen**, an derselben Stelle wie in Trail und
   Sky. „Verbindungen“ hat zwei Karten: **Server** (Adresse, Schlüssel, Zustand) und **Geräte im
   Heimnetz** (Freigabe, „Gerät verbinden“, gekoppelte Geräte; siehe
   [Im Heimnetz freigeben](#im-heimnetz-freigeben)). Jede Karte sagt in einem Satz, wofür sie da
-  ist, und zeigt ihren Zustand („● verbunden“, „○ nicht verbunden“).
+  ist, und zeigt ihren Zustand („● verbunden“, „○ nicht verbunden“). Es gibt zwei Codes zum
+  Scannen: „Gerät verbinden“ („im Heimnetz, ohne Server“) und unter **Konto** „Gerät
+  hinzufügen“ („am Konto, über den Server“); jeder Dialog sagt im ersten Satz, wofür sein Code
+  ist, und nennt am Ende den anderen.
 - **Einstellungen → Erweitert**
   - **Aufzeichnung → Start / Pause / Fortsetzen / Stopp.** Jeder Punkt wird sofort
     gespeichert. Wird die App während einer Aufzeichnung beendet, bietet sie beim nächsten
     Start „Fortsetzen“ oder „Abschließen“ an. Solange eine Aufzeichnung läuft oder
-    unterbrochen ist, trägt das Symbol der Einstellungen einen Punkt.
+    unterbrochen ist, trägt das Symbol der Einstellungen einen Punkt, und die Zeile
+    „Erweitert“ sagt es.
   - **Position → „GPX-Simulation …“** spielt eine GPX-Datei als GPS-Empfänger ab (1× bis
     100×). Beispiele liegen in `fixtures/gpx/real/`.
 - **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
@@ -118,27 +152,27 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_FPS_PROBE=1` | bewegt die Karte 10 s, gibt Bildraten als JSON aus, beendet die App |
 | `OUTDOOR_STARTUP_PROBE=1` | gibt aus, wann die Seite bereit und die Karte gezeichnet war, beendet die App |
 | `OUTDOOR_SELFTEST=<datei.gpx>` | bedient die Oberfläche selbst unter **Einstellungen → Erweitert** (Simulation, Start, Pause, Fortsetzen, Stopp, der Wert der Zeile „Erweitert“), gibt das Ergebnis als JSON aus, beendet die App; `OUTDOOR_SELFTEST_SPEED=<faktor>` stellt das Tempo der Simulation ein (Standard 100) |
-| `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, die Breite der Seitenleiste (Ziehen am Rand mit Grenzen, Loslassen über der Karte, Doppelklick, Pfeiltasten und `Home`, gespeichert, ein ungültiger gespeicherter Wert nach dem Neuladen), gibt das Ergebnis als JSON aus, beendet die App |
-| `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, Farben und Rand der Touren und die Legende, die Größe der Fotoansicht (auch nach dem Neuladen der Seite), löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz), aber nur, wenn `OUTDOOR_WHISPER_MODEL_URL` auf einen (langsamen) Testserver auf diesem Rechner zeigt (`127.0.0.1`, `[::1]` oder `localhost`). Sonst lädt er nichts, meldet `skipped` und prüft, dass „Transkribieren“ ausgegraut ist. **Dieser Test ändert und löscht Touren.** Er läuft deshalb nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört (auch nicht über Links). Sonst meldet die App `ok: false` mit dem Grund und beendet sich mit Code 1, bevor sie Daten öffnet, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" …` |
+| `OUTDOOR_SELFTEST_SHELL=1` | öffnet jeden Bereich über die Leiste, prüft Anzeige und Layout, dass die Karte dem aktiven Bereich gehört (Wegpunkte, Gebietswahl, Suchtreffer, Track), das Kartenmenü und den Kontrast, die Breite der Seitenleiste (Ziehen am Rand mit Grenzen, Loslassen über der Karte, Doppelklick, Pfeiltasten und `Home`, gespeichert, ein ungültiger gespeicherter Wert nach dem Neuladen), die Beschriftung der Leiste, die drei Zeilen von „Karten“ mit ihren Unterseiten und „‹ Karten“, dass Base mit „Touren“ startet, je Bereich und Unterseite höchstens eine Hauptaktion in Akzent (`primary_per_view`, ohne „Konto“) und kein Layoutfehler bei 280 px, 340 px und halber Fensterbreite, eingestellt durch Ziehen am Rand (`layout_at_widths`), gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_TOURS=<tourpaket.zip>` | importiert das Tourpaket in „Touren“ zweimal, prüft Liste (keine Verdopplung, keine Rückfrage), die offene Tour an Stelle der Liste (Zeile unter dem Namen, vier Kacheln, „Alle Werte“, Reiter „Fotos (n)“ mit Raster in drei Spalten und „+ Foto hinzufügen“, keine Hauptaktion in Akzent, „‹“ zurück), Abschnitte mit Pause, Hervorhebung, Linie auf der Karte und dass sie in „Planen“ verschwindet, Filmstreifen, Foto-Pins (Pause als ein Pin, Zusammenfassen beim Herauszoomen, auch nach Wechsel des Kartenstils), große Fotoansicht neben der Karte mit Blättern, Hover-Fenster mit echter Maus, Löschen eines Fotos und die Tasten, Notizen (Liste, Pins, Abspielen, Transkribieren, „Audio löschen“, neue Notiz, Speichern, Löschen) und „Spracherkennung“, Farben und Rand der Touren und die Legende, die Größe der Fotoansicht (auch nach dem Neuladen der Seite), löscht die Tour und legt sie nach der Rückfrage neu an, gibt das Ergebnis als JSON aus, beendet die App (z. B. `fixtures/tours/zugspitze-mini.zip`). Dazu gehört `OUTDOOR_WHISPER=apps/base/src-tauri/tests/fixtures/fake-whisper.sh` und eine leere Datei `models/ggml-large-v3-turbo.bin` im Datenordner. Mit `OUTDOOR_WHISPER=/nonexistent` prüft der Test stattdessen, dass „Transkribieren“ ausgegraut ist und die Einstellungen den Grund nennen. Ohne Modelldatei lädt er das Modell über die Einstellungen (einmal abgebrochen, einmal ganz), aber nur, wenn `OUTDOOR_WHISPER_MODEL_URL` auf einen (langsamen) Testserver auf diesem Rechner zeigt (`127.0.0.1`, `[::1]` oder `localhost`). Sonst lädt er nichts, meldet `skipped` und prüft, dass „Transkribieren“ ausgegraut ist. **Dieser Test ändert und löscht Touren.** Er läuft deshalb nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört (auch nicht über Links). Sonst meldet die App `ok: false` mit dem Grund und beendet sich mit Code 1, bevor sie Daten öffnet, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" …` |
 | `OUTDOOR_SELFTEST_CLOSE=<tourpaket.zip>;<modus>` | tippt in eine Notiz und schließt sofort das Fenster; die App muss sich selbst beenden, der Text steht danach in der Datenbank. Modi: `saved`, `recording` (während einer Aufzeichnung), `hang` (Speichern hängt: schließt nach etwa 3 s), `fail` (Speichern scheitert: bleibt einmal offen, der zweite Versuch nach über 5 s schließt), `again` (jeder neue Fehler hält das Fenster einmal offen; in der Datenbank steht am Ende „Zweiter Text“), `blocked` (die Oberfläche hängt: schließt 5 s nach dem ersten Versuch von selbst; nur mit `OUTDOOR_BUILD_SCRIPT=crates/region-builder/tests/fixtures/fake-build.sh`, weil dabei ein Bau läuft, der aufgeräumt werden muss), `wait` (tippt weiter, bis das Fenster von außen geschlossen wird). Dazu kommen drei Modi für das Flugbuch; `flight` und `flight_fail` lesen die ZIP nicht, `flight_times` nimmt nur ihren Pfad, um `fixtures/flights/` zu finden (sie muss in `fixtures/tours/` liegen): `flight` (trägt einen Flug von Hand ein, tippt Startplatz und Namen und schließt sofort; beides steht danach in der Datenbank), `flight_fail` (dasselbe mit nur dem Startplatz, aber das Speichern scheitert: das Fenster bleibt einmal offen und sagt es, der zweite Versuch nach über 5 s schließt) und `flight_times` (importiert `fixtures/flights/gaggle.igc`, tippt neue Zeiten für Start und Landung der Aufzeichnung, ohne „Zeiten ändern“ zu drücken, und verlässt den Flug: das Fenster bleibt einmal offen und nennt den Flug; nach einer neuen Eingabe noch einmal, dann schließt der nächste Versuch; gespeichert bleiben die alten Zeiten). Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS` |
-| `OUTDOOR_SELFTEST_FLIGHTS=<ordner>` | `fixtures/flights`: importiert die IGC-Dateien des Ordners in „Touren“, geht durch Liste, Filter, Summe, Startwert, Rückfragen nach demselben Flug, Aufzeichnungen eines Flugs (wählen, trennen, Zeiten ändern), Flüge von Hand, unbestätigte Flüge, den Bereich unter der Karte, „IGC speichern …“ und das Löschen samt Neuanlegen durch erneuten Import, lädt dabei die Seite neu, gibt das Ergebnis als JSON aus, beendet die App. Das Foto `fixtures/tours/src/a.jpg` gehört dazu. **Dieser Test ändert und löscht Flüge und Touren und legt Dateien im Datenordner an.** Er braucht deshalb eigene Datenordner: Er läuft nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört, sonst wie bei `OUTDOOR_SELFTEST_TOURS` mit `ok: false` und Code 1, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_FLIGHTS=fixtures/flights …` |
+| `OUTDOOR_SELFTEST_FLIGHTS=<ordner>` | `fixtures/flights`: importiert die IGC-Dateien des Ordners in „Touren“, geht durch Liste, Filter, Summe, Startwert, Rückfragen nach demselben Flug, Aufzeichnungen eines Flugs (wählen, trennen, Zeiten ändern), Flüge von Hand („Speichern“ ist dabei die einzige Hauptaktion), unbestätigte Flüge, einen geöffneten Flug (Flugbuch zuerst, vier Kacheln des Flugs, keine Hauptaktion in Akzent), die Rückfragen über einem offenen Flug, den Bereich unter der Karte, „IGC speichern …“ und das Löschen samt Neuanlegen durch erneuten Import, lädt dabei die Seite neu, gibt das Ergebnis als JSON aus, beendet die App. Das Foto `fixtures/tours/src/a.jpg` gehört dazu. **Dieser Test ändert und löscht Flüge und Touren und legt Dateien im Datenordner an.** Er braucht deshalb eigene Datenordner: Er läuft nur, wenn `OUTDOOR_DATA_DIR` und `OUTDOOR_DATA` gesetzt sind und keiner der beiden Ordner zu den echten Daten gehört, sonst wie bei `OUTDOOR_SELFTEST_TOURS` mit `ok: false` und Code 1, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_FLIGHTS=fixtures/flights …` |
 | `OUTDOOR_SELFTEST_FLIGHTMAP=<ordner>` | `fixtures`: kopiert die Region `mini` und die erfundenen Lufträume `fixtures/flights-map/sylvenstein-test.txt` in den Datenordner, prüft die Regeln der automatischen Flugkarte, den Hinweis „Noch keine Lufträume geladen“, das Zeichnen der Lufträume, das Fenster nach einem Klick in die Kontrollzone (ohne die Kategorie `other`), dass in „Planen“ der Wegpunkt vor dem Fenster gilt, und die automatische Umschaltung beim Wählen eines Flugs in „Touren“ (zurück in „Karten“, kein Wechsel außerhalb der Regionen, Wahl von Hand gewinnt, Schalter aus), gibt das Ergebnis als JSON aus, beendet die App. Es lädt nichts aus dem Netz. Er legt Flüge und Dateien im Datenordner an und braucht deshalb eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_FLIGHTMAP=fixtures …` |
 | `OUTDOOR_WHISPER=<programm>` | anderes Programm statt `whisper-cli` aus dem PATH |
 | `OUTDOOR_WHISPER_MODEL_URL=<url>` | andere Adresse für den Download des Sprachmodells (Tests) |
-| `OUTDOOR_SELFTEST_REGIONS=<katalog>` | lädt die erste Region des Katalogs über die Oberfläche, prüft die Karte, blendet die Region mit „Anzeigen“ aus und wieder ein (Karte ohne und mit Offline-Quellen), löscht sie wieder, gibt das Ergebnis als JSON aus, beendet die App |
-| `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>[;urlaub]` | wählt das Gebiet über die Oberfläche, mit `;urlaub` die Vorlage Urlaub (sonst Outdoor), baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_REGIONS=<katalog>` | unter **Karten → Meine Karten**: wählt die erste Region des Katalogs (Leiste mit „Herunterladen“), lädt sie (Fortschritt und „Abbrechen“ in der Zeile), prüft die Karte und die Leiste („Anzeigen“, im „⋯“-Menü „Ausblenden“ und „Löschen“), dass Auswahl und offenes Menü ein Neuzeichnen der Liste überstehen, blendet die Region über „⋯“ aus („ausgeblendet“, Karte ohne Offline-Quellen) und wieder ein, löscht sie nach der Rückfrage, nimmt die Auswahl mit einem zweiten Klick und mit `Escape` zurück, gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_BUILD=<west>,<süd>,<ost>,<nord>;<name>[;urlaub]` | wählt unter **Karten → Neue Karte bauen** das Gebiet über die Oberfläche, mit `;urlaub` die Vorlage Urlaub (sonst Outdoor), baut und installiert es, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_REPO=<ordner>` | Projektordner mit `scripts/build-region.sh` für „Region bauen“ (Standard: der Ordner, aus dem die App gebaut wurde) |
 | `OUTDOOR_BUILD_SCRIPT=<datei>` | anderes Bauskript (Tests, z. B. `crates/region-builder/tests/fixtures/fake-build.sh`) |
-| `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
-| `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), gibt das Ergebnis als JSON aus, beendet die App |
+| `OUTDOOR_SELFTEST_ROUTE=<lat>,<lon>;<lat>,<lon>[;…]` | plant über die Oberfläche eine Wanderroute durch die Punkte, speichert sie, gibt das Ergebnis als JSON aus, beendet die App (zusammen mit `OUTDOOR_SNAPSHOT` zeigt das Bild die Route). Danach die Liste: keine Knöpfe in der Zeile, ein Klick wählt nur (Leiste mit „Laden“ als einziger Hauptaktion, „⋯ → Löschen“), „Laden“ und Doppelklick laden, die Auswahl übersteht ein Neuzeichnen, `Escape` in einem Feld behält sie, sonst nimmt es sie zurück. Ab vier Punkten: letztes Teilstück MTB, Etappenende am zweiten Punkt über das Menü, danach „Letzten entfernen“ |
+| `OUTDOOR_SELFTEST_SEARCH=<text>;<lat>,<lon>` | sucht um diesen Ort, prüft mit echten Mausereignissen Trefferpunkte, Einpassen und „Zurück“, geht durch „Route hierher“ (Auswahl, Anhängen, Warten auf GPS, Start antippen, gerade Linie), prüft, dass bei offener Trefferkarte „Route hierher“ die einzige Hauptaktion ist und danach wieder „Wegpunkte setzen“, gibt das Ergebnis als JSON aus, beendet die App |
 | `OUTDOOR_SELFTEST_CONNECTIONS=1` | prüft mit echten Mausereignissen den Aufbau der Einstellungen: nur Zeilen („Konto“, „Verbindungen“, „Spracherkennung“, „Erweitert“, „Über ZeroGrid“), jede öffnet ihre Seite mit allen ihren Bedienelementen, „‹ Einstellungen“ führt zurück; die zwei Karten mit ihren Sätzen, „Gerät verbinden“ bei ausgeschalteter Freigabe (schaltet sie ein und öffnet den Code, der sagt, wofür er ist), die Zustände in Karte und Übersicht und dass es den QR-Code mit der bloßen Adresse nicht mehr gibt. Gibt das Ergebnis als JSON aus, beendet die App. Die Selbsttests geben auf Port 38765 frei, damit eine daneben laufende Base auf 8765 nicht stört |
 | `OUTDOOR_SELFTEST_SHARE=1` | schaltet unter „Einstellungen → Verbindungen“ „Im Heimnetz freigeben“ per Klick ein, liest `catalog.json` und `routes.json` über die gezeigte Adresse, schaltet per Klick aus, prüft, dass nichts mehr antwortet, gibt das Ergebnis als JSON aus, beendet die App. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt den Bereich der Freigabe statt der Karte |
-| `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Einstellungen → Verbindungen → Server** und die Regionsliste unter „Karten“: Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (sofort „Wartet …“ und „Löschen“ ausgegraut, dann „aktuell“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („ältere Version“), „Aktualisieren“ („aktuell“, der Katalog nennt die neue Version), „Vom Server entfernen“ mit Rückfrage („Nicht auf dem Server“), dann ein falscher Schlüssel („Schlüssel falsch“, Knöpfe ausgegraut) und Port 1 dieses Rechners („Server nicht erreichbar“). Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt Regionsliste und Server-Bereich bei „ältere Version“ |
-| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät verbinden“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
-| `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Einstellungen → Verbindungen → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), das Menü, **Konto** (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
+| `OUTDOOR_SELFTEST_PUBLISH=<adresse>` | mit `OUTDOOR_SELFTEST_PUBLISH_KEY=<schlüssel>`: kopiert die Region `fixtures/regions/mini` in den Datenordner und bedient mit echten Mausereignissen **Einstellungen → Verbindungen → Server** und **Karten → Meine Karten** (Zeile wählen, Aktionen in der Leiste und unter „⋯“): Adresse und Schlüssel eintippen, „Verbindung prüfen“ (verbunden, Schlüssel nicht mehr zu sehen), „Veröffentlichen“ (Marke „nur hier“; sofort „Wartet …“ in der Leiste und kein „Löschen“ im Menü, dann „auf dem Server“), liest `catalog.json` des Servers, installiert `mini` mit höherer Version neu („Server hat ältere Version“), „Auf Server aktualisieren“ („auf dem Server“, der Katalog nennt die neue Version), „Vom Server entfernen“ unter „⋯“ mit Rückfrage („nur hier“), dann ein falscher Schlüssel („Schlüssel falsch“, die Aktion grau mit dem Grund) und Port 1 dieses Rechners („Server nicht erreichbar“); zuletzt veröffentlicht er, löscht die Region hier mit Rückfrage und entfernt sie unter „Nur auf dem Server“. Gibt das Ergebnis als JSON aus (ohne Adresse und Schlüssel), beendet die App. Er braucht einen laufenden `zerogrid-server` (siehe [Auf den Server veröffentlichen](#auf-den-server-veröffentlichen)) und eigene Datenordner wie `OUTDOOR_SELFTEST_FLIGHTS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_PUBLISH=127.0.0.1:8770 OUTDOOR_SELFTEST_PUBLISH_KEY="$K" …`. Mit `OUTDOOR_SNAPSHOT` steht der Bericht im Protokoll (`[ui:info]`), und das Bild zeigt „Meine Karten“ mit der gewählten Region bei „Server hat ältere Version“ |
+| `OUTDOOR_SELFTEST_TRANSFER=<tourpaket.zip>` | prüft Kopplung und Empfang mit einem zweiten „iPhone“ (eine zweite App im Unterordner `phone` des Datenordners) und einem „Sky“ (der Sender von Sky im Unterordner `sky`). Er schaltet dafür die Freigabe ein, gibt das Ergebnis als JSON aus (ohne Adressen, Schlüssel und Ordner), lässt die Freigabe aus und beendet die App. **Kopplung:** der echte Dialog „Gerät verbinden“ mit Code und Ablauf, der Name als Text, die Geräteliste, das Entfernen, und dass geschlossene oder bei „Freigabe aus“ offene Codes nicht mehr gelten. **Empfang:** die Tour in der Liste und die Meldung mit „Anzeigen“ (auch aus „Karten“); dass Bereich, Auswahl, Häkchen, Kartenausschnitt und offenes Foto bleiben; dass ein Text, der gerade in einer Notiz derselben Tour getippt wird (auch während er gespeichert wird und während die Tour geladen wird), mit Cursor und Fokus bleibt; fehlende Fotos; zwei Touren auf einmal. **Rückfragen:** Sie stehen über der Liste und über einer offenen Tour, ohne Dialog und ohne den Fokus zu nehmen; sie bleiben nach dem Neuladen der Seite und werden durch eine neuere ersetzt; ein doppelt geklicktes „Ja“ gibt genau eine Antwort, und beide Knöpfe sind sofort gesperrt; scheitert das „Ja“, weil der Ordner `media` schreibgeschützt ist, steht die Frage danach wieder da, und ein zweites „Ja“ geht. Die Tour und die Rückfragen stammen von dem „iPhone“, das dafür Fotos und Notizen ergänzt und Tracks ändert. **Flüge:** Danach koppelt sich der „Sky“ über den Dialog und sendet den erfundenen Flug `sky.igc`. Mit echten Mausereignissen öffnet „Anzeigen“ ihn unter „Flüge“ mit Höhenprofil (`flight_received`, `flight_shown`). Eine zweite Datei desselben Flugs wartet auf die Frage „derselbe Flug?“; „Anzeigen“ führt dorthin, und „Nein, eigener Flug“ wird geklickt (auch `flight_shown`). Dann wird der Flug gelöscht und noch einmal gesendet; die Frage „Neu anlegen?“ erscheint, und „Nein“ wird geklickt (`flight_question`). **Voraussetzungen:** das Foto `src/a.jpg` im Ordner der ZIP (bei `fixtures/tours/zugspitze-mini.zip` also `fixtures/tours/src/a.jpg`), die Datei `../flights/sky.igc` von dort aus (also `fixtures/flights/sky.igc`) und ein Benutzer, der in schreibgeschützte Ordner nicht schreiben kann, also nicht `root`. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SELFTEST_TRANSFER_PHASE=prepare` koppelt der Test das „iPhone“, lässt zwei Rückfragen entstehen (Track geändert, Tour in Base gelöscht), gibt eine eigene JSON-Zeile aus und beendet die App; danach prüft derselbe Aufruf im selben Ordner mit `verify`, dass beide Rückfragen den Neustart überstanden haben und gezeigt werden (`questions_after_restart`). `prepare` lehnt einen Ordner ab, der schon Touren, Geräte oder Rückfragen enthält, `verify` einen ohne gekoppeltes Gerät; jeder andere Wert wird abgelehnt, auch ohne `OUTDOOR_SELFTEST_TRANSFER` |
+| `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Einstellungen → Verbindungen → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), den Namen unten in der Leiste, der **Einstellungen → Konto** öffnet, (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück und zuletzt die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
 | `OUTDOOR_SELFTEST_SYNC=<adresse>` | mit `OUTDOOR_SELFTEST_SYNC_CODE=<einladung für alex>` (ein Server mit Konten und Abgleich): prüft den [Abgleich](#abgleich) mit einem zweiten Gerät, einer zweiten App der Art Trail im Unterordner `peer` des Datenordners, die sich mit dem im Test getippten Passwort am selben Konto anmeldet. Mit echten Maus- und Tastatureingaben: Adresse eintragen und Einladung einlösen, **Konto** zeigt „Noch nicht abgeglichen“ oder „✓ abgeglichen …“; eine Tour mit Foto vom zweiten Gerät erscheint ohne Neuladen mit dem Zeichen „Am Server“, das Foto ist kurz danach zu sehen; Umbenennen und eine neue Notiz in Base kommen beim zweiten Gerät an; benennt das zweite Gerät die Tour um, während in Base in ihre Notiz getippt wird, ändert sich der Name, und der getippte Text bleibt mit Cursor und Fokus (und kommt danach beim zweiten Gerät an); löscht es die Tour, verschwindet sie mit dem Hinweis „Diese Tour wurde auf einem anderen Gerät gelöscht.“; „Jetzt abgleichen“ (danach „✓ abgeglichen gerade eben“); zuletzt eine Tour in Base anlegen, bis sie am Server ist, und „Dieses Konto von diesem Rechner entfernen“, erst mit falschem Passwort („Passwort falsch“), dann mit dem richtigen: Base ist ohne Konto, die Liste leer, und das zweite Gerät hat die Tour. In diesem Test gleichen beide jede Sekunde ab statt alle 5 Minuten. Das Ergebnis (JSON) enthält weder Adresse noch Code noch Passwort; die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_SYNC=127.0.0.1:18773 OUTDOOR_SELFTEST_SYNC_CODE="$C" …` (siehe [Abgleich](#abgleich)). Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto** mit dem Stand, mit zusätzlich `OUTDOOR_SELFTEST_SYNC_SHOT=tours` eines der Tourliste mit den Zeichen |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät verbinden“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
-| `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil |
+| `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil. Mit `OUTDOOR_SNAPSHOT_STYLE=window:<was>` ist es ein Bild des ganzen Fensters (Leiste, Seitenleiste, Karte), nachdem `<was>` mit echten Klicks geöffnet wurde: ein Bereich oder eine Unterseite (`plan`, `tours`, `maps`, `maps-regions`, `maps-build`, `maps-airspace`, `settings`, `connections`, `speech`, `advanced`, `about`), `tour` bzw. `flight` (die erste Tour bzw. der erste Flug der Liste, geöffnet), `region` (die erste Zeile von „Meine Karten“ gewählt), `region-menu` (dazu „⋯“ offen), `route` (die erste gespeicherte Route gewählt) oder `pair` (der Dialog „Gerät verbinden“; schaltet die Freigabe auf Port 38765 ein). Die Daten dafür kommen aus dem Datenordner, z. B. aus einem vorher darin gelaufenen Selbsttest. Fotos aus dem Datenordner erscheinen im Bild nur als ihr Text |
 
 ## Touren
 
@@ -148,10 +182,13 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
   geänderten Track ersetzt oder eine gelöschte Tour neu anlegt. GPX-Dateien werden eigene Touren.
   Fotos kommen in die Tour, die mit ihnen importiert wird, sonst in die gerade gezeigte. Eine
   Datei mit Fehler hält die anderen nicht auf; am Ende steht da, welche fehlen.
-- **Löschen:** fragt vorher und nennt, wie viele Fotos und Notizen die Tour enthält.
-- **Fotos:** Die Fotos der gewählten Tour stehen im Filmstreifen, die aller angezeigten Touren
-  als Pins auf der Karte. ＋ im Filmstreifen fügt der gewählten
-  Tour Fotos hinzu; ihr Ort kommt aus dem Foto oder aus der Aufnahmezeit und dem Track.
+- **Löschen:** „⋯ → Löschen“ in der offenen Tour fragt vorher und nennt, wie viele Fotos und
+  Notizen die Tour enthält.
+- **Fotos:** Die Fotos der offenen Tour stehen im Reiter „Fotos (n)“ als Raster und im
+  Filmstreifen über der Karte, die aller angezeigten Touren als Pins auf der Karte. Ein Klick auf
+  ein Foto im Raster oder im Filmstreifen öffnet dieselbe große Fotoansicht; das offene Foto ist
+  in beiden gleich markiert. „+ Foto hinzufügen“ (letzte Kachel im Raster) und ＋ im Filmstreifen
+  fügen der offenen Tour Fotos hinzu; ihr Ort kommt aus dem Foto oder aus der Aufnahmezeit und dem Track.
   Die große Fotoansicht lässt sich am linken und unteren Rand oder an der Ecke dazwischen ziehen;
   Base merkt sich die Größe, ein Doppelklick auf die Ecke setzt sie zurück.
   Vorschaubilder und HEIC-Fotos brauchen `ffmpeg` mit `ffprobe` (für HEIC aus Kacheln, wie vom
@@ -281,7 +318,7 @@ gehen weiter nur an Base.
 
 Base zeigt Lufträume von openAIP auf der Karte, im Kartenmenü an- und abschaltbar. Sie liegen im
 Ordner `airspace` des Datenordners: OpenAir-Dateien (`.txt`) oder openAIP-Exporte
-(`<land>_asp.geojson`). Unter „Karten“ lädt „Lufträume“ die gewählten Länder aus dem öffentlichen
+(`<land>_asp.geojson`). Unter **Karten → Lufträume** lädt „Lufträume laden“ die gewählten Länder aus dem öffentlichen
 Export von openAIP (`https://storage.openaip.net/openaip-system-exports/`), nur auf Knopfdruck und
 nur, wenn sich die Version (ETag, gemerkt in `airspace-etags.txt`) geändert hat; ein zweiter Klick
 meldet dann „aktuell“. Ein Klick auf die Karte erklärt die Lufträume an der Stelle. Die Anzeige ist
@@ -323,32 +360,35 @@ schreibt das Paket nach `<ordner>/<id>/` (ohne den Katalog in `data/regions` zu 
 Am Desktop geht das auch ohne Terminal, solange die App aus diesem Projektordner gebaut wurde
 und Docker, Java ≥ 21, python3, curl und cargo vorhanden sind (sonst nennt die App, was fehlt):
 
-1. **Karten → Neue Region → Gebiet auf Karte wählen.** Die Karte wechselt dafür auf den
+1. **Karten → Neue Karte bauen → Gebiet auf Karte wählen.** Die Karte wechselt dafür auf den
    Online-Stil. Rechteck aufziehen, danach an Ecken und Kanten anpassen.
 2. Namen eintragen und die **Vorlage** wählen: **Outdoor** (alles, mit Höhen und Wanderkarte)
    oder **Urlaub** (Karte, Suche und Routing; etwa halb so groß). Die Liste zeigt die Vorlage
    jeder Region, Varianten desselben Gebiets stehen untereinander. Die App zeigt Kantenlängen, geschätzte Paketgröße und wie viele
    OSM-Auszüge sie lädt; die passenden Geofabrik-Auszüge sucht sie selbst, auch über
    Ländergrenzen. Ab geschätzten 5 GB fragt sie nach.
-3. **Bauen.** Die Region steht mit „Schritt n/7“ in der Liste und lässt sich abbrechen; ein
+3. **Bauen.** Die Region steht mit „Schritt n/7“ in **Meine Karten** und lässt sich dort in der
+   Zeile abbrechen; ein
    neuer Versuch setzt bei den fertigen Schritten fort. Am Ende wird das Paket geprüft, in
    `regions/` verschoben (nicht kopiert) und angezeigt.
 
-Selbst gebaute Regionen haben zusätzlich **Neu bauen** (frische OSM-Daten); **Löschen**
-entfernt auch ihre Beschreibung. Downloads und Zwischendateien teilt die App mit dem Skript
-(`data/` im Projektordner). Schlägt ein Bau fehl, zeigt die Liste die letzten Zeilen der
+Selbst gebaute Regionen haben in der Leiste zusätzlich **Neu bauen** (frische OSM-Daten);
+**Löschen** (unter „⋯“, mit Rückfrage) entfernt auch ihre Beschreibung. Downloads und Zwischendateien teilt die App mit dem Skript
+(`data/` im Projektordner). Schlägt ein Bau fehl, zeigt die Leiste der gewählten Region die letzten Zeilen der
 Ausgabe; das ganze Protokoll liegt in `region-build/<id>/build.log`.
 
-Jede installierte Region hat den Schalter **Anzeigen**. Ausgeschaltet bleibt sie installiert und
+Jede installierte Region hat unter „⋯“ **Ausblenden** bzw. **Einblenden**; **Anzeigen** (die
+Hauptaktion) zoomt die Karte auf sie. Ausgeblendet bleibt sie installiert und
 in der Liste (blass, „ausgeblendet“), liefert aber keine Kacheln, kein Routing, keine Höhen und
 keine Suchtreffer mehr; die Wahl bleibt über Neustart, Aktualisieren und „Neu bauen“ erhalten. Im Heimnetz
 bietet Base sie weiter an; iPhone und Sky haben ihren eigenen Schalter.
 
 ### Region in der App laden
 
-1. Unter **Karten → Katalog** den Ordner `data/regions` wählen („Ordner …“) oder die Adresse
-   eines Webservers eintragen, der diesen Ordner ausliefert.
-2. Bei der Region **Herunterladen** drücken. Der Download lässt sich abbrechen und wird beim
+1. Unter **Karten → Meine Karten**, eingeklappt am Ende unter **Katalog**, den Ordner
+   `data/regions` wählen („Ordner …“) oder die Adresse eines Webservers eintragen, der diesen
+   Ordner ausliefert, und „Laden“ drücken.
+2. Die Region in der Liste wählen und in der Leiste **Herunterladen** drücken. Der Download lässt sich abbrechen und wird beim
    nächsten Mal fortgesetzt; jede Datei wird per SHA-256 geprüft, bevor die Region erscheint.
 3. Kartenstil **Topo Sommer (offline)** – ab jetzt wird kein Netz mehr gebraucht.
 
@@ -375,10 +415,12 @@ Base nimmt Touren von gekoppelten Geräten an: von Trail auf dem iPhone (siehe [
 vom Testprogramm `tour-send` (siehe unten). Von Sky nimmt es Flüge an, siehe **Flüge von Sky**
 weiter unten; `tour-send --sky` sendet wie Sky.
 
-**Einrichten:** Unter **Einstellungen → Verbindungen** auf **Gerät verbinden** klicken. Ist die
-Freigabe aus, schaltet der Knopf sie ein. „Beim Start von
+**Einrichten:** Unter **Einstellungen → Verbindungen** auf **Gerät verbinden** klicken (darunter
+steht „im Heimnetz, ohne Server“). Ist die Freigabe aus, schaltet der Knopf sie ein. „Beim Start von
 Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nach einem Neustart aus.
-Der Dialog zeigt einen QR-Code, den Trail oder Sky unter „Einstellungen → Verbindungen“ mit
+Der Dialog sagt zuerst, wofür der Code ist (Trail oder Sky mit dieser Base im selben WLAN
+verbinden, ohne Server), und nennt am Ende den anderen Code („Gerät hinzufügen“ unter
+**Konto**). Er zeigt einen QR-Code, den Trail oder Sky unter „Einstellungen → Verbindungen“ mit
 **QR-Code in Base scannen** liest. Der Code koppelt das Gerät und setzt dort die Adresse von Base
 für die Karten; eine andere Adresse, die dort stand, wird ersetzt, aber erst, wenn Base die
 Kopplung bestätigt hat. Er gilt für ein Gerät und 10 Minuten;
@@ -649,7 +691,8 @@ Rechner und Port.
 - **Anmeldeseite:** Sobald es ein Konto gibt, beginnt Base mit „Wer bist du?“: Konto wählen,
   Passwort, Enter. Karte, Listen und Tasten dahinter sind gesperrt. „Anderes Konto anmelden“
   (Anmeldename und Passwort) und „Einladung einlösen“ fügen weitere Konten hinzu.
-- **Wechseln:** Oben rechts steht der Name; das Menü hat „Konto“ und „Abmelden“. Abmelden
+- **Wechseln:** Unten in der Leiste steht der Name der angemeldeten Person; ein Klick öffnet
+  **Einstellungen → Konto** mit „Abmelden“. Abmelden
   speichert vorher Notizen, Flugbuch und Namen wie beim Schließen und fragt, wenn eine geplante
   Route nicht gespeichert ist. Danach ist niemand angemeldet; jeder sieht nur seine Touren,
   Flüge, Routen, Rückfragen und gekoppelten Geräte.
@@ -658,7 +701,9 @@ Rechner und Port.
   einer anderen Adresse als der eingestellten, prüft Base nur hier und nennt den anderen
   Server.
 - **Konto:** Name, Server, der Stand des [Abgleichs](#abgleich), die Geräte des Kontos (andere
-  lassen sich abmelden), „Gerät hinzufügen“ (QR-Code und Code für das Handy, gilt 10 Minuten),
+  lassen sich abmelden), „Gerät hinzufügen“ (darunter „am Konto, über den Server“; QR-Code und
+  Code für das Handy, gilt 10 Minuten; der Kasten sagt zuerst, wofür der Code ist, und nennt am
+  Ende „Gerät verbinden“ für das Heimnetz),
   „Passwort ändern“ und „Dieses Konto von diesem Rechner entfernen“.
 
 **Das Passwort ist Sichtschutz:** Die Daten beider Nutzer liegen unverschlüsselt im selben
@@ -809,27 +854,31 @@ Klartext in seiner Datenbank und zeigt ihn danach nicht mehr: Das Feld bleibt le
 Hinweis „gespeichert“. Ein leeres Feld behält den gespeicherten Schlüssel, ein neuer ersetzt ihn.
 Die Adresse gilt nur fürs Veröffentlichen; sie hat nichts mit dem Katalog von Base zu tun.
 
-Ist eine Adresse eingetragen, steht unter **Karten** in jeder installierten Region, was der Server von ihr hat:
+Ist eine Adresse eingetragen, trägt unter **Karten → Meine Karten** jede installierte Region eine
+Marke, was der Server von ihr hat; die Aktion dazu steht in der Leiste, wenn die Region gewählt ist:
 
-| Zeile | Knopf |
+| Marke | Aktion in der Leiste |
 |---|---|
-| Nicht auf dem Server | **Veröffentlichen** |
-| Auf dem Server: aktuell | **Vom Server entfernen** (fragt nach; die Region in Base bleibt) |
-| Auf dem Server: ältere Version | **Aktualisieren** |
-| Auf dem Server: neuere Version | **Veröffentlichen** (fragt „Auf dem Server liegt eine neuere Version. Ersetzen?“) |
-| Wird hochgeladen … 43 % | **Abbrechen** |
-| Server prüft … | – |
-| Wartet … | **Abbrechen** |
+| nur hier | **Veröffentlichen** |
+| auf dem Server | **Vom Server entfernen** unter „⋯“ (fragt nach; die Region in Base bleibt) |
+| Server hat ältere Version | **Auf Server aktualisieren** |
+| Server hat neuere Version | **Veröffentlichen** (fragt „Auf dem Server liegt eine neuere Version. Ersetzen?“) |
+| (Zeile) Wird hochgeladen … 43 % | **Abbrechen** in der Zeile |
+| (Zeile) Server prüft … | – |
+| (Zeile) Wartet … | **Abbrechen** in der Zeile |
+
+Eine Region zeigt nur eine Marke; „neuere Version verfügbar“ (im Katalog) und „ausgeblendet“
+gehen vor, die Aktion für den Server steht trotzdem in der Leiste oder unter „⋯“.
 
 Der Upload läuft im Hintergrund; es läuft immer einer, weitere warten. Nach Abbruch,
 Netzverlust oder Neustart von Base setzt das nächste „Veröffentlichen“ dort fort, wo der Server
-steht. Solange eine Region hochgeladen wird oder wartet, sind ihre Knöpfe „Neu bauen“,
-„Aktualisieren“ und „Löschen“ ausgegraut; umgekehrt lässt sich eine Region, die gerade gebaut
-oder geladen wird, nicht veröffentlichen. Fehler stehen in der Zeile der Region, z. B. „Auf dem
+steht. Solange eine Region hochgeladen wird oder wartet, bietet die Leiste nur „Anzeigen“ und
+„Ausblenden“; „Neu bauen“, „Aktualisieren“ und „Löschen“ fehlen; umgekehrt lässt sich eine Region, die gerade gebaut
+oder geladen wird, nicht veröffentlichen. Fehler stehen in der Leiste der Region (die Zeile trägt „Fehler“), z. B. „Auf dem
 Server ist nicht genug Platz“. Ist der Server nicht erreichbar oder der Schlüssel falsch, sind
-die Knöpfe ausgegraut; die Maus darauf nennt den Grund. Regionen ohne Dateien lassen sich nicht
+die Aktionen für den Server ausgegraut; die Maus darauf nennt den Grund. Regionen ohne Dateien lassen sich nicht
 veröffentlichen, ausgeblendete schon. Regionen, die nur noch auf dem Server liegen (in Base
-gelöscht), stehen unter **Nur auf dem Server** mit „Vom Server entfernen“.
+gelöscht), stehen unter **Nur auf dem Server**; gewählt bietet die Leiste „Vom Server entfernen“.
 
 Zum Ausprobieren auf einem Rechner, mit Wegwerf-Ordnern:
 
@@ -919,7 +968,9 @@ sich lange und gemischte Touren planen (z. B. mit dem Rad zum Berg, dann zu Fuß
    Legende; Etappengrenzen sind gestrichelt. Höhen kommen aus dem Geländemodell der Region,
    nicht aus dem Router. Ein Teilstück, das sich nicht berechnen lässt, erscheint als
    gestrichelte rote Luftlinie und zählt nicht mit; die übrigen bleiben stehen.
-5. **Speichern** legt die Route in der Liste darunter ab (Klick lädt sie wieder, ✕ löscht),
+5. **Speichern** legt die Route in der Liste darunter ab. Ein Klick wählt sie, in der Leiste
+   lädt **Laden** sie wieder (ein Doppelklick auf die Zeile ebenso), „⋯ → Löschen“ löscht sie
+   (mit Konto nach Rückfrage, weil sie dann auf allen Geräten verschwindet).
    **Als GPX exportieren** schreibt sie mit Höhen: je Etappe ein Track, je Aktivität ein
    Abschnitt, Etappenenden als Wegpunkte. Routen aus älteren Versionen werden beim Öffnen neu
    berechnet.

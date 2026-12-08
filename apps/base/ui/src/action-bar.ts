@@ -234,7 +234,7 @@ export interface ListRow {
   mark?: string;
   /** The mark in the colour of danger, as "Fehler". */
   markDanger?: boolean;
-  /** A sign drawn as it is in place of `mark`, as that of the sync state. */
+  /** A sign drawn as it is in place of `mark`, as that of the sync state; with a sign, `mark` is ignored. */
   sign?: HTMLElement;
   /** Something in front of the text that is no button, as the tick of the tour list. */
   lead?: HTMLElement;

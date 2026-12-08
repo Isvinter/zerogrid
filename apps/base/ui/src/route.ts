@@ -278,6 +278,7 @@ export class RoutePanel {
     this.hereStep = "idle";
     this.hereTarget = null;
     $("route-here").hidden = true;
+    this.markMainAction();
   }
 
   private async startFromPosition(run: number): Promise<void> {
@@ -393,6 +394,7 @@ export class RoutePanel {
       }),
     );
     $("route-here").hidden = false;
+    this.markMainAction();
   }
 
   /** The first leg that failed in a way a straight line can stand in for. */
@@ -491,6 +493,7 @@ export class RoutePanel {
 
   private renderControls(): void {
     $("route-edit").textContent = t(this.picking ? "route.edit.stop" : "route.edit.start");
+    this.markMainAction();
     $<HTMLButtonElement>("route-undo").disabled = this.waypoints.length === 0;
     $<HTMLButtonElement>("route-clear").disabled = this.waypoints.length === 0;
     $("route-hint").textContent = this.picking
@@ -936,6 +939,7 @@ export class RoutePanel {
     if (!record) {
       this.selected = null;
       this.host.showBar(null);
+      this.markMainAction();
       return;
     }
     this.host.showBar({
@@ -946,6 +950,19 @@ export class RoutePanel {
       actions: [],
       menu: [{ id: "delete", label: t("route.delete"), danger: true, run: () => void this.remove(record) }],
     });
+    this.markMainAction();
+  }
+
+  /**
+   * "Route bearbeiten" is the main action of "Planen" (in accent) unless the
+   * search card, "Route hierher" or the bar of a selected route offers its own:
+   * one main action in sight at a time.
+   */
+  markMainAction(): void {
+    const here = $("route-here");
+    const other =
+      !$("search-card").hidden || (!here.hidden && here.querySelector(".primary") !== null) || this.selected !== null;
+    $("route-edit").classList.toggle("primary", !other);
   }
 
   /** Deletes a saved route; with an account it asks first, as it goes on all devices. */

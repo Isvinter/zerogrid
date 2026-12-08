@@ -4,7 +4,8 @@
  *  - OUTDOOR_FPS_PROBE: animate the map, report frame timing, exit.
  *  - OUTDOOR_STARTUP_PROBE: report when the page was ready and the map drawn, exit.
  *  - OUTDOOR_SELFTEST_SPEED=<factor>: replay speed of OUTDOOR_SELFTEST (default 100).
- *  - OUTDOOR_SNAPSHOT=<png file>: save a picture of the map, exit.
+ *  - OUTDOOR_SNAPSHOT=<png file>: save a picture of the map, exit; with
+ *    OUTDOOR_SNAPSHOT_STYLE=window:<what> one of the whole window, see `showForSnapshot`.
  *  - OUTDOOR_SELFTEST_REGIONS=<catalog>: download, show and delete the first
  *    region of a catalog through the real controls, report, exit.
  *  - OUTDOOR_SELFTEST_BUILD=<west>,<south>,<east>,<north>;<name>: choose the
@@ -588,6 +589,7 @@ async function routeSelfTest(view: MapView, panel: RoutePanel, spec: string, exi
       report.waypoints_editable_in_plan === true &&
       report.route_row_buttons === 0 &&
       report.route_bar_ok === true &&
+      report.route_bar_main_action === true &&
       report.not_loaded_by_one_click === true &&
       report.loaded_by_bar === true &&
       report.loaded_stays_selected === true &&
@@ -631,6 +633,8 @@ async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<s
     bar.primary === t("route.load") &&
     bar.actions.length === 0 &&
     JSON.stringify(bar.menu) === JSON.stringify([t("route.delete")]);
+  // The bar's "Laden" is the one main action while a route is selected.
+  report.route_bar_main_action = visiblePrimaries().length === 1 && barPrimary() === t("route.load");
   await sleep(500);
   report.not_loaded_by_one_click = !shown() && view.waypointPositions().length === 0;
   await barAction("load");
@@ -690,6 +694,24 @@ export function clickElement(el: HTMLElement): void {
 export async function elementPng(id: string): Promise<number[]> {
   const source = document.getElementById(id);
   if (!source) return [];
+  return drawPng(source, Math.ceil(source.getBoundingClientRect().width) + 24, Math.ceil(source.scrollHeight) + 40, 12);
+}
+
+/**
+ * Draws a copy of `source` at `width` × `height` into a PNG, `scale` times as large.
+ * The copy keeps the theme of the page (its variables are set on `:root`,
+ * which inside the picture would be the SVG) and what was typed; pictures that
+ * are shown get copied in, since an SVG image loads nothing.
+ */
+async function drawPng(
+  source: HTMLElement,
+  width: number,
+  height: number,
+  padding: number,
+  adjust?: (copy: HTMLElement) => void,
+  scale = 2,
+  beneath?: (context: CanvasRenderingContext2D) => void,
+): Promise<number[]> {
   const copy = source.cloneNode(true) as HTMLElement;
   // What the user entered lives in properties, which a copy does not keep.
   const fields = source.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select");
@@ -705,18 +727,36 @@ export async function elementPng(id: string): Promise<number[]> {
       });
     }
   });
+  const images = source.querySelectorAll<HTMLImageElement>("img");
+  copy.querySelectorAll<HTMLImageElement>("img").forEach((image, i) => {
+    const original = images[i];
+    if (!original?.complete || original.naturalWidth === 0 || original.src.startsWith("data:")) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = original.naturalWidth;
+    canvas.height = original.naturalHeight;
+    try {
+      canvas.getContext("2d")?.drawImage(original, 0, 0);
+      image.src = canvas.toDataURL("image/jpeg", 0.85);
+    } catch {
+      // A picture from elsewhere that may not be read stays empty.
+    }
+  });
+  adjust?.(copy);
   const css = [...document.styleSheets]
     .flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText))
-    .join("\n");
-  const width = Math.ceil(source.getBoundingClientRect().width) + 24;
-  const height = Math.ceil(source.scrollHeight) + 40;
+    .join("\n")
+    .replaceAll(":root", ":root, [data-snapshot]");
   const page = document.createElement("div");
   page.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
-  page.style.cssText = `width:${width}px;padding:12px;background:#ffffff;font:14px/1.4 system-ui,sans-serif`;
+  page.dataset.snapshot = "";
+  const theme = document.documentElement.dataset.zgTheme;
+  if (theme) page.dataset.zgTheme = theme;
+  // What is drawn beneath shows through where the copy has no ground of its own.
+  const ground = beneath ? "transparent" : "var(--panel)";
+  page.style.cssText = `width:${width}px;height:${height}px;padding:${padding}px;background:${ground}`;
   const style = document.createElement("style");
   style.textContent = css;
   page.append(style, copy);
-  const scale = 2;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="0 0 ${width} ${height}">` +
     `<foreignObject x="0" y="0" width="${width}" height="${height}">${new XMLSerializer().serializeToString(page)}</foreignObject></svg>`;
@@ -731,8 +771,7 @@ export async function elementPng(id: string): Promise<number[]> {
   canvas.height = height * scale;
   const context = canvas.getContext("2d");
   if (!context) return [];
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
+  beneath?.(context);
   context.drawImage(image, 0, 0);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   return blob ? Array.from(new Uint8Array(await blob.arrayBuffer())) : [];
@@ -2937,9 +2976,22 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
 }
 
 
-/** Saves a picture of the map once everything in view is drawn (OUTDOOR_SNAPSHOT). */
-async function snapshot(view: MapView, target: [number, number, number] | null, style: string | null): Promise<void> {
+/**
+ * Saves a picture of the map once everything in view is drawn (OUTDOOR_SNAPSHOT).
+ * With the style `window:<what>` it is a picture of the whole window instead,
+ * after opening `what` with real clicks (see `showForSnapshot`).
+ */
+async function snapshot(
+  view: MapView,
+  tours: ToursPanel,
+  target: [number, number, number] | null,
+  style: string | null,
+): Promise<void> {
   const map = view.map;
+  if (style?.startsWith("window:")) {
+    await windowSnapshot(view, tours, style.slice("window:".length), target);
+    return;
+  }
   if (style) {
     const select = document.getElementById("map-style") as HTMLSelectElement;
     select.value = style;
@@ -2956,6 +3008,76 @@ async function snapshot(view: MapView, target: [number, number, number] | null, 
     map.triggerRepaint();
   });
   await api.snapshotSave(blob ? Array.from(new Uint8Array(await blob.arrayBuffer())) : []);
+}
+
+/**
+ * Opens what a picture of the window is to show, with real clicks: a section
+ * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
+ * one of the list, open), `region` (the first row of "Meine Karten" selected),
+ * `region-menu` (and its "⋯" open), `route` (the first saved route selected)
+ * or `pair` (the dialog "Gerät verbinden").
+ */
+async function showForSnapshot(tours: ToursPanel, what: string): Promise<void> {
+  const firstRow = (list: string, wanted: (id: string) => boolean = () => true) => {
+    const ids = [...document.querySelectorAll<HTMLElement>(`#${list} > li[data-id]`)].map((row) => row.dataset.id!);
+    const id = ids.find(wanted);
+    if (!id) throw new Error(`nothing to show in ${list}`);
+    return id;
+  };
+  if (what === "tour" || what === "flight") {
+    await openView("tours");
+    await until("tours listed", () => document.querySelector("#track-list > li[data-id]") !== null);
+    await openTour(firstRow("track-list", (id) => (tours.item(id)?.flight != null) === (what === "flight")));
+  } else if (what === "region" || what === "region-menu") {
+    await openSection("maps-regions");
+    await selectRow("region-list", firstRow("region-list"));
+    if (what === "region-menu") clickElement(document.getElementById("action-more") as HTMLElement);
+  } else if (what === "route") {
+    await openView("plan");
+    await selectRow("route-list", firstRow("route-list"));
+  } else if (what === "pair") {
+    await openConnections();
+    clickElement(document.getElementById("pair-open") as HTMLElement);
+    await until("pairing code", () => document.querySelector("#pair-qr svg") !== null, 15_000);
+  } else {
+    await openSection(what as Section);
+  }
+}
+
+/** A picture of the whole window after `showForSnapshot(what)`; the map is copied in as a picture. */
+async function windowSnapshot(
+  view: MapView,
+  tours: ToursPanel,
+  what: string,
+  target: [number, number, number] | null,
+): Promise<void> {
+  const map = view.map;
+  await showForSnapshot(tours, what);
+  if (target) map.jumpTo({ center: [target[0], target[1]], zoom: target[2] });
+  await sleep(500);
+  await until("map drawn", () => map.loaded() && map.areTilesLoaded(), 30_000).catch(() => undefined);
+  await sleep(1500);
+  // A copy of the canvas would be empty: the drawing buffer is only readable while a frame is presented.
+  const blob = await new Promise<Blob | null>((resolve) => {
+    map.once("render", () => map.getCanvas().toBlob(resolve, "image/png"));
+    map.triggerRepaint();
+  });
+  const mapPicture = await createImageBitmap(blob ?? new Blob());
+  const mapBox = map.getContainer().getBoundingClientRect();
+  // Where the sidebar was scrolled to, as the copy is drawn from its top.
+  const scrolled = (document.getElementById("sidebar") as HTMLElement).scrollTop;
+  const drawMap = (context: CanvasRenderingContext2D) =>
+    context.drawImage(mapPicture, mapBox.left, mapBox.top, mapBox.width, mapBox.height);
+  const png = await drawPng(document.body, innerWidth, innerHeight, 0, (copy) => {
+    copy.style.background = "transparent";
+    const top = copy.querySelector<HTMLElement>("#sidebar > *");
+    if (top && scrolled > 0) top.style.marginTop = `${-scrolled}px`;
+    // A dialog opened as modal would lie in the middle above a dimmed window.
+    for (const dialog of copy.querySelectorAll<HTMLElement>("dialog[open]")) {
+      dialog.style.cssText = "position:fixed;inset:0;margin:auto;height:fit-content;z-index:1000";
+    }
+  }, 1, drawMap);
+  await api.snapshotSave(png);
 }
 
 async function startupProbe(view: MapView): Promise<void> {
@@ -3127,7 +3249,10 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
     await clickCanvas(dots()[loneDot()] as { lat: number; lon: number });
     await until("card", () => !el("search-card").hidden);
     await settled();
+    // "Route hierher" is the one main action while the card is open; "Route bearbeiten" gives way.
+    report.card_is_main_action = visiblePrimaries().map((b) => b.id).join() === "search-route";
     await pressBack();
+    report.edit_main_again = visiblePrimaries().map((b) => b.id).join() === "route-edit";
     api.searchText = realSearchText;
     report.back_restores_list = titles().join("|") === listBefore && text("search-notes") === notesBefore && dots().length > 0;
     report.back_restores_camera = sameCamera(view.camera(), overview);
@@ -3348,7 +3473,7 @@ async function searchSelfTest(view: MapView, panel: RoutePanel, spec: string): P
       "dots_survive_style_change", "picking_ignores_dot", "dots_gone_after_route",
       "back_restores_list", "back_restores_camera", "back_keeps_query", "back_after_two_hits",
       "back_during_fit", "back_cancels_route_here", "route_here_cancelled_on_leave", "drag_moved_map", "slow_answer_keeps_drag",
-      "app_move_starts_new_area", "categories_back_after_route",
+      "app_move_starts_new_area", "categories_back_after_route", "card_is_main_action", "edit_main_again",
     ].every((key) => report[key] === true);
   } catch (e) {
     report.ok = false;
@@ -3379,6 +3504,10 @@ export async function openView(view: ViewName): Promise<void> {
   clickElement(document.getElementById(`rail-${view}`) as HTMLElement);
   await until(`section ${view}`, () => !(document.getElementById(`view-${view}`) as HTMLElement).hidden);
 }
+
+/** The buttons in accent that the sidebar shows now: its main actions. */
+export const visiblePrimaries = () =>
+  [...document.querySelectorAll<HTMLElement>("#sidebar .primary")].filter((button) => button.getClientRects().length > 0);
 
 /** Where the shell self-test keeps its report while the page is loaded again. */
 const SHELL_RELOAD_KEY = "zerogrid.selftest.shell";
@@ -3498,6 +3627,41 @@ async function shellSelfTest(view: MapView): Promise<void> {
       };
     }
     report.views = views;
+
+    // One main action in accent per section and subpage ("Konto" needs an account and is left out).
+    const sections: Section[] = [
+      "plan", "tours", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections", "speech",
+      "advanced", "about",
+    ];
+    const primaries: Record<string, number> = {};
+    for (const section of sections) {
+      await openSection(section);
+      primaries[section] = visiblePrimaries().length;
+    }
+    report.primary_per_view = Object.values(primaries).every((n) => n <= 1) || primaries;
+
+    // Nothing sticks out at the narrowest, the usual and the widest sidebar, set by dragging its edge.
+    const grip = el("sidebar-grip");
+    const layouts: Record<string, Record<string, string[]>> = {};
+    const widths: number[] = [];
+    for (const width of [SIDEBAR_MIN, SIDEBAR_DEFAULT, Math.floor(innerWidth / 2)]) {
+      drag(grip, width - sidebarWidth(), 0);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const seen = sidebarWidth();
+      widths.push(seen);
+      for (const section of sections) {
+        await openSection(section);
+        const problems = layoutProblems();
+        if (problems.length > 0) (layouts[String(seen)] ??= {})[section] = problems;
+      }
+    }
+    doubleClick(grip);
+    report.layout_widths = widths;
+    report.layout_at_widths =
+      (Object.keys(layouts).length === 0 &&
+        JSON.stringify(widths) === JSON.stringify([SIDEBAR_MIN, SIDEBAR_DEFAULT, Math.floor(innerWidth / 2)])) ||
+      layouts;
+
     // The pressed entry: its colour on its ground, readable.
     const pressed = getComputedStyle(el("rail-settings"));
     report.pressed_colour_ok = contrast(pressed.color, pressed.backgroundColor) >= 4.5;
@@ -3607,6 +3771,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
       report.sidebar_bad_value === SIDEBAR_DEFAULT &&
       Object.values(sidebar).every((v) => v === true) &&
       ownership.every((key) => report[key] === true) &&
+      report.primary_per_view === true &&
+      report.layout_at_widths === true &&
       Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
   } catch (e) {
     report.ok = false;
@@ -5491,6 +5657,9 @@ async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<s
     results[name] = ok || value;
   };
   seen("list_hidden_while_open", [el("tours").hidden, el("track-detail").hidden], el("tours").hidden && !el("track-detail").hidden);
+  // An open tour has no main action in accent.
+  const accents = visiblePrimaries().map((button) => button.id);
+  seen("no_main_action", accents, accents.length === 0);
   // The package's tour began at 1 800 000 000 000 ms, on 15 January 2027.
   seen("subtitle", text("track-subtitle"), text("track-subtitle") === "Wandern · 15.01.2027");
   const tiles = [...el("track-tiles").querySelectorAll<HTMLElement>(".zg-tile")].map((tile) => ({
@@ -5742,7 +5911,7 @@ export async function runDiagnostics(
   if (publishTarget) return publishSelfTest(regions, publish, publishTarget, shot !== null);
   const route = await invoke<string | null>("selftest_route");
   if (route) await routeSelfTest(view, routePanel, route, shot === null);
-  if (shot) await snapshot(view, shot.view, shot.style);
+  if (shot) await snapshot(view, toursPanel, shot.view, shot.style);
   const build = await invoke<string | null>("selftest_build");
   if (build) await buildSelfTest(view, build);
   const catalog = await invoke<string | null>("selftest_regions");

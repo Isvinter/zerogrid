@@ -30,6 +30,7 @@ import {
   text,
   until,
   untilCore,
+  visiblePrimaries,
 } from "./diagnostics";
 import { FlightEdits } from "./flight-edits";
 import { correctedTimes, type FlightLog } from "./flight-log";
@@ -1490,6 +1491,8 @@ export async function flightSelfTest(
       const opened = el("flight-new").hidden === true;
       await backToList();
       clickElement(el("flight-add"));
+      // "Speichern" of the form is the one main action while it is open.
+      const oneMain = visiblePrimaries().map((button) => button.id).join() === "flight-new-save";
       const form = ["flight-new-date", "flight-new-start", "flight-new-duration"];
       const values = () => form.map((id) => input(id).value).join();
       const first = values();
@@ -1499,7 +1502,7 @@ export async function flightSelfTest(
       clickElement(el("flight-add"));
       const stays = input("flight-new-duration").value;
       clickElement(el("flight-new-cancel"));
-      const cancelled = el("flight-new").hidden;
+      const cancelled = el("flight-new").hidden && visiblePrimaries().map((button) => button.id).join() === "track-import";
       await backToList();
       clickElement(el("flight-add"));
       const again = values();
@@ -1559,6 +1562,7 @@ export async function flightSelfTest(
       const hand = JSON.stringify((await flightOf(handId)).hand);
       const right =
         opened &&
+        oneMain &&
         first === `${localDay(Date.now())},,` &&
         stays === "1:11" &&
         cancelled &&
@@ -1571,7 +1575,7 @@ export async function flightSelfTest(
         total.includes("mindestens") &&
         meta === "08.11.2026 · 0:09 h · ohne Track" &&
         hand === '{"date":"2026-11-08","start_ms":null,"duration_s":540}';
-      return right || { opened, first, stays, cancelled, again, refused, kept, filter, calls, shown, total, meta, hand };
+      return right || { opened, oneMain, first, stays, cancelled, again, refused, kept, filter, calls, shown, total, meta, hand };
     });
 
     await check("double_click_opens_no_other_flight", async () => {
@@ -1630,6 +1634,8 @@ export async function flightSelfTest(
       found.recorded_tiles =
         (recorded.map(([label]) => label).join() === labels && recorded.every(([, value]) => value !== "–")) || recorded;
       found.first_tab_again = chosen() === "logbook" || chosen();
+      // No main action in accent in the logbook either.
+      found.no_main_action = visiblePrimaries().length === 0 || visiblePrimaries().map((button) => button.id);
       return Object.values(found).every((one) => one === true) || found;
     });
 

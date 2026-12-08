@@ -782,6 +782,14 @@ Konsequenzen schon jetzt:
 > Standortpunkt mit Kegel. Nur die Oberfläche von Sky und ihr Selbsttest ändern sich; kein
 > Kommando, keine Datei und kein Protokoll. Übergabe:
 > `docs/superpowers/plans/2026-12-07-uebergabe-ui-sky-mac.md`.
+> Meilenstein 3 (Base, Plan `docs/superpowers/plans/2026-12-08-ui-runde-meilenstein-3-base.md`):
+> Leiste mit Beschriftung und dem Konto unten, Base startet mit „Touren“; die Seitenleiste lässt
+> sich am Rand ziehen (280 px bis halbe Fensterbreite, gespeichert); „Karten“ und „Einstellungen“
+> als Übersichten mit Unterseiten; Regionen und Routen nach „erst auswählen, dann handeln“ mit
+> Aktionsleiste und „⋯“; die Tour-Ansicht mit Kacheln und Reiter „Fotos“; ein gemeinsamer
+> Symbolsatz `design/icons.json` für Base und Sky; rechenbare Teile in `apps/base/ui/src/ui-logic.ts`
+> mit `node --test`. Kein Kommando, kein Schema, kein Protokoll ändert sich. Prüfliste für den
+> Nutzer: `docs/superpowers/plans/2026-12-08-pruefliste-ui-base.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

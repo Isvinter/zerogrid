@@ -508,6 +508,7 @@ const route = new RoutePanel(view, {
 const search = new SearchPanel(view, {
   routeHere: (hit) => void route.routeHere({ lat: hit.lat, lon: hit.lon }),
   selectionCleared: () => route.cancelRouteHere(),
+  cardToggled: () => route.markMainAction(),
   showError,
 });
 /** The paired devices, for the line of the share under "Verbindungen". */
@@ -575,7 +576,7 @@ const incoming = new IncomingPanel(tours, {
   showError,
   errorText,
   showTours: () => shell.show("tours"),
-  // The questions stand above the list: an open tour closes first.
+  // The questions stand above the list and above an open tour alike: nothing needs to close first.
   revealFlightQuestion: (recording) => flightLog.revealQuestion(recording),
   // A name that was typed is saved first; if that fails nothing is opened.
   saveNote: async () => {

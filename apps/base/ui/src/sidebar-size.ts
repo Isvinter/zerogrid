@@ -1,7 +1,7 @@
 /** The width of the sidebar: dragged at its right edge, remembered, and kept within the window. */
 
 import { t } from "./i18n";
-import { clampSidebar, parseSidebar, SIDEBAR_DEFAULT } from "./ui-logic";
+import { clampSidebar, parseSidebar, SIDEBAR_DEFAULT, SIDEBAR_MIN } from "./ui-logic";
 
 /** Where the width the user wants for the sidebar is kept, in pixels. */
 export const SIDEBAR_WIDTH_KEY = "zerogrid.base.sidebar-width";
@@ -22,7 +22,7 @@ export class SidebarSize {
 
   constructor(
     private readonly sidebar: HTMLElement,
-    grip: HTMLElement,
+    private readonly grip: HTMLElement,
     private readonly onResize: () => void,
   ) {
     grip.setAttribute("aria-label", t("sidebar.resize"));
@@ -36,6 +36,10 @@ export class SidebarSize {
 
   private apply(): void {
     const width = clampSidebar(this.wanted, innerWidth);
+    // What a screen reader says of the separator: the width and its limits in this window.
+    this.grip.setAttribute("aria-valuemin", String(SIDEBAR_MIN));
+    this.grip.setAttribute("aria-valuemax", String(clampSidebar(Number.MAX_SAFE_INTEGER, innerWidth)));
+    this.grip.setAttribute("aria-valuenow", String(width));
     if (this.sidebar.style.width === `${width}px`) return;
     this.sidebar.style.width = `${width}px`;
     this.onResize();

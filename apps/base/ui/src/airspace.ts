@@ -1,5 +1,5 @@
 /** How the airspaces are drawn on the map: colours and layers. Rendering only. */
-import { t, type MessageKey } from "./i18n";
+import { currentLocale, t, type MessageKey } from "./i18n";
 import { api, type AirspaceCountryResult, type AirspaceHit, type AirspaceOverview, type AirspaceUpdate } from "./api";
 import { dateTime } from "./format";
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from "maplibre-gl";
@@ -287,12 +287,12 @@ export class AirspacePanel {
     this.onChanged(overview);
   }
 
-  /** "Stand …" or "Noch nicht geladen", for the row of "Karten". */
+  /** "Stand 08.12.2026" (the day only) or "Noch nicht geladen", for the row of "Karten". */
   summary(): string {
     if (this.loadedAtMs === undefined) return "";
-    return this.loadedAtMs === null
-      ? t("airspace.summary.none")
-      : t("airspace.summary", { date: dateTime(this.loadedAtMs) });
+    if (this.loadedAtMs === null) return t("airspace.summary.none");
+    const date = new Date(this.loadedAtMs).toLocaleDateString(currentLocale(), { dateStyle: "medium" });
+    return t("airspace.summary", { date });
   }
 
   private renderButton(): void {
