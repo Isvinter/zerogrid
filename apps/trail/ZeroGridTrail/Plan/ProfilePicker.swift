@@ -32,7 +32,7 @@ struct ProfileMenu: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
-            .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
+            .tileBackground(in: RoundedRectangle(cornerRadius: 10))
         }
         .accessibilityIdentifier("plan-profile")
         .accessibilityLabel("Sportart")

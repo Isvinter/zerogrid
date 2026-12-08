@@ -70,7 +70,7 @@ struct MediaList: View {
                                         .frame(minWidth: MediaThumbnail.size, minHeight: MediaThumbnail.size)
                                         .frame(maxWidth: 140)
                                         .padding(.horizontal, 4)
-                                        .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: 8))
+                                        .tileBackground(in: RoundedRectangle(cornerRadius: 8))
                                         .accessibilityElement(children: .contain)
                                         .accessibilityIdentifier("photo-\(key)-\(index)")
                                 } else if let url = tracks.fileURL(item) {

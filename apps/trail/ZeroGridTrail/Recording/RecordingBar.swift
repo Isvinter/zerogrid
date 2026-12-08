@@ -138,8 +138,8 @@ struct ActivityChips: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(
-                    isSelected ? ZG.Color.accent : ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
+                .tileBackground(
+                    in: RoundedRectangle(cornerRadius: 10), fill: isSelected ? ZG.Color.accent : nil)
         }
         .accessibilityIdentifier("activity-\(choice)")
         .accessibilityValue(isSelected ? "gewählt" : "")

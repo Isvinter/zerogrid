@@ -75,7 +75,7 @@ struct MediaThumbnail: View {
 
     var body: some View {
         ZStack {
-            ZG.Color.tile
+            Color.clear
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -87,6 +87,7 @@ struct MediaThumbnail: View {
         }
         .frame(width: Self.size, height: Self.size)
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .tileBackground(in: RoundedRectangle(cornerRadius: 8))
         .task(id: url) {
             image = await Task.detached { [url] in Self.thumbnail(url) }.value
         }

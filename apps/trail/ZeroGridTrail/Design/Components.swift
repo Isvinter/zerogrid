@@ -72,6 +72,16 @@ struct ConnectionCard<Actions: View>: View {
     }
 }
 
+extension View {
+    /// The fill and the thin edge of a tile in `shape`. With `fill` that colour is the fill
+    /// (the accent of a chosen chip) and the edge goes. The edge is there for the dark look,
+    /// where a tile is black on black.
+    func tileBackground<S: InsettableShape>(in shape: S, fill: Color? = nil) -> some View {
+        background(fill ?? ZG.Color.tile, in: shape)
+            .overlay(shape.stroke(fill == nil ? ZG.Color.tileBorder : Color.clear, lineWidth: 1))
+    }
+}
+
 /// A figure with its label above and its unit beside: one tile of the trip
 /// figures.
 struct Tile: View {
@@ -109,8 +119,7 @@ struct Tile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, ZG.Space.s3)
         .padding(.vertical, ZG.Space.s2)
-        .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: ZG.Radius.tile))
-        .overlay(RoundedRectangle(cornerRadius: ZG.Radius.tile).stroke(ZG.Color.tileBorder, lineWidth: 1))
+        .tileBackground(in: RoundedRectangle(cornerRadius: ZG.Radius.tile))
         .accessibilityElement(children: .combine)
     }
 }
@@ -141,7 +150,7 @@ private struct ZGButtonBody: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = RoundedRectangle(cornerRadius: ZG.Radius.tile)
         configuration.label
             .font(.system(size: compact ? 13 : 15, weight: .semibold))
             .foregroundStyle(textColor)
@@ -149,14 +158,10 @@ private struct ZGButtonBody: View {
             .minimumScaleFactor(0.8)
             .padding(.horizontal, compact ? ZG.Space.s3 : ZG.Space.s4)
             .frame(minHeight: compact ? 36 : 44)
-            .background(fill, in: shape)
+            .tileBackground(in: shape, fill: kind == .primary ? ZG.Color.accent : nil)
             .overlay(shape.stroke(kind == .primary ? Color.clear : ZG.Color.line, lineWidth: 1))
             .contentShape(shape)
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
-    }
-
-    private var fill: Color {
-        kind == .primary ? ZG.Color.accent : ZG.Color.tile
     }
 
     private var textColor: Color {
@@ -206,7 +211,7 @@ struct SegmentedBar<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
+        .tileBackground(in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -267,7 +272,7 @@ struct MarkLabel: View {
             .foregroundStyle(ZG.Color.muted)
             .padding(.horizontal, ZG.Space.s2)
             .padding(.vertical, 2)
-            .background(ZG.Color.tile, in: Capsule())
+            .tileBackground(in: Capsule())
             .overlay(Capsule().stroke(ZG.Color.line, lineWidth: 1))
     }
 }

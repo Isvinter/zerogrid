@@ -78,7 +78,7 @@ struct SearchBar: View {
                 id: "search-routes")
         }
         .padding(2)
-        .background(ZG.Color.tile, in: Capsule())
+        .tileBackground(in: Capsule())
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Entfernung")
@@ -118,8 +118,7 @@ struct SearchBar: View {
                             .foregroundStyle(chosen ? ZG.Color.onAccent : Color.primary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
-                            .background(
-                                chosen ? ZG.Color.accent : ZG.Color.tile, in: Capsule())
+                            .tileBackground(in: Capsule(), fill: chosen ? ZG.Color.accent : nil)
                     }
                     .accessibilityIdentifier("search-category-\(key)")
                     .accessibilityAddTraits(chosen ? .isSelected : [])

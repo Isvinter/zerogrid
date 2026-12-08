@@ -179,7 +179,7 @@ struct RegionsScreen: View {
                 Spacer()
                 if regions.downloads[entry.id] == nil {
                     Button("Laden") { regions.install(entry.id) }
-                        .buttonStyle(ZGButtonStyle(.primary))
+                        .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("region-load-\(entry.id)")
                 }
             }

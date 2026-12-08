@@ -51,7 +51,7 @@ struct GuideBar: View {
                     } label: {
                         Image(systemName: "location.north.line.fill")
                             .frame(width: 40, height: 40)
-                            .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
+                            .tileBackground(in: RoundedRectangle(cornerRadius: 10))
                     }
                     .accessibilityIdentifier("guide-follow")
                     .accessibilityLabel("Position folgen")
@@ -61,7 +61,7 @@ struct GuideBar: View {
                 } label: {
                     Image(systemName: "xmark")
                         .frame(width: 40, height: 40)
-                        .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
+                        .tileBackground(in: RoundedRectangle(cornerRadius: 10))
                 }
                 .accessibilityIdentifier("guide-stop")
                 .accessibilityLabel("Führen beenden")

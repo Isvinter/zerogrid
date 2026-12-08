@@ -111,9 +111,9 @@ struct MediaButtonLabel: View {
         }
         .foregroundStyle(highlighted ? Color.white : Color.primary)
         .frame(maxWidth: .infinity, minHeight: 56)
-        .background(
-            highlighted ? Color(TrackOverlay.recordingColor) : ZG.Color.tile,
-            in: RoundedRectangle(cornerRadius: 12))
+        .tileBackground(
+            in: RoundedRectangle(cornerRadius: ZG.Radius.tile),
+            fill: highlighted ? Color(TrackOverlay.recordingColor) : nil)
         .contentShape(RoundedRectangle(cornerRadius: 12))
     }
 }

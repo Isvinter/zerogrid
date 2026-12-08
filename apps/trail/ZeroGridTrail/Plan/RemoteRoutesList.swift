@@ -97,7 +97,7 @@ struct RemoteRoutesList: View {
             Spacer()
             if route.state != "up_to_date" {
                 Button("Übernehmen") { plan.importRemote(route) }
-                    .buttonStyle(ZGButtonStyle(.primary))
+                    .buttonStyle(ZGButtonStyle())
                     .disabled(plan.remoteImporting)
                     .accessibilityIdentifier("remote-import-\(number)")
             }

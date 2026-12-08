@@ -22,9 +22,8 @@ struct PlanBar: View {
                         .foregroundStyle(guide.active ? ZG.Color.onAccent : ZG.Color.accent)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 40)
-                        .background(
-                            guide.active ? ZG.Color.accent : ZG.Color.tile,
-                            in: RoundedRectangle(cornerRadius: 10))
+                        .tileBackground(
+                            in: RoundedRectangle(cornerRadius: 10), fill: guide.active ? ZG.Color.accent : nil)
                 }
                 .accessibilityIdentifier("guide-toggle")
                 .accessibilityValue(guide.active ? "an" : "aus")
@@ -50,7 +49,7 @@ struct PlanBar: View {
                 // Its own colour: the bar's primary would hide that the button is off.
                 .foregroundStyle(editsWaypoints ? Color.primary : Color(.tertiaryLabel))
                 .frame(width: 40, height: 40)
-                .background(ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
+                .tileBackground(in: RoundedRectangle(cornerRadius: 10))
         }
         .disabled(!editsWaypoints)
         .accessibilityIdentifier(identifier)
