@@ -590,9 +590,8 @@ Wunsch des Nutzers:
    MapLibre entfällt, die Zahl neben dem Standort-Knopf bleibt. Bei einer Kompass-Genauigkeit
    schlechter als 30° gibt es keinen Kegel.
 8. **Kamera:** Auslöser, „Fertig“, Zähler, Zoomstufen (0,5× / 1× / Tele, je nach Gerät),
-   Zwei-Finger-Zoom und der Wechsel zur Frontkamera (Wunsch des Nutzers, er nutzt sie
-   regelmäßig). Sie öffnet immer mit der Rückkamera; das Foto der Frontkamera ist nicht
-   gespiegelt. Blitz und Live Photos gibt es in Trail nicht mehr; dafür nimmt man die Kamera-App.
+   Zwei-Finger-Zoom und der Wechsel zur Frontkamera (auf Wunsch des Nutzers). Sie öffnet immer
+   mit der Rückkamera; das Foto der Frontkamera ist nicht gespiegelt. Blitz und Live Photos gibt es in Trail nicht mehr; dafür nimmt man die Kamera-App.
 9. **„Über ZeroGrid“** zeigt die Version und die Namensnennung der Kartendaten.
 10. **Tests:** Regeln als reine Funktionen mit Unit-Tests, die Wege durch die Oberfläche als
     UI-Tests; alles in Swift läuft erst am Mac.
@@ -620,6 +619,15 @@ Beim Bauen dazugekommen:
 18. **Volle Auflösung:** Die Kamera nimmt in der größten Größe, die das Gerät anbietet. Das sind
     auf den Pro-Modellen 48 Megapixel, also 10 bis 20 MB je Foto und ein langsamerer Auslöser.
     Ob das bleibt, entscheidet der Nutzer am Gerät.
+
+Nach der Schlussprüfung dazugekommen:
+
+19. **Ein Foto während der Aufzeichnung kommt beim Auslösen in die Tour,** nur die Kopie in die
+    Mediathek wartet in der Reihe der Fotos: Wer kurz nach dem Foto „Fertig“ und „Beenden“ tippt,
+    soll es trotzdem in der Tour finden.
+20. **Die Unterwegs-Daten werden nur abgefragt, solange Trail im Vordergrund ist,** und beim
+    Zurückkommen sofort: Im Hintergrund sieht die Kacheln niemand, und die Rechnung im Kern
+    kostet dort nur Akku.
 
 ## Festlegungen (Claude)
 

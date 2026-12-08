@@ -1174,11 +1174,11 @@ muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteve
 werden.
 
 **Einstellungen:** Der vierte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
-„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit sieben Seiten: **Konto**,
-**Verbindungen**, **Kartendarstellung** (Sommer/Winter, Hell/Dunkel, Hangneigung, Relief),
-**Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung** (Rast nach, Rastumkreis,
-Drosseln bei Rast, Fotos auch in der Mediathek sichern), **Unterwegs-Daten** und **Über
-ZeroGrid** (Version, Namensnennung der Kartendaten). Oben stehen **Konto** und **Verbindungen**, wie in Sky und Base. „Verbindungen“ hat zwei Karten
+„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit sieben Seiten, oben wie in Sky und
+Base **Konto** und **Verbindungen**, dann **Kartendarstellung** (Sommer/Winter, Hell/Dunkel,
+Hangneigung, Relief), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung** (Rast
+nach, Rastumkreis, Drosseln bei Rast, Fotos auch in der Mediathek sichern), **Unterwegs-Daten**
+und **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
 mit je einem Satz und einem Zustand: **Server** („Für unterwegs: gleicht Touren mit deinem Konto
 ab und bietet Karten zum Laden an.“) und **Base zu Hause** („Im selben WLAN: lädt Karten und
 Routen direkt vom Rechner und schickt Touren hin – ohne Server.“). Der eine Scan-Knopf nimmt jeden
@@ -1269,8 +1269,9 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
   ↶ nimmt den letzten Punkt weg, ⌫ leert die Planung und beginnt eine neue Route.
 - Ein Teilstück, das sich nicht berechnen lässt, ist rot gestrichelt und zählt in der
   Statistik nicht mit. Oben steht der Grund.
-- Halb hochgezogen zeigt der Bereich (Seite „Route“) Regler, Höhenprofil, Statistik und Etappen. Ein Finger
-  auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich die Route ändert.
+- Halb hochgezogen zeigt der Bereich (Seite „Route“) Regler, Höhenprofil, Statistik und
+  Etappen. Ein Finger auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich
+  die Route ändert.
 - **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
   speichern“** legt eine neue an. Ganz hochgezogen steht der Reiter „Routen“: Tippen klappt eine
   Route auf („Laden“, „Umbenennen“, „Löschen“), Wischen nach links bietet „Umbenennen“ und

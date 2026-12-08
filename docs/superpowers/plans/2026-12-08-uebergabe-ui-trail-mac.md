@@ -16,6 +16,11 @@ zuerst `apps/trail/scripts/build-core.sh`, danach `apps/trail/scripts/test.sh`.
 
 ## Vorbereitung
 
+- **Xcode 16 oder neuer ist nötig.** Der Code benutzt die Namen
+  `AVCaptureSession.runtimeErrorNotification` und `AVCaptureSession.didStartRunningNotification`
+  und `@preconcurrency` vor einem Delegate-Protokoll (wie `Map/MapView.swift` es schon vorher
+  tat). Mit einem älteren Xcode bräuchte es die älteren Schreibweisen
+  `.AVCaptureSessionRuntimeError` und `.AVCaptureSessionDidStartRunning`.
 - **Nur Trail und der Kern ändern sich.** Server, Base und Sky bleiben, wie sie auf `main` sind;
   nichts davon muss neu gebaut oder neu gestartet werden.
 - **Keine Migration.** Kein Schema, kein Protokoll und keine Datei ändern sich. Kopplung,
@@ -38,8 +43,10 @@ zuerst `apps/trail/scripts/build-core.sh`, danach `apps/trail/scripts/test.sh`.
   Namen aus UIKit, SwiftUI, MapLibre oder AVFoundation.
 - **Zwei Regeln ohne Apple-Bezug** (`HeadingCone`, die Rechnung der Zoomstufen in `CameraZoom`)
   wurden in einer Wegwerf-Datei mit den Werten aus dem Plan übersetzt und ausgeführt.
-- **Die Kennungen** (`accessibilityIdentifier`): jede Kennung, die der Plan nennt, kommt in der
-  App vor, und jede, die ein UI-Test sucht, gibt es in der App.
+- **Die Kennungen** (`accessibilityIdentifier`): Jede Kennung, die der Plan nennt, kommt in der
+  App vor. Jede Kennung, die ein UI-Test sucht, gibt es auch in der App; das hat ein Skript
+  geprüft, das die Kennungen in den Testdateien mit denen im Code der App verglichen hat. Ein
+  Test lief dafür nicht.
 
 **Nicht geprüft, nur am Mac und auf dem iPhone möglich:**
 
@@ -101,8 +108,10 @@ Unter Linux kann nur die Schreibweise geprüft werden, also sind das die Stellen
 ist.
 
 - **MapLibre, Standortpunkt** (`Map/HeadingDot.swift`, `Map/MapView.swift`): Die Unterklasse von
-  `MLNUserLocationAnnotationView` benutzt `init(reuseIdentifier:)`, `update()` und die Eigenschaft
-  `mapView`. Am wenigsten sicher ist `mapView`; gibt es sie so nicht, steht der Wert über
+  `MLNUserLocationAnnotationView` überschreibt
+  `MLNUserLocationAnnotationView.init(reuseIdentifier:)` und `update()` und benutzt die
+  Eigenschaft `mapView`. Fehlt der Initialisierer in dieser Form, meldet der Übersetzer es dort.
+  Am wenigsten sicher ist `mapView`; gibt es sie so nicht, steht der Wert über
   `superview?.superview as? MLNMapView` zur Verfügung, oder die Karte reicht die Drehung von außen
   herein. Beim Drehen der Karte ruft `mapViewRegionIsChanging(_:)` den Kegel nach; heißt die
   Methode anders (`mapView(_:regionIsChangingWith:)`), kommt der Fehler dort.
@@ -123,7 +132,23 @@ ist.
   Swift den passenden Aufbau nicht, den Titel als `Text(…)` in der Schließung schreiben.
 - **Der Auslöser der Kamera** (`Media/CaptureCamera.swift`): `maxPhotoDimensions`, die
   Beobachter für `AVCaptureSession.runtimeErrorNotification` und `didStartRunningNotification`.
-  Falsche Schreibweisen aus dem Gedächtnis sind hier am ehesten.
+  Falsche Schreibweisen aus dem Gedächtnis sind hier am ehesten. Mit einem Xcode älter als 16
+  heißen die beiden Beobachter `.AVCaptureSessionRuntimeError` und
+  `.AVCaptureSessionDidStartRunning`.
+- **`ButtonStyle.Configuration`** in `Design/Components.swift` (Zeile 153): Findet der Übersetzer
+  den Typ unter diesem Namen nicht, heißt er `ButtonStyleConfiguration`.
+
+## Beim ersten Lauf der UI-Tests im Blick behalten
+
+- Das unsichtbare Element `sheet-step` trägt die Stufe des Blatts. Die UI-Tests müssen es finden;
+  scheitern viele Tests gleich am Anfang, liegt es vermutlich daran.
+- „Drosseln bei Rast“ (`rest-throttle`) ist eine Auswahl als Menü; der Test sucht sie als Knopf.
+  Findet er sie nicht, ist dort der Typ des Elements zu ändern.
+- „Beenden“ (`recording-stop`) kann in der halben Stufe unter dem Rand liegen; dann muss der Test
+  erst scrollen.
+- Ziehen die Tests das Blatt, kann es über die gewünschte Stufe hinausschießen.
+- `testExpandedRowSurvivesRefresh` braucht eine Freigabe, die langsam genug ist; ist sie zu
+  schnell, scheitert der Test, ohne dass die App falsch ist.
 
 ## Prüfliste am Gerät
 
@@ -137,15 +162,18 @@ sehen war), in `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
    - Ergebnis:
 2. **Karte.** Oben die Suche, direkt darunter „Wegpunkte / Abschnitte“, rechts Standort und Kamera.
    Nichts verdeckt die Notch oder den Griff des Blatts. Ziehe das Blatt ganz hoch und öffne die
-   Suche: In beiden Fällen sind beide Reihen weg.
+   Suche: In beiden Fällen sind beide Reihen weg. Plane eine Route, die die Karte ins Bild rückt:
+   Ihr Ende liegt frei über dem Blatt, nicht dahinter. Dasselbe gilt für einen Suchtreffer.
    - Ergebnis:
 3. **Aufzeichnung.** Starte sie aus dem Blatt. Foto · Sprachnotiz · Text liegen in der unteren und
    in der halben Stufe direkt über dem Blatt und wandern mit. Mit Handschuh sind sie gut zu
    treffen. Die Sprachnotiz geht halten oder mit Tippen und Tippen. Läuft eine Notiz, bleibt
-   „Stopp“ erreichbar, auch wenn man das Blatt hochzieht. In der halben Stufe: Sitzt die Reihe
-   genau über dem Blatt, oder schwebt sie ein Stück darüber oder überdeckt es? (Die Höhe der
-   halben Stufe ist geschätzt.) Liegen „Pause“ und „Beenden“ ohne Scrollen im Bild, oder stehen sie
-   unter dem Rand der halben Stufe?
+   „Stopp“ erreichbar, auch wenn man das Blatt hochzieht. In der unteren Stufe liegt die Reihe
+   ganz über dem Blatt, mit einer sichtbaren Lücke; das gilt besonders auf einem iPhone ohne
+   Home-Taste, wo unten der Strich für die Gestensteuerung sitzt. In der halben Stufe: Sitzt die
+   Reihe genau über dem Blatt, oder schwebt sie ein Stück darüber oder überdeckt es? (Die Höhe
+   der halben Stufe ist geschätzt.) Liegen „Pause“ und „Beenden“ ohne Scrollen im Bild, oder
+   stehen sie unter dem Rand der halben Stufe?
    - Ergebnis:
 4. **Unterwegs-Daten.** (a) Beim Aufzeichnen: sechs Kacheln, die Werte sind plausibel gegen die
    Tour danach. (b) Bei Führung ohne Aufzeichnung: Der Zähler beginnt mit der Führung, „Noch bis
@@ -158,7 +186,11 @@ sehen war), in `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
    - Ergebnis:
 5. **Untere Stufe.** Passt die Zeile mit Profil, Führen, Rückgängig, Leeren und Aufzeichnen auf
    das schmalste iPhone, das du hast? Der Entwurf lässt die Aufteilung am Gerät entscheiden;
-   wenn es eng ist, wandern Rückgängig und Leeren in die halbe Stufe.
+   wenn es eng ist, wandern Rückgängig und Leeren in die halbe Stufe. Plane mit dem Blatt in der
+   unteren Stufe eine Route, die nicht gelingt (etwa ein Wegpunkt mitten im Wasser): Oben auf der
+   Karte steht ein roter Hinweis, und das Teilstück ist in der Farbe für Fehler gezeichnet; die
+   Angabe, welche Teilstücke fehlen, steht nur auf der Seite „Route“ der halben Stufe. Merkst du in
+   der unteren Stufe, dass etwas nicht stimmt?
    - Ergebnis:
 6. **Die Reiter.** Routen: aufklappen, Laden, Umbenennen, Löschen, Wischen. Touren: Ansehen, An
    Base senden, Löschen (mit Rückfrage; mit Konto sagt sie, dass die Tour auf allen Geräten
@@ -166,12 +198,16 @@ sehen war), in `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
    Einblenden (Marke „ausgeblendet“, die Karte zeigt die Region nicht), Löschen; ohne Verbindung
    steht dort der Verweis. Eine aufgeklappte Zeile bleibt offen, während im Hintergrund Karten
    geladen oder abgefragt werden. Wählst du „Verbindungen öffnen“ aus einer geöffneten Tour
-   heraus, zeigt das Blatt die Reiter; ziehst du es herunter, ist die Tour wieder da.
+   heraus, zeigt das Blatt die Reiter; ziehst du es herunter, ist die Tour wieder da. Tippst du
+   unter „Touren“ auf die Tour, die schon gewählt ist, zeigt das Blatt sie in der obersten Stufe.
+   So ist es gebaut; fühlt es sich richtig an?
    - Ergebnis:
 7. **Einstellungen.** Jede der sieben Seiten öffnet sich, jeder Regler wirkt und bleibt nach einem
    Neustart. Die Zurück-Taste oben links heißt „Einstellungen“. Eine Seite mit langer Liste (die
    der Kacheln) lässt sich scrollen, ohne dass das Blatt wegrutscht. Scanne einen Kopplungscode und
-   einen Konto-Code: Beide landen auf der richtigen Seite.
+   einen Konto-Code: Beide landen auf der richtigen Seite. Öffnest du den Reiter
+   „Einstellungen“ wieder, steht er auf der Seite, die zuletzt offen war, nicht auf der Übersicht.
+   So ist es gebaut; fühlt es sich richtig an?
    - Ergebnis:
 8. **Blickrichtung.** Der Kegel folgt dem Drehen des iPhones, auch bei gedrehter Karte. Neben
    einem Magneten oder ohne Kalibrierung verschwindet er. Im Hintergrund läuft kein Kompass (der
@@ -196,6 +232,16 @@ sehen war), in `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
      Prüfe, dass Auslöser, „Fertig“, Zähler, Zoomstufen und der Wechselknopf im Querformat gut
      liegen und das gespeicherte Foto richtig herum ist.
    - Schließe die Kamera, während ein Foto noch gespeichert wird: Das Foto geht nicht verloren.
+   - Bei laufender Aufzeichnung drei Fotos schnell hintereinander, dann sofort „Fertig“ und
+     gleich danach „Beenden“: Alle drei Fotos liegen in der Tour.
+   - Ein Foto im Querformat liegt in der Tour und in der Mediathek richtig herum, **auch mit
+     eingeschalteter Ausrichtungssperre.** Die App liest die Lage des iPhones, und die wird bei
+     eingeschalteter Sperre vielleicht nicht nachgeführt.
+   - Stockt der Auslöser bei einer schnellen Folge in voller Auflösung?
+   - Ein Anruf kommt, oder eine andere App nimmt sich die Kamera, während sie in Trail offen ist:
+     Was zeigt Trail, und geht es danach weiter?
+   - Ein gesperrter Auslöser (solange die Kamera noch nicht läuft) ist nicht abgedunkelt. Fällt
+     das auf, oder ist es klar genug?
    - Auf einem iPhone mit 48 Megapixeln: von hinten nach vorn und wieder zurück wechseln; es darf
      nicht abstürzen.
    - Ist die Kamera gesperrt (zum Beispiel Zugriff verweigert), steht „Die Kamera lässt sich
