@@ -31,8 +31,37 @@ extension XCUIApplication {
     func openSettingsPage(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         openTab("settings", file: file, line: line)
         let page = descendants(matching: .any)["settings-\(id)"]
+        // A page left open shows again with the tab; first back to the overview.
+        if !page.waitForExistence(timeout: 2) { settingsBack(file: file, line: line) }
         XCTAssertTrue(page.waitForExistence(timeout: 5), "settings page \(id)", file: file, line: line)
         page.tap()
+    }
+
+    /// "‹ Einstellungen": from a page of the settings back to their overview.
+    func settingsBack(file: StaticString = #filePath, line: UInt = #line) {
+        let back = navigationBars.buttons["Einstellungen"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "‹ Einstellungen", file: file, line: line)
+        back.tap()
+    }
+
+    /// Scrolls the content of the raised sheet up until `element` stands on the screen.
+    func revealInSheet(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let onScreen = { element.exists && self.frame.contains(element.frame) }
+        for _ in 0..<6 where !onScreen() {
+            coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
+        XCTAssertTrue(onScreen(), "\(element) on the screen", file: file, line: line)
+    }
+
+    /// Taps `id` (`base-winter`, `look-dark`, …) on the page "Kartendarstellung", opening it
+    /// first if needed, and lowers the sheet, so that the map shows.
+    func tapMapLook(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = buttons[id]
+        if !(button.exists && button.isHittable) { openSettingsPage("mapLook", file: file, line: line) }
+        XCTAssertTrue(button.waitForExistence(timeout: 5), id, file: file, line: line)
+        button.tap()
+        lowerSheet(file: file, line: line)
     }
 
     /// Opens the row of route `n` in the tab "Routen" and taps "Laden"; the sheet goes down.
@@ -60,19 +89,6 @@ extension XCUIApplication {
         XCTAssertTrue(open.waitForExistence(timeout: 5), "Ansehen of tour \(n)", file: file, line: line)
         open.tap()
         XCTAssertTrue(staticTexts["track-title"].waitForExistence(timeout: 5), file: file, line: line)
-    }
-
-    /// TEMPORARY until task 6 of the UI round: the controls the map lost (Sommer/Winter,
-    /// Hell/Dunkel, the sliders, the switches of the "…" menu, "Konto und Verbindungen") are
-    /// the content of the tab "Einstellungen". Opens it and scrolls down to them.
-    func showTemporarySettings(file: StaticString = #filePath, line: UInt = #line) {
-        openTab("settings", file: file, line: line)
-        let last = buttons["open-settings"]
-        for _ in 0..<10 where !(last.exists && last.isHittable) {
-            let from = point(x: 0.5, y: 0.8)
-            from.press(forDuration: 0.05, thenDragTo: point(x: 0.5, y: 0.3))
-        }
-        XCTAssertTrue(last.exists && last.isHittable, "the temporary settings at the end of the sheet", file: file, line: line)
     }
 
     private func moveSheet(to step: SheetStepName, file: StaticString, line: UInt) {
@@ -103,10 +119,5 @@ extension XCUIApplication {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", step.rawValue), object: sheetMarker)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    /// A place on the screen, in shares of its width and height.
-    private func point(x: Double, y: Double) -> XCUICoordinate {
-        coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 }

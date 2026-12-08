@@ -97,7 +97,11 @@ struct MapsTab: View {
         VStack(alignment: .leading, spacing: ZG.Space.s2) {
             ExpandableRow(
                 expanded: expanded == id && !view.actions.isEmpty,
-                toggle: { expanded = expanded == id ? nil : id },
+                // A row without actions (while it loads) does not open, not even unseen.
+                toggle: {
+                    guard !view.actions.isEmpty else { return }
+                    expanded = expanded == id ? nil : id
+                },
                 identifier: "region-row-\(id)"
             ) {
                 HStack(spacing: ZG.Space.s2) {

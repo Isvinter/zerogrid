@@ -185,9 +185,8 @@ final class RecordingUITests: XCTestCase {
         app.waitForStatus("rest over") { $0.values["resting"] == "0" }
     }
 
-    /// With "Aus" in the settings the rest is told without throttling.
-    func testThrottleLevelInBar() throws {
-        try XCTSkipIf(true, "moves to the settings in task 6")
+    /// With "Aus" on the page "Aufzeichnung" the rest is told without throttling.
+    func testRestWithoutThrottling() {
         let app = XCUIApplication.replaying("rest", arguments: ["-replaySpeed", "20"])
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording()

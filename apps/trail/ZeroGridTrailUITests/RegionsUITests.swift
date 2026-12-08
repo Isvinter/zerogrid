@@ -52,25 +52,15 @@ extension XCUIApplication {
         return waitForStatus("mini installed", timeout: 30) { $0.list("regions") == ["mini:1"] }
     }
 
-    /// Opens the settings; until the tab "Einstellungen" (task 6) through the
-    /// temporary entry at the end of the sheet.
+    /// Opens the tab "Einstellungen".
     func openSettings() {
-        showTemporarySettings()
-        let entry = buttons["open-settings"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
-        XCTAssertTrue(buttons["settings-done"].waitForExistence(timeout: 5))
+        openTab("settings")
     }
 
     /// From the open tab "Karten" to "Einstellungen → Verbindungen".
     func openConnectionsFromRegions() {
         buttons["open-connections"].firstMatch.tap()
         XCTAssertTrue(buttons["pair-scan"].waitForExistence(timeout: 5))
-    }
-
-    func closeSettings() {
-        buttons["settings-done"].tap()
-        XCTAssertTrue(buttons["settings-done"].waitForNonExistence(timeout: 5))
     }
 
     /// Lowers the sheet, which shows the tab "Karten", so that the map shows.
@@ -268,7 +258,10 @@ final class RegionsUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["base-state"].label, "○ nicht verbunden")
         XCTAssertEqual(app.staticTexts["server-state"].label, "○ nicht verbunden")
         XCTAssertTrue(app.buttons["server-type"].exists)
-        app.closeSettings()
+        // Back to the overview, within the tab.
+        app.settingsBack()
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sheetMarker.value as? String, "full")
     }
 
     /// Review focus 3: a download that was stopped goes on where it was.
@@ -321,8 +314,8 @@ final class RegionsUITests: XCTestCase {
         // An address without a pairing: the maps, no sending.
         XCTAssertEqual(
             app.staticTexts["base-state"].label, "◐ nur Karten – zum Senden den QR-Code in Base scannen")
-        app.closeSettings()
-        // Back in the tab "Karten", which offers it now.
+        // Back to the tab "Karten", which offers it now.
+        app.openTab("maps")
         XCTAssertTrue(app.buttons["region-row-mini"].waitForExistence(timeout: 5))
         app.buttons["region-row-mini"].tap()
         XCTAssertTrue(app.buttons["region-load-mini"].waitForExistence(timeout: 5))

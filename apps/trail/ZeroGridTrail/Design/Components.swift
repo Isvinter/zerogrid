@@ -10,6 +10,8 @@ struct SettingsRow: View {
     let title: String
     /// What stands there now; empty for nothing.
     let value: String
+    /// At most this many lines of `value`; nil for as many as it needs.
+    var valueLines: Int?
 
     var body: some View {
         HStack(spacing: ZG.Space.s3) {
@@ -24,6 +26,7 @@ struct SettingsRow: View {
                     Text(value)
                         .font(.footnote)
                         .foregroundStyle(ZG.Color.muted)
+                        .lineLimit(valueLines)
                 }
             }
             Spacer(minLength: ZG.Space.s2)

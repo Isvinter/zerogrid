@@ -90,7 +90,7 @@ private struct RootView: View {
             let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
-                installed: start.regions)
+                installed: start.regions, attribution: start.attribution)
             let search = SearchController(
                 backend: SearchBackend(core: start.host.core), map: map.searchOverlay,
                 routeFrom: { [weak location, weak plan] in

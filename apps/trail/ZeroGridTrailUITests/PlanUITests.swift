@@ -196,8 +196,7 @@ final class PlanUITests: XCTestCase {
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
 
-        app.showTemporarySettings()
-        app.buttons["base-winter"].tap()
+        app.tapMapLook("base-winter")
 
         let winter = app.waitForStatus("winter map with the route") {
             $0.values["base"] == "topo-winter" && $0.rendered && $0.list("route_colors").count == 2

@@ -8,8 +8,10 @@ struct SheetTabs: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var transfer: TransferController
     @ObservedObject var sheet: SheetModel
-    @ObservedObject var recording: RecordingController
-    @ObservedObject var map: MapController
+    /// Not observed here, like `trip` and `map`: the pages of the settings observe them.
+    let recording: RecordingController
+    let trip: TripController
+    let map: MapController
     /// Opens the list of Base's routes.
     let fromDesktop: () -> Void
 
@@ -28,14 +30,10 @@ struct SheetTabs: View {
                 case .maps:
                     MapsTab(regions: regions, sheet: sheet)
                 case .settings:
-                    // Until task 6 fills this tab: the controls the map lost, and the way
-                    // to "Konto" and "Verbindungen" in the sheet of today.
-                    List {
-                        TemporarySettingsSection(controller: map, recording: recording) {
-                            regions.openSettings(nil)
-                        }
-                    }
-                    .listStyle(.plain)
+                    // Its own stack, which scrolls its pages itself.
+                    SettingsScreen(
+                        sheet: sheet, regions: regions, transfer: transfer, map: map, recording: recording,
+                        trip: trip)
                 }
             }
             .padding(.horizontal, -12)

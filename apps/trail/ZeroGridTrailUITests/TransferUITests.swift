@@ -159,6 +159,25 @@ final class TransferUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["transfer-message"].exists, "a cancel shows no message")
     }
 
+    /// "An Base senden" without a pairing leads to the page "Verbindungen" in the tab
+    /// "Einstellungen", with the sheet all the way up; the tour gives way to it.
+    func testSendWithoutPairingOpensConnections() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.recordWalk()
+        app.openTour(1)
+        app.buttons["tour-send"].tap()
+
+        XCTAssertTrue(app.buttons["pair-scan"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["base-state"].exists)
+        XCTAssertEqual(app.sheetMarker.value as? String, "full")
+        XCTAssertTrue(app.buttons["tab-settings"].isSelected)
+        XCTAssertFalse(app.staticTexts["track-title"].exists)
+        // "‹ Einstellungen" leads to the overview of the tab.
+        app.settingsBack()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-connections"].waitForExistence(timeout: 5))
+    }
+
     /// Review focus 6: "Verbindung aufheben" ends the sending only; the address
     /// the pairing code set stays, and with it the maps and routes.
     func testUnpairKeepsAddress() throws {

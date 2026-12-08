@@ -140,7 +140,8 @@ struct SendNewToursButton: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(ZGButtonStyle(.primary))
+                // Neutral: an open row of the list holds the main action ("Ansehen").
+                .buttonStyle(ZGButtonStyle())
                 .disabled(transfer.sending || transfer.pairing)
                 .accessibilityIdentifier("tours-send-new")
             }

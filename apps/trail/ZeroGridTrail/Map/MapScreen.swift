@@ -14,7 +14,8 @@ struct MapScreen: View {
     @ObservedObject var transfer: TransferController
     @ObservedObject var sync: SyncController
     @ObservedObject var sheet: SheetModel
-    @ObservedObject var trip: TripController
+    /// Not observed: only the views that show its figures redraw with them, once a second.
+    let trip: TripController
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.

@@ -24,14 +24,14 @@ struct TrailSheet: View {
     @ObservedObject var sync: SyncController
     @ObservedObject var sheet: SheetModel
     @ObservedObject var recording: RecordingController
-    @ObservedObject var trip: TripController
-    @ObservedObject var map: MapController
+    /// Not observed: only the views that show its figures redraw with them, once a second.
+    let trip: TripController
+    /// Not observed: the page "Kartendarstellung" observes it.
+    let map: MapController
     @State private var showingRemoteRoutes = false
-    /// Where the sheet stood before a way to a page of the settings drew it up;
-    /// nil while it has not moved from its start at the lower step.
-    @State private var detentBeforeBridge: PresentationDetent?
-    /// The tab chosen before a way to a page of the settings chose "Einstellungen".
-    @State private var tabBeforeBridge: SheetTab = .routes
+    /// The open tour is closed to make way for "Verbindungen": its closing does
+    /// not lead back to the list of the tours.
+    @State private var tourGivesWay = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -54,20 +54,15 @@ struct TrailSheet: View {
         .overlay(alignment: .top) { stepMarker }
         .modifier(WaypointMenu(plan: plan, guide: guide))
         .modifier(MediaPresenter(media: media, tracks: tracks))
-        // From here, because the map already presents this sheet; until the tab
-        // "Einstellungen" takes its place.
-        .modifier(SettingsPresenter(regions: regions, transfer: transfer))
-        .onChange(of: sheet.detent) { detent in
-            if sheet.settingsPath.isEmpty { detentBeforeBridge = detent }
-        }
-        .onChange(of: sheet.tab) { tab in
-            if sheet.settingsPath.isEmpty { tabBeforeBridge = tab }
-        }
-        .onChange(of: sheet.settingsPath) { path in openBridged(path) }
-        // "An Base senden" without a pairing: the way there is "Verbindungen".
+        // "An Base senden" without a pairing: the way there is "Verbindungen", a page of the
+        // tabs, which an open tour would cover.
         .onChange(of: transfer.wantsPairing) { wanted in
             guard wanted else { return }
             transfer.wantsPairing = false
+            if tracks.selected != nil {
+                tourGivesWay = true
+                tracks.close()
+            }
             sheet.openSettings(.connections)
         }
         .sheet(isPresented: $showingRemoteRoutes) {
@@ -94,7 +89,11 @@ struct TrailSheet: View {
         // The map shows the track above the sheet at its middle step; then back to the list.
         .onChange(of: tracks.selected?.summary.id) { id in
             if id == nil {
-                sheet.open(.tours)
+                if tourGivesWay {
+                    tourGivesWay = false
+                } else {
+                    sheet.open(.tours)
+                }
             } else {
                 sheet.detent = .medium
             }
@@ -115,7 +114,7 @@ struct TrailSheet: View {
         } else {
             SheetTabs(
                 plan: plan, regions: regions, tracks: tracks, transfer: transfer, sheet: sheet,
-                recording: recording, map: map
+                recording: recording, trip: trip, map: map
             ) {
                 showingRemoteRoutes = true
             }
@@ -162,20 +161,5 @@ struct TrailSheet: View {
             .accessibilityLabel("Stufe des Blatts")
             .accessibilityValue(sheet.step.name)
             .allowsHitTesting(false)
-    }
-
-    // MARK: The bridge to the sheet "Einstellungen"
-
-    // Until the tab "Einstellungen" holds the pages of the settings (task 6), a way to
-    // one of them (`SheetModel.openSettings(_:)` with a page) opens the sheet of today,
-    // and the model goes back to where it stood. The tab itself shows the controls of
-    // `TemporarySettingsSection`, with the way to that sheet.
-
-    private func openBridged(_ path: [SettingsPage]) {
-        guard let page = path.first else { return }
-        regions.openSettings(page)
-        sheet.settingsPath = []
-        sheet.tab = tabBeforeBridge
-        sheet.detent = detentBeforeBridge ?? SheetModel.collapsed
     }
 }

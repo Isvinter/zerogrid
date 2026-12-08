@@ -101,6 +101,8 @@ enum AppStart {
         let engine: ValhallaMobileEngine
         let regions: [RegionSummary]
         let bounds: [Double]?
+        /// The attribution of the map data of the active regions.
+        let attribution: [String]
         /// One line per package that could not be installed.
         let failedImports: [String]
         /// How long checking and moving the regions to import took.
@@ -145,6 +147,6 @@ enum AppStart {
         TileURLProtocol.install(core: host.core)
         return Ready(
             options: options, host: host, engine: engine, regions: overview.regions, bounds: overview.bounds,
-            failedImports: failed, importSeconds: importSeconds)
+            attribution: overview.attribution, failedImports: failed, importSeconds: importSeconds)
     }
 }
