@@ -8,7 +8,7 @@ mod guide;
 mod hints;
 mod line;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 mod turn_text;
 
 pub(crate) use app::ActiveGuide;

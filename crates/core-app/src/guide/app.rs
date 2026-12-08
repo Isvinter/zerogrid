@@ -29,6 +29,7 @@ use super::line::RouteLine;
 use crate::AppError;
 use crate::app::{App, Shared, now_ms};
 use crate::plan::{LegSpec, MAX_POSITION_AGE_S};
+use crate::trip::GuidanceTrip;
 
 /// The guide running.
 pub(crate) struct ActiveGuide {
@@ -135,6 +136,17 @@ impl Shared {
         })
     }
 
+    /// Keeps the trip figures of the guidance in step with the slot, which is
+    /// held by the caller: they begin with the guidance and end with it.
+    fn sync_trip(&self, slot: &Option<ActiveGuide>) {
+        let mut inner = self.inner();
+        match (slot.is_some(), inner.guidance_trip.is_some()) {
+            (true, false) => inner.guidance_trip = Some(GuidanceTrip::new()),
+            (false, true) => inner.guidance_trip = None,
+            _ => {}
+        }
+    }
+
     /// Puts `guide` in the slot, or ends the guidance with `None`. A guide
     /// that has already arrived ends right after its status.
     fn put_guide(slot: &mut Option<ActiveGuide>, guide: Option<ActiveGuide>) -> Told {
@@ -160,7 +172,9 @@ impl Shared {
             let mut slot = self.guide_slot();
             let told = if slot.is_some() {
                 let guide = self.new_guide(None);
-                Self::put_guide(&mut slot, guide)
+                let told = Self::put_guide(&mut slot, guide);
+                self.sync_trip(&slot);
+                told
             } else {
                 Vec::new()
             };
@@ -196,6 +210,7 @@ impl Shared {
             let changed = active.status != status;
             let told = if status.phase == GuidePhase::Arrived {
                 *slot = None;
+                self.sync_trip(&slot);
                 vec![Some(status), None]
             } else {
                 active.guide = Some(guide);
@@ -233,6 +248,7 @@ impl App {
             let guide = shared.new_guide(waypoint).ok_or(AppError::NoRoutePlanned)?;
             let status = guide.status.clone();
             let told = Shared::put_guide(&mut slot, Some(guide));
+            shared.sync_trip(&slot);
             (status, (told, shared.tell_turn()))
         };
         shared.tell(told);
@@ -245,6 +261,7 @@ impl App {
         let told = {
             let mut slot = shared.guide_slot();
             let told = Shared::put_guide(&mut slot, None);
+            shared.sync_trip(&slot);
             (told, shared.tell_turn())
         };
         shared.tell(told);

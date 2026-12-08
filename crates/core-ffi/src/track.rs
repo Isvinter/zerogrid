@@ -1,7 +1,9 @@
 //! Recording and tracks for the apps: the position fixes go in, the state of
 //! the recording and the stored tracks come out.
 
-use core_app::{LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail};
+use core_app::{
+    LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail, TripSource, TripStatus,
+};
 use core_location::Fix;
 use core_storage::TrackRecord;
 use core_track::{Activity, RestParams, SegmentReason, TrackStats};
@@ -48,6 +50,26 @@ pub struct RecordingInfo {
     pub ascent_m: Option<f64>,
     /// Points recorded since the last status sent to the listener.
     pub appended: Vec<LineVertex>,
+}
+
+/// The figures of the trip so far: of the recording, else of the guidance.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TripInfo {
+    /// "none", "recording" or "guidance".
+    pub source: String,
+    /// Of the last fix, if it is young and has a speed.
+    pub speed_mps: Option<f64>,
+    pub ele_m: Option<f64>,
+    pub distance_m: f64,
+    pub elapsed_s: f64,
+    pub moving_s: f64,
+    pub ascent_m: Option<f64>,
+    pub descent_m: Option<f64>,
+    pub avg_moving_speed_mps: Option<f64>,
+    /// Only while guiding.
+    pub to_destination_m: Option<f64>,
+    /// Only while guiding along a route with times.
+    pub arrival_ms: Option<i64>,
 }
 
 /// A stored track as shown in lists.
@@ -177,6 +199,27 @@ pub(crate) fn recording_info(status: &RecordingStatus) -> RecordingInfo {
     }
 }
 
+pub(crate) fn trip_info(trip: &TripStatus) -> TripInfo {
+    TripInfo {
+        source: match trip.source {
+            TripSource::None => "none",
+            TripSource::Recording => "recording",
+            TripSource::Guidance => "guidance",
+        }
+        .into(),
+        speed_mps: trip.speed_mps,
+        ele_m: trip.ele_m,
+        distance_m: trip.distance_m,
+        elapsed_s: trip.elapsed_s,
+        moving_s: trip.moving_s,
+        ascent_m: trip.ascent_m,
+        descent_m: trip.descent_m,
+        avg_moving_speed_mps: trip.avg_moving_speed_mps,
+        to_destination_m: trip.to_destination_m,
+        arrival_ms: trip.arrival_ms,
+    }
+}
+
 fn summary(record: &TrackRecord, stats: Option<&TrackStats>) -> TrackSummary {
     TrackSummary {
         id: record.id.to_string(),
@@ -298,6 +341,12 @@ impl CoreApp {
         recording_info(&self.app.recording_status())
     }
 
+    /// The figures of the trip at `now_ms`: of the recording, else of the
+    /// running guidance, else only speed and elevation.
+    pub fn trip_status(&self, now_ms: i64) -> TripInfo {
+        trip_info(&self.app.trip_status(now_ms))
+    }
+
     /// The line recorded so far, one list per segment.
     pub fn recording_line(&self) -> Vec<Vec<LatLon>> {
         self.app
@@ -405,5 +454,36 @@ impl CoreApp {
         Ok(self
             .app
             .export_tour(track_id(&id)?, std::path::Path::new(&path), utc_offset_min)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trip(source: TripSource) -> TripStatus {
+        TripStatus {
+            source,
+            speed_mps: Some(1.5),
+            ele_m: Some(800.0),
+            distance_m: 12.0,
+            elapsed_s: 30.0,
+            moving_s: 20.0,
+            ascent_m: Some(3.0),
+            descent_m: Some(1.0),
+            avg_moving_speed_mps: Some(0.6),
+            to_destination_m: Some(500.0),
+            arrival_ms: Some(42),
+        }
+    }
+
+    #[test]
+    fn trip_info_maps_source() {
+        assert_eq!(trip_info(&trip(TripSource::None)).source, "none");
+        assert_eq!(trip_info(&trip(TripSource::Recording)).source, "recording");
+        let info = trip_info(&trip(TripSource::Guidance));
+        assert_eq!(info.source, "guidance");
+        assert_eq!(info.descent_m, Some(1.0));
+        assert_eq!(info.arrival_ms, Some(42));
     }
 }

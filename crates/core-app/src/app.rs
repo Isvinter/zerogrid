@@ -20,16 +20,17 @@ use crate::guide::{ActiveGuide, GuideStatus};
 use crate::media::{MediaDetail, media_details, not_held, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
 use crate::sync::SyncStatus;
+use crate::trip::{GuidanceTrip, take_fix};
 
 /// Recording updates are sent to the listener at most this often.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(250);
 /// A fix is recorded if it follows the previous one after at least this share of
 /// the activity's interval; receivers do not tick with millisecond precision.
-const INTERVAL_TOLERANCE: f64 = 0.8;
+pub(crate) const INTERVAL_TOLERANCE: f64 = 0.8;
 /// After this long without a fix kept, the recording goes on in a new
 /// segment: the gap counts neither as distance nor as time moving. Not during a
 /// rest, when a throttled receiver may stay silent for minutes.
-const GAP_MS: i64 = 120_000;
+pub(crate) const GAP_MS: i64 = 120_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -202,6 +203,9 @@ pub(crate) struct Inner {
     recording: Option<ActiveRecording>,
     /// Rest detection for recordings; off unless the app turns it on.
     rest_detection: Option<RestParams>,
+    /// Trip figures of a running guidance, kept apart from the recording and
+    /// never stored; see `trip.rs`.
+    pub(crate) guidance_trip: Option<GuidanceTrip>,
 }
 
 struct ActiveRecording {
@@ -372,6 +376,9 @@ impl Shared {
         let (update, error) = {
             let mut inner = self.inner();
             inner.last_fix = Some(fix);
+            if let Some(trip) = &mut inner.guidance_trip {
+                trip.add(&fix);
+            }
             match inner.record(fix) {
                 Ok(update) => (update, None),
                 Err(e) => (None, Some(format!("could not store position: {e}"))),
@@ -402,32 +409,23 @@ impl Inner {
             .map(|rec| (rec.track_id, rec.last_stored_segment))
     }
 
+    /// Statistics of the track being recorded so far.
+    pub(crate) fn recording_stats(&self) -> Option<TrackStats> {
+        self.recording
+            .as_ref()
+            .map(|rec| compute_section_stats(rec.recorder.track(), StatsParams::for_activity).0)
+    }
+
     /// Adds a fix to the active recording. Returns a status if one is due.
     fn record(&mut self, fix: Fix) -> Result<Option<RecordingStatus>, AppError> {
         let Some(rec) = &mut self.recording else {
             return Ok(None);
         };
-        let min_gap =
-            f64::from(rec.recorder.activity().location_interval_ms()) * INTERVAL_TOLERANCE;
-        if rec
-            .last_recorded_ms
-            .is_some_and(|last| ((fix.time_ms - last) as f64) < min_gap)
-        {
-            return Ok(None);
-        }
         let was_resting = rec.recorder.resting();
-        if !was_resting
-            && rec
-                .last_recorded_ms
-                .is_some_and(|last| fix.time_ms - last > GAP_MS)
-        {
-            rec.recorder.break_segment(SegmentReason::Gap);
+        if !take_fix(&mut rec.recorder, &mut rec.last_recorded_ms, &fix) {
+            return Ok(None);
         }
         let point = fix.to_track_point();
-        if !rec.recorder.add_point(point) {
-            return Ok(None);
-        }
-        rec.last_recorded_ms = Some(fix.time_ms);
         let index = rec.recorder.current_segment();
         let segment_id = match rec.segment {
             Some((i, id)) if i == index => id,
@@ -554,6 +552,7 @@ impl App {
             last_fix: None,
             recording: None,
             rest_detection: None,
+            guidance_trip: None,
         };
         let maps = crate::regions::Maps::open(&regions_dir, &definitions_dir)?;
         let app = Self {

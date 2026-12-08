@@ -21,6 +21,7 @@ mod share;
 mod sync;
 mod tour_import;
 mod transfer;
+mod trip;
 
 pub use accounts::{AccountInfo, AccountsOverview, SessionState, SignIn, Unlocked};
 pub use app::{
@@ -70,6 +71,7 @@ pub use transfer::{
     PairedBase, SectionMark, SendControl, SendPhase, SendProgress, SendStatus, SendSummary,
     SentTour, TourMarks, TourToSend, TourTransfer, wire,
 };
+pub use trip::{TripSource, TripStatus};
 
 /// Switches for tests of this crate and of the apps; not part of the API.
 #[doc(hidden)]

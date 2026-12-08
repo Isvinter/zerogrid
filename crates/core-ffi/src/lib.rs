@@ -38,6 +38,7 @@ pub use share::{ImportedRoute, RegionEntry, RegionList, RemoteRouteEntry};
 pub use sync::{SyncInfo, UnsyncedInfo};
 pub use track::{
     FixInput, LineVertex, RecordingInfo, RestSettings, TrackSection, TrackSummary, TrackView,
+    TripInfo,
 };
 pub use transfer::{
     PairedBaseInfo, SendObserver, SendProgressInfo, SendSummaryInfo, SentTourInfo, TourToSendInput,
