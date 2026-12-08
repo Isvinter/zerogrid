@@ -1,9 +1,11 @@
 /**
- * "Einstellungen" as rows only: "Konto" and "Verbindungen" at the top, in the
- * same place as in Trail and Sky, then "Spracherkennung", "Erweitert" and
- * "Über ZeroGrid". Each row shows its state and opens its own page.
+ * The overviews of "Einstellungen" and "Karten": rows only, each showing its
+ * state and opening its own page. "Einstellungen": "Konto" and "Verbindungen"
+ * at the top, in the same place as in Trail and Sky, then "Spracherkennung",
+ * "Erweitert" and "Über ZeroGrid". "Karten": "Meine Karten", "Neue Karte
+ * bauen" and "Lufträume".
  */
-import { SETTINGS_ICONS } from "./icons";
+import { MAPS_ICONS, SETTINGS_ICONS } from "./icons";
 import { t } from "./i18n";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -52,5 +54,28 @@ export class SettingsOverview {
   /** What "Erweitert" holds, or the recording that runs there. */
   setAdvanced(text: string): void {
     $("settings-advanced-value").textContent = text;
+  }
+}
+
+/** The pages behind the rows of "Karten", in their order. */
+const MAPS_PAGES = ["regions", "build", "airspace"] as const;
+type MapsRow = (typeof MAPS_PAGES)[number];
+export type MapsPage = `maps-${MapsRow}`;
+
+export interface MapsHost {
+  open(section: MapsPage): void;
+}
+
+export class MapsOverview {
+  constructor(host: MapsHost) {
+    for (const page of MAPS_PAGES) {
+      $(`maps-row-${page}-icon`).innerHTML = MAPS_ICONS[page];
+      $(`maps-row-${page}`).addEventListener("click", () => host.open(`maps-${page}`));
+    }
+  }
+
+  /** The value under the title of a row, e.g. "4 Regionen · 5,7 GB". */
+  set(row: MapsRow, text: string): void {
+    $(`maps-row-${row}-value`).textContent = text;
   }
 }

@@ -22,6 +22,9 @@ const PARENTS = {
   speech: "settings",
   advanced: "settings",
   about: "settings",
+  "maps-regions": "maps",
+  "maps-build": "maps",
+  "maps-airspace": "maps",
 } as const satisfies Record<string, ViewName>;
 
 export type Section = keyof typeof PARENTS;

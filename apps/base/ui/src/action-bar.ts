@@ -1,0 +1,292 @@
+/**
+ * "Erst auswählen, dann handeln": the bar at the foot of the sidebar that shows
+ * the actions of the selected row of a list, its "⋯" menu, and the row itself.
+ * The lists decide what a row offers; this only draws it and runs the choice.
+ */
+import { icon } from "./icons";
+import { t } from "./i18n";
+
+export interface BarAction {
+  id: string;
+  label: string;
+  run: () => void;
+  /** Why the action cannot be used now, shown as its `title`; set: greyed out. */
+  disabled?: string;
+  danger?: boolean;
+}
+
+export interface BarContent {
+  /** The list the bar belongs to; `hide(owner)` of another list leaves it alone. */
+  owner: string;
+  /** The selected row of that list. */
+  key: string;
+  title: string;
+  note?: string;
+  error?: string;
+  /** Output of a failed run, folded away. */
+  log?: string;
+  primary?: BarAction;
+  actions: BarAction[];
+  menu: BarAction[];
+}
+
+/** What a button shows; the same shape keeps the buttons that are under the pointer. */
+const shape = (actions: BarAction[]) =>
+  JSON.stringify(actions.map((a) => [a.id, a.label, a.disabled ?? null, a.danger === true]));
+
+// --- the menu ------------------------------------------------------------------
+
+interface OpenMenu {
+  element: HTMLElement;
+  anchor: HTMLElement;
+  items: BarAction[];
+}
+
+/** One menu at a time. */
+let menu: OpenMenu | null = null;
+
+/** Puts the menu above its anchor (the bar is at the foot of the window), else below. */
+function placeMenu(open: OpenMenu): void {
+  const anchor = open.anchor.getBoundingClientRect();
+  const box = open.element.getBoundingClientRect();
+  const above = anchor.top - box.height - 4;
+  open.element.style.top = `${above >= 0 ? above : anchor.bottom + 4}px`;
+  open.element.style.left = `${Math.max(4, Math.min(anchor.right - box.width, innerWidth - box.width - 4))}px`;
+}
+
+/** Opens a menu of `items` at `anchor`; it closes on a click beside it, `Escape` or a choice. */
+export function openMenu(anchor: HTMLElement, items: BarAction[]): void {
+  closeMenu();
+  const element = document.createElement("div");
+  element.className = "zg-menu";
+  element.setAttribute("role", "menu");
+  const open: OpenMenu = { element, anchor, items };
+  items.forEach((item, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = item.danger ? "zg-menu-item danger" : "zg-menu-item";
+    button.setAttribute("role", "menuitem");
+    button.dataset.action = item.id;
+    button.textContent = item.label;
+    button.disabled = item.disabled !== undefined;
+    if (item.disabled !== undefined) button.title = item.disabled;
+    button.addEventListener("click", () => {
+      // The newest `run` of this entry: the list may have been drawn again meanwhile.
+      const run = open.items[index]?.run;
+      closeMenu();
+      run?.();
+    });
+    element.append(button);
+  });
+  document.body.append(element);
+  anchor.setAttribute("aria-expanded", "true");
+  menu = open;
+  placeMenu(open);
+}
+
+export function closeMenu(): void {
+  if (!menu) return;
+  menu.element.remove();
+  menu.anchor.setAttribute("aria-expanded", "false");
+  menu = null;
+}
+
+document.addEventListener(
+  "mousedown",
+  (e) => {
+    const target = e.target as Node;
+    // The anchor toggles the menu itself.
+    if (menu && !menu.element.contains(target) && !menu.anchor.contains(target)) closeMenu();
+  },
+  true,
+);
+
+// --- the bar -------------------------------------------------------------------
+
+export class ActionBar {
+  private content: BarContent | null = null;
+  private readonly title: HTMLElement;
+  private readonly note: HTMLElement;
+  private readonly error: HTMLElement;
+  private readonly log: HTMLDetailsElement;
+  private readonly logText: HTMLElement;
+  private readonly buttons: HTMLElement;
+  private readonly more: HTMLButtonElement;
+
+  /** `dismiss(owner)`: `Escape` takes back the selection of that list. */
+  constructor(
+    private readonly element: HTMLElement,
+    dismiss: (owner: string) => void,
+  ) {
+    element.classList.add("zg-action-bar");
+    element.hidden = true;
+    const part = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string) => {
+      const el = document.createElement(tag);
+      el.className = className;
+      return el;
+    };
+    this.title = part("div", "zg-action-bar-title");
+    this.note = part("p", "zg-action-bar-note");
+    this.error = part("p", "zg-action-bar-error");
+    this.log = part("details", "zg-action-bar-log");
+    const summary = document.createElement("summary");
+    summary.textContent = t("maps.build.log");
+    this.logText = document.createElement("pre");
+    this.log.append(summary, this.logText);
+    this.buttons = part("div", "zg-action-bar-buttons");
+    this.more = part("button", "zg-action-more");
+    this.more.id = "action-more";
+    this.more.type = "button";
+    this.more.innerHTML = icon("more", 18);
+    this.more.title = t("action.more");
+    this.more.setAttribute("aria-label", t("action.more"));
+    this.more.setAttribute("aria-haspopup", "menu");
+    this.more.setAttribute("aria-expanded", "false");
+    this.more.addEventListener("click", () => {
+      if (menu?.anchor === this.more) closeMenu();
+      else if (this.content) openMenu(this.more, this.content.menu);
+    });
+    element.replaceChildren(this.title, this.note, this.error, this.log, this.buttons);
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (menu) closeMenu();
+      else if (this.content) dismiss(this.content.owner);
+    });
+  }
+
+  /**
+   * Shows `content`. For the same row the buttons stay where they are as long
+   * as they look the same, and an open menu stays open while its entries do;
+   * only what they run is replaced.
+   */
+  show(content: BarContent): void {
+    const previous = this.content;
+    const sameRow = previous !== null && previous.owner === content.owner && previous.key === content.key;
+    const buttons = (c: BarContent) => shape(c.primary ? [c.primary, ...c.actions] : c.actions) + (c.menu.length > 0);
+    if (menu?.anchor === this.more) {
+      if (sameRow && shape(menu.items) === shape(content.menu)) menu.items = content.menu;
+      else closeMenu();
+    }
+    this.content = content;
+    this.title.textContent = content.title;
+    this.title.title = content.title;
+    this.text(this.note, content.note);
+    this.text(this.error, content.error);
+    this.log.hidden = !content.log;
+    this.logText.textContent = content.log ?? "";
+    if (!sameRow || buttons(previous!) !== buttons(content)) this.drawButtons(content);
+    this.element.hidden = false;
+    if (menu) placeMenu(menu);
+  }
+
+  /** Hides the bar; with `owner` only if it shows a row of that list. */
+  hide(owner?: string): void {
+    if (owner !== undefined && this.content?.owner !== owner) return;
+    if (menu?.anchor === this.more) closeMenu();
+    this.content = null;
+    this.element.hidden = true;
+  }
+
+  shown(): { owner: string; key: string } | null {
+    return this.content ? { owner: this.content.owner, key: this.content.key } : null;
+  }
+
+  private text(element: HTMLElement, value: string | undefined): void {
+    element.textContent = value ?? "";
+    element.hidden = !value;
+  }
+
+  private drawButtons(content: BarContent): void {
+    const button = (action: BarAction, primary: boolean) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = primary ? "primary" : action.danger ? "danger" : "";
+      el.dataset.action = action.id;
+      el.textContent = action.label;
+      el.disabled = action.disabled !== undefined;
+      if (action.disabled !== undefined) el.title = action.disabled;
+      // The newest `run` of the action with this id: the row may have been drawn again.
+      el.addEventListener("click", () => {
+        const c = this.content;
+        const current = c && [c.primary, ...c.actions].find((a) => a?.id === action.id);
+        current?.run();
+      });
+      return el;
+    };
+    this.buttons.replaceChildren(
+      ...(content.primary ? [button(content.primary, true)] : []),
+      ...content.actions.map((action) => button(action, false)),
+      ...(content.menu.length > 0 ? [this.more] : []),
+    );
+  }
+}
+
+// --- a row of a list -----------------------------------------------------------
+
+export interface ListRow {
+  key: string;
+  title: string;
+  facts: string;
+  mark?: string;
+  /** The mark in the colour of danger, as "Fehler". */
+  markDanger?: boolean;
+  dimmed?: boolean;
+  selected: boolean;
+  /** Shown also without selection: progress and "Abbrechen" of something under way. */
+  progress?: HTMLElement[];
+  /** A click on the row (not on a button in it). */
+  onClick: () => void;
+}
+
+/** A row of a list in which a click selects (`.zg-list-row`); no buttons but those of `progress`. */
+export function listRow(row: ListRow): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "zg-list-row";
+  item.dataset.id = row.key;
+  item.setAttribute("role", "option");
+  item.tabIndex = 0;
+  setSelected(item, row.selected);
+  if (row.dimmed) item.dataset.dimmed = "";
+  const head = document.createElement("div");
+  head.className = "zg-list-head";
+  const text = document.createElement("span");
+  text.className = "zg-list-text";
+  const title = document.createElement("span");
+  title.className = "zg-list-title";
+  title.textContent = row.title;
+  const facts = document.createElement("span");
+  facts.className = "zg-list-facts";
+  facts.textContent = row.facts;
+  text.append(title, facts);
+  head.append(text);
+  if (row.mark) {
+    const mark = document.createElement("span");
+    mark.className = row.markDanger ? "zg-list-mark danger" : "zg-list-mark";
+    mark.textContent = row.mark;
+    head.append(mark);
+  }
+  item.append(head);
+  if (row.progress && row.progress.length > 0) {
+    const box = document.createElement("div");
+    box.className = "zg-list-progress";
+    box.append(...row.progress);
+    item.append(box);
+  }
+  item.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    row.onClick();
+  });
+  item.addEventListener("keydown", (e) => {
+    if (e.target !== item || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    row.onClick();
+  });
+  return item;
+}
+
+/** Marks the row `item` as selected or not, without drawing it again. */
+export function setSelected(item: HTMLElement, selected: boolean): void {
+  item.toggleAttribute("data-selected", selected);
+  item.setAttribute("aria-selected", String(selected));
+}

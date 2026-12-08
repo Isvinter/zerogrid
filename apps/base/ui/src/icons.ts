@@ -1,6 +1,6 @@
 /**
  * Icons drawn after Lucide (https://lucide.dev, ISC licence). The shared set
- * (rail, settings rows, later more) comes from `design/icons.ts`; notes: mic, pencil; photo view: x,
+ * (rail, rows of the overviews, "⋯") comes from `design/icons.ts`; notes: mic, pencil; photo view: x,
  * chevron-left, chevron-right, trash-2; sync state of a tour: check,
  * arrow-up, cloud-download, circle-alert.
  */
@@ -30,6 +30,13 @@ export const SETTINGS_ICONS = {
   speech: icon("speech", 18),
   advanced: icon("advanced", 18),
   about: icon("about", 18),
+};
+
+/** The rows of "Karten". */
+export const MAPS_ICONS = {
+  regions: icon("map", 18),
+  build: icon("build", 18),
+  airspace: icon("airspace", 18),
 };
 
 export type NoteIcon = "voice" | "text";

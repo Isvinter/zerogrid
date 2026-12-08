@@ -247,31 +247,40 @@
       </div>
 
       <div class="view" id="view-maps" hidden>
-        <section id="regions-section">
-          <h2 data-i18n="maps.regions"></h2>
-          <div id="build">
-            <h3 data-i18n="maps.build.title"></h3>
-            <div class="row">
-              <button id="build-pick" data-i18n="maps.build.pick"></button>
-            </div>
-            <label class="stacked">
-              <span data-i18n="maps.build.name"></span>
-              <input id="build-name" type="text" />
-            </label>
-            <label class="stacked">
-              <span data-i18n="maps.build.template"></span>
-              <select id="build-template" autocomplete="off">
-                <option value="outdoor" data-i18n="maps.template.outdoor"></option>
-                <option value="urlaub" data-i18n="maps.template.urlaub"></option>
-              </select>
-            </label>
-            <p id="build-template-hint" class="hint"></p>
-            <p id="build-estimate" class="hint"></p>
-            <div class="row">
-              <button id="build-start" class="primary" data-i18n="maps.build.start"></button>
-            </div>
-            <p id="build-hint" class="hint"></p>
-          </div>
+        <div class="zg-group" id="maps-overview">
+          <button id="maps-row-regions" class="zg-row" type="button">
+            <span class="zg-row-icon" id="maps-row-regions-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="maps.row.regions"></span>
+              <span class="zg-row-value" id="maps-row-regions-value"></span>
+            </span>
+          </button>
+          <button id="maps-row-build" class="zg-row" type="button">
+            <span class="zg-row-icon" id="maps-row-build-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="maps.row.build"></span>
+              <span class="zg-row-value" id="maps-row-build-value"></span>
+            </span>
+          </button>
+          <button id="maps-row-airspace" class="zg-row" type="button">
+            <span class="zg-row-icon" id="maps-row-airspace-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="maps.row.airspace"></span>
+              <span class="zg-row-value" id="maps-row-airspace-value"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div class="view" id="view-maps-regions" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <ul id="region-list" class="zg-list" role="listbox" aria-labelledby="view-title"></ul>
+        <div id="publish-server-only" hidden>
+          <h2 id="publish-server-only-title" class="zg-group-title" data-i18n="publish.server_only"></h2>
+          <ul id="publish-server-only-list" class="zg-list" role="listbox" aria-labelledby="publish-server-only-title"></ul>
+        </div>
+        <details id="catalog">
+          <summary data-i18n="maps.catalog.title"></summary>
           <label class="stacked">
             <span data-i18n="maps.catalog"></span>
             <input id="catalog-source" type="text" spellcheck="false" />
@@ -281,15 +290,38 @@
             <button id="catalog-apply" data-i18n="maps.catalog.apply"></button>
           </div>
           <p id="catalog-hint" class="hint"></p>
-          <ul id="region-list"></ul>
-          <div id="publish-server-only" hidden>
-            <h3 data-i18n="publish.server_only"></h3>
-            <ul id="publish-server-only-list"></ul>
-          </div>
-        </section>
+        </details>
+      </div>
 
+      <div class="view" id="view-maps-build" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="build">
+          <div class="row">
+            <button id="build-pick" data-i18n="maps.build.pick"></button>
+          </div>
+          <label class="stacked">
+            <span data-i18n="maps.build.name"></span>
+            <input id="build-name" type="text" />
+          </label>
+          <label class="stacked">
+            <span data-i18n="maps.build.template"></span>
+            <select id="build-template" autocomplete="off">
+              <option value="outdoor" data-i18n="maps.template.outdoor"></option>
+              <option value="urlaub" data-i18n="maps.template.urlaub"></option>
+            </select>
+          </label>
+          <p id="build-template-hint" class="hint"></p>
+          <p id="build-estimate" class="hint"></p>
+          <div class="row">
+            <button id="build-start" class="primary" data-i18n="maps.build.start"></button>
+          </div>
+          <p id="build-hint" class="hint"></p>
+        </section>
+      </div>
+
+      <div class="view" id="view-maps-airspace" hidden>
+        <button class="zg-back" data-back type="button"></button>
         <section id="airspace-section">
-          <h2 data-i18n="airspace.title"></h2>
           <div id="airspace-countries"></div>
           <div class="row">
             <button id="airspace-update" class="primary" data-i18n="airspace.load"></button>
@@ -299,7 +331,6 @@
           <p class="hint" data-i18n="airspace.hint"></p>
           <p class="hint" data-i18n="airspace.source"></p>
         </section>
-
       </div>
 
       <div class="view" id="view-settings" hidden>
@@ -524,6 +555,7 @@
         </section>
       </div>
 
+      <div id="action-bar" hidden></div>
       <p id="message" role="status"></p>
     </aside>
     <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>

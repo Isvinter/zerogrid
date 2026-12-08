@@ -38,7 +38,8 @@ import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
 import { SyncStatusLine } from "./sync";
-import { SettingsOverview } from "./settings";
+import { MapsOverview, SettingsOverview } from "./settings";
+import { ActionBar, closeMenu } from "./action-bar";
 import { SidebarSize } from "./sidebar-size";
 import "./design/tokens.css";
 import "./design/components.css";
@@ -48,12 +49,28 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const view = new MapView("map");
 new SidebarSize($("sidebar"), $("sidebar-grip"), () => view.resize());
+/** The bar of the selected row of a list; `Escape` takes the selection back. */
+const actionBar = new ActionBar($("action-bar"), (owner) => {
+  if (owner === "regions") regions.select(null);
+  else if (owner === "server-only") publish.select(null);
+});
+
+/** No row stays selected and no menu open where the lists are out of sight. */
+function dropSelection(): void {
+  closeMenu();
+  regions.select(null);
+  publish.select(null);
+  actionBar.hide();
+}
+
 const shell = new Shell(
   (section) => {
     const area = parentOf(section);
+    dropSelection();
     route.setActive(area === "plan");
     search.setActive(area === "plan");
-    regions.setActive(area === "maps");
+    regions.setActive(section === "maps-build");
+    if (section === "maps") showMapsValues();
     view.setTrackVisible(area === "tours");
     airspacePopup.hide();
     applyAutoStyle();
@@ -340,6 +357,7 @@ const airspacePanel = new AirspacePanel((overview) => {
     (feature) => (feature as { properties?: { category?: string } }).properties?.category !== "other",
   ).length;
   applyAirspaceToggle();
+  showMapsValues();
 }, showError);
 const airspacePopup = new AirspacePopup($("map-wrap"));
 let airspaceClicks = 0;
@@ -400,8 +418,19 @@ function changeStyleByHand(): void {
 /** The map style chosen before the area selection switched to the online map. */
 let styleBeforeSelection: BaseStyle | null = null;
 
+const mapsOverview = new MapsOverview({ open: (section) => shell.show(section) });
+
+/** The values of the rows of "Karten". */
+function showMapsValues(): void {
+  mapsOverview.set("regions", regions.summary());
+  const building = regions.buildingName();
+  mapsOverview.set("build", building === null ? t("maps.row.build.idle") : t("maps.row.build.running", { name: building }));
+  mapsOverview.set("airspace", airspacePanel.summary());
+}
+
 const regions = new RegionsPanel(view, {
   onOverview: (next) => {
+    showMapsValues();
     // A region shown or hidden inside the bounds of another changes neither bounds nor elevation.
     const shownRegions = (o: RegionsOverview | null) =>
       JSON.stringify(o?.regions.filter((r) => r.installed_version !== null && r.enabled).map((r) => r.id));
@@ -449,6 +478,16 @@ const regions = new RegionsPanel(view, {
   },
   showMessage: (text) => showMessage(text),
   showError,
+  showBar: (content) => {
+    if (content === null) {
+      actionBar.hide("regions");
+      return;
+    }
+    // One list of the page has a selection at a time.
+    publish.select(null);
+    actionBar.show(content);
+  },
+  opened: (section) => shell.show(section),
 });
 
 const route = new RoutePanel(view, {
@@ -477,6 +516,15 @@ const share = new SharePanel({ showMessage, showError, connectionChanged: () => 
 const publish = new PublishPanel({
   connectionChanged: () => showConnections(),
   changed: () => regions.redraw(),
+  progressed: (id) => regions.onPublishProgress(id),
+  showBar: (content) => {
+    if (content === null) {
+      actionBar.hide("server-only");
+      return;
+    }
+    regions.select(null);
+    actionBar.show(content);
+  },
   confirm: (text) => ask(text, { kind: "warning" }),
   showError,
   openSignIn: (mode) => void accountGate.open(mode),
@@ -599,6 +647,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
   airspacePopup.hide();
+  dropSelection();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {
@@ -807,10 +856,7 @@ async function start(): Promise<void> {
   $<HTMLSelectElement>("map-style").addEventListener("change", changeStyleByHand);
   $<HTMLInputElement>("airspace-toggle").checked = localStorage.getItem(AIRSPACE_KEY) === "true";
   $<HTMLInputElement>("airspace-toggle").addEventListener("change", applyAirspaceToggle);
-  $("airspace-load").addEventListener("click", () => {
-    shell.show("maps");
-    $("airspace-section").scrollIntoView({ block: "start" });
-  });
+  $("airspace-load").addEventListener("click", () => shell.show("maps-airspace"));
   $<HTMLInputElement>("auto-flying").checked = localStorage.getItem(AUTO_FLYING_KEY) !== "false";
   $<HTMLInputElement>("auto-flying").addEventListener("change", (e) => {
     localStorage.setItem(AUTO_FLYING_KEY, String((e.target as HTMLInputElement).checked));

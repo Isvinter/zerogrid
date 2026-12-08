@@ -211,14 +211,10 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .lines img.icon { flex: none; width: 18px; height: 18px; margin: 0 4px; }
 .lines i.band { border-top-width: 6px; opacity: 0.55; }
 .stacked { display: flex; flex-direction: column; gap: 4px; }
-#region-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-#region-list li { background: var(--bg); border-radius: 8px; padding: 8px; }
-#region-list li.region-hidden .name, #region-list li.region-hidden .meta { opacity: 0.5; }
-#region-list .region-enabled { display: flex; align-items: center; gap: 4px; margin-right: auto; }
-#region-list .name { font-weight: 600; }
-#region-list .meta { color: var(--muted); margin: 2px 0 6px; }
-#region-list .row { margin: 0; }
-#region-list progress { width: 100%; height: 8px; margin-bottom: 6px; accent-color: var(--accent); }
+/* "Meine Karten": the list, "Nur auf dem Server" below it, the catalog folded away at the end. */
+#publish-server-only[hidden] { display: none; }
+#catalog summary { cursor: pointer; color: var(--muted); }
+#catalog[open] summary { margin-bottom: 8px; }
 #message { margin: 0; min-height: 1.4em; color: var(--danger); overflow-wrap: anywhere; }
 #message.info { color: var(--muted); }
 #message button { margin-left: 8px; }
@@ -266,10 +262,6 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
   border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.35), 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
-#build { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
-#build h3 { font-size: 1em; margin: 4px 0 8px; }
-#region-list details { margin: 0 0 6px; }
-#region-list pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; max-height: 200px; overflow: auto; margin: 4px 0 0; }
 .area-handle { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #0b63ce; cursor: move; box-sizing: border-box; }
 #share [hidden] { display: none; }
 /* On its card under "Verbindungen", below the state and "Gerät verbinden". */
@@ -306,19 +298,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 #device-list button { flex: none; }
 #publish [hidden] { display: none; }
 #publish { margin-top: 8px; }
-#publish-server-only { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
-#publish-server-only[hidden] { display: none; }
 #publish .row { margin: 0; }
-#publish-server-only h3 { margin: 8px 0 6px; }
-#publish-server-only-list { list-style: none; margin: 0; padding: 0; }
-#publish-server-only-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
-#publish-server-only-list .text { flex: 1; min-width: 0; }
-#publish-server-only-list .name { display: block; overflow-wrap: anywhere; }
-#publish-server-only-list .meta { display: block; color: var(--muted); font-size: 12px; }
-#publish-server-only-list button { flex: none; }
-#region-list .publish-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
-#region-list .publish-text { color: var(--muted); margin: 0 0 6px; font-variant-numeric: tabular-nums; }
-.publish-error { display: block; color: var(--danger); margin: 4px 0 0; overflow-wrap: anywhere; }
 #pair-dialog {
   max-width: 340px; padding: 16px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);

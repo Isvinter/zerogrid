@@ -76,7 +76,10 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, dir }:
       if (el<HTMLInputElement>("airspace-toggle").checked) throw new Error("airspaces were on at the start");
       clickElement(el("airspace-toggle"));
       await until("hint", () => !el("airspace-none").hidden, 5000);
-      return el("airspace-load") !== null;
+      // The link leads to the page of the airspaces.
+      clickElement(el("airspace-load"));
+      await until("airspace page", () => !el("view-maps-airspace").hidden, 5000);
+      return text("view-title") === t("title.maps-airspace");
     });
 
     await invoke("selftest_flightmap_prepare", { fixtures: dir });

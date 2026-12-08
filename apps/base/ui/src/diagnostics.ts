@@ -76,7 +76,7 @@ import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
 import type { SettingsPage } from "./settings";
-import { VIEWS, type ViewName } from "./shell";
+import { parentOf, VIEWS, type Section, type ViewName } from "./shell";
 import { SIDEBAR_WIDTH_KEY } from "./sidebar-size";
 import { SIDEBAR_DEFAULT, SIDEBAR_MIN } from "./ui-logic";
 
@@ -214,52 +214,123 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
   await api.probeReport(report);
 }
 
-async function regionsSelfTest(view: MapView, catalog: string): Promise<void> {
+/**
+ * Downloads, hides, shows and deletes the first region of `catalog` in "Karten
+ * → Meine Karten", all through selecting its row and the bar with real clicks;
+ * checks that the selection, the bar and an open menu survive the list being
+ * drawn again and that the bar keeps to the selected row.
+ */
+async function regionsSelfTest(view: MapView, regions: RegionsPanel, publish: PublishPanel, catalog: string): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
-  const firstRegion = () => document.querySelector<HTMLElement>("#region-list li");
-  const meta = () => firstRegion()?.querySelector(".meta")?.textContent ?? "";
-  const press = (label: string) =>
-    [...(firstRegion()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === label)?.click();
+  const LIST = "region-list";
+  const first = () => document.querySelector<HTMLElement>(`#${LIST} > li`);
+  let id = "";
+  const mark = () => rowMark(LIST, id);
+  const title = () => listItem(LIST, id)?.querySelector(".zg-list-title")?.textContent ?? "";
   // While a style is being replaced there is none.
   const sources = () => Object.keys(view.map.getStyle()?.sources ?? {});
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const report: Record<string, unknown> = {};
   try {
-    await openView("maps");
+    await openSection("maps-regions");
+    report.catalog_open_without_source = (el("catalog") as HTMLDetailsElement).open;
     (el("catalog-source") as HTMLInputElement).value = catalog;
-    el("catalog-apply").click();
-    await until("catalog listed", () => firstRegion() !== null);
-    report.offered = `${firstRegion()?.querySelector(".name")?.textContent} – ${meta()}`;
+    clickElement(el("catalog-apply"));
+    await until("catalog listed", () => first() !== null);
+    id = first()!.dataset.id!;
+    report.offered = `${title()} – ${mark()}`;
+    report.bar_before_selection = barState();
     report.sources_before = sources();
-    press("Herunterladen");
-    await until("region installed", () => meta().includes("installiert"), 120_000);
+    await selectRow(LIST, id);
+    report.bar_available = barState()?.primary;
+    await barAction("download");
+    // At once, before the first progress: the row shows the download with "Abbrechen".
+    report.row_buttons_while_loading = rowButtons(LIST, id).length;
+    report.cancel_in_row = rowButtons(LIST, id)[0]?.textContent;
+    await until("region installed", () => barPrimary() === t("maps.show"), 120_000);
     await until("offline sources", () => sources().includes("basemap"));
-    report.installed = meta();
+    report.row_buttons_after = rowButtons(LIST, id).length;
     report.sources_installed = sources();
     report.message_installed = el("message").textContent;
+    const installed = barState();
+    report.bar_installed = installed;
+
+    // The bar keeps to the selected row while other rows and the server change.
+    regions.onProgress({ region: `${id}-other`, done: 1, total: 2 });
+    await publish.refresh();
+    report.bar_belongs_to_selection = same(barState(), installed) && barState()?.title === title();
+
+    regions.redraw();
+    report.selection_survives_redraw =
+      listItem(LIST, id)?.getAttribute("aria-selected") === "true" && same(barState(), installed);
+    clickElement(el("action-more"));
+    await until("menu", () => document.querySelector(".zg-menu") !== null);
+    regions.redraw();
+    report.menu_survives_redraw = document.querySelector(".zg-menu") !== null;
+    clickElement(el("action-more"));
+
     // Hiding keeps the region in the list but takes it off the map; showing brings it back.
-    const shown = () => firstRegion()?.querySelector<HTMLInputElement>(".region-enabled input");
-    report.switch_label = firstRegion()?.querySelector(".region-enabled")?.textContent?.trim();
-    shown()?.click();
-    await until("region hidden", () => meta().includes("ausgeblendet") && shown()?.checked === false);
+    await barAction("hide");
+    await until("region hidden", () => mark() === t("maps.mark.hidden"));
     await until("sources hidden", () => !sources().includes("basemap"));
-    report.hidden = meta();
-    report.hidden_dimmed = firstRegion()?.classList.contains("region-hidden");
+    report.hidden_mark = mark();
+    report.hidden_dimmed = listItem(LIST, id)?.hasAttribute("data-dimmed");
+    report.hidden_menu = barState()?.menu;
     report.sources_hidden = sources();
-    shown()?.click();
-    await until("region shown", () => !meta().includes("ausgeblendet") && shown()?.checked === true);
+    await barAction("unhide");
+    await until("region shown", () => mark() !== t("maps.mark.hidden"));
     await until("sources back", () => sources().includes("basemap"));
-    report.shown_again = meta();
-    press("Löschen");
-    await until("region deleted", () => meta().includes("nicht geladen"));
+    report.shown_again_mark = mark();
+
+    const asked: string[] = [];
+    regions.autoConfirm = (question) => {
+      asked.push(question);
+      return true;
+    };
+    await barAction("delete");
+    await until("region deleted", () => mark() === t("maps.mark.available"));
     await until("sources gone", () => !sources().includes("basemap"));
-    report.after_delete = meta();
-    report.ok = true;
+    regions.autoConfirm = null;
+    report.delete_asked = asked;
+    report.bar_after_delete = barState();
+    report.after_delete = mark();
+
+    // A second click and `Escape` take the selection back.
+    await selectRow(LIST, id);
+    clickElement(listItem(LIST, id)!.querySelector<HTMLElement>(".zg-list-head")!);
+    const secondClick = barState() === null && !listItem(LIST, id)!.hasAttribute("data-selected");
+    await selectRow(LIST, id);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    report.deselected = secondClick && barState() === null && !listItem(LIST, id)!.hasAttribute("data-selected");
+    report.layout_problems = layoutProblems();
+
+    const menu = (installed?.menu ?? []).join("|");
+    report.ok =
+      report.catalog_open_without_source === true &&
+      report.bar_before_selection === null &&
+      report.bar_available === t("maps.download") &&
+      report.row_buttons_while_loading === 1 &&
+      report.row_buttons_after === 0 &&
+      menu.includes(t("maps.hide")) &&
+      menu.includes(t("maps.delete")) &&
+      report.bar_belongs_to_selection === true &&
+      report.selection_survives_redraw === true &&
+      report.menu_survives_redraw === true &&
+      report.hidden_mark === t("maps.mark.hidden") &&
+      report.hidden_dimmed === true &&
+      ((report.hidden_menu as string[] | undefined) ?? []).includes(t("maps.unhide")) &&
+      !(report.sources_hidden as string[]).includes("basemap") &&
+      asked.length === 1 &&
+      report.bar_after_delete === null &&
+      report.deselected === true &&
+      (report.layout_problems as string[]).length === 0;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
     report.message = el("message").textContent;
     report.hint = el("catalog-hint").textContent;
   }
+  regions.autoConfirm = null;
   await api.probeReport(report);
 }
 
@@ -337,16 +408,26 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     if (progress.index > 0) steps.push(`${progress.index}/${progress.total} ${progress.step}`);
   });
   // The id is made from the name; the list shows the name of the built package.
-  const row = () => (id ? document.querySelector<HTMLElement>(`#region-list li[data-id="${id}"]`) : null) ?? undefined;
+  const row = () => (id ? listItem("region-list", id) : null) ?? undefined;
+  // After "Bauen", Base stands on "Meine Karten" with the new row selected and "Abbrechen" in it.
+  let landed = false;
+  const lands = new MutationObserver(() => {
+    const item = row();
+    landed ||=
+      !el("view-maps-regions").hidden &&
+      item?.getAttribute("aria-selected") === "true" &&
+      rowButtons("region-list", id).some((b) => b.textContent === t("maps.cancel"));
+  });
+  lands.observe(el("region-list"), { subtree: true, childList: true, attributes: true });
   try {
-    await openView("maps");
+    await openSection("maps-build");
     const [box, name, template] = spec.split(";");
     const bbox = (box ?? "").split(",").map(Number) as Bbox;
     if (bbox.length !== 4 || bbox.some(Number.isNaN) || !name || (template && template !== "urlaub"))
       throw new Error("expected <w>,<s>,<e>,<n>;<name>[;urlaub]");
     await until("build status", () => !(el("build-pick") as HTMLButtonElement).disabled || text("build-hint") !== "");
     report.hint_before = text("build-hint");
-    el("build-pick").click();
+    clickElement(el("build-pick"));
     await chooseArea(view, bbox, report);
     const input = el("build-name") as HTMLInputElement;
     input.value = name;
@@ -361,19 +442,22 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     await until("estimate", () => text("build-estimate").startsWith("ca."), 60_000);
     report.estimate = text("build-estimate");
     report.layout_problems = layoutProblems();
-    el("build-start").click();
+    clickElement(el("build-start"));
     await until("build started", () => row() !== undefined, 60_000);
     // A real build of a large area takes a long time; a failed one ends the test at once.
-    const installed = () => row()?.querySelector(".meta")?.textContent?.includes("installiert") ?? false;
+    const installed = () =>
+      row() !== undefined && rowButtons("region-list", id).length === 0 && barPrimary() === t("maps.show");
     const ended = () => [t("error.build_failed"), t("maps.build.cancelled")].some((s) => text("message").startsWith(s));
     await until("region built", () => installed() || ended(), 4 * 3600_000);
     if (!installed()) throw new Error("build ended without an installed region");
     report.id = row()?.dataset.id;
-    report.meta = row()?.querySelector(".meta")?.textContent;
-    report.buttons = [...(row()?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
+    report.lands_on_regions = landed;
+    report.facts = row()?.querySelector(".zg-list-facts")?.textContent;
+    report.bar = barState();
+    report.row_buttons = rowButtons("region-list", id).map((b) => b.textContent);
     report.message = text("message");
     report.layout_problems_after = layoutProblems();
-    report.ok = true;
+    report.ok = landed;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -381,6 +465,7 @@ async function buildSelfTest(view: MapView, spec: string): Promise<void> {
     report.hint = text("build-hint");
     report.estimate = text("build-estimate");
   }
+  lands.disconnect();
   unlisten();
   report.steps_seen = steps;
   await api.probeReport(report);
@@ -621,12 +706,103 @@ async function shareSelfTest(shot: boolean): Promise<void> {
 /** The port the self-tests share on. */
 const TEST_SHARE_PORT = "38765";
 
+/**
+ * Opens a section through the rail and, for a subpage, the row of its
+ * overview, as a user does; "Konto" needs an account.
+ */
+export async function openSection(section: Section): Promise<void> {
+  const area = parentOf(section);
+  await openView(area);
+  if (section === area) return;
+  const row = area === "maps" ? `maps-row-${section.slice("maps-".length)}` : `settings-${section}`;
+  clickElement(document.getElementById(row) as HTMLElement);
+  await until(`section ${section}`, () => !(document.getElementById(`view-${section}`) as HTMLElement).hidden);
+}
+
 /** Opens a page of "Einstellungen" through the rail and its row, as a user does; "Konto" needs an account. */
 export async function openSettingsPage(page: Exclude<SettingsPage, "account">): Promise<void> {
-  await openView("settings");
-  clickElement(document.getElementById(`settings-${page}`) as HTMLElement);
-  await until(`section ${page}`, () => !(document.getElementById(`view-${page}`) as HTMLElement).hidden);
+  await openSection(page);
 }
+
+/** The row `key` of the list `listId`. */
+export const listItem = (listId: string, key: string) =>
+  document.querySelector<HTMLElement>(`#${listId} > li[data-id="${CSS.escape(key)}"]`);
+
+/** Selects the row `key` of the list `listId` with a click, unless it is selected already. */
+export async function selectRow(listId: string, key: string): Promise<void> {
+  const row = () => listItem(listId, key);
+  await until(`row ${key.replace(/[^a-z0-9 ]/gi, " ")}`, () => row() !== null);
+  if (row()!.hasAttribute("data-selected")) return;
+  clickElement(row()!.querySelector<HTMLElement>(".zg-list-head")!);
+  await until("row selected", () => row()?.hasAttribute("data-selected") === true);
+}
+
+const barShown = () => {
+  const bar = document.getElementById("action-bar") as HTMLElement;
+  return bar.hidden ? null : bar;
+};
+const menuShown = () => document.querySelector<HTMLElement>(".zg-menu");
+
+/** The main action of the bar, without opening anything; `null`: none or no bar. */
+export const barPrimary = () => barShown()?.querySelector(".zg-action-bar-buttons .primary")?.textContent ?? null;
+
+/** Clicks the action `id` in the bar, or opens "⋯" and clicks it there. */
+export async function barAction(id: string): Promise<void> {
+  const bar = barShown();
+  if (!bar) throw new Error("no action bar");
+  const button = bar.querySelector<HTMLElement>(`.zg-action-bar-buttons [data-action="${id}"]`);
+  if (button) {
+    clickElement(button);
+    return;
+  }
+  if (!menuShown()) clickElement(document.getElementById("action-more") as HTMLElement);
+  await until("menu", () => menuShown() !== null);
+  const item = menuShown()!.querySelector<HTMLElement>(`[role="menuitem"][data-action="${id}"]`);
+  if (!item) throw new Error(`no action ${id}`);
+  clickElement(item);
+}
+
+/** What the bar shows; the entries of "⋯" are read by opening it, unless it is open. `null`: no bar. */
+export function barState(): {
+  title: string;
+  primary: string | null;
+  actions: string[];
+  menu: string[];
+  note: string | null;
+  error: string | null;
+} | null {
+  const bar = barShown();
+  if (!bar) return null;
+  const shownText = (selector: string) => {
+    const el = bar.querySelector<HTMLElement>(selector);
+    return el && !el.hidden ? (el.textContent ?? "") : null;
+  };
+  const buttons = [...bar.querySelectorAll<HTMLElement>(".zg-action-bar-buttons button[data-action]")];
+  const more = document.getElementById("action-more") as HTMLElement;
+  let menu: string[] = [];
+  if (bar.contains(more)) {
+    const wasOpen = menuShown() !== null;
+    if (!wasOpen) clickElement(more);
+    menu = [...(menuShown()?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].map((b) => b.textContent ?? "");
+    if (!wasOpen) clickElement(more);
+  }
+  return {
+    title: shownText(".zg-action-bar-title") ?? "",
+    primary: buttons.find((b) => b.classList.contains("primary"))?.textContent ?? null,
+    actions: buttons.filter((b) => !b.classList.contains("primary")).map((b) => b.textContent ?? ""),
+    menu,
+    note: shownText(".zg-action-bar-note"),
+    error: shownText(".zg-action-bar-error"),
+  };
+}
+
+/** The mark of the row `key` of the list `listId`; `null`: none. */
+export const rowMark = (listId: string, key: string) =>
+  listItem(listId, key)?.querySelector(".zg-list-mark")?.textContent ?? null;
+
+/** Buttons in the row `key` of the list `listId` ("Abbrechen" while something runs). */
+export const rowButtons = (listId: string, key: string) =>
+  [...(listItem(listId, key)?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
 
 /** Opens "Einstellungen → Verbindungen" through the rail and the row, as a user does. */
 export async function openConnections(): Promise<void> {
@@ -717,7 +893,7 @@ async function connectionsSelfTest(): Promise<void> {
       card.querySelector(".zg-card-text")?.textContent,
     ]);
     report.plain_qr_gone = document.getElementById("share-qr") === null;
-    report.stayed = inside("region-list", "view-maps") && inside("publish-server-only", "view-maps");
+    report.stayed = inside("region-list", "view-maps-regions") && inside("publish-server-only", "view-maps-regions");
 
     // "Gerät verbinden" is there with the share off, and switches it on itself.
     const toggle = el<HTMLInputElement>("share-on");
@@ -804,10 +980,12 @@ async function connectionsSelfTest(): Promise<void> {
 }
 
 /**
- * Publishes the region `mini` to the server at `target.address` through the
- * "Server" part of "Karten" with real clicks: connect, publish, update after a
- * newer version, remove, then a wrong key and a closed port. Neither address
- * nor key, nor any message that could hold them, goes into the report.
+ * Publishes the region `mini` to the server at `target.address` with real
+ * clicks: connect in "Verbindungen", then select its row in "Meine Karten" and
+ * use the bar: publish, update after a newer version, remove, a wrong key and
+ * a closed port; at last publish it again, delete it here and remove it from
+ * "Nur auf dem Server". Neither address nor key, nor any message that could
+ * hold them, goes into the report.
  */
 async function publishSelfTest(
   regions: RegionsPanel,
@@ -817,6 +995,7 @@ async function publishSelfTest(
 ): Promise<void> {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const ID = "mini";
+  const LIST = "region-list";
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
   const run = async (name: string, check: () => Promise<unknown>) => {
@@ -826,19 +1005,28 @@ async function publishSelfTest(
       steps[name] = errorCode(e);
     }
   };
-  const row = () => document.querySelector<HTMLElement>(`#region-list li[data-id="${CSS.escape(ID)}"]`);
-  const rowText = () => row()?.querySelector(".publish-text")?.textContent ?? "";
-  const rowButton = () => row()?.querySelector<HTMLButtonElement>(".publish-button") ?? null;
-  const deleteButton = () =>
-    [...(row()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-      (button) => button.textContent === t("maps.delete"),
-    ) ?? null;
+  const row = () => listItem(LIST, ID);
+  const mark = () => rowMark(LIST, ID);
+  /** The marks in the order they were seen, each once in a row. */
+  const marks: string[] = [];
+  const noteMark = () => {
+    const now = mark();
+    // While it uploads the row shows its progress instead of a mark.
+    if (now !== null && marks[marks.length - 1] !== now) marks.push(now);
+  };
+  const bar = () => document.getElementById("action-bar") as HTMLElement;
+  const barButton = (id: string) => bar().querySelector<HTMLButtonElement>(`.zg-action-bar-buttons [data-action="${id}"]`);
   const status = () => text("publish-status");
   /** Types like a person: into the focused field. */
   const typeInto = (input: HTMLInputElement, value: string) => {
     input.focus();
     input.select();
     document.execCommand(value === "" ? "delete" : "insertText", false, value);
+  };
+  /** Back on "Meine Karten" with `mini` selected. */
+  const select = async () => {
+    await openSection("maps-regions");
+    await selectRow(LIST, ID);
   };
   const connect = async (address: string, key: string, wanted: string) => {
     await openConnections();
@@ -847,10 +1035,10 @@ async function publishSelfTest(
     clickElement(el("publish-check"));
     const checked = () => !el<HTMLButtonElement>("publish-check").disabled && status().startsWith(wanted);
     await until("status after check", checked, 20_000);
-    await openView("maps");
+    await select();
   };
-  const rowIs = (state: string, timeoutMs = 30_000) =>
-    until(`row ${state.replace(/_/g, " ")}`, () => rowText() === t(`publish.state.${state}` as MessageKey), timeoutMs);
+  const markIs = (key: MessageKey, timeoutMs = 30_000) =>
+    until(`mark ${key.slice("maps.mark.".length).replace(/_/g, " ")}`, () => mark() === t(key), timeoutMs);
   const base = /^https?:\/\//.test(target.address) ? target.address : `http://${target.address}`;
   const catalog = async () => {
     const url = `${base.replace(/\/?$/, "/")}catalog.json`;
@@ -860,52 +1048,69 @@ async function publishSelfTest(
     return listed.regions.find((region) => region.id === ID) ?? null;
   };
   /**
-   * Watches the row from a click until it says "aktuell": it must never go back to
-   * the state before the upload with a button that works. Returns the states seen.
+   * Watches row and bar from a click until the mark says "auf dem Server": the
+   * row must never go back to the mark before the upload with its action usable.
    */
   const stale: string[] = [];
-  const watchRow = (before: string) => {
+  const watchRow = (before: MessageKey, action: string) => {
     const look = () => {
-      const button = rowButton();
-      if (rowText() === t(`publish.state.${before}` as MessageKey) && button !== null && !button.disabled) {
-        stale.push(before);
-      }
+      noteMark();
+      const button = barButton(action);
+      if (mark() === t(before) && button !== null && !button.disabled) stale.push(action);
     };
     const observer = new MutationObserver(look);
-    observer.observe(el("region-list"), { subtree: true, childList: true, characterData: true, attributes: true });
+    for (const target of [el(LIST), bar()]) {
+      observer.observe(target, { subtree: true, childList: true, characterData: true, attributes: true });
+    }
     return () => observer.disconnect();
   };
   const asked: string[] = [];
-  panel.autoConfirm = (question) => {
+  const answer = (question: string) => {
     asked.push(question);
     return true;
   };
+  panel.autoConfirm = answer;
+  regions.autoConfirm = answer;
   let png: number[] = [];
   try {
-    await openView("maps");
+    await openSection("maps-regions");
     await until("region mini", () => row() !== null);
     await until("server overview", () => panel.loaded());
-    await run("no_column_without_address", async () => !row()!.querySelector(".publish-row") && status() === t("connections.off"));
+    await selectRow(LIST, ID);
+    await run("nothing_without_address", async () => {
+      const state = barState();
+      return mark() === null && status() === t("connections.off") && !JSON.stringify(state).includes(t("publish.publish"));
+    });
 
     await run("connected", async () => {
       await connect(target.address, target.key, t("publish.connected"));
       const key = el<HTMLInputElement>("publish-key");
       const hidden = key.value === "" && key.placeholder === t("publish.key_saved");
-      return hidden && rowText() === t("publish.state.not_published");
+      noteMark();
+      return hidden && mark() === t("maps.mark.only_here") && barButton("publish") !== null;
     });
 
     await run("published", async () => {
-      const stopWatching = watchRow("not_published");
-      clickElement(rowButton()!);
-      // Before the core answers, the region waits and must stay as it is.
-      const waiting = rowText() === t("publish.waiting") && rowButton()?.textContent === t("publish.cancel");
-      const locked = deleteButton()?.disabled === true;
-      report.waiting_shown = waiting;
-      report.delete_locked = locked;
-      await rowIs("current");
+      const stopWatching = watchRow("maps.mark.only_here", "publish");
+      await barAction("publish");
+      // Before the core answers, the region waits, says so in the bar and cannot be deleted.
+      const waiting = barState();
+      report.note_while_waiting = waiting;
+      const cancelInRow = rowButtons(LIST, ID).map((b) => b.textContent);
+      const fine =
+        waiting?.note === t("publish.waiting") &&
+        !waiting.menu.includes(t("maps.delete")) &&
+        JSON.stringify(cancelInRow) === JSON.stringify([t("publish.cancel")]);
+      await markIs("maps.mark.on_server");
       stopWatching();
-      const unlocked = deleteButton()?.disabled === false;
-      return waiting && locked && unlocked && row()!.querySelector(".publish-error") === null;
+      const after = barState();
+      return (
+        fine &&
+        (after?.menu.includes(t("maps.delete")) ?? false) &&
+        (after?.menu.includes(t("publish.remove")) ?? false) &&
+        after?.error === null &&
+        rowButtons(LIST, ID).length === 0
+      );
     });
 
     await run("catalog_lists_mini", async () => (await catalog()) !== null);
@@ -914,49 +1119,43 @@ async function publishSelfTest(
     await run("server_older", async () => {
       bumped = await invoke<string>("selftest_publish_bump");
       await regions.refresh();
-      await rowIs("server_older");
-      return rowButton()?.textContent === t("publish.update");
+      await markIs("maps.mark.server_older");
+      noteMark();
+      return barButton("publish_update")?.textContent === t("publish.update");
     });
 
-    await run("row_one_line", async () => {
-      // As high as the name of the region: one line.
-      const name = row()!.querySelector<HTMLElement>(".name")!.getBoundingClientRect();
-      const words = row()!.querySelector<HTMLElement>(".publish-text")!.getBoundingClientRect();
-      const ours = rowButton()!.getBoundingClientRect();
-      const theirs = deleteButton()!.getBoundingClientRect();
+    await run("layout", async () => {
       report.layout_problems = layoutProblems();
-      report.row_heights = [Math.round(words.height), Math.round(name.height)];
-      // The button starts at the left edge like the other buttons of the region and is as high.
-      const start = row()!.querySelector<HTMLElement>(".row")!.getBoundingClientRect().left;
-      const placed = Math.abs(ours.height - theirs.height) < 1 && Math.abs(ours.left - start) < 1;
-      return words.height <= name.height + 0.5 && placed && (report.layout_problems as string[]).length === 0;
+      return (report.layout_problems as string[]).length === 0;
     });
-    if (shot) png = await elementPng("regions-section");
+    if (shot) png = await elementPng("view-maps-regions");
 
     await run("updated", async () => {
-      const stopWatching = watchRow("server_older");
-      clickElement(rowButton()!);
-      await rowIs("current");
+      const stopWatching = watchRow("maps.mark.server_older", "publish_update");
+      await barAction("publish_update");
+      await markIs("maps.mark.on_server");
       stopWatching();
       return (await catalog())?.version === bumped;
     });
 
-    await run("no_stale_button_after_done", async () => stale.length === 0 || stale.join(" "));
+    await run("no_stale_action_after_done", async () => stale.length === 0 || stale.join(" "));
 
     await run("removed", async () => {
-      clickElement(rowButton()!);
-      await rowIs("not_published");
-      const name = row()!.querySelector(".name")?.textContent ?? "";
+      await barAction("unpublish");
+      await markIs("maps.mark.only_here");
+      noteMark();
+      const name = row()!.querySelector(".zg-list-title")?.textContent ?? "";
       return (
         asked.length === 1 &&
         asked[0] === t("publish.remove_confirm", { name }) &&
         (await catalog()) === null &&
-        rowButton()?.textContent === t("publish.publish")
+        barButton("publish") !== null
       );
     });
+    report.marks = marks;
 
     const blocked = (wanted: string) => {
-      const button = rowButton();
+      const button = barButton("publish");
       return button !== null && button.disabled && button.title === wanted;
     };
     await run("wrong_key", async () => {
@@ -971,12 +1170,43 @@ async function publishSelfTest(
       await connect("127.0.0.1:1", "", wanted);
       return status() === wanted && blocked(wanted);
     });
-    report.ok = Object.values(steps).every((value) => value === true);
+
+    await run("server_only", async () => {
+      await connect(target.address, target.key, t("publish.connected"));
+      await barAction("publish");
+      await markIs("maps.mark.on_server");
+      const before = asked.length;
+      const name = row()!.querySelector(".zg-list-title")?.textContent ?? "";
+      await barAction("delete");
+      await until("deleted here", () => row() === null);
+      const deleteAsked = asked[before] === t("maps.delete.confirm", { name });
+      await until("listed as server only", () => !el("publish-server-only").hidden);
+      const barGone = barState() === null;
+      await selectRow("publish-server-only-list", ID);
+      const offered = barState();
+      await barAction("unpublish");
+      await until("gone from the server", () => el("publish-server-only").hidden === true);
+      report.server_only_bar = offered;
+      return (
+        deleteAsked &&
+        barGone &&
+        JSON.stringify(offered?.actions) === JSON.stringify([t("publish.remove")]) &&
+        asked[before + 1] === t("publish.remove_confirm", { name }) &&
+        barState() === null &&
+        (await catalog()) === null
+      );
+    });
+    const wantedMarks = ["only_here", "on_server", "server_older", "on_server", "only_here"].map((key) =>
+      t(`maps.mark.${key}` as MessageKey),
+    );
+    report.marks_ok = JSON.stringify(marks) === JSON.stringify(wantedMarks);
+    report.ok = Object.values(steps).every((value) => value === true) && report.marks_ok === true;
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);
   }
   panel.autoConfirm = null;
+  regions.autoConfirm = null;
   if (shot) {
     api.log("info", JSON.stringify(report));
     await api.snapshotSave(png);
@@ -3128,11 +3358,62 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.track_visible_in_tours = view.isLayerVisible("track");
     await openView("maps");
     report.track_hidden_outside_tours = !view.isLayerVisible("track");
+
+    // "Karten": three rows, each opening its page; "‹ Karten" leads back.
+    report.maps_rows = [...document.querySelectorAll("#maps-overview .zg-row-title")].map((row) => row.textContent);
+    const subpages: Record<string, unknown> = {};
+    for (const section of ["maps-regions", "maps-build", "maps-airspace"] as const) {
+      await openSection(section);
+      const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view")].filter((v) => !v.hidden).map((v) => v.id);
+      const title = text("view-title");
+      const back = el(`view-${section}`).querySelector<HTMLElement>("[data-back]")!;
+      const backText = back.textContent;
+      const problems = layoutProblems();
+      clickElement(back);
+      await until("back in maps", () => !el("view-maps").hidden);
+      const fine =
+        shown.length === 1 &&
+        shown[0] === `view-${section}` &&
+        title === t(`title.${section}`) &&
+        backText === t("maps.back") &&
+        problems.length === 0;
+      subpages[section] = fine || { shown, title, backText, problems };
+    }
+    report.maps_subpages = subpages;
+    const moved: Record<string, string[]> = {
+      "view-maps-regions": [
+        "region-list", "publish-server-only", "publish-server-only-list", "catalog", "catalog-source", "catalog-choose",
+        "catalog-apply", "catalog-hint",
+      ],
+      "view-maps-build": [
+        "build", "build-pick", "build-name", "build-template", "build-template-hint", "build-estimate", "build-start",
+        "build-hint",
+      ],
+      "view-maps-airspace": ["airspace-section", "airspace-countries", "airspace-update", "airspace-loaded", "airspace-results"],
+    };
+    const misplaced = Object.entries(moved).flatMap(([page, ids]) =>
+      ids.filter((id) => !(document.getElementById(id) && el(page).contains(el(id)))),
+    );
+    report.maps_moved = misplaced.length === 0 || misplaced;
+
+    // Leaving "Neue Karte bauen" ends choosing an area, by "‹ Karten" as by the rail.
+    const mapStyle = () => (el("map-style") as HTMLSelectElement).value;
+    await openSection("maps-build");
     clickElement(el("build-pick"));
-    const styleDuringPick = (el("map-style") as HTMLSelectElement).value;
+    const styleDuringBackPick = mapStyle();
+    clickElement(el("view-maps-build").querySelector<HTMLElement>("[data-back]")!);
+    await until("back in maps", () => !el("view-maps").hidden);
+    report.area_selection_stopped_by_back =
+      !view.isDrawingArea() &&
+      styleDuringBackPick === "online" &&
+      mapStyle() !== "online" &&
+      text("build-pick") === t("maps.build.pick");
+    await openSection("maps-build");
+    clickElement(el("build-pick"));
+    const styleDuringPick = mapStyle();
     await openView("plan");
     report.area_selection_stopped =
-      !view.isDrawingArea() && styleDuringPick === "online" && (el("map-style") as HTMLSelectElement).value !== "online";
+      !view.isDrawingArea() && styleDuringPick === "online" && mapStyle() !== "online" && text("build-pick") === t("maps.build.pick");
     report.search_visible_in_plan = view.isLayerVisible("search");
 
     // The map menu opens over the map, clear of MapLibre's controls.
@@ -3149,6 +3430,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
       "track_visible_in_tours",
       "track_hidden_outside_tours",
       "area_selection_stopped",
+      "area_selection_stopped_by_back",
       "search_visible_in_plan",
       "map_menu_clear",
       "map_menu_has_style",
@@ -3164,6 +3446,9 @@ async function shellSelfTest(view: MapView): Promise<void> {
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&
       report.account_menu_gone === true &&
+      JSON.stringify(report.maps_rows) === JSON.stringify(["Meine Karten", "Neue Karte bauen", "Lufträume"]) &&
+      Object.values(subpages).every((v) => v === true) &&
+      report.maps_moved === true &&
       report.pressed_colour_ok === true &&
       report.sidebar_default === SIDEBAR_DEFAULT &&
       report.sidebar_bad_value === SIDEBAR_DEFAULT &&
@@ -5137,7 +5422,7 @@ export async function runDiagnostics(
   const build = await invoke<string | null>("selftest_build");
   if (build) await buildSelfTest(view, build);
   const catalog = await invoke<string | null>("selftest_regions");
-  if (catalog) await regionsSelfTest(view, catalog);
+  if (catalog) await regionsSelfTest(view, regions, publish, catalog);
   if (await api.probeEnabled()) await fpsProbe(view);
   const gpx = await invoke<string | null>("selftest_gpx");
   if (gpx) await selfTest(view, gpx);

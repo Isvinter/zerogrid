@@ -223,6 +223,8 @@ function resultText(r: AirspaceCountryResult): string {
 /** The "Lufträume" section of "Karten": which countries to load, loading, and the outcome. */
 export class AirspacePanel {
   private loading = false;
+  /** When the airspaces were loaded last; `null`: never, `undefined`: not read yet. */
+  private loadedAtMs: number | null | undefined = undefined;
 
   /** `onChanged` is called with the overview after every read and every update. */
   constructor(
@@ -278,10 +280,19 @@ export class AirspacePanel {
       label.append(input, name);
       box.append(label);
     }
+    this.loadedAtMs = overview.loadedAtMs;
     $("airspace-loaded").textContent =
       overview.loadedAtMs === null ? t("airspace.never") : t("airspace.loaded_at", { date: dateTime(overview.loadedAtMs) });
     this.renderButton();
     this.onChanged(overview);
+  }
+
+  /** "Stand …" or "Noch nicht geladen", for the row of "Karten". */
+  summary(): string {
+    if (this.loadedAtMs === undefined) return "";
+    return this.loadedAtMs === null
+      ? t("airspace.summary.none")
+      : t("airspace.summary", { date: dateTime(this.loadedAtMs) });
   }
 
   private renderButton(): void {
