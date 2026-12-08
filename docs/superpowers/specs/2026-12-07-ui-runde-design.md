@@ -560,6 +560,67 @@ Beim Planen und Bauen von Base entschieden (Claude), zum Gegenlesen:
     alles andere in den Selbsttests mit echten Mausereignissen. Base wird auf Linux gebaut und
     vom Nutzer hier geprüft (Prüfliste `docs/superpowers/plans/2026-12-08-pruefliste-ui-base.md`).
 
+## Beim Planen von Meilenstein 4 ergänzt
+
+Beim Planen und Bauen von Trail entschieden (Claude), zum Gegenlesen; die Frontkamera ist ein
+Wunsch des Nutzers:
+
+1. **Unterwegs-Daten kommen aus dem Kern** (`trip_status`), Swift fragt einmal je Sekunde. Bei
+   Führung ohne Aufzeichnung zählt ein zweiter Zähler im Speicher ab Beginn der Führung; er läuft
+   auch während einer Aufzeichnung weiter und endet mit der Führung oder der Ankunft (danach
+   zeigen die Kacheln nichts mehr). Das Tempo gilt als unbekannt, wenn die letzte Position älter
+   als 10 s ist.
+2. **Die untere Stufe ist 132 pt hoch** (vorher 112), damit die Aufzeichnung zwei Zeilen hat.
+   Rückgängig und Leeren bleiben unten, weil man sie beim Planen auf der Karte dort braucht;
+   „Aufzeichnen“ steht daneben, mit Text, solange keine Wegpunkte gesetzt sind, sonst als runder
+   Knopf.
+3. **Das große Höhenprofil der obersten Stufe entfällt.** Ganz oben stehen die vier Reiter; das
+   Profil gibt es in der halben Stufe auf „Route“ mit 140 pt.
+4. **„Drosseln bei Rast“ steht nur noch in den Einstellungen,** nicht mehr zusätzlich in der
+   Aufzeichnung.
+5. **Eine laufende Sprachnotiz hält die Reihe Foto · Sprachnotiz · Text sichtbar,** auch wenn
+   das Blatt ganz hochgezogen oder die Suche offen ist, damit „Stopp“ erreichbar bleibt. Der
+   mittlere Knopf heißt „Sprachnotiz“ statt „Notiz“.
+6. **Listen:** Ein Tipp auf eine Route lädt nicht mehr, sondern klappt auf (Laden, Umbenennen,
+   Löschen); eine Tour zeigt Ansehen, An Base senden, Löschen (mit Rückfrage). „Teilen“ steht
+   weiter in der Tour-Ansicht. „Vom Desktop übernehmen“ heißt „Route von Base holen“ und steht am
+   Ende, wie bisher nur ohne Konto. Zu einer Tour, die mit Konto abgeglichen wird, sagt die
+   Rückfrage beim Löschen jetzt: „Mit Konto wird er auf allen Geräten gelöscht.“
+7. **Standortpunkt:** ein eigener Punkt in Akzent mit Kegel (60°); der Genauigkeitskreis von
+   MapLibre entfällt, die Zahl neben dem Standort-Knopf bleibt. Bei einer Kompass-Genauigkeit
+   schlechter als 30° gibt es keinen Kegel.
+8. **Kamera:** Auslöser, „Fertig“, Zähler, Zoomstufen (0,5× / 1× / Tele, je nach Gerät),
+   Zwei-Finger-Zoom und der Wechsel zur Frontkamera (Wunsch des Nutzers, er nutzt sie
+   regelmäßig). Sie öffnet immer mit der Rückkamera; das Foto der Frontkamera ist nicht
+   gespiegelt. Blitz und Live Photos gibt es in Trail nicht mehr; dafür nimmt man die Kamera-App.
+9. **„Über ZeroGrid“** zeigt die Version und die Namensnennung der Kartendaten.
+10. **Tests:** Regeln als reine Funktionen mit Unit-Tests, die Wege durch die Oberfläche als
+    UI-Tests; alles in Swift läuft erst am Mac.
+
+Beim Bauen dazugekommen:
+
+11. **Zahlen der Kacheln** folgen dem bestehenden Format der App („1.284 m“, „7,30 km“), nicht
+    den Beispielen des Plans: ein Zahlenformat in der ganzen App.
+12. **Der Akzent kommt über `.tint(ZG.Color.accent)` an der Wurzel der App,** nicht über einen
+    Katalog mit Farben; Trail hat keinen Katalog, und ein neuer wäre nur dafür angelegt worden.
+13. **In der Tour-Ansicht ist „An Base senden“ die Hauptaktion,** Export und Teilen sind
+    neutral: eine Hauptaktion je Ansicht.
+14. **Der Start einer Fahrt springt nur beim Übergang von „nichts“ zu „Aufzeichnung oder
+    Führung“ in die halbe Stufe,** nicht, wenn die zweite von beiden beginnt: die vom Nutzer
+    gewählte Stufe wird ihm nicht weggezogen.
+15. **Ein Verweis von außen** („Verbindungen öffnen“, „Anpassen“, der Hinweis „Regionen laden“)
+    zeigt die Reiter über einer gewählten Tour. Die Tour bleibt gewählt und ihre Linie auf der
+    Karte; verlässt man die oberste Stufe oder öffnet eine Tour, ist sie wieder da.
+16. **Die Aufnahmeansicht der Kamera dreht sich mit dem Gerät** (der Plan sagte Hochformat): sie
+    festzustellen hätte Eingriffe in die App-Steuerung gebraucht, und Fotos im Querformat sind
+    erwünscht. Der Kegel zeigt im Querformat noch 90° daneben; das ist bekannt und eine spätere
+    kleine Korrektur.
+17. **Die Kamera meldet auf Deutsch,** wenn sie nicht startet („Die Kamera lässt sich nicht
+    starten.“) oder ein Foto nicht gelingt („Das Foto ist nicht gelungen.“); „Fertig“ geht immer.
+18. **Volle Auflösung:** Die Kamera nimmt in der größten Größe, die das Gerät anbietet. Das sind
+    auf den Pro-Modellen 48 Megapixel, also 10 bis 20 MB je Foto und ein langsamerer Auslöser.
+    Ob das bleibt, entscheidet der Nutzer am Gerät.
+
 ## Festlegungen (Claude)
 
 1. Reihenfolge Grundlage → Sky → Base → Trail.

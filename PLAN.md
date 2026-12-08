@@ -790,6 +790,15 @@ Konsequenzen schon jetzt:
 > Symbolsatz `design/icons.json` für Base und Sky; rechenbare Teile in `apps/base/ui/src/ui-logic.ts`
 > mit `node --test`. Kein Kommando, kein Schema, kein Protokoll ändert sich. Prüfliste für den
 > Nutzer: `docs/superpowers/plans/2026-12-08-pruefliste-ui-base.md`.
+> Meilenstein 4 (Trail, Plan `docs/superpowers/plans/2026-12-08-ui-runde-meilenstein-4-trail.md`):
+> das Blatt mit drei Stufen (unten eine Zeile, halb „Unterwegs“ mit sechs Kacheln oder „Route“,
+> ganz oben vier Reiter Routen, Touren, Karten, Einstellungen); Foto · Sprachnotiz · Text als
+> Reihe über dem Blatt; Einstellungen als Übersicht mit sieben Seiten, darunter die Wahl der
+> Kacheln; ein Kegel am Standortpunkt aus dem Kompass; eine eigene Kamera, die nach einem Foto
+> offen bleibt (Zoomstufen, Frontkamera). Im Kern neu: `trip_status` (Zähler, Tempo, Höhe und Rest
+> bis zum Ziel für die Kacheln). Kein Schema, kein Protokoll. **Der Swift-Code ist unter Linux
+> geschrieben und noch nie gebaut;** Übergabe für den ersten Build und die Prüfliste am iPhone:
+> `docs/superpowers/plans/2026-12-08-uebergabe-ui-trail-mac.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger
