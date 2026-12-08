@@ -31,7 +31,7 @@ import { PublishPanel } from "./publish";
 import { renderLegend } from "./legend";
 import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
-import { Shell } from "./shell";
+import { parentOf, Shell, START_VIEW } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
@@ -46,22 +46,31 @@ import "./style.css";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const view = new MapView("map");
-const shell = new Shell((section) => {
-  route.setActive(section === "plan");
-  search.setActive(section === "plan");
-  regions.setActive(section === "maps");
-  view.setTrackVisible(section === "tours");
-  airspacePopup.hide();
-  applyAutoStyle();
-  photos.setActive(section === "tours");
-  notes.setActive(section === "tours");
-  flightLog.setActive(section === "tours");
-  flightPane.setActive(section === "tours");
-  // whisper-cli may have been installed while Base runs.
-  if (section === "tours" || section === "settings") speech.refresh().catch(showError);
-  // The state of the server is read when it comes into sight (up to 5 s if it is away).
-  if (section === "settings" || section === "connections") void publish.refresh();
-});
+const shell = new Shell(
+  (section) => {
+    const area = parentOf(section);
+    route.setActive(area === "plan");
+    search.setActive(area === "plan");
+    regions.setActive(area === "maps");
+    view.setTrackVisible(area === "tours");
+    airspacePopup.hide();
+    applyAutoStyle();
+    photos.setActive(area === "tours");
+    notes.setActive(area === "tours");
+    flightLog.setActive(area === "tours");
+    flightPane.setActive(area === "tours");
+    // whisper-cli may have been installed while Base runs.
+    if (area === "tours" || area === "settings") speech.refresh().catch(showError);
+    // The state of the server is read when it comes into sight (up to 5 s if it is away).
+    if (area === "settings") void publish.refresh();
+  },
+  // The account entry of the rail opens "Konto" and reads it again.
+  () => {
+    shell.show("account");
+    void syncLine.refresh();
+    void accountPanel.refresh();
+  },
+);
 
 // --- messages ---------------------------------------------------------------
 
@@ -511,15 +520,15 @@ const settings = new SettingsOverview({
     shell.show(section);
     if (section === "account") void syncLine.refresh();
   },
-  back: () => shell.show("settings"),
 });
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
 
-/** Who is signed in, in the row "Konto". */
+/** Who is signed in, in the row "Konto" and at the foot of the rail. */
 function showAccountRow(overview: AccountOverview): void {
   signedIn = overview.state === "signed_in" && overview.current !== null;
   settings.setAccount(signedIn ? (overview.current?.display ?? "") : "");
+  shell.setAccount(signedIn ? (overview.current?.display ?? "") : null);
 }
 
 /** The two connections, on their cards and in the overview. */
@@ -537,10 +546,6 @@ const accountGate = new AccountGate({
   unlocked: (how, user) => accountPanel.setUnlocked(how, user),
 });
 const accountPanel = new AccountPanel({
-  openSection: () => {
-    shell.show("account");
-    void syncLine.refresh();
-  },
   lock: () => lockAccount().catch(showError),
   // Whatever fails here goes with the account.
   save: () => flushAll(CLOSE_WAIT_MS).then(
@@ -576,7 +581,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
   airspacePopup.hide();
-  if (shell.current() === "account" && overview.state !== "signed_in") shell.show(Shell.saved());
+  if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {
     if (result.status === "rejected") showError(result.reason);
@@ -755,7 +760,7 @@ async function start(): Promise<void> {
   await pairing.start();
   translateDocument();
   // Show a section at once, so that a failure further down still leaves a usable panel.
-  shell.show(Shell.saved());
+  shell.show(START_VIEW);
   await watchClose();
   // Before anything shows entries: nobody signed in, the sign-in page covers them.
   await events.onAccountChanged((overview) => void accountChanged(overview).catch(showError));
@@ -817,7 +822,7 @@ async function start(): Promise<void> {
       tours.refreshStates();
       route.refreshStates();
       // What the round learnt about the server shows where its state is in sight.
-      if (shell.current() === "settings" || shell.current() === "connections") void publish.refresh();
+      if (parentOf(shell.current()) === "settings") void publish.refresh();
     }
   });
   await events.onSyncTours((tracks) => {

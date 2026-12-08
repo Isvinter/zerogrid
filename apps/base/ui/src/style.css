@@ -25,22 +25,24 @@ body { display: flex; background: var(--panel); }
 #main-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #map-wrap { flex: 1; min-height: 0; position: relative; }
 #map { position: absolute; inset: 0; }
+/* The rail: an icon of 20 px above a name of one line per entry. */
 #rail {
-  width: 48px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 10px 0; background: var(--rail);
 }
 .rail-button {
-  position: relative; width: 38px; height: 38px; padding: 0; display: grid; place-items: center;
+  position: relative; width: 56px; padding: 6px 2px 5px; display: flex; flex-direction: column; align-items: center; gap: 3px;
   border: none; border-radius: 10px; background: none; color: var(--muted);
 }
+.rail-label { max-width: 100%; font-size: 10px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rail-button:hover:not([aria-pressed="true"]) { color: var(--text); background: var(--surface); }
 .rail-button.bottom { margin-top: auto; }
-.rail-button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.rail-button[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
 .rail-button.badge::after {
-  content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%;
+  content: ""; position: absolute; top: 4px; right: 10px; width: 8px; height: 8px; border-radius: 50%;
   background: var(--accent); box-shadow: 0 0 0 2px var(--rail);
 }
-.rail-button.badge[aria-pressed="true"]::after { background: var(--accent-text); box-shadow: 0 0 0 2px var(--accent); }
+.rail-button.badge[aria-pressed="true"]::after { box-shadow: 0 0 0 2px var(--selected); }
 .view { display: flex; flex-direction: column; gap: 10px; }
 .view[hidden] { display: none; }
 #sidebar {
@@ -447,21 +449,7 @@ button.icon svg { display: block; margin: auto; }
 .airspace-footer { margin-top: 8px; color: #666; font-size: 11px; }
 .airspace-item + .airspace-footer { padding-top: 6px; border-top: 1px solid #ddd; }
 
-/* Accounts: the user's menu in the header of the sidebar, the section "Konto",
-   and the sign-in page over everything. */
-#sidebar > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-#sidebar > header h1 { min-width: 0; }
-#account-menu-box { position: relative; flex: none; }
-#account-menu-box[hidden] { display: none; }
-#account-menu { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#account-menu-list {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 140px;
-  display: flex; flex-direction: column; gap: 2px; padding: 4px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
-}
-#account-menu-list[hidden] { display: none; }
-#account-menu-list button { border: none; background: none; text-align: left; }
-#account-menu-list button:hover { background: var(--line); }
+/* Accounts: the section "Konto" and the sign-in page over everything. */
 #account-first { margin: 6px 0 0; }
 #account-first[hidden] { display: none; }
 #account-panel h3 { font-size: 1em; margin: 12px 0 6px; }

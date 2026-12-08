@@ -15,11 +15,12 @@ export function icon(name: ZgIcon, size = 22): string {
   return svg(ZG_ICONS[name], size);
 }
 
+/** The areas of the rail, 20 px above their names. */
 export const ICONS: Record<ViewName, string> = {
-  plan: icon("route"),
-  tours: icon("tour"),
-  maps: icon("map"),
-  settings: icon("settings"),
+  plan: icon("route", 20),
+  tours: icon("tour", 20),
+  maps: icon("map", 20),
+  settings: icon("settings", 20),
 };
 
 /** The rows at the top of "Einstellungen". */

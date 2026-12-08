@@ -11,17 +11,11 @@
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
       <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
+      <button id="rail-account" class="rail-button" type="button" hidden></button>
     </nav>
     <aside id="sidebar">
       <header>
         <h1 id="view-title"></h1>
-        <div id="account-menu-box" hidden>
-          <button id="account-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu-list"></button>
-          <div id="account-menu-list" role="menu" hidden>
-            <button id="account-open" type="button" role="menuitem" data-i18n="account.title"></button>
-            <button id="account-lock" type="button" role="menuitem" data-i18n="account.lock"></button>
-          </div>
-        </div>
       </header>
 
       <section id="recovery" hidden>
@@ -385,7 +379,7 @@
       </div>
 
       <div class="view" id="view-connections" hidden>
-        <button id="connections-back" class="zg-back" type="button" data-i18n="settings.back"></button>
+        <button id="connections-back" class="zg-back" data-back type="button"></button>
         <div class="zg-card" id="connection-server">
           <h2 class="zg-card-title" data-i18n="connections.server.title"></h2>
           <p class="zg-card-text" data-i18n="connections.server.text"></p>
@@ -453,7 +447,7 @@
       </div>
 
       <div class="view" id="view-account" hidden>
-        <button id="account-section-back" class="zg-back" type="button" data-i18n="settings.back"></button>
+        <button id="account-section-back" class="zg-back" data-back type="button"></button>
         <section id="account-panel">
           <p id="account-notice" hidden></p>
           <p id="account-line"></p>
@@ -473,6 +467,7 @@
           <div class="row">
             <button id="account-change-password" type="button" data-i18n="account.change_password"></button>
             <button id="account-remove" type="button" data-i18n="account.remove"></button>
+            <button id="account-lock" type="button" data-i18n="account.lock"></button>
           </div>
           <div id="account-password-form" hidden>
             <label class="stacked">

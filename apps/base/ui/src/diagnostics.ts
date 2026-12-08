@@ -75,7 +75,7 @@ import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-co
 import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
-import { initialView, VIEWS, type ViewName } from "./shell";
+import { VIEWS, type ViewName } from "./shell";
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -698,7 +698,6 @@ async function connectionsSelfTest(): Promise<void> {
     await until("back in settings", () => !el("view-settings").hidden && Boolean(el("view-connections").hidden));
     clickElement(el("settings-connections"));
     await until("section connections", () => !el("view-connections").hidden);
-    report.remembered = localStorage.getItem("zerogrid.base.view");
 
     if (toggle.checked) clickElement(toggle);
     await until("share off", () => !toggle.checked && !toggle.disabled);
@@ -725,8 +724,7 @@ async function connectionsSelfTest(): Promise<void> {
       (reachable
         ? report.dialog_opened === true && (report.share_state_on as string[])[1] === "on"
         : report.dialog_opened === false && report.message === t("share.no_address")) &&
-      (report.layout_problems as string[]).length === 0 &&
-      report.remembered === "settings";
+      (report.layout_problems as string[]).length === 0;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -2929,13 +2927,42 @@ export async function openView(view: ViewName): Promise<void> {
   await until(`section ${view}`, () => !(document.getElementById(`view-${view}`) as HTMLElement).hidden);
 }
 
-/** Goes through every section of the rail and checks what it shows. */
+/** Where the shell self-test keeps its report while the page is loaded again. */
+const SHELL_RELOAD_KEY = "zerogrid.selftest.shell";
+
+/** The section the sidebar shows. */
+const visibleSection = () =>
+  document.querySelector<HTMLElement>("#sidebar > .view:not([hidden])")?.id.slice("view-".length) ?? null;
+
+/**
+ * Goes through every section of the rail and checks what it shows. First it
+ * looks at what Base starts with: fresh, and after loading the page again
+ * with the section that earlier versions remembered.
+ */
 async function shellSelfTest(view: MapView): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
-  const report: Record<string, unknown> = {};
+  const kept = sessionStorage.getItem(SHELL_RELOAD_KEY);
+  const report: Record<string, unknown> = kept === null ? {} : (JSON.parse(kept) as Record<string, unknown>);
+  if (kept === null) {
+    report.start_view = visibleSection();
+    localStorage.setItem("zerogrid.base.view", "maps");
+    sessionStorage.setItem(SHELL_RELOAD_KEY, JSON.stringify(report));
+    location.reload();
+    return;
+  }
+  sessionStorage.removeItem(SHELL_RELOAD_KEY);
   try {
-    report.initial_view_fallback =
-      initialView("foo") === "plan" && initialView(null) === "plan" && initialView("maps") === "maps";
+    report.start_view_after_old_key = visibleSection();
+    const label = (id: string) => el(id).querySelector<HTMLElement>(".rail-label");
+    report.rail_labels = VIEWS.map((v) => label(`rail-${v}`)?.textContent ?? "");
+    // Each name on one line, whole: "Einstellungen" is shortened where it would not fit.
+    report.rail_labels_fit = VIEWS.every((v) => {
+      const box = label(`rail-${v}`);
+      return box !== null && box.scrollWidth <= box.clientWidth;
+    });
+    report.rail_width = el("rail").getBoundingClientRect().width;
+    report.rail_account_hidden = el("rail-account").hidden && el("rail-account").offsetParent === null;
+    report.account_menu_gone = document.getElementById("account-menu") === null;
     const views: Record<string, { shown: boolean; title: string; pressed: string | null; layout_problems: string[] }> = {};
     for (const view of VIEWS) {
       await openView(view);
@@ -2947,7 +2974,9 @@ async function shellSelfTest(view: MapView): Promise<void> {
       };
     }
     report.views = views;
-    report.remembered = localStorage.getItem("zerogrid.base.view");
+    // The pressed entry: its colour on its ground, readable.
+    const pressed = getComputedStyle(el("rail-settings"));
+    report.pressed_colour_ok = contrast(pressed.color, pressed.backgroundColor) >= 4.5;
 
     // The shared map belongs to the active section.
     await openView("plan");
@@ -2984,9 +3013,17 @@ async function shellSelfTest(view: MapView): Promise<void> {
       "map_menu_has_style",
       "contrast_ok",
     ];
+    const labels = JSON.stringify(report.rail_labels);
     report.ok =
-      report.initial_view_fallback === true &&
-      report.remembered === "settings" &&
+      report.start_view === "tours" &&
+      report.start_view_after_old_key === "tours" &&
+      (labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstell."])) &&
+      report.rail_labels_fit === true &&
+      report.rail_width === 64 &&
+      report.rail_account_hidden === true &&
+      report.account_menu_gone === true &&
+      report.pressed_colour_ok === true &&
       ownership.every((key) => report[key] === true) &&
       Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
   } catch (e) {

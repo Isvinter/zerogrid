@@ -99,7 +99,8 @@ const row = (id: string) => document.querySelector<HTMLElement>(`#track-list li[
 const badgeOf = (id: string) => row(id)?.querySelector<HTMLElement>(".tour-sync")?.dataset.state ?? null;
 const titleOf = (id: string) => row(id)?.querySelector(".name")?.textContent ?? null;
 const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
-const menuName = () => ($("account-menu-box").hidden ? "" : text("account-menu"));
+/** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
+const menuName = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
 const routeRow = (id: string) => document.querySelector<HTMLElement>(`#route-list li[data-id="${CSS.escape(id)}"]`);
 const routeBadge = (id: string) => routeRow(id)?.querySelector<HTMLElement>(".tour-sync") ?? null;
 
@@ -131,10 +132,9 @@ export async function syncSelfTest(
     }
   };
   const password = newPassword();
-  const openMenu = async (entry: "account-open" | "account-lock") => {
-    clickElement($("account-menu"));
-    await until("menu open", () => !$("account-menu-list").hidden);
-    clickElement($(entry));
+  const openAccount = async () => {
+    clickElement($("rail-account"));
+    await until("section konto", () => !$("view-account").hidden);
   };
   const openTour = async (id: string) => {
     clickElement(row(id)!.querySelector<HTMLElement>(".name")!);
@@ -186,8 +186,7 @@ export async function syncSelfTest(
       typeInto($<HTMLInputElement>("account-invite-repeat"), password);
       clickElement($("account-invite-submit"));
       await until("signed in", () => $("account-gate").hidden && menuName() === "Alex", 20_000);
-      await openMenu("account-open");
-      await until("section konto", () => !$("view-account").hidden);
+      await openAccount();
       const status = () => text("sync-status");
       await until("sync status", () => status() === t("sync.never") || status().startsWith("✓ abgeglichen "), 20_000);
       const shown = !$("account-sync").hidden && !$("sync-now").hidden;
@@ -197,7 +196,7 @@ export async function syncSelfTest(
     });
     if (shot && setup.shot === "account") {
       // Both devices listed, after a round, and no message of a later step below.
-      await openMenu("account-open");
+      await openAccount();
       await until("two devices", () => document.querySelectorAll("#account-devices li").length === 2, 20_000);
       await until("synced", () => text("sync-status").startsWith("✓ abgeglichen ") && text("sync-backlog") === "", 20_000);
       png = await elementPng("sidebar");
@@ -298,8 +297,7 @@ export async function syncSelfTest(
     });
 
     await run("sync_now", async () => {
-      await openMenu("account-open");
-      await until("section konto", () => !$("view-account").hidden);
+      await openAccount();
       const button = $<HTMLButtonElement>("sync-now");
       let running = false;
       const watch = new MutationObserver(() => {
@@ -705,8 +703,7 @@ export async function syncSelfTest(
     });
 
     await run("remove_wrong_password", async () => {
-      await openMenu("account-open");
-      await until("section konto", () => !$("view-account").hidden);
+      await openAccount();
       clickElement($("account-remove"));
       const dialog = $<HTMLDialogElement>("account-remove-dialog");
       await until("remove dialog", () => dialog.open);

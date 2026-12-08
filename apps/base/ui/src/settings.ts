@@ -15,8 +15,6 @@ export interface ConnectionState {
 
 export interface SettingsHost {
   open(section: "account" | "connections"): void;
-  /** Back to the overview, from one of its sections. */
-  back(): void;
 }
 
 export class SettingsOverview {
@@ -25,8 +23,6 @@ export class SettingsOverview {
     $("settings-connections-icon").innerHTML = SETTINGS_ICONS.connections;
     $("settings-account").addEventListener("click", () => host.open("account"));
     $("settings-connections").addEventListener("click", () => host.open("connections"));
-    $("connections-back").addEventListener("click", () => host.back());
-    $("account-section-back").addEventListener("click", () => host.back());
     this.setAccount("");
     this.setConnections({ state: "off", text: "" }, { state: "off", text: "" });
   }

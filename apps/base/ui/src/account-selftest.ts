@@ -58,7 +58,8 @@ function clickAt(x: number, y: number): Element | null {
 }
 
 const gateShown = () => !$("account-gate").hidden;
-const menuName = () => ($("account-menu-box").hidden ? "" : text("account-menu"));
+/** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
+const menuName = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
 const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
 const confirmOpen = () => $<HTMLDialogElement>("account-confirm").open;
 
@@ -80,10 +81,14 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
   new MutationObserver(() => {
     if (confirmOpen()) questions++;
   }).observe($("account-confirm"), { attributes: true, attributeFilter: ["open"] });
-  const openMenu = async (entry: "account-open" | "account-lock") => {
-    clickElement($("account-menu"));
-    await until("menu open", () => !$("account-menu-list").hidden);
-    clickElement($(entry));
+  const openAccount = async () => {
+    clickElement($("rail-account"));
+    await until("section konto", () => !$("view-account").hidden);
+  };
+  // "Abmelden" is in the section "Konto".
+  const lock = async () => {
+    await openAccount();
+    clickElement($("account-lock"));
   };
   const redeem = async (code: string, password: string) => {
     typeInto($<HTMLInputElement>("account-invite-code"), code);
@@ -111,7 +116,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await openView("tours");
       await tours.importPaths(setup.tours);
       await until("two tours", () => listed() === 2);
-      return !gateShown() && $("account-menu-box").hidden === true;
+      return !gateShown() && $("rail-account").hidden === true;
     });
 
     await run("server_offers_accounts", async () => {
@@ -137,22 +142,28 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     await run("signed_in_as_alex", async () => {
       clickElement($("account-confirm-yes"));
       await until("signed in", () => !gateShown() && menuName() === "Alex", 20_000);
+      report.rail_account = menuName();
       await openView("tours");
       await until("tours of alex", () => listed() === 2);
       return $("account-first").hidden === true;
     });
 
     await run("account_section", async () => {
-      await openMenu("account-open");
+      await openAccount();
       await until("devices", () => document.querySelectorAll("#account-devices li").length > 0, 20_000);
       const rows = [...document.querySelectorAll("#account-devices li")];
       const here = rows[0]?.querySelector(".this")?.textContent ?? "";
       const line = text("account-line");
-      // The menu stands at the top right of the sidebar, beside the title, in the real window.
-      const menu = $("account-menu").getBoundingClientRect();
-      const title = $("view-title").getBoundingClientRect();
-      const header = $("view-title").parentElement!.getBoundingClientRect();
-      const placed = menu.left > title.left && Math.abs(menu.right - header.right) < 1 && menu.top < title.bottom;
+      // The account entry stands in the rail below "Einstellungen", which stays pressed; it never is.
+      const entry = $("rail-account").getBoundingClientRect();
+      const settings = $("rail-settings").getBoundingClientRect();
+      const placed =
+        $("rail").contains($("rail-account")) &&
+        entry.top >= settings.bottom &&
+        $("rail-settings").getAttribute("aria-pressed") === "true" &&
+        $("rail-account").getAttribute("aria-pressed") !== "true" &&
+        $("rail-account").getAttribute("aria-label") === t("account.menu", { name: "Alex" });
+      report.lock_in_panel = $("account-panel").contains($("account-lock"));
       report.layout_problems = layoutProblems();
       // "Zurück" of the section is its own button, not the link of the sign-in page.
       const back = document.querySelector<HTMLElement>("#view-account .zg-back")!;
@@ -191,9 +202,14 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await until("note editor", () => !$("note-editor").hidden);
       typeInto($<HTMLTextAreaElement>("note-text"), typed);
       // At once, without waiting for the note to be saved.
-      await openMenu("account-lock");
+      await lock();
       await until("sign-in page", gateShown, 20_000);
       await until("nothing of alex behind", () => listed() === 0);
+      report.rail_account_after_lock = $("rail-account").hidden ? "hidden" : menuName();
+      // No menu and no bar of actions stays open behind the sign-in page.
+      const shown = (selector: string) =>
+        [...document.querySelectorAll<HTMLElement>(selector)].some((el) => el.offsetParent !== null);
+      report.nothing_open_behind_gate = !shown(".zg-menu") && !shown(".zg-action-bar");
       return menuName() === "" && tours.selected() === null && pickChecked() === "Alex";
     });
 
@@ -239,7 +255,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     });
 
     await run("alex_again_with_note", async () => {
-      await openMenu("account-lock");
+      await lock();
       await until("sign-in page", gateShown, 20_000);
       const picks = [...document.querySelectorAll<HTMLElement>("#account-picks .account-pick")];
       const alex = picks.find((pick) => pick.textContent === "Alex");
@@ -261,13 +277,13 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       typeInto($<HTMLInputElement>("publish-address"), "127.0.0.1:1");
       clickElement($("publish-check"));
       await until("closed port", () => text("publish-status") === t("publish.problem.unreachable"), 20_000);
-      await openMenu("account-lock");
+      await lock();
       await until("sign-in page", gateShown, 20_000);
       // Signed in last, by the time the core keeps.
       const preselected = pickChecked() === "Alex";
       await unlock(alexPassword);
       await until("signed in as alex", () => !gateShown() && menuName() === "Alex", 20_000);
-      await openMenu("account-open");
+      await openAccount();
       await until("notice", () => !$("account-notice").hidden);
       // Where the account was made, written as the page writes addresses; never reported.
       const made = /^https?:\/\//i.test(setup.address) ? setup.address : `http://${setup.address}`;
@@ -276,7 +292,12 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       return preselected && text("account-notice") === t("account.other_server", { server });
     });
 
-    report.ok = Object.values(steps).every((value) => value === true);
+    report.ok =
+      Object.values(steps).every((value) => value === true) &&
+      report.rail_account === "Alex" &&
+      report.rail_account_after_lock === "hidden" &&
+      report.lock_in_panel === true &&
+      report.nothing_open_behind_gate === true;
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);
