@@ -30,7 +30,8 @@ struct MapScreen: View {
 
     /// The sheet shows the tab "Karten".
     private var mapsTabOpen: Bool {
-        sheet.step == .full && sheet.tab == .maps && tracks.selected == nil
+        sheet.step == .full && sheet.tab == .maps
+            && !SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour)
     }
 
     private var chrome: MapChrome {

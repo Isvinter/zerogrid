@@ -29,9 +29,6 @@ struct TrailSheet: View {
     /// Not observed: the page "Kartendarstellung" observes it.
     let map: MapController
     @State private var showingRemoteRoutes = false
-    /// The open tour is closed to make way for "Verbindungen": its closing does
-    /// not lead back to the list of the tours.
-    @State private var tourGivesWay = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -54,15 +51,11 @@ struct TrailSheet: View {
         .overlay(alignment: .top) { stepMarker }
         .modifier(WaypointMenu(plan: plan, guide: guide))
         .modifier(MediaPresenter(media: media, tracks: tracks))
-        // "An Base senden" without a pairing: the way there is "Verbindungen", a page of the
-        // tabs, which an open tour would cover.
+        // "An Base senden" without a pairing: the way there is "Verbindungen". The tour stays
+        // chosen below it and is sent with the next tap.
         .onChange(of: transfer.wantsPairing) { wanted in
             guard wanted else { return }
             transfer.wantsPairing = false
-            if tracks.selected != nil {
-                tourGivesWay = true
-                tracks.close()
-            }
             sheet.openSettings(.connections)
         }
         .sheet(isPresented: $showingRemoteRoutes) {
@@ -89,12 +82,10 @@ struct TrailSheet: View {
         // The map shows the track above the sheet at its middle step; then back to the list.
         .onChange(of: tracks.selected?.summary.id) { id in
             if id == nil {
-                if tourGivesWay {
-                    tourGivesWay = false
-                } else {
-                    sheet.open(.tours)
-                }
+                // Closed below a tab a link drew up: that tab and its page stay.
+                if !sheet.overTour { sheet.open(.tours) }
             } else {
+                sheet.showTour()
                 sheet.detent = .medium
             }
         }
@@ -102,7 +93,9 @@ struct TrailSheet: View {
 
     /// What the half and the full step show below the summary.
     @ViewBuilder private var stepContent: some View {
-        if let track = tracks.selected {
+        if SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour),
+            let track = tracks.selected
+        {
             List {
                 TrackDetailView(tracks: tracks, media: media, transfer: transfer, sync: sync, track: track)
                     .listRowSeparator(.hidden)

@@ -26,6 +26,7 @@ struct SettingsRow: View {
                     Text(value)
                         .font(.footnote)
                         .foregroundStyle(ZG.Color.muted)
+                        .monospacedDigit()
                         .lineLimit(valueLines)
                 }
             }

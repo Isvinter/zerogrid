@@ -160,7 +160,7 @@ final class TransferUITests: XCTestCase {
     }
 
     /// "An Base senden" without a pairing leads to the page "Verbindungen" in the tab
-    /// "Einstellungen", with the sheet all the way up; the tour gives way to it.
+    /// "Einstellungen", with the sheet all the way up; the tour stays chosen below it.
     func testSendWithoutPairingOpensConnections() {
         let app = XCUIApplication.replaying()
         app.waitForStatus("map rendered") { $0.rendered }
@@ -172,10 +172,13 @@ final class TransferUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["base-state"].exists)
         XCTAssertEqual(app.sheetMarker.value as? String, "full")
         XCTAssertTrue(app.buttons["tab-settings"].isSelected)
-        XCTAssertFalse(app.staticTexts["track-title"].exists)
         // "‹ Einstellungen" leads to the overview of the tab.
         app.settingsBack()
         XCTAssertTrue(app.descendants(matching: .any)["settings-connections"].waitForExistence(timeout: 5))
+        // At the half step the tour shows again, still chosen.
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tour-send"].exists)
     }
 
     /// Review focus 6: "Verbindung aufheben" ends the sending only; the address

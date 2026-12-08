@@ -128,7 +128,6 @@ private struct RootView: View {
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
-            tracks.onOpen = { [weak guide] in guide?.following = false }
             // "Abschnitte bearbeiten": taps on the lines choose legs of the route and sections of the tracks.
             map.route.sectionHit = { [weak map] point in map?.tracks.hit(at: point) }
             map.route.onSectionTap = { [weak tracks] section in tracks?.select(section) }
@@ -211,6 +210,11 @@ private struct RootView: View {
             }
             // Where the sheet stands and what it shows; the figures of the trip for its tiles.
             let sheet = SheetModel()
+            // Opening a tour shows it, also the same one again below a tab a link drew up.
+            tracks.onOpen = { [weak guide, weak sheet] in
+                guide?.following = false
+                sheet?.showTour()
+            }
             let trip = TripController(core: start.host.core)
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,

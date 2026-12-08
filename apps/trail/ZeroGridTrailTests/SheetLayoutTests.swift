@@ -71,6 +71,30 @@ final class SheetLayoutTests: XCTestCase {
         XCTAssertEqual(model.step, .collapsed)
     }
 
+    func testShowsTour() {
+        XCTAssertTrue(SheetLayout.showsTour(selected: true, overTour: false))
+        XCTAssertFalse(SheetLayout.showsTour(selected: true, overTour: true))
+        XCTAssertFalse(SheetLayout.showsTour(selected: false, overTour: true))
+    }
+
+    func testLinksDrawTheTabsOverTheTour() {
+        let model = SheetModel()
+        XCTAssertFalse(model.overTour)
+        model.openSettings(.connections)
+        XCTAssertTrue(model.overTour)
+        model.detent = .medium
+        XCTAssertFalse(model.overTour)
+
+        model.open(.maps)
+        XCTAssertTrue(model.overTour)
+        model.collapse()
+        XCTAssertFalse(model.overTour)
+
+        model.open(.maps)
+        model.showTour()
+        XCTAssertFalse(model.overTour)
+    }
+
     func testTripStartedShowsTheTrip() {
         let model = SheetModel()
         model.tripStarted()

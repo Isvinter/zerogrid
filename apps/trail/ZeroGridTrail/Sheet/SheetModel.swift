@@ -64,6 +64,11 @@ enum SheetLayout {
     }
 
     /// Distance from the bottom of the screen to the lower edge of what sits above the sheet.
+    /// The step shows the chosen tour, unless a link drew the tabs up over it.
+    static func showsTour(selected: Bool, overTour: Bool) -> Bool {
+        selected && !overTour
+    }
+
     static func bottomInset(step: SheetStep, containerHeight: CGFloat) -> CGFloat {
         switch step {
         case .collapsed: return collapsedHeight + 10
@@ -75,10 +80,15 @@ enum SheetLayout {
 /// Where the sheet stands and what it shows.
 @MainActor
 final class SheetModel: ObservableObject {
-    @Published var detent: PresentationDetent
+    @Published var detent: PresentationDetent {
+        // Below the top step the chosen tour shows again.
+        didSet { if detent != .large { overTour = false } }
+    }
     @Published var tab: SheetTab = .routes
     @Published var half: HalfPage = .route
     @Published var settingsPath: [SettingsPage] = []
+    /// A link drew the tabs up over the chosen tour, which stays chosen.
+    @Published private(set) var overTour = false
 
     static let collapsed = PresentationDetent.height(SheetLayout.collapsedHeight)
     static let detents: Set<PresentationDetent> = [collapsed, .medium, .large]
@@ -97,6 +107,7 @@ final class SheetModel: ObservableObject {
     func open(_ tab: SheetTab) {
         self.tab = tab
         if tab == .settings { settingsPath = [] }
+        overTour = true
         detent = .large
     }
 
@@ -104,12 +115,19 @@ final class SheetModel: ObservableObject {
     func openSettings(_ page: SettingsPage?) {
         tab = .settings
         settingsPath = page.map { [$0] } ?? []
+        overTour = true
         detent = .large
     }
 
     /// Lowers the sheet; the tab stays.
     func collapse() {
+        overTour = false
         detent = SheetModel.collapsed
+    }
+
+    /// A tour was opened: the sheet shows it, also where a link had drawn the tabs up.
+    func showTour() {
+        overTour = false
     }
 
     /// A recording or the guidance began.
