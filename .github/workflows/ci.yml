@@ -36,6 +36,8 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build
       - name: Display logic of Sky
         run: node --test apps/sky/ui/tests/*.test.js
+      - name: Display logic of Base
+        run: node --test apps/base/ui/tests/*.test.mjs
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude vario-app --exclude tauri-plugin-vario-sensors --all-targets -- -D warnings
       - run: cargo test --workspace --exclude vario-app --exclude tauri-plugin-vario-sensors
