@@ -603,6 +603,7 @@ export const de = {
   "route.straight.no_route": "Keine Route gefunden. Versuche ein anderes Profil, verschiebe den Punkt oder verbinde gerade.",
   "route.straight.button": "Als gerade Linie verbinden",
   "route.title": "Route planen",
+  "route.list.title": "Gespeicherte Routen",
   "route.profile": "Profil",
   "route.profile.hike": "Wandern",
   "route.profile.mtb": "MTB",
