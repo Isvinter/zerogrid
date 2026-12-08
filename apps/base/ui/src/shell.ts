@@ -19,6 +19,9 @@ const PARENTS = {
   settings: "settings",
   account: "settings",
   connections: "settings",
+  speech: "settings",
+  advanced: "settings",
+  about: "settings",
 } as const satisfies Record<string, ViewName>;
 
 export type Section = keyof typeof PARENTS;

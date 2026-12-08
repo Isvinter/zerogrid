@@ -23,10 +23,13 @@ export const ICONS: Record<ViewName, string> = {
   settings: icon("settings", 20),
 };
 
-/** The rows at the top of "Einstellungen". */
+/** The rows of "Einstellungen". */
 export const SETTINGS_ICONS = {
   account: icon("account", 18),
   connections: icon("connections", 18),
+  speech: icon("speech", 18),
+  advanced: icon("advanced", 18),
+  about: icon("about", 18),
 };
 
 export type NoteIcon = "voice" | "text";

@@ -1,6 +1,7 @@
 /**
- * The top of "Einstellungen": the rows "Konto" and "Verbindungen", in the same
- * place as in Trail and Sky. Each row shows its state and opens its own section.
+ * "Einstellungen" as rows only: "Konto" and "Verbindungen" at the top, in the
+ * same place as in Trail and Sky, then "Spracherkennung", "Erweitert" and
+ * "Über ZeroGrid". Each row shows its state and opens its own page.
  */
 import { SETTINGS_ICONS } from "./icons";
 import { t } from "./i18n";
@@ -13,16 +14,20 @@ export interface ConnectionState {
   text: string;
 }
 
+/** The pages behind the rows, in their order. */
+const PAGES = ["account", "connections", "speech", "advanced", "about"] as const;
+export type SettingsPage = (typeof PAGES)[number];
+
 export interface SettingsHost {
-  open(section: "account" | "connections"): void;
+  open(section: SettingsPage): void;
 }
 
 export class SettingsOverview {
   constructor(host: SettingsHost) {
-    $("settings-account-icon").innerHTML = SETTINGS_ICONS.account;
-    $("settings-connections-icon").innerHTML = SETTINGS_ICONS.connections;
-    $("settings-account").addEventListener("click", () => host.open("account"));
-    $("settings-connections").addEventListener("click", () => host.open("connections"));
+    for (const page of PAGES) {
+      $(`settings-${page}-icon`).innerHTML = SETTINGS_ICONS[page];
+      $(`settings-${page}`).addEventListener("click", () => host.open(page));
+    }
     this.setAccount("");
     this.setConnections({ state: "off", text: "" }, { state: "off", text: "" });
   }
@@ -37,5 +42,15 @@ export class SettingsOverview {
     const dot = (connection: ConnectionState) => (connection.state === "on" ? "●" : "○");
     $("settings-connections-value").textContent =
       `${dot(server)} ${t("settings.connections.server")}   ${dot(share)} ${t("settings.connections.share")}`;
+  }
+
+  /** Whether speech recognition can run, or what it lacks. */
+  setSpeech(text: string): void {
+    $("settings-speech-value").textContent = text;
+  }
+
+  /** What "Erweitert" holds, or the recording that runs there. */
+  setAdvanced(text: string): void {
+    $("settings-advanced-value").textContent = text;
   }
 }

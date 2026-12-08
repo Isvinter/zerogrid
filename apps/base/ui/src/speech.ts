@@ -9,6 +9,8 @@ import { t } from "./i18n";
 export interface SpeechHost {
   showMessage(text: string): void;
   showError(e: unknown): void;
+  /** The state in a few words, for the row "Spracherkennung". */
+  stateChanged(text: string): void;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -98,8 +100,17 @@ export class SpeechSettings {
     $("whisper-download").hidden = status.model || this.progress !== null;
     $("whisper-cancel").hidden = this.progress === null;
     $("whisper-progress").hidden = this.progress === null;
-    $("whisper-progress").textContent =
-      this.progress === null ? "" : t("speech.downloading", { percent: Math.floor(this.progress * 100) });
+    const percent = Math.floor((this.progress ?? 0) * 100);
+    $("whisper-progress").textContent = this.progress === null ? "" : t("speech.downloading", { percent });
+    this.host.stateChanged(
+      this.progress !== null
+        ? t("settings.speech.loading", { percent })
+        : status.program === null
+          ? t("settings.speech.no_program")
+          : status.model
+            ? t("settings.speech.ready")
+            : t("settings.speech.no_model"),
+    );
   }
 
   private action(run: () => Promise<void>): () => void {

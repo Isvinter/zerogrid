@@ -199,7 +199,6 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 .legend { list-style: none; display: flex; gap: 10px; margin: 0 0 10px; padding: 0; color: var(--muted); font-size: 12px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -2px; }
 input[type="range"] { flex: 1; accent-color: var(--accent); }
-#about summary { cursor: pointer; color: var(--muted); }
 #about ul { margin: 4px 0; padding-left: 18px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #legend { margin-bottom: 10px; }
 #legend summary { cursor: pointer; color: var(--muted); }
@@ -295,6 +294,9 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
   background: var(--bg); border-radius: 6px; user-select: all;
 }
 #pair-open[hidden] { display: none; }
+/* The half sentence under "Gerät verbinden" and "Gerät hinzufügen": which of the two codes it gives. */
+#pair-open-hint, #account-add-device-hint { flex-basis: 100%; margin: 0; min-height: 0; }
+#pair-open[hidden] + #pair-open-hint { display: none; }
 #devices h3 { font-size: 1em; margin: 8px 0 6px; }
 #device-list { list-style: none; margin: 0; padding: 0; }
 #device-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -471,6 +473,7 @@ button.icon svg { display: block; margin: auto; }
 #account-devices button { flex: none; }
 #account-devices-error[hidden], #account-device-code[hidden], #account-password-form[hidden] { display: none; }
 #account-device-code { margin: 0 0 8px; padding: 8px; border-radius: 8px; background: var(--bg); text-align: center; }
+#account-device-code h3 { margin-top: 0; }
 #account-device-qr { width: 200px; height: 200px; margin: 0 auto 8px; }
 #account-device-qr svg { display: block; width: 200px; height: 200px; }
 #account-device-code-text { display: block; font-size: 18px; letter-spacing: 0.08em; }

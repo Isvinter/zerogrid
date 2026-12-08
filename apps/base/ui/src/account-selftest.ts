@@ -187,8 +187,18 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const code = text("account-device-code-text");
       const svg = $("account-device-qr").querySelector("svg") !== null;
       const format = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(code);
+      // The code says what it is for, apart from the one of "Gerät verbinden".
+      report.device_code_title = text("account-device-code-title");
+      report.device_code_purpose = text("account-device-code-purpose");
       clickElement($("account-device-code-close"));
-      return svg && format && text("account-device-code-text") === "";
+      return (
+        svg &&
+        format &&
+        text("account-device-code-text") === "" &&
+        report.device_code_title === "Gerät am Konto anmelden · Server" &&
+        report.device_code_purpose ===
+          "Dieser Code meldet Trail oder Sky an deinem Konto am Server an, für den Abgleich unterwegs. Am Gerät: Einstellungen → Konto → „Code scannen“."
+      );
     });
 
     let noteTourId = "";

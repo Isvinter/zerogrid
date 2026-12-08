@@ -258,9 +258,21 @@ function renderRecording(status: RecordingStatus): void {
 let recordingRuns = false;
 let recordingInterrupted = false;
 
-/** The tools live in "Einstellungen"; a dot there shows a recording out of sight. */
+/**
+ * The tools live in "Einstellungen → Erweitert"; a dot on the rail and the
+ * value of the row show a recording out of sight.
+ */
 function markTools(): void {
   shell.setBadge("settings", recordingRuns || recordingInterrupted);
+  settings.setAdvanced(
+    t(
+      recordingRuns
+        ? "settings.advanced.recording"
+        : recordingInterrupted
+          ? "settings.advanced.interrupted"
+          : "settings.advanced.idle",
+    ),
+  );
 }
 
 function renderRecovery(interrupted: TrackRecord | null): void {
@@ -489,7 +501,11 @@ tours.onSelect((detail) => {
 const flightLog = new FlightLog(tours, { showMessage, showNotice, clearMessage, showError, describeError });
 const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
 const flightPane = new FlightPane(view, tours, photos);
-const speech = new SpeechSettings({ showMessage: (text) => showMessage(text), showError });
+const speech = new SpeechSettings({
+  showMessage: (text) => showMessage(text),
+  showError,
+  stateChanged: (text) => settings.setSpeech(text),
+});
 const notes = new NotesTab(view, tours, speech, { showMessage: (text) => showMessage(text), showNotice, showError });
 view.onEmptyClick((at, point) => void explainAirspaces(at, point).catch(showError));
 view.onStyleChange(() => airspacePopup.hide());

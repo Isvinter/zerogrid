@@ -319,8 +319,50 @@
             </span>
           </button>
         </div>
+        <div class="zg-group" id="settings-more">
+          <button id="settings-speech" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-speech-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.speech"></span>
+              <span class="zg-row-value" id="settings-speech-value"></span>
+            </span>
+          </button>
+          <button id="settings-advanced" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-advanced-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.advanced"></span>
+              <span class="zg-row-value" id="settings-advanced-value"></span>
+            </span>
+          </button>
+          <button id="settings-about" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-about-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.about"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div class="view" id="view-speech" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="speech">
+          <p id="speech-status" class="hint"></p>
+          <p id="speech-help" class="hint" data-i18n="speech.help" hidden></p>
+          <div class="row">
+            <button id="whisper-download" type="button" data-i18n="speech.download" hidden></button>
+            <button id="whisper-cancel" type="button" data-i18n="speech.cancel" hidden></button>
+            <span id="whisper-progress" role="status" hidden></span>
+          </div>
+          <label class="field">
+            <span data-i18n="speech.language"></span>
+            <select id="whisper-language"></select>
+          </label>
+        </section>
+      </div>
+
+      <div class="view" id="view-advanced" hidden>
+        <button class="zg-back" data-back type="button"></button>
         <section id="tools">
-          <h2 data-i18n="settings.tools"></h2>
           <div class="group">
             <h2 data-i18n="recording.title"></h2>
             <label class="field">
@@ -352,30 +394,16 @@
           </div>
 
         </section>
+      </div>
 
-        <section id="speech">
-          <h2 data-i18n="speech.title"></h2>
-          <p id="speech-status" class="hint"></p>
-          <p id="speech-help" class="hint" data-i18n="speech.help" hidden></p>
-          <div class="row">
-            <button id="whisper-download" type="button" data-i18n="speech.download" hidden></button>
-            <button id="whisper-cancel" type="button" data-i18n="speech.cancel" hidden></button>
-            <span id="whisper-progress" role="status" hidden></span>
-          </div>
-          <label class="field">
-            <span data-i18n="speech.language"></span>
-            <select id="whisper-language"></select>
-          </label>
-        </section>
-
-        <details id="about">
-          <summary data-i18n="about.title"></summary>
+      <div class="view" id="view-about" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="about">
           <p class="hint" data-i18n="about.data"></p>
           <ul id="about-attribution"></ul>
           <p class="hint" data-i18n="about.software"></p>
           <p class="hint" data-i18n="about.slope"></p>
-        </details>
-
+        </section>
       </div>
 
       <div class="view" id="view-connections" hidden>
@@ -408,6 +436,7 @@
           <p id="share-state" class="zg-status" data-state="off" role="status"></p>
           <div class="zg-card-actions">
             <button id="pair-open" class="zg-btn primary" type="button" data-i18n="pair.open" hidden></button>
+            <p id="pair-open-hint" class="hint" data-i18n="pair.open.hint"></p>
           </div>
           <div id="share">
             <label class="check share-switch">
@@ -457,11 +486,15 @@
           <p id="account-devices-error" class="hint" hidden></p>
           <div class="row">
             <button id="account-add-device" type="button" data-i18n="account.add_device"></button>
+            <p id="account-add-device-hint" class="hint" data-i18n="account.add_device.hint"></p>
           </div>
           <div id="account-device-code" hidden>
+            <h3 id="account-device-code-title" data-i18n="account.device_code.title"></h3>
+            <p id="account-device-code-purpose" class="hint" data-i18n="account.device_code.purpose"></p>
             <div id="account-device-qr"></div>
             <code id="account-device-code-text"></code>
             <p class="hint" data-i18n="account.device_code.valid"></p>
+            <p id="account-device-code-other" class="hint" data-i18n="account.device_code.other"></p>
             <button id="account-device-code-close" type="button" data-i18n="account.device_code.close"></button>
           </div>
           <div class="row">
@@ -570,6 +603,7 @@
     </div>
     <dialog id="pair-dialog" aria-labelledby="pair-title">
       <h2 id="pair-title" data-i18n="pair.title"></h2>
+      <p id="pair-purpose" data-i18n="pair.purpose"></p>
       <div id="pair-code">
         <p id="pair-steps" data-i18n="pair.steps"></p>
         <div id="pair-qr"></div>
@@ -582,6 +616,7 @@
         <button id="pair-renew" data-i18n="pair.renew"></button>
       </div>
       <p id="pair-done" hidden><span id="pair-done-text"></span></p>
+      <p id="pair-other" class="hint" data-i18n="pair.other"></p>
       <div class="row dialog-buttons">
         <button id="pair-close" data-i18n="pair.close"></button>
       </div>

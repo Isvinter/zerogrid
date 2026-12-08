@@ -75,6 +75,7 @@ import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-co
 import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
+import type { SettingsPage } from "./settings";
 import { VIEWS, type ViewName } from "./shell";
 import { SIDEBAR_WIDTH_KEY } from "./sidebar-size";
 import { SIDEBAR_DEFAULT, SIDEBAR_MIN } from "./ui-logic";
@@ -152,7 +153,7 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
   const text = (id: string) => el(id).textContent ?? "";
   const report: Record<string, unknown> = {};
   try {
-    await openView("settings");
+    await openSettingsPage("advanced");
     const tracksBefore = document.querySelectorAll("#track-list li[data-id]").length;
     (el("activity") as HTMLSelectElement).value = "bike";
     // If the previous run ended mid-recording, take it up again instead of starting anew.
@@ -165,9 +166,10 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     await api.locationStartReplay(gpxPath, (await invoke<number | null>("selftest_speed")) ?? 100);
     if (!report.recovery_offered) click("rec-start");
     await until("recording phase", () => !el("rec-pause").hidden);
+    report.advanced_value_while_recording = text("settings-advanced-value");
     await openView("plan");
     report.badge_while_recording = el("rail-settings").classList.contains("badge");
-    await openView("settings");
+    await openSettingsPage("advanced");
     const atStart = view.liveLinePointCount();
     await until("live points", () => view.liveLinePointCount() > atStart + 100, 600_000);
     report.marker_on_map = document.querySelector(".position-marker") !== null;
@@ -197,8 +199,13 @@ async function selfTest(view: MapView, gpxPath: string): Promise<void> {
     report.legend_entries = document.querySelectorAll("#legend-list li").length;
     report.attribution_lines = document.querySelectorAll("#about-attribution li").length;
     report.message = text("message");
+    report.advanced_value_after_stop = text("settings-advanced-value");
     report.ok =
-      report.badge_while_recording === true && report.badge_after_stop === false && report.tours_shown_after_stop === true;
+      report.advanced_value_while_recording === "Aufzeichnung läuft" &&
+      report.advanced_value_after_stop === "GPS-Wiedergabe, Aufzeichnung" &&
+      report.badge_while_recording === true &&
+      report.badge_after_stop === false &&
+      report.tours_shown_after_stop === true;
   } catch (e) {
     report.ok = false;
     report.error = String(e);
@@ -614,21 +621,47 @@ async function shareSelfTest(shot: boolean): Promise<void> {
 /** The port the self-tests share on. */
 const TEST_SHARE_PORT = "38765";
 
+/** Opens a page of "Einstellungen" through the rail and its row, as a user does; "Konto" needs an account. */
+export async function openSettingsPage(page: Exclude<SettingsPage, "account">): Promise<void> {
+  await openView("settings");
+  clickElement(document.getElementById(`settings-${page}`) as HTMLElement);
+  await until(`section ${page}`, () => !(document.getElementById(`view-${page}`) as HTMLElement).hidden);
+}
+
 /** Opens "Einstellungen → Verbindungen" through the rail and the row, as a user does. */
 export async function openConnections(): Promise<void> {
-  await openView("settings");
-  clickElement(document.getElementById("settings-connections") as HTMLElement);
-  await until("section connections", () => !(document.getElementById("view-connections") as HTMLElement).hidden);
+  await openSettingsPage("connections");
   // Not the usual port: a Base that runs beside the test may share on it.
   if (!(document.getElementById("share-on") as HTMLInputElement).checked) {
     (document.getElementById("share-port") as HTMLInputElement).value = TEST_SHARE_PORT;
   }
 }
 
+/** What each subpage of "Einstellungen" holds; every control there keeps its id. */
+const SETTINGS_PAGE_IDS: Record<string, string[]> = {
+  connections: [
+    "publish-status", "publish-address", "publish-key", "publish-check", "account-first-login", "account-first-invite",
+    "share-state", "pair-open", "share-on", "share-autostart", "share-port", "share-none", "share-address", "share-url",
+    "share-url-copy", "share-firewall", "share-firewall-copy", "device-list",
+  ],
+  account: [
+    "account-notice", "account-line", "account-sync", "account-devices", "account-add-device", "account-device-code",
+    "account-change-password", "account-remove", "account-password-form", "account-panel-message", "account-lock",
+  ],
+  speech: ["speech-status", "speech-help", "whisper-download", "whisper-cancel", "whisper-progress", "whisper-language"],
+  advanced: [
+    "activity", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-phase", "live-stats", "loc-replay", "loc-speed",
+    "loc-gpsd", "loc-stop", "follow", "loc-status",
+  ],
+  about: ["about-attribution"],
+};
+
 /**
- * "Einstellungen" starts with "Konto" and "Verbindungen"; "Verbindungen" holds
- * the server and the share, each on a card, and "Gerät verbinden" switches the
- * share on by itself. No address goes into the report.
+ * "Einstellungen" is only rows: "Konto", "Verbindungen", "Spracherkennung",
+ * "Erweitert" and "Über ZeroGrid", each opening its own page; "Verbindungen"
+ * holds the server and the share, each on a card, and "Gerät verbinden"
+ * switches the share on by itself and says what its code is for. No address
+ * goes into the report.
  */
 async function connectionsSelfTest(): Promise<void> {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -637,9 +670,35 @@ async function connectionsSelfTest(): Promise<void> {
   try {
     await openView("settings");
     const rows = [...document.querySelectorAll<HTMLElement>("#view-settings .zg-row .zg-row-title")];
-    report.first_rows = rows.slice(0, 2).map((row) => row.textContent);
+    report.rows = rows.map((row) => row.textContent);
+    report.only_rows = el("view-settings").querySelector("input, select, section") === null;
     report.rows_first_in_view = el("view-settings").firstElementChild === el("settings-overview");
     report.account_row = text("settings-account-value");
+    report.advanced_value = text("settings-advanced-value");
+
+    // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
+    const subpages: Record<string, unknown> = {};
+    for (const page of ["speech", "advanced", "about"] as const) {
+      clickElement(el(`settings-${page}`));
+      await until(`section ${page}`, () => !el(`view-${page}`).hidden);
+      const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
+      const back = el(`view-${page}`).querySelector<HTMLElement>("[data-back]")!;
+      const result = {
+        alone: JSON.stringify(shown) === JSON.stringify([`view-${page}`]),
+        title: text("view-title") === t(`title.${page}`),
+        back_text: back.textContent === "‹ Einstellungen",
+        layout: layoutProblems().length === 0,
+        back: false,
+      };
+      clickElement(back);
+      await until("back in settings", () => !el("view-settings").hidden && Boolean(el(`view-${page}`).hidden));
+      result.back = true;
+      subpages[page] = result;
+    }
+    report.subpages = subpages;
+    report.moved = Object.fromEntries(
+      Object.entries(SETTINGS_PAGE_IDS).map(([page, ids]) => [page, ids.filter((id) => !inside(id, `view-${page}`))]),
+    );
 
     // Nobody is signed in: "Konto" leads to the server, which offers to sign in.
     clickElement(el("settings-account"));
@@ -658,13 +717,6 @@ async function connectionsSelfTest(): Promise<void> {
       card.querySelector(".zg-card-text")?.textContent,
     ]);
     report.plain_qr_gone = document.getElementById("share-qr") === null;
-    report.moved =
-      inside("publish-address", "view-connections") &&
-      inside("publish-key", "view-connections") &&
-      inside("publish-check", "view-connections") &&
-      inside("share-on", "view-connections") &&
-      inside("devices", "view-connections") &&
-      inside("pair-open", "view-connections");
     report.stayed = inside("region-list", "view-maps") && inside("publish-server-only", "view-maps");
 
     // "Gerät verbinden" is there with the share off, and switches it on itself.
@@ -674,6 +726,7 @@ async function connectionsSelfTest(): Promise<void> {
     report.share_state_off = [text("share-state"), el("share-state").dataset.state];
     report.pair_button_while_off = el("pair-open").offsetParent !== null;
     report.pair_button_text = text("pair-open");
+    report.pair_hint = el("pair-open-hint").offsetParent !== null ? text("pair-open-hint") : null;
     const dialog = el<HTMLDialogElement>("pair-dialog");
     el<HTMLInputElement>("share-port").value = TEST_SHARE_PORT;
     const before = text("message");
@@ -685,6 +738,11 @@ async function connectionsSelfTest(): Promise<void> {
       await until("pair dialog", () => dialog.open && dialog.querySelector("#pair-qr svg") !== null);
       report.dialog_opened = true;
       report.steps = text("pair-steps");
+      // Shown in the open dialog: what the code is for, and where the other one is.
+      const seen = (id: string) => (el(id).getClientRects().length > 0 ? text(id) : null);
+      report.pair_purpose = seen("pair-purpose");
+      report.pair_other = seen("pair-other");
+      report.pair_title = text("pair-title");
       report.share_state_on = [text("share-state"), el("share-state").dataset.state];
       clickElement(el("pair-close"));
       await until("dialog closed", () => !dialog.open);
@@ -705,8 +763,14 @@ async function connectionsSelfTest(): Promise<void> {
     await until("share off", () => !toggle.checked && !toggle.disabled);
 
     report.ok =
-      JSON.stringify(report.first_rows) === JSON.stringify(["Konto", "Verbindungen"]) &&
+      JSON.stringify(report.rows) ===
+        JSON.stringify(["Konto", "Verbindungen", "Spracherkennung", "Erweitert", "Über ZeroGrid"]) &&
+      report.only_rows === true &&
       report.rows_first_in_view === true &&
+      report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&
+      Object.values(subpages).every((page) => Object.values(page as object).every((value) => value === true)) &&
+      Object.values(report.moved as Record<string, string[]>).every((missing) => missing.length === 0) &&
+      report.pair_hint === "im Heimnetz, ohne Server" &&
       report.account_row === "Nicht angemeldet" &&
       report.account_row_opens === true &&
       report.title === "Verbindungen" &&
@@ -717,14 +781,18 @@ async function connectionsSelfTest(): Promise<void> {
           ["Geräte im Heimnetz", "Trail und Sky laden Karten und Routen von hier und senden Touren."],
         ]) &&
       report.plain_qr_gone === true &&
-      report.moved === true &&
       report.stayed === true &&
       report.share_off_before === true &&
       JSON.stringify(report.share_state_off) === JSON.stringify(["○ Freigabe aus", "off"]) &&
       report.pair_button_while_off === true &&
       report.pair_button_text === "Gerät verbinden" &&
       (reachable
-        ? report.dialog_opened === true && (report.share_state_on as string[])[1] === "on"
+        ? report.dialog_opened === true &&
+          (report.share_state_on as string[])[1] === "on" &&
+          report.pair_title === "Gerät verbinden · Heimnetz" &&
+          report.pair_purpose ===
+            "Dieser Code verbindet Trail oder Sky mit dieser Base im selben WLAN: Karten und Routen laden, Touren und Flüge herschicken – ohne Server." &&
+          report.pair_other === "Für das Konto unterwegs: Einstellungen → Konto → „Gerät hinzufügen“."
         : report.dialog_opened === false && report.message === t("share.no_address")) &&
       (report.layout_problems as string[]).length === 0;
   } catch (e) {
@@ -3345,12 +3413,13 @@ function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0):
 async function modelDownloadCase(): Promise<Record<string, unknown>> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const result: Record<string, unknown> = {};
-  await openView("settings");
+  await openSettingsPage("speech");
   result.download_shown = !el("whisper-download").hidden;
   result.cancel_hidden_before = el("whisper-cancel").hidden;
   clickElement(el("whisper-download"));
   await until("download running", () => !el("whisper-cancel").hidden && /[1-9]\d* %/.test(text("whisper-progress")));
   result.progress_text = text("whisper-progress");
+  result.row_while_loading = text("settings-speech-value");
   clickElement(el("whisper-cancel"));
   await until("download cancelled", () => el("whisper-cancel").hidden && !el("whisper-download").hidden);
   result.model_after_cancel = (await api.whisperStatus()).model;
@@ -3362,6 +3431,7 @@ async function modelDownloadCase(): Promise<Record<string, unknown>> {
   result.ok =
     result.download_shown === true &&
     result.cancel_hidden_before === true &&
+    /^wird geladen … \d+ %$/.test(result.row_while_loading as string) &&
     result.model_after_cancel === false &&
     status.model === true &&
     status.model_size_bytes > 0 &&
@@ -3483,9 +3553,10 @@ async function notesSelfTest(
   report.transcribe_enabled = !transcribe().disabled;
   report.transcribe_tooltip = transcribe().title;
   if (missing) {
-    await openView("settings");
+    await openSettingsPage("speech");
     report.whisper_missing_case = {
       transcribe_disabled: transcribe().disabled,
+      row_value: text("settings-speech-value"),
       speech_status: text("speech-status"),
       help_shown: !el("speech-help").hidden && text("speech-help").includes("README"),
       download_shown: !el("whisper-download").hidden,
@@ -3493,10 +3564,11 @@ async function notesSelfTest(
     report.settings_layout_problems = layoutProblems();
     await openView("tours");
   } else if (!canTranscribe) {
-    await openView("settings");
+    await openSettingsPage("speech");
     const now = await api.whisperStatus();
     report.model_missing_case = {
       transcribe_disabled: transcribe().disabled,
+      row_value: text("settings-speech-value"),
       speech_status: text("speech-status"),
       download_shown: !el("whisper-download").hidden,
       nothing_downloaded: !now.model && now.downloading === null,
@@ -3656,9 +3728,10 @@ async function notesSelfTest(
   report.notes_asked = asked;
   report.editor_closed_after_delete = el("note-editor").hidden;
   // The speech recognition settings.
-  await openView("settings");
+  await openSettingsPage("speech");
   report.speech_status = text("speech-status");
-  report.speech_title = document.querySelector("#speech h2")?.textContent ?? "";
+  report.speech_row_value = text("settings-speech-value");
+  report.speech_title = text("view-title");
   const language = el("whisper-language") as HTMLSelectElement;
   language.value = "auto";
   language.dispatchEvent(new Event("change"));
@@ -3701,7 +3774,7 @@ async function notesSelfTest(
     asked.length === (canTranscribe ? 2 : 1) &&
     asked[asked.length - 1] === t("notes.delete_confirm") &&
     report.editor_closed_after_delete === true &&
-    report.speech_title === t("speech.title") &&
+    report.speech_title === t("title.speech") &&
     report.language_saved === true &&
     (report.settings_layout_problems as string[]).length === 0 &&
     (download === null || download.ok === true);
@@ -3713,6 +3786,7 @@ async function notesSelfTest(
       report.transcribe_tooltip !== "" &&
       c.transcribe_disabled === true &&
       (c.speech_status as string).includes("nicht gefunden") &&
+      c.row_value === "whisper-cli fehlt" &&
       c.help_shown === true
     );
   }
@@ -3724,12 +3798,14 @@ async function notesSelfTest(
       report.transcribe_tooltip === t("error.whisper_model_missing") &&
       c.transcribe_disabled === true &&
       (c.speech_status as string).includes(t("speech.model_missing")) &&
+      c.row_value === "Modell fehlt" &&
       c.download_shown === true &&
       c.nothing_downloaded === true
     );
   }
   return (
     common &&
+    report.speech_row_value === "bereit" &&
     report.transcribe_enabled === true &&
     report.transcribe_busy_at_once === true &&
     report.transcribe_released_after_no === true &&
