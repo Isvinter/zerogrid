@@ -136,7 +136,7 @@ final class TracksUITests: XCTestCase {
         app.recordWalk()
         app.startRecording()
         XCTAssertTrue(app.staticTexts["recording-distance"].waitForExistence(timeout: 10))
-        app.pullSheet(by: -700)
+        app.raiseSheet(to: .full)
         app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
         XCTAssertTrue(app.buttons["track-row-1"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["track-row-2"].exists, "the recording is not listed")

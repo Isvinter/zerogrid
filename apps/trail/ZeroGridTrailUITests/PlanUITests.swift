@@ -29,10 +29,13 @@ extension XCUIApplication {
     }
 
     /// Drags the sheet by its upper edge: -250 from the collapsed step to the
-    /// middle one, -700 all the way up, positive values down again.
+    /// middle one, -700 all the way up, positive values down again. Held at
+    /// `sheet-step`, which is there in every state of the sheet (a recording
+    /// or a chosen leg replace `plan-totals`).
     func pullSheet(by distance: Double) {
-        let totals = staticTexts["plan-totals"]
-        let grip = totals.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -14))
+        let marker = sheetMarker
+        let grip = marker.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 8))
         grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: distance)))
     }
 
