@@ -154,7 +154,7 @@ private struct RootView: View {
             recording.onTracksChanged = { [weak tracks] in tracks?.refresh() }
             let fakes = start.options.mediaFakes
             let media = MediaController(
-                core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : SystemCamera(),
+                core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : CaptureCamera(),
                 audio: fakes ? FakeAudio() : SystemAudio(), library: fakes ? FakeLibrary() : SystemLibrary(),
                 picker: fakes ? FakeImagePicker() : SystemImagePicker(),
                 permissions: fakes ? AllowingPermissions() : SystemPermissions(),

@@ -93,6 +93,8 @@ final class MediaController: ObservableObject {
     @Published var blocked: MediaPermission?
     /// Photos put into the library since the start; for the self-test status.
     @Published private(set) var librarySaved = 0
+    /// Shots since the camera was opened; for the self-test status.
+    @Published private(set) var shotsTaken = 0
     /// A photo or note was stored with the core.
     var onAdded: ((MediaItem) -> Void)?
 
@@ -105,6 +107,8 @@ final class MediaController: ObservableObject {
     private let defaults: UserDefaults
     private let lastFix: () -> CLLocation?
     private let isRecording: () -> Bool
+    /// The shots still being saved: each new one waits for this.
+    private var saving: Task<Void, Never>?
     private var voiceFile: URL?
     private var voiceStarted: Date?
     /// The press began while a note was spoken: letting go ends it.
@@ -165,22 +169,43 @@ final class MediaController: ObservableObject {
             return
         }
         switch permissions.state(.camera) {
-        case .allowed: cameraShown = true
+        case .allowed: showCamera()
         case .denied: blocked = .camera
         case .undetermined:
             Task {
-                if await permissions.request(.camera) { cameraShown = true } else { blocked = .camera }
+                if await permissions.request(.camera) { showCamera() } else { blocked = .camera }
             }
         }
     }
 
-    /// A shot of the camera. During a recording Trail keeps it (and the core
-    /// learns of it), and the library gets a copy if so set; without a
-    /// recording it only goes to the library.
-    func capturePhoto(_ image: Data, metadata: [String: Any] = [:]) async {
-        cameraShown = false
+    /// The count of shots begins anew with every opening.
+    private func showCamera() {
+        shotsTaken = 0
+        cameraShown = true
+    }
+
+    /// A shot of the camera; the camera stays open. The shots are saved one
+    /// after the other, in the order taken, also when the camera closes meanwhile.
+    func capturePhoto(_ image: Data, metadata: [String: Any] = [:]) {
+        shotsTaken += 1
         let date = Date()
         let fix = lastFix()
+        let previous = saving
+        saving = Task {
+            await previous?.value
+            await savePhoto(image, metadata: metadata, date: date, location: fix)
+        }
+    }
+
+    /// Waits until every shot taken so far is saved.
+    func photosSaved() async {
+        await saving?.value
+    }
+
+    /// During a recording (asked anew for each shot) Trail keeps the photo and
+    /// the core learns of it, and the library gets a copy if so set; without a
+    /// recording it only goes to the library.
+    private func savePhoto(_ image: Data, metadata: [String: Any], date: Date, location fix: CLLocation?) async {
         let photo = PhotoMetadata.stamp(image, date: date, location: fix, camera: metadata) ?? image
         var kept = false
         if isRecording() {
@@ -367,7 +392,7 @@ struct MediaPresenter: ViewModifier {
         content
             .fullScreenCover(isPresented: $media.cameraShown) {
                 media.camera.view(
-                    capture: { image, metadata in Task { await media.capturePhoto(image, metadata: metadata) } },
+                    capture: { image, metadata in media.capturePhoto(image, metadata: metadata) },
                     cancel: { media.cameraShown = false })
             }
             .sheet(item: $media.note) { target in

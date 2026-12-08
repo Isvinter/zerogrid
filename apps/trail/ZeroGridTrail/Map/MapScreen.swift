@@ -343,6 +343,7 @@ private struct SelfTestStatus: View {
         }
         parts.append("media_files=\(media.fileCount)")
         parts.append("library=\(media.librarySaved)")
+        parts.append("shots=\(media.shotsTaken)")
         parts.append("voice=\(media.voiceRecording ? 1 : 0)")
         parts.append("paired=\(transfer.base == nil ? 0 : 1)")
         parts.append("source=\(regions.source.isEmpty ? "-" : regions.source)")

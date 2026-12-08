@@ -14,12 +14,60 @@ final class MediaUITests: XCTestCase {
         return app
     }
 
+    /// One photo; the camera stays open until "Fertig".
     private func takePhoto(_ app: XCUIApplication, button: String = "media-photo") {
         app.buttons[button].tap()
         let shutter = app.buttons["camera-shutter"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 5))
         shutter.tap()
+        app.buttons["camera-cancel"].tap()
         XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+    }
+
+    private func waitForCount(_ app: XCUIApplication, _ text: String) {
+        let count = app.staticTexts["camera-count"]
+        expectation(for: NSPredicate(format: "label == %@", text), evaluatedWith: count)
+        waitForExpectations(timeout: 5)
+    }
+
+    /// The camera stays open after each shot; "Fertig" closes it and keeps every photo.
+    func testCameraStaysOpen() {
+        let app = recordingApp()
+        app.buttons["media-photo"].tap()
+        let shutter = app.buttons["camera-shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        shutter.tap()
+        shutter.tap()
+        waitForCount(app, "2 Fotos")
+        XCTAssertTrue(shutter.exists, "the camera is still there")
+        app.buttons["camera-cancel"].tap()
+        XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+        app.waitForStatus("both photos stored") { $0.int("media") == 2 }
+    }
+
+    /// Back and front keep one count; every opening starts at the back with none.
+    func testFrontCamera() {
+        let app = recordingApp()
+        app.buttons["media-photo"].tap()
+        let shutter = app.buttons["camera-shutter"]
+        let flip = app.buttons["camera-flip"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        XCTAssertEqual(flip.value as? String, "hinten")
+        shutter.tap()
+        flip.tap()
+        expectation(for: NSPredicate(format: "value == %@", "vorne"), evaluatedWith: flip)
+        waitForExpectations(timeout: 5)
+        shutter.tap()
+        waitForCount(app, "2 Fotos")
+        app.buttons["camera-cancel"].tap()
+        XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+        app.waitForStatus("both photos stored") { $0.int("media") == 2 }
+
+        app.buttons["media-photo"].tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        XCTAssertEqual(flip.value as? String, "hinten")
+        let count = app.staticTexts["camera-count"]
+        XCTAssertFalse(count.exists && !count.label.isEmpty, "the count starts anew")
     }
 
     private func addText(_ app: XCUIApplication, _ text: String) {

@@ -88,6 +88,7 @@ final class TracksUITests: XCTestCase {
         let shutter = app.buttons["camera-shutter"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 5))
         shutter.tap()
+        app.buttons["camera-cancel"].tap()
         app.waitForStatus("photo") { $0.int("media") == 1 }
         Thread.sleep(forTimeInterval: 3)
         app.raiseSheet(to: .half)

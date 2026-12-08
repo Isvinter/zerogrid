@@ -80,7 +80,8 @@ final class MediaControllerTests: XCTestCase {
     /// The file lies in `media/` before the core learns of it.
     func testPhotoIsWrittenThenRegistered() async throws {
         let media = controller()
-        await media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
         let call = try XCTUnwrap(core.calls.first)
         XCTAssertEqual(core.calls.count, 1)
         XCTAssertEqual(call.kind, "photo")
@@ -96,7 +97,8 @@ final class MediaControllerTests: XCTestCase {
     func testPhotoCarriesExifTimeAndPlace() async throws {
         let media = controller()
         let before = Date()
-        await media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
         let file = try XCTUnwrap(core.calls.first?.file)
         let url = root.appendingPathComponent(file)
         let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
@@ -115,12 +117,14 @@ final class MediaControllerTests: XCTestCase {
     func testLibraryCopyFollowsSetting() async {
         let media = controller()
         XCTAssertTrue(media.saveToLibrary, "on by default")
-        await media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
         XCTAssertEqual(library.saved.count, 1)
         XCTAssertEqual(media.librarySaved, 1)
 
         media.saveToLibrary = false
-        await media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
         XCTAssertEqual(library.saved.count, 1)
         XCTAssertEqual(core.calls.count, 2)
     }
@@ -130,7 +134,8 @@ final class MediaControllerTests: XCTestCase {
         recording = false
         let media = controller()
         media.saveToLibrary = false
-        await media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
         XCTAssertTrue(core.calls.isEmpty)
         XCTAssertTrue(mediaFiles.isEmpty)
         XCTAssertEqual(library.saved.count, 1)
@@ -140,9 +145,84 @@ final class MediaControllerTests: XCTestCase {
     func testFailedRegistrationKeepsFile() async {
         core.failing = true
         let media = controller()
-        await media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
         XCTAssertEqual(mediaFiles.count, 1)
         XCTAssertNotNil(media.message)
+    }
+
+    func testCameraStaysOpenAfterAShot() async {
+        let media = controller()
+        media.openCamera()
+        XCTAssertTrue(media.cameraShown)
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
+        XCTAssertTrue(media.cameraShown, "only \"Fertig\" closes the camera")
+        XCTAssertEqual(media.shotsTaken, 1)
+        XCTAssertEqual(core.calls.count, 1)
+    }
+
+    /// Three shots in a row are saved one after the other; none is lost or doubled.
+    func testThreeQuickShotsAreAllKept() async {
+        let media = controller()
+        media.openCamera()
+        media.capturePhoto(MediaFakes.jpeg(color: .systemTeal))
+        media.capturePhoto(MediaFakes.jpeg(color: .systemOrange))
+        media.capturePhoto(MediaFakes.jpeg(color: .systemPurple))
+        XCTAssertEqual(media.shotsTaken, 3)
+        await media.photosSaved()
+        XCTAssertEqual(mediaFiles.count, 3)
+        XCTAssertEqual(core.calls.count, 3)
+        let files = core.calls.compactMap(\.file)
+        XCTAssertEqual(Set(files).count, 3)
+        XCTAssertTrue(core.calls.allSatisfy(\.fileExisted))
+        XCTAssertTrue(media.saveToLibrary)
+        XCTAssertEqual(library.saved.count, 3)
+        XCTAssertEqual(Set(library.saved).count, 3)
+        XCTAssertEqual(media.librarySaved, 3)
+        XCTAssertNil(media.message)
+    }
+
+    /// The recording ends while the camera is open: the next shot only goes to the library.
+    func testShotAfterRecordingEndedGoesToLibraryOnly() async {
+        let media = controller()
+        media.saveToLibrary = false
+        media.openCamera()
+        media.capturePhoto(MediaFakes.jpeg())
+        await media.photosSaved()
+        recording = false
+        media.capturePhoto(MediaFakes.jpeg(color: .systemOrange))
+        await media.photosSaved()
+        XCTAssertEqual(core.calls.count, 1)
+        XCTAssertEqual(mediaFiles.count, 1)
+        XCTAssertEqual(library.saved.count, 1)
+        XCTAssertEqual(media.shotsTaken, 2)
+    }
+
+    /// "Fertig" right after a shot does not wait for it, and the photo is kept.
+    func testClosingWhileSavingKeepsThePhoto() async {
+        let media = controller()
+        media.openCamera()
+        media.capturePhoto(MediaFakes.jpeg())
+        media.cameraShown = false
+        await media.photosSaved()
+        XCTAssertEqual(core.calls.count, 1)
+        XCTAssertEqual(mediaFiles.count, 1)
+        XCTAssertEqual(library.saved.count, 1)
+    }
+
+    func testOpeningResetsTheCount() async {
+        let media = controller()
+        media.openCamera()
+        media.capturePhoto(MediaFakes.jpeg())
+        media.capturePhoto(MediaFakes.jpeg(color: .systemOrange))
+        XCTAssertEqual(media.shotsTaken, 2)
+        media.cameraShown = false
+        await media.photosSaved()
+        media.openCamera()
+        XCTAssertTrue(media.cameraShown)
+        XCTAssertEqual(media.shotsTaken, 0)
+        XCTAssertEqual(core.calls.count, 2)
     }
 
     func testEmptyTextIsNotSaved() throws {
