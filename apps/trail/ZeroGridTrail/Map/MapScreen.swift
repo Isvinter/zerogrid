@@ -27,6 +27,11 @@ struct MapScreen: View {
         recording.active || guide.active
     }
 
+    /// The sheet shows the tab "Karten".
+    private var mapsTabOpen: Bool {
+        sheet.step == .full && sheet.tab == .maps && tracks.selected == nil
+    }
+
     private var chrome: MapChrome {
         SheetLayout.chrome(
             step: sheet.step, searchOpen: searchIsOpen, recording: recording.active,
@@ -108,7 +113,8 @@ struct MapScreen: View {
                     Notice(text: message, warning: true)
                         .onTapGesture { controller.message = nil }
                 }
-                if let message = regions.error, !regions.showing {
+                // The tab "Karten" shows it itself.
+                if let message = regions.error, !mapsTabOpen {
                     Notice(text: message, warning: true)
                         .onTapGesture { regions.error = nil }
                 }

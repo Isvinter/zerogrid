@@ -12,8 +12,8 @@ extension SheetStep {
 }
 
 /// The area below the map that can be pulled up, in three steps: the summary
-/// and the controls; the trip figures or the route; and all of it with the
-/// saved routes and tours.
+/// and the controls; the trip figures or the route; and the tabs with the
+/// saved routes, the tours, the maps and the settings.
 struct TrailSheet: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var regions: RegionsController
@@ -27,9 +27,11 @@ struct TrailSheet: View {
     @ObservedObject var trip: TripController
     @ObservedObject var map: MapController
     @State private var showingRemoteRoutes = false
-    /// Where the sheet stood before a way into "Karten" or "Einstellungen" drew it up;
+    /// Where the sheet stood before a way to a page of the settings drew it up;
     /// nil while it has not moved from its start at the lower step.
     @State private var detentBeforeBridge: PresentationDetent?
+    /// The tab chosen before a way to a page of the settings chose "Einstellungen".
+    @State private var tabBeforeBridge: SheetTab = .routes
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -52,16 +54,16 @@ struct TrailSheet: View {
         .overlay(alignment: .top) { stepMarker }
         .modifier(WaypointMenu(plan: plan, guide: guide))
         .modifier(MediaPresenter(media: media, tracks: tracks))
-        // From here, because the map already presents this sheet; until the tabs "Karten"
-        // and "Einstellungen" take their place.
-        .sheet(isPresented: $regions.showing) {
-            RegionsScreen(regions: regions, transfer: transfer)
-        }
-        .modifier(SettingsPresenter(regions: regions, transfer: transfer, overRegions: false))
+        // From here, because the map already presents this sheet; until the tab
+        // "Einstellungen" takes its place.
+        .modifier(SettingsPresenter(regions: regions, transfer: transfer))
         .onChange(of: sheet.detent) { detent in
-            if !Self.bridged(sheet.tab) { detentBeforeBridge = detent }
+            if sheet.settingsPath.isEmpty { detentBeforeBridge = detent }
         }
-        .onChange(of: sheet.tab) { tab in openBridged(tab) }
+        .onChange(of: sheet.tab) { tab in
+            if sheet.settingsPath.isEmpty { tabBeforeBridge = tab }
+        }
+        .onChange(of: sheet.settingsPath) { path in openBridged(path) }
         // "An Base senden" without a pairing: the way there is "Verbindungen".
         .onChange(of: transfer.wantsPairing) { wanted in
             guard wanted else { return }
@@ -111,7 +113,12 @@ struct TrailSheet: View {
         } else if sheet.step == .half {
             halfStep
         } else {
-            fullStep
+            SheetTabs(
+                plan: plan, regions: regions, tracks: tracks, transfer: transfer, sheet: sheet,
+                recording: recording, map: map
+            ) {
+                showingRemoteRoutes = true
+            }
         }
     }
 
@@ -140,28 +147,6 @@ struct TrailSheet: View {
         .padding(.horizontal, -12)
     }
 
-    /// Until the tabs come: the route, the saved lists and, for the time being, the
-    /// controls the map lost.
-    private var fullStep: some View {
-        // A list, for the swipe actions of the saved routes.
-        List {
-            Section {
-                RoutePanel(plan: plan)
-                    .listRowSeparator(.hidden)
-            }
-            SavedLists(
-                plan: plan, regions: regions, tracks: tracks, transfer: transfer,
-                openRegions: { sheet.open(.maps) }
-            ) {
-                showingRemoteRoutes = true
-            }
-            // Temporary until the tab "Einstellungen" (task 6).
-            TemporarySettingsSection(controller: map, recording: recording) { sheet.openSettings(nil) }
-        }
-        .listStyle(.plain)
-        .padding(.horizontal, -12)
-    }
-
     /// At the full step only a voice note that runs keeps the row of the media.
     private var fullStepChrome: MapChrome {
         SheetLayout.chrome(
@@ -179,24 +164,18 @@ struct TrailSheet: View {
             .allowsHitTesting(false)
     }
 
-    // MARK: The bridge to the sheets "Regionen" and "Einstellungen"
+    // MARK: The bridge to the sheet "Einstellungen"
 
-    // Until the tabs "Karten" (task 5) and "Einstellungen" (task 6) exist, a way into them
-    // opens the sheets of today, and the model goes back to where it stood.
+    // Until the tab "Einstellungen" holds the pages of the settings (task 6), a way to
+    // one of them (`SheetModel.openSettings(_:)` with a page) opens the sheet of today,
+    // and the model goes back to where it stood. The tab itself shows the controls of
+    // `TemporarySettingsSection`, with the way to that sheet.
 
-    private static func bridged(_ tab: SheetTab) -> Bool {
-        tab == .maps || tab == .settings
-    }
-
-    private func openBridged(_ tab: SheetTab) {
-        guard Self.bridged(tab) else { return }
-        if tab == .maps {
-            regions.showing = true
-        } else {
-            regions.openSettings(sheet.settingsPath.first)
-        }
-        sheet.tab = .routes
+    private func openBridged(_ path: [SettingsPage]) {
+        guard let page = path.first else { return }
+        regions.openSettings(page)
         sheet.settingsPath = []
+        sheet.tab = tabBeforeBridge
         sheet.detent = detentBeforeBridge ?? SheetModel.collapsed
     }
 }

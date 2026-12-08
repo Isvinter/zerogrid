@@ -59,11 +59,9 @@ final class RegionsController: ObservableObject {
     @Published private(set) var downloads: [String: Download] = [:]
     /// A failure worth telling the user.
     @Published var error: String?
-    /// The screen "Regionen" is open. Set from outside only by the bridge in
-    /// `TrailSheet`, which turns `SheetModel.open(.maps)` into it until the tab "Karten" exists.
-    @Published var showing = false
-    /// The settings are open. Outside "Regionen" set only by the bridge in `TrailSheet`,
-    /// which turns `SheetModel.openSettings(_:)` into it until the tab "Einstellungen" exists.
+    /// The settings are open. Set only by the bridge in `TrailSheet`, which turns
+    /// `SheetModel.openSettings(_:)` into it, and by "Konto und Verbindungen" in the
+    /// tab "Einstellungen", until that tab holds them itself.
     @Published var showingSettings = false
     /// The page the settings open with; nil for their overview.
     private(set) var settingsPage: SettingsPage?
@@ -116,8 +114,8 @@ final class RegionsController: ObservableObject {
 
     // MARK: The settings
 
-    /// Opens the settings, on `page` or on their overview. Everywhere but in
-    /// "Regionen", call `SheetModel.openSettings(_:)` instead.
+    /// Opens the settings, on `page` or on their overview. Everywhere but in the
+    /// tab "Einstellungen", call `SheetModel.openSettings(_:)` instead.
     func openSettings(_ page: SettingsPage?) {
         settingsPage = page
         showingSettings = true
@@ -134,8 +132,8 @@ final class RegionsController: ObservableObject {
 
     // MARK: The catalog
 
-    /// Reads the catalog, off the main thread. Only the screen "Regionen"
-    /// asks for it: when it opens, when it is pulled down, after a download.
+    /// Reads the catalog, off the main thread. Only the tab "Karten" and the
+    /// settings ask for it: when they open, when the tab is pulled down, after a download.
     func refresh() {
         Task { await read() }
     }

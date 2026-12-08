@@ -78,7 +78,7 @@ struct SendTourButton: View {
                 SendProgressView(transfer: transfer)
             } else {
                 Button {
-                    Task { await transfer.send(track) }
+                    transfer.sendTapped(track)
                 } label: {
                     Text("An Base senden")
                         .multilineTextAlignment(.center)
@@ -86,17 +86,37 @@ struct SendTourButton: View {
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
                 .buttonStyle(ZGButtonStyle(.primary))
-                .disabled(transfer.sending || transfer.pairing || blocked)
+                .disabled(transfer.sendLocked || blocked)
                 .accessibilityIdentifier("tour-send")
             }
             TransferStatusLabel(transfer: transfer, trackId: track.id, detail: true)
-            if let message = transfer.message, !transfer.sending {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("transfer-message")
-                    .onTapGesture { transfer.message = nil }
-            }
+            TransferMessageLine(transfer: transfer)
+        }
+    }
+}
+
+/// "An Base senden" the same way in the tour and in its row of the list.
+extension TransferController {
+    /// A send or a pairing runs: "An Base senden" waits.
+    var sendLocked: Bool { sending || pairing }
+
+    /// Sends `track`; without a pairing the way leads to "Verbindungen" (`wantsPairing`).
+    func sendTapped(_ track: TrackSummary) {
+        Task { await send(track) }
+    }
+}
+
+/// Why the last send failed, until it is tapped away; not while sending.
+struct TransferMessageLine: View {
+    @ObservedObject var transfer: TransferController
+
+    var body: some View {
+        if let message = transfer.message, !transfer.sending {
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("transfer-message")
+                .onTapGesture { transfer.message = nil }
         }
     }
 }

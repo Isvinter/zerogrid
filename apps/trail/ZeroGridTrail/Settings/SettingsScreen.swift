@@ -103,19 +103,19 @@ struct SettingsScreen: View {
     }
 }
 
-/// "Einstellungen", for the bar of "Regionen" and, for now, the end of the sheet.
+/// "Konto und Verbindungen", for now in the tab "Einstellungen".
 struct OpenSettingsButton: View {
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label("Einstellungen", systemImage: "gearshape")
+            Label("Konto und Verbindungen", systemImage: "gearshape")
         }
         .accessibilityIdentifier("open-settings")
     }
 }
 
-/// "Verbindungen öffnen", where "Regionen" has no address or cannot reach one.
+/// "Verbindungen öffnen", where "Karten" has no address or cannot reach one.
 struct OpenConnectionsButton: View {
     let action: () -> Void
 
@@ -126,16 +126,14 @@ struct OpenConnectionsButton: View {
     }
 }
 
-/// Shows the settings from the view that is on top: `overRegions` says
-/// whether that is the screen "Regionen" (a sheet itself) or what lies below it.
+/// Shows the settings over the sheet below the map, which presents this.
 struct SettingsPresenter: ViewModifier {
     @ObservedObject var regions: RegionsController
     @ObservedObject var transfer: TransferController
-    let overRegions: Bool
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: Binding(
-            get: { regions.showingSettings && regions.showing == overRegions },
+            get: { regions.showingSettings },
             set: { if !$0 { regions.showingSettings = false } })
         ) {
             SettingsScreen(regions: regions, transfer: transfer, start: regions.settingsPage)

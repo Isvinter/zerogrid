@@ -35,11 +35,38 @@ extension XCUIApplication {
         page.tap()
     }
 
+    /// Opens the row of route `n` in the tab "Routen" and taps "Laden"; the sheet goes down.
+    func loadRoute(_ n: Int, file: StaticString = #filePath, line: UInt = #line) {
+        openTab("routes", file: file, line: line)
+        let load = buttons["route-load-\(n)"]
+        if !load.exists {
+            let row = buttons["route-row-\(n)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "route \(n)", file: file, line: line)
+            row.tap()
+        }
+        XCTAssertTrue(load.waitForExistence(timeout: 5), "Laden of route \(n)", file: file, line: line)
+        load.tap()
+    }
+
+    /// Opens the row of tour `n` in the tab "Touren", taps "Ansehen" and waits for the tour.
+    func openTour(_ n: Int, file: StaticString = #filePath, line: UInt = #line) {
+        openTab("tours", file: file, line: line)
+        let open = buttons["track-open-\(n)"]
+        if !open.exists {
+            let row = buttons["track-row-\(n)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "tour \(n)", file: file, line: line)
+            row.tap()
+        }
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "Ansehen of tour \(n)", file: file, line: line)
+        open.tap()
+        XCTAssertTrue(staticTexts["track-title"].waitForExistence(timeout: 5), file: file, line: line)
+    }
+
     /// TEMPORARY until task 6 of the UI round: the controls the map lost (Sommer/Winter,
-    /// Hell/Dunkel, the sliders, the switches of the "…" menu, "Einstellungen") stand at the
-    /// end of the top step. Draws the sheet up and scrolls down to them.
+    /// Hell/Dunkel, the sliders, the switches of the "…" menu, "Konto und Verbindungen") are
+    /// the content of the tab "Einstellungen". Opens it and scrolls down to them.
     func showTemporarySettings(file: StaticString = #filePath, line: UInt = #line) {
-        raiseSheet(to: .full, file: file, line: line)
+        openTab("settings", file: file, line: line)
         let last = buttons["open-settings"]
         for _ in 0..<10 where !(last.exists && last.isHittable) {
             let from = point(x: 0.5, y: 0.8)

@@ -4,7 +4,7 @@ extension XCUIApplication {
     /// Starts without regions, with the share that `scripts/test.sh` runs on
     /// the Mac (`share-serve` with the fixture `mini` and the route
     /// "Sylvenstein Test") as the desktop, and waits for the map.
-    /// `slow` takes the share that sends 200 KiB/s.
+    /// `slow` takes the share that sends 200 KiB/s; it also offers `mini-contours`.
     static func sharing(slow: Bool = false, zoom: Double? = nil) throws -> XCUIApplication {
         let name = slow ? "SHARE_SLOW_URL" : "SHARE_URL"
         guard let source = ProcessInfo.processInfo.environment[name], !source.isEmpty else {
@@ -24,16 +24,31 @@ extension XCUIApplication {
         return app
     }
 
-    /// Opens "Regionen" from the hint on the map and waits for the catalog.
-    func openRegionsFromHint() {
+    /// Opens the tab "Karten" from the hint on the map and waits for the catalog.
+    func openRegionsFromHint(file: StaticString = #filePath, line: UInt = #line) {
         buttons["regions-hint-open"].tap()
         waitForStatus("catalog read") { $0.values["catalog"] != nil }
+        XCTAssertTrue(buttons["tab-maps"].waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(buttons["tab-maps"].isSelected, "the tab Karten is chosen", file: file, line: line)
     }
 
-    /// Loads `mini` in the open screen "Regionen" and waits until it is installed.
+    /// Taps the action `action` (`load`, `update`, `hide`) of region `id` in the tab
+    /// "Karten", opening its row first if the action does not show.
+    func regionAction(_ action: String, _ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = buttons["region-\(action)-\(id)"]
+        if !button.exists {
+            let row = buttons["region-row-\(id)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "row of \(id)", file: file, line: line)
+            row.tap()
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "\(action) of \(id)", file: file, line: line)
+        button.tap()
+    }
+
+    /// Loads `mini` in the open tab "Karten" and waits until it is installed.
     @discardableResult
     func loadMini() -> MapStatus {
-        buttons["region-load-mini"].tap()
+        regionAction("load", "mini")
         return waitForStatus("mini installed", timeout: 30) { $0.list("regions") == ["mini:1"] }
     }
 
@@ -47,7 +62,7 @@ extension XCUIApplication {
         XCTAssertTrue(buttons["settings-done"].waitForExistence(timeout: 5))
     }
 
-    /// From the open screen "Regionen" to "Einstellungen → Verbindungen".
+    /// From the open tab "Karten" to "Einstellungen → Verbindungen".
     func openConnectionsFromRegions() {
         buttons["open-connections"].firstMatch.tap()
         XCTAssertTrue(buttons["pair-scan"].waitForExistence(timeout: 5))
@@ -58,9 +73,9 @@ extension XCUIApplication {
         XCTAssertTrue(buttons["settings-done"].waitForNonExistence(timeout: 5))
     }
 
+    /// Lowers the sheet, which shows the tab "Karten", so that the map shows.
     func closeRegions() {
-        buttons["regions-done"].tap()
-        XCTAssertTrue(buttons["regions-done"].waitForNonExistence(timeout: 5))
+        lowerSheet()
     }
 }
 
@@ -82,10 +97,12 @@ final class RegionsUITests: XCTestCase {
         let catalog = app.mapStatus
         XCTAssertEqual(catalog.int("catalog"), 1)
         XCTAssertEqual(catalog.int("catalog_error"), 0)
-        XCTAssertTrue(app.staticTexts["Sylvenstein (Test)"].exists)
+        XCTAssertTrue(app.buttons["region-row-mini"].label.contains("Sylvenstein (Test)"))
 
         app.loadMini()
-        XCTAssertTrue(app.switches["region-enabled-mini"].exists)
+        // Now on the iPhone: its row offers hiding, not loading.
+        app.buttons["region-row-mini"].tap()
+        XCTAssertTrue(app.buttons["region-hide-mini"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["region-load-mini"].exists)
         XCTAssertFalse(app.buttons["region-update-mini"].exists)
         app.closeRegions()
@@ -103,7 +120,7 @@ final class RegionsUITests: XCTestCase {
         app.openRegionsFromHint()
         app.loadMini()
 
-        app.switches["region-enabled-mini"].firstMatch.tap()
+        app.regionAction("hide", "mini")
         let off = app.waitForStatus("region switched off") { $0.list("regions") == ["mini:0"] && $0.int("bounds") == 0 }
         XCTAssertEqual(off.int("failed"), 0)
         app.closeRegions()
@@ -119,9 +136,8 @@ final class RegionsUITests: XCTestCase {
         XCTAssertEqual(planned.int("failed_legs"), 0)
         XCTAssertEqual(planned.int("served"), before.int("served"), "a tile of the switched-off region was drawn")
 
-        app.pullSheet(by: -700)
-        app.buttons["regions-open"].tap()
-        app.switches["region-enabled-mini"].firstMatch.tap()
+        app.openTab("maps")
+        app.regionAction("hide", "mini")
         app.waitForStatus("region switched on") { $0.list("regions") == ["mini:1"] && $0.int("bounds") == 1 }
         app.closeRegions()
         // The route is still there, computed again, and the tiles are back.
@@ -135,7 +151,7 @@ final class RegionsUITests: XCTestCase {
         app.openRegionsFromHint()
         app.loadMini()
 
-        app.staticTexts["Sylvenstein (Test)"].swipeLeft()
+        app.buttons["region-row-mini"].swipeLeft()
         app.buttons["Löschen"].tap()
         let alert = app.alerts["Region löschen?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
@@ -146,9 +162,70 @@ final class RegionsUITests: XCTestCase {
         let deleted = app.waitForStatus("region deleted") { $0.list("regions").isEmpty }
         XCTAssertEqual(deleted.int("bounds"), 0)
         // The desktop still offers it.
-        XCTAssertTrue(app.buttons["region-load-mini"].waitForExistence(timeout: 5))
+        app.regionAction("load", "mini")
+        app.waitForStatus("mini installed again", timeout: 30) { $0.list("regions") == ["mini:1"] }
+        app.buttons["region-row-mini"].tap()
+        XCTAssertTrue(app.buttons["region-delete-mini"].waitForExistence(timeout: 5))
+        app.buttons["region-delete-mini"].tap()
+        let again = app.alerts["Region löschen?"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        again.buttons["Löschen"].tap()
+        app.waitForStatus("region deleted again") { $0.list("regions").isEmpty }
         app.closeRegions()
         XCTAssertTrue(app.buttons["regions-hint-open"].waitForExistence(timeout: 5))
+    }
+
+    /// "Ausblenden" in the open row: the mark says so and the map leaves the region
+    /// out; "Einblenden" brings it back.
+    func testHideRegionFromExpandedRow() throws {
+        let app = try XCUIApplication.sharing(zoom: 14)
+        app.openRegionsFromHint()
+        app.loadMini()
+        let row = app.buttons["region-row-mini"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(row.label.contains("ausgeblendet"), row.label)
+
+        row.tap()
+        let hide = app.buttons["region-hide-mini"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        XCTAssertEqual(hide.label, "Ausblenden")
+        hide.tap()
+        app.waitForStatus("region hidden") { $0.list("regions") == ["mini:0"] && $0.int("bounds") == 0 }
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "ausgeblendet"), evaluatedWith: row)
+        waitForExpectations(timeout: 5)
+
+        // The row stays open: once more brings it back.
+        XCTAssertEqual(hide.label, "Einblenden")
+        hide.tap()
+        app.waitForStatus("region shown") { $0.list("regions") == ["mini:1"] && $0.int("bounds") == 1 }
+        expectation(for: NSPredicate(format: "NOT (label CONTAINS %@)", "ausgeblendet"), evaluatedWith: row)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(hide.label, "Ausblenden")
+    }
+
+    /// The reports of a download redraw the list; another row opened meanwhile
+    /// stays open, and "Abbrechen" stops the one that loads.
+    func testExpandedRowSurvivesRefresh() throws {
+        let app = try XCUIApplication.sharing(slow: true)
+        app.openRegionsFromHint()
+        let other = app.buttons["region-row-mini-contours"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "scripts/test.sh offers mini-contours on the slow share")
+
+        app.regionAction("load", "mini")
+        app.waitForStatus("mini loads") { $0.values["downloading"] == "mini" }
+        other.tap()
+        let loadOther = app.buttons["region-load-mini-contours"]
+        XCTAssertTrue(loadOther.waitForExistence(timeout: 5))
+        app.waitForStatus("a fifth is loaded") { $0.values["downloading"] == "mini" && $0.int("download_pct") >= 20 }
+        XCTAssertTrue(loadOther.exists, "the open row stays open while the download reports")
+        XCTAssertTrue(app.buttons["region-cancel-mini"].exists)
+
+        app.buttons["region-cancel-mini"].tap()
+        let stopped = app.waitForStatus("download stopped") { $0.values["downloading"] == "-" }
+        XCTAssertEqual(stopped.list("regions"), [], "mini is not installed")
+        XCTAssertTrue(loadOther.exists, "mini-contours is offered as before, its row open")
+        XCTAssertFalse(app.buttons["region-cancel-mini"].exists)
+        XCTAssertTrue(app.buttons["region-row-mini"].exists)
     }
 
     /// Review focus 1: a source that does not answer holds up neither the
@@ -199,7 +276,7 @@ final class RegionsUITests: XCTestCase {
         let app = try XCUIApplication.sharing(slow: true)
         app.openRegionsFromHint()
 
-        app.buttons["region-load-mini"].tap()
+        app.regionAction("load", "mini")
         let running = app.waitForStatus("a fifth is loaded") {
             $0.values["downloading"] == "mini" && $0.int("download_pct") >= 20
         }
@@ -209,7 +286,7 @@ final class RegionsUITests: XCTestCase {
         XCTAssertEqual(stopped.list("regions"), [])
         XCTAssertFalse(app.staticTexts["regions-error"].exists, "stopping is not a failure")
 
-        app.buttons["region-load-mini"].tap()
+        app.regionAction("load", "mini")
         let resumed = app.waitForStatus("download goes on") {
             $0.values["downloading"] == "mini" && $0.values["download_start_pct"] != nil
                 || $0.list("regions") == ["mini:1"]
@@ -245,6 +322,9 @@ final class RegionsUITests: XCTestCase {
         XCTAssertEqual(
             app.staticTexts["base-state"].label, "◐ nur Karten – zum Senden den QR-Code in Base scannen")
         app.closeSettings()
+        // Back in the tab "Karten", which offers it now.
+        XCTAssertTrue(app.buttons["region-row-mini"].waitForExistence(timeout: 5))
+        app.buttons["region-row-mini"].tap()
         XCTAssertTrue(app.buttons["region-load-mini"].waitForExistence(timeout: 5))
     }
 

@@ -1,10 +1,10 @@
 import SwiftUI
 
 // TEMPORARY until task 6 of the UI round (milestone 4) puts these controls into
-// the tab "Einstellungen": the map lost its bar (Sommer/Winter, Hell/Dunkel,
-// the sliders) and its "…" menu, and here at the end of the top step they stay
-// reachable meanwhile, with their identifiers and what they do unchanged.
-// Task 6 deletes this file.
+// pages of the tab "Einstellungen": the map lost its bar (Sommer/Winter,
+// Hell/Dunkel, the sliders) and its "…" menu, and as the content of that tab
+// they stay reachable meanwhile, with their identifiers and what they do
+// unchanged. Task 6 deletes this file.
 
 /// The controls of the old bar above the map and of its "…" menu.
 struct TemporarySettingsSection: View {

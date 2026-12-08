@@ -125,8 +125,7 @@ final class AcceptanceUITests: XCTestCase {
         }
         app.buttons["plan-clear"].tap()
         XCTAssertEqual(app.waitForPlan(waypoints: 0).values["route_id"], "-")
-        app.pullSheet(by: -500)
-        app.buttons["route-row-1"].tap()
+        app.loadRoute(1)
         let loaded = app.waitForStatus("route loaded") {
             $0.int("waypoints") == 3 && $0.int("planning") == 0 && $0.list("route_colors").count == 2
         }
@@ -153,7 +152,7 @@ final class AcceptanceUITests: XCTestCase {
 
         // Leave no route of the test behind on a device.
         if ProcessInfo.processInfo.environment["ISARWINKEL_INSTALLED"] == "1" {
-            app.pullSheet(by: -500)
+            app.openTab("routes")
             app.buttons["route-row-1"].swipeLeft()
             app.buttons["Löschen"].tap()
             app.waitForStatus("route of the test deleted") { $0.int("routes") == routesBefore }

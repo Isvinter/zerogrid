@@ -40,15 +40,12 @@ final class TransferUITests: XCTestCase {
     }
 
     private func openTracks(_ app: XCUIApplication) {
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         XCTAssertTrue(app.buttons["track-row-1"].waitForExistence(timeout: 5))
     }
 
     private func openFirstTrack(_ app: XCUIApplication) {
-        openTracks(app)
-        app.buttons["track-row-1"].tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        app.openTour(1)
     }
 
     /// The state of the first tour that shows one.

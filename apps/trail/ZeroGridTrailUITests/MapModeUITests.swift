@@ -23,10 +23,7 @@ final class MapModeUITests: XCTestCase {
         app.lowerSheet()
         XCTAssertTrue(app.buttons["mode-waypoints"].waitForExistence(timeout: 5))
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
-        app.buttons["track-row-1"].tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        app.openTour(1)
         XCTAssertTrue(app.buttons["mode-sections"].isHittable)
         app.buttons["mode-sections"].tap()
         app.waitForStatus("sections mode") { $0.values["mode"] == "sections" }
@@ -61,10 +58,7 @@ final class MapModeUITests: XCTestCase {
         let app = XCUIApplication.replaying()
         app.waitForStatus("map rendered") { $0.rendered }
         app.recordWalk()
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
-        app.buttons["track-row-1"].tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        app.openTour(1)
         app.waitForStatus("track on the map") { $0.values["track_section_xy"] != nil }
         // The map glides to the track first.
         Thread.sleep(forTimeInterval: 2)

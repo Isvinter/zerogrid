@@ -11,7 +11,7 @@ struct TrackDetailView: View {
     let track: TrackView
     @StateObject private var player = VoicePlayer()
     @State private var renaming = false
-    @State private var deleting = false
+    @State private var deleting: TrackSummary?
     @State private var name = ""
 
     var body: some View {
@@ -20,7 +20,7 @@ struct TrackDetailView: View {
                 Button {
                     tracks.close()
                 } label: {
-                    Label("Tracks", systemImage: "chevron.left")
+                    Label("Touren", systemImage: "chevron.left")
                 }
                 .accessibilityIdentifier("track-back")
                 Spacer()
@@ -103,7 +103,7 @@ struct TrackDetailView: View {
                 .buttonStyle(ZGButtonStyle())
                 .accessibilityIdentifier("track-rename")
                 Spacer()
-                Button("Löschen", role: .destructive) { deleting = true }
+                Button("Löschen", role: .destructive) { deleting = track.summary }
                     .buttonStyle(ZGButtonStyle(.danger))
                     .accessibilityIdentifier("track-delete")
             }
@@ -125,10 +125,7 @@ struct TrackDetailView: View {
             Button("Umbenennen") { tracks.rename(track.summary, to: name) }
             Button("Abbrechen", role: .cancel) {}
         }
-        .alert("Track löschen?", isPresented: $deleting) {
-            Button("Löschen", role: .destructive) { tracks.delete(track.summary) }
-            Button("Abbrechen", role: .cancel) {}
-        }
+        .modifier(DeleteTourAlert(tracks: tracks, track: $deleting))
     }
 
     /// "Ganze Tour": photos and notes that belong to no section.
@@ -169,6 +166,30 @@ struct TrackDetailView: View {
         if let descent = track.descentM { rows.append(("Abstieg", Format.elevation(descent))) }
         if let top = track.maxEleM { rows.append(("Höchster Punkt", Format.elevation(top))) }
         return rows
+    }
+}
+
+/// "Track löschen?", for the tour and for its row in the list. A tour of the
+/// account goes on every device of the account.
+struct DeleteTourAlert: ViewModifier {
+    @ObservedObject var tracks: TracksController
+    /// The tour asked about; nil while the question is not open.
+    @Binding var track: TrackSummary?
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Track löschen?",
+            isPresented: Binding(get: { track != nil }, set: { if !$0 { track = nil } }),
+            presenting: track
+        ) { track in
+            Button("Löschen", role: .destructive) { tracks.delete(track) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { track in
+            // Without an account (`sync` empty) it goes from this iPhone only.
+            if !track.sync.isEmpty {
+                Text("Mit Konto wird er auf allen Geräten gelöscht.")
+            }
+        }
     }
 }
 

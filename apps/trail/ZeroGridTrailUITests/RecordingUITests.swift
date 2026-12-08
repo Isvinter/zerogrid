@@ -71,8 +71,7 @@ final class RecordingUITests: XCTestCase {
         app.buttons["track-save"].tap()
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         let row = app.buttons["track-row-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("Rad"), row.label)
@@ -97,8 +96,7 @@ final class RecordingUITests: XCTestCase {
         app.buttons["discard-confirm"].tap()
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         XCTAssertTrue(app.staticTexts["tracks-empty"].waitForExistence(timeout: 5))
     }
 
@@ -118,8 +116,7 @@ final class RecordingUITests: XCTestCase {
         let notice = again.staticTexts["Eine Aufzeichnung wurde unterbrochen und als Track gespeichert."]
         XCTAssertTrue(notice.waitForExistence(timeout: 20))
         XCTAssertFalse(again.staticTexts["recording-distance"].exists)
-        again.pullSheet(by: -700)
-        again.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        again.openTab("tours")
         XCTAssertTrue(again.buttons["track-row-1"].waitForExistence(timeout: 5))
     }
 
