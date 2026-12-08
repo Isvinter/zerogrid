@@ -80,23 +80,26 @@ body {
   height: calc(var(--tabs-height) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   display: flex;
-  border-top: 2px solid var(--ink);
+  border-top: 1px solid var(--zg-line);
   background: var(--paper);
 }
+/* The page that is open: the accent and a stroke on top. */
 #tabs button {
   flex: 1;
   min-width: 0;
+  padding: 0 2px;
   border: 0;
+  border-top: 3px solid transparent;
   border-radius: 0;
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--ink);
+  color: var(--zg-muted);
   background: var(--paper);
 }
 #tabs button.active {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--zg-accent);
+  border-top-color: var(--zg-accent);
 }
 
 /* ---- Buttons ---- */
@@ -108,7 +111,7 @@ body {
   color: var(--ink);
   background: var(--paper);
   border: 2px solid var(--ink);
-  border-radius: 10px;
+  border-radius: var(--zg-radius-tile);
 }
 .button.primary,
 .button.on {
@@ -192,16 +195,54 @@ body {
   font-size: 18px;
   font-weight: 600;
 }
+/* The assist row: always the same height, so nothing below it moves in flight. */
+#assist {
+  flex: none;
+  height: 56px;
+  margin-top: 10px;
+  padding: 0 4px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-left: 4px solid transparent;
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#assist[data-kind="permission"] {
+  border-left-color: var(--sink);
+}
+#assist-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#assist-arrow {
+  flex: none;
+  width: 24px;
+  text-align: center;
+  font-size: 20px;
+  line-height: 1;
+}
+#assist-button {
+  flex: none;
+  min-height: 40px;
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--ink);
+}
 .tiles {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 8px;
-  margin: 14px 0;
+  margin: 10px 0 14px;
   text-align: center;
 }
 .tiles div {
-  border: 2px solid var(--ink);
-  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--zg-radius-tile);
   padding: 8px 2px;
   min-width: 0;
 }
@@ -214,13 +255,22 @@ body {
 }
 .tiles span {
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 #toggle {
   width: 100%;
   min-height: 60px;
   font-size: 20px;
+  border-radius: var(--zg-radius-tile);
+}
+/* "Start" is the one main action; "Stopp" stays neutral. */
+#toggle.primary {
+  color: var(--zg-on-accent);
+  background: var(--zg-accent);
+  border-color: var(--zg-accent);
 }
 #recording {
   margin-top: 8px;
@@ -242,10 +292,6 @@ body {
 }
 #interrupted .button {
   width: 100%;
-}
-#offline-style .button.on {
-  background: var(--ink);
-  color: var(--paper);
 }
 #permissions {
   margin-bottom: 12px;
@@ -288,8 +334,8 @@ body {
   position: absolute;
   z-index: 2;
   background: var(--paper);
-  border: 2px solid var(--ink);
-  border-radius: 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--zg-radius-tile);
   font-weight: 700;
 }
 #map-readout {
@@ -410,57 +456,213 @@ body {
   box-shadow: 0 0 0 1px var(--ink);
 }
 .position-marker {
-  width: 26px;
-  height: 26px;
+  width: 60px;
+  height: 60px;
+  /* Taps go to the map below, not to the cone. */
+  pointer-events: none;
 }
 .position-marker svg {
   display: block;
 }
 
 /* ---- Flights ---- */
-.flight {
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  padding: 10px;
-  margin-bottom: 10px;
-}
-.flight-title {
-  font-size: 18px;
-  font-weight: 800;
-}
-.flight-facts,
-.flight-send-status,
+/* The rows are the shared `.zg-list-row`; here only what Sky adds. */
 .flight-states {
-  margin: 2px 0 8px;
+  margin: 0 0 8px;
   color: var(--muted);
   font-size: 14px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
-.flight .issues {
+.flight-states .flight-sync {
+  font-weight: 600;
+}
+.zg-list-body .hint {
+  margin: 0 0 8px;
+}
+.zg-list-body .flight-delete-hint {
+  margin: 8px 0 0;
+}
+.zg-list-body .issues {
   margin: 4px 0 8px;
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.flight .button {
-  min-height: 44px;
+.zg-list-body details {
+  margin-bottom: 8px;
+}
+.zg-list-progress progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin-bottom: 4px;
+  accent-color: var(--zg-accent);
+}
+.zg-list-progress .button {
+  width: 100%;
+  margin-top: 8px;
+}
+.flight-sync[data-state="problem"] {
+  color: var(--zg-danger);
+  border-color: var(--zg-danger);
 }
 
-/* ---- Sending to ZeroGrid Base ---- */
+/* ---- Flights: sending to Base, the synchronisation, or where to set them up ---- */
 #send-box {
   margin-bottom: 14px;
 }
-#send-box .button {
-  min-height: 44px;
+#send-box .row {
+  margin-bottom: 8px;
 }
 #send-progress progress {
   width: 100%;
-  height: 12px;
-  margin-top: 8px;
-  accent-color: var(--ink);
+  height: 10px;
+  accent-color: var(--zg-accent);
 }
+#send-progress-text {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#flights-setup .button {
+  width: 100%;
+  margin-top: 8px;
+}
+#flights-sync {
+  font-size: 14px;
+  font-weight: 600;
+}
+/* ---- Flights and settings: the shared look ----
+   Read on the ground, so they take the colours of the family. Sky's own names point to
+   them here, and every older rule below follows. The instruments and the map keep the
+   high contrast of --ink on --paper. */
+#page-flights,
+#page-settings {
+  --ink: var(--zg-text);
+  --paper: var(--zg-surface);
+  --muted: var(--zg-muted);
+  --line: var(--zg-line);
+  --sink: var(--zg-danger);
+  color: var(--zg-text);
+  background: var(--zg-ground);
+}
+#page-flights .button,
+#page-settings .button {
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--zg-text);
+  background: var(--zg-surface);
+  border: 1px solid var(--zg-line);
+  border-radius: var(--zg-radius-tile);
+}
+#page-flights .button.primary,
+#page-settings .button.primary {
+  color: var(--zg-on-accent);
+  background: var(--zg-accent);
+  border-color: var(--zg-accent);
+}
+/* A switch that is on, or the chosen one of several. */
+#page-flights .button.on,
+#page-settings .button.on {
+  color: var(--zg-text);
+  background: var(--zg-selected);
+  border-color: var(--zg-accent);
+}
+#page-flights .button.danger,
+#page-settings .button.danger {
+  color: var(--zg-danger);
+}
+/* Two choices side by side as one control. */
+.row.segment {
+  gap: 0;
+  flex-wrap: nowrap;
+  margin-bottom: 8px;
+}
+#page-settings .row.segment .button {
+  border-radius: 0;
+}
+#page-settings .row.segment .button:first-child {
+  border-radius: var(--zg-radius-tile) 0 0 var(--zg-radius-tile);
+}
+#page-settings .row.segment .button:last-child {
+  border-radius: 0 var(--zg-radius-tile) var(--zg-radius-tile) 0;
+}
+#page-settings .row.segment .button + .button {
+  margin-left: -1px;
+}
+#page-settings .row.segment .button.on {
+  position: relative;
+}
+
 /* ---- Settings: overview and subpages ---- */
+#settings-home .zg-group-title {
+  border: 0;
+  padding: 0;
+}
+.subpage h2 {
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--zg-font-title);
+}
+/* Section titles of a page; the titles of the cards keep their own look. */
+.subpage > h3 {
+  margin: 20px 0 8px;
+  color: var(--zg-muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+/* One setting: title left, value right, the control below, a sentence if needed. */
+.subpage .setting {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+}
+.subpage .zg-card .setting {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.subpage .setting output {
+  flex: none;
+  margin-left: 12px;
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#settings-message:empty,
+#takeoff-message:empty,
+#maps-message:empty,
+#warning-message:empty {
+  display: none;
+}
+.subpage .setting input[type="range"] {
+  accent-color: var(--zg-accent);
+}
+.subpage .setting .button {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.subpage select,
+.subpage input[type="text"],
+.subpage input[type="password"] {
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--zg-text);
+  background: var(--zg-surface);
+  border: 1px solid var(--zg-line);
+  border-radius: var(--zg-radius-tile);
+}
+.subpage .row {
+  margin-bottom: 8px;
+}
+.subpage > .hint,
+.subpage > small.hint {
+  margin: 4px 2px 12px;
+}
 #settings-home[hidden],
 .subpage[hidden] {
   display: none;
@@ -517,16 +719,6 @@ body {
 #account-question p {
   margin: 0 0 8px;
 }
-.flight-sync {
-  margin-left: 8px;
-}
-.flight-sync[data-state="problem"] {
-  color: var(--ink);
-}
-.flight-sync[data-state="not_synced"] {
-  text-decoration: underline dotted;
-  cursor: pointer;
-}
 
 /* ---- Settings ---- */
 /* Three fixed levels: group (h2, with a rule above), section (h3), setting text (16px). */
@@ -541,6 +733,10 @@ h2:first-child {
   margin-top: 0;
   padding-top: 0;
   border-top: none;
+}
+.page > h2:first-child {
+  margin-bottom: 14px;
+  font-size: var(--zg-font-title);
 }
 h3 {
   font-size: 16px;
@@ -595,7 +791,9 @@ input[type="password"] {
   -webkit-user-select: text;
   user-select: text;
 }
-#settings-message {
+#settings-message,
+#takeoff-message,
+#maps-message {
   min-height: 1.4em;
   margin: 8px 0;
   font-size: 13px;
@@ -638,15 +836,6 @@ td.bad {
 }
 
 /* ---- Regions ---- */
-.region progress {
-  width: 100%;
-  height: 12px;
-  accent-color: var(--ink);
-}
-.region-hidden .flight-title,
-.region-hidden .flight-facts {
-  opacity: 0.5;
-}
 #regions-message:empty {
   display: none;
 }

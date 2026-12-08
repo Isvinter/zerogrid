@@ -37,21 +37,44 @@ const compass = (degrees) => COMPASS[Math.round(degrees / 45) % 8];
 
 // ---- Pages ----
 
-/**
- * The settings show their overview (`null`) or exactly one subpage: "account" or
- * "connections".
- */
+// The subpages of the settings, in the order of their rows: row `settings-<name>`,
+// page `sub-<name>`.
+const SETTINGS_PAGES = [
+  "account", "connections", "vario", "warning", "takeoff", "maps", "thermal", "airspace", "sensors",
+];
+
+/** The settings show their overview (`null`) or exactly one of SETTINGS_PAGES. */
 function showSettings(sub) {
   $("settings-home").hidden = sub !== null;
-  $("sub-account").hidden = sub !== "account";
-  $("sub-connections").hidden = sub !== "connections";
+  for (const name of SETTINGS_PAGES) $("sub-" + name).hidden = sub !== name;
   if (sub === null) {
     // A subpage starts closed again: its address fields and armed buttons.
     $("server-address").hidden = true;
     $("base-address").hidden = true;
+    showRowValues();
   }
   $("page-settings").scrollTop = 0;
   window.scrollTo(0, 0);
+}
+
+// What the rows of the overview need that no other variable holds.
+let offlineVariant = null; // "flying" or "topo", as Rust says
+let airspaceFileList = null; // the files of the last reading
+
+/** The current values under the titles of the overview's rows. */
+function showRowValues() {
+  const values = SkyLogic.rowValues({
+    settings,
+    warning: warningSettings,
+    mapStyle: offlineVariant,
+    mapLook,
+    regions: regionList.regions,
+    thermal: thermalSettings,
+    airspaceFiles: airspaceFileList,
+  });
+  for (const [name, text] of Object.entries(values)) {
+    $(`settings-${name}-value`).textContent = text;
+  }
 }
 
 function showPage(name) {
@@ -127,11 +150,58 @@ function render(status) {
   renderGlide(status?.glideRatio ?? null);
   renderWind(status?.wind ?? null);
   FlightMap.setLanding(status?.landing ?? null);
+  lastLanding = status?.landing ?? null;
+  lastCourseFix = fix ?? null;
+  showAssist();
 
   renderRecording(status?.recording ?? null, status?.flight ?? null);
   renderWarnings(status?.airspaceWarnings ?? []);
-  if (activePage === "settings") renderSensors(status);
+  if (activePage === "settings" && !$("sub-sensors").hidden) renderSensors(status);
 }
+
+// ---- Assist row ----
+//
+// One line of fixed height between the vario and the tiles: the place of the thermal
+// assistant. Until it exists the line shows the most important of a missing permission,
+// an interrupted recording and the landing point (SkyLogic.assistLine). The long boxes
+// below the tiles say the same in full, but only on the ground: in flight the tiles
+// keep their place.
+
+let lastPermissions = null; // the answer of "permissions", or null
+let interruptedShown = false; // the last recording ended unexpectedly, not yet dismissed
+let lastLanding = null; // the landing point of the last status, or null
+let lastCourseFix = null; // the fix of the last status, or null
+
+function showAssist() {
+  const line = SkyLogic.assistLine({
+    permission: lastPermissions,
+    interrupted: interruptedShown,
+    landing: lastLanding,
+    fix: lastCourseFix,
+  });
+  const row = $("assist");
+  // Called five times a second: touch the page only when something changed.
+  const shown = JSON.stringify(line);
+  if (row.dataset.shown !== shown) {
+    row.dataset.shown = shown;
+    row.dataset.kind = line.kind;
+    $("assist-text").textContent = line.text;
+    $("assist-button").hidden = line.button === null;
+    $("assist-button").textContent = line.button ?? "";
+    $("assist-arrow").hidden = line.arrowDeg === null;
+    $("assist-arrow").style.transform = line.arrowDeg === null ? "" : `rotate(${line.arrowDeg}deg)`;
+  }
+  $("interrupted").hidden = running || !interruptedShown;
+  $("permissions").hidden = running || $("permission-problems").childElementCount === 0;
+}
+
+$("assist-button").addEventListener("click", () => {
+  if ($("assist").dataset.kind === "interrupted") {
+    hideInterrupted();
+  } else {
+    invoke("open_settings").catch((error) => console.warn("open_settings", error));
+  }
+});
 
 // ---- Glide ratio and wind (estimated in Rust; shown here) ----
 
@@ -237,6 +307,7 @@ function showWarningSettings() {
   const enabled = $("warning-enabled");
   enabled.classList.toggle("on", warningSettings.enabled);
   enabled.textContent = warningSettings.enabled ? "Warnung an" : "Warnung aus";
+  showRowValues();
   $("warning-categories").replaceChildren(
     ...AIRSPACE_CATEGORIES.map(([category, label]) => {
       const button = document.createElement("button");
@@ -354,6 +425,7 @@ function setRunning(value) {
   $("alert-near").disabled = !running;
   $("alert-alarm").disabled = !running;
   showSendState();
+  showAssist();
   if (!running) {
     testTone = null;
     showTestTone();
@@ -375,8 +447,9 @@ async function toggle() {
     } else {
       const info = await invoke("start");
       FlightMap.clearTrack();
+      // A new start is the answer to the note about the last recording.
+      interruptedShown = false;
       setRunning(true);
-      $("interrupted").hidden = true;
       const s = info.sensors;
       $("info").textContent = s.native
         ? `Barometer: ${s.altimeter ? "ja" : "NEIN"} · Bewegung: ${s.motion ? "ja" : "NEIN"} · ` +
@@ -434,7 +507,8 @@ function permissionProblems(p) {
 async function checkPermissions() {
   let problems = [];
   try {
-    problems = permissionProblems(await invoke("permissions"));
+    lastPermissions = await invoke("permissions");
+    problems = permissionProblems(lastPermissions);
   } catch (error) {
     console.warn("permissions", error);
   }
@@ -447,7 +521,7 @@ async function checkPermissions() {
       return item;
     }),
   );
-  $("permissions").hidden = problems.length === 0;
+  showAssist();
 }
 
 $("open-settings").addEventListener("click", () => {
@@ -490,11 +564,13 @@ async function checkInterrupted() {
     text += "Es wurde keine Position aufgezeichnet.";
   }
   $("interrupted-text").textContent = text;
-  $("interrupted").hidden = false;
+  interruptedShown = true;
+  showAssist();
 }
 
 function hideInterrupted() {
-  $("interrupted").hidden = true;
+  interruptedShown = false;
+  showAssist();
   invoke("dismiss_interrupted_session").catch((error) => console.warn(error));
 }
 
@@ -510,6 +586,109 @@ const dateFormat = new Intl.DateTimeFormat("de-DE", {
   hour: "2-digit",
   minute: "2-digit",
 });
+
+// ---- Lists: tap a row to open it, its actions stand below ----
+//
+// Flights, regions and airspace files show the same row (`.zg-list-row` of the shared
+// components): a title, one line of facts, at most one mark, no buttons. At most one row
+// of a list is open; it stays open when the list is drawn again.
+
+const openRows = new Map(); // name of the list -> key of its open row
+const rowOpeners = new WeakMap(); // row element -> (open) => void
+
+/**
+ * One row of the list `list`. `mark` is a text, an element or null; `progress` shows
+ * also while the row is closed; `details` stand above the actions, `footer` below.
+ */
+function listRow(list, { key, title, facts, mark = null, dimmed = false, className = "",
+                         progress = [], details = [], actions = [], footer = [] }) {
+  const row = document.createElement("div");
+  row.className = ("zg-list-row " + className).trim();
+  row.dataset.list = list;
+  row.dataset.key = key;
+  if (dimmed) row.dataset.dimmed = "";
+
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "zg-list-head";
+  const text = document.createElement("span");
+  text.className = "zg-list-text";
+  const titleElement = document.createElement("span");
+  titleElement.className = "zg-list-title";
+  titleElement.textContent = title;
+  const factsElement = document.createElement("span");
+  factsElement.className = "zg-list-facts";
+  factsElement.textContent = facts;
+  text.append(titleElement, factsElement);
+  head.append(text);
+  if (mark !== null && mark !== "") {
+    let markElement = mark;
+    if (typeof mark === "string") {
+      markElement = document.createElement("span");
+      markElement.textContent = mark;
+    }
+    markElement.classList.add("zg-list-mark");
+    head.append(markElement);
+  }
+  row.append(head);
+
+  if (progress.length > 0) {
+    const box = document.createElement("div");
+    box.className = "zg-list-progress";
+    box.append(...progress);
+    row.append(box);
+  }
+
+  const body = document.createElement("div");
+  body.className = "zg-list-body";
+  const buttons = document.createElement("div");
+  buttons.className = "zg-list-actions";
+  buttons.append(...actions);
+  body.append(...details, buttons, ...footer);
+  row.append(body);
+
+  const setOpen = (open) => {
+    head.setAttribute("aria-expanded", String(open));
+    body.hidden = !open;
+    row.toggleAttribute("data-open", open);
+  };
+  rowOpeners.set(row, setOpen);
+  setOpen(openRows.get(list) === key);
+  head.addEventListener("click", () => {
+    const open = openRows.get(list) !== key;
+    if (open) openRows.set(list, key);
+    else openRows.delete(list);
+    for (const other of document.querySelectorAll(".zg-list-row")) {
+      if (other.dataset.list === list) rowOpeners.get(other)?.(other === row && open);
+    }
+  });
+  return row;
+}
+
+/** A button that deletes on the second tap within 3 s; `armedChanged` hears both. */
+function deleteAction(remove, armedChanged = () => {}) {
+  const button = document.createElement("button");
+  button.className = "button danger";
+  button.textContent = "Löschen";
+  let armed = false;
+  button.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = "Wirklich löschen?";
+      button.classList.add("on");
+      armedChanged(true);
+      setTimeout(() => {
+        armed = false;
+        button.textContent = "Löschen";
+        button.classList.remove("on");
+        armedChanged(false);
+      }, 3000);
+      return;
+    }
+    await remove();
+  });
+  return button;
+}
 
 function flightTitle(flight) {
   const start = flight.summary?.startUtc;
@@ -558,87 +737,70 @@ async function refreshFlightsIfChanged() {
 
 // Built with DOM calls instead of innerHTML: file names are not ours to trust.
 function flightElement(flight) {
-  const element = document.createElement("div");
-  element.className = "flight";
-
-  const title = document.createElement("div");
-  title.className = "flight-title";
-  title.textContent = flightTitle(flight);
-
-  const facts = document.createElement("div");
-  facts.className = "flight-facts";
   const s = flight.summary;
   const active = flight.fileName === recordingFile;
-  facts.textContent = s
+  const facts = s
     ? `${active ? "läuft · " : ""}${duration(s.durationS)} · max. ${s.maxAltitudeM} m · ` +
       `${(s.trackLengthM / 1000).toFixed(1)} km` +
       (flight.takeoffDetected ? "" : " · ohne erkannten Start")
     : "Datei nicht lesbar";
 
-  const buttons = document.createElement("div");
-  buttons.className = "row";
-
   const show = document.createElement("button");
-  show.className = "button";
-  show.textContent = "Auf Karte";
+  show.className = "button primary";
+  show.textContent = "Ansehen";
   show.disabled = !s;
   show.addEventListener("click", () => showFlightOnMap(flight));
 
-  // Deleting cannot be undone, so it takes two taps.
-  const remove = document.createElement("button");
-  remove.className = "button";
-  remove.textContent = "Löschen";
-  remove.disabled = active;
-  // Not while it may be on its way to Base.
-  remove.dataset.whileSending = "locked";
-  remove.dataset.active = active ? "yes" : "no";
-  let armed = false;
   // With an account the deletion goes everywhere: the second tap says so.
   const everywhere = document.createElement("p");
   everywhere.className = "hint flight-delete-hint";
   everywhere.hidden = true;
   everywhere.textContent = "Noch einmal tippen: löscht den Flug überall, auch im Flugbuch in Base.";
-  remove.addEventListener("click", async () => {
-    if (!armed) {
-      armed = true;
-      remove.textContent = "Wirklich löschen?";
-      remove.classList.add("on");
-      everywhere.hidden = !syncInfo?.account;
-      setTimeout(() => {
-        armed = false;
-        remove.textContent = "Löschen";
-        remove.classList.remove("on");
-        everywhere.hidden = true;
-      }, 3000);
-      return;
-    }
-    try {
-      await invoke("delete_flight", { fileName: flight.fileName });
-    } catch (error) {
-      $("flights-message").textContent = "Löschen fehlgeschlagen: " + error;
-    }
-    await loadFlights();
-    syncRound(true);
-  });
+  // Deleting cannot be undone, so it takes two taps.
+  const remove = deleteAction(
+    async () => {
+      try {
+        await invoke("delete_flight", { fileName: flight.fileName });
+      } catch (error) {
+        $("flights-message").textContent = "Löschen fehlgeschlagen: " + error;
+      }
+      await loadFlights();
+      syncRound(true);
+    },
+    (armed) => {
+      everywhere.hidden = !armed || !syncInfo?.account;
+    },
+  );
+  remove.disabled = active;
+  // Not while it may be on its way to Base.
+  remove.dataset.whileSending = "locked";
+  remove.dataset.active = active ? "yes" : "no";
 
-  buttons.append(show, remove);
-  element.append(title, facts);
-  element.dataset.fileName = flight.fileName;
-  // The status at Base and the mark of the synchronisation stand on one line.
-  let [status, send] = pairedBase ? transferElements(flight.fileName) : [];
-  const [mark, why] = syncMark(flight);
-  if (mark) {
-    if (!status) {
-      status = document.createElement("div");
-      status.className = "flight-states";
-    }
-    status.append(mark);
+  // One mark in the row: how the flight stands at Base if Sky is paired, else the mark
+  // of the synchronisation. The other one stands inside the opened row.
+  const [status, send] = pairedBase ? transferElements(flight.fileName) : [];
+  const [sync, why] = syncMark(flight);
+  const details = [];
+  if (status && sync) {
+    const line = document.createElement("div");
+    line.className = "flight-states";
+    line.append("Abgleich mit dem Server: ", sync);
+    details.push(line);
   }
-  if (status) element.append(status);
-  if (why) element.append(why);
-  // "Auf Karte" stays the first button (the smoke test presses it).
-  if (send) buttons.append(send);
-  element.append(buttons, everywhere);
+  if (why) details.push(why);
+  // "Ansehen" stays the first action (the smoke test presses it).
+  const element = listRow("flights", {
+    key: flight.fileName,
+    title: flightTitle(flight),
+    facts,
+    mark: status ?? sync ?? null,
+    className: "flight",
+    details,
+    actions: send ? [show, send, remove] : [show, remove],
+    footer: [everywhere],
+  });
+  element.querySelector(".zg-list-facts").classList.add("flight-facts");
+  element.dataset.fileName = flight.fileName;
   return element;
 }
 
@@ -783,7 +945,7 @@ async function loadTransfers() {
 function transferElements(fileName) {
   const transfer = transfers.get(fileName);
   if (!transfer) return [];
-  const status = document.createElement("div");
+  const status = document.createElement("span");
   status.className = "flight-send-status";
   if (!transfer.sendable) {
     status.textContent = "kann nicht gesendet werden";
@@ -802,10 +964,16 @@ function transferElements(fileName) {
 /** Enables and labels the buttons for the current pairing, flight list and send. */
 function showSendState() {
   const batch = [...transfers.values()].filter((transfer) => transfer.in_batch).length;
+  // With Base: the button. With an account: how the synchronisation stands. With
+  // neither: where to set one up.
+  const account = Boolean(syncInfo?.account) && !claimOpen;
   const sendNew = $("send-new");
-  sendNew.textContent = pairedBase ? `Neue an Base senden (${batch})` : "Mit Base koppeln";
-  // Without a pairing it only leads to the settings.
-  sendNew.disabled = pairedBase !== null && (running || sending || batch === 0);
+  sendNew.hidden = pairedBase === null;
+  sendNew.textContent = `Neue an Base senden (${batch})`;
+  sendNew.disabled = running || sending || batch === 0;
+  $("flights-sync").hidden = !account;
+  $("flights-sync").textContent = account ? "Server: " + syncStatusText(syncInfo) : "";
+  $("flights-setup").hidden = pairedBase !== null || account;
   $("cancel-send").hidden = !sending;
   // Not during a flight either: pairing waits until Sky is stopped, like sending.
   $("pair-base").disabled = sending || running || pairing;
@@ -903,12 +1071,12 @@ window.__TAURI__.event.listen("flight-send", async ({ payload }) => {
   $("send-message").textContent = summaryText(payload.summary);
 });
 
+$("flights-open-connections").addEventListener("click", () => {
+  showPage("settings");
+  showSettings("connections");
+});
+
 $("send-new").addEventListener("click", () => {
-  if (!pairedBase) {
-    showPage("settings");
-    showSettings("connections");
-    return;
-  }
   const batch = [...transfers.values()].filter((transfer) => transfer.in_batch);
   sendFlights(
     batch.map((transfer) => transfer.file_name),
@@ -1033,8 +1201,9 @@ for (const [button, block, field] of [
   });
 }
 
-$("settings-account").addEventListener("click", () => showSettings("account"));
-$("settings-connections").addEventListener("click", () => showSettings("connections"));
+for (const name of SETTINGS_PAGES) {
+  $("settings-" + name).addEventListener("click", () => showSettings(name));
+}
 for (const back of document.querySelectorAll("#page-settings .zg-back")) {
   back.addEventListener("click", () => showSettings(null));
 }
@@ -1220,6 +1389,7 @@ function showAccount() {
   const codeWaiting = $("account-code").value.trim() !== "";
   $("account").hidden = !(account || accountAvailable || asking || codeWaiting);
   showConnections();
+  showSendState();
   const signedIn = Boolean(account) && !claimOpen;
   // Signed out by the server: the account stays shown, signing in again is offered.
   $("account-signed-out").hidden = asking || (signedIn && info.problem !== "signed_out");
@@ -1477,17 +1647,14 @@ function syncMark(flight) {
   mark.textContent = SYNC_MARK[state] ?? state;
   if (state === "problem") mark.title = "Abgleich fehlgeschlagen – siehe Konto";
   if (state !== "not_synced") return [mark];
+  // Why: shown in the opened row.
   const why = document.createElement("p");
   why.className = "hint flight-sync-why";
-  why.hidden = true;
   // Too large for the server counts as not readable as well.
   why.textContent =
     flight.summary && !flight.takeoffDetected
       ? "Kein Start erkannt – lässt sich einzeln an Base senden"
       : "Datei nicht lesbar";
-  mark.addEventListener("click", () => {
-    why.hidden = !why.hidden;
-  });
   return [mark, why];
 }
 
@@ -1513,16 +1680,20 @@ function showSettingValues() {
   toneAfterTakeoff.textContent = settings.toneAfterTakeoff
     ? "Ton erst ab Start: an"
     : "Ton erst ab Start: aus";
+  showRowValues();
 }
 
-async function applySettings(changed) {
+// The values of "Start und Landung"; their messages stand on that page.
+const TAKEOFF_FIELDS = ["toneAfterTakeoff", "takeoffSpeedKmh", "glideWindowS"];
+
+async function applySettings(changed, message = "settings-message") {
   try {
     await invoke("set_settings", { settings: changed });
     settings = changed;
-    $("settings-message").textContent = "";
+    $(message).textContent = "";
   } catch (error) {
     // Rust rejected the values (or could not save them): show why.
-    $("settings-message").textContent = "Nicht übernommen: " + error;
+    $(message).textContent = "Nicht übernommen: " + error;
   }
   showSettingValues();
 }
@@ -1534,20 +1705,25 @@ for (const [input, output, field, format] of settingInputs) {
     $(output).textContent = format(Number($(input).value));
   });
   $(input).addEventListener("change", () => {
-    applySettings({ ...settings, [field]: Number($(input).value) });
+    const message = TAKEOFF_FIELDS.includes(field) ? "takeoff-message" : "settings-message";
+    applySettings({ ...settings, [field]: Number($(input).value) }, message);
   });
 }
 
 $("set-glide-window").addEventListener("change", () => {
-  applySettings({ ...settings, glideWindowS: Number($("set-glide-window").value) });
+  applySettings({ ...settings, glideWindowS: Number($("set-glide-window").value) }, "takeoff-message");
 });
 
 $("set-tone-after-takeoff").addEventListener("click", () => {
-  applySettings({ ...settings, toneAfterTakeoff: !settings.toneAfterTakeoff });
+  applySettings({ ...settings, toneAfterTakeoff: !settings.toneAfterTakeoff }, "takeoff-message");
 });
 
+// "Standardwerte" stands on two pages and resets the values of its own page only.
 $("reset-settings").addEventListener("click", async () => {
-  applySettings(await invoke("default_settings"));
+  applySettings(SkyLogic.resetPage("vario", settings, await invoke("default_settings")));
+});
+$("reset-takeoff").addEventListener("click", async () => {
+  applySettings(SkyLogic.resetPage("takeoff", settings, await invoke("default_settings")), "takeoff-message");
 });
 
 function showTestTone() {
@@ -1616,6 +1792,7 @@ function showThermalSettings() {
   $("thermal").classList.toggle("on", thermalSettings.enabled);
   $("set-thermal-season").value = thermalSettings.season;
   $("set-thermal-daytime").value = thermalSettings.dayTime;
+  showRowValues();
   showThermalOpacity();
 }
 
@@ -1710,6 +1887,8 @@ let onlineStyleUrl = null;
 let currentStyle = null;
 
 function showOfflineStyle(variant) {
+  offlineVariant = variant;
+  showRowValues();
   for (const button of document.querySelectorAll("#offline-style button")) {
     button.classList.toggle("on", button.dataset.style === variant);
   }
@@ -1721,7 +1900,7 @@ for (const button of document.querySelectorAll("#offline-style button")) {
       await invoke("set_offline_map_style", { style: button.dataset.style });
       await updateMapStyle();
     } catch (error) {
-      $("settings-message").textContent = "Nicht übernommen: " + error;
+      $("maps-message").textContent = "Nicht übernommen: " + error;
     }
   });
 }
@@ -1741,6 +1920,7 @@ function showMapLook() {
     button.classList.toggle("on", (button.dataset.relief === "on") === mapLook.relief);
   }
   $("map-relief").hidden = !mapLook.dark;
+  showRowValues();
   FlightMap.setLook(mapLook);
   // The opacity slider belongs to the look shown now.
   showThermalOpacity();
@@ -1752,14 +1932,14 @@ async function saveMapLook(next) {
     await invoke("set_map_look", { look: next });
     mapLook = next;
     showMapLook();
-    $("settings-message").textContent = "";
+    $("maps-message").textContent = "";
     if (next.dark !== previous.dark) {
       await updateMapStyle();
       // The airspace list shows the colours of the current look.
       loadAirspaces();
     }
   } catch (error) {
-    $("settings-message").textContent = "Nicht übernommen: " + error;
+    $("maps-message").textContent = "Nicht übernommen: " + error;
   }
 }
 
@@ -1795,9 +1975,9 @@ $("save-map-style").addEventListener("click", async () => {
     $("set-map-style").value = url;
     onlineStyleUrl = url;
     await updateMapStyle();
-    $("settings-message").textContent = "";
+    $("maps-message").textContent = "";
   } catch (error) {
-    $("settings-message").textContent = "Nicht übernommen: " + error;
+    $("maps-message").textContent = "Nicht übernommen: " + error;
   }
 });
 
@@ -1957,48 +2137,47 @@ $("close-airspace-info").addEventListener("click", () => {
 });
 
 function showAirspaceFiles(files) {
+  airspaceFileList = files;
+  showRowValues();
   $("airspace-none").hidden = files.length > 0;
   $("airspace-files").replaceChildren(
     ...files.map((file) => {
-      const element = document.createElement("div");
-      element.className = "flight";
-      const title = document.createElement("div");
-      title.className = "flight-title";
-      title.textContent = file.name;
-      const facts = document.createElement("div");
-      facts.className = "flight-facts";
+      let facts;
       if (file.error) {
-        facts.textContent = "Nicht lesbar: " + file.error;
+        facts = "Nicht lesbar: " + file.error;
       } else {
         const parts = [file.airspaces + " Lufträume"];
         if (file.issueCount > 0) parts.push(file.issueCount + " übersprungen oder unklar");
-        facts.textContent = parts.join(" · ");
+        facts = parts.join(" · ");
       }
-      element.append(title, facts);
-      element.append(deleteAirspaceButton(file.name));
+      const details = [];
       if (file.issues.length > 0) {
         // The details are in English (from the parser); they are meant for checking a file.
-        const details = document.createElement("details");
+        const messages = document.createElement("details");
         const summary = document.createElement("summary");
         summary.textContent = "Meldungen";
         const list = document.createElement("pre");
         list.className = "issues";
         list.textContent = file.issues.join("\n");
-        details.append(summary, list);
-        element.append(details);
+        messages.append(summary, list);
+        details.push(messages);
       }
-      return element;
+      return listRow("airspace", {
+        key: file.name,
+        title: file.name,
+        facts,
+        details,
+        actions: [deleteAirspaceButton(file.name)],
+      });
     }),
   );
 }
 
-// "Anzeigen" on: the map uses the region. Off hides it without deleting it.
+// "Ausblenden" hides a region from the map without deleting it; "Einblenden" brings it back.
 function shownButton(region) {
   const button = document.createElement("button");
   button.className = "button region-shown";
-  button.textContent = "Anzeigen";
-  button.classList.toggle("on", region.enabled);
-  button.setAttribute("aria-pressed", String(region.enabled));
+  button.textContent = region.enabled ? "Ausblenden" : "Einblenden";
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
@@ -2017,32 +2196,13 @@ function shownButton(region) {
 
 // Deleting cannot be undone, so it takes two taps (as for flights).
 function deleteAirspaceButton(name) {
-  const row = document.createElement("div");
-  row.className = "row";
-  const button = document.createElement("button");
-  button.className = "button";
-  button.textContent = "Löschen";
-  let armed = false;
-  button.addEventListener("click", async () => {
-    if (!armed) {
-      armed = true;
-      button.textContent = "Wirklich löschen?";
-      button.classList.add("on");
-      setTimeout(() => {
-        armed = false;
-        button.textContent = "Löschen";
-        button.classList.remove("on");
-      }, 3000);
-      return;
-    }
+  return deleteAction(async () => {
     try {
       showAirspaces(await invoke("delete_airspace_file", { name }));
     } catch (error) {
       $("airspace-files").prepend("Löschen fehlgeschlagen: " + error);
     }
   });
-  row.append(button);
-  return row;
 }
 
 function showAirspaceCategories() {
@@ -2061,7 +2221,7 @@ function showAirspaceCategories() {
           FlightMap.setAirspaceHidden(hiddenAirspace);
           showAirspaceCategories();
         } catch (error) {
-          $("settings-message").textContent = "Nicht übernommen: " + error;
+          $("airspace-update-message").textContent = "Nicht übernommen: " + error;
         }
       });
       return button;
@@ -2123,6 +2283,7 @@ async function refreshRegions(withCatalog = true) {
 
 function showRegionList() {
   const { regions, source, catalogError, serverSource, serverError } = regionList;
+  showRowValues();
   progressViews.clear();
   $("regions").replaceChildren(...regions.map(regionElement));
   $("regions-none").hidden = regions.length > 0;
@@ -2143,56 +2304,52 @@ function showRegionList() {
   showConnections();
 }
 
-const STATE_TEXT = {
-  available: "verfügbar",
-  installed: "installiert",
-  updateAvailable: "Update verfügbar",
-  downloading: "wird geladen",
-};
+/** The one mark of a region, by rank; an installed, current, shown region has none. */
+function regionMark(region) {
+  if (region.state === "downloading") return "wird geladen";
+  if (region.state === "updateAvailable") return "Update verfügbar";
+  if (region.installedVersion && !region.enabled) return "ausgeblendet";
+  if (region.state === "available") return "verfügbar";
+  return null;
+}
 
 // Built with DOM calls instead of innerHTML: names come from the network.
 function regionElement(region) {
-  const element = document.createElement("div");
-  element.className = "flight region";
-
-  const title = document.createElement("div");
-  title.className = "flight-title";
-  title.textContent = region.name;
-
-  const facts = document.createElement("div");
-  facts.className = "flight-facts";
-  const parts = [megabytes(region.sizeBytes), STATE_TEXT[region.state]];
-  if (region.installedVersion && !region.enabled) {
-    parts.push("ausgeblendet");
-    element.classList.add("region-hidden");
-  }
+  const parts = [megabytes(region.sizeBytes)];
   if (region.installedVersion) parts.push("Stand " + versionDate(region.installedVersion));
   if (region.state === "updateAvailable") parts.push("neu: " + versionDate(region.version));
-  facts.textContent = parts.join(" · ");
-  element.append(title, facts);
+  const hidden = Boolean(region.installedVersion) && !region.enabled;
 
+  const progress = [];
+  const actions = [];
   if (region.state === "downloading") {
+    // Something under way shows in the row itself, with the one button a row may have.
     const bar = document.createElement("progress");
     bar.max = 1;
     const text = document.createElement("div");
-    text.className = "flight-facts";
+    text.className = "zg-list-facts";
     progressViews.set(region.id, { bar, text });
-    element.append(bar, text);
-    showProgress(region.id);
-  }
-
-  const buttons = document.createElement("div");
-  buttons.className = "row";
-  if (region.state === "downloading") {
-    buttons.append(regionButton("Abbrechen", () => invoke("cancel_region_download", { id: region.id })));
+    progress.push(bar, text, regionButton("Abbrechen", () => invoke("cancel_region_download", { id: region.id })));
   } else {
     if (region.state === "available" || region.state === "updateAvailable") {
       const label = region.state === "available" ? "Laden" : "Aktualisieren";
-      buttons.append(regionButton(label, () => startDownload(region)));
+      const load = regionButton(label, () => startDownload(region));
+      load.classList.add("primary");
+      actions.push(load);
     }
-    if (region.installedVersion) buttons.append(shownButton(region), deleteButton(region));
+    if (region.installedVersion) actions.push(shownButton(region), deleteButton(region));
   }
-  element.append(buttons);
+  const element = listRow("regions", {
+    key: region.id,
+    title: region.name,
+    facts: parts.join(" · "),
+    mark: regionMark(region),
+    dimmed: hidden,
+    className: "region" + (hidden ? " region-hidden" : ""),
+    progress,
+    actions,
+  });
+  if (region.state === "downloading") showProgress(region.id);
   return element;
 }
 
@@ -2212,22 +2369,7 @@ function regionButton(label, action) {
 
 // Deleting cannot be undone, so it takes two taps (as for flights).
 function deleteButton(region) {
-  const button = document.createElement("button");
-  button.className = "button";
-  button.textContent = "Löschen";
-  let armed = false;
-  button.addEventListener("click", async () => {
-    if (!armed) {
-      armed = true;
-      button.textContent = "Wirklich löschen?";
-      button.classList.add("on");
-      setTimeout(() => {
-        armed = false;
-        button.textContent = "Löschen";
-        button.classList.remove("on");
-      }, 3000);
-      return;
-    }
+  return deleteAction(async () => {
     try {
       await invoke("delete_region", { id: region.id });
     } catch (error) {
@@ -2236,7 +2378,6 @@ function deleteButton(region) {
     await updateMapStyle();
     refreshRegions();
   });
-  return button;
 }
 
 // Finding the source reads the catalogs again, which takes up to 5 s when one of them

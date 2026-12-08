@@ -776,6 +776,12 @@ Konsequenzen schon jetzt:
 > der koppelt und am Gerät die Adresse für die Karten setzt (`pair_with_base` im Kern, nach
 > bestätigter Kopplung). Kein neues Schema, der Server bleibt unverändert. Übergabe für den Test
 > auf Mac und iPhone: `docs/superpowers/plans/2026-12-07-uebergabe-ui-grundlage-mac.md`.
+> Meilenstein 2 (Sky, Plan `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-2-sky.md`):
+> Instrumente mit fester Assistenzzeile, Einstellungen als Übersicht mit neun Unterseiten,
+> aufklappbare Listen (`.zg-list-row` in `design/components.css`, auch für Base gedacht),
+> Standortpunkt mit Kegel. Nur die Oberfläche von Sky und ihr Selbsttest ändern sich; kein
+> Kommando, keine Datei und kein Protokoll. Übergabe:
+> `docs/superpowers/plans/2026-12-07-uebergabe-ui-sky-mac.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

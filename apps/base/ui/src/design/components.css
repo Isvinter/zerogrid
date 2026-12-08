@@ -205,3 +205,90 @@
   font-size: var(--zg-font-label);
   font-weight: 400;
 }
+
+/* A row of a list (maps, flights, tours): a title, one line of facts, at most one mark.
+   No buttons in it: a tap opens the row and shows its actions below. Something under
+   way shows its progress in the row, also while it is closed. */
+.zg-list-row {
+  margin: 0 0 var(--zg-space-2);
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+  color: var(--zg-text);
+  overflow: hidden;
+}
+
+.zg-list-row[data-open] {
+  border-color: var(--zg-accent);
+  background: var(--zg-selected);
+}
+
+.zg-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--zg-space-3);
+  width: 100%;
+  margin: 0;
+  padding: var(--zg-space-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.zg-list-head:focus-visible {
+  outline: 2px solid var(--zg-accent);
+  outline-offset: -2px;
+}
+
+.zg-list-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.zg-list-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.zg-list-facts {
+  color: var(--zg-muted);
+  font-size: var(--zg-font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.zg-list-row[data-dimmed] .zg-list-title,
+.zg-list-row[data-dimmed] .zg-list-facts {
+  opacity: 0.55;
+}
+
+.zg-list-mark {
+  flex: none;
+  padding: 2px var(--zg-space-2);
+  border: 1px solid var(--zg-line);
+  border-radius: 999px;
+  color: var(--zg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.zg-list-progress,
+.zg-list-body {
+  padding: 0 var(--zg-space-3) var(--zg-space-3);
+}
+
+.zg-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zg-space-2);
+}
+
+.zg-list-actions > * {
+  flex: 1;
+}

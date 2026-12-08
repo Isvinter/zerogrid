@@ -47,6 +47,7 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | Regionen vom eigenen ZeroGrid Server (`apps/server`, über das VPN): zweites Feld „ZeroGrid Server“ unter „ZeroGrid Base im WLAN“ (`map-server.txt`), Regionsliste aus beiden Katalogen (`core_maps::read_offers`, je Region die neueste Version, bei Gleichstand Base), Hinweis „Server nicht erreichbar.“. Plan: `docs/superpowers/plans/2026-12-03-server-kartenbibliothek.md` | gebaut, mit Unit-Tests und am 3.12.2026 mit dem Desktop-Selbsttest auf Linux gegen einen echten `zerogrid-server` auf 127.0.0.1 geprüft (Adresse über das Feld, Region `mini` nur vom Server geladen; Server nicht erreichbar: Hinweis); am 4.12.2026 auf macOS (Unit-Tests, Selbsttest mit Server und unterwegs) und auf dem iPhone gegen einen echten Server im Heimnetz geprüft, mit einer aus Base veröffentlichten Region: alle Schritte bestanden, auch Server mitten im Laden beendet; VPN noch nicht geprüft. Fund (hängender Download nach WLAN aus/an) in `core-maps` behoben (30 s ohne Daten → „Verbindung unterbrochen“) und am selben Tag auf dem iPhone nachgetestet. Ergebnis: `docs/superpowers/plans/2026-12-04-ergebnis-server-mac.md` |
 | – | Konto und Abgleich der Flüge mit dem ZeroGrid Server (Meilenstein 4 von Konten und Abgleich): Abschnitt „Konto“ in den Einstellungen, Crate `sky-sync`, Zeichen je Flug, Löschen überall. Spec: `docs/superpowers/specs/2026-12-04-konten-touren-abgleich-design.md`, Plan: `docs/superpowers/plans/2026-12-06-flug-abgleich-meilenstein-4.md` | gebaut, mit Unit-Tests (`sky-sync`, `vario-app`) und dem Desktop-Selbsttest mit Konto auf Linux gegen einen echten `zerogrid-server` in einem Wegwerf-Ordner geprüft (Anmelden mit Rückfrage, Runde, Zeichen, Löschen überall, „Start“ während einer Runde); iOS-Build, Scanner und Backup noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md` |
 | – | UI-Runde, Meilenstein 1 (Grundlage): gemeinsame Werte und Bausteine aus `design/` (`ui/design/tokens.css`, `components.css`, erzeugt von `scripts/make-tokens.py`), Einstellungen beginnen mit „Konto“ und „Verbindungen“ als Unterseiten, ein Scan-Knopf für alle Codes (`scan_code`), ein Kopplungscode setzt auch die Adresse von Base. Spec: `docs/superpowers/specs/2026-12-07-ui-runde-design.md`, Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-1-grundlage.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles; mit `VARIO_SMOKE_PAIR` gegen `share-serve --pair`: Code ersetzt die Adresse, Aufheben lässt sie stehen; mit `VARIO_SMOKE_ACCOUNT` gegen einen Wegwerf-Server); iOS-Build, Kamera und Aussehen auf dem iPhone noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-grundlage-mac.md` |
+| – | UI-Runde, Meilenstein 2 (Sky): Instrumente mit fester Assistenzzeile (`#assist`: fehlende Berechtigung, unterbrochene Aufzeichnung, Landepunkt) und Kacheln im neuen Aussehen; Einstellungen als Übersicht mit neun Unterseiten und „Standardwerte“ je Unterseite; Flüge, Regionen und Luftraumdateien als Zeilen, die beim Antippen aufklappen (`.zg-list-row`); Statuszeile auf „Flüge“; Standortpunkt mit Kegel für den Kurs; Reiterleiste und Überlagerungen der Karte im neuen Aussehen. Rechenbares in `ui/logic.js` mit Tests (`node --test`). Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-2-sky.md` | gebaut, mit `node --test`, Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles, dunkel, mit `VARIO_SMOKE_PAIR`, `VARIO_SMOKE_ACCOUNT`, `VARIO_SMOKE_SERVER` mit Region); das Aussehen nur als Bild aus Chromium mit Platzhalterdaten angesehen, nicht in WebKit; der Landepunkt in der Assistenzzeile nur mit gesetztem Wert (ohne Region gibt es keinen); iOS-Build und alles am iPhone noch nicht geprüft, nicht im Flug. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-sky-mac.md` |
 
 Den Status hier nach jeder Freigabe aktualisieren.
 
@@ -128,6 +129,7 @@ Technik (mit Phase 0 freigegeben):
   cargo clippy --workspace --exclude vario-app --exclude tauri-plugin-vario-sensors --all-targets -- -D warnings
   cargo test --workspace --exclude vario-app --exclude tauri-plugin-vario-sensors
   cargo test -p vario-app
+  node --test apps/sky/ui/tests/*.test.js
   ```
   Die Sky-App gehört nicht zu den `default-members` und noch nicht zur CI.
 - Exit-Status der Prüfungen nicht durch Pipes (`| tail`) verdecken.
@@ -225,12 +227,37 @@ cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_OPE
 Offline-Kartenregionen liegen im Ordner `maps` (Desktop: Datenordner der App; zum Testen
 reicht dort ein Symlink auf eine Region von ZeroGrid Base). Der Desktop-Simulator fliegt über
 dem Brauneck, also in deren Testregion.
-In der Liste „Regionen“ (Seite Karte) hat jede installierte Region den Knopf „Anzeigen“:
-aus blendet sie aus, ohne sie zu löschen (blass, „ausgeblendet“; gemerkt in `maps/.disabled.json`
-von `core-maps`, bleibt über Neustart und Aktualisieren); die Karte und das Gelände nutzen sie dann nicht.
-Die Einstellungen beginnen mit den Zeilen „Konto“ und „Verbindungen“; jede öffnet eine Unterseite
-(`showSettings(sub)` in `app.js`, `#sub-account`, `#sub-connections`), „‹ Einstellungen“ führt
-zurück. Jeder Selbsttest prüft das (`settings rows: …` bis `row values: …`).
+Die Einstellungen sind eine Übersicht aus neun Zeilen mit ihrem aktuellen Wert („Konto“,
+„Verbindungen“; Fliegen: „Vario und Ton“, „Luftraumwarnung“, „Start und Landung“; Karte: „Karten
+und Darstellung“, „Thermikkarte“, „Luftraumdaten“; „Sensoren und Protokoll“). Jede öffnet ihre
+Unterseite (`showSettings(sub)` und `SETTINGS_PAGES` in `app.js`, `#settings-<name>`,
+`#sub-<name>`), „‹ Einstellungen“ führt zurück; die offene Unterseite wird nicht gemerkt. Die
+Werte der Zeilen schreibt `showRowValues()` aus `SkyLogic.rowValues`. „Standardwerte“ gibt es auf
+„Vario und Ton“, „Luftraumwarnung“ und „Start und Landung“ und setzt nur die Werte der eigenen
+Seite zurück (`SkyLogic.resetPage`). Jeder Selbsttest prüft das (`settings rows: …` bis
+`row values: …`).
+Listen (Flüge, Regionen unter „Karten und Darstellung“, Luftraumdateien unter „Luftraumdaten“)
+bestehen aus Zeilen ohne Knöpfe (`listRow` in `app.js`, `.zg-list-row` aus `design/components.css`):
+Titel, eine Zeile Fakten, höchstens eine Marke. Antippen klappt die Zeile auf und zeigt ihre
+Aktionen; höchstens eine Zeile je Liste ist offen und bleibt es, wenn die Liste neu gezeichnet
+wird (`openRows`). Löschen braucht zwei Tipps. Eine installierte Region hat die Aktion
+„Ausblenden“ / „Einblenden“: ausgeblendet bleibt sie auf dem Gerät (blass, Marke „ausgeblendet“;
+gemerkt in `maps/.disabled.json` von `core-maps`, bleibt über Neustart und Aktualisieren); die
+Karte und das Gelände nutzen sie dann nicht. Ein laufender Download zeigt Fortschritt und
+„Abbrechen“ in der Zeile.
+Die Seite „Instrumente“ hat zwischen Vario und Kacheln die Assistenzzeile (`#assist`, immer 56 px
+hoch): der Platz für den Thermikassistenten. Bis dahin zeigt sie das Wichtigste nach
+`SkyLogic.assistLine`: fehlende Berechtigung (mit „Einstellungen“), unterbrochene Aufzeichnung
+(mit „OK“), den Hinweis „Standort nur beim Verwenden“, sonst Richtung (Pfeil relativ zum Kurs) und
+Entfernung zum Landepunkt, sonst nichts. Die ausführlichen Kästen `#permissions` und
+`#interrupted` stehen nur noch bei gestopptem Vario unter den Kacheln. „Instrumente“ und die Karte
+behalten Skys kontraststarke Farben (`--ink` auf `--paper`, 7:1); „Flüge“, „Einstellungen“, die
+Reiter und „Start“ nehmen die gemeinsamen Werte (`--zg-*`).
+Auf der Karte ist die eigene Position ein runder Punkt mit einem Kegel in Richtung des Kurses über
+Grund; ohne Kurs gibt es keinen Kegel (`FlightMap.markerState()` für den Selbsttest).
+Was sich rechnen lässt, steht ohne DOM in `ui/logic.js` (`SkyLogic`) und wird mit
+`node --test apps/sky/ui/tests/*.test.js` geprüft (auch in der CI); alles andere prüft der
+Desktop-Selbsttest (`assist: …`, `flight row: …`, `marker: …`).
 Regionen kommen von zwei Adressen, beide unter „Verbindungen“: Karte „Base zu Hause“
 (`map-source.txt`) und Karte „Server“ (`map-server.txt`, der eigene `zerogrid-server` über das
 VPN, nur getippt, kein QR-Code, Lesen ohne Schlüssel; leer + „Verbinden“ entfernt die Adresse).
@@ -286,7 +313,9 @@ Koppeln setzt nach der Bestätigung von Base auch die Adresse der Karten. Danach
 „● verbunden · <Adresse>“ mit „Verbindung aufheben“ (zweiter Tipp, nicht während des Sendens
 und nicht im Flug); Aufheben lässt die Adresse stehen („◐ nur Karten – …“). Base
 zeigt Sky als „<Gerätename> (Sky)“. Auf der Seite „Flüge“ sendet „Neue an Base senden (n)“
-alle Flüge mit erkanntem Start, die noch nicht gesendet sind; „An Base senden“ sendet einen
+alle Flüge mit erkanntem Start, die noch nicht gesendet sind (der Knopf steht nur da, wenn Sky
+gekoppelt ist; mit Konto steht darunter „Server: <Stand des Abgleichs>“, ohne Base und ohne Konto
+ein Satz mit „Verbindungen öffnen“); „An Base senden“ in der aufgeklappten Zeile sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (Base
 fragt dann). Je Flug steht der Status („nicht gesendet“, „gesendet“, „In Base bestätigen“,
 „In Base gelöscht“, „kann nicht gesendet werden“), beim Öffnen der Seite und danach alle 5 s,
