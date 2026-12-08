@@ -140,19 +140,25 @@
           </div>
           <ul id="flight-questions" class="questions" hidden></ul>
           <ul id="transfer-questions" class="questions" hidden></ul>
-          <ul id="track-list"></ul>
+          <ul id="track-list" class="zg-list" role="listbox"></ul>
         </section>
 
         <section id="track-detail" hidden>
-          <input id="track-name" type="text" />
-          <dl id="track-stats" class="stats"></dl>
-          <p id="track-dem-hint" class="hint"></p>
-          <div class="row">
-            <button id="track-export" data-i18n="tracks.export"></button>
-            <button id="track-delete" class="danger" data-i18n="tracks.delete"></button>
-          </div>
-          <div class="tabs" role="tablist">
+          <header class="tour-head">
+            <button id="track-back" class="zg-back" type="button" data-i18n="tours.back"></button>
+            <input id="track-name" type="text" />
+            <button id="track-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
+          </header>
+          <p id="track-subtitle"></p>
+          <div id="track-tiles" class="zg-tiles"></div>
+          <details id="track-all">
+            <summary data-i18n="tours.all_values"></summary>
+            <dl id="track-stats" class="stats"></dl>
+            <p id="track-dem-hint" class="hint"></p>
+          </details>
+          <div class="tabs zg-seg" role="tablist">
             <button id="tab-button-logbook" type="button" role="tab" data-tab="logbook" data-i18n="tours.tab.logbook"></button>
+            <button id="tab-button-photos" type="button" role="tab" data-tab="photos" data-i18n="tours.tab.photos"></button>
             <button id="tab-button-notes" type="button" role="tab" data-tab="notes" data-i18n="tours.tab.notes"></button>
             <button id="tab-button-sections" type="button" role="tab" data-tab="sections" data-i18n="tours.tab.sections"></button>
           </div>
@@ -227,6 +233,7 @@
               </div>
             </div>
           </div>
+          <div id="tab-photos" class="tab photo-grid" role="tabpanel" hidden></div>
           <div id="tab-notes" class="tab" role="tabpanel">
             <ul id="note-list"></ul>
             <p id="note-none" class="hint" data-i18n="notes.none"></p>
@@ -242,6 +249,9 @@
             <button id="note-new" type="button" data-i18n="notes.new"></button>
           </div>
           <ul id="tab-sections" class="tab" role="tabpanel" hidden></ul>
+          <footer class="tour-foot">
+            <button id="track-export" type="button" data-i18n="tracks.export"></button>
+          </footer>
         </section>
 
       </div>

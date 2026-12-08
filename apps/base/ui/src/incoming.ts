@@ -24,8 +24,8 @@ export interface IncomingHost {
   errorText(code: string): string | null;
   /** Shows the "Touren" section. */
   showTours(): void;
-  /** Scrolls to the question "Derselbe Flug?" about this recording; `false` if there is none. */
-  revealFlightQuestion(recording: string): boolean;
+  /** Shows the list with the question "Derselbe Flug?" about this recording and scrolls to it. */
+  revealFlightQuestion(recording: string): Promise<void>;
   /** Saves an open note; see `NotesTab.flush`. */
   saveNote(): Promise<FlushResult | "refused">;
 }
@@ -132,9 +132,9 @@ export class IncomingPanel {
   }
 
   /** "Anzeigen" of a recording that waits: the question "Derselbe Flug?" above the flights. */
-  private showQuestion(recording: string): void {
+  private async showQuestion(recording: string): Promise<void> {
     this.host.showTours();
-    this.host.revealFlightQuestion(recording);
+    await this.host.revealFlightQuestion(recording);
   }
 
   /**

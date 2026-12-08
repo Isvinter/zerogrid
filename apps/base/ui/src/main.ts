@@ -575,7 +575,11 @@ const incoming = new IncomingPanel(tours, {
   showError,
   errorText,
   showTours: () => shell.show("tours"),
-  revealFlightQuestion: (recording) => flightLog.revealQuestion(recording),
+  // The questions stand above the list: an open tour closes first.
+  revealFlightQuestion: async (recording) => {
+    await tours.close();
+    flightLog.revealQuestion(recording);
+  },
   // A name that was typed is saved first; if that fails nothing is opened.
   saveNote: async () => {
     // Its error is shown by then.
@@ -600,11 +604,12 @@ const settings = new SettingsOverview({
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
 
-/** Who is signed in, in the row "Konto" and at the foot of the rail. */
+/** Who is signed in, in the row "Konto", at the foot of the rail and under the name of a tour. */
 function showAccountRow(overview: AccountOverview): void {
   signedIn = overview.state === "signed_in" && overview.current !== null;
   settings.setAccount(signedIn ? (overview.current?.display ?? "") : "");
   shell.setAccount(signedIn ? (overview.current?.display ?? "") : null);
+  tours.setPerson(signedIn ? (overview.current?.display ?? null) : null);
 }
 
 /** The two connections, on their cards and in the overview. */

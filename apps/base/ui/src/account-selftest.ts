@@ -9,7 +9,18 @@
  */
 import { api } from "./api";
 import { claimWhat } from "./account";
-import { clickElement, elementPng, errorCode, layoutProblems, openConnections, openView, text, until, untilCore } from "./diagnostics";
+import {
+  clickElement,
+  elementPng,
+  errorCode,
+  layoutProblems,
+  openConnections,
+  openTour,
+  openView,
+  text,
+  until,
+  untilCore,
+} from "./diagnostics";
 import { t } from "./i18n";
 import type { ToursPanel } from "./tours";
 
@@ -205,8 +216,10 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     await run("locked_right_after_typing", async () => {
       await openView("tours");
       noteTourId = await noteTour();
-      clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${CSS.escape(noteTourId)}"]`)!);
+      await openTour(noteTourId);
       await until("tour open", () => tours.selected()?.record.id === noteTourId);
+      // Who was out on the tour: the signed-in person.
+      report.subtitle_has_person = text("track-subtitle").endsWith(" · Alex") || text("track-subtitle");
       clickElement($("tab-button-notes"));
       clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
       await until("note editor", () => !$("note-editor").hidden);
@@ -307,7 +320,8 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       report.rail_account === "Alex" &&
       report.rail_account_after_lock === "hidden" &&
       report.lock_in_panel === true &&
-      report.nothing_open_behind_gate === true;
+      report.nothing_open_behind_gate === true &&
+      report.subtitle_has_person === true;
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);

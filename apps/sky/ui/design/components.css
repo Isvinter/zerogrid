@@ -206,6 +206,54 @@
   font-weight: 400;
 }
 
+/* Tiles side by side: as many columns as fit, at least two. */
+.zg-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--zg-space-2);
+}
+
+/* Tabs as one segmented control; the chosen one in the colour of selection, its text in accent. */
+.zg-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+}
+
+.zg-seg > button {
+  flex: 1;
+  min-width: 0;
+  padding: var(--zg-space-1) var(--zg-space-2);
+  border: 0;
+  border-radius: calc(var(--zg-radius-tile) - 2px);
+  background: none;
+  color: var(--zg-muted);
+  font: inherit;
+  font-size: var(--zg-font-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.zg-seg > button[aria-selected="true"] {
+  background: var(--zg-selected);
+  color: var(--zg-accent);
+  font-weight: 600;
+}
+
+.zg-seg > button:focus-visible {
+  outline: 2px solid var(--zg-accent);
+  outline-offset: -2px;
+}
+
+.zg-seg > button[hidden] {
+  display: none;
+}
+
 /* A row of a list (maps, flights, tours): a title, one line of facts, at most one mark.
    No buttons in it: a tap opens the row and shows its actions below. Something under
    way shows its progress in the row, also while it is closed. */

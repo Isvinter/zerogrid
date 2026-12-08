@@ -17,7 +17,20 @@ import {
   type ToursOverview,
   type TrackRecord,
 } from "./api";
-import { checksInto, clickElement, gate, layoutProblems, openView, sleep, text, until, untilCore } from "./diagnostics";
+import {
+  backToList,
+  checksInto,
+  clickElement,
+  deleteInMenu,
+  gate,
+  layoutProblems,
+  openTour,
+  openView,
+  sleep,
+  text,
+  until,
+  untilCore,
+} from "./diagnostics";
 import { FlightEdits } from "./flight-edits";
 import { correctedTimes, type FlightLog } from "./flight-log";
 import { isCollapsed, PANE_KEY } from "./flight-pane";
@@ -456,7 +469,7 @@ export async function flightSelfTest(
     return flights.find((one) => one.start_ms !== null && one.start_ms >= from && one.start_ms < from + 3_600_000)!.id;
   };
   const open = async (id: string) => {
-    clickElement(row(id).querySelector<HTMLElement>(".name")!);
+    await openTour(id);
     await until("flight shown", () => tours.selected()?.record.id === id);
   };
   /** Overviews from now on are changed like this. */
@@ -589,6 +602,7 @@ export async function flightSelfTest(
         const before = [el("flight-total").hidden, text("track-list")].join();
         choose("tour-kind", "flight");
         const shown = [el("flight-total").hidden, text("flight-total-text"), text("track-list")].join();
+        await backToList();
         clickElement(el("flight-start-edit"));
         const form = el("flight-start").hidden === false;
         choose("flight-start-count", "10");
@@ -615,6 +629,7 @@ export async function flightSelfTest(
         };
         const [count, time] = [el<HTMLInputElement>("flight-start-count"), el<HTMLInputElement>("flight-start-time")];
         choose("tour-kind", "flight");
+        await backToList();
         clickElement(el("flight-start-edit"));
         const filled = `${count.value},${time.value}`;
         const refused: string[] = [];
@@ -644,6 +659,7 @@ export async function flightSelfTest(
         await until("refused by the core", () => text("message").startsWith(t("error.flight_invalid")));
         await until("button released again", () => !save.disabled);
         const large = !el("flight-start").hidden && count.value === "999999";
+        await backToList();
         clickElement(el("flight-start-edit"));
         const closed = el("flight-start").hidden && text("flight-total-text") === "10 Flüge · 2:30 h";
         const right = filled === "10,2:30" && refused.length === 9 && calls.join() === '{"flights":12,"minutes":null}';
@@ -652,6 +668,7 @@ export async function flightSelfTest(
 
       await check("start_value_without_minutes", async () => {
         choose("tour-kind", "flight");
+        await backToList();
         clickElement(el("flight-start-edit"));
         choose("flight-start-time", "");
         clickElement(el("flight-start-save"));
@@ -690,8 +707,8 @@ export async function flightSelfTest(
 
       await check("second_line", async () => {
         const sky = await flightAt(14, 15);
-        const meta = row(sky).querySelector(".meta")!.textContent;
-        const unconfirmed = row(await flightAt(14, 17)).querySelector(".meta")!.textContent;
+        const meta = row(sky).querySelector(".zg-list-facts")!.textContent;
+        const unconfirmed = row(await flightAt(14, 17)).querySelector(".zg-list-facts")!.textContent;
         // Hand entries, with and without a time and a duration, and a tour.
         changeOverview((overview) => {
           const tour = trackOf("tour", "hike", new Date(2026, 4, 3, 9).getTime());
@@ -709,13 +726,13 @@ export async function flightSelfTest(
           );
         });
         await tours.refresh();
-        const lines = ["hand", "timed", "tour"].map((id) => [...row(id).querySelectorAll(".name, .meta")].map((one) => one.textContent).join("|"));
+        const lines = ["hand", "timed", "tour"].map((id) => [...row(id).querySelectorAll(".zg-list-title, .zg-list-facts")].map((one) => one.textContent).join("|"));
         const boxes = ["hand", "timed", "later", "tour"].map((id) => tick(id) !== null);
         const order = rowIds().filter((id) => ["hand", "timed", "later", "tour"].includes(id));
         const right =
           meta === "14.11.2026 · 0:10 h" &&
           /^14\.11\.2026 · \d+:\d\d h · Kein Start erkannt$/.test(unconfirmed ?? "") &&
-          row(sky).querySelector(".name")!.textContent === "Flug vom 14.11.2026" &&
+          row(sky).querySelector(".zg-list-title")!.textContent === "Flug vom 14.11.2026" &&
           lines[0] === "Lindenberg|08.11.2026 · ohne Track" &&
           lines[1] === "Flug vom 08.11.2026|08.11.2026 · 0:09 h · ohne Track" &&
           lines[2]!.endsWith("|03.05.2026 · 1:05 h") &&
@@ -880,6 +897,8 @@ export async function flightSelfTest(
         await state.work(recording);
         return gaggleId;
       };
+      // The questions stand above the list.
+      await backToList();
       await tours.refresh();
       await sleep(1200);
       return state;
@@ -1181,6 +1200,7 @@ export async function flightSelfTest(
       };
       const older = tours.refresh().catch(() => undefined);
       await until("read held", () => waiting === 1);
+      await backToList();
       clickElement(el("flight-start-edit"));
       choose("flight-start-count", "11");
       clickElement(el("flight-start-save"));
@@ -1195,19 +1215,24 @@ export async function flightSelfTest(
 
     await check("answers", async () => {
       const gaggle = await flightAt(14, 13);
-      await open(gaggle);
+      // The questions stand in the list; the flight is opened while the answer is under way.
+      await backToList();
       await ready();
       const item = questions()[0]!;
       const [yes, no] = buttons(item);
       const calls: string[] = [];
-      api.flightAnswer = (recording, flight, same) => {
+      const answering = gate();
+      api.flightAnswer = async (recording, flight, same) => {
         calls.push(`${flight === gaggle}:${same}`);
+        await answering.opened;
         return real.flightAnswer(recording, flight, same);
       };
       clickElement(yes!);
       const locked = yes!.disabled && no!.disabled;
       clickElement(yes!);
       clickElement(no!);
+      await open(gaggle);
+      answering.open();
       await until("question gone", () => questions().length === 0);
       // The open flight is loaded again.
       await until("recording added", () => tours.selected()?.flight?.recordings.length === 2);
@@ -1236,6 +1261,7 @@ export async function flightSelfTest(
         }
         return real.trackDetail(id);
       };
+      await backToList();
       clickElement(row(shell));
       await until("shell being loaded", () => waiting);
       await ready();
@@ -1262,11 +1288,14 @@ export async function flightSelfTest(
       await tours.refresh();
       const name = el<HTMLInputElement>("track-name");
       const locked = name.disabled;
+      // The question stands in the list.
+      await backToList();
       await ready();
       clickElement(buttons(questions()[0]!)[1]!);
-      await until("question answered", () => questions().length === 0 && !name.disabled);
-      const confirmed = tours.item(shell)?.flight?.confirmed === true && tours.selected()?.record.id === shell;
-      clickElement(el("track-delete"));
+      await until("question answered", () => questions().length === 0);
+      await open(shell);
+      const confirmed = tours.item(shell)?.flight?.confirmed === true && !name.disabled;
+      deleteInMenu();
       await until("deleted", () => !rowIds().includes(shell));
       return (locked && confirmed && rows().length === 4 && tours.selected() === null) || { locked, confirmed };
     });
@@ -1308,8 +1337,10 @@ export async function flightSelfTest(
 
     await check("filters_keep_open_and_ticks", async () => {
       const [shown, other] = [await flightAt(14, 15), await flightAt(14, 13)];
-      await open(shown);
+      // Ticked in the list, then the other one is opened.
+      await backToList();
       clickElement(tick(other)!);
+      await open(shown);
       const both = [shown, other].sort().join();
       await until("both on the map", () => drawnIds() === both);
       const color = drawn.find((line) => line.id === other)!.color;
@@ -1335,6 +1366,7 @@ export async function flightSelfTest(
         }
         return detail;
       };
+      await backToList();
       clickElement(row(second));
       await until("being loaded", () => waiting);
       choose("tour-kind", "hike");
@@ -1347,7 +1379,8 @@ export async function flightSelfTest(
 
     await check("a_flight_that_cannot_be_loaded_stops_no_other", async () => {
       const [shown, good, bad] = [await flightAt(14, 15), await flightAt(14, 13), await flightAt(14, 17)];
-      await open(shown);
+      // Ticks are set in the list; the flight is opened afterwards.
+      await backToList();
       if (!tick(good)!.checked) clickElement(tick(good)!);
       // Nothing loaded before is used.
       await tours.received(bad);
@@ -1355,9 +1388,14 @@ export async function flightSelfTest(
       clickElement(tick(bad)!);
       await until("failure shown", () => text("message").includes("self-test"));
       await until("tick taken away", () => !tick(bad)!.checked);
+      api.trackDetail = real.trackDetail;
+      await open(shown);
+      await until("both drawn", () => drawnIds() === [shown, good].sort().join(), 3000).catch(() => undefined);
       const both = drawnIds() === [shown, good].sort().join();
       await tours.refresh();
+      await backToList();
       clickElement(tick(good)!);
+      await open(shown);
       await until("one left", () => drawnIds() === shown);
       return both || drawnIds();
     });
@@ -1365,7 +1403,7 @@ export async function flightSelfTest(
     await check("import_reveals", async () => {
       const old = await flightAt(15, 13);
       await open(old);
-      clickElement(el("track-delete"));
+      deleteInMenu();
       await until("deleted", () => !rowIds().includes(old));
       const closed = tours.selected() === null;
       // "Nein" first: nothing happens, and the photo goes nowhere.
@@ -1398,7 +1436,7 @@ export async function flightSelfTest(
         el<HTMLSelectElement>("tour-period").value === "all" &&
         tours.selected()?.record.id === made &&
         tours.selected()?.media.length === 1 &&
-        row(made).classList.contains("selected");
+        row(made).hasAttribute("data-selected");
       return right || { closed, same, declined, message, asked, second };
     });
 
@@ -1417,7 +1455,7 @@ export async function flightSelfTest(
       const trackless = tick(id) === null && text("flight-total-text").includes("mindestens");
       await open(id);
       const title = el<HTMLInputElement>("track-name").value;
-      clickElement(el("track-delete"));
+      deleteInMenu();
       await until("deleted", () => !rowIds().includes(id));
       return (reset && others && kind === "flight" && trackless && title === "Flug vom 08.11.2026") || { reset, others, kind, title };
     });
@@ -1425,8 +1463,9 @@ export async function flightSelfTest(
     await check("known_files_renew_what_is_open", async () => {
       // Such a file may complete a flight, e.g. if its original was missing.
       const [shown, ticked] = [await flightAt(14, 15), await flightAt(15, 13)];
-      await open(shown);
+      await backToList();
       if (!tick(ticked)!.checked) clickElement(tick(ticked)!);
+      await open(shown);
       await sleep(200);
       const loaded: string[] = [];
       api.flightImport = async () => ({ kind: "known", flight: shown });
@@ -1436,6 +1475,7 @@ export async function flightSelfTest(
       };
       await tours.importPaths(["known.igc"]);
       const right = loaded.includes(shown) && loaded.includes(ticked) && tours.selected()?.record.id === shown;
+      await backToList();
       clickElement(tick(ticked)!);
       return right || loaded;
     });
@@ -1458,16 +1498,19 @@ export async function flightSelfTest(
       const before = new Set(rowIds());
       choose("tour-kind", "hike");
       const opened = el("flight-new").hidden === true;
+      await backToList();
       clickElement(el("flight-add"));
       const form = ["flight-new-date", "flight-new-start", "flight-new-duration"];
       const values = () => form.map((id) => input(id).value).join();
       const first = values();
       // "Abbrechen" drops what was typed, another click on "+ Flug" does not.
       fill("flight-new-duration", "1:11");
+      await backToList();
       clickElement(el("flight-add"));
       const stays = input("flight-new-duration").value;
       clickElement(el("flight-new-cancel"));
       const cancelled = el("flight-new").hidden;
+      await backToList();
       clickElement(el("flight-add"));
       const again = values();
       const calls: string[] = [];
@@ -1511,7 +1554,7 @@ export async function flightSelfTest(
         el("tab-logbook").hidden,
         el<HTMLSelectElement>("tour-kind").value,
         rows().length - before.size,
-        row(handId).querySelector(".meta")!.textContent,
+        row(handId).querySelector(".zg-list-facts")!.textContent,
         tick(handId) === null,
         input("track-name").value,
         el("track-export").hidden,
@@ -1522,7 +1565,7 @@ export async function flightSelfTest(
       const total = text("flight-total-text");
       fill("flight-duration", "0:09");
       await until("duration counts", () => !text("flight-total-text").includes("mindestens"));
-      const meta = row(handId).querySelector(".meta")!.textContent;
+      const meta = row(handId).querySelector(".zg-list-facts")!.textContent;
       const hand = JSON.stringify((await flightOf(handId)).hand);
       const right =
         opened &&
@@ -1544,19 +1587,60 @@ export async function flightSelfTest(
     await check("double_click_opens_no_other_flight", async () => {
       const other = await flightAt(14, 15);
       const before = new Set(rowIds());
+      await backToList();
       clickElement(el("flight-add"));
-      clickPoint(...middle(el("flight-new-save")), 1);
+      const saveAt = middle(el("flight-new-save"));
+      clickPoint(...saveAt, 1);
       await until("flight open", () => tours.selected() !== null && !before.has(tours.selected()!.record.id));
       const made = tours.selected()!.record.id;
-      // As if the list had moved below the pointer.
-      clickPoint(...middle(row(other).querySelector(".name")!), 2);
+      // The second click of a double click lands where "Speichern" was; the new flight now
+      // takes the place of the list, so no row of the list can be there.
+      clickPoint(...saveAt, 2);
       await sleep(200);
-      const stays = tours.selected()?.record.id === made;
+      const stays = tours.selected()?.record.id === made && !el("track-detail").hidden;
       await sleep(800);
-      clickPoint(...middle(row(other).querySelector(".name")!), 2);
+      await openTour(other);
       await until("other flight open", () => tours.selected()?.record.id === other);
       await remove(made);
       return stays;
+    });
+
+    // An opened flight: its logbook first, four tiles of the flight, no "Alle Werte".
+    await check("flight_view", async () => {
+      const found: Record<string, unknown> = {};
+      const tiles = () =>
+        [...el("track-tiles").querySelectorAll<HTMLElement>(".zg-tile")].map((tile) => [
+          tile.querySelector(".zg-tile-label")?.textContent ?? "",
+          `${tile.querySelector(".zg-tile-value")?.textContent ?? ""} ${tile.querySelector(".zg-tile-unit")?.textContent ?? ""}`.trim(),
+        ]);
+      const chosen = () =>
+        [...document.querySelectorAll<HTMLElement>("#track-detail [role=tab]")]
+          .filter((tab) => tab.getAttribute("aria-selected") === "true")
+          .map((tab) => tab.dataset.tab)
+          .join();
+      const tabs = () =>
+        [...document.querySelectorAll<HTMLElement>("#track-detail [role=tab]")]
+          .filter((tab) => !tab.hidden)
+          .map((tab) => tab.textContent)
+          .join(", ");
+      const labels = "Flugzeit,Höchster Punkt,Höhenunterschied,Strecke";
+      await open(handId);
+      const hand = tiles();
+      found.first_tab = chosen() === "logbook" || chosen();
+      found.hand_tiles =
+        (hand.map(([label]) => label).join() === labels &&
+          hand.filter(([, value]) => value === "–").length === 3 &&
+          hand[0]![1] !== "–") ||
+        hand;
+      found.tab_order = tabs() === "Flugbuch, Fotos, Notizen" || tabs();
+      found.no_all_values = el("track-all").hidden;
+      const sky = await flightAt(14, 15);
+      await open(sky);
+      const recorded = tiles();
+      found.recorded_tiles =
+        (recorded.map(([label]) => label).join() === labels && recorded.every(([, value]) => value !== "–")) || recorded;
+      found.first_tab_again = chosen() === "logbook" || chosen();
+      return Object.values(found).every((one) => one === true) || found;
     });
 
     await check("hand_times_are_local", async () => {
@@ -1634,7 +1718,7 @@ export async function flightSelfTest(
 
     await check("title_follows_site", async () => {
       await open(handId);
-      const titles = () => [row(handId).querySelector(".name")!.textContent, input("track-name").value].join();
+      const titles = () => [row(handId).querySelector(".zg-list-title")!.textContent, input("track-name").value].join();
       fill("flight-takeoff-site", "Lindenberg");
       await until("site in both", () => titles() === "Lindenberg,Lindenberg");
       type("track-name", "Mein Flug");
@@ -1679,7 +1763,7 @@ export async function flightSelfTest(
       await tours.received(handId);
       const blanks = now();
       type("flight-landing-site", "Talwiese Süd");
-      clickElement(row(other).querySelector<HTMLElement>(".name")!);
+      await openTour(other);
       await until("other flight shown", () => tours.selected()?.record.id === other);
       const theirs = field.value;
       await untilCore("text stored", async () => (await flightOf(handId)).fields.landing_site === "Talwiese Süd");
@@ -1791,8 +1875,11 @@ export async function flightSelfTest(
       halfType("flight-start-at");
       fill("flight-duration", "0:20");
       const typed = edits();
+      // "‹" leaves the flight and says what is missing; opening another one starts afresh.
+      await backToList();
+      const told = text("message") === notice;
       await open(other);
-      found.left = [name !== "", text("message") === notice, await flightLog.flush(500), edits() === typed, typed > 0];
+      found.left = [name !== "", told, await flightLog.flush(500), edits() === typed, typed > 0];
       found.hidden = el("flight-start-at").ariaInvalid !== "true";
       await open(id);
       const restore = ["flight-date-restore", "flight-start-at-restore"].map((one) => el(one));
@@ -2102,8 +2189,8 @@ export async function flightSelfTest(
         await deletion.opened;
       };
       fill("flight-pilot", "A");
-      clickElement(el("track-delete"));
-      clickElement(el("track-delete"));
+      deleteInMenu();
+      deleteInMenu();
       await sleep(200);
       const waits = order.join();
       held.open();
@@ -2123,11 +2210,11 @@ export async function flightSelfTest(
       api.flightChange = () => Promise.reject(failure);
       fill("flight-pilot", "C");
       await until("failure shown", () => text("message").includes("self-test"));
-      clickElement(el("track-delete"));
+      deleteInMenu();
       await until("refused", () => text("message") === t("flights.unsaved"));
       const refused = rowIds().includes(kept) && tours.selected()?.record.id === kept;
       Object.assign(api, real);
-      clickElement(el("track-delete"));
+      deleteInMenu();
       await until("deleted as well", () => !rowIds().includes(kept));
       const right =
         waits === "save A" && order.join() === "save A,saved,delete" && flushed === "saved" && once === 1 && quiet === "";
@@ -2140,7 +2227,7 @@ export async function flightSelfTest(
       const gaggle = await flightAt(14, 13);
       for (const id of [gaggle, await flightAt(15, 13), handId]) {
         await open(id);
-        clickElement(el("track-delete"));
+        deleteInMenu();
         await until("asked", () => asked.length > found.length);
         found.push(asked.at(-1)!);
         await sleep(50);
@@ -2318,7 +2405,7 @@ export async function flightSelfTest(
       view.showProfileCursor(null);
       await openView("tours");
       await leaveBy(() => tours.received(gaggle));
-      await leaveBy(() => clickElement(row(sky).querySelector<HTMLElement>(".name")!));
+      await leaveBy(() => openTour(sky));
       await until("other flight", () => tours.selected()?.record.id === sky);
       const right =
         off !== null &&
@@ -2386,7 +2473,8 @@ export async function flightSelfTest(
         await held.opened;
         return real.trackDetail(id);
       };
-      clickElement(row(gaggle).querySelector<HTMLElement>(".name")!);
+      await backToList();
+      clickElement(row(gaggle).querySelector<HTMLElement>(".zg-list-title")!);
       const empty = getComputedStyle(el("flight-values")).visibility === "hidden" && cursor() === null;
       await sleep(600);
       look(false);
@@ -2769,13 +2857,21 @@ export async function flightSelfTest(
         answered.push(same);
         return real.flightAnswer(recording, flight, same);
       };
-      clickPoint(...middle(buttons(questions()[0]!)[0]!), 2);
+      // The question stands in the list behind the open flight: there the second click finds the text.
+      clickPoint(...point, 2);
       await until("text instead of the button", () => button.hidden && !el("flight-confirm-question").hidden);
       const wanted = text("flight-confirm-question") === "Bitte die Frage oben beantworten";
+      await backToList();
+      // Nor does a second click on the question itself.
+      clickPoint(...middle(buttons(questions()[0]!)[0]!), 2);
+      await sleep(100);
       const none = answered.length;
       await ready();
       clickElement(buttons(questions()[0]!)[1]!);
-      await until("confirmed", () => tours.item(shell)?.flight?.confirmed === true && !input("flight-pilot").disabled);
+      await until("answered", () => tours.item(shell)?.flight?.confirmed === true);
+      await open(shell);
+      tours.showTab("logbook");
+      await until("confirmed", () => !input("flight-pilot").disabled);
       const done = el("flight-unconfirmed").hidden && tours.selected()?.record.id === shell;
       await remove(shell);
       return (offered && calls === 1 && none === 0 && wanted && done) || { offered, calls, none, wanted, done };
@@ -2783,9 +2879,11 @@ export async function flightSelfTest(
 
     await check("answer_renews_the_open_flight", async () => {
       // An answer about one flight, while another one that it changed is open.
+      // The questions stand in the list: the flight is opened while the answer is under way.
       const [gaggle, sky] = [await flightAt(14, 13), await flightAt(14, 15)];
-      await open(sky);
+      const answering = gate();
       const state = await ask(["a"], async () => {
+        await answering.opened;
         state.recordings = [];
         api.trackDetail = async (id) => {
           const detail = await real.trackDetail(id);
@@ -2794,6 +2892,10 @@ export async function flightSelfTest(
         };
       });
       clickPoint(...middle(yes()), 1);
+      await sleep(100);
+      await open(sky);
+      tours.showTab("logbook");
+      answering.open();
       await until("loaded again", () => text("recording-list").includes("Neu geladen"));
       return gaggle === gaggleId && state.calls.join() === "a:true";
     });
@@ -2887,7 +2989,7 @@ export async function flightSelfTest(
       const tour = rowIds().find((id) => !before.has(id))!;
       const found: string[] = [];
       const state = () => {
-        const tabs = ["logbook", "notes", "sections"];
+        const tabs = ["logbook", "photos", "notes", "sections"];
         const offered = tabs.filter((tab) => !el(`tab-button-${tab}`).hidden).join("+");
         const shown = tabs.filter((tab) => !el(`tab-${tab}`).hidden).join("+");
         const chosen = tabs.filter((tab) => el(`tab-button-${tab}`).ariaSelected === "true").join("+");
@@ -2911,10 +3013,11 @@ export async function flightSelfTest(
       tours.showTab("logbook");
       state();
       await remove(tour);
-      const [flight, hike] = ["logbook+notes", "notes+sections"];
+      // Each opened flight or tour begins with its first tab: the logbook, or the photos.
+      const [flight, hike] = ["logbook+photos+notes", "photos+notes+sections"];
       const right = [
-        `${flight} logbook`, `${hike} notes`, `${flight} notes`, `${hike} sections`,
-        `${flight} logbook`, `${flight} logbook`, `${hike} notes`, `${hike} notes`,
+        `${flight} logbook`, `${hike} photos`, `${flight} logbook`, `${hike} sections`,
+        `${flight} logbook`, `${flight} logbook`, `${hike} notes`, `${hike} photos`,
       ];
       const controls = tourControls === `false,false,${t("tracks.export")}`;
       return (found.join() === right.join() && controls) || { found, tourControls };
@@ -2933,7 +3036,7 @@ export async function flightSelfTest(
       api.trackRename = real.trackRename;
       // Typed and not left, then another flight is opened.
       type("track-name", "Beim Wechsel");
-      clickElement(row(other).querySelector<HTMLElement>(".name")!);
+      await openTour(other);
       await untilCore("name stored", async () => (await real.trackDetail(handId)).record.name === "Beim Wechsel");
       const right = JSON.stringify(found) === JSON.stringify([false, 1, false, 1, false, 2]);
       await remove(handId);
@@ -2943,6 +3046,7 @@ export async function flightSelfTest(
     await check("layout", async () => {
       choose("tour-kind", "flight");
       choose("tour-period", "range");
+      await backToList();
       clickElement(el("flight-start-edit"));
       clickElement(el("flight-add"));
       await open(await flightAt(14, 15));
@@ -2958,13 +3062,16 @@ export async function flightSelfTest(
         const [a, b] = [el(first!).getBoundingClientRect(), el(second!).getBoundingClientRect()];
         if (a.width < 80 || a.right > b.left || Math.abs(a.top - b.top) > 2) problems.push(`${first} not beside ${second}`);
       }
+      // The list with its forms and the long question, which an open flight covers.
+      await backToList();
+      problems.push(...layoutProblems());
       clickElement(el("flight-start-edit"));
       clickElement(el("flight-new-cancel"));
       const box = (one: Element) => one.getBoundingClientRect();
       const [add, importing] = [box(el("flight-add")), box(el("track-import"))];
       if (Math.abs(add.top - importing.top) > 2 || add.right > importing.left) problems.push("buttons not side by side");
-      for (const text of document.querySelectorAll("#track-list .text")) {
-        const [name, meta] = [box(text.querySelector(".name")!), box(text.querySelector(".meta")!)];
+      for (const text of document.querySelectorAll("#track-list .zg-list-text")) {
+        const [name, meta] = [box(text.querySelector(".zg-list-title")!), box(text.querySelector(".zg-list-facts")!)];
         if (meta.height === 0 || meta.top < name.bottom - 1) problems.push("second line not below the first");
       }
       const period = el("tour-period");

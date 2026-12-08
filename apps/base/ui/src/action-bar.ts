@@ -84,8 +84,9 @@ export function openMenu(anchor: HTMLElement, items: BarAction[]): void {
   placeMenu(open);
 }
 
-export function closeMenu(): void {
-  if (!menu) return;
+/** Closes the open menu; with `anchor` only the one opened there. */
+export function closeMenu(anchor?: HTMLElement): void {
+  if (!menu || (anchor !== undefined && menu.anchor !== anchor)) return;
   menu.element.remove();
   menu.anchor.setAttribute("aria-expanded", "false");
   menu = null;
@@ -235,6 +236,8 @@ export interface ListRow {
   markDanger?: boolean;
   /** A sign drawn as it is in place of `mark`, as that of the sync state. */
   sign?: HTMLElement;
+  /** Something in front of the text that is no button, as the tick of the tour list. */
+  lead?: HTMLElement;
   dimmed?: boolean;
   selected: boolean;
   /** Shown also without selection: progress and "Abbrechen" of something under way. */
@@ -263,6 +266,7 @@ export function listRow(row: ListRow): HTMLLIElement {
   facts.className = "zg-list-facts";
   facts.textContent = row.facts;
   text.append(title, facts);
+  if (row.lead) head.append(row.lead);
   head.append(text);
   if (row.sign) head.append(row.sign);
   else if (row.mark) {

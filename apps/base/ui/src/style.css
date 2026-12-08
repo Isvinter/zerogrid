@@ -90,28 +90,23 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 .stats div { display: flex; flex-direction: column; }
 .stats dt { color: var(--muted); font-size: 12px; }
 .stats dd { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
-#track-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 260px; display: flex; flex-direction: column; gap: 4px; }
-#track-list li {
-  flex: none; padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; background: var(--bg);
-}
-#track-list li:hover:not(.selected):not(.empty) { background: var(--line); }
-#track-list li.selected { background: var(--selected); color: var(--selected-text); }
-#track-list li.selected .meta { color: var(--selected-text); opacity: 0.8; }
-#track-list input[type="checkbox"] { margin: 0; flex: none; }
+/* "Touren": the list fills the sidebar and scrolls in itself; an open tour takes its place. */
+#view-tours { flex: 1 0 auto; }
+#tours { flex: 1 0 auto; display: flex; flex-direction: column; }
+#tours[hidden] { display: none; }
+#tours > * { flex-shrink: 0; }
+#track-list { flex: 1 0 0; min-height: 160px; overflow-y: auto; }
+#track-list input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: 0; }
 #track-list input[type="checkbox"]:disabled { opacity: 1; cursor: default; }
 /* As far right as with a box. */
-#track-list li.no-track { padding-left: 29px; }
-#track-list input[type="checkbox"] { width: 13px; height: 13px; }
-#track-list .text { flex: 1; min-width: 0; }
-#track-list :is(.name, .meta) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#track-list .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-#track-list .empty { color: var(--muted); cursor: default; background: none; }
+#track-list .no-track .zg-list-head { padding-left: calc(2 * var(--zg-space-3) + 13px); }
+#track-list :is(.zg-list-title, .zg-list-facts) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#track-list .empty { padding: 6px 8px; color: var(--muted); }
 /* The sign of a tour's sync state, at the right of its line. */
 /* The sign of the sync state, in the tour list and the route list. */
 :is(#track-list, #route-list) .tour-sync { flex: none; display: grid; place-items: center; color: var(--muted); }
 :is(#track-list, #route-list) .tour-sync[data-state="synced"] { color: var(--accent); }
 :is(#track-list, #route-list) .tour-sync[data-state="error"] { color: var(--danger); }
-#track-list li.selected .tour-sync { color: var(--selected-text); }
 #tours .row { justify-content: flex-end; }
 .filters { display: flex; gap: 6px; margin-bottom: 8px; }
 .filters[hidden] { display: none; }
@@ -144,11 +139,34 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 .questions .text { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
 :is(.questions, #flight-unconfirmed, #flight-hand, #flight-recordings)[aria-busy="true"] button { opacity: 0.45; cursor: default; }
 .questions .row { justify-content: flex-end; margin: 0; }
-.tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
-.tabs button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }
-.tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.tabs:not(.zg-seg) { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid var(--line); }
+.tabs:not(.zg-seg) button { border: none; border-radius: 8px 8px 0 0; background: none; color: var(--muted); padding: 6px 10px; }
+.tabs:not(.zg-seg) button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+/* An open tour: "‹", its name as a heading that is a field, "⋯"; what and when; tiles; tabs; "Exportieren". */
+#track-detail { display: flex; flex-direction: column; gap: 8px; }
+#track-detail[hidden] { display: none; }
+.tour-head { display: flex; align-items: center; gap: 4px; }
+.tour-head .zg-back { margin: 0; padding: 0 6px 0 0; font-size: var(--zg-font-title); line-height: 1; }
+#track-name {
+  flex: 1; min-width: 0; margin: 0; padding: 2px 6px; border-color: transparent; background: none;
+  font-size: 17px; font-weight: 700;
+}
+#track-name:is(:hover, :focus):not(:disabled) { border-color: var(--line); }
+#track-more { flex: none; }
+#track-subtitle { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#track-all[hidden] { display: none; }
+#track-all summary { cursor: pointer; color: var(--muted); }
+#track-detail .zg-seg { margin-top: 4px; }
 #track-detail .tab[hidden] { display: none; }
 #track-stats[hidden] { display: none; }
+.tour-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+/* Three columns at the usual width of the sidebar, four from 420 px, five from 560 px; also beside its scrollbar. */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 4px; }
+.photo-grid button { aspect-ratio: 1; padding: 0; overflow: hidden; border: 2px solid transparent; background: var(--bg); }
+.photo-grid button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-grid button.selected { border-color: var(--accent); }
+.photo-grid button.pending { cursor: default; }
+#photo-add-tile { padding: 4px; border: 1px dashed var(--accent); color: var(--accent); font-size: 12px; }
 #flight-unconfirmed {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
   border: 1px solid var(--warn-line); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);

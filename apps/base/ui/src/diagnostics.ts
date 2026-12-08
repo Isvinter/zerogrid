@@ -90,6 +90,14 @@ export async function until(what: string, condition: () => boolean, timeoutMs = 
   }
 }
 
+/** The nearest box between `el` and `block` that scrolls up and down, if any. */
+function scrolledIn(el: HTMLElement, block: HTMLElement): HTMLElement | null {
+  for (let up = el.parentElement; up && up !== block; up = up.parentElement) {
+    if (["auto", "scroll"].includes(getComputedStyle(up).overflowY)) return up;
+  }
+  return null;
+}
+
 /** Things in the sidebar that stick out of their section or lie on top of the next one. */
 export function layoutProblems(): string[] {
   const problems: string[] = [];
@@ -99,10 +107,17 @@ export function layoutProblems(): string[] {
   blocks.forEach((block, i) => {
     const box = block.getBoundingClientRect();
     for (const el of block.querySelectorAll<HTMLElement>("*")) {
-      const inner = el.getBoundingClientRect();
-      if (inner.width === 0 || inner.height === 0) continue;
+      const seen = el.getBoundingClientRect();
+      if (seen.width === 0 || seen.height === 0) continue;
       // What a closed <details> holds is not shown, whatever its box says.
       if (el.tagName !== "SUMMARY" && el.closest("details:not([open])")) continue;
+      // Nor what a list that scrolls in itself has scrolled out of its sight; the list itself is checked.
+      const scroller = scrolledIn(el, block);
+      const sight = scroller?.getBoundingClientRect();
+      const inner = sight
+        ? { left: seen.left, right: seen.right, top: Math.max(seen.top, sight.top), bottom: Math.min(seen.bottom, sight.bottom) }
+        : seen;
+      if (inner.bottom <= inner.top) continue;
       const name = el.id || el.className || el.tagName;
       if (inner.right > box.right + 0.5 || inner.left < box.left - 0.5) problems.push(`${name} wider than its section`);
       if (inner.bottom > box.bottom + 0.5) problems.push(`${name} below its section`);
@@ -814,6 +829,32 @@ export async function selectRow(listId: string, key: string): Promise<void> {
   if (row()!.hasAttribute("data-selected")) return;
   clickElement(row()!.querySelector<HTMLElement>(".zg-list-head")!);
   await until("row selected", () => row()?.hasAttribute("data-selected") === true);
+}
+
+/** Goes back from an open tour to the list with "‹", as a user does; nothing if the list is shown. */
+export async function backToList(): Promise<void> {
+  const list = document.getElementById("tours") as HTMLElement;
+  if (!list.hidden) return;
+  clickElement(document.getElementById("track-back") as HTMLElement);
+  await until("tour list", () => !list.hidden);
+}
+
+/** Opens a tour with a click on its row; an open tour is left with "‹" first. */
+export async function openTour(id: string): Promise<void> {
+  await backToList();
+  const row = () => listItem("track-list", id);
+  await until("row of the tour", () => row() !== null);
+  clickElement(row()!.querySelector<HTMLElement>(".zg-list-title")!);
+  await until("tour open", () => !(document.getElementById("track-detail") as HTMLElement).hidden);
+}
+
+/** "Löschen" in the menu "⋯" of the open tour, both clicked at once. */
+export function deleteInMenu(): void {
+  const more = document.getElementById("track-more") as HTMLElement;
+  if (more.getAttribute("aria-expanded") !== "true") clickElement(more);
+  const item = document.querySelector<HTMLElement>('.zg-menu [role="menuitem"][data-action="delete"]');
+  if (!item) throw new Error("no delete in the menu of the tour");
+  clickElement(item);
 }
 
 const barShown = () => {
@@ -1665,7 +1706,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       one.is_new &&
       name1 !== "" &&
       trackIds().join() === tour1 &&
-      item1?.querySelector(".name")?.textContent === name1 &&
+      item1?.querySelector(".zg-list-title")?.textContent === name1 &&
       messageLabel() === `Tour „${name1}“ von „${name}“ empfangen` &&
       showButton()?.textContent === "Anzeigen" &&
       el("message").querySelector("b") === null &&
@@ -1679,16 +1720,21 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await idle(view);
     const fromMaps =
       el("view-maps").hidden &&
-      document.querySelector(`#track-list li[data-id="${tour1}"]`)?.classList.contains("selected") === true &&
+      listItem("track-list", tour1)?.hasAttribute("data-selected") === true &&
+      !el("track-detail").hidden &&
       !showButton()?.disabled;
 
     // A second tour, ticked, then the first one is selected with a photo open.
     const [tour2] = await invoke<string[]>("selftest_phone_new_tours", { names: [PHONE_TOURS[0]] });
     await phoneResend();
     await until("second tour received", () => seen.received.length >= 2 && trackIds().includes(tour2!));
+    // Ticked in the list, then the first one is opened again.
+    await backToList();
     const tick = document.querySelector<HTMLInputElement>(`#track-list li[data-id="${tour2}"] input`)!;
     clickElement(tick);
+    await openTour(tour1);
     await until("second tour on the map", () => view.tourCount() === 2);
+    await until("filmstrip again", () => photoCount() >= 1);
     clickElement(document.querySelector<HTMLElement>("#filmstrip button[data-id]")!);
     await until("photo open", () => !el("photo-viewer").hidden);
     await idle(view);
@@ -1715,6 +1761,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       }
       return detail;
     };
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const area = el("note-text") as HTMLTextAreaElement;
@@ -1823,12 +1870,15 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     clickElement(showButton()!);
     await until("tour shown from tours", () => tours.selected()?.record.id === last.track_id);
     const saved = (await api.trackDetail(tour1)).media.find((m) => m.record.kind === "text");
+    // The other tour was open: the new one takes its place.
     report.show_opens_tour =
       fromMaps &&
       refused &&
       saved?.record.text === `Z${more}` &&
       el("view-maps").hidden &&
-      !el("view-tours").hidden;
+      !el("view-tours").hidden &&
+      !el("track-detail").hidden &&
+      el("tours").hidden;
     await idle(view);
 
     // --- questions ---------------------------------------------------------------
@@ -1849,6 +1899,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     field.focus();
     const typedName = `${field.value} neu`;
     field.value = typedName;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
     await invoke("selftest_phone_track", { tour: tour2 });
     await phoneResend();
     await until("question", () => questionItems().length === 1, 20_000);
@@ -1866,6 +1917,9 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       document.activeElement === field &&
       field.value === typedName &&
       asking!.querySelector("b") === null;
+    // The question stands in the list: "‹" leads there and saves the typed name, as a person does.
+    const openId = tours.selected()!.record.id;
+    await backToList();
     // "Ja", clicked twice: one answer, both buttons disabled at once.
     const detailCalls: string[] = [];
     api.trackDetail = async (id) => {
@@ -1890,15 +1944,16 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       drawn.slice(drawnAt).some((lines) => lines.some(({ id }) => id === tour2));
     api.trackDetail = realDetail;
     const yesAnswered = answers.length === 1 && disabledAtOnce && questionItems().length === 0;
-    selectionKept = selectionKept && ticked && field.value === typedName;
+    const nameSaved = listItem("track-list", openId)?.querySelector(".zg-list-title")?.textContent === typedName;
+    selectionKept = selectionKept && ticked && nameSaved;
+    await openTour(openId);
     await idle(view);
 
     // --- what was loaded or read before must not win over what is newer -------------------
     const tickOf = (id: string) => document.querySelector<HTMLInputElement>(`#track-list li[data-id="${id}"] input`)!;
-    const nameInList = (id: string) =>
-      document.querySelector(`#track-list li[data-id="${id}"] .name`)?.textContent ?? null;
+    const nameInList = (id: string) => listItem("track-list", id)?.querySelector(".zg-list-title")?.textContent ?? null;
     const selectInList = async (id: string) => {
-      clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${id}"] .name`)!);
+      await openTour(id);
       await until("tour selected", () => tours.selected()?.record.id === id);
     };
     /** Types like a person: into the focused field, so that leaving it fires `change`. */
@@ -2216,6 +2271,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await selectInList(tour1);
     // A blank note: leaving it keeps its notice, which comes beside the button; the note itself keeps its text.
     const eighth = await messageFor("Acht");
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const noteBefore = (await realDetail(tour1)).media.find((m) => m.record.kind === "text")!.record.text;
@@ -2304,6 +2360,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await selectInList(tour1);
     const sixteenth = await messageFor("Sechzehn");
     const btn16 = showButton() ?? document.createElement("button");
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const holdSave = gate();
@@ -2337,6 +2394,7 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     await selectInList(tour1);
     const seventeenth = await messageFor("Siebzehn");
     const btn17 = showButton() ?? document.createElement("button");
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     await until("note open", () => !el("note-editor").hidden);
     const holdNote = gate();
@@ -2379,8 +2437,8 @@ async function transferFirst(tools: TransferTools): Promise<void> {
       return lastShown.find((d) => d.record.id === id)?.media.length === (await mediaOf(id));
     };
     const away = async () => {
-      // Another tour is selected, so that this one is only ticked, or not shown at all.
-      await selectInList(tour2!);
+      // Back to the list, so that this one is only ticked, or not shown at all.
+      await backToList();
     };
     const receiveWith = async (mode: "hold" | "fail"): Promise<void> => {
       await selectInList(tour1);
@@ -2421,7 +2479,8 @@ async function transferFirst(tools: TransferTools): Promise<void> {
     api.trackRename = realRename;
     tours.received = realReceived;
 
-    // A question replaced by a newer one is a new line with usable buttons.
+    // A question replaced by a newer one is a new line with usable buttons; they stand in the list.
+    await backToList();
     await invoke("selftest_phone_track", { tour: tour2 });
     await phoneResend();
     await until("second question", () => questionItems().length === 1, 20_000);
@@ -2553,7 +2612,8 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
     tours.selected()?.record.id === flight &&
     !el("view-tours").hidden &&
     kind.value === "flight" &&
-    document.querySelector(`#track-list li[data-id="${flight}"]`)?.classList.contains("selected") === true &&
+    listItem("track-list", flight)?.hasAttribute("data-selected") === true &&
+    !el("track-detail").hidden &&
     profileShown();
 
   // Another file of the same flight waits for "Derselbe Flug?": "Anzeigen" leads there.
@@ -2571,7 +2631,10 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
       () => undefined,
     );
     const box = line()?.getBoundingClientRect();
+    // The flight that was open is closed: the question above the list is in sight.
+    report.question_visible = (line()?.getClientRects().length ?? 0) > 0 && el("track-detail").hidden;
     waitingShown =
+      report.question_visible === true &&
       label === flightReceivedText(waiting.start_ms, SKY_NAME) &&
       box !== undefined &&
       box.top >= 0 &&
@@ -2590,13 +2653,12 @@ async function skyFlight(tours: ToursPanel, report: Record<string, unknown>): Pr
 
   // --- deleted in Base and sent again: the question, "Nein" -----------------------
   await openView("tours");
-  const item = document.querySelector<HTMLElement>(`#track-list li[data-id="${flight}"] .name`);
-  if (item && tours.selected()?.record.id !== flight) {
-    clickElement(item);
+  if (tours.selected()?.record.id !== flight) {
+    await openTour(flight);
     await until("flight selected", () => tours.selected()?.record.id === flight);
   }
   tours.autoConfirm = () => true;
-  clickElement(el("track-delete"));
+  deleteInMenu();
   await until("flight deleted", () => !trackIds().includes(flight));
   tours.autoConfirm = null;
   const before = await flightIds();
@@ -2737,12 +2799,12 @@ async function transferSecond(tools: TransferTools, stage: TransferStage): Promi
       return list;
     };
     const t4 = stage.tours[3]!;
-    clickElement(document.querySelector<HTMLElement>(`#track-list li[data-id="${t4}"] .name`)!);
+    await openTour(t4);
     await until("tour selected", () => tours.selected()?.record.id === t4);
     tours.autoConfirm = () => true;
     const older = tours.refresh().then(() => "ok", () => "error");
     await until("read held", () => listHeld > 0);
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("deleted in the list", () => !trackIds().includes(t4), 8000).catch(() => undefined);
     listGate.open();
     const olderOutcome = await older;
@@ -3638,9 +3700,14 @@ async function photosSelfTest(
     asked.push(question);
     return true;
   };
+  const tabBefore = photosTab();
+  const gridBefore = el("tab-photos").children.length;
   clickElement(el("photo-delete"));
   await until("deleted", () => strip().length === 3);
   report.delete_asked = asked;
+  // The tab and its grid count one less.
+  report.photos_tab_label_after_delete = [tabBefore, photosTab()];
+  report.grid_tiles_after_delete = [gridBefore, el("tab-photos").children.length];
   report.after_delete_label = text("photo-title");
   report.after_delete_open = !el("photo-viewer").hidden;
   await idle(view);
@@ -3667,17 +3734,25 @@ async function photosSelfTest(
   report.strip_of_other_tour = strip().length;
   const tick = () =>
     document.querySelector<HTMLInputElement>(`#track-list li[data-id="${zugspitze.record.id}"] input[type="checkbox"]`)!;
+  // Ticked in the list, beside the other tour, which is opened again.
+  await backToList();
   clickElement(tick());
-  await until("ticked tour shown", () => tick().checked && view.tourCount() === 2);
+  await until("tour ticked", () => tick().checked && view.tourCount() === 1);
+  await openTour(other!.record.id);
+  await until("ticked tour shown", () => view.tourCount() === 2);
   view.fitLine(zugspitze.line);
   await idle(view);
   report.pins_of_ticked_tour = view.photoPinCount();
+  await backToList();
   clickElement(tick());
-  await until("tour unticked", () => !tick().checked && view.tourCount() === 1);
+  await until("tour unticked", () => !tick().checked && view.tourCount() === 0);
   await idle(view);
   report.pins_after_untick = view.photoPinCount();
   clickElement(tick());
-  await until("tour ticked again", () => tick().checked && view.tourCount() === 2);
+  await until("tour ticked again", () => tick().checked && view.tourCount() === 1);
+  await openTour(other!.record.id);
+  await until("ticked tour shown again", () => view.tourCount() === 2);
+  view.fitLine(zugspitze.line);
   await idle(view);
   report.pins_after_tick_again = view.photoPinCount();
   const firstPin = photoPins(zugspitze)[0]!;
@@ -3720,6 +3795,8 @@ async function photosSelfTest(
     /^Foto 3 · /.test(report.after_delete_label as string) &&
     report.after_delete_open === true &&
     report.pins_after_delete === 3 &&
+    JSON.stringify(report.photos_tab_label_after_delete) === JSON.stringify(["Fotos (4)", "Fotos (3)"]) &&
+    JSON.stringify(report.grid_tiles_after_delete) === JSON.stringify([5, 4]) &&
     report.pins_after_style_reload === 3 &&
     report.pin_numbers_after_style_reload === true &&
     /^Foto 2 · /.test(report.arrow_left_label as string) &&
@@ -4056,6 +4133,8 @@ async function notesSelfTest(
   await untilCore("edit saved on tour change", async () => (await recordOf()).text === "Eibsee");
   const revBefore = (await recordOf()).rev;
   await panel.select(detail.record.id);
+  // Opened again, the tour shows its first tab.
+  clickElement(el("tab-button-notes"));
   clickElement(textNote());
   report.tour_switch_saved = area().value === "Eibsee";
   area().dispatchEvent(new Event("change"));
@@ -4282,6 +4361,7 @@ async function closeSelfTest(panel: ToursPanel, spec: string): Promise<void> {
       return;
     }
     await panel.importPaths([zip]);
+    clickElement(document.getElementById("tab-button-notes")!);
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     if (mode === "hang") api.mediaSetText = () => new Promise(() => undefined);
     if (mode === "fail") api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
@@ -4494,6 +4574,8 @@ async function tourChecks(
   };
 
   await check("late_line_of_unticked_tour_ignored", async () => {
+    // Ticks are in the list.
+    await backToList();
     const shown = view.tourCount();
     const held = holdDetail(third);
     clickElement(tick(third));
@@ -4510,7 +4592,7 @@ async function tourChecks(
     const held = holdDetail(fourth);
     clickElement(tick(fourth));
     await until("details asked for", () => held.waiting);
-    clickElement(row(fourth)!);
+    await openTour(fourth);
     await until("tour shown", () => panel.selected()?.record.id === fourth);
     await sleep(200);
     held.release();
@@ -4527,13 +4609,19 @@ async function tourChecks(
   });
 
   await panel.select(second);
+  /** "Löschen" of the open tour, clicked by a script while no tour is shown: nothing may happen. */
+  const deleteHidden = () => {
+    el("track-more").click();
+    document.querySelector<HTMLElement>('.zg-menu [data-action="delete"]')?.click();
+    return document.querySelector(".zg-menu") === null;
+  };
   await check("old_tour_unusable_while_another_loads", async () => {
     const calls = catchChanges();
     const held = holdDetail(third);
-    clickElement(row(third)!);
+    await backToList();
+    clickElement(row(third)!.querySelector<HTMLElement>(".zg-list-title")!);
     await until("details asked for", () => held.waiting);
-    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
-    (el("track-delete") as HTMLButtonElement).click();
+    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden, deleteHidden()];
     (el("track-name") as HTMLInputElement).value = "Falscher Name";
     // As typing does: the page counts a name as typed by its `input` event.
     el("track-name").dispatchEvent(new Event("input", { bubbles: true }));
@@ -4552,10 +4640,10 @@ async function tourChecks(
     const calls = catchChanges();
     api.trackDetail = (id) =>
       id === third ? Promise.reject({ code: "storage", message: "self-test" }) : real.trackDetail(id);
-    clickElement(row(third)!);
+    await backToList();
+    clickElement(row(third)!.querySelector<HTMLElement>(".zg-list-title")!);
     await until("failure shown", () => text("message").includes("self-test"));
-    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden];
-    (el("track-delete") as HTMLButtonElement).click();
+    const hidden = [el("track-detail").hidden, panel.selected() === null, el("filmstrip").hidden, deleteHidden()];
     await sleep(200);
     return (hidden.every((ok) => ok) && calls.length + asked.length === 0) || { hidden, calls, asked };
   });
@@ -4570,7 +4658,7 @@ async function tourChecks(
       void panel.select(third);
       return true;
     };
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("deleted", () => calls.length > 0);
     await until("other tour shown", () => panel.selected()?.record.id === third, 3000).catch(() => undefined);
     const right = asked.length === 1 && calls.join() === `delete ${second}` && !el("track-detail").hidden;
@@ -4583,7 +4671,7 @@ async function tourChecks(
     for (const id of [home, second, third, fourth]) {
       await panel.select(id);
       answer(false);
-      clickElement(el("track-delete"));
+      deleteInMenu();
       await sleep(100);
       questions.push(...asked.map((question) => question.replace(/^„.*“/, (name) => (id === home ? name : "T"))));
     }
@@ -4607,7 +4695,7 @@ async function tourChecks(
     el("track-name").dispatchEvent(new Event("change"));
     await until("renamed", () => row(third)!.textContent!.includes("Neuer Name"));
     answer(false);
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await sleep(100);
     return (asked.length === 1 && asked[0]!.startsWith("„Neuer Name“")) || asked;
   });
@@ -4616,6 +4704,7 @@ async function tourChecks(
   await check("delete_waits_for_note_saves", async () => {
     const order: string[] = [];
     await panel.select(fourth);
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
     api.mediaSetText = async (id, value) => {
       order.push("saving");
@@ -4631,7 +4720,7 @@ async function tourChecks(
       return real.trackDelete(id);
     };
     type("Letzter Text");
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("tour deleted", () => row(fourth) === null, 5000);
     await sleep(1500);
     const flushed = await notes.flush(1000);
@@ -4641,11 +4730,12 @@ async function tourChecks(
 
   await check("failed_edit_goes_with_its_tour", async () => {
     await panel.select(third);
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>("#note-list li[data-id]")!);
     api.mediaSetText = () => Promise.reject({ code: "storage", message: "self-test" });
     type("Nicht zu speichern");
     const before = await notes.flush(1000);
-    clickElement(el("track-delete"));
+    deleteInMenu();
     await until("tour deleted", () => row(third) === null, 5000);
     const after = await notes.flush(1000);
     return (before === "failed" && after === "saved") || { before, after };
@@ -4688,6 +4778,7 @@ async function tourChecks(
 
   // Last, as a queue that does not recover loses every later edit.
   await check("save_queue_recovers", async () => {
+    clickElement(el("tab-button-notes"));
     clickElement(document.querySelector<HTMLElement>('#note-list li[data-kind="text"]')!);
     const hidden = notes as unknown as { render: () => void };
     hidden.render = () => {
@@ -4782,10 +4873,12 @@ async function tourColorsSelfTest(
     const has = (id: string, hex: string) =>
       getComputedStyle(tick(id)).accentColor.replace(/\s/g, "") === `rgb(${rgb(hex).join(",")})`;
     const choose = async (id: string) => {
-      clickElement(item(id).querySelector<HTMLElement>(".name")!);
+      await openTour(id);
       await until("tour selected", () => panel.selected()?.record.id === id);
     };
+    /** Ticks are set in the list, with no tour open. */
     const set = async (id: string, on: boolean) => {
+      await backToList();
       if (tick(id).checked === on) return;
       const count = view.tourCount();
       clickElement(tick(id));
@@ -4797,7 +4890,6 @@ async function tourColorsSelfTest(
     let b = panel.selected()!.record.id;
     try {
       await set(a, false);
-      await choose(a);
       await set(b, false);
       // Only selecting takes no colour.
       for (const id of [b, a, b]) {
@@ -4811,7 +4903,6 @@ async function tourColorsSelfTest(
       await choose(b);
       found.push(has(a, C[0]!));
       await set(a, false);
-      await choose(a);
       await set(b, true);
       found.push(has(b, C[0]!));
       // A deleted tour gives its colour back.
@@ -4819,7 +4910,6 @@ async function tourColorsSelfTest(
       await panel.refresh();
       await panel.importPaths([gpx]);
       b = panel.selected()!.record.id;
-      await choose(a);
       await set(b, true);
       found.push(has(b, C[0]!));
     } finally {
@@ -5291,6 +5381,26 @@ async function photoSizeSelfTest(
     return (changed && fits && saved() === null) || { changed, fits, saved: saved() };
   });
 
+  // A wider sidebar: more photos side by side in the tab, and the photo view still inside the map.
+  await check("wide_sidebar", async () => {
+    clickElement(el("tab-button-photos"));
+    await openPhoto();
+    const grip = el("sidebar-grip");
+    try {
+      drag(grip, 200, 0);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await sleep(300);
+      const viewer = el("photo-viewer").getBoundingClientRect();
+      const map = wrap.getBoundingClientRect();
+      const inside =
+        viewer.left >= map.left - 1 && viewer.right <= map.right + 1 && viewer.top >= map.top - 1 && viewer.bottom <= map.bottom + 1;
+      const columns = gridColumns();
+      return (columns >= 4 && inside) || { columns, inside, sidebar: sidebarWidth() };
+    } finally {
+      doubleClick(grip);
+    }
+  });
+
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   return Object.values(results).every((result) => result === true);
 }
@@ -5313,9 +5423,9 @@ function reloadWith(state: Reloaded): void {
 /** Selects the only tour and opens its first photo. */
 async function openFirstPhoto(): Promise<void> {
   await openView("tours");
-  const name = () => document.querySelector<HTMLElement>("#track-list li[data-id] .name");
-  await until("tours listed", () => name() !== null);
-  clickElement(name()!);
+  const row = () => document.querySelector<HTMLElement>("#track-list li[data-id]");
+  await until("tours listed", () => row() !== null);
+  await openTour(row()!.dataset.id!);
   const photo = () => document.querySelector<HTMLElement>("#filmstrip button[data-id]");
   await until("filmstrip", () => photo() !== null);
   clickElement(photo()!);
@@ -5349,6 +5459,112 @@ async function afterReload({ stage, report, shown }: Reloaded): Promise<void> {
   await api.probeReport(report);
 }
 
+/** The photos tab: its label, and the tiles of its grid without "+ Foto hinzufügen". */
+const photosTab = () => document.getElementById("tab-button-photos")!.textContent ?? "";
+const gridPhotos = () => [...document.querySelectorAll<HTMLElement>("#tab-photos button[data-id]")];
+const gridColumns = () =>
+  getComputedStyle(document.getElementById("tab-photos")!).gridTemplateColumns.split(" ").filter((part) => part).length;
+
+/**
+ * The view of the package's tour, open after its import: the list hidden, the
+ * line below the name, the tiles, "Alle Werte", the tabs and the grid of
+ * photos, which looks like the filmstrip and opens the same photo view.
+ */
+async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<string, unknown>): Promise<void> {
+  const results: Record<string, unknown> = {};
+  report.tour_view = results;
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const strip = () => [...document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")];
+  const seen = (name: string, value: unknown, ok: boolean) => {
+    results[name] = ok || value;
+  };
+  seen("list_hidden_while_open", [el("tours").hidden, el("track-detail").hidden], el("tours").hidden && !el("track-detail").hidden);
+  // The package's tour began at 1 800 000 000 000 ms, on 15 January 2027.
+  seen("subtitle", text("track-subtitle"), text("track-subtitle") === "Wandern · 15.01.2027");
+  const tiles = [...el("track-tiles").querySelectorAll<HTMLElement>(".zg-tile")].map((tile) => ({
+    label: tile.querySelector(".zg-tile-label")?.textContent ?? "",
+    value: `${tile.querySelector(".zg-tile-value")?.textContent ?? ""} ${tile.querySelector(".zg-tile-unit")?.textContent ?? ""}`.trim(),
+  }));
+  seen(
+    "tiles",
+    tiles,
+    tiles.map((tile) => tile.label).join() === "Strecke,Aufstieg,Dauer,Tempo" &&
+      tiles.every((tile) => tile.value !== "" && tile.value !== "–" && !tile.value.includes("NaN")) &&
+      tiles[0]!.value.endsWith(" km") &&
+      tiles[1]!.value.endsWith(" m ↑") &&
+      tiles[2]!.value.endsWith(" h") &&
+      tiles[3]!.value.endsWith(" km/h"),
+  );
+  const rows = el("track-stats").children.length;
+  seen("all_values_rows", rows, (rows === 8 || rows === 11) && !el("track-all").hidden);
+  const chosen = [...document.querySelectorAll<HTMLElement>("#track-detail [role=tab]")]
+    .filter((tab) => tab.getAttribute("aria-selected") === "true")
+    .map((tab) => tab.dataset.tab);
+  seen("first_tab", chosen, chosen.join() === "photos" && !el("tab-photos").hidden);
+  seen("photos_tab_label", photosTab(), photosTab() === `Fotos (${strip().length})` && strip().length > 0);
+  const grid = [...el("tab-photos").children] as HTMLElement[];
+  seen("grid_tiles", grid.length, grid.length === strip().length + 1);
+  seen("grid_columns", gridColumns(), gridColumns() === 3);
+  const last = grid.at(-1);
+  seen("add_tile", last?.outerHTML, last?.id === "photo-add-tile" && (last.textContent ?? "").includes("Foto hinzufügen"));
+  const look = (tile: HTMLElement | undefined) =>
+    tile && [tile.title, tile.querySelector("img")?.getAttribute("src") ?? "", tile.querySelector(".photo-pending")?.textContent ?? ""].join("|");
+  const different = strip().filter((tile) => look(tile) !== look(gridPhotos().find((one) => one.dataset.id === tile.dataset.id)));
+  seen("same_look", different.map((tile) => tile.dataset.id), different.length === 0 && gridPhotos().length === strip().length);
+  const first = gridPhotos().find((tile) => tile.querySelector("img") !== null);
+  if (first) clickElement(first);
+  const marked = (selector: string) =>
+    [...document.querySelectorAll<HTMLElement>(`${selector} button.selected`)].map((tile) => tile.dataset.id).join();
+  seen(
+    "grid_opens_viewer",
+    [el("photo-viewer").hidden, marked("#tab-photos"), marked("#filmstrip")],
+    first !== undefined &&
+      !el("photo-viewer").hidden &&
+      marked("#tab-photos") === first.dataset.id &&
+      marked("#filmstrip") === first.dataset.id,
+  );
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  // The photo took the map to its place: the whole tour again, as after the import.
+  await sleep(700);
+  view.fitLine(panel.selected()!.line);
+  await sleep(700);
+  await until("map stands still", () => !view.map.isMoving());
+  await idle(view);
+}
+
+/**
+ * The list stays where it was while a tour is open, and "‹" brings it back.
+ * Four more tours give it something to scroll; its height is made small for
+ * that, whatever the window.
+ */
+async function listChecks(panel: ToursPanel, zip: string, report: Record<string, unknown>): Promise<void> {
+  const results: Record<string, unknown> = {};
+  report.list = results;
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const home = panel.selected()!.record.id;
+  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
+  const more: string[] = [];
+  for (let i = 0; i < 4; i++) more.push((await api.trackImportGpx(gpx, "hike"))[0]!.id);
+  await panel.refresh();
+  const list = el("track-list");
+  try {
+    await backToList();
+    results.back_shows_list = (!el("tours").hidden && el("track-detail").hidden && panel.selected() === null) || panel.selected();
+    Object.assign(list.style, { flex: "none", minHeight: "0", height: "150px" });
+    list.scrollTop = list.scrollHeight;
+    const before = list.scrollTop;
+    const rows = [...list.querySelectorAll<HTMLElement>("li[data-id]")];
+    await openTour(rows.at(-1)!.dataset.id!);
+    await backToList();
+    results.list_scroll_kept = (before > 0 && list.scrollTop === before) || [before, list.scrollTop];
+  } finally {
+    list.removeAttribute("style");
+  }
+  for (const id of more) await api.trackDelete(id);
+  await panel.refresh();
+  await openTour(home);
+}
+
 /** Imports a tour package twice through the "Touren" section and checks what it shows. */
 async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, zip: string): Promise<void> {
   const kept = sessionStorage.getItem(RELOAD_KEY);
@@ -5373,6 +5589,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     report.message_second = text("message");
     report.questions = asked.slice();
     report.selected = panel.selected()?.record.name ?? null;
+    await tourViewChecks(view, panel, report);
     report.sections = document.querySelectorAll("#tab-sections li").length;
     report.rest_shown = text("tab-sections").includes(t("tours.rest"));
     // A click on a section highlights it on the map.
@@ -5393,6 +5610,7 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
     const photoSizeOk = await photoSizeSelfTest(view, panel, report);
     const second = await tourChecks(view, panel, notes, zip, report);
+    await listChecks(panel, zip, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];
     let yes = true;
@@ -5401,8 +5619,18 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       return yes;
     };
     const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
-    clickElement(document.getElementById("track-delete") as HTMLElement);
+    const more = document.getElementById("track-more") as HTMLElement;
+    clickElement(more);
+    const entries = [...document.querySelectorAll<HTMLElement>('.zg-menu [role="menuitem"]')];
+    report.delete_in_menu =
+      entries.some((entry) => entry.textContent === t("tracks.delete") && entry.dataset.action === "delete") &&
+      document.getElementById("track-delete") === null;
+    deleteInMenu();
     await until("tour deleted", () => listed() === 1);
+    report.back_on_list_after_delete =
+      !(document.getElementById("tours") as HTMLElement).hidden &&
+      (document.getElementById("track-detail") as HTMLElement).hidden;
+    report.menu_closed = document.querySelector(".zg-menu") === null && more.getAttribute("aria-expanded") === "false";
     report.tour_delete_asked = questions;
     // Declined, nothing of the drop goes into the tour shown before.
     await panel.select(second);
@@ -5431,6 +5659,11 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
       Object.values(report.checks as object).every((result) => result === true) &&
       report.listed === true &&
       report.no_duplicate === true &&
+      Object.values(report.tour_view as object).every((result) => result === true) &&
+      Object.values(report.list as object).every((result) => result === true) &&
+      report.delete_in_menu === true &&
+      report.back_on_list_after_delete === true &&
+      report.menu_closed === true &&
       (report.questions as string[]).length === 0 &&
       photosOk &&
       notesOk &&

@@ -15,10 +15,12 @@ import {
   barAction,
   barState,
   clickElement,
+  deleteInMenu,
   elementPng,
   errorCode,
   gate,
   openConnections,
+  openTour as openTourRow,
   openView,
   selectRow,
   sleep,
@@ -111,7 +113,7 @@ function pressEnter(input: HTMLElement): void {
 
 const row = (id: string) => document.querySelector<HTMLElement>(`#track-list li[data-id="${CSS.escape(id)}"]`);
 const badgeOf = (id: string) => row(id)?.querySelector<HTMLElement>(".tour-sync")?.dataset.state ?? null;
-const titleOf = (id: string) => row(id)?.querySelector(".name")?.textContent ?? null;
+const titleOf = (id: string) => row(id)?.querySelector(".zg-list-title")?.textContent ?? null;
 const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
 /** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
 const menuName = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
@@ -145,7 +147,7 @@ export async function syncSelfTest(
 ): Promise<void> {
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
-  const run = async (name: string, check: () => Promise<boolean>) => {
+  const run = async (name: string, check: () => Promise<unknown>) => {
     try {
       steps[name] = await check();
     } catch (e) {
@@ -158,7 +160,7 @@ export async function syncSelfTest(
     await until("section konto", () => !$("view-account").hidden);
   };
   const openTour = async (id: string) => {
-    clickElement(row(id)!.querySelector<HTMLElement>(".name")!);
+    await openTourRow(id);
     await until("tour open", () => tours.selected()?.record.id === id);
   };
   let png: number[] = [];
@@ -310,11 +312,41 @@ export async function syncSelfTest(
       return kept && caret;
     });
 
-    await run("deleted_on_peer", async () => {
+    await run("name_follows", async () =>
+      $<HTMLInputElement>("track-name").value === peerName && titleOf(tourId) === peerName,
+    );
+
+    // A photo from the other device: the tab and its grid count it, the note being typed stays.
+    await run("photos_tab_label_follows", async () => {
+      const field = $<HTMLTextAreaElement>("note-text");
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      document.execCommand("insertText", false, " weiter");
+      const typed = field.value;
+      const label = () => $("tab-button-photos").textContent;
+      const before = label();
+      await peer({ op: "add_photo", tour: tourId });
+      await until("photo counted", () => label() === "Fotos (2)", 30_000);
+      const grid = $("tab-photos").querySelectorAll("button[data-id]").length;
+      const kept = field.value === typed && document.activeElement === field;
+      $("tab-button-notes").focus();
+      return (before === "Fotos (1)" && grid === 2 && kept) || { before, now: label(), grid, kept };
+    });
+
+    await run("back_on_list_after_remote_delete", async () => {
+      // The menu "⋯" is open when the tour goes.
+      clickElement($("track-more"));
+      const menuOpen = document.querySelector(".zg-menu") !== null;
       await peer({ op: "delete", tour: tourId });
       await until("tour gone", () => row(tourId) === null, 30_000);
       await until("view closed", () => tours.selected() === null);
-      return $("track-detail").hidden && text("message").includes(t("sync.deleted_elsewhere"));
+      return (
+        menuOpen &&
+        $("track-detail").hidden &&
+        !$("tours").hidden &&
+        document.querySelector(".zg-menu") === null &&
+        text("message").includes(t("sync.deleted_elsewhere"))
+      );
     });
 
     await run("sync_now", async () => {
@@ -723,7 +755,7 @@ export async function syncSelfTest(
         return true;
       };
       try {
-        clickElement($("track-delete"));
+        deleteInMenu();
         await until("flight gone", () => row(flight.flight) === null, 15_000);
       } finally {
         tours.autoConfirm = null;

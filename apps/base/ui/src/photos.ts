@@ -1,6 +1,7 @@
 /**
  * The photos of the selected tour: pins on the map, the filmstrip over or
- * below the map, the large view floating on the right and the hover window of a pin.
+ * below the map, the grid of the tab "Fotos", the large view floating on the
+ * right and the hover window of a pin.
  */
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
@@ -94,6 +95,24 @@ function placeholder(media: MediaDetail, tag: "span" | "div"): HTMLElement {
   element.dataset.fileState = state;
   element.textContent = t(`photos.file.${state}`);
   return element;
+}
+
+/** The tiles of the strip and the grid, by the photo they show; the open one is marked in both. */
+const TILES = "#filmstrip button[data-id], #tab-photos button[data-id]";
+
+/**
+ * Puts new tiles in place of the old ones; what the user is on stays: the
+ * place in the strip and the tile that has the focus (by its photo, or the
+ * last tile, which has none).
+ */
+function replaceKeeping(target: HTMLElement, tiles: HTMLButtonElement[]): void {
+  const scroll = target.scrollLeft;
+  const focus = document.activeElement;
+  const focused = focus instanceof HTMLElement && target.contains(focus) ? (focus.dataset.id ?? "") : null;
+  target.replaceChildren(...tiles);
+  target.scrollLeft = scroll;
+  if (focused === null) return;
+  tiles.find((tile) => (tile.dataset.id ?? "") === focused)?.focus({ preventScroll: true });
 }
 
 /** Whether a key press belongs to a text field rather than to the photo view. */
@@ -212,6 +231,7 @@ export class PhotoStrip {
     // Also when its file went: the view shows only photos that are here.
     if (!sameTour || (this.current !== null && !this.openable(this.current))) this.close();
     this.renderStrip();
+    this.renderGrid($("tab-photos"));
     if (this.current !== null) this.renderViewer();
   }
 
@@ -244,14 +264,49 @@ export class PhotoStrip {
     })();
   }
 
+  /**
+   * The one tile of a photo, in the filmstrip and in the grid of the tab
+   * "Fotos" alike: its picture, or what stands in its place, its label as the
+   * title, and the mark of the photo shown large.
+   */
+  thumb(media: MediaDetail): HTMLButtonElement {
+    const id = media.record.id;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.id = id;
+    button.title = this.labels.get(id) ?? "";
+    button.classList.toggle("selected", id === this.current);
+    if (!fileHere(media)) {
+      // Nothing to open: the photo view does not open for it.
+      const pending = placeholder(media, "span");
+      button.classList.add("pending");
+      button.title = [this.labels.get(id), pending.textContent].filter((part) => part).join(" · ");
+      button.append(pending);
+      return button;
+    }
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.alt = this.labels.get(id) ?? "";
+    img.src = mediaUrl(id, true);
+    button.append(img);
+    button.addEventListener("click", () => this.open(id));
+    return button;
+  }
+
+  /** The photos of the selected tour as a grid in `target`, the last tile "+ Foto hinzufügen". */
+  renderGrid(target: HTMLElement): void {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.id = "photo-add-tile";
+    add.textContent = t("photos.add_tile");
+    add.addEventListener("click", () => this.add());
+    replaceKeeping(target, [...this.photos.map((media) => this.thumb(media)), add]);
+  }
+
   private renderStrip(): void {
     const strip = $("filmstrip");
     strip.hidden = !this.active || this.detail === null;
     if (strip.hidden) return;
-    // New buttons replace the old ones; what the user is on must stay.
-    const scroll = strip.scrollLeft;
-    const focus = document.activeElement;
-    const focused = focus instanceof HTMLElement && strip.contains(focus) ? (focus.dataset.id ?? "") : null;
     const add = document.createElement("button");
     add.type = "button";
     add.className = "add";
@@ -259,36 +314,7 @@ export class PhotoStrip {
     add.title = t("photos.add");
     add.setAttribute("aria-label", t("photos.add"));
     add.addEventListener("click", () => this.add());
-    strip.replaceChildren(
-      ...this.photos.map((media) => {
-        const id = media.record.id;
-        const button = document.createElement("button");
-        button.type = "button";
-        button.dataset.id = id;
-        button.title = this.labels.get(id) ?? "";
-        button.classList.toggle("selected", id === this.current);
-        if (!fileHere(media)) {
-          // Nothing to open: the photo view does not open for it.
-          const pending = placeholder(media, "span");
-          button.classList.add("pending");
-          button.title = [this.labels.get(id), pending.textContent].filter((part) => part).join(" · ");
-          button.append(pending);
-          return button;
-        }
-        const img = document.createElement("img");
-        img.loading = "lazy";
-        img.alt = this.labels.get(id) ?? "";
-        img.src = mediaUrl(id, true);
-        button.append(img);
-        button.addEventListener("click", () => this.open(id));
-        return button;
-      }),
-      add,
-    );
-    strip.scrollLeft = scroll;
-    if (focused === null) return;
-    const again = [...strip.querySelectorAll<HTMLElement>("button")].find((button) => (button.dataset.id ?? "") === focused);
-    again?.focus({ preventScroll: true });
+    replaceKeeping(strip, [...this.photos.map((media) => this.thumb(media)), add]);
   }
 
   /** Whether the photo is one of the selected tour and its file is here. */
@@ -305,10 +331,10 @@ export class PhotoStrip {
     this.hideHover();
     $("photo-viewer").hidden = false;
     this.renderViewer();
-    for (const button of document.querySelectorAll<HTMLElement>("#filmstrip button[data-id]")) {
+    for (const button of document.querySelectorAll<HTMLElement>(TILES)) {
       const selected = button.dataset.id === id;
       button.classList.toggle("selected", selected);
-      if (selected) button.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (selected && $("filmstrip").contains(button)) button.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     const { lat, lon } = this.photos.find((media) => media.record.id === id)!.record;
     if (lat !== null && lon !== null) this.view.showPlace({ lat, lon }, this.visibleMiddleOffset());
@@ -354,9 +380,7 @@ export class PhotoStrip {
     this.size.stop();
     this.current = null;
     $("photo-viewer").hidden = true;
-    for (const button of document.querySelectorAll<HTMLElement>("#filmstrip button.selected")) {
-      button.classList.remove("selected");
-    }
+    for (const button of document.querySelectorAll<HTMLElement>(TILES)) button.classList.remove("selected");
   }
 
   /** Deletes the photo shown after asking; shows the next one, or the one before the last. */
