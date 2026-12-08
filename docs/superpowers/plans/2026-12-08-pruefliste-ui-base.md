@@ -20,14 +20,14 @@ Ergebnis:
 
 ## 1. Start
 
-1. Base über die installierte App starten (nicht aus dem Terminal).
+1. Base starten (`target/debug/zerogrid-base` nach dem Bauen).
 2. Base öffnet mit **Touren**. Deine Touren und Flüge sind alle in der Liste.
 3. In **Planen** stehen deine gespeicherten Routen, in **Karten → Meine Karten** deine Regionen.
 4. In **Einstellungen**: die Zeile **Konto** zeigt dein Konto, **Verbindungen** den Server und die
    Freigabe; unter **Verbindungen** stehen die Serveradresse und deine gekoppelten Geräte wie
    vorher.
 
-Ergebnis:
+Ergebnis: grün (aus dem Terminal gestartet; eine installierte Fassung von Base gibt es auf diesem Rechner nicht, der Schritt hieß zuerst fälschlich „installierte App“)
 
 ## 2. Die Leiste links
 
@@ -41,7 +41,7 @@ Ergebnis:
    Anmeldeseite erscheint, dahinter ist alles gesperrt.
 4. Wieder anmelden. Du bist wieder in Base, mit deinen Daten.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 3. Die Breite der Seitenleiste
 
@@ -59,7 +59,7 @@ Ergebnis:
    Kacheln, die Reiter und das Fotoraster noch, ohne dass etwas abgeschnitten ist oder
    übereinander liegt?
 
-Ergebnis:
+Ergebnis: grün
 
 ## 4. Eine Tour
 
@@ -85,7 +85,7 @@ Ergebnis:
 11. An einer **Testtour** (nicht an einer echten!): „⋯“ → **Löschen**. Die echte Rückfrage nennt
     Fotos und Notizen; nach „Ja“ ist die Tour weg.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 5. Ein Flug
 
@@ -96,7 +96,7 @@ Ergebnis:
    Reiter **Fotos** funktionieren wie bisher.
 3. Kein Knopf in der Seitenleiste ist grün hinterlegt, solange der Flug offen ist.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 6. Karten
 
@@ -116,7 +116,7 @@ Ergebnis:
    Schätzung erscheint. **Nicht** auf „Bauen“ klicken; mit „‹ Karten“ zurück.
 7. **Lufträume**: die Länder und „Lufträume laden“ sind da wie bisher.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 7. Planen
 
@@ -129,7 +129,7 @@ Ergebnis:
 4. Etwas suchen und einen Treffer anklicken: In der Trefferkarte ist **Route hierher** grün,
    „Wegpunkte setzen“ nicht.
 
-Ergebnis:
+Ergebnis: grün. funktioniert alles, es wäre aber gut wenn das feld in dem die planung statt findet optisch etwas von der restlichen routenliste getrennt ist. ich hab ne weile gesucht um die buttons speichern, als neue route speichern, wegpunkte setzen, löetzten entfernen, etc zu finden. das geht optisch etwas unter. → behoben: „Gespeicherte Routen“ ist jetzt eine eigene Karte unter „Route planen“.
 
 ## 8. Einstellungen und die zwei Codes
 
@@ -144,7 +144,7 @@ Ergebnis:
 5. Mit Trail oder Sky diesen Code einmal scannen; das Gerät erscheint unter den Geräten des
    Kontos.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 9. Abgleich mit einer offenen Tour
 
@@ -155,7 +155,7 @@ Ergebnis:
 4. Kommt eine Rückfrage (z. B. „Der Track hat sich in Trail geändert“), steht sie über der offenen
    Tour, nicht versteckt hinter der Liste.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 10. Aussehen
 
@@ -168,7 +168,7 @@ Ergebnis:
    grün. „Löschen“ ist nie grün, sondern rot
    geschrieben.
 
-Ergebnis:
+Ergebnis: grün
 
 ## 11. Ohne Erklärung
 
@@ -176,4 +176,4 @@ Eine zweite Person, die die neue Base noch nicht gesehen hat, ohne vorher etwas 
 sagen: eine Tour ansehen, ein Foto hinzufügen und dieses Foto wieder löschen. Wo hat sie gesucht
 oder gezögert?
 
-Ergebnis:
+Ergebnis: test wird nachgereicht, aktuell ist keine testperson verfügbar
