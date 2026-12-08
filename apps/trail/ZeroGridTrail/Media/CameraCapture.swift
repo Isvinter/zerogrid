@@ -76,7 +76,7 @@ struct FakeCamera: CameraSource {
                         .accessibilityIdentifier("camera-cancel")
                     Spacer()
                     Button("Auslösen") { capture(large ? MediaFakes.largeJPEG() : MediaFakes.jpeg(), [:]) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("camera-shutter")
                 }
                 .padding()

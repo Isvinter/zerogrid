@@ -100,7 +100,7 @@ struct RegionsScreen: View {
                 progress(region.id, download)
             } else if regions.updateAvailable(region.id) {
                 Button("Aktualisieren") { regions.install(region.id) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle())
                     .accessibilityIdentifier("region-update-\(region.id)")
             }
         }
@@ -141,7 +141,7 @@ struct RegionsScreen: View {
                 .foregroundStyle(.secondary)
             HStack {
                 Button("Erneut versuchen") { regions.refresh() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle())
                     .disabled(regions.reading)
                     .accessibilityIdentifier("catalog-retry")
                 openConnections
@@ -159,7 +159,7 @@ struct RegionsScreen: View {
                 .foregroundStyle(.secondary)
             HStack {
                 Button("Erneut versuchen") { regions.refresh() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle())
                     .disabled(regions.reading)
                     .accessibilityIdentifier("server-retry")
                 openConnections
@@ -179,7 +179,7 @@ struct RegionsScreen: View {
                 Spacer()
                 if regions.downloads[entry.id] == nil {
                     Button("Laden") { regions.install(entry.id) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("region-load-\(entry.id)")
                 }
             }
@@ -204,7 +204,7 @@ struct RegionsScreen: View {
                 }
             }
             Button("Abbrechen") { regions.cancel(id) }
-                .buttonStyle(.bordered)
+                .buttonStyle(ZGButtonStyle())
                 .accessibilityIdentifier("region-cancel-\(id)")
         }
     }

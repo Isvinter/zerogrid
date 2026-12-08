@@ -84,7 +84,7 @@ struct TrackDetailView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 56)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ZGButtonStyle(.primary))
             .disabled(tracks.exporting || pointsMissing)
             .accessibilityIdentifier("tour-export")
             if let file = tracks.shareFile {
@@ -92,7 +92,7 @@ struct TrackDetailView: View {
                     Label("Als GPX teilen", systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .accessibilityIdentifier("track-share")
             }
             HStack {
@@ -100,11 +100,11 @@ struct TrackDetailView: View {
                     name = track.summary.name ?? ""
                     renaming = true
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(ZGButtonStyle())
                 .accessibilityIdentifier("track-rename")
                 Spacer()
                 Button("Löschen", role: .destructive) { deleting = true }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle(.danger))
                     .accessibilityIdentifier("track-delete")
             }
         }

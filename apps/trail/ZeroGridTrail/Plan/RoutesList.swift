@@ -25,7 +25,7 @@ struct SaveButtons: View {
                 Text("Speichern")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ZGButtonStyle(.primary))
             .accessibilityIdentifier("route-save")
             Button {
                 name = plan.defaultName
@@ -34,7 +34,7 @@ struct SaveButtons: View {
                 Text("Als neue Route speichern")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(ZGButtonStyle())
             .accessibilityIdentifier("route-save-new")
         }
         // Not while another route is about to be shown or a round of the loaded one is handled.

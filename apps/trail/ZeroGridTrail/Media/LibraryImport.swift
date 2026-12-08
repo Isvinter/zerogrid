@@ -113,7 +113,7 @@ struct FakeImagePicker: ImagePicking {
                         try? MediaFakes.jpeg(color: .systemPurple).write(to: file)
                         done([file])
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ZGButtonStyle(.primary))
                     .accessibilityIdentifier("picker-choose")
                 }
                 .toolbar {

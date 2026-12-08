@@ -15,7 +15,9 @@ struct ZeroGridTrailApp: App {
         WindowGroup {
             // The unit tests run inside the app and bring their own core.
             if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                // The accent of every control, also in the sheets presented from the tree.
                 RootView()
+                    .tint(ZG.Color.accent)
             }
         }
     }

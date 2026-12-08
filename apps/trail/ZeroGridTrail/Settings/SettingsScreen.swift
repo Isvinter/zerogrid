@@ -121,7 +121,7 @@ struct OpenConnectionsButton: View {
 
     var body: some View {
         Button("Verbindungen öffnen", action: action)
-            .buttonStyle(.bordered)
+            .buttonStyle(ZGButtonStyle())
             .accessibilityIdentifier("open-connections")
     }
 }

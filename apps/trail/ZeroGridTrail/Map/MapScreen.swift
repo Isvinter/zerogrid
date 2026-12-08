@@ -165,7 +165,7 @@ private struct StraightLineOffer: View {
                 .font(.callout)
                 .accessibilityIdentifier("route-straight-text")
             Button("Als gerade Linie verbinden") { plan.connectStraight(leg: leg) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .accessibilityIdentifier("route-straight")
         }
         .padding(12)
@@ -184,7 +184,7 @@ private struct NoRegionHint: View {
                 .font(.callout)
                 .accessibilityIdentifier("no-region-hint")
             Button("Regionen laden", action: open)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .accessibilityIdentifier("regions-hint-open")
         }
         .padding(12)
@@ -353,12 +353,12 @@ struct MapModeSwitch: View {
         } label: {
             Label(title, systemImage: symbol)
                 .font(.callout.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Color.primary)
+                .foregroundStyle(selected ? ZG.Color.onAccent : Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .background(selected ? ZG.Color.accent : Color.clear, in: RoundedRectangle(cornerRadius: 10))
         }
         .accessibilityIdentifier("mode-\(mode.rawValue)")
         .accessibilityLabel(label)

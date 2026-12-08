@@ -66,10 +66,10 @@ struct MapToolbar: View {
         Button(action: action) {
             Text(title)
                 .font(.callout.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Color.primary)
+                .foregroundStyle(selected ? ZG.Color.onAccent : Color.primary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .background(selected ? ZG.Color.accent : Color.clear, in: RoundedRectangle(cornerRadius: 10))
         }
         .accessibilityIdentifier(identifier)
         .accessibilityAddTraits(selected ? .isSelected : [])

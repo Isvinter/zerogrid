@@ -15,8 +15,8 @@ private struct PanelBackground<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         if colorScheme == .dark {
             content
-                .background(Color.black, in: shape)
-                .overlay(shape.stroke(Color.white.opacity(0.35), lineWidth: 1))
+                .background(ZG.Color.surface, in: shape)
+                .overlay(shape.stroke(ZG.Color.line, lineWidth: 1))
         } else {
             content.background(.regularMaterial, in: shape)
         }

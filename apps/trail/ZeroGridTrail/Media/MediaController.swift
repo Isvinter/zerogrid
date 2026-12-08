@@ -428,7 +428,7 @@ struct PermissionNotice: View {
                 close()
                 openAppSettings()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ZGButtonStyle(.primary))
             .accessibilityIdentifier("permission-settings")
         }
         .padding(12)

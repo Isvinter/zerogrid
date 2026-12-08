@@ -75,7 +75,7 @@ struct MediaThumbnail: View {
 
     var body: some View {
         ZStack {
-            Color(.secondarySystemFill)
+            ZG.Color.tile
             if let image {
                 Image(uiImage: image)
                     .resizable()

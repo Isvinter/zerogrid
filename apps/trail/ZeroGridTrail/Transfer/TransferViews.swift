@@ -57,7 +57,7 @@ struct SendProgressView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Abbrechen") { transfer.cancel() }
-                .buttonStyle(.bordered)
+                .buttonStyle(ZGButtonStyle())
                 .accessibilityIdentifier("send-cancel")
         }
         .frame(minHeight: 56)
@@ -85,7 +85,7 @@ struct SendTourButton: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .disabled(transfer.sending || transfer.pairing || blocked)
                 .accessibilityIdentifier("tour-send")
             }
@@ -120,7 +120,7 @@ struct SendNewToursButton: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .disabled(transfer.sending || transfer.pairing)
                 .accessibilityIdentifier("tours-send-new")
             }

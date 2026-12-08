@@ -56,13 +56,13 @@ struct RecordingBar: View {
                 Button(recording.paused ? "Weiter" : "Pause") {
                     recording.paused ? recording.resume() : recording.pause()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(ZGButtonStyle())
                 .accessibilityIdentifier("recording-pause")
                 Spacer()
                 throttleMenu
                 Spacer()
                 Button("Beenden") { recording.stop() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle())
                     .accessibilityIdentifier("recording-stop")
             }
         }
@@ -134,12 +134,12 @@ struct ActivityChips: View {
         } label: {
             Text(Activity.name(choice))
                 .font(.callout.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .foregroundStyle(isSelected ? ZG.Color.onAccent : Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .background(
-                    isSelected ? Color.accentColor : Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+                    isSelected ? ZG.Color.accent : ZG.Color.tile, in: RoundedRectangle(cornerRadius: 10))
         }
         .accessibilityIdentifier("activity-\(choice)")
         .accessibilityValue(isSelected ? "gewählt" : "")
@@ -157,7 +157,7 @@ struct StartRecordingPanel: View {
             ActivityChips(selected: recording.lastActivity) { recording.start(activity: $0) }
             HStack {
                 Button("Abbrechen") { recording.cancelStart() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle())
                     .accessibilityIdentifier("start-cancel")
                 Spacer()
             }
@@ -193,22 +193,21 @@ struct SaveTrackPanel: View {
                 }
                 HStack {
                     Button("Abbrechen") { confirmingDiscard = false }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("discard-cancel")
                     Spacer()
                     Button("Verwerfen", role: .destructive) { recording.discard() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
+                        .buttonStyle(ZGButtonStyle(.danger))
                         .accessibilityIdentifier("discard-confirm")
                 }
             } else {
                 HStack {
                     Button("Verwerfen") { confirmingDiscard = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("track-discard")
                     Spacer()
                     Button("Speichern") { recording.save() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("track-save")
                 }
             }
