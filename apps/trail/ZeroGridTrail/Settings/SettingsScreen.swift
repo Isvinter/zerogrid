@@ -40,6 +40,8 @@ struct SettingsScreen: View {
                         AccountView(account: account, scanner: scanner)
                     case .connections:
                         ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
+                    case .mapLook, .navigation, .recording, .tripTiles, .about:
+                        EmptyView()
                     }
                 }
                 .toolbar { doneButton }

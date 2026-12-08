@@ -69,6 +69,11 @@ enum ConnectionState: Equatable {
 enum SettingsPage: Hashable {
     case account
     case connections
+    case mapLook
+    case navigation
+    case recording
+    case tripTiles
+    case about
 }
 
 /// The one scanner of the settings: what it takes and where a code goes.

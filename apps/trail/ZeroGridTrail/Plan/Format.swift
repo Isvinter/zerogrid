@@ -16,6 +16,27 @@ enum Format {
         metres < 1000 ? "\(number(metres, digits: 0)) m" : "\(number(metres / 1000, digits: 2)) km"
     }
 
+    /// The numbers of `distance` and its unit apart: ("850", "m"), ("12,35", "km").
+    static func distanceParts(_ metres: Double) -> (String, String) {
+        metres < 1000 ? (number(metres, digits: 0), "m") : (number(metres / 1000, digits: 2), "km")
+    }
+
+    /// The numbers of `hours` and its unit apart: ("2:05", "h").
+    static func hoursParts(_ seconds: Double) -> (String, String) {
+        let minutes = Int((seconds / 60).rounded())
+        return (String(format: "%d:%02d", minutes / 60, minutes % 60), "h")
+    }
+
+    /// Whole metres as `elevation` writes them, without the unit.
+    static func metresNumber(_ metres: Double) -> String {
+        number(metres, digits: 0)
+    }
+
+    /// A speed in km/h with one decimal, from metres per second: "4,6".
+    static func kmhNumber(_ metresPerSecond: Double) -> String {
+        number(metresPerSecond * 3.6, digits: 1)
+    }
+
     /// A travel time such as "2:05 h".
     static func hours(_ seconds: Double) -> String {
         let minutes = Int((seconds / 60).rounded())
