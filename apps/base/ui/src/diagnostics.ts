@@ -76,6 +76,8 @@ import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
 import { VIEWS, type ViewName } from "./shell";
+import { SIDEBAR_WIDTH_KEY } from "./sidebar-size";
+import { SIDEBAR_DEFAULT, SIDEBAR_MIN } from "./ui-logic";
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -2934,10 +2936,68 @@ const SHELL_RELOAD_KEY = "zerogrid.selftest.shell";
 const visibleSection = () =>
   document.querySelector<HTMLElement>("#sidebar > .view:not([hidden])")?.id.slice("view-".length) ?? null;
 
+const sidebarWidth = (): number => (document.getElementById("sidebar") as HTMLElement).getBoundingClientRect().width;
+
+/** Drags, double-clicks and keys the edge of the sidebar; each entry is `true` or what was seen instead. */
+async function sidebarSelfTest(): Promise<Record<string, unknown>> {
+  const grip = document.getElementById("sidebar-grip");
+  if (!grip) throw new Error('no element "sidebar-grip"');
+  const result: Record<string, unknown> = {};
+  const check = (name: string, seen: unknown, expected: unknown) => {
+    result[name] = seen === expected || { seen, expected };
+  };
+  // The map starts where the sidebar ends (the grip lies over the edge and takes no room).
+  const mapFollows = () =>
+    (document.getElementById("map") as HTMLElement).getBoundingClientRect().left ===
+    (document.getElementById("sidebar") as HTMLElement).getBoundingClientRect().right;
+  const saved = () => localStorage.getItem(SIDEBAR_WIDTH_KEY);
+  const settle = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  check("map_follows_before", mapFollows(), true);
+  drag(grip, 120, 0);
+  await settle();
+  check("sidebar_dragged", sidebarWidth(), SIDEBAR_DEFAULT + 120);
+  check("sidebar_saved", saved(), String(SIDEBAR_DEFAULT + 120));
+  check("map_follows_after", mapFollows(), true);
+  drag(grip, -2000, 0);
+  check("sidebar_min", sidebarWidth(), SIDEBAR_MIN);
+  drag(grip, 5000, 0);
+  check("sidebar_max", sidebarWidth(), Math.max(SIDEBAR_MIN, Math.floor(innerWidth / 2)));
+
+  // Let go over the map, which does not see the mouse while dragging: dragging still ends.
+  drag(grip, -100, 0, { release: false });
+  const during = sidebarWidth();
+  const resizingDuring = document.body.classList.contains("resizing");
+  const map = document.getElementById("map") as HTMLElement;
+  const box = map.getBoundingClientRect();
+  map.dispatchEvent(
+    new MouseEvent("mouseup", { clientX: box.left + 50, clientY: box.top + 50, button: 0, buttons: 0, bubbles: true }),
+  );
+  mouseAt("mousemove", box.left + 200, box.top + 50, 1);
+  check(
+    "drag_released_over_map",
+    resizingDuring && !document.body.classList.contains("resizing") && sidebarWidth() === during,
+    true,
+  );
+
+  doubleClick(grip);
+  check("sidebar_reset", sidebarWidth(), SIDEBAR_DEFAULT);
+  check("sidebar_reset_saved", saved(), String(SIDEBAR_DEFAULT));
+
+  grip.focus();
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  check("key_right", sidebarWidth(), SIDEBAR_DEFAULT + 16);
+  grip.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+  check("key_home", sidebarWidth(), SIDEBAR_DEFAULT);
+  check("grip_role", grip.getAttribute("role"), "separator");
+  return result;
+}
+
 /**
  * Goes through every section of the rail and checks what it shows. First it
  * looks at what Base starts with: fresh, and after loading the page again
- * with the section that earlier versions remembered.
+ * with the section that earlier versions remembered (and a broken saved
+ * sidebar width). Then it resizes the sidebar.
  */
 async function shellSelfTest(view: MapView): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
@@ -2945,7 +3005,10 @@ async function shellSelfTest(view: MapView): Promise<void> {
   const report: Record<string, unknown> = kept === null ? {} : (JSON.parse(kept) as Record<string, unknown>);
   if (kept === null) {
     report.start_view = visibleSection();
+    report.sidebar_default = sidebarWidth();
     localStorage.setItem("zerogrid.base.view", "maps");
+    // The same reload checks that a broken saved width gives the default.
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, "abc");
     sessionStorage.setItem(SHELL_RELOAD_KEY, JSON.stringify(report));
     location.reload();
     return;
@@ -2953,6 +3016,9 @@ async function shellSelfTest(view: MapView): Promise<void> {
   sessionStorage.removeItem(SHELL_RELOAD_KEY);
   try {
     report.start_view_after_old_key = visibleSection();
+    report.sidebar_bad_value = sidebarWidth();
+    const sidebar = await sidebarSelfTest();
+    report.sidebar = sidebar;
     const label = (id: string) => el(id).querySelector<HTMLElement>(".rail-label");
     report.rail_labels = VIEWS.map((v) => label(`rail-${v}`)?.textContent ?? "");
     // Each name on one line, whole: "Einstellungen" is shortened where it would not fit.
@@ -3024,6 +3090,9 @@ async function shellSelfTest(view: MapView): Promise<void> {
       report.rail_account_hidden === true &&
       report.account_menu_gone === true &&
       report.pressed_colour_ok === true &&
+      report.sidebar_default === SIDEBAR_DEFAULT &&
+      report.sidebar_bad_value === SIDEBAR_DEFAULT &&
+      Object.values(sidebar).every((v) => v === true) &&
       ownership.every((key) => report[key] === true) &&
       Object.values(views).every((v) => v.shown && v.pressed === "true" && v.title !== "" && v.layout_problems.length === 0);
   } catch (e) {

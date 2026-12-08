@@ -9,6 +9,8 @@ test("clampSidebar", () => {
   assert.equal(clampSidebar(400, 500), 280);
   assert.equal(clampSidebar(NaN, 1600), 340);
   assert.equal(clampSidebar(412.6, 1600), 413);
+  assert.equal(clampSidebar(400, NaN), 280);
+  assert.equal(clampSidebar(400, 0), 280);
 });
 
 test("parseSidebar", () => {

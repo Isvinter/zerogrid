@@ -4,8 +4,12 @@
 export const SIDEBAR_DEFAULT = 340;
 export const SIDEBAR_MIN = 280;
 
-/** Whole pixels, at least SIDEBAR_MIN, at most half the window (but never below the minimum). */
+/**
+ * Whole pixels, at least SIDEBAR_MIN, at most half the window (but never below
+ * the minimum). A window without a usable width gives the minimum.
+ */
 export function clampSidebar(wanted: number, windowWidth: number): number {
+  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return SIDEBAR_MIN;
   const w = Number.isFinite(wanted) ? wanted : SIDEBAR_DEFAULT;
   const max = Math.max(SIDEBAR_MIN, Math.floor(windowWidth / 2));
   return Math.min(max, Math.max(SIDEBAR_MIN, Math.round(w)));

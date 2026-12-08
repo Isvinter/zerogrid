@@ -12,6 +12,8 @@ export const de = {
   "nav.maps": "Karten",
   "nav.settings": "Einstellungen",
   "nav.settings.short": "Einstell.",
+  "sidebar.resize": "Breite der Seitenleiste",
+  "sidebar.resize.hint": "Ziehen ändert die Breite, Doppelklick setzt sie zurück",
   "title.plan": "Planen",
   "title.tours": "Touren",
   "title.maps": "Karten",

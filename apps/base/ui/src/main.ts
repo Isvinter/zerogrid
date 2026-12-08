@@ -39,6 +39,7 @@ import { AccountGate, AccountPanel, askAccount } from "./account";
 import { ToursPanel } from "./tours";
 import { SyncStatusLine } from "./sync";
 import { SettingsOverview } from "./settings";
+import { SidebarSize } from "./sidebar-size";
 import "./design/tokens.css";
 import "./design/components.css";
 import "./style.css";
@@ -46,6 +47,7 @@ import "./style.css";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const view = new MapView("map");
+new SidebarSize($("sidebar"), $("sidebar-grip"), () => view.resize());
 const shell = new Shell(
   (section) => {
     const area = parentOf(section);
