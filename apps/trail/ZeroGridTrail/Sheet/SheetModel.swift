@@ -68,13 +68,19 @@ enum SheetLayout {
         selected && !overTour
     }
 
+    /// The height of the half step: a little under half the screen. A height of its own and not
+    /// `.medium`, whose height iOS decides: the row above the sheet must know where its edge is.
+    static func halfHeight(screenHeight: CGFloat) -> CGFloat {
+        (screenHeight * 0.45).rounded()
+    }
+
     /// Distance from the bottom of the screen to the lower edge of what sits above the sheet.
-    /// A height detent does not count the bottom safe area, so the lower step stands
-    /// `safeAreaBottom` higher than its height; the half step is measured from the screen edge.
-    static func bottomInset(step: SheetStep, containerHeight: CGFloat, safeAreaBottom: CGFloat) -> CGFloat {
+    /// A height detent does not count the bottom safe area, so a step stands `safeAreaBottom`
+    /// higher than its height.
+    static func bottomInset(step: SheetStep, halfHeight: CGFloat, safeAreaBottom: CGFloat) -> CGFloat {
         switch step {
         case .collapsed: return collapsedHeight + 10 + safeAreaBottom
-        case .half, .full: return containerHeight / 2 + 10
+        case .half, .full: return halfHeight + 10 + safeAreaBottom
         }
     }
 
@@ -97,7 +103,18 @@ final class SheetModel: ObservableObject {
     @Published private(set) var overTour = false
 
     static let collapsed = PresentationDetent.height(SheetLayout.collapsedHeight)
-    static let detents: Set<PresentationDetent> = [collapsed, .medium, .large]
+    /// The height of the half step; the map sets it from the screen before the sheet gets there.
+    @Published private(set) var halfHeight = SheetLayout.halfHeight(screenHeight: 844)
+
+    var halfDetent: PresentationDetent { .height(halfHeight) }
+    var detents: Set<PresentationDetent> { [Self.collapsed, halfDetent, .large] }
+
+    /// Fits the half step to the screen; not while the sheet stands there.
+    func setScreenHeight(_ height: CGFloat) {
+        let new = SheetLayout.halfHeight(screenHeight: height)
+        guard new != halfHeight, step != .half else { return }
+        halfHeight = new
+    }
 
     init(detent: PresentationDetent = SheetModel.collapsed) {
         self.detent = detent
@@ -105,7 +122,7 @@ final class SheetModel: ObservableObject {
 
     var step: SheetStep {
         if detent == .large { return .full }
-        if detent == .medium { return .half }
+        if detent == halfDetent { return .half }
         return .collapsed
     }
 

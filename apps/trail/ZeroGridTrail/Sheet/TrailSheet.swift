@@ -86,7 +86,7 @@ struct TrailSheet: View {
                 if !sheet.overTour { sheet.open(.tours) }
             } else {
                 sheet.showTour()
-                sheet.detent = .medium
+                sheet.detent = sheet.halfDetent
             }
         }
     }

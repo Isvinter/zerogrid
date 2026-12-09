@@ -141,9 +141,14 @@ struct MapScreen: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, SheetLayout.bottomInset(
-                        step: sheet.step, containerHeight: geometry.size.height, safeAreaBottom: safeAreaBottom))
+                        step: sheet.step, halfHeight: sheet.halfHeight, safeAreaBottom: safeAreaBottom))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .animation(.easeOut(duration: 0.2), value: sheet.step)
+                    // This reader reaches the bottom edge, not the top: the screen is it and the top inset.
+                    .onAppear { sheet.setScreenHeight(geometry.size.height + outer.safeAreaInsets.top) }
+                    .onChange(of: geometry.size.height) { height in
+                        sheet.setScreenHeight(height + outer.safeAreaInsets.top)
+                    }
                 }
                 .ignoresSafeArea(edges: .bottom)
             }
@@ -174,8 +179,8 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller)
-                .presentationDetents(SheetModel.detents, selection: $sheet.detent)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationDetents(sheet.detents, selection: $sheet.detent)
+                .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled()
                 .preferredColorScheme(controller.dark ? .dark : .light)

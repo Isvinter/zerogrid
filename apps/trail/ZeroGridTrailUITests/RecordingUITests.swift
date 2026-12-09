@@ -185,6 +185,26 @@ final class RecordingUITests: XCTestCase {
         app.waitForStatus("rest over") { $0.values["resting"] == "0" }
     }
 
+    /// Foto · Sprachnotiz · Text and the location button sit above the sheet, at the lower and
+    /// at the half step; at the half step they were once covered by it.
+    func testMediaRowAboveTheSheet() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.startRecording()
+        let grabber = app.buttons["Sheet Grabber"]
+        for step in [SheetStepName.collapsed, .half] {
+            app.raiseSheet(to: step)
+            XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+            // Once the sheet and the row have settled.
+            Thread.sleep(forTimeInterval: 1)
+            for id in ["media-photo", "media-voice", "media-text", "center-location"] {
+                let button = app.buttons[id]
+                XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+                XCTAssertLessThanOrEqual(button.frame.maxY, grabber.frame.minY, "\(id) at \(step.rawValue)")
+            }
+        }
+    }
+
     /// With "Aus" on the page "Aufzeichnung" the rest is told without throttling.
     func testRestWithoutThrottling() {
         let app = XCUIApplication.replaying("rest", arguments: ["-replaySpeed", "20"])

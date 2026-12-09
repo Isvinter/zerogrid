@@ -90,10 +90,12 @@ final class LocationUITests: XCTestCase {
 
         // Off screen the compass stops; back on screen the cone comes again.
         // The home button leaves the app in front in the iOS 27 simulator; another app does not.
-        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
-        let left = Date().addingTimeInterval(10)
-        while app.state == .runningForeground && Date() < left { Thread.sleep(forTimeInterval: 0.3) }
-        XCTAssertNotEqual(app.state, .runningForeground)
+        // The state of this app is not asked: there it sometimes stays "runningForeground"
+        // while the other app is plainly in front.
+        let other = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        other.activate()
+        XCTAssertTrue(other.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
         app.activate()
         app.waitForStatus("cone drawn again") { $0.values["heading"] == "120" }
         app.terminate()

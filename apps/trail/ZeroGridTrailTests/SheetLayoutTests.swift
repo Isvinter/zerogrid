@@ -35,17 +35,30 @@ final class SheetLayoutTests: XCTestCase {
     }
 
     func testBottomInset() {
-        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, containerHeight: 844, safeAreaBottom: 0), 142)
-        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, containerHeight: 844, safeAreaBottom: 34), 176)
-        XCTAssertEqual(SheetLayout.bottomInset(step: .half, containerHeight: 844, safeAreaBottom: 0), 432)
-        XCTAssertEqual(SheetLayout.bottomInset(step: .half, containerHeight: 844, safeAreaBottom: 34), 432)
-        XCTAssertEqual(SheetLayout.bottomInset(step: .full, containerHeight: 844, safeAreaBottom: 34), 432)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, halfHeight: 380, safeAreaBottom: 0), 142)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, halfHeight: 380, safeAreaBottom: 34), 176)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .half, halfHeight: 380, safeAreaBottom: 0), 390)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .half, halfHeight: 380, safeAreaBottom: 34), 424)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .full, halfHeight: 380, safeAreaBottom: 34), 424)
+    }
+
+    func testHalfHeightFollowsTheScreen() {
+        XCTAssertEqual(SheetLayout.halfHeight(screenHeight: 926), 417)
+        XCTAssertEqual(SheetLayout.halfHeight(screenHeight: 667), 300)
+        let model = SheetModel()
+        model.setScreenHeight(926)
+        XCTAssertEqual(model.halfHeight, 417)
+        model.detent = model.halfDetent
+        XCTAssertEqual(model.step, .half)
+        // Not while the sheet stands at the half step: it would fall out of its detents.
+        model.setScreenHeight(667)
+        XCTAssertEqual(model.halfHeight, 417)
     }
 
     func testStepFollowsTheDetent() {
         let model = SheetModel()
         XCTAssertEqual(model.step, .collapsed)
-        model.detent = .medium
+        model.detent = model.halfDetent
         XCTAssertEqual(model.step, .half)
         model.detent = .large
         XCTAssertEqual(model.step, .full)
@@ -84,7 +97,7 @@ final class SheetLayoutTests: XCTestCase {
         XCTAssertFalse(model.overTour)
         model.openSettings(.connections)
         XCTAssertTrue(model.overTour)
-        model.detent = .medium
+        model.detent = model.halfDetent
         XCTAssertFalse(model.overTour)
 
         model.open(.maps)
