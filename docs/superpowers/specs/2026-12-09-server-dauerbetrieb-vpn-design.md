@@ -1,6 +1,6 @@
 # Server im Dauerbetrieb und Zugang von unterwegs (VPN)
 
-Stand: 2026-12-09 · Entwurf zur Freigabe
+Stand: 2026-12-09 · vom Nutzer freigegeben und umgesetzt; Abweichungen stehen am Ende
 
 Adressen und Namen in diesem Dokument sind Beispiele (`192.0.2.45` für den Rechner im
 Heimnetz, `zuhause.example.org` für den festen Namen). Die echten Werte, alle Schlüssel und
@@ -158,3 +158,15 @@ Die eine Adresse geht trotzdem durch den Tunnel (wird geprüft, wenn sich die Ge
 6. Der alte Datenordner auf dem Entwicklungsrechner bleibt als Sicherung liegen, bis der
    Nutzer ihn löscht.
 7. Port 51820/UDP für WireGuard, Netz `10.8.0.0/24`.
+
+## Beim Umsetzen geändert (2026-12-09)
+
+- **DynDNS bei dynv6 statt deSEC:** deSEC nahm keine neuen Namen unter `dedyn.io` an. Die
+  öffentliche Adresse fragt das Skript weiter bei `checkipv4.dedyn.io` ab.
+- **Der Rechner hängt am Kabel** (USB-LAN), nicht im WLAN; der Punkt „Stromsparmodus des WLANs“
+  entfällt.
+- **Die Annahme zum Umzug war falsch:** Ein Konto hängt in jeder App an der Adresse, unter der
+  es angemeldet wurde (der Zugang geht nur an diese Adresse). Nach dem Wechsel der Adresse
+  blieb jede App scheinbar angemeldet, glich aber nicht ab. Jedes Gerät musste sich einmal neu
+  anmelden; Touren und Stand blieben. Der Weg steht im README („Der Server zieht um“). Ein
+  eigener Schritt „Server ist umgezogen“ in den Apps wäre eine spätere Verbesserung.

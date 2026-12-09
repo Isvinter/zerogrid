@@ -801,6 +801,15 @@ Konsequenzen schon jetzt:
 > (45 % des Bildschirms). Offen: das Querformat (das Blatt verdeckt dort die Karte, wie schon
 > zuvor) und die Bedienung durch eine zweite Person. Ergebnis:
 > `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
+>
+> **Stand (2026-12-09, Server im Dauerbetrieb):** Der Server läuft dauerhaft auf einem eigenen
+> Rechner zu Hause (Debian 13, systemd) und ist von unterwegs über ein eigenes WireGuard
+> erreichbar: eine Adresse für zu Hause und unterwegs, nur der Server ist durch den Tunnel
+> erreichbar, DynDNS-Name, Firewall, tägliche Sicherung von `data`. Vorlagen in
+> `apps/server/deploy/`, Anleitung im README („Dauerbetrieb zu Hause mit VPN“), Entwurf
+> `docs/superpowers/specs/2026-12-09-server-dauerbetrieb-vpn-design.md`, Ergebnis
+> `docs/superpowers/plans/2026-12-09-ergebnis-server-vpn.md`. Kein Code des Servers oder der
+> Apps hat sich geändert.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

@@ -1,0 +1,45 @@
+#!/usr/sbin/nft -f
+# Firewall of the machine that runs zerogrid-server behind WireGuard.
+# Copy to /etc/nftables.conf, set LAN to the home network, then
+# `systemctl enable --now nftables`. Try it with a timed way back first
+# (see the README): a mistake here locks SSH out.
+
+define LAN = 192.0.2.0/24   # the home network
+define VPN_PORT = 51820     # WireGuard, the only port open to the internet
+define SERVER_PORT = 8770   # zerogrid-server
+
+flush ruleset
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iif "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+
+        # Needed for the network itself: ping, neighbour discovery, address assignment.
+        meta l4proto { icmp, ipv6-icmp } accept
+        udp dport 68 accept
+        udp dport 546 ip6 saddr fe80::/10 accept
+
+        # Administration only from the home network.
+        tcp dport 22 ip saddr $LAN accept
+        tcp dport 22 ip6 saddr fe80::/10 accept
+
+        # The server: from the home network directly, from outside through the tunnel.
+        tcp dport $SERVER_PORT ip saddr $LAN accept
+        tcp dport $SERVER_PORT iifname "wg0" accept
+
+        udp dport $VPN_PORT accept
+    }
+
+    # The machine is no router: devices in the tunnel reach it, not the home network.
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
