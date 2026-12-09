@@ -1,6 +1,6 @@
 # Mit Konto zählt der Abgleich, nicht das Senden
 
-Stand: 2026-12-09 · Entwurf zur Freigabe (kleine Änderung)
+Stand: 2026-12-09 · vom Nutzer freigegeben (kleine Änderung)
 
 ## Worum es geht
 
@@ -58,3 +58,18 @@ wie heute.
 - **Sky (JavaScript):** Flugliste und Zähler; die Regel in `ui/logic.js` mit `node --test`, dazu
   der Desktop-Selbsttest mit Konto.
 - README an den betroffenen Stellen.
+
+## Stand der Umsetzung (2026-12-09)
+
+- **Sky:** gebaut; die Regel (`SkyLogic.sendView`) mit `node --test` geprüft, der
+  Desktop-Selbsttest mit Kopplung und Konto läuft ohne Skriptfehler durch. Er koppelt und meldet
+  sich aber nacheinander an: Die Liste mit Kopplung **und** Konto zugleich hat noch niemand in der
+  laufenden App gesehen. Kein iOS-Build.
+- **Trail:** unter Linux geschrieben, nie gebaut; geprüft sind die Syntax (`swiftc -parse`) und
+  die Regel `SendRule` in einer Probe-Datei. Unit-Tests `SendRuleTests` sind geschrieben, nicht
+  gelaufen. Ein UI-Test mit Konto fehlt (die UI-Tests haben keinen Server mit Konten).
+- **Am Mac und iPhone zu prüfen:** `apps/trail/scripts/test.sh` (der Kern ist unverändert, kein
+  `build-core.sh` nötig); mit Konto: keine Tour zeigt „nicht gesendet“, über der Liste steht kein
+  „Neue an Base senden“, die aufgeklappte Zeile hat nur „Ansehen“ und „Löschen“, in der Tour
+  steht „Direkt an Base senden“ neutral und nur bei gekoppeltem Trail, und es sendet wie zuvor;
+  in Sky dasselbe auf der Seite „Flüge“. Ohne Konto (oder abgemeldet): alles wie bisher.

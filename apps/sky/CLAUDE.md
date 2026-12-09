@@ -317,7 +317,10 @@ alle Flüge mit erkanntem Start, die noch nicht gesendet sind (der Knopf steht n
 gekoppelt ist; mit Konto steht darunter „Server: <Stand des Abgleichs>“, ohne Base und ohne Konto
 ein Satz mit „Verbindungen öffnen“); „An Base senden“ in der aufgeklappten Zeile sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (Base
-fragt dann). Je Flug steht der Status („nicht gesendet“, „gesendet“, „In Base bestätigen“,
+fragt dann). Gleicht ein Konto einen Flug mit dem Server ab, zählt der Abgleich
+(`SkyLogic.sendView`): kein „nicht gesendet“, der Flug zählt nicht für „Neue an Base senden“
+(mit Konto ist der Knopf weg, solange nichts wartet), und der Knopf in der Zeile heißt „Direkt
+an Base senden“. Je Flug steht sonst der Status („nicht gesendet“, „gesendet“, „In Base bestätigen“,
 „In Base gelöscht“, „kann nicht gesendet werden“), beim Öffnen der Seite und danach alle 5 s,
 solange sie offen ist, fragt Sky Base nach Flügen, die dort auf eine Antwort warten
 (`refresh_flight_transfers`). Bevor Base als nicht erreichbar gilt, versucht Sky es nach

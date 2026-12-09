@@ -956,24 +956,38 @@ function transferElements(fileName) {
     status.textContent = "kann nicht gesendet werden";
     return [status];
   }
+  const view = SkyLogic.sendView(transfer, flightSyncState(fileName));
   status.textContent = SEND_STATUS[transfer.status] ?? transfer.status;
   const send = document.createElement("button");
   send.className = "button";
-  send.textContent = "An Base senden";
+  send.textContent = view.title;
   send.dataset.whileSending = "locked";
   send.dataset.whileRunning = "locked";
   send.addEventListener("click", () => sendFlights([fileName], false));
-  return [status, send];
+  return [view.showStatus ? status : undefined, send];
+}
+
+/** The mark of the synchronisation of a flight; undefined without an account. */
+function flightSyncState(fileName) {
+  return syncInfo?.account ? syncStates.get(fileName) : undefined;
+}
+
+/** The flights "Neue an Base senden" sends: not those the account synchronises. */
+function sendBatch() {
+  return [...transfers.values()].filter(
+    (transfer) => SkyLogic.sendView(transfer, flightSyncState(transfer.file_name)).inBatch,
+  );
 }
 
 /** Enables and labels the buttons for the current pairing, flight list and send. */
 function showSendState() {
-  const batch = [...transfers.values()].filter((transfer) => transfer.in_batch).length;
+  const batch = sendBatch().length;
   // With Base: the button. With an account: how the synchronisation stands. With
-  // neither: where to set one up.
+  // neither: where to set one up. With both the button shows only while a flight
+  // waits that the account does not synchronise.
   const account = Boolean(syncInfo?.account) && !claimOpen;
   const sendNew = $("send-new");
-  sendNew.hidden = pairedBase === null;
+  sendNew.hidden = pairedBase === null || (account && batch === 0);
   sendNew.textContent = `Neue an Base senden (${batch})`;
   sendNew.disabled = running || sending || batch === 0;
   $("flights-sync").hidden = !account;
@@ -1082,7 +1096,7 @@ $("flights-open-connections").addEventListener("click", () => {
 });
 
 $("send-new").addEventListener("click", () => {
-  const batch = [...transfers.values()].filter((transfer) => transfer.in_batch);
+  const batch = sendBatch();
   sendFlights(
     batch.map((transfer) => transfer.file_name),
     true,
@@ -1644,7 +1658,7 @@ async function loadSyncStates() {
 
 /** The mark of a flight in the list, and the explanation of "nicht abgeglichen". */
 function syncMark(flight) {
-  const state = syncInfo?.account ? syncStates.get(flight.fileName) : undefined;
+  const state = flightSyncState(flight.fileName);
   if (!state) return [];
   const mark = document.createElement("span");
   mark.className = "flight-sync";

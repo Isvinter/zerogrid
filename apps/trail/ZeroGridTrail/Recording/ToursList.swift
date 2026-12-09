@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// "Touren": the recorded tours, newest first. A tap opens a row with
-/// "Ansehen", "An Base senden" and "Löschen".
+/// "Ansehen", "An Base senden" and "Löschen"; a tour an account synchronises
+/// has no "An Base senden" here (`SendRule`).
 struct ToursList: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var transfer: TransferController
@@ -66,15 +67,17 @@ struct ToursList: View {
                     .accessibilityIdentifier("track-open-\(number)")
                 // The list does not know whether the points of a tour of the account are
                 // here yet; for one whose are not, the core refuses and says so.
-                Button("An Base senden") { transfer.sendTapped(track) }
-                    .disabled(transfer.sendLocked)
-                    .accessibilityIdentifier("track-send-\(number)")
+                if SendRule.sendsFromRow(sync: track.sync) {
+                    Button("An Base senden") { transfer.sendTapped(track) }
+                        .disabled(transfer.sendLocked)
+                        .accessibilityIdentifier("track-send-\(number)")
+                }
                 Button("Löschen") { deleting = track }
                     .buttonStyle(ZGButtonStyle(.danger, compact: true))
                     .accessibilityIdentifier("track-delete-\(number)")
             }
             HStack(spacing: 8) {
-                TransferStatusLabel(transfer: transfer, trackId: track.id)
+                TransferStatusLabel(transfer: transfer, trackId: track.id, sync: track.sync)
                 SyncBadge(state: track.sync, trackId: track.id)
             }
             if transfer.sendingTrack == track.id {

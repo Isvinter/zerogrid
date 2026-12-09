@@ -143,3 +143,38 @@ test("reset per page", () => {
   assert.notEqual(L.resetPage("nothing", current, SETTINGS), current);
   assert.equal(JSON.stringify(current), before);
 });
+
+test("sendView: a flight without an account keeps the direct send as it is", () => {
+  for (const status of ["not_sent", "sent", "confirm_in_base", "deleted_in_base"]) {
+    assert.deepEqual(L.sendView({ status, in_batch: true }, undefined), {
+      showStatus: true,
+      inBatch: true,
+      title: "An Base senden",
+    });
+  }
+  assert.equal(L.sendView({ status: "sent", in_batch: false }, undefined).inBatch, false);
+});
+
+test("sendView: a flight the account does not synchronise counts as without account", () => {
+  assert.deepEqual(L.sendView({ status: "not_sent", in_batch: true }, "not_synced"), {
+    showStatus: true,
+    inBatch: true,
+    title: "An Base senden",
+  });
+});
+
+test("sendView: a synchronised flight is not 'nicht gesendet' and leaves the batch", () => {
+  for (const sync of ["synced", "waiting", "problem"]) {
+    assert.deepEqual(L.sendView({ status: "not_sent", in_batch: true }, sync), {
+      showStatus: false,
+      inBatch: false,
+      title: "Direkt an Base senden",
+    });
+  }
+});
+
+test("sendView: what a direct send left behind stays visible", () => {
+  for (const status of ["sent", "confirm_in_base", "deleted_in_base"]) {
+    assert.equal(L.sendView({ status, in_batch: false }, "synced").showStatus, true);
+  }
+});
