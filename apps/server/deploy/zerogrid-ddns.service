@@ -1,0 +1,8 @@
+[Unit]
+Description=Report this connection's address to dynv6
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zerogrid-ddns

@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up the account data of zerogrid-server
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zerogrid-backup

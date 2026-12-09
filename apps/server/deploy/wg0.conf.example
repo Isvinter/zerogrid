@@ -1,0 +1,6 @@
+# /etc/wireguard/wg0.conf of the machine that runs zerogrid-server (mode 0600).
+# Devices are added below by zerogrid-vpn-peer; do not edit their blocks by hand.
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <output of: wg genkey>

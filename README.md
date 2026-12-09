@@ -620,6 +620,87 @@ einer Uhr in der Vergangenheit, und der Sprung beim Stellen der Uhr ließe erset
 sofort statt nach `keep_old_hours` löschen und offene Uploads veraltet aussehen. Bis die Uhr
 wirklich gestellt ist, wartet systemd nur mit `sudo systemctl enable systemd-time-wait-sync`.
 
+### Dauerbetrieb zu Hause mit VPN
+
+So läuft der Server dauerhaft auf einem eigenen Rechner (Debian) und ist von unterwegs über ein
+eigenes WireGuard erreichbar. Die Vorlagen liegen in `apps/server/deploy/`; Adressen und Namen
+darin sind Beispiele (`192.0.2.45` für den Rechner im Heimnetz, `zuhause.example.org`).
+
+**Eine Adresse für überall.** Der Server lauscht auf der Heimnetz-Adresse des Rechners
+(`listen = "192.0.2.45:8770"`, `public_url` dieselbe). Die Zugänge der Geräte leiten genau diese
+eine Adresse durch den Tunnel; zu Hause geht sie direkt. In Trail, Sky und Base steht deshalb
+immer `192.0.2.45:8770`. Der Rechner leitet nichts weiter: Über das VPN erreicht man ihn, nicht
+das Heimnetz.
+
+1. **Pakete:** `sudo apt install wireguard-tools qrencode curl rsync unattended-upgrades nftables`.
+2. **Nicht einschlafen:** `logind-zerogrid.conf` nach `/etc/systemd/logind.conf.d/zerogrid.conf`
+   (Zuklappen tut nichts), `sudo systemctl mask sleep.target suspend.target hibernate.target
+   hybrid-sleep.target`, `sudo systemctl enable systemd-time-wait-sync`.
+3. **Server** wie unter [Starten](#starten).
+4. **WireGuard:** `/etc/wireguard/wg0.conf` nach `wg0.conf.example` (Modus 0600, eigener
+   Schlüssel aus `wg genkey`), `sudo systemctl enable --now wg-quick@wg0`. Dazu
+   `/etc/zerogrid/vpn.env` (Modus 0600):
+
+   ```
+   VPN_TARGET=192.0.2.45
+   VPN_ENDPOINT=zuhause.example.org:51820
+   VPN_NET=10.8.0
+   ```
+
+5. **Firewall:** `nftables.conf.example` nach `/etc/nftables.conf`, `LAN` anpassen. Erst mit
+   Rücknahme ausprobieren, sonst sperrt ein Fehler SSH aus:
+
+   ```bash
+   sudo systemd-run --unit=fw-rollback --on-active=4min /usr/sbin/nft flush ruleset
+   sudo nft -f /etc/nftables.conf
+   # in einem neuen Terminal: klappt SSH noch? Dann:
+   sudo systemctl stop fw-rollback.timer && sudo systemctl enable nftables
+   ```
+
+   Offen sind danach: SSH und Port 8770 aus dem Heimnetz, Port 8770 aus dem Tunnel, UDP 51820
+   von überall.
+6. **Fester Name:** Die öffentliche Adresse eines Anschlusses wechselt; ein DynDNS-Name folgt
+   ihr. Die Vorlage meldet sie an [dynv6](https://dynv6.com) (Konto anlegen, **E-Mail-Adresse
+   bestätigen**, sonst wird der Name nicht veröffentlicht; eine Zone anlegen, IPv4 und IPv6 leer
+   lassen). `/etc/zerogrid/ddns.env` (Modus 0600) mit `DDNS_NAME=<Zone>` und `DDNS_TOKEN=<HTTP
+   Token>`; `zerogrid-ddns.sh` nach `/usr/local/sbin/zerogrid-ddns`, Unit und Timer nach
+   `/etc/systemd/system/`, `sudo systemctl enable --now zerogrid-ddns.timer`. Gemeldet wird nur
+   bei geänderter Adresse und einmal am Tag.
+7. **Router:** UDP 51820 auf den Rechner freigeben. Sonst nichts.
+8. **Sicherung:** `zerogrid-backup.sh` nach `/usr/local/sbin/zerogrid-backup`, Unit und Timer
+   nach `/etc/systemd/system/`, `sudo systemctl enable --now zerogrid-backup.timer`. Täglich um
+   03:30 steht der Server kurz, `data` wird nach `/var/backups/zerogrid/data-<Datum>.tar`
+   kopiert, sieben Tage bleiben liegen. Zurückspielen: Server stoppen, `data` durch den Inhalt
+   des Archivs ersetzen (Besitzer `zerogrid`), Server starten.
+
+**Geräte zulassen und sperren** (`zerogrid-vpn-peer` nach `/usr/local/sbin/`, als root):
+
+```bash
+sudo zerogrid-vpn-peer add iphone-alex    # legt den Zugang an und zeigt ihn als QR-Code
+sudo zerogrid-vpn-peer show iphone-alex   # QR-Code noch einmal
+sudo zerogrid-vpn-peer file laptop-alex   # als Text, für `wg-quick` auf einem Rechner
+sudo zerogrid-vpn-peer list
+sudo zerogrid-vpn-peer remove iphone-alex # sperrt das Gerät sofort
+```
+
+Auf dem iPhone: WireGuard-App, „Aus QR-Code erstellen“, dann im Tunnel „Bei Bedarf aktivieren“
+für Mobilfunk und für WLAN „außer“ dem heimischen WLAN. So ist das VPN zu Hause aus und
+unterwegs von selbst an. Die Schlüssel der Geräte liegen unter `/etc/wireguard/peers/`, nur für
+root lesbar.
+
+**Der Server zieht um** (andere Adresse, derselbe Ordner `data`): Die Konten in den Apps hängen
+an der Adresse, unter der sie angemeldet wurden. Nach dem Eintragen der neuen Adresse zeigt eine
+App das Konto weiter an, gleicht aber nicht ab („Dieses Konto gehört zu einem anderen Server.“).
+Jedes Gerät meldet sich einmal neu an; Touren und Stand bleiben:
+
+- Base: „Konto → Abmelden“, dann **„Anderes Konto anmelden“** mit Anmeldename und Passwort (das
+  eigene Konto in der Liste anzutippen öffnet es nur auf dem Rechner).
+- Trail: **nicht** abmelden (das löscht die Touren vom iPhone), sondern den Code aus Base
+  („Konto → Gerät hinzufügen“) scannen.
+- Sky: unter „Konto“ neu anmelden.
+
+Die alten Einträge der Geräte am Server lassen sich danach in Base unter „Konto“ entfernen.
+
 ### Konten
 
 Mit dem Eintrag `data` richtet der Server Konten und den Abgleich der Touren, Routen und Flüge ein;
