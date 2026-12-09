@@ -73,3 +73,20 @@ wie heute.
   „Neue an Base senden“, die aufgeklappte Zeile hat nur „Ansehen“ und „Löschen“, in der Tour
   steht „Direkt an Base senden“ neutral und nur bei gekoppeltem Trail, und es sendet wie zuvor;
   in Sky dasselbe auf der Seite „Flüge“. Ohne Konto (oder abgemeldet): alles wie bisher.
+
+## Ergebnis am Mac und iPhone (2026-12-10)
+
+- **Trail:** am Mac gebaut. `apps/trail/scripts/test.sh`: alle 224 Unit-Tests grün, darunter
+  die vier `SendRuleTests`; von 105 UI-Tests im ersten Lauf 103 grün. `testHeadingCone` und
+  `testSlopeOpacityDrag` waren in der Wiederholung grün. `RecordingUITests.testSwitchActivityInBar`
+  scheitert ab und zu (Wartezeit 5 s für „Wandern ▾“), auf dem Branch in zwei von vier Läufen,
+  auf `main` in einem Lauf grün. Er ist schon in `2026-12-08-ergebnis-ui-trail-mac.md` als
+  wackelig vermerkt, und diese Änderung berührt die Aufnahme nicht. Als Update über die
+  installierte App aufs iPhone gebracht.
+- **Sky:** `node --test` auch am Mac grün (13 Tests). iOS-Build (`cargo tauri ios build --debug`)
+  als Update aufs iPhone gebracht.
+- **Am iPhone, Server auf dem Surface (Dauerbetrieb):** In Trail und Sky (Seite „Flüge“) mit
+  Konto **und** Kopplung zugleich: kein „nicht gesendet“, kein Sammelknopf, in der Zeile nur
+  „Ansehen“ und „Löschen“ (Trail) bzw. „Direkt an Base senden“ neutral in der Zeile (Sky). In
+  der Tour steht „Direkt an Base senden“ neutral und nur bei Kopplung (Trail), und es sendet wie
+  zuvor. Ohne Konto ist alles wie bisher. Alle Prüfungen sind bestanden.
