@@ -796,9 +796,11 @@ Konsequenzen schon jetzt:
 > Reihe über dem Blatt; Einstellungen als Übersicht mit sieben Seiten, darunter die Wahl der
 > Kacheln; ein Kegel am Standortpunkt aus dem Kompass; eine eigene Kamera, die nach einem Foto
 > offen bleibt (Zoomstufen, Frontkamera). Im Kern neu: `trip_status` (Zähler, Tempo, Höhe und Rest
-> bis zum Ziel für die Kacheln). Kein Schema, kein Protokoll. **Der Swift-Code ist unter Linux
-> geschrieben und noch nie gebaut;** Übergabe für den ersten Build und die Prüfliste am iPhone:
-> `docs/superpowers/plans/2026-12-08-uebergabe-ui-trail-mac.md`.
+> bis zum Ziel für die Kacheln). Kein Schema, kein Protokoll. Am 2026-12-09 am Mac gebaut und am
+> iPhone geprüft: alle zehn Prüfungen bestanden, die halbe Stufe hat seitdem eine eigene Höhe
+> (45 % des Bildschirms). Offen: das Querformat (das Blatt verdeckt dort die Karte, wie schon
+> zuvor) und die Bedienung durch eine zweite Person. Ergebnis:
+> `docs/superpowers/plans/2026-12-08-ergebnis-ui-trail-mac.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger
