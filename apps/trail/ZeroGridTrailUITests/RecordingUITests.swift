@@ -189,11 +189,13 @@ final class RecordingUITests: XCTestCase {
     func testRestWithoutThrottling() {
         let app = XCUIApplication.replaying("rest", arguments: ["-replaySpeed", "20"])
         app.waitForStatus("map rendered") { $0.rendered }
-        app.startRecording()
+        // Chosen before the start: the rest of the replay begins about 15 s after it, sooner
+        // than the way to the settings and back takes.
         app.openSettingsPage("recording")
         app.buttons["rest-throttle"].tap()
         app.buttons["Aus"].tap()
         app.lowerSheet()
+        app.startRecording()
         app.raiseSheet(to: .half)
         let hint = app.staticTexts["rest-hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 40))

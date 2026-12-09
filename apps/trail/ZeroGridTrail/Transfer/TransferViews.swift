@@ -86,6 +86,8 @@ struct SendTourButton: View {
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
                 .buttonStyle(ZGButtonStyle(.primary))
+                // Once paired the row of the list gave it 44 pt and the button gave way; it keeps its 56.
+                .fixedSize(horizontal: false, vertical: true)
                 .disabled(transfer.sendLocked || blocked)
                 .accessibilityIdentifier("tour-send")
             }

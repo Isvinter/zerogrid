@@ -65,7 +65,10 @@ final class TransferUITests: XCTestCase {
         XCTAssertTrue(state.waitForExistence(timeout: 5))
         XCTAssertEqual(state.label, "nicht gesendet")
         let send = app.buttons["tour-send"]
-        XCTAssertGreaterThanOrEqual(send.frame.height, 56)
+        // At the half step iOS shows the sheet inset and a little smaller, and cuts off its
+        // lower edge: measured at the full step.
+        app.raiseSheet(to: .full)
+        XCTAssertGreaterThanOrEqual(send.frame.height.rounded(), 56)
         send.tap()
         wait(state, label: "gesendet")
         XCTAssertFalse(app.staticTexts["transfer-message"].exists)

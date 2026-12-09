@@ -109,6 +109,8 @@ final class TracksUITests: XCTestCase {
         let app = trackWithPhoto()
         let export = app.buttons["tour-export"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
+        // At the half step iOS shows the sheet inset and a little smaller: measured at the full step.
+        app.raiseSheet(to: .full)
         XCTAssertGreaterThanOrEqual(export.frame.height, 56)
         XCTAssertEqual(app.mapStatus.values["export"], "none")
         export.tap()
@@ -138,6 +140,8 @@ final class TracksUITests: XCTestCase {
         app.openTour(1)
         let export = app.buttons["tour-export"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
+        // At the half step the button lies below the edge of the screen.
+        app.raiseSheet(to: .full)
         export.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
     }
