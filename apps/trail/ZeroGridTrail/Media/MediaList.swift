@@ -70,7 +70,7 @@ struct MediaList: View {
                                         .frame(minWidth: MediaThumbnail.size, minHeight: MediaThumbnail.size)
                                         .frame(maxWidth: 140)
                                         .padding(.horizontal, 4)
-                                        .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                                        .tileBackground(in: RoundedRectangle(cornerRadius: 8))
                                         .accessibilityElement(children: .contain)
                                         .accessibilityIdentifier("photo-\(key)-\(index)")
                                 } else if let url = tracks.fileURL(item) {
@@ -100,7 +100,7 @@ struct MediaList: View {
                             Label("Notiz", systemImage: "square.and.pencil")
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("add-note-\(key)")
                         Button {
                             media.picking = PickTarget(track: trackId, section: section)
@@ -108,7 +108,7 @@ struct MediaList: View {
                             Label("Bild einfügen", systemImage: "photo.badge.plus")
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("insert-image-\(key)")
                     }
                     .font(.callout)

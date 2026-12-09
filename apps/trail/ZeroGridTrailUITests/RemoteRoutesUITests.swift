@@ -7,14 +7,14 @@ final class RemoteRoutesUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Starts with `mini` loaded from the desktop and the sheet pulled up all the way.
+    /// Starts with `mini` loaded from the desktop and the tab "Routen" open.
     private func appWithRegion() throws -> XCUIApplication {
         let app = try XCUIApplication.sharing(zoom: 13)
         app.openRegionsFromHint()
         app.loadMini()
         app.closeRegions()
         app.waitForStatus("map rendered") { $0.rendered }
-        app.pullSheet(by: -700)
+        app.openTab("routes")
         return app
     }
 
@@ -57,7 +57,7 @@ final class RemoteRoutesUITests: XCTestCase {
 
         let row = app.buttons["route-row-1"]
         XCTAssertTrue(row.label.contains("Sylvenstein Test"), row.label)
-        row.tap()
+        app.loadRoute(1)
         let loaded = app.waitForStatus("route loaded") { $0.int("waypoints") == 2 && $0.int("planning") == 0 }
         XCTAssertEqual(loaded.list("leg_profiles"), ["manual"])
         XCTAssertEqual(loaded.int("failed_legs"), 0)
@@ -71,7 +71,7 @@ final class RemoteRoutesUITests: XCTestCase {
         closeRemote(app)
 
         // Load it, add a point, save: the iPhone's version is its own now.
-        app.buttons["route-row-1"].tap()
+        app.loadRoute(1)
         let loaded = app.waitForStatus("route loaded") { $0.int("waypoints") == 2 && $0.int("planning") == 0 }
         app.place(0.5, 0.3).tap()
         app.waitForPlan(waypoints: 3)
@@ -79,7 +79,7 @@ final class RemoteRoutesUITests: XCTestCase {
         app.saveRoute()
         app.waitForStatus("changed route saved") { $0.int("route_rev") == loaded.int("route_rev") + 1 }
 
-        app.pullSheet(by: -500)
+        app.openTab("routes")
         openRemote(app, expecting: ["changed_here"])
         XCTAssertTrue(app.staticTexts["remote-state-1"].label.contains("wird als Kopie übernommen"))
         let copied = importFirst(app, outcome: "copied", then: ["changed_here"])
@@ -103,13 +103,13 @@ final class RemoteRoutesUITests: XCTestCase {
         importFirst(app, outcome: "added", then: ["up_to_date"])
         closeRemote(app)
 
-        app.buttons["route-row-1"].tap()
+        app.loadRoute(1)
         let loaded = app.waitForStatus("route loaded") { $0.int("waypoints") == 2 && $0.int("planning") == 0 }
         app.place(0.5, 0.3).tap()
         let edited = app.waitForPlan(waypoints: 3)
         XCTAssertEqual(edited.int("route_rev"), loaded.int("route_rev"), "nothing was saved")
 
-        app.pullSheet(by: -700)
+        app.openTab("routes")
         openRemote(app, expecting: ["changed_here"])
         let copied = importFirst(app, outcome: "copied", then: ["changed_here"])
         XCTAssertEqual(copied.int("routes"), 2)

@@ -14,11 +14,16 @@ final class MapModeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["mode-sections"].isHittable)
 
         app.recordWalk()
+        app.lowerSheet()
         XCTAssertTrue(app.buttons["mode-sections"].isHittable)
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
-        app.buttons["track-row-1"].tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+
+        // All the way up the sheet covers the map: the switch goes, and comes back below.
+        app.raiseSheet(to: .full)
+        XCTAssertFalse(app.buttons["mode-waypoints"].exists)
+        app.lowerSheet()
+        XCTAssertTrue(app.buttons["mode-waypoints"].waitForExistence(timeout: 5))
+
+        app.openTour(1)
         XCTAssertTrue(app.buttons["mode-sections"].isHittable)
         app.buttons["mode-sections"].tap()
         app.waitForStatus("sections mode") { $0.values["mode"] == "sections" }
@@ -30,8 +35,9 @@ final class MapModeUITests: XCTestCase {
         let app = XCUIApplication.planning()
         let undo = app.buttons["plan-undo"]
         let clear = app.buttons["plan-clear"]
-        XCTAssertFalse(undo.isEnabled)
-        XCTAssertFalse(clear.isEnabled)
+        // Without waypoints "● Aufzeichnen" stands in their place.
+        XCTAssertFalse(undo.exists)
+        XCTAssertFalse(clear.exists)
 
         app.setWaypoints([(0.4, 0.4)])
         app.waitForStatus("one waypoint") { $0.int("waypoints") == 1 }
@@ -43,8 +49,8 @@ final class MapModeUITests: XCTestCase {
         XCTAssertTrue(undo.isEnabled)
         undo.tap()
         app.waitForStatus("waypoint undone") { $0.int("waypoints") == 0 }
-        XCTAssertFalse(undo.isEnabled)
-        XCTAssertFalse(clear.isEnabled)
+        XCTAssertFalse(undo.exists)
+        XCTAssertFalse(clear.exists)
     }
 
     /// In "Wegpunkte setzen" a tap on a track sets a waypoint (a way back on the same path).
@@ -52,10 +58,7 @@ final class MapModeUITests: XCTestCase {
         let app = XCUIApplication.replaying()
         app.waitForStatus("map rendered") { $0.rendered }
         app.recordWalk()
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
-        app.buttons["track-row-1"].tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        app.openTour(1)
         app.waitForStatus("track on the map") { $0.values["track_section_xy"] != nil }
         // The map glides to the track first.
         Thread.sleep(forTimeInterval: 2)

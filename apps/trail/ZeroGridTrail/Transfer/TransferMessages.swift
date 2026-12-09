@@ -24,6 +24,8 @@ enum TransferMessages {
         case "transfer_pair_expired": return "Der Code ist abgelaufen. Erzeuge in Base einen neuen."
         case "transfer_pair_used": return "Der Code wurde schon benutzt. Erzeuge in Base einen neuen."
         case "transfer_rejected": return "Base konnte die Tour nicht übernehmen."
+        // Sent from the list: a tour of the account whose points are still at the server.
+        case "not_fetched_yet": return "Die Tour ist noch nicht ganz auf dem iPhone. „Ansehen“ holt sie."
         default: return failed
         }
     }

@@ -46,6 +46,8 @@ final class RegionsController: ObservableObject {
 
     /// The regions on the iPhone, active or not.
     @Published private(set) var installed: [RegionSummary]
+    /// The attribution of the map data of the active regions, one line per source.
+    @Published private(set) var attribution: [String]
     /// What the last reading of the catalog gave; nil before the first.
     @Published private(set) var list: RegionList?
     /// The address of the desktop's share, as the core stored it; empty if none.
@@ -59,12 +61,6 @@ final class RegionsController: ObservableObject {
     @Published private(set) var downloads: [String: Download] = [:]
     /// A failure worth telling the user.
     @Published var error: String?
-    /// The screen "Regionen" is open.
-    @Published var showing = false
-    /// The settings are open.
-    @Published var showingSettings = false
-    /// The page the settings open with; nil for their overview.
-    private(set) var settingsPage: SettingsPage?
 
     /// Deleting and switching, and every reading of the installed regions,
     /// one after the other: what the screen shows last is what was read last.
@@ -76,7 +72,7 @@ final class RegionsController: ObservableObject {
 
     init(
         host: CoreHost, engine: ValhallaMobileEngine, map: MapController, plan: PlanController,
-        account: AccountController, installed: [RegionSummary]
+        account: AccountController, installed: [RegionSummary], attribution: [String]
     ) {
         self.host = host
         self.engine = engine
@@ -84,6 +80,7 @@ final class RegionsController: ObservableObject {
         self.plan = plan
         self.account = account
         self.installed = installed
+        self.attribution = attribution
         source = (try? host.core.catalogSource()) ?? ""
         serverSource = (try? host.core.serverSource()) ?? ""
         // A scanned code of an account that names another server.
@@ -112,13 +109,7 @@ final class RegionsController: ObservableObject {
         list?.regions.first { $0.id == id }?.state == "update_available"
     }
 
-    // MARK: The settings
-
-    /// Opens the settings, on `page` or on their overview.
-    func openSettings(_ page: SettingsPage?) {
-        settingsPage = page
-        showingSettings = true
-    }
+    // MARK: The addresses
 
     /// Reads both addresses anew from the core and then the catalogs: pairing
     /// with Base stored the address of its share.
@@ -131,8 +122,8 @@ final class RegionsController: ObservableObject {
 
     // MARK: The catalog
 
-    /// Reads the catalog, off the main thread. Only the screen "Regionen"
-    /// asks for it: when it opens, when it is pulled down, after a download.
+    /// Reads the catalog, off the main thread. Only the tab "Karten" and the
+    /// settings ask for it: when they open, when the tab is pulled down, after a download.
     func refresh() {
         Task { await read() }
     }
@@ -297,6 +288,7 @@ final class RegionsController: ObservableObject {
                 switch result {
                 case .success(let overview):
                     self.installed = overview.regions
+                    self.attribution = overview.attribution
                     self.map.reloadRegions(bounds: overview.bounds)
                     self.plan.regionsChanged()
                 case .failure(let error):

@@ -43,7 +43,7 @@ final class FakeLibrary: LibrarySaver {
 
 /// What the sheet "Notiz" is open for.
 enum NoteTarget: Identifiable {
-    /// "Text" in the recording bar: a note to the running section.
+    /// "Text" above the sheet: a note to the running section.
     case recording
     /// A new note to a section (`nil`: the whole tour) of a track or of the recording that runs.
     case section(track: String, section: Int?)
@@ -93,6 +93,8 @@ final class MediaController: ObservableObject {
     @Published var blocked: MediaPermission?
     /// Photos put into the library since the start; for the self-test status.
     @Published private(set) var librarySaved = 0
+    /// Shots since the camera was opened; for the self-test status.
+    @Published private(set) var shotsTaken = 0
     /// A photo or note was stored with the core.
     var onAdded: ((MediaItem) -> Void)?
 
@@ -105,6 +107,8 @@ final class MediaController: ObservableObject {
     private let defaults: UserDefaults
     private let lastFix: () -> CLLocation?
     private let isRecording: () -> Bool
+    /// The shots still being saved: each new one waits for this.
+    private var saving: Task<Void, Never>?
     private var voiceFile: URL?
     private var voiceStarted: Date?
     /// The press began while a note was spoken: letting go ends it.
@@ -158,45 +162,65 @@ final class MediaController: ObservableObject {
 
     // MARK: Photos
 
-    /// "Foto" in the recording bar or the camera on the map; asks for the camera at the first use.
+    /// "Foto" above the sheet or the camera on the map; asks for the camera at the first use.
     func openCamera() {
         guard camera.available else {
             message = "Dieses Gerät hat keine Kamera."
             return
         }
         switch permissions.state(.camera) {
-        case .allowed: cameraShown = true
+        case .allowed: showCamera()
         case .denied: blocked = .camera
         case .undetermined:
             Task {
-                if await permissions.request(.camera) { cameraShown = true } else { blocked = .camera }
+                if await permissions.request(.camera) { showCamera() } else { blocked = .camera }
             }
         }
     }
 
-    /// A shot of the camera. During a recording Trail keeps it (and the core
-    /// learns of it), and the library gets a copy if so set; without a
-    /// recording it only goes to the library.
-    func capturePhoto(_ image: Data, metadata: [String: Any] = [:]) async {
-        cameraShown = false
+    /// The count of shots begins anew with every opening.
+    private func showCamera() {
+        shotsTaken = 0
+        cameraShown = true
+    }
+
+    /// A shot of the camera; the camera stays open. During a recording (asked
+    /// at each shot) Trail keeps the photo and the core learns of it at once;
+    /// the library copies follow one after the other, in the order taken, also
+    /// when the camera closes or the recording ends meanwhile.
+    func capturePhoto(_ image: Data, metadata: [String: Any] = [:]) {
+        shotsTaken += 1
         let date = Date()
         let fix = lastFix()
         let photo = PhotoMetadata.stamp(image, date: date, location: fix, camera: metadata) ?? image
-        var kept = false
-        if isRecording() {
-            let (url, relative) = newFileURL(ext: "jpg")
-            do {
-                try photo.write(to: url, options: .atomic)
-                kept = true
-                register(kind: "photo", source: "camera", file: relative, text: nil, what: "Das Foto")
-            } catch {
-                message = "Das Foto konnte nicht gesichert werden: \(describe(error))"
-            }
-        }
+        let kept = keepInTour(photo)
         // A photo Trail could not keep goes to the library in any case.
-        if !kept || saveToLibrary {
+        guard !kept || saveToLibrary else { return }
+        let previous = saving
+        saving = Task {
+            _ = await previous?.value
             await saveInLibrary(photo, date: date, location: fix)
         }
+    }
+
+    /// Waits until every shot taken so far is saved.
+    func photosSaved() async {
+        await saving?.value
+    }
+
+    /// Writes the photo to `media/` and tells the core, while a recording runs;
+    /// true if the file was written.
+    private func keepInTour(_ photo: Data) -> Bool {
+        guard isRecording() else { return false }
+        let (url, relative) = newFileURL(ext: "jpg")
+        do {
+            try photo.write(to: url, options: .atomic)
+        } catch {
+            message = "Das Foto konnte nicht gesichert werden: \(describe(error))"
+            return false
+        }
+        register(kind: "photo", source: "camera", file: relative, text: nil, what: "Das Foto")
+        return true
     }
 
     private func saveInLibrary(_ photo: Data, date: Date, location: CLLocation?) async {
@@ -214,7 +238,7 @@ final class MediaController: ObservableObject {
 
     // MARK: Notes
 
-    /// "Text" in the recording bar.
+    /// "Text" above the sheet.
     func openNote() {
         note = .recording
     }
@@ -357,8 +381,8 @@ enum MediaFakes {
 }
 
 /// The camera, the sheet "Notiz", a photo full screen, the photo library and
-/// the question before deleting, presented from the plan sheet, since the map
-/// already presents that sheet.
+/// the question before deleting, presented from the sheet of the map, since the
+/// map already presents that sheet.
 struct MediaPresenter: ViewModifier {
     @ObservedObject var media: MediaController
     @ObservedObject var tracks: TracksController
@@ -367,7 +391,7 @@ struct MediaPresenter: ViewModifier {
         content
             .fullScreenCover(isPresented: $media.cameraShown) {
                 media.camera.view(
-                    capture: { image, metadata in Task { await media.capturePhoto(image, metadata: metadata) } },
+                    capture: { image, metadata in media.capturePhoto(image, metadata: metadata) },
                     cancel: { media.cameraShown = false })
             }
             .sheet(item: $media.note) { target in
@@ -428,7 +452,7 @@ struct PermissionNotice: View {
                 close()
                 openAppSettings()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ZGButtonStyle(.primary))
             .accessibilityIdentifier("permission-settings")
         }
         .padding(12)

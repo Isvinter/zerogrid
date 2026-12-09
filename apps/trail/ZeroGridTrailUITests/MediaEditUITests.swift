@@ -15,6 +15,7 @@ final class MediaEditUITests: XCTestCase {
             let shutter = app.buttons["camera-shutter"]
             XCTAssertTrue(shutter.waitForExistence(timeout: 5))
             shutter.tap()
+            app.buttons["camera-cancel"].tap()
             app.buttons["media-voice"].press(forDuration: 1.5)
             app.waitForStatus("photo and voice note") { $0.int("media") == 2 }
         }

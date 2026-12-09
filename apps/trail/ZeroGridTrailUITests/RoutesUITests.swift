@@ -11,12 +11,10 @@ extension XCUIApplication {
         alerts.buttons["Speichern"].tap()
     }
 
-    /// Scrolls the sheet until the saved routes show: a route with an elevation
-    /// profile pushes them below the screen.
-    func showSavedRoutes() {
-        for _ in 0..<3 where !buttons["route-row-1"].isHittable {
-            collectionViews.firstMatch.swipeUp()
-        }
+    /// Shows the saved routes: the tab "Routen" at the top step.
+    func showSavedRoutes(file: StaticString = #filePath, line: UInt = #line) {
+        openTab("routes", file: file, line: line)
+        XCTAssertTrue(buttons["route-row-1"].waitForExistence(timeout: 5), file: file, line: line)
     }
 }
 
@@ -90,8 +88,7 @@ final class RoutesUITests: XCTestCase {
         app.buttons["plan-clear"].tap()
         app.waitForPlan(waypoints: 0)
 
-        app.pullSheet(by: -500)
-        app.buttons["route-row-1"].tap()
+        app.loadRoute(1)
 
         let loaded = app.waitForStatus("route loaded") {
             $0.int("waypoints") == 3 && $0.list("route_colors").count == 2 && $0.int("planning") == 0
@@ -116,7 +113,6 @@ final class RoutesUITests: XCTestCase {
     /// Review focus 3: deleting the loaded route and saving again stores a new one.
     func testRenameAndDelete() {
         let (app, first) = appWithSavedRoute()
-        app.pullSheet(by: -500)
         app.showSavedRoutes()
         let row = app.buttons["route-row-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -139,9 +135,39 @@ final class RoutesUITests: XCTestCase {
         XCTAssertEqual(deleted.values["route_id"], "-")
         XCTAssertEqual(deleted.int("waypoints"), 2)
 
+        // "Speichern" stands in "Route", at the half step.
+        app.raiseSheet(to: .half)
         app.saveRoute()
         let new = app.waitForStatus("saved as a new route") { $0.int("routes") == 1 }
         XCTAssertNotEqual(new.values["route_id"], first.values["route_id"])
         XCTAssertNotEqual(new.values["route_id"], "-")
+    }
+
+    /// A tap on the row opens it and loads nothing; "Laden" loads and lowers the sheet.
+    func testRouteRowExpandsBeforeLoading() {
+        let (app, first) = appWithSavedRoute()
+        app.buttons["plan-clear"].tap()
+        app.waitForPlan(waypoints: 0)
+        let totals = app.staticTexts["plan-totals"]
+        let empty = totals.label
+
+        app.openTab("routes")
+        let row = app.buttons["route-row-1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let load = app.buttons["route-load-1"]
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["route-rename-1"].exists)
+        XCTAssertTrue(app.buttons["route-delete-1"].exists)
+        XCTAssertEqual(totals.label, empty, "a tap on the row loads nothing")
+        XCTAssertEqual(app.mapStatus.int("waypoints"), 0)
+        XCTAssertEqual(app.sheetMarker.value as? String, "full")
+
+        load.tap()
+        let loaded = app.waitForStatus("route loaded") { $0.int("waypoints") == 2 && $0.int("planning") == 0 }
+        XCTAssertEqual(loaded.values["route_id"], first.values["route_id"])
+        expectation(for: NSPredicate(format: "value == %@", "collapsed"), evaluatedWith: app.sheetMarker)
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(totals.label, empty)
     }
 }

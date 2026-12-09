@@ -218,7 +218,7 @@ final class TrackOverlay {
             bounds.ne.latitude = max(bounds.ne.latitude, point.latitude)
             bounds.ne.longitude = max(bounds.ne.longitude, point.longitude)
         }
-        // Below the search field and the toolbar.
+        // Below the search field and the mode switch, above the sheet at the half step.
         let padding = UIEdgeInsets(top: 210, left: 50, bottom: mapView.bounds.height * 0.5 + 30, right: 50)
         mapView.setVisibleCoordinateBounds(bounds, edgePadding: padding, animated: true, completionHandler: nil)
     }

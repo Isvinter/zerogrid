@@ -13,12 +13,31 @@ struct MapScreen: View {
     @ObservedObject var media: MediaController
     @ObservedObject var transfer: TransferController
     @ObservedObject var sync: SyncController
+    @ObservedObject var sheet: SheetModel
+    /// Not observed: only the views that show its figures redraw with them, once a second.
+    let trip: TripController
     let start: AppStart.Ready
-    @State private var detent = PlanSheet.collapsed
 
-    /// The search takes the room of the toolbar while it shows more than its field.
+    /// The search takes the room of the switch while it shows more than its field.
     private var searchIsOpen: Bool {
         search.open || search.results != nil || search.selected != nil
+    }
+
+    /// A recording or the guidance runs: the tiles of the trip count.
+    private var tripRunning: Bool {
+        recording.active || guide.active
+    }
+
+    /// The sheet shows the tab "Karten".
+    private var mapsTabOpen: Bool {
+        sheet.step == .full && sheet.tab == .maps
+            && !SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour)
+    }
+
+    private var chrome: MapChrome {
+        SheetLayout.chrome(
+            step: sheet.step, searchOpen: searchIsOpen, recording: recording.active,
+            voiceRunning: media.voiceRecording)
     }
 
     var body: some View {
@@ -33,11 +52,9 @@ struct MapScreen: View {
                             .onAppear { search.topInset = Double(bottom) }
                             .onChange(of: bottom) { search.topInset = Double($0) }
                     })
-                if !searchIsOpen {
-                    MapToolbar(controller: controller)
+                if chrome.modeSwitch {
+                    MapModeSwitch(plan: plan)
                 }
-                // Always there: the sheet may cover the lower half of the map.
-                MapModeSwitch(plan: plan)
                 if let point = routeHere.point {
                     MapPointCard(flow: routeHere, location: controller.location, point: point)
                 }
@@ -51,7 +68,6 @@ struct MapScreen: View {
                         .onTapGesture { guide.message = nil }
                 }
                 if recording.active {
-                    RecordingBar(recording: recording, media: media)
                     if case .recording = tracks.selectedSection, let section = tracks.recordingSection {
                         RecordingSectionCard(tracks: tracks, media: media, sync: sync, section: section)
                     }
@@ -85,7 +101,7 @@ struct MapScreen: View {
                     StraightLineOffer(plan: plan, leg: leg)
                 }
                 if regions.installed.isEmpty {
-                    NoRegionHint { regions.showing = true }
+                    NoRegionHint { sheet.open(.maps) }
                 }
                 ForEach(start.failedImports, id: \.self) { failure in
                     Notice(text: failure, warning: true)
@@ -99,7 +115,8 @@ struct MapScreen: View {
                     Notice(text: message, warning: true)
                         .onTapGesture { controller.message = nil }
                 }
-                if let message = regions.error, !regions.showing {
+                // The tab "Karten" shows it itself.
+                if let message = regions.error, !mapsTabOpen {
                     Notice(text: message, warning: true)
                         .onTapGesture { regions.error = nil }
                 }
@@ -110,42 +127,60 @@ struct MapScreen: View {
                 }
             }
             .padding()
-            VStack(alignment: .trailing, spacing: 12) {
-                MapSideButtons(
-                    recording: recording,
-                    record: recording.active || recording.ended != nil || recording.choosingActivity
-                        ? nil : { recording.requestStart() },
-                    // During a recording "Foto" in the bar takes its place.
-                    camera: recording.active ? nil : { media.openCamera() },
-                    settings: { regions.openSettings(nil) })
-                LocationButton(accuracy: controller.locationAccuracy, on: controller.locating) {
-                    controller.toggleLocation()
+            // The outer reader keeps the safe area and so knows its bottom inset; the inner one
+            // reaches the bottom edge of the screen, from where `SheetLayout.bottomInset` counts.
+            GeometryReader { outer in
+                let safeAreaBottom = outer.safeAreaInsets.bottom
+                GeometryReader { geometry in
+                    VStack(alignment: .trailing, spacing: ZG.Space.s3) {
+                        MapSideColumn(controller: controller, media: media, chrome: chrome)
+                        // At the full step the sheet itself carries the row while a voice note runs.
+                        if chrome.mediaRow && sheet.step != .full {
+                            MediaRow(media: media)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, SheetLayout.bottomInset(
+                        step: sheet.step, halfHeight: sheet.halfHeight, safeAreaBottom: safeAreaBottom))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .animation(.easeOut(duration: 0.2), value: sheet.step)
+                    // This reader reaches the bottom edge, not the top: the screen is it and the top inset.
+                    .onAppear { sheet.setScreenHeight(geometry.size.height + outer.safeAreaInsets.top) }
+                    .onChange(of: geometry.size.height) { height in
+                        sheet.setScreenHeight(height + outer.safeAreaInsets.top)
+                    }
                 }
+                .ignoresSafeArea(edges: .bottom)
             }
-                .padding(.trailing, 12)
-                // Above the collapsed sheet.
-                .padding(.bottom, 108)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             if start.options.selftest {
                 SelfTestStatus(
                     controller: controller, plan: plan, regions: regions, guide: guide, recording: recording,
-                    tracks: tracks, media: media, transfer: transfer, start: start)
+                    tracks: tracks, media: media, transfer: transfer, sheet: sheet, start: start)
             }
         }
         // The hits and the chosen one must not end up behind a raised sheet.
         .onChange(of: searchIsOpen) { open in
-            if open { detent = PlanSheet.collapsed }
+            if open { sheet.collapse() }
         }
         .onChange(of: search.selected) { selected in
-            if selected != nil { detent = PlanSheet.collapsed }
+            if selected != nil { sheet.collapse() }
+        }
+        // The tiles count while a recording or the guidance runs; one that begins shows them.
+        .onAppear {
+            trip.setRunning(tripRunning)
+            if tripRunning { sheet.tripStarted() }
+        }
+        .onChange(of: tripRunning) { running in
+            trip.setRunning(running)
+            if running { sheet.tripStarted() }
         }
         // Always there, like the sheet of Apple Maps; the map stays usable beside it.
         .sheet(isPresented: .constant(true)) {
-            PlanSheet(
+            TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
-                sync: sync, detent: $detent)
-                .presentationDetents(PlanSheet.detents, selection: $detent)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller)
+                .presentationDetents(sheet.detents, selection: $sheet.detent)
+                .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled()
                 .preferredColorScheme(controller.dark ? .dark : .light)
@@ -165,7 +200,7 @@ private struct StraightLineOffer: View {
                 .font(.callout)
                 .accessibilityIdentifier("route-straight-text")
             Button("Als gerade Linie verbinden") { plan.connectStraight(leg: leg) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .accessibilityIdentifier("route-straight")
         }
         .padding(12)
@@ -184,7 +219,7 @@ private struct NoRegionHint: View {
                 .font(.callout)
                 .accessibilityIdentifier("no-region-hint")
             Button("Regionen laden", action: open)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZGButtonStyle(.primary))
                 .accessibilityIdentifier("regions-hint-open")
         }
         .padding(12)
@@ -239,6 +274,7 @@ private struct SelfTestStatus: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
     @ObservedObject var transfer: TransferController
+    @ObservedObject var sheet: SheetModel
     let start: AppStart.Ready
 
     var body: some View {
@@ -298,7 +334,9 @@ private struct SelfTestStatus: View {
             parts.append("guide=off")
         }
         parts.append("following=\(guide.following ? 1 : 0)")
+        parts.append("heading=\(controller.headingOnMap.map { String(format: "%.0f", $0) } ?? "-")")
         parts.append("mode=\(plan.mode.rawValue)")
+        parts.append("sheet=\(sheet.step.name)")
         parts.append("section=\(tracks.selectedSection?.status ?? "-")")
         parts.append("export=\(tracks.exportStatus)")
         let middles = controller.tracks.trackMiddles
@@ -315,6 +353,7 @@ private struct SelfTestStatus: View {
         }
         parts.append("media_files=\(media.fileCount)")
         parts.append("library=\(media.librarySaved)")
+        parts.append("shots=\(media.shotsTaken)")
         parts.append("voice=\(media.voiceRecording ? 1 : 0)")
         parts.append("paired=\(transfer.base == nil ? 0 : 1)")
         parts.append("source=\(regions.source.isEmpty ? "-" : regions.source)")
@@ -353,12 +392,12 @@ struct MapModeSwitch: View {
         } label: {
             Label(title, systemImage: symbol)
                 .font(.callout.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Color.primary)
+                .foregroundStyle(selected ? ZG.Color.onAccent : Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .background(selected ? ZG.Color.accent : Color.clear, in: RoundedRectangle(cornerRadius: 10))
         }
         .accessibilityIdentifier("mode-\(mode.rawValue)")
         .accessibilityLabel(label)

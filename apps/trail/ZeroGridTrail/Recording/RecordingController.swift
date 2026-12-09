@@ -50,7 +50,8 @@ final class RecordingController: ObservableObject {
     @Published private(set) var info: RecordingInfo
     /// "Aufnahme starten" asks for the activity.
     @Published private(set) var choosingActivity = false
-    /// "Drosseln bei Rast"; also in the bar while recording.
+    /// "Drosseln bei Rast" in the settings page "Aufzeichnung"; the page
+    /// "Unterwegs" says during a rest whether the GPS is throttled.
     @Published var throttle: RestThrottle {
         didSet {
             defaults.set(throttle.rawValue, forKey: Self.throttleKey)
@@ -276,7 +277,7 @@ final class RecordingController: ObservableObject {
         }
     }
 
-    /// From the bar: a new section with `activity`.
+    /// From the menu of the activity in the page "Unterwegs": a new section with `activity`.
     func switchActivity(_ activity: String) {
         guard active, activity != self.activity else { return }
         do {

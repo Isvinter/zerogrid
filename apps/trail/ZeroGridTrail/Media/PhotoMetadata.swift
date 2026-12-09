@@ -6,7 +6,7 @@ import ImageIO
 enum PhotoMetadata {
     /// `data` with the time it was taken and, if known, the place; the image
     /// itself is not encoded anew. `camera` is what the camera tells about the
-    /// shot (`UIImagePickerController.InfoKey.mediaMetadata`). Nil if `data` is no image.
+    /// shot (`AVCapturePhoto.metadata`). Nil if `data` is no image.
     static func stamp(_ data: Data, date: Date, location: CLLocation?, camera: [String: Any] = [:]) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source)

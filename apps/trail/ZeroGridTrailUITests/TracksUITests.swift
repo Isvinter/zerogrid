@@ -10,12 +10,11 @@ final class TracksUITests: XCTestCase {
         app.waitForStatus("map rendered") { $0.rendered }
         app.recordWalk()
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         let row = app.buttons["track-row-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("Wandern"), row.label)
-        row.tap()
+        app.openTour(1)
 
         let title = app.staticTexts["track-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -89,8 +88,10 @@ final class TracksUITests: XCTestCase {
         let shutter = app.buttons["camera-shutter"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 5))
         shutter.tap()
+        app.buttons["camera-cancel"].tap()
         app.waitForStatus("photo") { $0.int("media") == 1 }
         Thread.sleep(forTimeInterval: 3)
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
         app.buttons["track-save"].tap()
@@ -100,12 +101,7 @@ final class TracksUITests: XCTestCase {
     }
 
     private func openFirstTrack(_ app: XCUIApplication) {
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
-        let row = app.buttons["track-row-1"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        app.openTour(1)
     }
 
     /// "Tour exportieren" builds the package and offers it; closing the sheet takes it away.
@@ -113,6 +109,8 @@ final class TracksUITests: XCTestCase {
         let app = trackWithPhoto()
         let export = app.buttons["tour-export"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
+        // At the half step iOS shows the sheet inset and a little smaller: measured at the full step.
+        app.raiseSheet(to: .full)
         XCTAssertGreaterThanOrEqual(export.frame.height, 56)
         XCTAssertEqual(app.mapStatus.values["export"], "none")
         export.tap()
@@ -135,16 +133,61 @@ final class TracksUITests: XCTestCase {
         app.recordWalk()
         app.startRecording()
         XCTAssertTrue(app.staticTexts["recording-distance"].waitForExistence(timeout: 10))
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         XCTAssertTrue(app.buttons["track-row-1"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["track-row-2"].exists, "the recording is not listed")
         XCTAssertFalse(app.buttons["tour-export"].exists)
-        app.buttons["track-row-1"].tap()
+        app.openTour(1)
         let export = app.buttons["tour-export"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
+        // At the half step the button lies below the edge of the screen.
+        app.raiseSheet(to: .full)
         export.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
+    }
+
+    /// The actions of an opened row: "Ansehen" shows the tour at the half step and
+    /// "‹ Touren" leads back to the tab; "Löschen" asks first.
+    func testTourActionsFromList() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.recordWalk()
+
+        app.openTab("tours")
+        let row = app.buttons["track-row-1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["track-open-1"].exists, "closed, the row shows no actions")
+        row.tap()
+        let open = app.buttons["track-open-1"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["track-send-1"].exists)
+        open.tap()
+        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "value == %@", "half"), evaluatedWith: app.sheetMarker)
+        waitForExpectations(timeout: 5)
+
+        app.buttons["track-back"].tap()
+        expectation(for: NSPredicate(format: "value == %@", "full"), evaluatedWith: app.sheetMarker)
+        waitForExpectations(timeout: 5)
+        let tab = app.buttons["tab-tours"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        XCTAssertTrue(tab.isSelected)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+
+        let delete = app.buttons["track-delete-1"]
+        if !delete.exists { row.tap() }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        // Asks first: "Abbrechen" keeps it.
+        let alert = app.alerts["Track löschen?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Abbrechen"].tap()
+        XCTAssertTrue(row.exists)
+        delete.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Löschen"].tap()
+        XCTAssertTrue(app.staticTexts["tracks-empty"].waitForExistence(timeout: 5))
+        XCTAssertFalse(row.exists)
     }
 
     func testGpxShareStillThere() {
@@ -168,6 +211,7 @@ extension XCUIApplication {
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording("hike")
         whileRecording(app)
+        app.raiseSheet(to: .half, file: file, line: line)
         XCTAssertTrue(app.staticTexts["rest-hint"].waitForExistence(timeout: 60), file: file, line: line)
         app.buttons["recording-activity"].tap()
         app.buttons["switch-bike"].tap()
@@ -178,12 +222,7 @@ extension XCUIApplication {
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5), file: file, line: line)
         app.buttons["track-save"].tap()
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
-        let row = app.buttons["track-row-1"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5), file: file, line: line)
-        row.tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5), file: file, line: line)
+        app.openTour(1, file: file, line: line)
         return app
     }
 

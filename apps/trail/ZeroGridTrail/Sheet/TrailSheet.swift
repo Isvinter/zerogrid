@@ -1,0 +1,158 @@
+import SwiftUI
+
+extension SheetStep {
+    /// The name the tests read in `sheet-step` and in the status.
+    var name: String {
+        switch self {
+        case .collapsed: return "collapsed"
+        case .half: return "half"
+        case .full: return "full"
+        }
+    }
+}
+
+/// The area below the map that can be pulled up, in three steps: the summary
+/// and the controls; the trip figures or the route; and the tabs with the
+/// saved routes, the tours, the maps and the settings.
+struct TrailSheet: View {
+    @ObservedObject var plan: PlanController
+    @ObservedObject var regions: RegionsController
+    @ObservedObject var tracks: TracksController
+    @ObservedObject var guide: GuideController
+    @ObservedObject var media: MediaController
+    @ObservedObject var transfer: TransferController
+    @ObservedObject var sync: SyncController
+    @ObservedObject var sheet: SheetModel
+    @ObservedObject var recording: RecordingController
+    /// Not observed: only the views that show its figures redraw with them, once a second.
+    let trip: TripController
+    /// Not observed: the page "Kartendarstellung" observes it.
+    let map: MapController
+    @State private var showingRemoteRoutes = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SheetSummary(plan: plan, guide: guide, recording: recording, trip: trip)
+            if sheet.step != .collapsed {
+                stepContent
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 22)
+        .frame(maxHeight: .infinity, alignment: .top)
+        // A voice note that runs keeps its row while the sheet covers the map, so that "Stopp" stays in reach.
+        .safeAreaInset(edge: .bottom) {
+            if sheet.step == .full && fullStepChrome.mediaRow {
+                MediaRow(media: media)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, ZG.Space.s2)
+            }
+        }
+        .overlay(alignment: .top) { stepMarker }
+        .modifier(WaypointMenu(plan: plan, guide: guide))
+        .modifier(MediaPresenter(media: media, tracks: tracks))
+        // "An Base senden" without a pairing: the way there is "Verbindungen". The tour stays
+        // chosen below it and is sent with the next tap.
+        .onChange(of: transfer.wantsPairing) { wanted in
+            guard wanted else { return }
+            transfer.wantsPairing = false
+            sheet.openSettings(.connections)
+        }
+        .sheet(isPresented: $showingRemoteRoutes) {
+            RemoteRoutesList(plan: plan)
+        }
+        .onAppear {
+            plan.onLoaded = {
+                sheet.collapse()
+                // The map shows the loaded route; following would take it away again.
+                guide.following = false
+            }
+        }
+        .onChange(of: plan.request) { _ in plan.notice = nil }
+        // Presented here: the sheet covers whatever the map would present.
+        .confirmationDialog(
+            "Was wählen?",
+            isPresented: Binding(get: { plan.ambiguousTap != nil }, set: { if !$0 { plan.ambiguousTap = nil } }),
+            presenting: plan.ambiguousTap
+        ) { tap in
+            Button("Teilstück der Route") { plan.chooseLeg(tap.leg) }
+            Button("Abschnitt des Tracks") { tracks.select(tap.section) }
+            Button("Abbrechen", role: .cancel) {}
+        }
+        // The map shows the track above the sheet at its middle step; then back to the list.
+        .onChange(of: tracks.selected?.summary.id) { id in
+            if id == nil {
+                // Closed below a tab a link drew up: that tab and its page stay.
+                if !sheet.overTour { sheet.open(.tours) }
+            } else {
+                sheet.showTour()
+                sheet.detent = sheet.halfDetent
+            }
+        }
+    }
+
+    /// What the half and the full step show below the summary.
+    @ViewBuilder private var stepContent: some View {
+        if SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour),
+            let track = tracks.selected
+        {
+            List {
+                TrackDetailView(tracks: tracks, media: media, transfer: transfer, sync: sync, track: track)
+                    .listRowSeparator(.hidden)
+            }
+            .listStyle(.plain)
+            .padding(.horizontal, -12)
+        } else if sheet.step == .half {
+            halfStep
+        } else {
+            SheetTabs(
+                plan: plan, regions: regions, tracks: tracks, transfer: transfer, sheet: sheet,
+                recording: recording, trip: trip, map: map
+            ) {
+                showingRemoteRoutes = true
+            }
+        }
+    }
+
+    /// "Unterwegs" while a recording or the guidance runs, "Route" as far as there is one.
+    @ViewBuilder private var halfStep: some View {
+        let pages = SheetLayout.halfPages(recording: recording.active, guiding: guide.active, hasRoute: plan.plan != nil)
+        let page = SheetLayout.halfPage(wanted: sheet.half, pages: pages)
+        if pages.count > 1 {
+            SegmentedBar(
+                pages.map { ($0, $0.title) },
+                selection: Binding(get: { page }, set: { sheet.half = $0 }),
+                identifier: { "half-\($0.rawValue)" })
+        }
+        List {
+            switch page {
+            case .trip:
+                TripPanel(trip: trip, recording: recording, guide: guide, sheet: sheet)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                    .listRowSeparator(.hidden)
+            case .route:
+                RoutePanel(plan: plan)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .padding(.horizontal, -12)
+    }
+
+    /// At the full step only a voice note that runs keeps the row of the media.
+    private var fullStepChrome: MapChrome {
+        SheetLayout.chrome(
+            step: sheet.step, searchOpen: false, recording: recording.active, voiceRunning: media.voiceRecording)
+    }
+
+    /// Invisible: the step of the sheet, for the tests.
+    private var stepMarker: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityIdentifier("sheet-step")
+            .accessibilityLabel("Stufe des Blatts")
+            .accessibilityValue(sheet.step.name)
+            .allowsHitTesting(false)
+    }
+}

@@ -107,6 +107,7 @@ final class SearchOverlay: SearchMap {
     private func camera(for points: [CLLocationCoordinate2D], topInset: Double) -> SearchCamera? {
         SearchFit.camera(
             for: points, width: Double(mapView.bounds.width), height: Double(mapView.bounds.height),
-            top: topInset + 24, left: 40, bottom: 170, right: 40, currentZoom: mapView.zoomLevel)
+            top: topInset + 24, left: 40, bottom: Double(SheetLayout.fitBottom), right: 40,
+            currentZoom: mapView.zoomLevel)
     }
 }

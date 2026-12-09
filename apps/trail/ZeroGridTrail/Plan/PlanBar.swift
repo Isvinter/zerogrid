@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// The controls of the planning: the profile for the last and all new legs,
-/// the guidance, undo and clear. What a tap on the map does, the switch on the map says.
+/// the guidance, undo and clear, and starting a recording. What a tap on the
+/// map does, the switch on the map says.
 struct PlanBar: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var guide: GuideController
+    @ObservedObject var recording: RecordingController
 
     var body: some View {
         HStack(spacing: 8) {
@@ -19,21 +21,56 @@ struct PlanBar: View {
                 } label: {
                     Text("Führen")
                         .fontWeight(.semibold)
-                        .foregroundStyle(guide.active ? Color.white : Color.accentColor)
+                        .foregroundStyle(guide.active ? ZG.Color.onAccent : ZG.Color.accent)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 40)
-                        .background(
-                            guide.active ? Color.accentColor : Color(.secondarySystemFill),
-                            in: RoundedRectangle(cornerRadius: 10))
+                        .tileBackground(
+                            in: RoundedRectangle(cornerRadius: 10), fill: guide.active ? ZG.Color.accent : nil)
                 }
                 .accessibilityIdentifier("guide-toggle")
                 .accessibilityValue(guide.active ? "an" : "aus")
             }
 
-            iconButton("arrow.uturn.backward", label: "Rückgängig", identifier: "plan-undo") { plan.undo() }
-            iconButton("delete.left", label: "Leeren", identifier: "plan-clear") { plan.clear() }
+            // Without waypoints "● Aufzeichnen" takes the room of undo and clear, which would be off.
+            if !(canRecord && !editsWaypoints) {
+                iconButton("arrow.uturn.backward", label: "Rückgängig", identifier: "plan-undo") { plan.undo() }
+                iconButton("delete.left", label: "Leeren", identifier: "plan-clear") { plan.clear() }
+            }
+            if canRecord {
+                recordButton
+            }
         }
         .foregroundStyle(Color.primary)
+    }
+
+    /// Nothing is recorded, and neither the card to start nor the one to save is open.
+    private var canRecord: Bool {
+        !recording.active && recording.ended == nil && !recording.choosingActivity
+    }
+
+    /// "● Aufzeichnen"; beside waypoints only the sign, in a round button.
+    private var recordButton: some View {
+        Button {
+            recording.requestStart()
+        } label: {
+            if editsWaypoints {
+                Image(systemName: "record.circle")
+                    .font(.title3)
+                    .foregroundStyle(Color(TrackOverlay.recordingColor))
+                    .frame(width: 40, height: 40)
+                    .tileBackground(in: Circle())
+            } else {
+                Text("● Aufzeichnen")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color(TrackOverlay.recordingColor))
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 40)
+                    .tileBackground(in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .accessibilityIdentifier("record")
+        .accessibilityLabel("Aufzeichnen")
     }
 
     /// Undo and clear change the waypoints of the route: off without any, also with a track
@@ -50,7 +87,7 @@ struct PlanBar: View {
                 // Its own colour: the bar's primary would hide that the button is off.
                 .foregroundStyle(editsWaypoints ? Color.primary : Color(.tertiaryLabel))
                 .frame(width: 40, height: 40)
-                .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+                .tileBackground(in: RoundedRectangle(cornerRadius: 10))
         }
         .disabled(!editsWaypoints)
         .accessibilityIdentifier(identifier)

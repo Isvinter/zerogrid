@@ -13,8 +13,6 @@ final class TracksController: ObservableObject {
     /// The built package, while the share sheet shows it.
     @Published private(set) var exportFile: URL?
     @Published var message: String?
-    /// The saved lists show the tracks rather than the routes.
-    @Published var listShown = false
     /// "Abschnitte bearbeiten" is on: sections can be chosen and changed.
     @Published private(set) var editing = false
     /// The section chosen on the map or in the list.
@@ -476,67 +474,6 @@ final class TracksController: ObservableObject {
 
     nonisolated static func title(_ track: TrackSummary) -> String {
         track.name ?? date(track.startedMs)
-    }
-}
-
-/// The recorded tracks, newest first. A tap opens one.
-struct TracksList<Header: View>: View {
-    @ObservedObject var tracks: TracksController
-    @ObservedObject var transfer: TransferController
-    @ViewBuilder let header: () -> Header
-
-    var body: some View {
-        Section {
-            SendNewToursButton(transfer: transfer, tracks: tracks.tracks)
-            if tracks.tracks.isEmpty {
-                Text("Noch keine Tracks")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("tracks-empty")
-            }
-            ForEach(Array(tracks.tracks.enumerated()), id: \.element.id) { index, track in
-                // One row; the state beside the button, so that the tests find it by itself.
-                VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        tracks.open(track)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(TracksController.title(track))
-                                .foregroundStyle(Color.primary)
-                            Text(meta(track))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("track-row-\(index + 1)")
-                    HStack(spacing: 8) {
-                        TransferStatusLabel(transfer: transfer, trackId: track.id)
-                        SyncBadge(state: track.sync, trackId: track.id)
-                    }
-                    .onTapGesture { tracks.open(track) }
-                }
-            }
-        } header: {
-            header()
-        }
-        .onAppear {
-            tracks.refresh()
-            // Base is asked only about tours that wait for an answer there.
-            Task {
-                await transfer.refreshNow()
-                await transfer.listOpened()
-            }
-        }
-    }
-
-    private func meta(_ track: TrackSummary) -> String {
-        var parts = [Activity.name(track.activity)]
-        if track.name != nil { parts.append(TracksController.date(track.startedMs)) }
-        parts.append(Format.distance(track.distanceM))
-        if let ascent = track.ascentM { parts.append("↑ \(Format.elevation(ascent))") }
-        return parts.joined(separator: " · ")
     }
 }
 

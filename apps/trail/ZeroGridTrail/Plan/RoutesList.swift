@@ -25,7 +25,7 @@ struct SaveButtons: View {
                 Text("Speichern")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ZGButtonStyle(.primary))
             .accessibilityIdentifier("route-save")
             Button {
                 name = plan.defaultName
@@ -34,7 +34,7 @@ struct SaveButtons: View {
                 Text("Als neue Route speichern")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(ZGButtonStyle())
             .accessibilityIdentifier("route-save-new")
         }
         // Not while another route is about to be shown or a round of the loaded one is handled.
@@ -50,89 +50,54 @@ struct SaveButtons: View {
     }
 }
 
-/// The saved routes or the recorded tracks, switched in the header.
-struct SavedLists: View {
+/// "Routen": the saved routes. A tap opens a row with "Laden", "Umbenennen" and
+/// "Löschen"; swiping and the context menu offer the last two as well.
+struct RoutesTab: View {
     @ObservedObject var plan: PlanController
-    @ObservedObject var regions: RegionsController
-    @ObservedObject var tracks: TracksController
-    @ObservedObject var transfer: TransferController
-    let fromDesktop: () -> Void
-
-    var body: some View {
-        if tracks.listShown {
-            TracksList(tracks: tracks, transfer: transfer) { header }
-        } else {
-            RoutesList(plan: plan, regions: regions, account: regions.account, fromDesktop: fromDesktop) { header }
-        }
-    }
-
-    private var header: some View {
-        HStack {
-            Picker("Liste", selection: $tracks.listShown) {
-                Text("Routen").tag(false)
-                Text("Tracks").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 220)
-            .accessibilityIdentifier("saved-lists")
-            Spacer()
-            Button("Regionen") { regions.showing = true }
-                .font(.callout)
-                .textCase(nil)
-                .accessibilityIdentifier("regions-open")
-        }
-    }
-}
-
-/// The saved routes. A tap loads one; swiping offers to rename or delete it.
-struct RoutesList<Header: View>: View {
-    @ObservedObject var plan: PlanController
-    @ObservedObject var regions: RegionsController
     /// Whether an account is on this iPhone, also signed out with its entries kept.
     @ObservedObject var account: AccountController
-    /// Opens the list of the desktop's routes.
+    /// Opens the list of Base's routes.
     let fromDesktop: () -> Void
-    @ViewBuilder let header: () -> Header
+    /// The row that is open, by the id of its route.
+    @State private var expanded: String?
     @State private var renaming: SavedRoute?
     @State private var name = ""
 
     var body: some View {
-        Section {
-            // With an account the routes come by the synchronisation; one taken
-            // over from the desktop would go to the server as a change made here.
-            if (account.status?.state ?? "no_account") == "no_account" {
-                Button("Vom Desktop übernehmen", action: fromDesktop)
-                    .accessibilityIdentifier("routes-from-desktop")
-            }
+        List {
             if plan.routes.isEmpty {
                 Text("Noch keine gespeicherten Routen")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ZG.Color.muted)
             }
             ForEach(Array(plan.routes.enumerated()), id: \.element.id) { index, route in
-                // One row; the sign beside the button, as for the tracks, so that the tests find it by itself.
-                HStack(spacing: 8) {
-                    Button {
-                        plan.load(route)
-                    } label: {
-                        row(route)
+                row(route, number: index + 1)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Löschen", role: .destructive) { plan.delete(route) }
+                        Button("Umbenennen") { rename(route) }
+                            .tint(.blue)
                     }
-                    .accessibilityIdentifier("route-row-\(index + 1)")
-                    SyncBadge(state: route.sync, trackId: route.id)
-                        .onTapGesture { plan.load(route) }
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button("Löschen", role: .destructive) { plan.delete(route) }
-                    Button("Umbenennen") { rename(route) }
-                        .tint(.blue)
-                }
-                .contextMenu {
-                    Button("Umbenennen") { rename(route) }
-                    Button("Löschen", role: .destructive) { plan.delete(route) }
-                }
+                    .contextMenu {
+                        Button("Umbenennen") { rename(route) }
+                        Button("Löschen", role: .destructive) { plan.delete(route) }
+                    }
             }
-        } header: {
-            header()
+            // With an account the routes come by the synchronisation; one taken
+            // over from the desktop would go to the server as a change made here.
+            if (account.status?.state ?? "no_account") == "no_account" {
+                Button(action: fromDesktop) {
+                    Text("Route von Base holen")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ZGButtonStyle())
+                .accessibilityIdentifier("routes-from-desktop")
+                .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        // A route that went (deleted here or elsewhere) leaves no row open.
+        .onChange(of: plan.routes.map(\.id)) { ids in
+            if let open = expanded, !ids.contains(open) { expanded = nil }
         }
         .alert(
             "Route umbenennen",
@@ -151,22 +116,38 @@ struct RoutesList<Header: View>: View {
         renaming = route
     }
 
-    private func row(_ route: SavedRoute) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(route.name)
-                    .foregroundStyle(Color.primary)
-                Text(meta(route))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+    private func row(_ route: SavedRoute, number: Int) -> some View {
+        ExpandableRow(
+            expanded: expanded == route.id,
+            toggle: { expanded = expanded == route.id ? nil : route.id },
+            identifier: "route-row-\(number)"
+        ) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(route.name)
+                        .foregroundStyle(ZG.Color.text)
+                    Text(meta(route))
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(ZG.Color.muted)
+                }
+                Spacer(minLength: 0)
+                if route.id == plan.loaded?.id {
+                    Image(systemName: "checkmark")
+                        .accessibilityLabel("geladen")
+                }
+                SyncBadge(state: route.sync, trackId: route.id)
             }
-            Spacer()
-            if route.id == plan.loaded?.id {
-                Image(systemName: "checkmark")
-                    .accessibilityLabel("geladen")
-            }
+        } actions: {
+            Button("Laden") { plan.load(route) }
+                .buttonStyle(ZGButtonStyle(.primary, compact: true))
+                .accessibilityIdentifier("route-load-\(number)")
+            Button("Umbenennen") { rename(route) }
+                .accessibilityIdentifier("route-rename-\(number)")
+            Button("Löschen") { plan.delete(route) }
+                .buttonStyle(ZGButtonStyle(.danger, compact: true))
+                .accessibilityIdentifier("route-delete-\(number)")
         }
-        .contentShape(Rectangle())
     }
 
     private func meta(_ route: SavedRoute) -> String {

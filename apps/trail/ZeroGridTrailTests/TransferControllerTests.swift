@@ -217,6 +217,7 @@ final class TransferControllerTests: XCTestCase {
             "transfer_pair_expired": "Der Code ist abgelaufen. Erzeuge in Base einen neuen.",
             "transfer_pair_used": "Der Code wurde schon benutzt. Erzeuge in Base einen neuen.",
             "transfer_rejected": "Base konnte die Tour nicht übernehmen.",
+            "not_fetched_yet": "Die Tour ist noch nicht ganz auf dem iPhone. „Ansehen“ holt sie.",
             "transfer_internal": "Senden ist fehlgeschlagen.",
             "transfer_busy": "Senden ist fehlgeschlagen.",
             "storage": "Senden ist fehlgeschlagen.",

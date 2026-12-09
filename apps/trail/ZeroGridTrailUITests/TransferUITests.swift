@@ -40,15 +40,12 @@ final class TransferUITests: XCTestCase {
     }
 
     private func openTracks(_ app: XCUIApplication) {
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         XCTAssertTrue(app.buttons["track-row-1"].waitForExistence(timeout: 5))
     }
 
     private func openFirstTrack(_ app: XCUIApplication) {
-        openTracks(app)
-        app.buttons["track-row-1"].tap()
-        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        app.openTour(1)
     }
 
     /// The state of the first tour that shows one.
@@ -68,7 +65,10 @@ final class TransferUITests: XCTestCase {
         XCTAssertTrue(state.waitForExistence(timeout: 5))
         XCTAssertEqual(state.label, "nicht gesendet")
         let send = app.buttons["tour-send"]
-        XCTAssertGreaterThanOrEqual(send.frame.height, 56)
+        // At the half step iOS shows the sheet inset and a little smaller, and cuts off its
+        // lower edge: measured at the full step.
+        app.raiseSheet(to: .full)
+        XCTAssertGreaterThanOrEqual(send.frame.height.rounded(), 56)
         send.tap()
         wait(state, label: "gesendet")
         XCTAssertFalse(app.staticTexts["transfer-message"].exists)
@@ -141,8 +141,10 @@ final class TransferUITests: XCTestCase {
         let shutter = app.buttons["camera-shutter"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 5))
         shutter.tap()
+        app.buttons["camera-cancel"].tap()
         app.waitForStatus("photo") { $0.int("media") == 1 }
         Thread.sleep(forTimeInterval: 3)
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
         app.buttons["track-save"].tap()
@@ -159,6 +161,28 @@ final class TransferUITests: XCTestCase {
         app.waitForStatus("send ended") { $0.int("sending") == 0 }
         XCTAssertEqual(status(app).label, "nicht gesendet")
         XCTAssertFalse(app.staticTexts["transfer-message"].exists, "a cancel shows no message")
+    }
+
+    /// "An Base senden" without a pairing leads to the page "Verbindungen" in the tab
+    /// "Einstellungen", with the sheet all the way up; the tour stays chosen below it.
+    func testSendWithoutPairingOpensConnections() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.recordWalk()
+        app.openTour(1)
+        app.buttons["tour-send"].tap()
+
+        XCTAssertTrue(app.buttons["pair-scan"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["base-state"].exists)
+        XCTAssertEqual(app.sheetMarker.value as? String, "full")
+        XCTAssertTrue(app.buttons["tab-settings"].isSelected)
+        // "‹ Einstellungen" leads to the overview of the tab.
+        app.settingsBack()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-connections"].waitForExistence(timeout: 5))
+        // At the half step the tour shows again, still chosen.
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tour-send"].exists)
     }
 
     /// Review focus 6: "Verbindung aufheben" ends the sending only; the address

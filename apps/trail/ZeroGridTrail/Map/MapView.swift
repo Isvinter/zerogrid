@@ -60,6 +60,17 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
     private var centreWhenLocated = false
     /// Counts the waits for a position, so that an old wait cannot end a newer one.
     private var fixRequest = 0
+    /// Where the iPhone points, for the cone at the dot.
+    private let compass: HeadingProviding
+    private var compassRunning = false
+    /// The scene is active, so the map is on screen.
+    private var mapVisible = false
+    /// The dot shows: the GPS runs for anyone.
+    private var dotShown = false
+    /// The heading the dot draws its cone with, in degrees; nil: no cone.
+    private(set) var headingOnMap: Double?
+    /// The own position on the map, while MapLibre shows it.
+    private weak var dot: HeadingDotView?
 
     nonisolated private static let darkKey = "map.dark"
     nonisolated private static let reliefKey = "map.reliefStrength"
@@ -80,10 +91,12 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
     private static let fallbackCentre = CLLocationCoordinate2D(latitude: 47.68, longitude: 11.57)
 
     init(
-        core: CoreApp, location: LocationService, bounds: [Double]?, zoom: Double = 11, centre start: [Double]? = nil
+        core: CoreApp, location: LocationService, bounds: [Double]?, zoom: Double = 11, centre start: [Double]? = nil,
+        heading: HeadingProviding? = nil
     ) {
         self.core = core
         self.location = location
+        compass = heading ?? SystemHeading()
         mapView = MLNMapView(frame: .zero)
         route = RouteOverlay(mapView: mapView)
         searchOverlay = SearchOverlay(mapView: mapView)
@@ -106,6 +119,7 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
         mapView.setCenter(centre, zoomLevel: zoom, animated: false)
         mapView.locationManager = MapLocationManager(service: location)
         show(.summer)
+        compass.onHeading = { [weak self] heading in self?.showHeading(heading) }
         watchLocation()
     }
 
@@ -183,6 +197,9 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
                 guard let self else { return }
                 self.mapView.showsUserLocation = running
                 if !running { self.locationAccuracy = nil }
+                // Published before the value changes: `location.running` is still the old one here.
+                self.dotShown = running
+                self.updateCompass()
             },
             location.$authorization.dropFirst().sink { [weak self] _ in
                 // Published before the value changes; look once it has.
@@ -198,6 +215,34 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
                 }
             },
         ]
+    }
+
+    // MARK: Heading
+
+    /// Whether the map is on screen; the compass runs only then.
+    func setMapVisible(_ visible: Bool) {
+        mapVisible = visible
+        updateCompass()
+    }
+
+    /// Starts the compass while the dot shows on a visible map, stops it and takes the cone away otherwise.
+    private func updateCompass() {
+        let wanted = HeadingCone.wanted(mapVisible: mapVisible, locating: dotShown)
+        guard wanted != compassRunning else { return }
+        compassRunning = wanted
+        if wanted {
+            compass.start()
+        } else {
+            compass.stop()
+            showHeading(nil)
+        }
+    }
+
+    private func showHeading(_ heading: Double?) {
+        // A value that comes in after the stop draws nothing.
+        let shown = compassRunning ? heading : nil
+        headingOnMap = shown
+        dot?.heading = shown
     }
 
     private func authorizationChanged() {
@@ -341,8 +386,19 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
         mapView.setCenter(location.coordinate, zoomLevel: max(mapView.zoomLevel, 15), animated: true)
     }
 
+    /// The cone turns with the map.
+    func mapViewRegionIsChanging(_ mapView: MLNMapView) {
+        dot?.turn()
+    }
+
     func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
-        route.view(for: annotation)
+        if annotation is MLNUserLocation {
+            let dot = HeadingDotView(reuseIdentifier: HeadingDotView.reuseIdentifier)
+            dot.heading = headingOnMap
+            self.dot = dot
+            return dot
+        }
+        return route.view(for: annotation)
     }
 
     func mapView(_ mapView: MLNMapView, didFailToLoadImage imageName: String) -> UIImage? {

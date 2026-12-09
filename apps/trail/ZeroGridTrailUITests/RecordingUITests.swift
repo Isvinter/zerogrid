@@ -32,6 +32,7 @@ extension XCUIApplication {
         Thread.sleep(forTimeInterval: seconds)
         // Without a point the core would discard the track on stopping.
         XCTAssertNotEqual(distance.label, "0 m", "nothing recorded", file: file, line: line)
+        raiseSheet(to: .half, file: file, line: line)
         buttons["recording-stop"].tap()
         XCTAssertTrue(buttons["track-save"].waitForExistence(timeout: 5), file: file, line: line)
         buttons["track-save"].tap()
@@ -56,6 +57,7 @@ final class RecordingUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label != %@", "0 m"), evaluatedWith: distance)
         waitForExpectations(timeout: 20)
 
+        app.raiseSheet(to: .half)
         app.buttons["recording-pause"].tap()
         XCTAssertEqual(app.buttons["recording-pause"].label, "Weiter")
         app.buttons["recording-pause"].tap()
@@ -63,13 +65,13 @@ final class RecordingUITests: XCTestCase {
 
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(distance.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["recording-pause"].exists)
         XCTAssertTrue(app.staticTexts["Track speichern?"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["save-track-name"].label.contains(" Rad · "))
         app.buttons["track-save"].tap()
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         let row = app.buttons["track-row-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("Rad"), row.label)
@@ -83,6 +85,7 @@ final class RecordingUITests: XCTestCase {
         let distance = app.staticTexts["recording-distance"]
         expectation(for: NSPredicate(format: "label != %@", "0 m"), evaluatedWith: distance)
         waitForExpectations(timeout: 20)
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
 
         app.buttons["track-discard"].tap()
@@ -93,8 +96,7 @@ final class RecordingUITests: XCTestCase {
         app.buttons["discard-confirm"].tap()
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
 
-        app.pullSheet(by: -700)
-        app.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        app.openTab("tours")
         XCTAssertTrue(app.staticTexts["tracks-empty"].waitForExistence(timeout: 5))
     }
 
@@ -114,8 +116,7 @@ final class RecordingUITests: XCTestCase {
         let notice = again.staticTexts["Eine Aufzeichnung wurde unterbrochen und als Track gespeichert."]
         XCTAssertTrue(notice.waitForExistence(timeout: 20))
         XCTAssertFalse(again.staticTexts["recording-distance"].exists)
-        again.pullSheet(by: -700)
-        again.segmentedControls["saved-lists"].buttons["Tracks"].tap()
+        again.openTab("tours")
         XCTAssertTrue(again.buttons["track-row-1"].waitForExistence(timeout: 5))
     }
 
@@ -136,6 +137,7 @@ final class RecordingUITests: XCTestCase {
         app.buttons["record"].tap()
         app.buttons["activity-mtb"].tap()
         XCTAssertTrue(app.staticTexts["recording-distance"].waitForExistence(timeout: 10))
+        app.raiseSheet(to: .half)
         XCTAssertEqual(app.buttons["recording-activity"].label, "MTB ▾")
         let distance = app.staticTexts["recording-distance"]
         expectation(for: NSPredicate(format: "label != %@", "0 m"), evaluatedWith: distance)
@@ -143,18 +145,20 @@ final class RecordingUITests: XCTestCase {
         app.buttons["recording-stop"].tap()
         app.buttons["track-save"].tap()
 
+        app.lowerSheet()
         app.buttons["record"].tap()
         XCTAssertTrue(app.staticTexts["Aufnahme starten"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["activity-mtb"].value as? String, "gewählt")
     }
 
-    /// The menu in the bar starts a section with another activity; the name keeps the first.
+    /// The menu above the tiles starts a section with another activity; the name keeps the first.
     func testSwitchActivityInBar() {
         // Slower than usual, so that the walk goes on after the switch.
         let app = XCUIApplication.replaying(arguments: ["-replaySpeed", "4"])
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording("mtb")
         app.waitForStatus("first section") { $0.int("recording_sections") == 1 }
+        app.raiseSheet(to: .half)
         app.buttons["recording-activity"].tap()
         app.buttons["switch-hike"].tap()
         expectation(for: NSPredicate(format: "label == %@", "Wandern ▾"), evaluatedWith: app.buttons["recording-activity"])
@@ -168,11 +172,12 @@ final class RecordingUITests: XCTestCase {
         app.buttons["track-save"].tap()
     }
 
-    /// Standing still for six minutes is a rest: told in the bar, gone once on the way again.
+    /// Standing still for six minutes is a rest: told below the tiles, gone once on the way again.
     func testRestHintShows() {
         let app = XCUIApplication.replaying("rest", arguments: ["-replaySpeed", "20"])
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording()
+        app.raiseSheet(to: .half)
         let hint = app.staticTexts["rest-hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 40))
         XCTAssertEqual(hint.label, "Rast – GPS gedrosselt")
@@ -180,16 +185,61 @@ final class RecordingUITests: XCTestCase {
         app.waitForStatus("rest over") { $0.values["resting"] == "0" }
     }
 
-    /// With "Aus" in the bar the rest is told without throttling.
-    func testThrottleLevelInBar() {
-        let app = XCUIApplication.replaying("rest", arguments: ["-replaySpeed", "20"])
+    /// Foto · Sprachnotiz · Text and the location button sit above the sheet, at the lower and
+    /// at the half step; at the half step they were once covered by it.
+    func testMediaRowAboveTheSheet() {
+        let app = XCUIApplication.replaying()
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording()
-        app.buttons["recording-throttle"].tap()
+        let grabber = app.buttons["Sheet Grabber"]
+        for step in [SheetStepName.collapsed, .half] {
+            app.raiseSheet(to: step)
+            XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+            // Once the sheet and the row have settled.
+            Thread.sleep(forTimeInterval: 1)
+            for id in ["media-photo", "media-voice", "media-text", "center-location"] {
+                let button = app.buttons[id]
+                XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+                XCTAssertLessThanOrEqual(button.frame.maxY, grabber.frame.minY, "\(id) at \(step.rawValue)")
+            }
+        }
+    }
+
+    /// With "Aus" on the page "Aufzeichnung" the rest is told without throttling.
+    func testRestWithoutThrottling() {
+        let app = XCUIApplication.replaying("rest", arguments: ["-replaySpeed", "20"])
+        app.waitForStatus("map rendered") { $0.rendered }
+        // Chosen before the start: the rest of the replay begins about 15 s after it, sooner
+        // than the way to the settings and back takes.
+        app.openSettingsPage("recording")
+        app.buttons["rest-throttle"].tap()
         app.buttons["Aus"].tap()
-        XCTAssertEqual(app.buttons["recording-throttle"].value as? String, "Aus")
+        app.lowerSheet()
+        app.startRecording()
+        app.raiseSheet(to: .half)
         let hint = app.staticTexts["rest-hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 40))
         XCTAssertEqual(hint.label, "Rast")
+    }
+
+    /// At the half step the six tiles of the trip; what there is not, such as the way to a
+    /// destination without guidance, shows "–".
+    func testTripTilesWhileRecording() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.startRecording()
+        XCTAssertTrue(app.staticTexts["recording-distance"].waitForExistence(timeout: 10))
+        app.raiseSheet(to: .half)
+
+        let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "trip-tile-"))
+        XCTAssertTrue(tiles.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(tiles.count, 6)
+        Thread.sleep(forTimeInterval: 10)
+        let distance = app.descendants(matching: .any)["trip-tile-distance"]
+        XCTAssertNotEqual(distance.value as? String, "–")
+        XCTAssertEqual(app.descendants(matching: .any)["trip-tile-toDestination"].value as? String, "–")
+        XCTAssertTrue(app.buttons["recording-pause"].exists)
+        XCTAssertTrue(app.buttons["recording-stop"].exists)
+        XCTAssertFalse(app.buttons["trip-guide-stop"].exists)
     }
 }

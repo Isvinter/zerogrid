@@ -1,0 +1,118 @@
+import SwiftUI
+import XCTest
+@testable import ZeroGridTrail
+
+@MainActor
+final class SheetLayoutTests: XCTestCase {
+    func testHalfPages() {
+        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: false, hasRoute: true), [.route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false, hasRoute: false), [.trip])
+        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false, hasRoute: true), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: true, hasRoute: true), [.trip, .route])
+    }
+
+    func testHalfPageFallsBackToTheFirst() {
+        XCTAssertEqual(SheetLayout.halfPage(wanted: .trip, pages: [.route]), .route)
+        XCTAssertEqual(SheetLayout.halfPage(wanted: .route, pages: [.trip, .route]), .route)
+    }
+
+    func testChrome() {
+        XCTAssertEqual(
+            SheetLayout.chrome(step: .collapsed, searchOpen: false, recording: true, voiceRunning: false),
+            MapChrome(modeSwitch: true, mediaRow: true, camera: false, locationButton: true))
+        XCTAssertTrue(
+            SheetLayout.chrome(step: .half, searchOpen: false, recording: false, voiceRunning: false).camera)
+        XCTAssertEqual(
+            SheetLayout.chrome(step: .full, searchOpen: false, recording: true, voiceRunning: false),
+            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: false))
+        XCTAssertTrue(
+            SheetLayout.chrome(step: .full, searchOpen: false, recording: true, voiceRunning: true).mediaRow)
+        XCTAssertTrue(
+            SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: true, voiceRunning: true).mediaRow)
+        XCTAssertEqual(
+            SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: false, voiceRunning: false),
+            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: true))
+    }
+
+    func testBottomInset() {
+        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, halfHeight: 380, safeAreaBottom: 0), 142)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .collapsed, halfHeight: 380, safeAreaBottom: 34), 176)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .half, halfHeight: 380, safeAreaBottom: 0), 390)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .half, halfHeight: 380, safeAreaBottom: 34), 424)
+        XCTAssertEqual(SheetLayout.bottomInset(step: .full, halfHeight: 380, safeAreaBottom: 34), 424)
+    }
+
+    func testHalfHeightFollowsTheScreen() {
+        XCTAssertEqual(SheetLayout.halfHeight(screenHeight: 926), 417)
+        XCTAssertEqual(SheetLayout.halfHeight(screenHeight: 667), 300)
+        let model = SheetModel()
+        model.setScreenHeight(926)
+        XCTAssertEqual(model.halfHeight, 417)
+        model.detent = model.halfDetent
+        XCTAssertEqual(model.step, .half)
+        // Not while the sheet stands at the half step: it would fall out of its detents.
+        model.setScreenHeight(667)
+        XCTAssertEqual(model.halfHeight, 417)
+    }
+
+    func testStepFollowsTheDetent() {
+        let model = SheetModel()
+        XCTAssertEqual(model.step, .collapsed)
+        model.detent = model.halfDetent
+        XCTAssertEqual(model.step, .half)
+        model.detent = .large
+        XCTAssertEqual(model.step, .full)
+    }
+
+    func testOpenSettingsAtAPage() {
+        let model = SheetModel()
+        model.openSettings(.connections)
+        XCTAssertEqual(model.detent, .large)
+        XCTAssertEqual(model.tab, .settings)
+        XCTAssertEqual(model.settingsPath, [.connections])
+
+        model.open(.maps)
+        XCTAssertEqual(model.tab, .maps)
+
+        model.openSettings(nil)
+        XCTAssertEqual(model.settingsPath, [])
+    }
+
+    func testCollapseKeepsTheTab() {
+        let model = SheetModel()
+        model.open(.tours)
+        model.collapse()
+        XCTAssertEqual(model.tab, .tours)
+        XCTAssertEqual(model.step, .collapsed)
+    }
+
+    func testShowsTour() {
+        XCTAssertTrue(SheetLayout.showsTour(selected: true, overTour: false))
+        XCTAssertFalse(SheetLayout.showsTour(selected: true, overTour: true))
+        XCTAssertFalse(SheetLayout.showsTour(selected: false, overTour: true))
+    }
+
+    func testLinksDrawTheTabsOverTheTour() {
+        let model = SheetModel()
+        XCTAssertFalse(model.overTour)
+        model.openSettings(.connections)
+        XCTAssertTrue(model.overTour)
+        model.detent = model.halfDetent
+        XCTAssertFalse(model.overTour)
+
+        model.open(.maps)
+        XCTAssertTrue(model.overTour)
+        model.collapse()
+        XCTAssertFalse(model.overTour)
+
+        model.open(.maps)
+        model.showTour()
+        XCTAssertFalse(model.overTour)
+    }
+
+    func testTripStartedShowsTheTrip() {
+        let model = SheetModel()
+        model.tripStarted()
+        XCTAssertEqual(model.half, .trip)
+    }
+}

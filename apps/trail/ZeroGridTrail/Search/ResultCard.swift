@@ -92,22 +92,22 @@ struct TargetActions: View {
             if location.knowsPosition {
                 HStack {
                     Button("Route hierher") { flow.routeHere(to: at) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("route-here")
                     Button("Hierher führen") { flow.guideHere(to: at) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("guide-here")
                     if flow.busy { ProgressView() }
                 }
                 .disabled(flow.busy)
             } else if !placed {
                 Button(appends ? "Neue Route ab hier" : "Route planen") { flow.planFrom(at) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ZGButtonStyle(.primary))
                     .accessibilityIdentifier("plan-from-here")
             }
             if appends {
                 Button("Als nächstes Ziel anhängen") { flow.append(at) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle())
                     .accessibilityIdentifier("route-here-append")
             }
         }

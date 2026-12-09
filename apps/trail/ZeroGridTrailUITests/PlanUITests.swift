@@ -29,10 +29,13 @@ extension XCUIApplication {
     }
 
     /// Drags the sheet by its upper edge: -250 from the collapsed step to the
-    /// middle one, -700 all the way up, positive values down again.
+    /// middle one, -700 all the way up, positive values down again. Held at
+    /// `sheet-step`, which is there in every state of the sheet (a recording
+    /// or a chosen leg replace `plan-totals`).
     func pullSheet(by distance: Double) {
-        let totals = staticTexts["plan-totals"]
-        let grip = totals.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -14))
+        let marker = sheetMarker
+        let grip = marker.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 8))
         grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: distance)))
     }
 
@@ -153,7 +156,9 @@ final class PlanUITests: XCTestCase {
         let cleared = app.waitForPlan(waypoints: 0)
         XCTAssertEqual(cleared.int("legs"), 0)
         XCTAssertEqual(cleared.int("picking"), 1, "the mode stays as the switch has it")
-        XCTAssertFalse(app.buttons["plan-undo"].isEnabled)
+        // Without waypoints "● Aufzeichnen" takes the place of undo and clear.
+        XCTAssertFalse(app.buttons["plan-undo"].exists)
+        XCTAssertTrue(app.buttons["record"].exists)
     }
 
     /// Review focus 1: answers that come late must not replace the newest plan.
@@ -191,7 +196,7 @@ final class PlanUITests: XCTestCase {
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
 
-        app.buttons["base-winter"].tap()
+        app.tapMapLook("base-winter")
 
         let winter = app.waitForStatus("winter map with the route") {
             $0.values["base"] == "topo-winter" && $0.rendered && $0.list("route_colors").count == 2
@@ -400,7 +405,25 @@ final class PlanUITests: XCTestCase {
     // MARK: The sheet
 
     private func pullSheetUp(_ app: XCUIApplication) {
-        app.pullSheet(by: -250)
+        app.raiseSheet(to: .half)
+    }
+
+    /// "Aufzeichnen" in the sheet: with text while there are no waypoints (undo and clear
+    /// would be off and give it their room), beside waypoints only its sign.
+    func testRecordButtonInSheet() {
+        let app = XCUIApplication.planning()
+        let record = app.buttons["record"]
+        XCTAssertTrue(record.exists)
+        XCTAssertEqual(record.label, "Aufzeichnen")
+        XCTAssertFalse(app.buttons["plan-undo"].exists)
+        XCTAssertFalse(app.buttons["plan-clear"].exists)
+
+        app.setWaypoints([places[0]])
+        app.waitForStatus("one waypoint") { $0.int("waypoints") == 1 }
+        XCTAssertTrue(record.exists)
+        XCTAssertTrue(app.buttons["plan-undo"].isEnabled)
+        XCTAssertTrue(app.buttons["plan-clear"].isEnabled)
+        XCTAssertLessThan(record.frame.width, 60, "beside waypoints only the sign")
     }
 
     /// The form applies to the last leg: the first one keeps its profile.

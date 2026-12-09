@@ -39,6 +39,8 @@ enum AppStart {
         var largePhoto = false
         /// `-slowSend <seconds>`: each progress of a send is held that long, so that a test can cancel.
         var slowSend: TimeInterval = 0
+        /// `-fakeHeading <degrees>`: the compass always points there, as the simulator has none.
+        var fakeHeading: Double?
 
         init(arguments: [String] = ProcessInfo.processInfo.arguments) {
             guard arguments.contains("-selftest") else { return }
@@ -65,6 +67,9 @@ enum AppStart {
             }
             if let flag = arguments.firstIndex(of: "-replayGPX"), flag + 1 < arguments.count {
                 replayGPX = arguments[flag + 1]
+            }
+            if let flag = arguments.firstIndex(of: "-fakeHeading"), flag + 1 < arguments.count {
+                fakeHeading = Double(arguments[flag + 1])
             }
             if let flag = arguments.firstIndex(of: "-replaySpeed"), flag + 1 < arguments.count {
                 replaySpeed = Double(arguments[flag + 1])
@@ -101,6 +106,8 @@ enum AppStart {
         let engine: ValhallaMobileEngine
         let regions: [RegionSummary]
         let bounds: [Double]?
+        /// The attribution of the map data of the active regions.
+        let attribution: [String]
         /// One line per package that could not be installed.
         let failedImports: [String]
         /// How long checking and moving the regions to import took.
@@ -145,6 +152,6 @@ enum AppStart {
         TileURLProtocol.install(core: host.core)
         return Ready(
             options: options, host: host, engine: engine, regions: overview.regions, bounds: overview.bounds,
-            failedImports: failed, importSeconds: importSeconds)
+            attribution: overview.attribution, failedImports: failed, importSeconds: importSeconds)
     }
 }

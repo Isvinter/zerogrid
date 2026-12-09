@@ -14,12 +14,60 @@ final class MediaUITests: XCTestCase {
         return app
     }
 
+    /// One photo; the camera stays open until "Fertig".
     private func takePhoto(_ app: XCUIApplication, button: String = "media-photo") {
         app.buttons[button].tap()
         let shutter = app.buttons["camera-shutter"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 5))
         shutter.tap()
+        app.buttons["camera-cancel"].tap()
         XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+    }
+
+    private func waitForCount(_ app: XCUIApplication, _ text: String) {
+        let count = app.staticTexts["camera-count"]
+        expectation(for: NSPredicate(format: "label == %@", text), evaluatedWith: count)
+        waitForExpectations(timeout: 5)
+    }
+
+    /// The camera stays open after each shot; "Fertig" closes it and keeps every photo.
+    func testCameraStaysOpen() {
+        let app = recordingApp()
+        app.buttons["media-photo"].tap()
+        let shutter = app.buttons["camera-shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        shutter.tap()
+        shutter.tap()
+        waitForCount(app, "2 Fotos")
+        XCTAssertTrue(shutter.exists, "the camera is still there")
+        app.buttons["camera-cancel"].tap()
+        XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+        app.waitForStatus("both photos stored") { $0.int("media") == 2 }
+    }
+
+    /// Back and front keep one count; every opening starts at the back with none.
+    func testFrontCamera() {
+        let app = recordingApp()
+        app.buttons["media-photo"].tap()
+        let shutter = app.buttons["camera-shutter"]
+        let flip = app.buttons["camera-flip"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        XCTAssertEqual(flip.value as? String, "hinten")
+        shutter.tap()
+        flip.tap()
+        expectation(for: NSPredicate(format: "value == %@", "vorne"), evaluatedWith: flip)
+        waitForExpectations(timeout: 5)
+        shutter.tap()
+        waitForCount(app, "2 Fotos")
+        app.buttons["camera-cancel"].tap()
+        XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+        app.waitForStatus("both photos stored") { $0.int("media") == 2 }
+
+        app.buttons["media-photo"].tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        XCTAssertEqual(flip.value as? String, "hinten")
+        let count = app.staticTexts["camera-count"]
+        XCTAssertFalse(count.exists && !count.label.isEmpty, "the count starts anew")
     }
 
     private func addText(_ app: XCUIApplication, _ text: String) {
@@ -31,16 +79,63 @@ final class MediaUITests: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
     }
 
-    /// "Foto", "Notiz" and "Text" in the bar, each at least 56 pt high.
+    /// "Foto", "Sprachnotiz" and "Text" above the sheet, each at least 56 pt high.
     func testBarShowsMediaButtons() {
         let app = recordingApp()
-        for (identifier, label) in [("media-photo", "Foto"), ("media-voice", "Notiz"), ("media-text", "Text")] {
+        for (identifier, label) in [("media-photo", "Foto"), ("media-voice", "Sprachnotiz"), ("media-text", "Text")] {
             let button = app.buttons[identifier]
             XCTAssertTrue(button.exists, identifier)
             XCTAssertTrue(button.label.contains(label), button.label)
             XCTAssertGreaterThanOrEqual(button.frame.height, 56, identifier)
         }
-        XCTAssertFalse(app.buttons["camera"].exists, "the bar's photo takes the place of the camera")
+        XCTAssertFalse(app.buttons["camera"].exists, "the row's photo takes the place of the camera")
+    }
+
+    /// During a recording the three are one tap away at the lower and the half step;
+    /// all the way up the sheet covers the map, and they go.
+    func testMediaRowStaysOneTapAway() {
+        let app = recordingApp()
+        let identifiers = ["media-photo", "media-voice", "media-text"]
+        for identifier in identifiers {
+            XCTAssertTrue(app.buttons[identifier].exists, identifier)
+            XCTAssertTrue(app.buttons[identifier].isHittable, identifier)
+        }
+        app.raiseSheet(to: .half)
+        for identifier in identifiers {
+            XCTAssertTrue(app.buttons[identifier].exists, identifier)
+            XCTAssertTrue(app.buttons[identifier].isHittable, identifier)
+        }
+        app.raiseSheet(to: .full)
+        for identifier in identifiers {
+            XCTAssertTrue(app.buttons[identifier].waitForNonExistence(timeout: 5), identifier)
+        }
+    }
+
+    /// Review focus 3: a voice note that runs keeps "Stopp" in reach when the sheet goes all the way up.
+    func testVoiceNoteKeepsRowWhenSheetIsRaised() {
+        let app = recordingApp()
+        app.buttons["media-voice"].tap()
+        app.waitForStatus("note running") { $0.int("voice") == 1 }
+
+        app.raiseSheet(to: .full)
+        let voice = app.buttons["media-voice"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        XCTAssertTrue(voice.isHittable)
+        voice.tap()
+        app.waitForStatus("note ended") { $0.int("voice") == 0 }
+        XCTAssertTrue(voice.waitForNonExistence(timeout: 5), "the row goes with the note")
+        app.waitForStatus("note kept") { $0.int("media") == 1 }
+    }
+
+    /// The camera on the map only without a recording; "Aufzeichnen" not while one runs.
+    func testCameraButtonOnlyWithoutRecording() {
+        let app = XCUIApplication.replaying(arguments: ["-media-fakes"])
+        app.waitForStatus("map rendered") { $0.rendered }
+        XCTAssertTrue(app.buttons["camera"].exists)
+        app.startRecording("hike")
+        XCTAssertTrue(app.buttons["media-photo"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["camera"].exists)
+        XCTAssertFalse(app.buttons["record"].exists)
     }
 
     func testPhotoDuringRecording() {
@@ -98,6 +193,7 @@ final class MediaUITests: XCTestCase {
         takePhoto(app)
         addText(app, "Rast am See")
         app.waitForStatus("two media") { $0.int("media") == 2 }
+        app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-discard"].waitForExistence(timeout: 5))
         app.buttons["track-discard"].tap()

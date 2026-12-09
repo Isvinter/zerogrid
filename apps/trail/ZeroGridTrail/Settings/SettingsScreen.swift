@@ -1,26 +1,24 @@
 import SwiftUI
 
-/// The settings: "Konto" and "Verbindungen" on top, the same place as in Sky
-/// and Base. The other settings of Trail follow in a later round.
+/// The tab "Einstellungen": an overview of rows, each with what stands there
+/// now; a tap opens its page, "‹ Einstellungen" leads back. "Konto" and
+/// "Verbindungen" on top, the same place as in Sky and Base, then what belongs
+/// to this app only. The path lives in `SheetModel`, so that a way from
+/// elsewhere (`SheetModel.openSettings(_:)`) lands on its page.
 struct SettingsScreen: View {
+    @ObservedObject var sheet: SheetModel
     @ObservedObject var regions: RegionsController
     @ObservedObject var transfer: TransferController
-    @ObservedObject private var account: AccountController
-    @State private var path: [SettingsPage]
-
-    /// `start`: the page to open at once; nil for the overview.
-    init(regions: RegionsController, transfer: TransferController, start: SettingsPage?) {
-        self.regions = regions
-        self.transfer = transfer
-        _account = ObservedObject(wrappedValue: regions.account)
-        _path = State(initialValue: start.map { [$0] } ?? [])
-    }
+    /// Not observed here, like `recording` and `trip`: their rows and pages observe them.
+    let map: MapController
+    let recording: RecordingController
+    let trip: TripController
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $sheet.settingsPath) {
             List {
                 Section {
-                    AccountEntry(account: account, hasServer: !regions.serverSource.isEmpty)
+                    AccountEntry(account: regions.account, hasServer: !regions.serverSource.isEmpty)
                     NavigationLink(value: SettingsPage.connections) {
                         SettingsRow(
                             symbol: "antenna.radiowaves.left.and.right", title: "Verbindungen",
@@ -28,34 +26,45 @@ struct SettingsScreen: View {
                     }
                     .accessibilityIdentifier("settings-connections")
                 }
+                Section("Diese App") {
+                    MapLookRow(map: map)
+                    NavigationRow()
+                    RecordingRow(recording: recording)
+                    TripTilesRow(trip: trip)
+                }
+                Section {
+                    NavigationLink(value: SettingsPage.about) {
+                        SettingsRow(symbol: "info.circle", title: "Über ZeroGrid", value: AboutPage.version)
+                    }
+                    .accessibilityIdentifier("settings-about")
+                }
             }
+            .listStyle(.plain)
             .navigationTitle("Einstellungen")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { doneButton }
             .navigationDestination(for: SettingsPage.self) { page in
-                // "Fertig" on every page: a pushed page does not show the toolbar of the list.
-                Group {
-                    switch page {
-                    case .account:
-                        AccountView(account: account, scanner: scanner)
-                    case .connections:
-                        ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
-                    }
+                switch page {
+                case .account:
+                    AccountView(account: regions.account, scanner: scanner)
+                case .connections:
+                    ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
+                case .mapLook:
+                    MapLookPage(controller: map)
+                case .navigation:
+                    NavigationPage()
+                case .recording:
+                    RecordingPage(recording: recording)
+                case .tripTiles:
+                    TripTilesPage(trip: trip)
+                case .about:
+                    AboutPage(regions: regions)
                 }
-                .toolbar { doneButton }
             }
         }
         .onAppear {
             regions.refresh()
-            account.refresh()
+            regions.account.refresh()
             transfer.refresh()
-        }
-    }
-
-    private var doneButton: some ToolbarContent {
-        ToolbarItem(placement: .confirmationAction) {
-            Button("Fertig") { regions.showingSettings = false }
-                .accessibilityIdentifier("settings-done")
         }
     }
 
@@ -90,53 +99,92 @@ struct SettingsScreen: View {
             regions.setSource(address)
         case .account(let code):
             show(.account)
-            account.scanned(code)
+            regions.account.scanned(code)
         case nil:
             break
         }
     }
 
     private func show(_ page: SettingsPage) {
-        if path != [page] { path = [page] }
+        if sheet.settingsPath != [page] { sheet.settingsPath = [page] }
     }
 }
 
-/// "Einstellungen", for the menu of the map and the bar of "Regionen".
-struct OpenSettingsButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label("Einstellungen", systemImage: "gearshape")
-        }
-        .accessibilityIdentifier("open-settings")
-    }
-}
-
-/// "Verbindungen öffnen", where "Regionen" has no address or cannot reach one.
+/// "Verbindungen öffnen", where "Karten" has no address or cannot reach one.
 struct OpenConnectionsButton: View {
     let action: () -> Void
 
     var body: some View {
         Button("Verbindungen öffnen", action: action)
-            .buttonStyle(.bordered)
+            .buttonStyle(ZGButtonStyle())
             .accessibilityIdentifier("open-connections")
     }
 }
 
-/// Shows the settings from the view that is on top: `overRegions` says
-/// whether that is the screen "Regionen" (a sheet itself) or what lies below it.
-struct SettingsPresenter: ViewModifier {
-    @ObservedObject var regions: RegionsController
-    @ObservedObject var transfer: TransferController
-    let overRegions: Bool
+// MARK: The rows of "Diese App"
 
-    func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(
-            get: { regions.showingSettings && regions.showing == overRegions },
-            set: { if !$0 { regions.showingSettings = false } })
-        ) {
-            SettingsScreen(regions: regions, transfer: transfer, start: regions.settingsPage)
+// Each row observes what it shows by itself, so that the overview does not
+// redraw with every fix of the GPS or every second of a trip.
+
+/// "Kartendarstellung": "Sommer · Hell".
+private struct MapLookRow: View {
+    @ObservedObject var map: MapController
+
+    var body: some View {
+        NavigationLink(value: SettingsPage.mapLook) {
+            SettingsRow(
+                symbol: "map", title: "Kartendarstellung",
+                value: "\(map.base == .winter ? "Winter" : "Sommer") · \(map.dark ? "Dunkel" : "Hell")")
         }
+        .accessibilityIdentifier("settings-mapLook")
+    }
+}
+
+/// "Navigation": what of the signal, the notification and the speech is on.
+private struct NavigationRow: View {
+    @AppStorage(DeviationAlert.soundKey) private var deviationSound = true
+    @AppStorage(TurnAnnouncer.notificationsKey) private var turnNotifications = false
+    @AppStorage(TurnAnnouncer.speechKey) private var turnSpeech = false
+
+    var body: some View {
+        NavigationLink(value: SettingsPage.navigation) {
+            SettingsRow(symbol: "arrow.triangle.turn.up.right.diamond", title: "Navigation", value: value)
+        }
+        .accessibilityIdentifier("settings-navigation")
+    }
+
+    private var value: String {
+        let on = [(deviationSound, "Signalton"), (turnNotifications, "Mitteilung"), (turnSpeech, "Ansage")]
+            .filter { $0.0 }
+            .map { $0.1 }
+        return on.isEmpty ? "Alles aus" : on.joined(separator: " · ")
+    }
+}
+
+/// "Aufzeichnung": "Rast nach 5 min · 50 m".
+private struct RecordingRow: View {
+    @ObservedObject var recording: RecordingController
+
+    var body: some View {
+        NavigationLink(value: SettingsPage.recording) {
+            SettingsRow(
+                symbol: "record.circle", title: "Aufzeichnung",
+                value: "Rast nach \(recording.restDwellMin) min · \(recording.restRadiusM) m")
+        }
+        .accessibilityIdentifier("settings-recording")
+    }
+}
+
+/// "Unterwegs-Daten": the chosen tiles in their order, on one line.
+private struct TripTilesRow: View {
+    @ObservedObject var trip: TripController
+
+    var body: some View {
+        NavigationLink(value: SettingsPage.tripTiles) {
+            SettingsRow(
+                symbol: "square.grid.3x2", title: "Unterwegs-Daten",
+                value: trip.tiles.map(\.title).joined(separator: " · "), valueLines: 1)
+        }
+        .accessibilityIdentifier("settings-tripTiles")
     }
 }

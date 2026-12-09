@@ -9,8 +9,10 @@ final class LocationUITests: XCTestCase {
     }
 
     /// Starts the app as if it had never asked for the location.
-    private func launch() -> XCUIApplication {
-        let app = XCUIApplication.selftest(withMini: false) { $0.resetAuthorizationStatus(for: .location) }
+    private func launch(arguments: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.selftest(withMini: false, arguments: arguments) {
+            $0.resetAuthorizationStatus(for: .location)
+        }
         app.waitForStatus("map rendered") { $0.rendered }
         return app
     }
@@ -74,6 +76,36 @@ final class LocationUITests: XCTestCase {
         let button = again.buttons["center-location"]
         XCTAssertEqual(button.value as? String, "aus")
         XCTAssertFalse(again.staticTexts["location-accuracy"].waitForExistence(timeout: 5))
+    }
+
+    /// The cone at the dot follows the compass while the map is on screen; the simulator
+    /// has none, so a fixed heading stands in.
+    func testHeadingCone() {
+        XCUIDevice.shared.location = XCUILocation(location: place)
+        let app = launch(arguments: ["-fakeHeading", "120"])
+        XCTAssertEqual(app.mapStatus.values["heading"], "-")
+        app.buttons["center-location"].tap()
+        answerPermission(allow: true)
+        app.waitForStatus("cone drawn") { $0.values["heading"] == "120" }
+
+        // Off screen the compass stops; back on screen the cone comes again.
+        // The home button leaves the app in front in the iOS 27 simulator; another app does not.
+        // The state of this app is not asked: there it sometimes stays "runningForeground"
+        // while the other app is plainly in front.
+        let other = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        other.activate()
+        XCTAssertTrue(other.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        app.activate()
+        app.waitForStatus("cone drawn again") { $0.values["heading"] == "120" }
+        app.terminate()
+
+        // Without a stand-in the simulator has no compass: no cone.
+        let real = XCUIApplication.selftest(withMini: false)
+        real.waitForStatus("map rendered") { $0.rendered }
+        real.buttons["center-location"].tap()
+        XCTAssertTrue(real.staticTexts["location-accuracy"].waitForExistence(timeout: 10))
+        XCTAssertEqual(real.mapStatus.values["heading"], "-")
     }
 
     func testCenterWithoutPermissionShowsHint() {

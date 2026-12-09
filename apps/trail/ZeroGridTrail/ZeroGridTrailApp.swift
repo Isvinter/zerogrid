@@ -15,7 +15,9 @@ struct ZeroGridTrailApp: App {
         WindowGroup {
             // The unit tests run inside the app and bring their own core.
             if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                // The accent of every control, also in the sheets presented from the tree.
                 RootView()
+                    .tint(ZG.Color.accent)
             }
         }
     }
@@ -27,7 +29,7 @@ private struct RootView: View {
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
-            SyncController)
+            SyncController, SheetModel, TripController)
         case failed(String)
     }
 
@@ -40,12 +42,15 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media, let transfer, let sync):
+            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                start: start)
+                sheet: sheet, trip: trip, start: start)
                 .onChange(of: scenePhase) { scene in
+                    // The compass of the cone and the figures of the trip run only while the map is on screen.
+                    controller.setMapVisible(scene == .active)
+                    trip.setVisible(scene == .active)
                     switch scene {
                     case .active:
                         sync.enteredForeground()
@@ -76,9 +81,10 @@ private struct RootView: View {
                 replay = try? GPXReplay(contentsOf: URL(fileURLWithPath: path), speedUp: start.options.replaySpeed ?? 10)
             }
             let location = LocationService(core: start.host.core, manager: replay)
+            let heading: HeadingProviding? = start.options.fakeHeading.map { FakeHeading(degrees: $0) }
             let map = MapController(
                 core: start.host.core, location: location, bounds: start.bounds, zoom: start.options.startZoom ?? 11,
-                centre: start.options.startCenter)
+                centre: start.options.startCenter, heading: heading)
             let plan = PlanController(core: start.host.core, map: map)
             plan.failPlansAfter = start.options.failPlansAfter
             // Runs no round before it knows the network and the app is in the foreground.
@@ -88,7 +94,7 @@ private struct RootView: View {
             let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
-                installed: start.regions)
+                installed: start.regions, attribution: start.attribution)
             let search = SearchController(
                 backend: SearchBackend(core: start.host.core), map: map.searchOverlay,
                 routeFrom: { [weak location, weak plan] in
@@ -126,7 +132,6 @@ private struct RootView: View {
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
-            tracks.onOpen = { [weak guide] in guide?.following = false }
             // "Abschnitte bearbeiten": taps on the lines choose legs of the route and sections of the tracks.
             map.route.sectionHit = { [weak map] point in map?.tracks.hit(at: point) }
             map.route.onSectionTap = { [weak tracks] section in tracks?.select(section) }
@@ -150,7 +155,7 @@ private struct RootView: View {
             recording.onTracksChanged = { [weak tracks] in tracks?.refresh() }
             let fakes = start.options.mediaFakes
             let media = MediaController(
-                core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : SystemCamera(),
+                core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : CaptureCamera(),
                 audio: fakes ? FakeAudio() : SystemAudio(), library: fakes ? FakeLibrary() : SystemLibrary(),
                 picker: fakes ? FakeImagePicker() : SystemImagePicker(),
                 permissions: fakes ? AllowingPermissions() : SystemPermissions(),
@@ -207,11 +212,24 @@ private struct RootView: View {
                 tracks?.accountChanged()
                 plan?.accountChanged()
             }
+            // Where the sheet stands and what it shows; the figures of the trip for its tiles.
+            let sheet = SheetModel()
+            // Opening a tour shows it, also the same one again below a tab a link drew up.
+            tracks.onOpen = { [weak guide, weak sheet] in
+                guide?.following = false
+                sheet?.showTour()
+            }
+            let trip = TripController(core: start.host.core)
             phase = .ready(
-                start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync)
+                start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
+                sheet, trip)
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it.
-            if scenePhase != .background { sync.enteredForeground() }
+            if scenePhase != .background {
+                sync.enteredForeground()
+                map.setMapVisible(true)
+                trip.setVisible(true)
+            }
         case .failure(let error):
             phase = .failed(describe(error))
         }

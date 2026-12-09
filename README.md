@@ -1113,6 +1113,36 @@ Planungslogik des Rust-Kerns. Regionen und Routen holt sie im Heimnetz vom Deskt
 Kabel. Touren zeichnet sie mit Abschnitten je Sportart und erkannten Rasten auf und sendet sie
 im Heimnetz an Base.
 
+**Das Blatt:** Unten liegt ein Blatt in drei Stufen, das sich hochziehen lässt. **Unten** steht
+eine Zeile (zwei bei der Aufzeichnung: Art und Dauer, darunter Strecke, Aufstieg und Tempo; sonst
+die Summen der Route) mit Profil, Führen, Rückgängig, Leeren und „Aufzeichnen“. **Halb** zeigt
+„Unterwegs“ (sechs Kacheln, Pause und Beenden), solange aufgezeichnet oder geführt wird, und
+„Route“ (Profil-Optionen, Höhenprofil, Zahlen, Etappen, Speichern); gibt es beides, wählt ein
+Umschalter. **Ganz oben** stehen vier Reiter: **Routen**, **Touren**, **Karten** und
+**Einstellungen**. Über dem Blatt liegen rechts der Kamera- und der Standort-Knopf; bei laufender
+Aufzeichnung stattdessen die Reihe **Foto · Sprachnotiz · Text**, die mit dem Blatt wandert und
+bei ganz hochgezogenem Blatt oder offener Suche verschwindet (eine laufende Sprachnotiz bleibt
+sichtbar, damit „Stopp“ erreichbar ist).
+
+**Unterwegs-Daten:** Sechs Kacheln, die Aufzeichnung oder Führung zeigt: Tempo, Ø Tempo, Höhe,
+Aufstieg, Abstieg, Strecke, Zeit, Zeit in Bewegung, „Noch bis Ziel“, „Ankunft etwa“ und Uhrzeit
+stehen zur Wahl (Voreinstellung: Tempo, Höhe, Aufstieg, Ø Tempo, Strecke, Noch bis Ziel). Unter
+den Kacheln führt „Anpassen“ zu **Einstellungen → Unterwegs-Daten**: bis zu sechs anhaken, zum
+Sortieren ziehen; die Auswahl gilt für alle Aktivitäten. Ein Wert, den es gerade nicht gibt,
+zeigt „–“. Bei Führung ohne Aufzeichnung zählen die Kacheln ab Beginn der Führung, gespeichert
+wird davon nichts. Gerechnet wird im Rust-Kern (`trip_status`), Swift fragt einmal je Sekunde.
+
+**Blickrichtung:** Der Standortpunkt hat einen Kegel, der zeigt, wohin das iPhone zeigt (Kompass).
+Ohne verlässlichen Kompasswert (schlechter als 30°, oder neben einem Magneten) gibt es keinen
+Kegel; der Kompass läuft nur, solange die Karte sichtbar ist. Im Querformat zeigt der Kegel noch
+90° daneben.
+
+**Kamera:** Der runde Knopf rechts über dem Blatt und „Foto“ in der Reihe öffnen eine eigene
+Aufnahmeansicht, die nach jedem Foto offen bleibt, bis man „Fertig“ tippt. Sie hat Zoomstufen
+(0,5×, 1× und Tele, je nach Gerät), Zwei-Finger-Zoom, den Wechsel zur Frontkamera (das Foto ist
+nicht gespiegelt) und zählt die Fotos. Sie nimmt in der größten Auflösung des Geräts. Blitz und
+Live Photos gibt es dort nicht; dafür die Kamera-App.
+
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
@@ -1143,8 +1173,12 @@ Signiert wird mit dem „Personal Team“ aus `project.yml` (Profil gilt 7 Tage)
 muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut
 werden.
 
-**Einstellungen:** Erster Eintrag im „…“-Menü der Karte und das Zahnrad im Schirm „Regionen“.
-Oben stehen **Konto** und **Verbindungen**, wie in Sky und Base. „Verbindungen“ hat zwei Karten
+**Einstellungen:** Der vierte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
+„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit sieben Seiten, oben wie in Sky und
+Base **Konto** und **Verbindungen**, dann **Kartendarstellung** (Sommer/Winter, Hell/Dunkel,
+Hangneigung, Relief), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung** (Rast
+nach, Rastumkreis, Drosseln bei Rast, Fotos auch in der Mediathek sichern), **Unterwegs-Daten**
+und **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
 mit je einem Satz und einem Zustand: **Server** („Für unterwegs: gleicht Touren mit deinem Konto
 ab und bietet Karten zum Laden an.“) und **Base zu Hause** („Im selben WLAN: lädt Karten und
 Routen direkt vom Rechner und schickt Touren hin – ohne Server.“). Der eine Scan-Knopf nimmt jeden
@@ -1156,18 +1190,18 @@ wählen und in Trail unter **Einstellungen → Verbindungen** mit **„QR-Code i
 lesen: Das koppelt und trägt die Adresse ein. Wer nur Karten will, nimmt **„Adresse eingeben“**
 (`192.0.2.20:8765` genügt); die Karte zeigt dann „◐ nur Karten – zum Senden den QR-Code in
 Base scannen“. Beim ersten Mal fragt iOS nach dem Zugriff auf das lokale Netzwerk und auf die
-Kamera. Danach „Regionen“ öffnen: über den Knopf im Hinweis auf der Karte, solange noch keine
-Region da ist, sonst im ganz hochgezogenen Bereich neben „Routen“. Ohne Adresse steht dort
+Kamera. Danach den Reiter **Karten** öffnen: über den Knopf im Hinweis auf der Karte, solange noch
+keine Region da ist, sonst im ganz hochgezogenen Blatt. Ohne Adresse steht dort
 „Noch keine Verbindung. Einstellungen → Verbindungen.“ mit dem Knopf „Verbindungen öffnen“.
 
 - **Vom Desktop:** die Regionen, die der Desktop anbietet. „Laden“ holt eine, mit
   Fortschrittsbalken. „Abbrechen“ oder ein ausgeschalteter Desktop verwirft nichts: Das
   nächste „Laden“ setzt dort fort. Ist der Desktop nicht erreichbar, steht das dort mit dem
   Grund. Karte und Planung laufen davon unberührt weiter.
-- **Auf dem iPhone:** die geladenen Regionen mit Größe und Stand. Der Schalter nimmt eine
-  Region aus Karte, Höhen und Routing heraus, ohne sie zu löschen, auch über ein Update
-  hinweg. „Aktualisieren“ erscheint, wenn der Desktop eine neuere Fassung hat. Wischen nach
-  links bietet „Löschen“, mit Rückfrage.
+- **Auf dem iPhone:** die geladenen Regionen mit Größe und Stand. Ein Tipp klappt die Zeile auf.
+  „Ausblenden“ nimmt eine Region aus Karte, Höhen und Routing heraus, ohne sie zu löschen, auch
+  über ein Update hinweg (Marke „ausgeblendet“, dann „Einblenden“). „Aktualisieren“ erscheint,
+  wenn der Desktop eine neuere Fassung hat. „Löschen“ fragt nach.
 - **Server:** Unter **Einstellungen → Verbindungen** nimmt die Karte „Server“ über **„Adresse
   eingeben“** die Adresse des eigenen [ZeroGrid Servers](#zerogrid-server) (z. B.
   `10.8.0.1:8770`, über das VPN; leer entfernt sie). Seine Regionen stehen mit denen von Base unter „Vom Desktop und vom Server“; geladen
@@ -1176,8 +1210,8 @@ Region da ist, sonst im ganz hochgezogenen Bereich neben „Routen“. Ohne Adre
 - Den Katalog liest die App nur, wenn „Regionen“ geöffnet oder die Liste heruntergezogen
   wird. Der Start und die Karte brauchen nie ein Netz.
 
-**Routen vom Desktop übernehmen:** Im ganz hochgezogenen Bereich steht über den Routen
-**„Vom Desktop übernehmen“**, solange kein Konto auf dem iPhone ist (mit Konto kommen die
+**Routen von Base holen:** Im Reiter „Routen“ steht am Ende
+**„Route von Base holen“**, solange kein Konto auf dem iPhone ist (mit Konto kommen die
 Routen über den [Abgleich](#abgleich)). Die Liste zeigt je Route, was „Übernehmen“ täte: „Neu“,
 „Aktuell“ (kein Knopf), „Am Desktop geändert“ (ersetzt die Fassung auf dem iPhone), „Auf dem
 iPhone gelöscht“ (holt sie zurück) oder „Auf dem iPhone geändert“. Im letzten Fall kommt die
@@ -1188,9 +1222,10 @@ Desktop-Fassung als Kopie „… (Desktop)“ dazu, und die eigene Fassung bleib
 Hause“ „● verbunden“ mit der Adresse. „Verbindung aufheben“ (nach Rückfrage, nicht während des
 Sendens) beendet das Senden; Adresse, Karten und Routen bleiben.
 
-- **Einzeln:** In einer Tour sendet **„An Base senden“** (über „Tour exportieren“) diese eine Tour.
-  Ohne Kopplung öffnet der Knopf „Einstellungen → Verbindungen“; nach dem Scan noch einmal tippen.
-- **Gesammelt:** Über der Liste „Tracks“ sendet **„Neue an Base senden (n)“** alle Touren, die
+- **Einzeln:** In der aufgeklappten Zeile im Reiter „Touren“ und in der Tour selbst sendet
+  **„An Base senden“** diese eine Tour. Ohne Kopplung öffnet der Knopf „Einstellungen →
+  Verbindungen“; nach dem Scan noch einmal tippen.
+- **Gesammelt:** Über der Liste „Touren“ sendet **„Neue an Base senden (n)“** alle Touren, die
   noch nicht gesendet sind oder seit dem Senden Neues haben. Eine Tour mit offener Rückfrage
   nimmt es nur mit, wenn sie seit der Frage Neues hat. In Base gelöschte Touren überspringt es.
   Danach steht eine Zusammenfassung da, etwa „3 gesendet · 1 in Base bestätigen“.
@@ -1220,7 +1255,7 @@ Dann die App beenden (im App-Umschalter wegwischen) und neu starten: Sie prüft 
 installiert die Region und entfernt den Ordner. Schlägt die Prüfung fehl, meldet die App das, und der Ordner bleibt liegen.
 
 **Routen planen auf dem iPhone:** Unten liegt ein Bereich, der sich in drei Stufen hochziehen
-lässt. Der Schalter **„Wegpunkte / Abschnitte“** unter der Kartenleiste sagt, was ein Tipp auf
+lässt. Der Schalter **„Wegpunkte / Abschnitte“** direkt unter der Suche sagt, was ein Tipp auf
 die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
 
 - **„Wegpunkte“:** Jeder Tipp setzt einen Wegpunkt, auch auf der Route oder einem Track (etwa
@@ -1234,19 +1269,22 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
   ↶ nimmt den letzten Punkt weg, ⌫ leert die Planung und beginnt eine neue Route.
 - Ein Teilstück, das sich nicht berechnen lässt, ist rot gestrichelt und zählt in der
   Statistik nicht mit. Oben steht der Grund.
-- Halb hochgezogen zeigt der Bereich Regler, Höhenprofil, Statistik und Etappen. Ein Finger
-  auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich die Route ändert.
+- Halb hochgezogen zeigt der Bereich (Seite „Route“) Regler, Höhenprofil, Statistik und
+  Etappen. Ein Finger auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich
+  die Route ändert.
 - **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
-  speichern“** legt eine neue an. Ganz hochgezogen steht die Liste „Routen“: Tippen lädt
-  eine Route, Wischen nach links bietet „Umbenennen“ und „Löschen“. Mit Konto zeigt jede Zeile
+  speichern“** legt eine neue an. Ganz hochgezogen steht der Reiter „Routen“: Tippen klappt eine
+  Route auf („Laden“, „Umbenennen“, „Löschen“), Wischen nach links bietet „Umbenennen“ und
+  „Löschen“ wie bisher. Mit Konto zeigt jede Zeile
   das Zeichen ihres [Abgleichs](#abgleich).
 
-**Touren aufzeichnen:** Der rote Knopf rechts fragt nach der Sportart und startet. In der
-Leiste wechselt das Menü „Rad ▾“ die Sportart; jeder Wechsel beginnt einen Abschnitt. Bleibt
-man 5 min innerhalb von 50 m, beginnt ein Rast-Abschnitt, und das GPS wird gedrosselt
-(„Stark“, „Mäßig“ oder „Aus“, in der Leiste und unter ⋯ zusammen mit „Rast nach“ und
-„Rastumkreis“; nie während der Führung). „Beenden“ fragt nur nach „Speichern“ oder
-„Verwerfen“. Im Track (Liste „Tracks“) stehen die Abschnitte; im Modus „Abschnitte“ sind
+**Touren aufzeichnen:** „Aufzeichnen“ in der unteren Stufe des Blatts fragt nach der Sportart und
+startet. In der halben Stufe wechselt die Auswahl über den Kacheln die Sportart; jeder Wechsel
+beginnt einen Abschnitt. „Pause“ und „Beenden“ stehen unter den Kacheln; „Beenden“ fragt nur nach
+„Speichern“ oder „Verwerfen“. Bleibt man 5 min innerhalb von 50 m, beginnt ein Rast-Abschnitt, und
+das GPS wird gedrosselt („Stark“, „Mäßig“ oder „Aus“; nie während der Führung); „Drosseln bei
+Rast“, „Rast nach“ und „Rastumkreis“ stehen unter **Einstellungen → Aufzeichnung**. Im Track
+(Reiter „Touren“) stehen die Abschnitte; im Modus „Abschnitte“ sind
 Grenzen und Rasten auf der Karte eingezeichnet, ein Abschnitt lässt sich dort oder in der Liste
 wählen und seine Sportart ändern.
 

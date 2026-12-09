@@ -51,7 +51,7 @@ struct RemoteRoutesList: View {
                             .font(.callout)
                             .accessibilityIdentifier("remote-error")
                         Button("Erneut versuchen") { plan.readRemoteRoutes() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(ZGButtonStyle())
                     }
                 } else if let routes = plan.remoteRoutes {
                     if routes.isEmpty {
@@ -97,7 +97,7 @@ struct RemoteRoutesList: View {
             Spacer()
             if route.state != "up_to_date" {
                 Button("Übernehmen") { plan.importRemote(route) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ZGButtonStyle())
                     .disabled(plan.remoteImporting)
                     .accessibilityIdentifier("remote-import-\(number)")
             }

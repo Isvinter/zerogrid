@@ -16,6 +16,8 @@ struct MapStatus {
     func int(_ key: String) -> Int { values[key].flatMap(Int.init) ?? -1 }
     func double(_ key: String) -> Double? { values[key].flatMap(Double.init) }
     var rendered: Bool { values["rendered"] == "1" }
+    /// The step of the sheet: `collapsed`, `half` or `full`.
+    var sheet: String { values["sheet"] ?? "" }
 }
 
 extension XCUIApplication {
@@ -75,6 +77,9 @@ final class MapUITests: XCTestCase {
         XCTAssertGreaterThan(status.int("served"), 0, "MapLibre did not ask the URL protocol")
         XCTAssertEqual(status.int("failed"), 0)
         XCTAssertFalse(app.staticTexts["no-region-hint"].exists)
+        // The sheet starts at its lower step.
+        XCTAssertEqual(status.sheet, "collapsed")
+        XCTAssertEqual(app.otherElements["sheet-step"].value as? String, "collapsed")
     }
 
     func testEmptyStartShowsHint() {
@@ -102,7 +107,7 @@ final class MapUITests: XCTestCase {
         XCTAssertEqual(summer.int("failed"), 0)
         XCTAssertEqual(try XCTUnwrap(summer.double("zoom")), 13, accuracy: 0.01)
 
-        app.buttons["base-winter"].tap()
+        app.tapMapLook("base-winter")
         let winter = app.waitForStatus("contour lines drawn in winter") {
             $0.values["base"] == "topo-winter" && $0.rendered && $0.int("contours") > 0
         }
@@ -119,8 +124,9 @@ final class MapUITests: XCTestCase {
         XCTAssertEqual(status.int("failed"), 0)
     }
 
+    /// Switches the base on "Kartendarstellung" and waits, with the sheet lowered, for the map.
     private func switchTo(_ base: String, in app: XCUIApplication) -> MapStatus {
-        app.buttons["base-\(base)"].tap()
+        app.tapMapLook("base-\(base)")
         return app.waitForStatus("\(base) map rendered") { $0.values["base"] == "topo-\(base)" && $0.rendered }
     }
 
@@ -128,22 +134,27 @@ final class MapUITests: XCTestCase {
         let app = XCUIApplication.selftest(withMini: true)
         let status = app.waitForStatus("map rendered") { $0.rendered }
         XCTAssertEqual(status.values["dark"], "0")
+        app.openSettingsPage("mapLook")
+        XCTAssertTrue(app.buttons["look-light"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["look-light"].isSelected)
         XCTAssertFalse(app.sliders["relief-strength"].exists)
     }
 
     func testReliefSliderHidesAndShows() {
         let app = XCUIApplication.selftest(withMini: true, fixture: "mini-contours", zoom: 13)
         app.waitForStatus("map rendered") { $0.rendered }
-        app.buttons["look-dark"].tap()
+        app.tapMapLook("look-dark")
         // Without relief, the dark map still draws the contour lines.
         app.waitForStatus("dark map with contour lines, no relief") {
             $0.values["dark"] == "1" && $0.rendered && $0.values["relief"] == "0" && $0.int("contours") > 0
         }
 
+        app.openSettingsPage("mapLook")
         let slider = app.sliders["relief-strength"]
         slider.adjust(toNormalizedSliderPosition: 0.7)
         app.waitForStatus("relief shown", timeout: 5) { $0.values["relief"] == "1" }
         slider.adjust(toNormalizedSliderPosition: 0)
+        app.lowerSheet()
         app.waitForStatus("relief hidden, contour lines kept", timeout: 5) {
             $0.values["relief"] == "0" && $0.int("contours") > 0
         }
@@ -152,9 +163,11 @@ final class MapUITests: XCTestCase {
     func testReliefWithoutContours() {
         let app = XCUIApplication.selftest(withMini: true, zoom: 13)
         app.waitForStatus("map rendered") { $0.rendered }
-        app.buttons["look-dark"].tap()
+        app.tapMapLook("look-dark")
         app.waitForStatus("dark map rendered") { $0.values["dark"] == "1" && $0.rendered }
+        app.openSettingsPage("mapLook")
         app.sliders["relief-strength"].adjust(toNormalizedSliderPosition: 0.7)
+        app.lowerSheet()
         let status = app.waitForStatus("relief shown", timeout: 5) { $0.values["relief"] == "1" }
         XCTAssertEqual(status.int("failed"), 0)
     }
@@ -162,16 +175,20 @@ final class MapUITests: XCTestCase {
     func testDarkMapSurvivesReload() throws {
         let app = XCUIApplication.selftest(withMini: true)
         app.waitForStatus("map rendered") { $0.rendered }
-        app.buttons["look-dark"].tap()
+        app.tapMapLook("look-dark")
         app.waitForStatus("dark map rendered") { $0.values["dark"] == "1" && $0.rendered }
+        app.openSettingsPage("mapLook")
         app.sliders["relief-strength"].adjust(toNormalizedSliderPosition: 0.7)
+        app.lowerSheet()
         app.waitForStatus("relief shown", timeout: 5) { $0.values["relief"] == "1" }
 
         let winter = switchTo("winter", in: app)
         XCTAssertEqual(winter.values["dark"], "1")
         XCTAssertEqual(winter.values["relief"], "1")
+        app.openSettingsPage("mapLook")
         app.sliders["slope-opacity"].adjust(toNormalizedSliderPosition: 0.3)
         let position = Double(app.sliders["slope-opacity"].normalizedSliderPosition)
+        app.lowerSheet()
         let dragged = app.waitForStatus("slope follows", timeout: 5) { abs(($0.double("slope") ?? -1) - position) <= 0.02 }
 
         _ = switchTo("summer", in: app)
@@ -186,14 +203,19 @@ final class MapUITests: XCTestCase {
         let app = XCUIApplication.selftest(withMini: true)
         app.waitForStatus("map rendered") { $0.rendered }
         let slider = app.sliders["slope-opacity"]
+        app.openSettingsPage("mapLook")
+        XCTAssertTrue(app.buttons["base-winter"].waitForExistence(timeout: 5))
         XCTAssertFalse(slider.exists)
 
         let winter = switchTo("winter", in: app)
         XCTAssertEqual(winter.int("failed"), 0)
-        XCTAssertTrue(slider.exists)
+        app.openSettingsPage("mapLook")
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
 
         let summer = switchTo("summer", in: app)
         XCTAssertEqual(summer.int("failed"), 0)
+        app.openSettingsPage("mapLook")
+        XCTAssertTrue(app.buttons["base-summer"].waitForExistence(timeout: 5))
         XCTAssertFalse(slider.exists)
     }
 
@@ -213,12 +235,15 @@ final class MapUITests: XCTestCase {
         app.waitForStatus("map rendered") { $0.rendered }
         _ = switchTo("winter", in: app)
 
+        app.openSettingsPage("mapLook")
         let slider = app.sliders["slope-opacity"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 0.2)
 
         // XCUITest drags only roughly to the position; the layer has to follow the slider exactly.
         let position = Double(slider.normalizedSliderPosition)
         XCTAssertEqual(position, 0.2, accuracy: 0.1)
+        app.lowerSheet()
         let dragged = app.waitForStatus("slope opacity follows the slider", timeout: 5) {
             abs(($0.double("slope") ?? -1) - position) <= 0.02
         }

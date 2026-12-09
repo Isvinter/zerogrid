@@ -52,7 +52,7 @@ struct ConnectionsView: View {
                 + "werden. Karten und Routen bleiben.")
         }
         .alert("Adresse von Base", isPresented: $typing) {
-            TextField("192.168.178.20:8765", text: $address)
+            TextField("192.0.2.20:8765", text: $address)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -89,7 +89,7 @@ struct ConnectionsView: View {
                 serverAddress = regions.serverSource
                 typingServer = true
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(ZGButtonStyle())
             .accessibilityIdentifier("server-type")
         }
     }
@@ -110,7 +110,7 @@ struct ConnectionsView: View {
             }
             HStack {
                 Button("QR-Code in Base scannen") { scanning = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ZGButtonStyle(.primary))
                     .disabled(transfer.pairing || transfer.sending)
                     .accessibilityIdentifier("pair-scan")
                 if transfer.pairing {
@@ -125,11 +125,11 @@ struct ConnectionsView: View {
                 address = regions.source
                 typing = true
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(ZGButtonStyle())
             .accessibilityIdentifier("source-type")
             if transfer.base != nil {
                 Button("Verbindung aufheben", role: .destructive) { confirmUnpair = true }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ZGButtonStyle(.danger))
                     .disabled(transfer.sending || transfer.pairing)
                     .accessibilityIdentifier("pair-remove")
             }

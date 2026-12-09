@@ -57,7 +57,7 @@ struct SendProgressView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Abbrechen") { transfer.cancel() }
-                .buttonStyle(.bordered)
+                .buttonStyle(ZGButtonStyle())
                 .accessibilityIdentifier("send-cancel")
         }
         .frame(minHeight: 56)
@@ -78,25 +78,47 @@ struct SendTourButton: View {
                 SendProgressView(transfer: transfer)
             } else {
                 Button {
-                    Task { await transfer.send(track) }
+                    transfer.sendTapped(track)
                 } label: {
                     Text("An Base senden")
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(transfer.sending || transfer.pairing || blocked)
+                .buttonStyle(ZGButtonStyle(.primary))
+                // Once paired the row of the list gave it 44 pt and the button gave way; it keeps its 56.
+                .fixedSize(horizontal: false, vertical: true)
+                .disabled(transfer.sendLocked || blocked)
                 .accessibilityIdentifier("tour-send")
             }
             TransferStatusLabel(transfer: transfer, trackId: track.id, detail: true)
-            if let message = transfer.message, !transfer.sending {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("transfer-message")
-                    .onTapGesture { transfer.message = nil }
-            }
+            TransferMessageLine(transfer: transfer)
+        }
+    }
+}
+
+/// "An Base senden" the same way in the tour and in its row of the list.
+extension TransferController {
+    /// A send or a pairing runs: "An Base senden" waits.
+    var sendLocked: Bool { sending || pairing }
+
+    /// Sends `track`; without a pairing the way leads to "Verbindungen" (`wantsPairing`).
+    func sendTapped(_ track: TrackSummary) {
+        Task { await send(track) }
+    }
+}
+
+/// Why the last send failed, until it is tapped away; not while sending.
+struct TransferMessageLine: View {
+    @ObservedObject var transfer: TransferController
+
+    var body: some View {
+        if let message = transfer.message, !transfer.sending {
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("transfer-message")
+                .onTapGesture { transfer.message = nil }
         }
     }
 }
@@ -120,7 +142,8 @@ struct SendNewToursButton: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                // Neutral: an open row of the list holds the main action ("Ansehen").
+                .buttonStyle(ZGButtonStyle())
                 .disabled(transfer.sending || transfer.pairing)
                 .accessibilityIdentifier("tours-send-new")
             }

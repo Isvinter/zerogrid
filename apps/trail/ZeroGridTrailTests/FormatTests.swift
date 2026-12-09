@@ -18,6 +18,12 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Format.hours(3599), "1:00 h")
     }
 
+    func testPartsAreTheSameNumbersWithTheUnitApart() {
+        XCTAssertTrue(Format.distanceParts(850) == ("850", "m"))
+        XCTAssertTrue(Format.distanceParts(12353) == ("12,35", "km"))
+        XCTAssertTrue(Format.hoursParts(7500) == ("2:05", "h"))
+    }
+
     func testElevation() {
         XCTAssertEqual(Format.elevation(nil), "–")
         XCTAssertEqual(Format.elevation(850.4), "850 m")

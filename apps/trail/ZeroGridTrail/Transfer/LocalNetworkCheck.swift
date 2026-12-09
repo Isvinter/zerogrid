@@ -39,7 +39,7 @@ struct LocalNetworkCheck: LocalNetworkChecking {
         }
     }
 
-    /// `http://192.168.1.5:8765/` (or without the scheme) → host and port.
+    /// `http://192.0.2.5:8765/` (or without the scheme) → host and port.
     static func hostAndPort(_ address: String) -> (String, NWEndpoint.Port)? {
         let text = address.contains("://") ? address : "http://\(address)"
         guard let parts = URLComponents(string: text), let host = parts.host, !host.isEmpty else { return nil }

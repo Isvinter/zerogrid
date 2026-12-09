@@ -86,8 +86,9 @@ serve() { # <name> <port> [options of share-serve]
   exit 1
 }
 serve fast "$share_port"
-# 200 KiB/s: the fixture takes about four seconds.
-serve slow "$((share_port + 1))" --throttle 200
+# 200 KiB/s: the fixture takes about four seconds. A second region, so that a
+# row can be opened while the first one loads.
+serve slow "$((share_port + 1))" --throttle 200 --seed-region "$root/fixtures/regions/mini-contours"
 if [ -n "$share_host" ]; then
   export TEST_RUNNER_SHARE_URL="http://$share_host:$share_port/"
   export TEST_RUNNER_SHARE_SLOW_URL="http://$share_host:$((share_port + 1))/"
