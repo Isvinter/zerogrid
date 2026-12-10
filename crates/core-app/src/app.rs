@@ -64,6 +64,18 @@ pub struct RecordingStatus {
     pub appended: Vec<LinePoint>,
 }
 
+/// A tour [`App::retag_activity`] changed or would change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retagged {
+    pub id: Uuid,
+    /// Empty for a tour without a name.
+    pub name: String,
+    /// Sections changed.
+    pub sections: usize,
+    /// Whether the activity the tour is listed with changed.
+    pub track: bool,
+}
+
 /// A stored track with its geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackDetail {
@@ -965,6 +977,71 @@ impl App {
         inner.store_stats(id, &track, now)?;
         self.shared.changed_locally();
         Ok(inner.storage.track(id)?)
+    }
+
+    /// Changes `from` to `to` in every finished tour the current account sees:
+    /// in each section that has `from`, and so in the tour if it is listed
+    /// with `from`. Rests, sections of another activity, flights and a running
+    /// recording are left alone. Statistics are computed anew. With `apply`
+    /// false nothing changes; the answer is what would.
+    ///
+    /// For a one-time correction (see `examples/retag_activity.rs`), unlike
+    /// [`App::set_track_activity`], which overwrites the sections of a tour.
+    pub fn retag_activity(
+        &self,
+        from: Activity,
+        to: Activity,
+        apply: bool,
+    ) -> Result<Vec<Retagged>, AppError> {
+        if from == Activity::Flight {
+            return Err(AppError::FlightActivity);
+        }
+        no_flight(to)?;
+        let mut inner = self.shared.inner();
+        let recording = inner.recording_track();
+        let now = now_ms();
+        let mut done = Vec::new();
+        if from == to {
+            return Ok(done);
+        }
+        for record in inner.storage.list_tracks()? {
+            if record.activity == Activity::Flight || Some(record.id) == recording {
+                continue;
+            }
+            let mut track = inner.storage.load_track(record.id)?;
+            let sections: Vec<usize> = (0..track.segments.len())
+                .filter(|&seq| {
+                    !track.segments[seq].is_rest() && track.segment_activity(seq) == from
+                })
+                .collect();
+            let listed = first_activity(&track) == from;
+            if sections.is_empty() && !listed {
+                continue;
+            }
+            if apply {
+                for &seq in &sections {
+                    inner
+                        .storage
+                        .set_segment_activity(record.id, seq, to, now)?;
+                    track.segments[seq].activity = Some(to);
+                }
+                if track.activity == Some(from) {
+                    // What sections without an activity of their own fall back to.
+                    track.activity = Some(to);
+                }
+                inner.store_stats(record.id, &track, now)?;
+            }
+            done.push(Retagged {
+                id: record.id,
+                name: record.name.unwrap_or_default(),
+                sections: sections.len(),
+                track: listed,
+            });
+        }
+        if apply && !done.is_empty() {
+            self.shared.changed_locally();
+        }
+        Ok(done)
     }
 
     /// Sets the activity of one section of a finished track and computes the

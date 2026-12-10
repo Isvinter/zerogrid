@@ -25,7 +25,8 @@ mod trip;
 
 pub use accounts::{AccountInfo, AccountsOverview, SessionState, SignIn, Unlocked};
 pub use app::{
-    App, AppListener, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail,
+    App, AppListener, LinePoint, RecordingPhase, RecordingStatus, Retagged, SectionDetail,
+    TrackDetail,
 };
 pub use core_storage::{OwnedCounts, SyncBacklog, SyncState, Unsynced};
 pub use core_sync::error::SyncError;
@@ -92,6 +93,13 @@ pub mod testing {
         max_file_bytes: u64,
     ) -> Result<Report, RoundError> {
         crate::sync::round_by_hand(app, user, policy, max_file_bytes)
+    }
+
+    /// Opens an account of this device without its password, for tests and
+    /// for tools run by hand on a database (`examples/retag_activity.rs`):
+    /// who has the database file has its entries anyway. Never for an app.
+    pub fn open_account(app: &App, user: Uuid) -> Result<(), crate::AppError> {
+        app.open_unchecked(user)
     }
 
     /// With `true`, the app starts no round by itself.
