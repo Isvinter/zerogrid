@@ -193,6 +193,11 @@ Neu:
 - Der Empfänger übernimmt die Abschnittswerte wie gesendet, so wie heute `stats`. Ein Gerät kann
   sie also haben, bevor die Punkte da sind; die Statistik braucht die Punkte nicht.
 - Schickt ein alter Stand eine Tour ohne das Feld, gilt sie als „noch nicht berechnet“.
+- Abschnittswerte mit einer höheren `v` als der eigenen (von einem neueren Stand) speichert der
+  Empfänger so, wie sie kamen, auch wenn er ihre Form nicht lesen kann, und schickt sie
+  unverändert weiter (Nachtrag nach der Prüfung des Zweigs, 2026-12-10). Sonst rechneten ein
+  älterer und ein neuerer Stand dieselbe Tour abwechselnd nach ihren Regeln und schickten sie
+  sich ohne Ende hin und her.
 
 ### Nachrechnen
 
@@ -206,6 +211,15 @@ Abgleich wiederholt (kein Blockieren der Oberfläche):
   geändert, die gespeicherten Tourwerte alter Touren stammen aus der Regel ihres Tages. Dass
   sich Distanz, Höhenmeter und Zeiten alter Touren dadurch leicht ändern, ist dem Nutzer recht;
   der jetzige Tourensatz enthält noch keine wichtigen Daten. So gilt überall eine Rechnung.
+- Werte einer höheren `v` als der eigenen gelten als aktuell: Er rechnet sie nicht nach,
+  ergänzt keine Geländewerte und merkt sich die Tour nur als geprüft. Die Statistik zählt sie,
+  wenn sie lesbar sind und zur Zahl der Segmente passen, sonst als „wird noch berechnet“. Eine
+  echte Änderung am Gerät (Sportart, Abschnitte, Import) schreibt dagegen Werte nach den
+  eigenen Regeln.
+- Werte mit einer unmöglichen Zahl (nicht endlich oder negativ) schreibt er nie; die Tour gilt
+  als geprüft und wartet. Kann er das Geländemodell nicht lesen, behält bzw. bekommt die Tour
+  Werte ohne Gelände und wird erst wieder geprüft, wenn sich die Karten ändern; Base schreibt
+  den Fehler ins Protokoll.
 - Er füllt leere Geländewerte nach, wenn die Punkte da sind und die Karten des Geräts die
   Tour jetzt abdecken. Vorhandene Geländewerte überschreibt er nicht (sonst schieben sich
   zwei Geräte mit verschiedenen Karten die Werte hin und her).

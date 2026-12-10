@@ -317,6 +317,7 @@ dafür weder Netz noch die Punkte jeder Tour.
   Startwert hat.
 - **Zeitraum:** „4 Wochen“ (die letzten 28 Tage, Balken je Tag), ein Jahr (Balken je Monat; mit
   „‹ ›“ zwischen dem ersten Jahr mit Daten und diesem Jahr) oder „Gesamt“ (Balken je Jahr).
+  Das laufende Jahr zählt bis heute; Monate, die noch nicht begonnen haben, bleiben leer.
   Unter den Kacheln steht klein der Wert des Zeitraums davor („2025: …“, „davor: …“).
 - **Touren:** Kacheln Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen) und Touren;
   „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz und Aufstieg; „Sportarten“ mit
@@ -327,7 +328,9 @@ dafür weder Netz noch die Punkte jeder Tour.
 - **Flüge:** darüber „Eigene Auswertung, kein amtlicher Flugnachweis“; Kacheln Flüge,
   Flugzeit, Längster Flug und Startplätze; „Aktivität“ mit Flugzeit oder Zahl der Flüge. Es
   zählen nur bestätigte Flüge, von Hand eingetragene an ihrem Datum. Der Startwert aus dem
-  Flugbuch zählt nur bei „Gesamt“ und steht dort als „davon … Startwert“.
+  Flugbuch zählt nur bei „Gesamt“ und steht dort als „davon … Startwert“. Er gehört zum Konto
+  auf diesem Rechner: Wird das Konto unter einer anderen Serveradresse neu angelegt, muss er
+  dort noch einmal eingetragen werden.
 - **Rekorde und Meilensteine** gelten immer über alles („immer gesamt“). Ein Klick auf einen
   Rekord öffnet seine Tour bzw. seinen Flug in „Touren“.
 - **„x Touren werden noch berechnet“:** Nach dem Start, nach jedem Abgleich und nach einem

@@ -609,6 +609,11 @@ Zeitumstellung hat 23 oder 25 Stunden).
 | Jahr | 1. Januar bis 1. Januar | das Jahr davor | je Monat |
 | Gesamt | alles | keiner | je Jahr vom ersten Jahr mit Daten bis heute |
 
+Das laufende Jahr (als Zeitraum und als Balken von „Gesamt“) endet mit dem heutigen Tag, also
+morgen um 00:00 Ortszeit; ein Abschnitt mit einem Datum in der Zukunft zählt dort nicht. Monate,
+die noch nicht begonnen haben, behalten ihren Balken, leer (Beginn gleich Ende). Das Vorjahr
+bleibt ganz.
+
 - **Touren:** Ein Abschnitt zählt in dem Zeitraum, in dem sein Beginn liegt; eine Tour über
   einen Monatswechsel verteilt sich also auf beide Balken. Die Zahl der Touren richtet sich nach
   dem frühesten Beginn ihrer Abschnitte. Rasten zählen nur mit ihrer ganzen Zeit zur Pause,
@@ -642,5 +647,10 @@ Beide gelten immer über alles, unabhängig vom gewählten Zeitraum.
   erreicht haben); Flüge 10 · 25 · 50 · 100 · 250 · 500; Flugstunden 5 · 10 · 25 · 50 · 100 ·
   250. Gezeigt werden je Leiter die höchste erreichte Stufe und die nächste mit „noch x“. Das
   Datum einer erreichten Stufe ist der Beginn des Abschnitts (bzw. Flugs), mit dem die Summe
-  sie überschritt, in zeitlicher Reihenfolge; Einträge ohne Zeit (auch von Hand eingetragene
-  Flüge, die nur ein Datum haben) und der Startwert zählen als vor allen anderen. Reichen sie allein, hat die Stufe kein Datum.
+  sie überschritt, in zeitlicher Reihenfolge; Einträge ohne Zeit und der Startwert zählen als
+  vor allen anderen. Reichen sie allein, hat die Stufe kein Datum. Von Hand eingetragene Flüge
+  haben nur ein Datum: Sie stehen unter sich nach dem Tag und zwischen den aufgezeichneten
+  Flügen bei 00:00 UTC ihres Tages (der Kern kennt keine Zeitzone; neben einem Flug vom selben
+  oder vom Nachbartag kann die Reihenfolge darum um die Zeitverschiebung danebenliegen).
+  Überschreitet ein solcher Flug eine Stufe, hat sie kein Datum. „noch x“ rechnet der Kern
+  (`remaining`).
