@@ -157,6 +157,9 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 }
 #track-name:is(:hover, :focus):not(:disabled) { border-color: var(--line); }
 #track-more { flex: none; }
+.tour-what { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+#track-activity[hidden], #track-activity-hint[hidden] { display: none; }
+#track-activity-hint { margin: 0; min-height: 0; }
 #track-subtitle { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 #track-all[hidden] { display: none; }
 #track-all summary { cursor: pointer; color: var(--muted); }
@@ -190,7 +193,8 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 #flight-recordings .row { margin: 0; }
 #tab-sections { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 #tab-sections li {
-  padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; background: var(--bg);
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 4px 8px; background: var(--bg);
 }
 #tab-sections li:hover:not(.selected) { background: var(--line); }
 #tab-sections li.selected { background: var(--selected); color: var(--selected-text); }
@@ -214,6 +218,8 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 #speech-status, #speech-help { white-space: pre-line; }
 #speech .row { margin-top: 8px; align-items: center; }
 #whisper-progress { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The sport of a section; as small as the line allows, readable on a selected row. */
+#tab-sections select { min-width: 0; min-height: 28px; padding-top: 2px; padding-bottom: 2px; }
 #tab-sections .meta { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #tab-sections li.selected .meta { color: var(--selected-text); opacity: 0.8; }
 .legend { list-style: none; display: flex; gap: 10px; margin: 0 0 10px; padding: 0; color: var(--muted); font-size: 12px; }

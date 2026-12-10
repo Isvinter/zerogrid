@@ -3115,7 +3115,7 @@ async function snapshot(
 /**
  * Opens what a picture of the window is to show, with real clicks: a section
  * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
- * one of the list, open), `region` (the first row of "Meine Karten" selected),
+ * one of the list, open; `tour-sections` with its tab "Abschnitte"), `region` (the first row of "Meine Karten" selected),
  * `region-menu` (and its "⋯" open), `route` (the first saved route selected),
  * `pair` (the dialog "Gerät verbinden") or `stats-flights` (the statistics on
  * the tab "Flüge"); the statistics go back with "‹" to the latest year with
@@ -3132,10 +3132,11 @@ async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> 
     if (!id) throw new Error(`nothing to show in ${list}`);
     return id;
   };
-  if (what === "tour" || what === "flight") {
+  if (what === "tour" || what === "tour-sections" || what === "flight") {
     await openView("tours");
     await until("tours listed", () => document.querySelector("#track-list > li[data-id]") !== null);
     await openTour(firstRow("track-list", (id) => (tours.item(id)?.flight != null) === (what === "flight")));
+    if (what === "tour-sections") clickElement(el("tab-button-sections"));
   } else if (what === "region" || what === "region-menu") {
     await openSection("maps-regions");
     await selectRow("region-list", firstRow("region-list"));
@@ -5887,7 +5888,10 @@ async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<s
   const accents = visiblePrimaries().map((button) => button.id);
   seen("no_main_action", accents, accents.length === 0);
   // The package's tour began at 1 800 000 000 000 ms, on 15 January 2027.
-  seen("subtitle", text("track-subtitle"), text("track-subtitle") === "Wandern · 15.01.2027");
+  // The sport stands in the choice in front of the line.
+  const sport = el("track-activity") as HTMLSelectElement;
+  const what = [sport.hidden, sport.selectedOptions[0]?.textContent ?? "", text("track-subtitle")];
+  seen("subtitle", what, !sport.hidden && what[1] === "Wandern" && what[2] === "15.01.2027");
   const tiles = [...el("track-tiles").querySelectorAll<HTMLElement>(".zg-tile")].map((tile) => ({
     label: tile.querySelector(".zg-tile-label")?.textContent ?? "",
     value: `${tile.querySelector(".zg-tile-value")?.textContent ?? ""} ${tile.querySelector(".zg-tile-unit")?.textContent ?? ""}`.trim(),

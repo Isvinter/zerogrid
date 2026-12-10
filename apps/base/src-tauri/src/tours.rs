@@ -1,10 +1,12 @@
 //! Tauri commands of the tours section: importing tour packages from Trail,
-//! adding photos from disk, notes and the text and audio of media.
+//! adding photos from disk, notes, the text and audio of media, and the sport
+//! of a tour and of its sections.
 
 use std::path::Path;
 
-use core_app::{App, ImportMode, MediaDetail, MediaInput, TourImport};
+use core_app::{App, AppError, ImportMode, MediaDetail, MediaInput, TourImport, TrackDetail};
 use core_storage::{MediaKind, MediaSource};
+use core_track::Activity;
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
@@ -41,6 +43,21 @@ fn add_photos(app: &App, track: Uuid, paths: &[String], local_offset_min: i32) -
     result
 }
 
+/// Gives every section of the tour but the rests the sport `activity`.
+fn set_activity(app: &App, id: Uuid, activity: Activity) -> Result<TrackDetail, AppError> {
+    app.set_track_activity(id, activity)?;
+    app.track_detail(id)
+}
+
+fn set_section_activity(
+    app: &App,
+    id: Uuid,
+    index: usize,
+    activity: Activity,
+) -> Result<TrackDetail, AppError> {
+    app.set_section_activity(id, index, activity)
+}
+
 /// Imports the tour package (ZIP) at `path`.
 #[tauri::command]
 pub async fn tour_import(
@@ -54,6 +71,35 @@ pub async fn tour_import(
     .await?;
     crate::stats::refresh_in_background(&handle);
     Ok(import)
+}
+
+/// Changes the sport of the whole tour; the values are computed anew, and the
+/// background refresh then brings back the terrain values.
+#[tauri::command]
+pub async fn track_set_activity(
+    handle: AppHandle,
+    id: Uuid,
+    activity: Activity,
+) -> CommandResult<TrackDetail> {
+    let detail = blocking_job(handle.clone(), move |app| set_activity(app, id, activity)).await?;
+    crate::stats::refresh_in_background(&handle);
+    Ok(detail)
+}
+
+/// Changes the sport of one section, which must not be a rest.
+#[tauri::command]
+pub async fn track_set_section_activity(
+    handle: AppHandle,
+    id: Uuid,
+    index: usize,
+    activity: Activity,
+) -> CommandResult<TrackDetail> {
+    let detail = blocking_job(handle.clone(), move |app| {
+        set_section_activity(app, id, index, activity)
+    })
+    .await?;
+    crate::stats::refresh_in_background(&handle);
+    Ok(detail)
 }
 
 /// `local_offset_min`: minutes east of UTC of the computer's zone at the track's
@@ -187,5 +233,134 @@ mod tests {
         assert!(none.added.is_empty() && none.failed.is_empty());
         let unknown = add_photos(&app, Uuid::now_v7(), &[fixture("a.jpg")], 0);
         assert_eq!(unknown.failed, [fixture("a.jpg")]);
+    }
+
+    /// A hike in two sections.
+    const TWO_SECTIONS: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk><trkseg>
+        <trkpt lat="47.0" lon="11.0"><ele>900</ele><time>2027-01-15T08:00:00Z</time></trkpt>
+        <trkpt lat="47.001" lon="11.0"><ele>910</ele><time>2027-01-15T08:01:00Z</time></trkpt>
+        <trkpt lat="47.002" lon="11.0"><ele>920</ele><time>2027-01-15T08:02:00Z</time></trkpt>
+        </trkseg><trkseg>
+        <trkpt lat="47.002" lon="11.001"><ele>920</ele><time>2027-01-15T08:30:00Z</time></trkpt>
+        <trkpt lat="47.003" lon="11.001"><ele>930</ele><time>2027-01-15T08:31:00Z</time></trkpt>
+        </trkseg></trk></gpx>"#;
+
+    fn two_sections(name: &str) -> (App, Uuid, PathBuf) {
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("base-tours-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("outdoor.sqlite");
+        let app = App::open(&db, Arc::new(Quiet)).unwrap();
+        let track = app
+            .import_gpx(TWO_SECTIONS, Some(core_track::Activity::Hike))
+            .unwrap()[0]
+            .id;
+        (app, track, db)
+    }
+
+    /// The stored section values name the sports given.
+    fn stored_sports(detail: &core_app::TrackDetail) -> Vec<core_track::Activity> {
+        let sections = detail.record.sections.as_ref().expect("section values");
+        sections.sections.iter().map(|s| s.activity).collect()
+    }
+
+    #[test]
+    fn set_section_activity_changes_one_section() {
+        use core_track::Activity::{Bike, Hike};
+        let (app, track, _) = two_sections("one-section");
+        assert_eq!(app.track_detail(track).unwrap().sections.len(), 2);
+
+        let detail = set_section_activity(&app, track, 1, Bike).unwrap();
+
+        let sports: Vec<_> = detail.sections.iter().map(|s| s.activity).collect();
+        assert_eq!(sports, [Hike, Bike]);
+        assert_eq!(stored_sports(&detail), [Hike, Bike], "values computed anew");
+        assert_eq!(detail, app.track_detail(track).unwrap());
+    }
+
+    #[test]
+    fn set_activity_changes_all_but_rests() {
+        use core_track::Activity::{Bike, SkiTour};
+        let (app, track, _) = two_sections("all-sections");
+        set_section_activity(&app, track, 0, Bike).unwrap();
+
+        let detail = set_activity(&app, track, SkiTour).unwrap();
+
+        assert_eq!(detail.record.activity, SkiTour);
+        let sports: Vec<_> = detail.sections.iter().map(|s| s.activity).collect();
+        assert_eq!(sports, [SkiTour, SkiTour]);
+        assert_eq!(stored_sports(&detail), [SkiTour, SkiTour]);
+        assert_eq!(detail, app.track_detail(track).unwrap());
+    }
+
+    #[test]
+    fn a_flight_refuses() {
+        let (app, _, _) = two_sections("flight");
+        let igc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/flights/sky.igc");
+        app.import_flight(&igc, core_app::FlightMode::Default)
+            .unwrap();
+        let flight = app
+            .list_tracks()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.activity == core_track::Activity::Flight)
+            .unwrap()
+            .id;
+
+        let code = |r: Result<core_app::TrackDetail, AppError>| {
+            r.err().map(|e| crate::error::CommandError::from(e).code)
+        };
+        let hike = core_track::Activity::Hike;
+        assert_eq!(
+            code(set_activity(&app, flight, hike)),
+            Some("flight_activity")
+        );
+        assert_eq!(
+            code(set_section_activity(&app, flight, 0, hike)),
+            Some("flight_activity")
+        );
+    }
+
+    #[test]
+    fn a_tour_without_its_points_says_so() {
+        use crate::account::tests::{ALEX, with_account};
+        let (app, dir) = with_account("tours-no-points", "correct horse battery");
+        app.unlock(ALEX, "correct horse battery").unwrap();
+        let track = app
+            .import_gpx(TWO_SECTIONS, Some(core_track::Activity::Hike))
+            .unwrap()[0]
+            .id;
+        // As after a sync round that could not fetch the points of the tour.
+        let mut storage = core_storage::Storage::open(&dir.join("outdoor.sqlite")).unwrap();
+        storage.set_scope(core_storage::Scope::Owner(ALEX));
+        storage
+            .put_sync_file(&core_storage::SyncFile {
+                item: track,
+                role: core_sync::items::ROLE_POINTS.to_owned(),
+                sha256: [0; 32],
+                size: 1,
+                held: false,
+                at_server: true,
+                wanted: 1,
+                failed: false,
+            })
+            .unwrap();
+        assert!(!app.track_detail(track).unwrap().points_here);
+
+        let code = |r: Result<core_app::TrackDetail, AppError>| {
+            r.err().map(|e| crate::error::CommandError::from(e).code)
+        };
+        let bike = core_track::Activity::Bike;
+        assert_eq!(
+            code(set_activity(&app, track, bike)),
+            Some("not_fetched_yet")
+        );
+        assert_eq!(
+            code(set_section_activity(&app, track, 0, bike)),
+            Some("not_fetched_yet")
+        );
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

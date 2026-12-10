@@ -105,6 +105,12 @@ export const de = {
   "tours.import.changed": "Der Track hat sich in Trail geändert. Track aus Trail übernehmen? Fotos und Notizen bleiben.",
   "tours.import.added": "{count} neue Fotos und Notizen übernommen",
   "tours.rest": "Pause",
+  "tours.activity": "Sportart der Tour",
+  "tours.section_activity": "Sportart des Abschnitts",
+  /** Shown in the choice of the tour while its sections have different sports. */
+  "tours.activity_mixed": "Gemischt",
+  "tours.activity_needs_points": "Die Sportart lässt sich ändern, sobald die Tour vollständig abgeglichen ist.",
+  "tours.activity_unsaved": "Eine Notiz konnte nicht gespeichert werden. Die Sportart bleibt, wie sie ist.",
   "tours.back": "‹",
   "tours.back.label": "Zurück zu den Touren",
   "tours.all_values": "Alle Werte",
@@ -807,6 +813,8 @@ export const de = {
   "statistics.record.value": "{value} · {name}",
   "statistics.record.tour": "Tour",
   "statistics.record.flight": "Flug",
+  /** The name of a flight in a record: its day and its takeoff site. */
+  "statistics.record.flight_name": "{date} {site}",
   "statistics.record.open": "{record} öffnen",
   "statistics.milestones": "Meilensteine",
   "statistics.ladder.ascent": "{value} Höhenmeter",

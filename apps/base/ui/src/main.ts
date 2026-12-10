@@ -559,6 +559,8 @@ const tours = new ToursPanel(view, {
   describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
   gpxActivity: selectedActivity,
+  // Declared further down; asked only once the page runs.
+  saveNotes: async () => (await notes.flush(NOTE_SAVE_WAIT_MS)) === "saved",
 });
 let selectedId: string | null = null;
 tours.onSelect((detail) => {

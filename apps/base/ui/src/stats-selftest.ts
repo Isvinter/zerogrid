@@ -3,7 +3,7 @@
  * `statsSelfTest`. The package is `fixtures/tours/zugspitze-mini.zip`, the
  * folder `fixtures/flights`.
  */
-import { api } from "./api";
+import { api, type Activity } from "./api";
 import {
   backToList,
   checksInto,
@@ -17,7 +17,8 @@ import {
 } from "./diagnostics";
 import { t } from "./i18n";
 import { queryFor } from "./stats-periods";
-import type { ToursPanel } from "./tours";
+import { day, type ToursPanel } from "./tours";
+import { beginOf } from "./tour-filter";
 
 const FILES = ["damaged.igc", "gaggle.igc", "second.igc", "sky.igc", "sky-no-takeoff.igc"];
 
@@ -31,6 +32,23 @@ function choose(id: string, value: string): void {
   field.dispatchEvent(new Event("input", { bubbles: true }));
   field.dispatchEvent(new Event("change", { bubbles: true }));
 }
+
+/**
+ * Chooses in a select with real mouse events: a click on it, then the value
+ * and `change`, as the list a select opens is no part of the page.
+ */
+function pick(select: HTMLSelectElement, value: string): void {
+  clickElement(select);
+  select.focus();
+  select.value = value;
+  select.dispatchEvent(new Event("input", { bubbles: true }));
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/** The text of a message before the part that `value` fills in, e.g. "davor: ". */
+const textBefore = (text: (value: string) => string) => text("\u0000").split("\u0000")[0]!;
+/** The text of a message after the part that `value` fills in, e.g. " Startwert". */
+const textAfter = (text: (value: string) => string) => text("\u0000").split("\u0000")[1]!;
 
 /** A number as the page writes it ("1.640", "12,3"); `NaN` if it is none. */
 function parsed(value: string): number {
@@ -54,6 +72,15 @@ const columns = () => all<SVGGElement>("#stats-chart > g").length;
 const filledBars = () =>
   all<SVGRectElement>("#stats-chart rect.zg-bars-bar").filter((bar) => Number(bar.getAttribute("height")) > 0).length;
 const sports = () => all("#stats-sports .stats-sport-name").map((name) => name.textContent ?? "");
+/** The distance in the line of a sport, in km; `null` without that line. */
+const sportDistance = (activity: Activity): number | null => {
+  const row = all("#stats-sports li").find((one) => one.querySelector(".stats-sport-name")?.textContent === t(`activity.${activity}`));
+  if (!row) return null;
+  // "{time} · {distance} · ↑ {ascent} · ↓ {descent}"
+  const facts = (row.querySelector(".stats-sport-facts")?.textContent ?? "").split(" · ");
+  const [number = "", unit = ""] = (facts[1] ?? "").split(" ");
+  return unit === "km" ? parsed(number) : NaN;
+};
 const metrics = () => all<HTMLButtonElement>("#stats-metric button").map((button) => button.textContent ?? "");
 const period = (kind: string) => document.querySelector<HTMLElement>(`#stats-period button[data-period="${kind}"]`)!;
 const record = (label: string) =>
@@ -87,7 +114,9 @@ async function listedDistances(tours: ToursPanel): Promise<number[]> {
   for (const id of ids) {
     await openTour(id);
     await until("tour shown", () => tours.selected()?.record.id === id);
-    const first = document.querySelector<HTMLElement>("#track-tiles .zg-tile");
+    const first = all("#track-tiles .zg-tile").find(
+      (one) => one.querySelector(".zg-tile-label")?.textContent === t("tours.tile.distance"),
+    );
     const part = (selector: string) => first?.querySelector(selector)?.textContent ?? "";
     const shown = `${part(".zg-tile-value")} ${part(".zg-tile-unit")}`;
     const [, number = "", unit = ""] = /^(\S+)\s+(\S+)/.exec(shown.trim()) ?? [];
@@ -180,7 +209,12 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
 
     await run("weeks", async () => {
       await answered(period("weeks"), "4 Wochen");
-      const right = columns() === 28 && el("stats-year-prev").hidden === true && tileNotes(t("statistics.tile.distance")).length === 1;
+      const notes = tileNotes(t("statistics.tile.distance"));
+      const right =
+        columns() === 28 &&
+        el("stats-year-prev").hidden === true &&
+        notes.length === 1 &&
+        notes[0]!.startsWith(textBefore((value) => t("statistics.previous.weeks", { value })));
       return right || { columns: columns(), notes: tileNotes(t("statistics.tile.distance")) };
     });
 
@@ -200,7 +234,9 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
         filledBars() >= 1 &&
         sports().includes(t("activity.hike")) &&
         tileValue(t("statistics.tile.tours")).value === "1" &&
-        tileNotes(t("statistics.tile.distance"))[0]?.startsWith("2023: ") === true;
+        tileNotes(t("statistics.tile.distance"))[0]?.startsWith(
+          textBefore((value) => t("statistics.previous.year", { year: 2023, value })),
+        ) === true;
       return right || { steps, bars: filledBars(), sports: sports(), notes: tileNotes(t("statistics.tile.distance")) };
     });
 
@@ -245,8 +281,11 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
       const tab = el("stats-tab-flights");
       const before = el("stats-tiles").firstElementChild;
       clickElement(tab);
+      // A click on a measure of the tours meanwhile is ignored: it belongs to the numbers still shown.
+      clickElement(document.querySelector<HTMLElement>('#stats-metric button[data-metric="time"]')!);
       // Until the answer is there, everything stays that of the tours.
       const meanwhile = {
+        distance: document.querySelector('#stats-metric button[data-metric="distance"]')?.getAttribute("aria-selected"),
         marked: tab.getAttribute("aria-selected"),
         disclaimer: disclaimerShown(),
         metrics: metrics().length,
@@ -256,11 +295,12 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
       const after = { disclaimer: disclaimerShown(), metrics: metrics().length, labels: tileLabels() };
       const right =
         meanwhile.marked === "true" &&
+        meanwhile.distance === "true" &&
         !meanwhile.disclaimer &&
         meanwhile.metrics === 3 &&
         meanwhile.same_tiles &&
         after.disclaimer &&
-        text("stats-disclaimer") === "Eigene Auswertung, kein amtlicher Flugnachweis" &&
+        text("stats-disclaimer") === t("statistics.flights.disclaimer") &&
         after.metrics === 2 &&
         el("stats-sports-block").hidden === true;
       return right || { meanwhile, after };
@@ -293,13 +333,16 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
       };
       await answered(period("year"), "this year");
       const year = { year: shownYear(), notes: tileNotes(t("statistics.tile.flights")) };
+      // "Startwert": what both notes of the start value say after their number.
+      const mark = textAfter((count) => t("statistics.tile.start_flights", { count })).trim();
       const right =
         whole.tab === "true" &&
         whole.value === String(listed) &&
         whole.time.includes(t("statistics.tile.start_time", { value: "2:30 h" })) &&
         year.year === String(now.getFullYear()) &&
         !year.notes.includes(note) &&
-        year.notes.every((one) => !one.includes("Startwert"));
+        mark !== "" &&
+        year.notes.every((one) => !one.includes(mark));
       return right || { listed, whole, year };
     });
 
@@ -317,13 +360,24 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
 
     await run("record_opens_flight", async () => {
       const { records } = await api.flightStatistics(recordsQuery);
-      const expected = records.find((one) => one.kind === "altitude")?.flight;
+      const altitude = records.find((one) => one.kind === "altitude");
+      const expected = altitude?.flight;
       const button = record(t("statistics.record.altitude"));
       if (!button || !expected) return { button: button !== null, expected: expected ?? null };
+      // The flight's day before its site, as the list has the day.
+      const item = tours.item(expected);
+      const date = item ? day(beginOf(item)) : "";
+      const site = altitude.label.trim();
+      const name = date && site ? t("statistics.record.flight_name", { date, site }) : date || site;
+      const shown = button.querySelector(".stats-record-value")?.textContent ?? "";
+      if (!name || !shown.endsWith(` · ${name}`)) return { shown, name };
       clickElement(button);
       await until("flight opened", () => !el("view-tours").hidden && tours.selected()?.record.id === expected);
       return !el("track-detail").hidden || "detail hidden";
     });
+
+    await run("section_sport", () => sectionSport(tours));
+    await run("tour_sport", () => tourSport(tours));
 
     // Nothing that was asked stays open in the core.
     await untilCore("start value stored", async () => (await api.toursOverview()).start_value.flights === 10);
@@ -334,4 +388,109 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
     report.message = text("message");
   }
   await api.probeReport(report);
+}
+
+/** The id of the package's tour, which has a rest between two sections. */
+function packageTour(tours: ToursPanel): string | null {
+  const row = all("#track-list li[data-id]").find((one) => tours.item(one.dataset.id!)?.record.name === "Zugspitze mini");
+  return row?.dataset.id ?? null;
+}
+
+/** The choices of sport of the sections, by index. */
+const sectionChoices = () => all<HTMLSelectElement>("#tab-sections select");
+const chosenText = (select: HTMLSelectElement | null | undefined) => select?.selectedOptions[0]?.textContent ?? "";
+
+/** "Gesamt" of "Touren" on the page "Statistik", as it is drawn after the answer. */
+async function wholeTours(): Promise<void> {
+  await openView("stats");
+  await until("statistics shown", () => tile(t("statistics.tile.distance")) !== null || tileLabels().length > 0);
+  if (el("stats-tab-tours").getAttribute("aria-selected") !== "true") await answered(el("stats-tab-tours"), "Touren");
+  if (period("all").getAttribute("aria-selected") !== "true") await answered(period("all"), "Gesamt");
+  await until("tours shown", () => tileLabels().includes(t("statistics.tile.distance")));
+}
+
+/**
+ * The last section of the package's tour becomes "Rad" in the tab
+ * "Abschnitte"; the statistics then have its distance under "Rad" and less
+ * under "Wandern".
+ */
+async function sectionSport(tours: ToursPanel): Promise<unknown> {
+  await wholeTours();
+  const hikeBefore = sportDistance("hike");
+  await openView("tours");
+  await backToList();
+  choose("tour-kind", "all");
+  choose("tour-period", "all");
+  const id = packageTour(tours);
+  if (!id) return "package tour not listed";
+  await openTour(id);
+  await until("tour shown", () => tours.selected()?.record.id === id);
+  clickElement(el("tab-button-sections"));
+  await until("sections shown", () => !el("tab-sections").hidden && sectionChoices().length > 0);
+  const detail = tours.selected()!;
+  const last = detail.sections[detail.sections.length - 1]!;
+  const rests = all("#tab-sections li .name").filter((name) => !(name instanceof HTMLSelectElement));
+  const choice = () => el("tab-sections").querySelector<HTMLSelectElement>(`select[data-index="${last.index}"]`);
+  const start = {
+    choices: sectionChoices().length,
+    rests: rests.map((rest) => rest.textContent),
+    head: chosenText(el<HTMLSelectElement>("track-activity")),
+    enabled: !choice()?.disabled,
+  };
+  pick(choice()!, "bike");
+  const locked = sectionChoices().every((one) => one.disabled) && el<HTMLSelectElement>("track-activity").disabled;
+  await until("section changed", () => tours.selected()?.sections.find((one) => one.index === last.index)?.activity === "bike");
+  await until("choices free again", () => sectionChoices().every((one) => !one.disabled));
+  const shown = {
+    section: chosenText(choice()),
+    head: chosenText(el<HTMLSelectElement>("track-activity")),
+    first: chosenText(sectionChoices()[0]),
+  };
+  await wholeTours();
+  const distance = last.stats.distance_m / 1000;
+  await until("bike in the sports", () => sportDistance("bike") !== null);
+  const bike = sportDistance("bike");
+  const hike = sportDistance("hike");
+  const right =
+    start.choices === 2 &&
+    start.rests.join() === t("tours.rest") &&
+    start.head === t("activity.hike") &&
+    start.enabled &&
+    locked &&
+    shown.section === t("activity.bike") &&
+    // Sections of two sports: the tour's choice shows that, so that choosing any sport is a change.
+    shown.head === t("tours.activity_mixed") &&
+    shown.first === t("activity.hike") &&
+    hikeBefore !== null &&
+    bike !== null &&
+    Math.abs(bike - distance) <= 0.05 &&
+    (hike === null || Math.abs(hike - (hikeBefore - distance)) <= 0.1);
+  return right || { start, locked, shown, distance, hikeBefore, bike, hike };
+}
+
+/** The whole tour becomes "Skitour" with the choice in its head: every section but the rest has it. */
+async function tourSport(tours: ToursPanel): Promise<unknown> {
+  await openView("tours");
+  const id = packageTour(tours) ?? tours.selected()?.record.id;
+  if (!id) return "package tour not listed";
+  if (tours.selected()?.record.id !== id) await openTour(id);
+  await until("tour shown", () => tours.selected()?.record.id === id);
+  clickElement(el("tab-button-sections"));
+  pick(el<HTMLSelectElement>("track-activity"), "ski_tour");
+  await until("tour changed", () => tours.selected()?.record.activity === "ski_tour");
+  await until("choices free again", () => !el<HTMLSelectElement>("track-activity").disabled);
+  const detail = tours.selected()!;
+  const shown = {
+    head: chosenText(el<HTMLSelectElement>("track-activity")),
+    sections: sectionChoices().map(chosenText),
+    stored: detail.sections.map((section) => (section.reason === "rest" ? "rest" : section.activity)),
+    hint: el("track-activity-hint").hidden,
+  };
+  const right =
+    shown.head === t("activity.ski_tour") &&
+    shown.sections.length === 2 &&
+    shown.sections.every((one) => one === t("activity.ski_tour")) &&
+    shown.stored.join() === "ski_tour,rest,ski_tour" &&
+    shown.hint;
+  return right || shown;
 }

@@ -44,7 +44,7 @@ export interface StatsHost {
   /** Opens a flight in "Touren", as "Anzeigen" of a received flight does. */
   openFlight(id: string): Promise<void>;
   showError(e: unknown): void;
-  /** The day of a tour as the list has it; `null` if the list does not have it. */
+  /** The day of a tour or flight as the list has it; `null` if the list does not have it. */
   tourDay(id: string): string | null;
 }
 
@@ -233,6 +233,8 @@ export class StatsView {
         button.dataset.metric = value;
         button.textContent = t(key);
         button.addEventListener("click", () => {
+          // A tab change waits for its answer: these buttons belong to the numbers still shown.
+          if (this.shown?.tab !== this.tab) return;
           if (this.tab === "tours") {
             this.choose(() => (this.metric = value as Metric));
           } else {
@@ -411,10 +413,14 @@ export class StatsView {
   }
 
   private flightRecordRow(record: FlightRecord): RecordRow {
+    // "14.08.2026 Hochries": the day first, as the sites repeat.
+    const date = this.host.tourDay(record.flight);
+    const site = record.label.trim();
+    const name = date && site ? t("statistics.record.flight_name", { date, site }) : date || site;
     return {
       label: t(`statistics.record.${record.kind}`),
       value: FLIGHT_RECORD_VALUES[record.kind](record.value),
-      name: record.label || t("statistics.record.flight"),
+      name: name || t("statistics.record.flight"),
       open: () => this.host.openFlight(record.flight),
     };
   }

@@ -155,7 +155,11 @@
             <input id="track-name" type="text" />
             <button id="track-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
           </header>
-          <p id="track-subtitle"></p>
+          <div class="tour-what">
+            <select id="track-activity" autocomplete="off" hidden></select>
+            <p id="track-subtitle"></p>
+          </div>
+          <p id="track-activity-hint" class="hint" data-i18n="tours.activity_needs_points" hidden></p>
           <div id="track-tiles" class="zg-tiles"></div>
           <details id="track-all">
             <summary data-i18n="tours.all_values"></summary>

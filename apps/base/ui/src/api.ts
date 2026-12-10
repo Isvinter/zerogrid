@@ -406,6 +406,8 @@ export interface TrackDetail {
   media: MediaDetail[];
   /** `null` for a tour, and for a flight without any data. */
   flight: FlightDetail | null;
+  /** False while the points of a synchronised tour are not on this device yet. */
+  points_here: boolean;
 }
 
 export type SourceStatus =
@@ -949,6 +951,10 @@ export const api = {
   tracksList: () => invoke<TrackRecord[]>("tracks_list"),
   trackDetail: (id: string) => invoke<TrackDetail>("track_detail", { id }),
   trackRename: (id: string, name: string) => invoke<void>("track_rename", { id, name }),
+  /** Gives every section but the rests this sport; the values are computed anew. */
+  trackSetActivity: (id: string, activity: Activity) => invoke<TrackDetail>("track_set_activity", { id, activity }),
+  trackSetSectionActivity: (id: string, index: number, activity: Activity) =>
+    invoke<TrackDetail>("track_set_section_activity", { id, index, activity }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
   trackImportGpx: (path: string, activity: Activity | null) =>
     invoke<TrackRecord[]>("track_import_gpx", { path, activity }),

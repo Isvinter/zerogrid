@@ -147,6 +147,8 @@ fn main() -> ExitCode {
             commands::track_import_gpx,
             commands::track_export_gpx,
             tours::tour_import,
+            tours::track_set_activity,
+            tours::track_set_section_activity,
             tours::tour_add_photos,
             tours::note_add,
             tours::media_set_text,
