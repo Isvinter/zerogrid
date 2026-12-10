@@ -208,6 +208,8 @@ export interface Milestone {
   reached_at_ms: number | null;
   /** The next step; `null` above the last one. */
   next: number | null;
+  /** What is left to the next step, never negative; `null` above the last one. */
+  remaining: number | null;
 }
 
 export interface TourSums {

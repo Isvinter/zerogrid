@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::milestones::{FLIGHT_HOURS_STEPS, FLIGHT_STEPS, Ladder, Milestone};
+use crate::milestones::{Entry, FLIGHT_HOURS_STEPS, FLIGHT_STEPS, Ladder, Milestone};
 use crate::query::{Query, Span};
 
 /// One flight of the logbook.
@@ -228,16 +228,73 @@ fn records(flights: &[FlightInput]) -> Vec<FlightRecord> {
         .collect()
 }
 
+/// The flight ladders, climbed in the order of the days: the start value
+/// first, then the flights by when they were flown.
+///
+/// Recorded flights are ordered among themselves by takeoff, flights entered
+/// by hand among themselves by day. This crate knows no time zone, so a flight
+/// entered by hand is placed among the recorded ones at 00:00 UTC of its day:
+/// next to a recorded flight of the same or a neighbouring day the order may
+/// be off by the offset of the local zone. A step crossed by a flight entered
+/// by hand has no time (`reached_at_ms` is `None`).
 fn milestones(flights: &[FlightInput], before: &Before) -> Vec<Milestone> {
-    let mut counts: Vec<(Option<i64>, f64)> = vec![(None, f64::from(before.flights))];
-    let mut hours: Vec<(Option<i64>, f64)> =
-        vec![(None, f64::from(before.minutes.unwrap_or(0)) / 60.0)];
+    let start = |amount: f64| Entry {
+        order: None,
+        at_ms: None,
+        amount,
+    };
+    let mut counts = vec![start(f64::from(before.flights))];
+    let mut hours = vec![start(f64::from(before.minutes.unwrap_or(0)) / 60.0)];
     for f in flights {
-        counts.push((f.at_ms, 1.0));
-        hours.push((f.at_ms, f64::from(f.duration_s.unwrap_or(0)) / 3600.0));
+        let order = f
+            .at_ms
+            .or_else(|| f.day.as_deref().and_then(day_start_utc_ms));
+        let entry = |amount| Entry {
+            order,
+            at_ms: f.at_ms,
+            amount,
+        };
+        counts.push(entry(1.0));
+        hours.push(entry(f64::from(f.duration_s.unwrap_or(0)) / 3600.0));
     }
     vec![
-        Milestone::climb(Ladder::Flights, &FLIGHT_STEPS, &counts),
-        Milestone::climb(Ladder::FlightHours, &FLIGHT_HOURS_STEPS, &hours),
+        Milestone::climb_in_order(Ladder::Flights, &FLIGHT_STEPS, counts),
+        Milestone::climb_in_order(Ladder::FlightHours, &FLIGHT_HOURS_STEPS, hours),
     ]
+}
+
+/// 00:00 UTC of the day "YYYY-MM-DD", in milliseconds since the epoch;
+/// `None` if it is no such day.
+fn day_start_utc_ms(day: &str) -> Option<i64> {
+    let mut parts = day.splitn(3, '-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days from the civil date (H. Hinnant's algorithm), March-based years.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days.checked_mul(86_400_000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::day_start_utc_ms;
+
+    #[test]
+    fn days_start_at_midnight_utc() {
+        assert_eq!(day_start_utc_ms("1970-01-01"), Some(0));
+        assert_eq!(day_start_utc_ms("2026-01-01"), Some(1_767_225_600_000));
+        assert_eq!(day_start_utc_ms("2024-03-01"), Some(1_709_251_200_000));
+        assert_eq!(day_start_utc_ms("1969-12-31"), Some(-86_400_000));
+        assert_eq!(day_start_utc_ms("2026-13-01"), None);
+        assert_eq!(day_start_utc_ms("someday"), None);
+    }
 }

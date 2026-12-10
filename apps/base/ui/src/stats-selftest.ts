@@ -3,6 +3,7 @@
  * `statsSelfTest`. The package is `fixtures/tours/zugspitze-mini.zip`, the
  * folder `fixtures/flights`.
  */
+import { emit } from "@tauri-apps/api/event";
 import { api, type Activity } from "./api";
 import {
   backToList,
@@ -378,6 +379,7 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
 
     await run("section_sport", () => sectionSport(tours));
     await run("tour_sport", () => tourSport(tours));
+    await run("account_change_resets", accountChangeResets);
 
     // Nothing that was asked stays open in the core.
     await untilCore("start value stored", async () => (await api.toursOverview()).start_value.flights === 10);
@@ -388,6 +390,55 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
     report.message = text("message");
   }
   await api.probeReport(report);
+}
+
+/**
+ * An account change while the page shows "Flüge" of "Gesamt": the numbers go
+ * at once, and the page comes back with "Touren" of this year. Without a
+ * server the change is announced as Base does it, to the same entries.
+ */
+async function accountChangeResets(): Promise<unknown> {
+  await openView("stats");
+  await until("statistics shown", () => tileLabels().length > 0);
+  if (el("stats-tab-flights").getAttribute("aria-selected") !== "true") {
+    await answered(el("stats-tab-flights"), "Flüge");
+  }
+  if (period("all").getAttribute("aria-selected") !== "true") await answered(period("all"), "Gesamt");
+  const shown = { labels: tileLabels(), tab: el("stats-tab-flights").getAttribute("aria-selected") };
+  let hidden = false;
+  const watch = new MutationObserver(() => {
+    if (el("stats-body").hidden) hidden = true;
+  });
+  watch.observe(el("stats-body"), { attributes: true, attributeFilter: ["hidden"] });
+  const before = el("stats-tiles").firstElementChild;
+  try {
+    await emit("account-changed", await api.accountOverview());
+    await until("the numbers after the change", () => {
+      const first = el("stats-tiles").firstElementChild;
+      return first !== null && first !== before && !el("stats-body").hidden;
+    });
+  } finally {
+    watch.disconnect();
+  }
+  const chosen = (selector: string) =>
+    all(selector)
+      .filter((one) => one.getAttribute("aria-selected") === "true")
+      .map((one) => one.dataset.period ?? one.id);
+  const after = {
+    tabs: chosen("#stats-tabs button"),
+    period: chosen("#stats-period button[data-period]"),
+    year: shownYear(),
+    labels: tileLabels(),
+  };
+  const right =
+    shown.tab === "true" &&
+    shown.labels.includes(t("statistics.tile.sites")) &&
+    hidden &&
+    after.tabs.join() === "stats-tab-tours" &&
+    after.period.join() === "year" &&
+    after.year === String(new Date().getFullYear()) &&
+    after.labels.includes(t("statistics.tile.distance"));
+  return right || { shown, hidden, after };
 }
 
 /** The id of the package's tour, which has a rest between two sections. */

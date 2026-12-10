@@ -32,6 +32,9 @@ pub struct Milestone {
     pub reached_at_ms: Option<i64>,
     /// The next step; `None` above the last one.
     pub next: Option<f64>,
+    /// What is left to the next step (`next - current`, never negative);
+    /// `None` above the last one.
+    pub remaining: Option<f64>,
 }
 
 /// Total ascent steps, in metres.
@@ -71,21 +74,34 @@ impl Milestone {
     /// has none) and an amount. Entries without time count as before all
     /// others; among the rest the order is by time.
     pub(crate) fn climb(ladder: Ladder, steps: &[f64], entries: &[(Option<i64>, f64)]) -> Self {
-        let mut ordered: Vec<&(Option<i64>, f64)> = entries.iter().collect();
-        // `None` sorts before every `Some`: undated entries come first.
-        ordered.sort_by_key(|(t, _)| *t);
-        let current: f64 = ordered.iter().map(|(_, amount)| amount).sum();
+        let entries: Vec<Entry> = entries
+            .iter()
+            .map(|&(at_ms, amount)| Entry {
+                order: at_ms,
+                at_ms,
+                amount,
+            })
+            .collect();
+        Self::climb_in_order(ladder, steps, entries)
+    }
+
+    /// Climbs `steps` (ascending) with `entries` taken in the order of
+    /// [`Entry::order`]; a step is dated by the entry that crosses it.
+    pub(crate) fn climb_in_order(ladder: Ladder, steps: &[f64], mut entries: Vec<Entry>) -> Self {
+        // `None` sorts before every `Some`; the sort is stable.
+        entries.sort_by_key(|e| e.order);
+        let current: f64 = entries.iter().map(|e| e.amount).sum();
         let reached = steps.iter().copied().rfind(|&step| step <= current);
         let next = steps.iter().copied().find(|&step| step > current);
         let reached_at_ms = reached.and_then(|step| {
             let mut sum = 0.0;
-            ordered
+            entries
                 .iter()
-                .find(|(_, amount)| {
-                    sum += amount;
+                .find(|e| {
+                    sum += e.amount;
                     sum >= step
                 })
-                .and_then(|(t, _)| *t)
+                .and_then(|e| e.at_ms)
         });
         Milestone {
             ladder,
@@ -93,6 +109,17 @@ impl Milestone {
             reached,
             reached_at_ms,
             next,
+            remaining: next.map(|next| (next - current).max(0.0)),
         }
     }
+}
+
+/// One entry on the way up a ladder.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Entry {
+    /// Where it lies among the entries, in milliseconds; `None` before all others.
+    pub order: Option<i64>,
+    /// When it happened, if known.
+    pub at_ms: Option<i64>,
+    pub amount: f64,
 }

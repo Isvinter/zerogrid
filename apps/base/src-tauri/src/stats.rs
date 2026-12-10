@@ -115,19 +115,26 @@ fn refresh_once(handle: &AppHandle) {
         return;
     };
     match run_read(&app, |app| app.refresh_tour_values()) {
-        Ok(done) if done.recomputed + done.terrain > 0 => {
-            if let Err(e) = handle.emit(CHANGED_EVENT, ()) {
+        Ok(done) => {
+            if done.failed > 0 {
+                eprintln!(
+                    "error: terrain elevation of {} tours could not be read",
+                    done.failed
+                );
+            }
+            if done.recomputed + done.terrain > 0
+                && let Err(e) = handle.emit(CHANGED_EVENT, ())
+            {
                 eprintln!("error: cannot emit {CHANGED_EVENT}: {e}");
             }
         }
-        Ok(_) => {}
         Err(e) => eprintln!("error: tour values could not be brought up to date: {e}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use core_stats::{Ladder, Metric, Span};
+    use core_stats::{Ladder, Metric, Milestone, Span};
     use core_track::Activity;
 
     use super::*;
@@ -184,6 +191,25 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Ladder::FlightHours).unwrap(),
             serde_json::json!("flight_hours")
+        );
+        let milestone = Milestone {
+            ladder: Ladder::Flights,
+            current: 12.0,
+            reached: Some(10.0),
+            reached_at_ms: None,
+            next: Some(25.0),
+            remaining: Some(13.0),
+        };
+        assert_eq!(
+            serde_json::to_value(milestone).unwrap(),
+            serde_json::json!({
+                "ladder": "flights",
+                "current": 12.0,
+                "reached": 10.0,
+                "reached_at_ms": null,
+                "next": 25.0,
+                "remaining": 13.0,
+            })
         );
     }
 }

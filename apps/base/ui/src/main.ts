@@ -692,6 +692,8 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   showMessage("");
   airspacePopup.hide();
   dropSelection();
+  // The statistics of the last account go at once; `refresh` below loads this one's.
+  stats.reset();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {

@@ -80,6 +80,54 @@ test("year: twelve bars, previous is the year before", () => {
   for (const bar of query.bars) assert.ok(isMidnight(bar.from_ms) && isMidnight(bar.to_ms));
 });
 
+test("current year: period and bars end with today, the previous year is whole", () => {
+  const now = new Date(2026, 4, 10, 15, 30);
+  const query = queryFor({ kind: "year", year: 2026 }, "distance", now, 2020);
+  const tomorrow = new Date(2026, 4, 11).getTime();
+  assert.equal(query.period.from_day, "2026-01-01");
+  assert.equal(query.period.to_day, "2026-05-11");
+  assert.equal(query.period.to_ms, tomorrow);
+  assert.deepEqual(query.previous, {
+    from_ms: new Date(2025, 0, 1).getTime(),
+    to_ms: new Date(2026, 0, 1).getTime(),
+    from_day: "2025-01-01",
+    to_day: "2026-01-01",
+  });
+  // Twelve bars still; the running month ends with today, later ones are empty.
+  assert.equal(query.bars.length, 12);
+  assert.equal(query.bars[3].to_day, "2026-05-01");
+  assert.equal(query.bars[4].from_day, "2026-05-01");
+  assert.equal(query.bars[4].to_day, "2026-05-11");
+  for (const bar of query.bars.slice(5)) {
+    assert.equal(bar.from_ms, tomorrow);
+    assert.equal(bar.to_ms, tomorrow);
+    assert.equal(bar.from_day, "2026-05-11");
+    assert.equal(bar.to_day, "2026-05-11");
+  }
+  for (const bar of query.bars) assert.ok(bar.to_ms <= query.period.to_ms && bar.from_ms <= bar.to_ms);
+});
+
+test("current year on its last day is the whole year", () => {
+  const now = new Date(2026, 11, 31, 23, 59);
+  const query = queryFor({ kind: "year", year: 2026 }, "distance", now, 2020);
+  assert.equal(query.period.to_day, "2027-01-01");
+  assert.equal(query.bars[11].from_day, "2026-12-01");
+  assert.equal(query.bars[11].to_day, "2027-01-01");
+});
+
+test("all: the bar of the current year ends with today", () => {
+  const now = new Date(2026, 4, 10, 15, 30);
+  const query = queryFor({ kind: "all" }, "time", now, 2025);
+  assert.deepEqual(
+    query.bars.map((bar) => [bar.from_day, bar.to_day]),
+    [
+      ["2025-01-01", "2026-01-01"],
+      ["2026-01-01", "2026-05-11"],
+    ],
+  );
+  assert.equal(query.bars[1].to_ms, new Date(2026, 4, 11).getTime());
+});
+
 test("all: one bar per year from the first year, no period", () => {
   const now = new Date(2026, 11, 10, 12);
   const query = queryFor({ kind: "all" }, "time", now, 2023);
@@ -91,7 +139,7 @@ test("all: one bar per year from the first year, no period", () => {
       ["2023-01-01", "2024-01-01"],
       ["2024-01-01", "2025-01-01"],
       ["2025-01-01", "2026-01-01"],
-      ["2026-01-01", "2027-01-01"],
+      ["2026-01-01", "2026-12-11"],
     ],
   );
   assert.equal(query.bars[0].from_ms, new Date(2023, 0, 1).getTime());

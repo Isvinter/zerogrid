@@ -29,8 +29,24 @@ function dayStart(now: Date, offset: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
 }
 
-function yearSpan(year: number): Span {
-  return span(new Date(year, 0, 1), new Date(year + 1, 0, 1));
+/** Like `span`, with both ends no later than `end`: a span that would begin
+ * after it is empty (`from == to == end`). */
+function spanUntil(from: Date, to: Date, end: Date): Span {
+  const until = (date: Date) => (date.getTime() > end.getTime() ? end : date);
+  return span(until(from), until(to));
+}
+
+/** Where the statistics of `year` end: tomorrow's local midnight for the
+ * current year, so that a section dated in the future does not count, else
+ * the end of the year. */
+function yearEnd(year: number, now: Date): Date {
+  return year === now.getFullYear() ? dayStart(now, 1) : new Date(year + 1, 0, 1);
+}
+
+function yearSpan(year: number, end?: Date): Span {
+  const from = new Date(year, 0, 1);
+  const to = new Date(year + 1, 0, 1);
+  return end ? spanUntil(from, to, end) : span(from, to);
 }
 
 /** The years of "all": from `firstYear` to the current one; only the current
@@ -63,13 +79,22 @@ export function queryFor(choice: PeriodChoice, metric: Metric, now: Date, firstY
       };
     }
     case "year": {
+      // Months not begun yet keep their bar, empty.
       const year = choice.year;
+      const end = yearEnd(year, now);
       const bars: Span[] = [];
-      for (let month = 0; month < 12; month++) bars.push(span(new Date(year, month, 1), new Date(year, month + 1, 1)));
-      return { period: yearSpan(year), previous: yearSpan(year - 1), bars, metric };
+      for (let month = 0; month < 12; month++) {
+        bars.push(spanUntil(new Date(year, month, 1), new Date(year, month + 1, 1), end));
+      }
+      return { period: yearSpan(year, end), previous: yearSpan(year - 1), bars, metric };
     }
     case "all":
-      return { period: null, previous: null, bars: years(now, firstYear).map(yearSpan), metric };
+      return {
+        period: null,
+        previous: null,
+        bars: years(now, firstYear).map((year) => yearSpan(year, yearEnd(year, now))),
+        metric,
+      };
   }
 }
 

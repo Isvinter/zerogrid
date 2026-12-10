@@ -287,6 +287,7 @@ fn milestones_include_the_start_value() {
     assert_eq!(m.reached, Some(10.0));
     assert_eq!(m.reached_at_ms, None);
     assert_eq!(m.next, Some(25.0));
+    assert_eq!(m.remaining, Some(13.0));
 
     // 12 + 1 + dated flights: the 25th flight is dated.
     let mut many: Vec<FlightInput> = (0..12)
@@ -299,8 +300,50 @@ fn milestones_include_the_start_value() {
     let m = m.expect("flights ladder");
     assert_eq!(m.current, 26.0);
     assert_eq!(m.reached, Some(25.0));
-    // The undated ones come first: the 25th is the 12th recorded flight.
+    // The start value and the flight without a day come first, the one by
+    // hand at the start of its day, with the first recorded flight: the 25th
+    // is the 11th recorded flight.
     assert_eq!(m.reached_at_ms, Some(T0 + 10));
+}
+
+#[test]
+fn flights_by_hand_climb_the_ladder_on_their_day() {
+    let before = Before {
+        flights: 8,
+        minutes: Some(0),
+    };
+    let flights_ladder = |flights: &[FlightInput]| {
+        let s = flight_statistics(flights, before.clone(), &overall());
+        let m = s.milestones.iter().find(|m| m.ladder == Ladder::Flights);
+        m.expect("flights ladder").clone()
+    };
+    // 2026-01-01 08:00 UTC, then a flight entered by hand a day later: the
+    // tenth flight is the one by hand, which has no time.
+    let flights = [
+        by_hand(2, "2026-01-02", None),
+        recorded(1, T0 + DAY / 3, 60),
+    ];
+    let m = flights_ladder(&flights);
+    assert_eq!((m.current, m.reached), (10.0, Some(10.0)));
+    assert_eq!(m.reached_at_ms, None);
+
+    // Entered by hand the day before: the recorded flight is the tenth.
+    let flights = [
+        recorded(1, T0 + DAY / 3, 60),
+        by_hand(2, "2025-12-31", None),
+    ];
+    let m = flights_ladder(&flights);
+    assert_eq!(m.reached_at_ms, Some(T0 + DAY / 3));
+
+    // Flights by hand among themselves by day, whatever their order here.
+    let flights = [
+        by_hand(3, "2026-03-01", None),
+        recorded(1, T0 + 40 * DAY, 60),
+        by_hand(2, "2026-01-05", None),
+    ];
+    let m = flights_ladder(&flights);
+    assert_eq!((m.current, m.reached), (11.0, Some(10.0)));
+    assert_eq!(m.reached_at_ms, Some(T0 + 40 * DAY));
 }
 
 #[test]
@@ -355,4 +398,39 @@ fn the_previous_period_is_summed_without_the_start_value() {
     let p = s.previous.expect("previous");
     assert_eq!(p.flights, 1);
     assert_eq!(p.seconds, 600);
+}
+
+#[test]
+fn an_empty_span_contains_nothing() {
+    // A month not begun yet, capped at the end of today: from == to.
+    let flights = [recorded(1, T0, 600), by_hand(2, "2026-01-01", Some(300))];
+    let empty = span(T0, T0, "2026-01-01", "2026-01-01");
+    let query = Query {
+        period: Some(empty.clone()),
+        previous: None,
+        bars: vec![empty, span(T0, T0 + DAY, "2026-01-01", "2026-01-02")],
+        metric: Metric::Time,
+    };
+    let s = flight_statistics(&flights, nothing(), &query);
+    assert_eq!(s.sums.flights, 0);
+    assert_eq!(s.bars[0].flights, 0);
+    assert_eq!(s.bars[1].flights, 2);
+}
+
+#[test]
+fn above_the_last_step_nothing_remains() {
+    let before = Before {
+        flights: 600,
+        minutes: Some(30),
+    };
+    let s = flight_statistics(&[], before, &overall());
+    let m = s.milestones.iter().find(|m| m.ladder == Ladder::Flights);
+    let m = m.expect("flights ladder");
+    assert_eq!((m.reached, m.next, m.remaining), (Some(500.0), None, None));
+    let m = s
+        .milestones
+        .iter()
+        .find(|m| m.ladder == Ladder::FlightHours);
+    let m = m.expect("hours ladder");
+    assert_eq!((m.next, m.remaining), (Some(5.0), Some(4.5)));
 }

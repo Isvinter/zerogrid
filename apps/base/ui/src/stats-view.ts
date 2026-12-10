@@ -132,6 +132,34 @@ export class StatsView {
   }
 
   /**
+   * Whose entries are shown changed (sign in, switch, lock, sign out): forgets
+   * everything shown and every running load, so that nothing of the last
+   * account stays in sight, and goes back to "Touren" of this year. Call it
+   * before `refresh`.
+   */
+  reset(): void {
+    this.loads++;
+    this.shown = null;
+    const year = new Date().getFullYear();
+    this.tab = "tours";
+    this.period = { kind: "year", year };
+    this.years = { first: year, current: year };
+    this.hideNumbers();
+    for (const id of ["stats-tiles", "stats-chart", "stats-sports", "stats-records", "stats-milestones"]) {
+      $(id).replaceChildren();
+    }
+    this.renderControls();
+  }
+
+  /** Neither numbers nor the sentence instead of them, nor the line of the waiting tours. */
+  private hideNumbers(): void {
+    for (const id of ["stats-body", "stats-empty", "stats-waiting"]) {
+      $(id).hidden = true;
+      if (id !== "stats-body") $(id).textContent = "";
+    }
+  }
+
+  /**
    * A change of tab, period or metric: the switch marks the choice at once;
    * everything else that belongs to the choice (the metric switch and the
    * disclaimer of a tab, the year and its ‹ ›) changes together with the
@@ -193,7 +221,11 @@ export class StatsView {
       this.renderControls();
       this.render(loaded);
     } catch (e) {
-      if (number === this.loads) this.host.showError(e);
+      if (number !== this.loads) return;
+      // No numbers under the error: they may be of another choice or account.
+      this.shown = null;
+      this.hideNumbers();
+      this.host.showError(e);
     }
   }
 
@@ -466,8 +498,8 @@ export class StatsView {
           ),
         );
       }
-      if (milestone.next !== null) {
-        const rest = restText(milestone.ladder, milestone.next - milestone.current);
+      if (milestone.next !== null && milestone.remaining !== null) {
+        const rest = restText(milestone.ladder, milestone.remaining);
         const what = ladderText(milestone.ladder, milestone.next);
         chips.push(chip(t("statistics.milestone.next", { milestone: what, rest }), false));
       }

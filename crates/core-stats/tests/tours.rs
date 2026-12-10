@@ -708,3 +708,24 @@ fn no_tours_give_zeros() {
     assert_eq!(s.milestones[0].next, Some(10_000.0));
     assert_eq!(s.milestones[1].next, Some(500_000.0));
 }
+
+#[test]
+fn an_empty_span_contains_nothing() {
+    // A month not begun yet, capped at the end of today: from == to.
+    let tours = [tour(
+        1,
+        vec![section(Activity::Hike, Some(Y2026), 5.0, 100.0, 3600.0)],
+    )];
+    let empty = span(Y2026, Y2026);
+    let query = Query {
+        period: Some(empty.clone()),
+        previous: Some(empty.clone()),
+        bars: vec![empty, span(Y2026, Y2026 + DAY)],
+        metric: Metric::Distance,
+    };
+    let stats = tour_statistics(&tours, &query);
+    assert_eq!(stats.sums.tours, 0);
+    assert_eq!(stats.sums.distance_m, 0.0);
+    assert_eq!(stats.bars[0].distance_m, 0.0);
+    assert_eq!(stats.bars[1].distance_m, 5000.0);
+}
