@@ -3,7 +3,7 @@
 Offline-Ökosystem für draußen, mit drei Apps in einem Repository:
 
 - **ZeroGrid Base** (`apps/base`, Desktop): Planung, Karten bauen und für die mobilen Apps bereitstellen.
-- **ZeroGrid Trail** (`apps/trail`, iOS): Karte und Routenplanung für Rad, MTB, Wandern und Skitouren.
+- **ZeroGrid Trail** (`apps/trail`, iOS): Karte und Routenplanung für Rad, Longboard, MTB, Wandern und Skitouren.
 - **ZeroGrid Sky** (`apps/sky`, iOS): Flugcomputer für Gleitschirme, siehe [apps/sky/CLAUDE.md](apps/sky/CLAUDE.md).
 
 | Dokument | Inhalt |
@@ -16,7 +16,7 @@ Offline-Ökosystem für draußen, mit drei Apps in einem Repository:
 Stand: **Meilenstein 6 (Phase 1 abgeschlossen)** – Desktop-App mit Offline-Karte (herunterladbare Regionen,
 Topo-Sommerstil mit Schummerung, Höhenlinien, Wanderwegen und MTB-Trails; Winterstil mit
 Hangneigungsklassen, Pisten und Skirouten), Offline-Routenplanung (Wandern, MTB, Trekkingrad,
-Rennrad, Auto, manuelle Skitour) mit Höhenprofil, Positionsanzeige, Live-Aufzeichnung
+Rennrad, Longboard, Auto, manuelle Skitour) mit Höhenprofil, Positionsanzeige, Live-Aufzeichnung
 (absturzsicher), GPX-Import/-Export.
 
 ## Voraussetzungen (Ubuntu 24.04 / 26.04)
@@ -1068,6 +1068,7 @@ Valhalla begrenzt je Anfrage die Summe der Luftlinien (Wandern 250 km, Rad 500 k
 | MTB | unbefestigte Wege und Pfade, wenig Straße |
 | Trekkingrad | Radwege und ruhige Straßen, mäßig schlechter Belag |
 | Rennrad | Asphalt |
+| Longboard | wie ein Rad, nur wo Räder fahren dürfen: meidet Steigungen und schlechten Belag, bevorzugt Radwege; Zeit mit 15 km/h |
 | Auto | Straßen |
 | Skitour (manuell) | gerade Linien zwischen den Wegpunkten, Höhenprofil und DIN-Gehzeit aus dem Gelände; braucht keine Routingdaten |
 
@@ -1086,10 +1087,20 @@ in [PLAN.md](PLAN.md), Abschnitt 3.3.
 
 ```sh
 cargo run --release -p track-cli -- stats tour.gpx                  # Aktivität aus <type>
-cargo run --release -p track-cli -- stats tour.gpx --activity mtb   # bike | mtb | hike | ski_tour
+cargo run --release -p track-cli -- stats tour.gpx --activity mtb   # bike | longboard | mtb | hike | ski_tour
 cargo run --release -p track-cli -- stats tour.gpx --json
 cargo run --release -p track-cli -- stats tour.gpx --set ele_threshold_m=5   # Parameter überschreiben
 cargo run --release -p track-cli -- record tour.gpx --db test.sqlite         # GPX in eine Datenbank aufzeichnen
+```
+
+Eine Sportart in allen Touren eines Kontos einmalig umstellen (etwa „Rad“ auf „Longboard“; nur
+Abschnitte dieser Sportart, keine Pausen, keine Flüge). Vorher Base schließen und den
+Datenordner sichern; alle Geräte brauchen eine Version, die die neue Sportart kennt, bevor Base
+wieder abgleicht. Ohne `--apply` listet der Lauf nur auf:
+
+```sh
+cargo run -p core-app --example retag_activity -- ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite bike longboard --login <name>
+cargo run -p core-app --example retag_activity -- ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite bike longboard --login <name> --apply
 ```
 
 **Touren senden ohne iPhone:** Zwei Testprogramme aus `crates/core-share` ersetzen Trail und Base.
