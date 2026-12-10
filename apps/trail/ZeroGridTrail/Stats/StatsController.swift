@@ -119,11 +119,14 @@ final class StatsController: ObservableObject {
         if open { load() }
     }
 
+    /// Whether the year shown can move `by` years: "‹" and "›" of the page.
+    func canStep(_ by: Int) -> Bool {
+        StatsPeriods.canStep(period, by: by, now: now(), firstYear: knownFirstYear, calendar: calendar)
+    }
+
     /// The year shown moves `by` years, as far as there are tours.
     func step(_ by: Int) {
-        guard case .year(let year) = period,
-            StatsPeriods.canStep(period, by: by, now: now(), firstYear: knownFirstYear, calendar: calendar)
-        else { return }
+        guard case .year(let year) = period, canStep(by) else { return }
         choose(.year(year + by))
     }
 

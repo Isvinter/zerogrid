@@ -1,0 +1,88 @@
+import XCTest
+
+final class StatsUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// The replayed walk is stamped from now: it lies in this year and in the last four weeks.
+    func testStatisticsOfARecordedTour() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.recordWalk()
+
+        app.openStatistics()
+        let tours = app.descendants(matching: .any)["stats-tile-tours"]
+        app.waitForTourCount(tours, "1")
+
+        // "Gesamt" first: the records are always over everything.
+        app.buttons["stats-period-all"].tap()
+        app.waitForTourCount(tours, "1")
+        XCTAssertTrue(app.descendants(matching: .any)["stats-chart"].waitForExistence(timeout: 5))
+        let record = app.buttons["stats-record-longest_tour"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        // The name given when recording: "2026-12-10 10:05 Wandern".
+        let named = (record.value as? String ?? "")
+            .range(of: #"\d{4}-\d\d-\d\d \d\d:\d\d Wandern"#, options: .regularExpression)
+        XCTAssertNotNil(named, record.value as? String ?? "-")
+
+        app.buttons["stats-metric-distance"].tap()
+        app.waitForTourCount(tours, "1")
+        XCTAssertTrue(app.descendants(matching: .any)["stats-chart"].exists)
+        XCTAssertTrue(record.exists)
+
+        app.buttons["stats-period-weeks"].tap()
+        app.waitForTourCount(tours, "1")
+
+        app.buttons["stats-period-year"].tap()
+        let next = app.buttons["stats-year-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertFalse(next.isEnabled, "no year after the current one")
+
+        // A record opens its tour below the closed page.
+        app.buttons["stats-period-all"].tap()
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        let scroll = app.scrollViews["stats-scroll"]
+        for _ in 0..<4 where !record.isHittable {
+            scroll.swipeUp()
+        }
+        record.tap()
+        XCTAssertTrue(app.buttons["stats-done"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["track-title"].waitForExistence(timeout: 5))
+    }
+
+    func testEmptyStatistics() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+
+        app.openStatistics()
+        XCTAssertTrue(app.staticTexts["stats-empty"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["stats-tile-tours"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["stats-chart"].exists)
+
+        app.buttons["stats-done"].tap()
+        XCTAssertTrue(app.buttons["stats-done"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["stats-open"].waitForExistence(timeout: 5))
+    }
+}
+
+private extension XCUIApplication {
+    /// Opens the page "Statistik" from the tab "Touren".
+    func openStatistics(file: StaticString = #filePath, line: UInt = #line) {
+        openTab("tours", file: file, line: line)
+        let open = buttons["stats-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "Statistik", file: file, line: line)
+        open.tap()
+        XCTAssertTrue(buttons["stats-done"].waitForExistence(timeout: 5), "Fertig", file: file, line: line)
+    }
+
+    /// Waits until the tile "Touren" shows `count` as its figure: its label reads "Touren, <count>, …".
+    func waitForTourCount(
+        _ tile: XCUIElement, _ count: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let shows = NSPredicate(format: "label MATCHES %@", #"^Touren\W+\#(count)(\D.*)?$"#)
+        let found = XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: shows, object: tile)], timeout: 10)
+        XCTAssertEqual(found, .completed, "Touren: \(tile.exists ? tile.label : "-")", file: file, line: line)
+    }
+}

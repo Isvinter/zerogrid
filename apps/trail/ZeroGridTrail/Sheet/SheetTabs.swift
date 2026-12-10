@@ -14,6 +14,8 @@ struct SheetTabs: View {
     let map: MapController
     /// Opens the list of Base's routes.
     let fromDesktop: () -> Void
+    /// Opens the page "Statistik" of the tours.
+    let showStatistics: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -26,7 +28,7 @@ struct SheetTabs: View {
                 case .routes:
                     RoutesTab(plan: plan, account: regions.account, fromDesktop: fromDesktop)
                 case .tours:
-                    ToursList(tracks: tracks, transfer: transfer)
+                    ToursList(tracks: tracks, transfer: transfer, showStatistics: showStatistics)
                 case .maps:
                     MapsTab(regions: regions, sheet: sheet)
                 case .settings:

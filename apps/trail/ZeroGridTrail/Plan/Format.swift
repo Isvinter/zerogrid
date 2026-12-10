@@ -24,8 +24,14 @@ enum Format {
     /// A sum of kilometres as the statistics write it (`totalKilometres` of
     /// the desktop): one decimal below 100 km, none from there on: "1,2 km", "1.640 km".
     static func totalKilometres(_ metres: Double) -> String {
+        let (value, unit) = totalKilometresParts(metres)
+        return "\(value) \(unit)"
+    }
+
+    /// The number of `totalKilometres` and its unit apart: ("1,2", "km").
+    static func totalKilometresParts(_ metres: Double) -> (String, String) {
         let kilometres = metres / 1000
-        return "\(number(kilometres, digits: abs(kilometres) < 100 ? 1 : 0)) km"
+        return (number(kilometres, digits: abs(kilometres) < 100 ? 1 : 0), "km")
     }
 
     /// A whole number with a thousands dot, such as the steps of a ladder: "10.000".
