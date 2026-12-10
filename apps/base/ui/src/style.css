@@ -524,3 +524,50 @@ button.icon svg { display: block; margin: auto; }
 #account-remove-message { min-height: 1.4em; color: var(--muted); }
 #account-remove-message.error { color: var(--danger); }
 #account-remove-dialog .dialog-buttons { justify-content: flex-end; margin: 8px 0 0; }
+/* "Statistik": tabs, the period with "‹ ›", tiles and the blocks under each other; the map stays beside it. */
+#view-stats .tabs { margin-top: 0; }
+.stats-period { display: flex; align-items: center; gap: 4px; }
+.stats-period .zg-seg { flex: 1; min-width: 0; }
+.stats-step { flex: none; min-width: 32px; padding: 4px 8px; font-size: 16px; line-height: 1; }
+.stats-note { margin: 0; color: var(--muted); font-size: 12px; }
+.stats-note[hidden], .stats-empty[hidden], .stats-body[hidden], .stats-block[hidden] { display: none; }
+.stats-empty { margin: 8px 2px; color: var(--muted); }
+.stats-body { display: flex; flex-direction: column; gap: 10px; }
+.stats-body > * { margin: 0; }
+.stats-tile-note { color: var(--muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; }
+/* The number and its unit on one line, the notes under them. */
+.stats-tile { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 0; }
+.stats-tile > .zg-tile-label, .stats-tile > .stats-tile-note { grid-column: 1 / -1; }
+.stats-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.stats-head .zg-card-title { margin: 0; }
+/* The switches keep their words whole; the one of the measure goes under the heading where it does not fit beside. */
+:is(.stats-period, .stats-head) .zg-seg > button { flex: auto; overflow: visible; }
+.stats-head .zg-seg { flex: 1 0 auto; max-width: 100%; }
+.stats-aside { color: var(--muted); font-size: var(--zg-font-label); }
+.stats-block > .zg-card-title { margin-bottom: 8px; }
+.stats-sports, .stats-records, .stats-milestones { margin: 0; padding: 0; list-style: none; }
+.stats-sports li {
+  display: grid; grid-template-columns: minmax(70px, auto) 1fr; align-items: center; gap: 2px 8px; padding: 4px 0;
+}
+.stats-sport-name { font-weight: 600; }
+.stats-meter { height: 10px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.stats-meter > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.stats-sport-facts { grid-column: 1 / -1; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stats-records li + li { border-top: 1px solid var(--line); }
+.stats-record {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; min-height: 0;
+  padding: 7px 2px; border: none; border-radius: 6px; background: none; text-align: left;
+}
+.stats-record:hover { background: var(--selected); }
+.stats-record:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stats-record-label { flex: none; max-width: 50%; }
+.stats-record-value {
+  min-width: 0; color: var(--accent); text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.stats-record-value::after { content: " ›"; }
+.stats-milestones { display: flex; flex-wrap: wrap; gap: 6px; }
+.stats-chip {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.stats-chip.reached { border-color: var(--selected); background: var(--selected); color: var(--text); }

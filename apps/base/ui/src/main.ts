@@ -36,7 +36,9 @@ import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
-import { ToursPanel } from "./tours";
+import { day, ToursPanel } from "./tours";
+import { beginOf } from "./tour-filter";
+import { StatsView } from "./stats-view";
 import { SyncStatusLine } from "./sync";
 import { MapsOverview, SettingsOverview } from "./settings";
 import { ActionBar, closeMenu } from "./action-bar";
@@ -86,6 +88,7 @@ const shell = new Shell(
     notes.setActive(area === "tours");
     flightLog.setActive(area === "tours");
     flightPane.setActive(area === "tours");
+    stats.setActive(area === "stats");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
@@ -593,6 +596,25 @@ const incoming = new IncomingPanel(tours, {
   },
 });
 
+/** Counts the clicks on records: a later click, or leaving the page meanwhile, makes an earlier one void. */
+let recordClicks = 0;
+
+/** A record opens its tour or flight in "Touren", as "Anzeigen" of a received one does. */
+function openRecord(id: string, flight: boolean): Promise<void> {
+  const click = ++recordClicks;
+  return incoming.open(id, () => click === recordClicks && shell.current() === "stats", flight);
+}
+
+const stats = new StatsView({
+  openTour: (id) => openRecord(id, false),
+  openFlight: (id) => openRecord(id, true),
+  showError,
+  tourDay: (id) => {
+    const item = tours.item(id);
+    return item ? day(beginOf(item)) : null;
+  },
+});
+
 // --- settings ---------------------------------------------------------------
 
 const settings = new SettingsOverview({
@@ -673,6 +695,9 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   for (const result of await Promise.allSettled(reloads)) {
     if (result.status === "rejected") showError(result.reason);
   }
+  // The tours of the new account may still need their values; the run reports with `stats:changed`.
+  api.refreshTourValues().catch(showError);
+  await stats.refresh();
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
@@ -905,6 +930,7 @@ async function start(): Promise<void> {
     if (status.phase !== "running") {
       tours.refreshStates();
       route.refreshStates();
+      void stats.refresh();
       // What the round learnt about the server shows where its state is in sight.
       if (parentOf(shell.current()) === "settings" || shell.current() === "maps-regions") void publish.refresh();
     }
@@ -917,6 +943,7 @@ async function start(): Promise<void> {
     void route.synced(routes);
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
+  await events.onStatsChanged(() => void stats.refresh());
 
   $("rec-start").addEventListener(
     "click",

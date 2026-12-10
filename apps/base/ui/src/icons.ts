@@ -19,6 +19,7 @@ export function icon(name: ZgIcon, size = 22): string {
 export const ICONS: Record<ViewName, string> = {
   plan: icon("route", 20),
   tours: icon("tour", 20),
+  stats: icon("stats", 20),
   maps: icon("map", 20),
   settings: icon("settings", 20),
 };

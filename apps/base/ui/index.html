@@ -9,6 +9,7 @@
     <nav id="rail">
       <button id="rail-plan" class="rail-button" data-view="plan" type="button"></button>
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
+      <button id="rail-stats" class="rail-button" data-view="stats" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
       <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
       <button id="rail-account" class="rail-button" type="button" hidden></button>
@@ -259,6 +260,53 @@
           </footer>
         </section>
 
+      </div>
+
+      <div class="view" id="view-stats" hidden>
+        <div id="stats-tabs" class="tabs" role="tablist">
+          <button id="stats-tab-tours" type="button" role="tab" data-tab="tours" data-i18n="statistics.tab.tours"></button>
+          <button id="stats-tab-flights" type="button" role="tab" data-tab="flights" data-i18n="statistics.tab.flights" hidden></button>
+        </div>
+        <div class="stats-period">
+          <div id="stats-period" class="zg-seg" role="tablist">
+            <button type="button" role="tab" data-period="weeks" data-i18n="statistics.period.weeks"></button>
+            <button id="stats-period-year" type="button" role="tab" data-period="year"></button>
+            <button type="button" role="tab" data-period="all" data-i18n="statistics.period.all"></button>
+          </div>
+          <button id="stats-year-prev" class="stats-step" type="button">‹</button>
+          <button id="stats-year-next" class="stats-step" type="button">›</button>
+        </div>
+        <p id="stats-disclaimer" class="stats-note" data-i18n="statistics.flights.disclaimer" hidden></p>
+        <p id="stats-waiting" class="stats-note" hidden></p>
+        <p id="stats-empty" class="stats-empty" hidden></p>
+        <div id="stats-body" class="stats-body">
+          <div id="stats-tiles" class="zg-tiles"></div>
+          <div class="zg-card stats-block">
+            <div class="stats-head">
+              <h2 class="zg-card-title" data-i18n="statistics.activity"></h2>
+              <div id="stats-metric" class="zg-seg" role="tablist"></div>
+            </div>
+            <svg id="stats-chart" class="zg-bars" role="img"></svg>
+          </div>
+          <div id="stats-sports-block" class="zg-card stats-block">
+            <h2 class="zg-card-title" data-i18n="statistics.sports"></h2>
+            <ul id="stats-sports" class="stats-sports"></ul>
+          </div>
+          <div id="stats-records-block" class="zg-card stats-block">
+            <div class="stats-head">
+              <h2 id="stats-records-title" class="zg-card-title"></h2>
+              <span class="stats-aside" data-i18n="statistics.always_all"></span>
+            </div>
+            <ul id="stats-records" class="stats-records"></ul>
+          </div>
+          <div id="stats-milestones-block" class="zg-card stats-block">
+            <div class="stats-head">
+              <h2 class="zg-card-title" data-i18n="statistics.milestones"></h2>
+              <span class="stats-aside" data-i18n="statistics.always_all"></span>
+            </div>
+            <ul id="stats-milestones" class="stats-milestones"></ul>
+          </div>
+        </div>
       </div>
 
       <div class="view" id="view-maps" hidden>

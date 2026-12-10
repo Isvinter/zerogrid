@@ -15,6 +15,17 @@ export function kilometres(metres: number): string {
   return `${number(metres / 1000, 2)} km`;
 }
 
+/** A sum of kilometres: whole from 100 km on, such as "1.640 km", else "12,3 km". */
+export function totalKilometres(metres: number): string {
+  const km = metres / 1000;
+  return `${number(km, Math.abs(km) < 100 ? 1 : 0)} km`;
+}
+
+/** A whole number with thousands separators, such as "12.500". */
+export function whole(value: number): string {
+  return number(value, 0);
+}
+
 export function duration(seconds: number): string {
   const s = Math.round(seconds);
   const pad = (n: number) => String(n).padStart(2, "0");

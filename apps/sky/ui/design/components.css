@@ -497,3 +497,33 @@
   opacity: 0.5;
   cursor: default;
 }
+
+/* A bar chart of the statistics (SVG): bars in accent on a base line, labels muted. */
+.zg-bars {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.zg-bars-bar {
+  fill: var(--zg-accent);
+}
+
+.zg-bars-hit {
+  fill: transparent;
+}
+
+.zg-bars g:hover .zg-bars-bar {
+  opacity: 0.75;
+}
+
+.zg-bars-base {
+  stroke: var(--zg-line);
+  stroke-width: 1;
+}
+
+.zg-bars-label {
+  fill: var(--zg-muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}

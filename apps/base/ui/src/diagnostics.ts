@@ -3111,10 +3111,15 @@ async function snapshot(
  * Opens what a picture of the window is to show, with real clicks: a section
  * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
  * one of the list, open), `region` (the first row of "Meine Karten" selected),
- * `region-menu` (and its "⋯" open), `route` (the first saved route selected)
- * or `pair` (the dialog "Gerät verbinden").
+ * `region-menu` (and its "⋯" open), `route` (the first saved route selected),
+ * `pair` (the dialog "Gerät verbinden") or `stats-flights` (the statistics on
+ * the tab "Flüge"). A suffix `/light`, `/base` or `/oled` draws the page in
+ * that theme (Base itself always uses `base`), e.g. `stats/light`.
  */
-async function showForSnapshot(tours: ToursPanel, what: string): Promise<void> {
+async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const [what = "", theme] = shown.split("/");
+  if (theme === "light" || theme === "base" || theme === "oled") document.documentElement.dataset.zgTheme = theme;
   const firstRow = (list: string, wanted: (id: string) => boolean = () => true) => {
     const ids = [...document.querySelectorAll<HTMLElement>(`#${list} > li[data-id]`)].map((row) => row.dataset.id!);
     const id = ids.find(wanted);
@@ -3136,6 +3141,15 @@ async function showForSnapshot(tours: ToursPanel, what: string): Promise<void> {
     await openConnections();
     clickElement(document.getElementById("pair-open") as HTMLElement);
     await until("pairing code", () => document.querySelector("#pair-qr svg") !== null, 15_000);
+  } else if (what === "stats" || what === "stats-flights") {
+    await openView("stats");
+    const shownStats = () => document.querySelector("#stats-tiles .zg-tile") !== null || !el("stats-empty").hidden;
+    await until("statistics shown", shownStats);
+    if (what === "stats-flights") {
+      await until("tab Flüge", () => !el("stats-tab-flights").hidden);
+      clickElement(el("stats-tab-flights"));
+      await until("flights shown", () => el("stats-tiles").textContent?.includes(t("statistics.tile.sites")) === true);
+    }
   } else {
     await openSection(what as Section);
   }
@@ -3816,8 +3830,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections", "speech",
-      "advanced", "about",
+      "plan", "tours", "stats", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections",
+      "speech", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
@@ -3943,8 +3957,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.ok =
       report.start_view === "tours" &&
       report.start_view_after_old_key === "tours" &&
-      (labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstellungen"]) ||
-        labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstell."])) &&
+      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Karten", "Einstell."])) &&
       report.rail_labels_fit === true &&
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&
