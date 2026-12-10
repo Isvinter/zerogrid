@@ -1059,6 +1059,31 @@ fn retag_computes_the_statistics_anew() {
     assert_eq!(after.stats, Some(total));
 }
 
+/// As after a run that was cut off between the sections and the tour: the
+/// next run finishes it.
+#[test]
+fn retag_finishes_a_tour_left_half_changed() {
+    let (app, _, path) = open("retag-half");
+    let id = recorded_with_rest(&app);
+    let retag = || {
+        app.retag_activity(Activity::Bike, Activity::Longboard, true)
+            .unwrap()
+    };
+    assert_eq!(retag().len(), 1);
+    let changed = rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE tracks SET activity = 'bike' WHERE id = ?1", [id])
+        .unwrap();
+    assert_eq!(changed, 1);
+    assert_eq!(app.list_tracks().unwrap()[0].activity, Activity::Bike);
+
+    let done = retag();
+    assert_eq!(done.len(), 1);
+    assert_eq!((done[0].sections, done[0].track), (0, true));
+    assert_eq!(app.list_tracks().unwrap()[0].activity, Activity::Longboard);
+    assert_eq!(retag(), []);
+}
+
 #[test]
 fn retag_refuses_flights() {
     let (app, _, _) = open("retag-flight");

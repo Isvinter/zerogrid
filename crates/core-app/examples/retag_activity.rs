@@ -6,8 +6,10 @@
 //! activity, rests and flights stay as they are; the change travels to the
 //! other devices with the next synchronisation of Base.
 //!
-//! Before running it: close Base (both would write the same database), and
-//! back up its data directory. Every device must have a version that knows
+//! Before running it: synchronise every device (a tour Base does not have
+//! yet is not changed, and the change counts as the latest edit of a tour),
+//! close Base (both would write the same database), and back up its data
+//! directory. Every device must have a version that knows
 //! the new activity before Base synchronises again.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 

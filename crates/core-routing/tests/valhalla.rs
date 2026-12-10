@@ -127,6 +127,30 @@ fn longboard_rides_through_town_at_about_its_speed() {
     );
 }
 
+/// Metres between two places close to each other.
+fn metres(a: LatLon, b: LatLon) -> f64 {
+    let north = (a.lat - b.lat) * 111_320.0;
+    let east = (a.lon - b.lon) * 111_320.0 * a.lat.to_radians().cos();
+    north.hypot(east)
+}
+
+/// Only forest tracks lead up to the hut. Rough surfaces cost a longboard
+/// dearly, but they are not closed: a route that ends at the last asphalt
+/// would look like one to the hut.
+#[test]
+fn longboard_reaches_a_place_only_rough_tracks_lead_to() {
+    let route = router()
+        .route(&request(Profile::Longboard, STATION, NEUREUTH))
+        .unwrap();
+    let end = *route.line.last().unwrap();
+    assert!(
+        metres(end, NEUREUTH) < 150.0,
+        "ends {} m from the hut after {} m",
+        metres(end, NEUREUTH),
+        route.distance_m
+    );
+}
+
 #[test]
 fn hiking_grade_limit_keeps_off_harder_paths() {
     // Both ends of a 1162 m path tagged sac_scale=mountain_hiking (grade 2, OSM way 15915757).

@@ -81,14 +81,20 @@ nehmen und das hier vermerken. Die Zahlen sind übliche Werte und Vorschläge vo
 Nutzer stellt sie nach den ersten echten Fahrten nach.
 
 **Ergebnis der Prüfung (2026-12-10, Region „Hauptregion“, 14 Routen von 3–12 km in und um
-München, im Isartal, bei Starnberg, Andechs und Bad Tölz):** Es bleibt bei `road`; jede Route
-wurde gefunden. Das Tempo kommt mit 13,5–14,4 km/h heraus (Rennrad: rund 22,5). Der Belag-Regler
-wirkt deutlich: Durch den Englischen Garten und zwischen Andechs und Herrsching nimmt Longboard
-0,4 bzw. 1,7 km Umweg statt der Kieswege. Der Steigungs-Regler wirkt bei Valhalla nur schwach:
-Zwischen 0 und 1 ändert sich die Route selten und um wenige Höhenmeter. Gegenüber „Rennrad“ hat
-Longboard auf einigen Routen bis zu 11 m mehr Anstieg, weil es Radwege den Straßen vorzieht
-(`use_roads` 0,2); mit 0,5 folgt es der Rennrad-Route. Das bleibt so, weil der Nutzer Radwege
-bevorzugt; der Regler steht ihm je Route offen.
+München, im Isartal, bei Starnberg, Andechs und Bad Tölz; dazu Bahnhof Tegernsee – Neureuth):**
+
+- Es bleibt bei `road`; das Tempo kommt mit 13,5–14,4 km/h heraus (Rennrad: rund 22,5).
+- **`avoid_bad_surfaces` geht höchstens mit 0,99 an Valhalla**, auch wenn der Regler auf 1
+  steht. Bei genau 1 sperrt Valhalla rauen Belag ganz und beendet die Route ohne Fehler am
+  letzten glatten Weg: Zur Neureuth endete sie nach 1,2 km und 1,7 km vor der Hütte. Die im
+  Entwurf vorgesehene Ausweichlösung `hybrid` findet dort gar keine Route. Mit 0,99 kommt die
+  Route an (4,3 km), und der Belag kostet weiter viel: Durch den Englischen Garten nimmt
+  Longboard 0,4 km, zwischen Bad Tölz und Lenggries 0,3 km Umweg statt der Kieswege.
+- Der Steigungs-Regler wirkt bei Valhalla nur schwach: Zwischen 0 und 1 ändert sich die Route
+  selten und um wenige Höhenmeter.
+- Gegenüber „Rennrad“ hat Longboard auf einigen Routen bis zu 11 m mehr Anstieg, weil es
+  Radwege den Straßen vorzieht (`use_roads` 0,2); mit 0,5 folgt es der Rennrad-Route. Das bleibt
+  so, weil der Nutzer Radwege bevorzugt; der Regler steht ihm je Route offen.
 
 ## Umstellung der alten Touren
 
@@ -101,8 +107,10 @@ Radtouren setzt er von Hand zurück.
   `set_section_activity`) auf Longboard setzt. So rechnet es die Statistik neu und der Abgleich
   trägt die Änderung zu Trail. Abschnitte mit anderer Sportart (MTB, Wandern) bleiben.
 - Erst ein Probelauf, der nur auflistet, was er ändern würde; dann der echte Lauf.
-- Claude führt es einmal aus, nach einer Sicherung des Datenordners und erst, wenn Base und Trail
-  die neue Version haben. Geplante Routen bleiben, wie sie sind.
+- Claude führt es einmal aus, nach einer Sicherung des Datenordners (Base geschlossen) und
+  erst, wenn Base und Trail die neue Version haben und alle Geräte abgeglichen sind: Touren, die
+  Base noch nicht hat, werden nicht umgestellt, und die Umstellung gilt als jüngste Änderung der
+  Tour. Geplante Routen bleiben, wie sie sind.
 
 ## Reihenfolge beim Ausrollen
 

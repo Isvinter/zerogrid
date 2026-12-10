@@ -1094,9 +1094,9 @@ cargo run --release -p track-cli -- record tour.gpx --db test.sqlite         # G
 ```
 
 Eine Sportart in allen Touren eines Kontos einmalig umstellen (etwa „Rad“ auf „Longboard“; nur
-Abschnitte dieser Sportart, keine Pausen, keine Flüge). Vorher Base schließen und den
-Datenordner sichern; alle Geräte brauchen eine Version, die die neue Sportart kennt, bevor Base
-wieder abgleicht. Ohne `--apply` listet der Lauf nur auf:
+Abschnitte dieser Sportart, keine Pausen, keine Flüge). Vorher alle Geräte abgleichen, Base
+schließen und den Datenordner sichern; alle Geräte brauchen eine Version, die die neue Sportart
+kennt, bevor Base wieder abgleicht. Ohne `--apply` listet der Lauf nur auf:
 
 ```sh
 cargo run -p core-app --example retag_activity -- ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite bike longboard --login <name>

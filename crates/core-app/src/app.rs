@@ -1014,22 +1014,28 @@ impl App {
                     !track.segments[seq].is_rest() && track.segment_activity(seq) == from
                 })
                 .collect();
-            let listed = first_activity(&track) == from;
+            // The stored activity of the tour as well: a run cut off between
+            // the sections and the tour left it behind.
+            let listed = first_activity(&track) == from || record.activity == from;
             if sections.is_empty() && !listed {
                 continue;
             }
             if apply {
-                for &seq in &sections {
-                    inner
-                        .storage
-                        .set_segment_activity(record.id, seq, to, now)?;
-                    track.segments[seq].activity = Some(to);
-                }
-                if track.activity == Some(from) {
-                    // What sections without an activity of their own fall back to.
-                    track.activity = Some(to);
-                }
-                inner.store_stats(record.id, &track, now)?;
+                // All of a tour or nothing of it.
+                let changed = inner.storage.transaction(|storage| {
+                    for &seq in &sections {
+                        storage.set_segment_activity(record.id, seq, to, now)?;
+                        track.segments[seq].activity = Some(to);
+                    }
+                    if track.activity == Some(from) {
+                        // What sections without an activity of their own fall back to.
+                        track.activity = Some(to);
+                    }
+                    let (stats, _) = compute_section_stats(&track, StatsParams::for_activity);
+                    storage.set_track_activity(record.id, first_activity(&track), &stats, now)?;
+                    Ok::<_, AppError>(())
+                });
+                changed.map_err(|aborted| aborted.error)?;
             }
             done.push(Retagged {
                 id: record.id,

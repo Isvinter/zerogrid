@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{
-    LONGBOARD_SPEED_KMH, LatLon, MatrixEntry, MatrixRequest, Profile, Route, RouteOptions,
-    RouteRequest, RoutingError, Turn, TurnKind,
+    LONGBOARD_MAX_AVOID_BAD_SURFACES, LONGBOARD_SPEED_KMH, LatLon, MatrixEntry, MatrixRequest,
+    Profile, Route, RouteOptions, RouteRequest, RoutingError, Turn, TurnKind,
 };
 use crate::turns::{TURN_REACH_M, angle_at, kind_for_angle};
 
@@ -67,6 +67,13 @@ fn costing_parts(
                 spec.key, spec.min, spec.max
             )));
         }
+        // At 1 Valhalla closes rough ways altogether and ends a route at the
+        // last smooth one, without an error, where only they lead on.
+        let value = if profile == Profile::Longboard && spec.key == "avoid_bad_surfaces" {
+            value.min(LONGBOARD_MAX_AVOID_BAD_SURFACES)
+        } else {
+            value
+        };
         // Whole-numbered settings (difficulty grades) are integers for Valhalla.
         let value = if spec.step >= 1.0 {
             json!(value.round() as i64)
@@ -444,7 +451,8 @@ mod tests {
         assert_eq!(options["bicycle_type"], "road");
         assert_eq!(options["use_hills"], 0.0);
         assert_eq!(options["use_roads"], 0.2);
-        assert_eq!(options["avoid_bad_surfaces"], 1.0);
+        // Not 1: Valhalla closes rough ways at 1 and ends the route before them.
+        assert_eq!(options["avoid_bad_surfaces"], 0.99);
         assert_eq!(options["cycling_speed"], 15.0);
     }
 

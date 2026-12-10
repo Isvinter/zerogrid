@@ -37,6 +37,10 @@ pub enum Profile {
 /// ordinary training round on a long-distance pumping board.
 pub const LONGBOARD_SPEED_KMH: f64 = 15.0;
 
+/// What Valhalla gets for `avoid_bad_surfaces` of [`Profile::Longboard`] at
+/// most: just under 1, where rough ways cost the most but stay open.
+pub const LONGBOARD_MAX_AVOID_BAD_SURFACES: f64 = 0.99;
+
 /// Colour of a leg that could not be computed, drawn as a dashed straight line.
 pub const FAILED_LEG_COLOR: &str = "#d93025";
 
