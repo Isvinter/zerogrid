@@ -10,7 +10,10 @@ use core_storage::{
     RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia, SyncRoute,
     SyncTrack, SyncedRoute, TrackState, UploadRow,
 };
-use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use core_track::{
+    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections, TourValues, Track,
+    TrackPoint, TrackStats,
+};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -19,6 +22,17 @@ fn alex() -> Uuid {
 
 fn kim() -> Uuid {
     Uuid::from_u128(0xb2)
+}
+
+/// Values of a track without statistics and without sections.
+fn no_values() -> TourValues {
+    TourValues {
+        stats: TrackStats::default(),
+        sections: TourSections {
+            v: SECTION_RULES_VERSION,
+            sections: Vec::new(),
+        },
+    }
 }
 
 fn point(i: i64) -> TrackPoint {
@@ -434,15 +448,18 @@ const CASES: &[Case] = &[
     ("set_track_state", |db, t, _| {
         out(db.set_track_state(t.running, TrackState::Finished, 50))
     }),
-    ("set_track_stats", |db, t, _| {
-        out(db.set_track_stats(t.track, &TrackStats::default(), 50))
+    ("set_tour_values", |db, t, _| {
+        out(db.set_tour_values(t.track, &no_values(), 1, 50))
+    }),
+    ("set_sections_checked", |db, t, _| {
+        out(db.set_sections_checked(t.track, 1))
     }),
     ("set_track_activity", |db, t, _| {
-        out(db.set_track_activity(t.track, Activity::Mtb, &TrackStats::default(), 50))
+        out(db.set_track_activity(t.track, Activity::Mtb, &no_values(), 50))
     }),
     ("replace_segments", |db, t, _| {
         let (ids, track) = one_segment();
-        out(db.replace_segments(t.track, &ids, &track, &TrackStats::default(), 50))
+        out(db.replace_segments(t.track, &ids, &track, &no_values(), 50))
     }),
     ("begin_segment", |db, t, _| {
         let begun = db.begin_segment(t.running, Activity::Bike, SegmentReason::Start, 50);
@@ -654,7 +671,7 @@ fn nobody_sees_and_creates_nothing() {
     no_owner(created.map(|_| ()));
     let (segments, track) = one_segment();
     no_owner(
-        db.import_track(&track, Activity::Hike, &TrackStats::default(), 1)
+        db.import_track(&track, Activity::Hike, &no_values(), 1)
             .map(|_| ()),
     );
     no_owner(db.import_track_with_ids(
@@ -662,7 +679,7 @@ fn nobody_sees_and_creates_nothing() {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &no_values(),
         1,
     ));
     no_owner(db.save_route("R", "hike", 1.0, None, "{}", 1).map(|_| ()));
@@ -693,22 +710,8 @@ fn same_id_of_another_owner_is_refused() {
         );
     };
     let (segments, track) = one_segment();
-    other(db.import_track_with_ids(
-        a.track,
-        &segments,
-        &track,
-        Activity::Hike,
-        &TrackStats::default(),
-        50,
-    ));
-    other(db.import_track_with_ids(
-        a.gone,
-        &segments,
-        &track,
-        Activity::Hike,
-        &TrackStats::default(),
-        50,
-    ));
+    other(db.import_track_with_ids(a.track, &segments, &track, Activity::Hike, &no_values(), 50));
+    other(db.import_track_with_ids(a.gone, &segments, &track, Activity::Hike, &no_values(), 50));
     other(db.put_synced_route(a.route, &synced_route(), 50));
     other(db.add_recording(&recording(a.recording, None)));
     // A medium of `alex`'s track, onto a track of `kim`.
@@ -750,15 +753,8 @@ fn claim_gives_everything_unowned_to_one() {
     let (_, kim_ids) = filled[2];
     let (segments, track) = one_segment();
     let imported = Uuid::now_v7();
-    db.import_track_with_ids(
-        imported,
-        &segments,
-        &track,
-        Activity::Hike,
-        &TrackStats::default(),
-        5,
-    )
-    .unwrap();
+    db.import_track_with_ids(imported, &segments, &track, Activity::Hike, &no_values(), 5)
+        .unwrap();
     let kim_before = snapshot(&mut db, Scope::Owner(kim()), &kim_ids);
     assert_eq!(
         db.unowned_counts().unwrap(),
@@ -854,7 +850,7 @@ fn nothing_is_created(db: &mut Storage) {
     no_owner(created.map(|_| ()));
     let (segments, track) = one_segment();
     no_owner(
-        db.import_track(&track, Activity::Hike, &TrackStats::default(), 1)
+        db.import_track(&track, Activity::Hike, &no_values(), 1)
             .map(|_| ()),
     );
     no_owner(db.import_track_with_ids(
@@ -862,7 +858,7 @@ fn nothing_is_created(db: &mut Storage) {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &no_values(),
         1,
     ));
     no_owner(db.save_route("R", "hike", 1.0, None, "{}", 1).map(|_| ()));

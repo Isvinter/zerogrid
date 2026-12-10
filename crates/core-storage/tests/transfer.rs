@@ -66,6 +66,8 @@ fn migration_7_keeps_existing_data() {
          DROP TABLE flight_apart;
          DROP INDEX tracks_owner;
          ALTER TABLE tracks DROP COLUMN owner;
+         ALTER TABLE tracks DROP COLUMN sections_json;
+         ALTER TABLE tracks DROP COLUMN sections_checked;
          ALTER TABLE routes DROP COLUMN owner;
          ALTER TABLE routes DROP COLUMN server_rev;
          DROP TABLE accounts;
@@ -78,8 +80,8 @@ fn migration_7_keeps_existing_data() {
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 12);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 12);
+    assert_eq!(db.schema_version().unwrap(), 13);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 13);
     let loaded = db.load_track(track).unwrap();
     assert_eq!(loaded.name.as_deref(), Some("Ride"));
     assert_eq!(loaded.segments[0].points, [TrackPoint::new(47.0, 11.0)]);

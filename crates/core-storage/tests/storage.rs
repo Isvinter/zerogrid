@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use core_storage::{MediaKind, MediaSource, NewMedia, Presence, Storage, StorageError, TrackState};
-use core_track::{Activity, Segment, SegmentReason, StatsParams, Track, TrackPoint, compute_stats};
+use core_storage::{
+    MediaKind, MediaSource, NewMedia, Presence, Scope, Storage, StorageError, TrackState,
+};
+use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint, tour_values};
 use uuid::Uuid;
 
 fn point(i: i64) -> TrackPoint {
@@ -129,14 +131,14 @@ fn stats_and_name_are_stored_with_the_track() {
             ..Default::default()
         }],
     };
-    let stats = compute_stats(&track, &StatsParams::for_activity(Activity::Hike));
+    let values = tour_values(&track);
     let id = db
-        .import_track(&track, Activity::Hike, &stats, 7000)
+        .import_track(&track, Activity::Hike, &values, 7000)
         .unwrap();
 
     let rec = db.track(id).unwrap();
     assert_eq!(rec.state, TrackState::Finished);
-    assert_eq!(rec.stats.as_ref(), Some(&stats));
+    assert_eq!(rec.stats.as_ref(), Some(&values.stats));
     assert_eq!(rec.started_at_ms, Some(1_700_000_000_000));
     assert_eq!(rec.ended_at_ms, Some(1_700_000_049_000));
     assert_eq!(db.load_track(id).unwrap().segments, track.segments);
@@ -390,6 +392,8 @@ fn migration_4_keeps_old_segments() {
          DROP TABLE flight_apart;
          DROP INDEX tracks_owner;
          ALTER TABLE tracks DROP COLUMN owner;
+         ALTER TABLE tracks DROP COLUMN sections_json;
+         ALTER TABLE tracks DROP COLUMN sections_checked;
          ALTER TABLE routes DROP COLUMN owner;
          ALTER TABLE routes DROP COLUMN server_rev;
          DROP TABLE accounts;
@@ -447,8 +451,9 @@ fn imported_segments_keep_activity_and_reason() {
             reason: SegmentReason::Gap,
         }],
     };
-    let stats = compute_stats(&track, &StatsParams::for_activity(Activity::Bike));
-    let id = db.import_track(&track, Activity::Bike, &stats, 1).unwrap();
+    let id = db
+        .import_track(&track, Activity::Bike, &tour_values(&track), 1)
+        .unwrap();
     assert_eq!(db.load_track(id).unwrap().segments, track.segments);
 }
 
@@ -493,8 +498,8 @@ fn two_segment_track() -> Track {
     }
 }
 
-fn stats_of(track: &Track) -> core_track::TrackStats {
-    compute_stats(track, &StatsParams::for_activity(Activity::Hike))
+fn values_of(track: &Track) -> TourValues {
+    tour_values(track)
 }
 
 #[test]
@@ -503,7 +508,7 @@ fn import_track_with_ids_keeps_ids() {
     let track = two_segment_track();
     let id = Uuid::now_v7();
     let segs = [Uuid::now_v7(), Uuid::now_v7()];
-    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &stats_of(&track), 5)
+    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &values_of(&track), 5)
         .unwrap();
     assert_eq!(db.segment_ids(id).unwrap(), segs);
     assert_eq!(db.load_track(id).unwrap().segments, track.segments);
@@ -514,7 +519,7 @@ fn import_track_with_ids_keeps_ids() {
             &segs[..1],
             &track,
             Activity::Hike,
-            &stats_of(&track),
+            &values_of(&track),
             5,
         )
         .unwrap_err();
@@ -539,7 +544,7 @@ fn purge_track_removes_everything() {
     let track = two_segment_track();
     let segs = [Uuid::now_v7(), Uuid::now_v7()];
     let id = Uuid::now_v7();
-    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &stats_of(&track), 5)
+    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &values_of(&track), 5)
         .unwrap();
     let media = Uuid::now_v7();
     db.add_media_with_id(
@@ -566,7 +571,7 @@ fn purge_track_removes_everything() {
     assert!(!db.media_known(media).unwrap());
     assert!(db.segment_ids(id).unwrap().is_empty());
     // The id can be used again.
-    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &stats_of(&track), 7)
+    db.import_track_with_ids(id, &segs, &track, Activity::Hike, &values_of(&track), 7)
         .unwrap();
     assert_eq!(db.load_track(id).unwrap().segments, track.segments);
 }
@@ -577,7 +582,7 @@ fn replace_segments_swaps_points_and_ids() {
     let track = two_segment_track();
     let id = Uuid::now_v7();
     let old = [Uuid::now_v7(), Uuid::now_v7()];
-    db.import_track_with_ids(id, &old, &track, Activity::Hike, &stats_of(&track), 5)
+    db.import_track_with_ids(id, &old, &track, Activity::Hike, &values_of(&track), 5)
         .unwrap();
     let rev = db.track(id).unwrap().rev;
 
@@ -594,7 +599,7 @@ fn replace_segments_swaps_points_and_ids() {
         ],
     };
     let ids = [Uuid::now_v7(), old[0]];
-    db.replace_segments(id, &ids, &new, &stats_of(&new), 9)
+    db.replace_segments(id, &ids, &new, &values_of(&new), 9)
         .unwrap();
     assert_eq!(db.segment_ids(id).unwrap(), ids);
     assert_eq!(db.load_track(id).unwrap().segments, new.segments);
@@ -603,11 +608,216 @@ fn replace_segments_swaps_points_and_ids() {
     assert_eq!(rec.updated_at_ms, 9);
 
     let err = db
-        .replace_segments(id, &ids[..1], &new, &stats_of(&new), 10)
+        .replace_segments(id, &ids[..1], &new, &values_of(&new), 10)
         .unwrap_err();
     assert!(matches!(err, StorageError::Invalid(_)));
     assert!(matches!(
-        db.replace_segments(Uuid::now_v7(), &ids, &new, &stats_of(&new), 10),
+        db.replace_segments(Uuid::now_v7(), &ids, &new, &values_of(&new), 10),
         Err(StorageError::NotFound(_))
     ));
+}
+
+#[test]
+fn migration_13_adds_the_columns_and_keeps_tours() {
+    let path = temp_db("migration-13");
+    let track = two_segment_track();
+    let (id, stats) = {
+        let mut db = Storage::open(&path).unwrap();
+        let values = values_of(&track);
+        let id = db.import_track(&track, Activity::Hike, &values, 5).unwrap();
+        (id, values.stats)
+    };
+    // Turn the database back into schema 12.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE tracks DROP COLUMN sections_json;
+         ALTER TABLE tracks DROP COLUMN sections_checked;",
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", 12).unwrap();
+    drop(conn);
+
+    let db = Storage::open(&path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), 13);
+    let rec = db.track(id).unwrap();
+    assert_eq!(rec.stats, Some(stats));
+    assert_eq!(rec.sections, None);
+    assert_eq!(db.load_track(id).unwrap().segments, track.segments);
+    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+}
+
+#[test]
+fn import_stores_sections_with_the_stats() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let values = values_of(&track);
+    assert_eq!(values.sections.sections.len(), 2);
+    let id = db.import_track(&track, Activity::Hike, &values, 5).unwrap();
+    let rec = db.track(id).unwrap();
+    assert_eq!(rec.stats.as_ref(), Some(&values.stats));
+    assert_eq!(rec.sections.as_ref(), Some(&values.sections));
+    let listed = db.list_tracks().unwrap();
+    assert_eq!(listed[0].sections.as_ref(), Some(&values.sections));
+    let readable = db.readable_tracks().unwrap();
+    assert_eq!(readable[0].sections.as_ref(), Some(&values.sections));
+    // Newly stored values are not checked yet.
+    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+}
+
+#[test]
+fn replace_segments_stores_sections_with_the_stats() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let id = Uuid::now_v7();
+    let old = [Uuid::now_v7(), Uuid::now_v7()];
+    db.import_track_with_ids(id, &old, &track, Activity::Hike, &values_of(&track), 5)
+        .unwrap();
+    db.set_sections_checked(id, 1).unwrap();
+    assert!(db.tours_to_check(1).unwrap().is_empty());
+
+    let new = Track {
+        segments: vec![track.segments[0].clone()],
+        ..track.clone()
+    };
+    let values = values_of(&new);
+    db.replace_segments(id, &old[..1], &new, &values, 9)
+        .unwrap();
+    let rec = db.track(id).unwrap();
+    assert_eq!(rec.stats.as_ref(), Some(&values.stats));
+    assert_eq!(rec.sections.as_ref(), Some(&values.sections));
+    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+}
+
+#[test]
+fn set_track_activity_stores_sections_with_the_stats() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let id = db
+        .import_track(&track, Activity::Hike, &values_of(&track), 5)
+        .unwrap();
+    db.set_sections_checked(id, 1).unwrap();
+
+    let bike = Track {
+        activity: Some(Activity::Bike),
+        ..track.clone()
+    };
+    let values = values_of(&bike);
+    db.set_track_activity(id, Activity::Bike, &values, 9)
+        .unwrap();
+    let rec = db.track(id).unwrap();
+    assert_eq!(rec.activity, Activity::Bike);
+    assert_eq!(rec.stats.as_ref(), Some(&values.stats));
+    assert_eq!(rec.sections.as_ref(), Some(&values.sections));
+    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+}
+
+#[test]
+fn damaged_sections_read_as_none() {
+    let path = temp_db("damaged-sections");
+    let track = two_segment_track();
+    let values = values_of(&track);
+    let id = {
+        let mut db = Storage::open(&path).unwrap();
+        db.import_track(&track, Activity::Hike, &values, 5).unwrap()
+    };
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute("UPDATE tracks SET sections_json = 'x'", [])
+        .unwrap();
+    drop(conn);
+
+    let db = Storage::open(&path).unwrap();
+    for listed in [db.list_tracks().unwrap(), db.readable_tracks().unwrap()] {
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].sections, None);
+        assert_eq!(listed[0].stats.as_ref(), Some(&values.stats));
+    }
+    assert_eq!(db.track(id).unwrap().sections, None);
+}
+
+#[test]
+fn set_tour_values_is_a_change_and_marks_checked() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let id = db
+        .import_track(&track, Activity::Hike, &values_of(&track), 5)
+        .unwrap();
+    let rev = db.track(id).unwrap().rev;
+
+    let mut values = values_of(&track);
+    values.sections.sections[0].dem_ascent_m = Some(12.0);
+    values.stats.ascent_m = 99.0;
+    db.set_tour_values(id, &values, 7, 20).unwrap();
+    let rec = db.track(id).unwrap();
+    assert_eq!(rec.rev, rev + 1);
+    assert_eq!(rec.updated_at_ms, 20);
+    assert_eq!(rec.stats.as_ref(), Some(&values.stats));
+    assert_eq!(rec.sections.as_ref(), Some(&values.sections));
+    assert!(db.tours_to_check(7).unwrap().is_empty());
+    assert_eq!(db.tours_to_check(8).unwrap(), [id]);
+    assert!(matches!(
+        db.set_tour_values(Uuid::now_v7(), &values, 7, 20),
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+#[test]
+fn set_sections_checked_is_no_change() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let track = two_segment_track();
+    let id = db
+        .import_track(&track, Activity::Hike, &values_of(&track), 5)
+        .unwrap();
+    let before = db.track(id).unwrap();
+    db.set_sections_checked(id, 3).unwrap();
+    let after = db.track(id).unwrap();
+    assert_eq!(
+        (after.rev, after.updated_at_ms),
+        (before.rev, before.updated_at_ms)
+    );
+    assert!(db.tours_to_check(3).unwrap().is_empty());
+    assert_eq!(db.tours_to_check(4).unwrap(), [id]);
+    assert!(matches!(
+        db.set_sections_checked(Uuid::now_v7(), 3),
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+#[test]
+fn tours_to_check_leaves_out_flights_and_other_owners() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let alex = Scope::Owner(Uuid::from_u128(0xa1));
+    let kim = Scope::Owner(Uuid::from_u128(0xb2));
+    let track = two_segment_track();
+    let mine = db.with_scope(alex, |db| {
+        let tour = db
+            .import_track(&track, Activity::Hike, &values_of(&track), 5)
+            .unwrap();
+        db.import_track(&track, Activity::Flight, &values_of(&track), 5)
+            .unwrap();
+        // Neither deleted nor unfinished ones.
+        let gone = db
+            .import_track(&track, Activity::Hike, &values_of(&track), 5)
+            .unwrap();
+        db.delete_track(gone, 6).unwrap();
+        db.create_track(None, Activity::Hike, TrackState::Recording, 7)
+            .unwrap();
+        tour
+    });
+    let theirs = db.with_scope(kim, |db| {
+        db.import_track(&track, Activity::Hike, &values_of(&track), 5)
+            .unwrap()
+    });
+    db.with_scope(alex, |db| {
+        assert_eq!(db.tours_to_check(1).unwrap(), [mine]);
+        assert!(matches!(
+            db.set_sections_checked(theirs, 1),
+            Err(StorageError::NotFound(_))
+        ));
+        db.set_sections_checked(mine, 1).unwrap();
+        assert!(db.tours_to_check(1).unwrap().is_empty());
+    });
+    db.with_scope(kim, |db| {
+        assert_eq!(db.tours_to_check(1).unwrap(), [theirs]);
+    });
 }

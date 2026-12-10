@@ -2,11 +2,12 @@
 //! and the starting value of the log.
 
 use core_storage::{FlightFields, FlightRow, HandTime, Launch, Storage, StorageError};
-use core_track::{Activity, Track, TrackStats};
+use core_track::{Activity, Track};
 use serde::{Deserialize, Serialize};
 use time::{Date, Month};
 use uuid::Uuid;
 
+use super::flight_values;
 use super::same::settled;
 use crate::app::now_ms;
 use crate::{App, AppError};
@@ -46,7 +47,7 @@ impl App {
         let mut inner = self.shared.inner();
         settled(&self.shared.data_dir, &mut inner.storage, |storage| {
             let fields = prefilled(storage, None, None)?;
-            let (track, stats) = (Track::default(), TrackStats::default());
+            let (track, stats) = (Track::default(), flight_values());
             let id = storage.import_track(&track, Activity::Flight, &stats, now_ms())?;
             let edited_at = next_edit(storage)?;
             storage.put_flight(&FlightRow {

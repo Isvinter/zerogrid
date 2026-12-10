@@ -7,7 +7,7 @@ use core_maps::RegionStore;
 use core_storage::{
     Aborted, FlightRow, Presence, RecordingRow, Scope, Storage, StorageError, SyncKind,
 };
-use core_track::{Activity, Segment, Track, TrackPoint, TrackStats};
+use core_track::{Activity, Segment, Track, TrackPoint};
 use flight_core::flight_data::{FlightData, altitude_source, flight_data};
 use flight_core::flight_recording::FlightRecording;
 use flight_core::flight_times::{DetectedTimes, TimesNote, detect};
@@ -20,7 +20,7 @@ use core_transfer::recording_id;
 use super::files::{self, MAX_IGC_BYTES};
 use super::logbook::{next_edit, prefilled};
 use super::same::{settle, settled};
-use super::{duration_s, flight_id_of, section_id_of};
+use super::{duration_s, flight_id_of, flight_values, section_id_of};
 use crate::app::{Shared, now_ms};
 use crate::transfer::wire::sha256;
 use crate::{App, AppError};
@@ -359,7 +359,7 @@ pub(crate) fn create_flight(
     now_ms: i64,
 ) -> Result<Uuid, AppError> {
     let fields = prefilled(storage, row.pilot.as_deref(), row.glider.as_deref())?;
-    let (track, stats) = (Track::default(), TrackStats::default());
+    let (track, stats) = (Track::default(), flight_values());
     let fixed = flight_id_of(row.id);
     let flight = match storage.track_presence_of_all_owners(fixed)? {
         Presence::Absent => {
@@ -424,7 +424,7 @@ pub(crate) fn apply_recording(
         let section = storage.segment_ids(flight)?.first().copied();
         sections.push(section.unwrap_or_else(|| section_id_of(flight)));
     }
-    storage.replace_segments(flight, &sections, &track, &TrackStats::default(), now_ms)?;
+    storage.replace_segments(flight, &sections, &track, &flight_values(), now_ms)?;
     storage.put_flight(&row)?;
     Ok(())
 }

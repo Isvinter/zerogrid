@@ -22,14 +22,16 @@ use core_storage::{
 use core_sync::content::{HandData, LOGBOOK_FORMAT, LogbookData, RecordingRef};
 use core_sync::items::{Item, KIND_FLIGHT};
 use core_sync::store::{LocalItem, Took};
-use core_track::{Segment, Track, TrackStats};
+use core_track::{Segment, Track};
 use uuid::Uuid;
 
 use super::entry::{Context, Draft, Taken, not_taken, skipped_if_refused, took};
 use super::recording::storage_error;
 use crate::AppError;
 use crate::app::now_ms;
-use crate::flights::{apply_recording, data_of, next_readable, read_original, section_id_of};
+use crate::flights::{
+    apply_recording, data_of, flight_values, next_readable, read_original, section_id_of,
+};
 use crate::media::not_held;
 
 fn corrupt(e: serde_json::Error) -> StorageError {
@@ -493,7 +495,7 @@ pub(super) fn flight_section(
         segments: vec![Segment::default()],
         ..Track::default()
     };
-    storage.replace_segments(flight, &[section], &track, &TrackStats::default(), now)?;
+    storage.replace_segments(flight, &[section], &track, &flight_values(), now)?;
     if before.is_some_and(|mark| mark.rev == mark.synced_rev)
         && let Some(after) = storage.sync_mark(SyncKind::Flight, flight)?
     {
@@ -523,7 +525,7 @@ fn without_points(
         segments: sections.iter().map(|_| Segment::default()).collect(),
         ..Track::default()
     };
-    storage.replace_segments(flight, &sections, &track, &TrackStats::default(), now)?;
+    storage.replace_segments(flight, &sections, &track, &flight_values(), now)?;
     row.active = None;
     row.data_json = None;
     storage.put_flight(&row)?;

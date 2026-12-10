@@ -12,7 +12,10 @@ use core_storage::{
     PutSynced, RecordingRow, Scope, SentRow, Storage, StorageError, SyncBacklog, SyncFile,
     SyncKind, SyncMedia, SyncState, SyncTrack, SyncedRoute, TrackState, Unsynced, UploadRow,
 };
-use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use core_track::{
+    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections, TourValues, Track,
+    TrackPoint, TrackStats,
+};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -37,6 +40,17 @@ fn point(i: i64) -> TrackPoint {
 }
 
 /// A finished hike with one section of two points; returns it and the section.
+/// Values of a track without statistics and without sections.
+fn no_values() -> TourValues {
+    TourValues {
+        stats: TrackStats::default(),
+        sections: TourSections {
+            v: SECTION_RULES_VERSION,
+            sections: Vec::new(),
+        },
+    }
+}
+
 fn tour(db: &mut Storage, now: i64) -> (Uuid, Uuid) {
     let (id, section) = (Uuid::now_v7(), Uuid::now_v7());
     let track = Track {
@@ -48,7 +62,7 @@ fn tour(db: &mut Storage, now: i64) -> (Uuid, Uuid) {
             reason: SegmentReason::Start,
         }],
     };
-    let stats = TrackStats::default();
+    let stats = no_values();
     db.import_track_with_ids(id, &[section], &track, Activity::Hike, &stats, now)
         .unwrap();
     (id, section)
@@ -1447,7 +1461,7 @@ fn purging_a_track_forgets_its_files_and_problems() {
         &sections_like(&sections),
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &no_values(),
         40,
     )
     .unwrap();

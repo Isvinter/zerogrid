@@ -9,7 +9,7 @@ use core_location::{Fix, FixSink, LocationConfig, LocationSource, SourceStatus};
 use core_storage::{Scope, Storage, TrackRecord, TrackState};
 use core_track::{
     Activity, Recorder, RecorderState, RestParams, SegmentReason, StatsParams, Track, TrackStats,
-    compute_section_stats,
+    compute_section_stats, tour_values,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -489,9 +489,8 @@ impl Inner {
     /// Stores the statistics of a track, the sum of its sections, and the activity
     /// of its first section as that of the track.
     fn store_stats(&mut self, id: Uuid, track: &Track, now: i64) -> Result<(), AppError> {
-        let (stats, _) = compute_section_stats(track, StatsParams::for_activity);
         self.storage
-            .set_track_activity(id, first_activity(track), &stats, now)?;
+            .set_track_activity(id, first_activity(track), &tour_values(track), now)?;
         Ok(())
     }
 }
@@ -1042,8 +1041,8 @@ impl App {
                         // What sections without an activity of their own fall back to.
                         track.activity = Some(to);
                     }
-                    let (stats, _) = compute_section_stats(&track, StatsParams::for_activity);
-                    storage.set_track_activity(record.id, first_activity(&track), &stats, now)?;
+                    let values = tour_values(&track);
+                    storage.set_track_activity(record.id, first_activity(&track), &values, now)?;
                     if let Some(name) = &new_name {
                         storage.rename_track(record.id, name, now)?;
                     }
@@ -1174,10 +1173,9 @@ impl App {
                 activity: Some(activity),
                 ..track.clone()
             };
-            let (stats, _) = compute_section_stats(&typed, StatsParams::for_activity);
             let id = inner
                 .storage
-                .import_track(track, activity, &stats, now_ms())?;
+                .import_track(track, activity, &tour_values(&typed), now_ms())?;
             records.push(inner.storage.track(id)?);
         }
         self.shared.changed_locally();

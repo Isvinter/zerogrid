@@ -13,10 +13,21 @@ use core_storage::{
     RecordingRow, Scope, Storage, StorageError, SyncBacklog, SyncFile, SyncFlight, SyncKind,
     SyncMark, SyncState, TrackState, Unsynced,
 };
-use core_track::{Activity, Track, TrackStats};
+use core_track::{Activity, SECTION_RULES_VERSION, TourSections, TourValues, Track, TrackStats};
 use uuid::Uuid;
 
 const DAY_MS: i64 = 86_400_000;
+
+/// Values of a track without statistics and without sections.
+fn no_values() -> TourValues {
+    TourValues {
+        stats: TrackStats::default(),
+        sections: TourSections {
+            v: SECTION_RULES_VERSION,
+            sections: Vec::new(),
+        },
+    }
+}
 
 fn alex() -> Uuid {
     Uuid::from_u128(0xa1)
@@ -84,12 +95,7 @@ fn row(track: Uuid, edited_at: i64) -> FlightRow {
 /// A confirmed flight without a track, created at `now`.
 fn flight(db: &mut Storage, now: i64) -> Uuid {
     let id = db
-        .import_track(
-            &Track::default(),
-            Activity::Flight,
-            &TrackStats::default(),
-            now,
-        )
+        .import_track(&Track::default(), Activity::Flight, &no_values(), now)
         .unwrap();
     db.put_flight(&row(id, now)).unwrap();
     id
@@ -763,12 +769,7 @@ fn future_flights_and_recordings_are_restamped() {
     let now = 100 * DAY_MS;
     let future = now + 2 * DAY_MS;
     let ahead = db
-        .import_track(
-            &Track::default(),
-            Activity::Flight,
-            &TrackStats::default(),
-            future,
-        )
+        .import_track(&Track::default(), Activity::Flight, &no_values(), future)
         .unwrap();
     db.put_flight(&row(ahead, future)).unwrap();
     let gone = flight(&mut db, future);
