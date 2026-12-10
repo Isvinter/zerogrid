@@ -876,6 +876,8 @@ let statsCall = (query) => invoke("flight_statistics", { query });
 
 /** The list (`false`) or the statistics, which start on the current year. */
 function showFlightStats(open) {
+  // A plain visit of the tab keeps the list where it was; switching views starts on top.
+  const switching = $("flights-stats").hidden === open;
   $("flights-home").hidden = open;
   $("flights-stats").hidden = !open;
   if (open) {
@@ -885,7 +887,7 @@ function showFlightStats(open) {
   } else {
     statsRequest++;
   }
-  $("page-flights").scrollTop = 0;
+  if (switching) $("page-flights").scrollTop = 0;
 }
 
 /** The chosen period and metric, the year on its button and whether it can step. */

@@ -465,7 +465,7 @@ fn check_lists(window: &tauri::WebviewWindow) {
     wait_for_note(Duration::from_secs(15), "lists report");
 }
 
-/// Stops the flight and goes through the page "Statistik" of the flights with real
+/// Goes, without stopping the flight, through the page "Statistik" of the flights with real
 /// pointer events: its fixed lines, the current year, a quick change of the period (the
 /// answer to the older one must not win), the measure of the chart, the year buttons, a
 /// record that opens its flight in the list, and a flight that is gone. Lines start with
@@ -507,15 +507,15 @@ fn check_stats(window: &tauri::WebviewWindow) {
             .filter((button) => button.getAttribute("aria-selected") === "true")
             .map((button) => button.id).join(",") || "(none)";
           const lines = [];
-          // The flight first: its file is complete once Sky is stopped.
-          if (el("toggle").textContent === "Stopp") el("toggle").click();
-          await until(() => el("toggle").textContent === "Start" && !el("toggle").disabled, 15);
+          // Sky is not stopped here: a running recording counts with the state of its
+          // file. Whether the vario still runs is part of the report.
+          const vario = el("toggle").textContent === "Stopp" ? "running" : "stopped";
           document.querySelector("[data-page=flights]").click();
           await wait(1000);
           const opened = await press("stats-open");
           await until(shown, 10);
           await wait(300);
-          lines.push("stats page: open=" + visible(el("flights-stats")) + (opened ? "" : " (no button)") +
+          lines.push("stats page: vario=" + vario + " open=" + visible(el("flights-stats")) + (opened ? "" : " (no button)") +
             " disclaimer=" + text("stats-disclaimer") + " note=" + text("stats-note"));
           const tiles = [...document.querySelectorAll("#stats-tiles .zg-tile")]
             .map((tile) => [...tile.children].map((part) => part.textContent).join(" ")).join(" | ");
