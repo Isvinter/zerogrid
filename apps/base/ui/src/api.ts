@@ -2,8 +2,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Activity = "bike" | "mtb" | "hike" | "ski_tour" | "other" | "flight";
-export const ACTIVITIES: Activity[] = ["bike", "mtb", "hike", "ski_tour", "other"];
+export type Activity = "bike" | "longboard" | "mtb" | "hike" | "ski_tour" | "other" | "flight";
+export const ACTIVITIES: Activity[] = ["bike", "longboard", "mtb", "hike", "ski_tour", "other"];
 
 export interface Fix {
   lat: number;

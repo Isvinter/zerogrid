@@ -558,6 +558,27 @@ async function routeSelfTest(view: MapView, panel: RoutePanel, spec: string, exi
     const points = spec.split(";").map((pair) => pair.split(",").map(Number));
     const saved = document.querySelectorAll("#route-list li[data-id]").length;
     report.profiles = [...el("route-profile").querySelectorAll("option")].map((o) => o.textContent);
+    // Longboard: offered after the bikes, with their three controls at its own defaults.
+    {
+      const select = el("route-profile") as HTMLSelectElement;
+      const before = select.value;
+      const choose = (value: string) => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      choose("longboard");
+      const controls = [...el("route-options").querySelectorAll("input")].map((input) => Number(input.value));
+      const values = [...select.options].map((o) => o.value);
+      report.longboard = {
+        chosen: select.value === "longboard",
+        after_road_bike: values.indexOf("longboard") === values.indexOf("road_bike") + 1,
+        before_car: values.indexOf("longboard") + 1 === values.indexOf("car"),
+        name: select.selectedOptions[0]?.textContent ?? "",
+        controls,
+        defaults: controls.join() === "0,0.2,1",
+      };
+      choose(before);
+    }
     el("route-edit").click();
     const places = points.map(([lat, lon]) => new LngLat(lon ?? 0, lat ?? 0));
     const first = places[0];
@@ -645,8 +666,11 @@ async function routeSelfTest(view: MapView, panel: RoutePanel, spec: string, exi
     report.plan_ms = times;
     report.message = text("message");
     el("route-edit").click();
+    const longboard = report.longboard as Record<string, unknown>;
     report.ok =
       !el("route-result").hidden &&
+      ["chosen", "after_road_bike", "before_car", "defaults"].every((key) => longboard[key] === true) &&
+      longboard.name === "Longboard" &&
       report.waypoints_locked_outside_plan === true &&
       report.waypoints_editable_in_plan === true &&
       report.route_row_buttons === 0 &&

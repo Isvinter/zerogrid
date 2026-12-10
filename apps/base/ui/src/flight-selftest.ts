@@ -138,6 +138,10 @@ function filterRules(): unknown {
       fits(late, "all", { kind: "last_year" }) &&
       !fits(late, "all", { kind: "this_year" }),
     several_kinds: fits(tour, "hike") && fits(tour, "mtb") && fits(tour, "all") && !fits(tour, "flight") && !fits(tour, "bike"),
+    longboard_is_its_own_kind:
+      fits({ ...tour, activities: ["longboard"] }, "longboard") &&
+      !fits({ ...tour, activities: ["longboard"] }, "bike") &&
+      !fits(tour, "longboard"),
     flight_is_by_its_record:
       fits({ ...flightItem({}), activities: ["hike"], flight: null }, "flight") &&
       !fits({ ...flightItem({}), activities: ["hike"] }, "hike") &&
