@@ -328,9 +328,10 @@ fn distance_and_ascent(stats: &TrackStats) -> String {
 }
 
 /// German names of the activities, as in Trail.
-fn activity_label(activity: Activity) -> &'static str {
+pub(crate) fn activity_label(activity: Activity) -> &'static str {
     match activity {
         Activity::Bike => "Rad",
+        Activity::Longboard => "Longboard",
         Activity::Mtb => "MTB",
         Activity::Hike => "Wandern",
         Activity::SkiTour => "Skitour",

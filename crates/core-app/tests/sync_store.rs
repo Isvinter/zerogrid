@@ -19,7 +19,7 @@ use core_storage::{
 };
 use core_sync::items::{FileRef, Item, KIND_MEDIA, KIND_TRACK, PushOutcome, ROLE_POINTS};
 use core_sync::store::MAX_FILE_BYTES;
-use core_track::Activity;
+use core_track::{Activity, SegmentReason};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -196,6 +196,168 @@ fn tour_with_photo_and_note_arrives_whole() {
     assert_eq!(note.section, Some(1));
     assert_eq!(note.record.text.as_deref(), Some("At the hut"));
     assert_eq!(note.record.kind, MediaKind::Text);
+}
+
+#[test]
+fn longboard_tour_arrives_as_longboard() {
+    let world = World::new("longboard");
+    let tour = world.record(b"a photo of the cycle path");
+    world
+        .a
+        .set_track_activity(tour.id, Activity::Longboard)
+        .unwrap();
+    world.round(&world.a);
+    world.round(&world.b);
+
+    let b = world.b.track_detail(tour.id).unwrap();
+    assert_eq!(b.record.activity, Activity::Longboard);
+    let sections: Vec<_> = b
+        .sections
+        .iter()
+        .filter(|s| s.reason != SegmentReason::Rest)
+        .map(|s| s.activity)
+        .collect();
+    assert!(!sections.is_empty());
+    assert!(
+        sections.iter().all(|a| *a == Activity::Longboard),
+        "{sections:?}"
+    );
+}
+
+/// The sports of the sections of a tour that are no rests.
+fn sports(app: &App, id: Uuid) -> Vec<Activity> {
+    app.track_detail(id)
+        .unwrap()
+        .sections
+        .iter()
+        .filter(|s| s.reason != SegmentReason::Rest)
+        .map(|s| s.activity)
+        .collect()
+}
+
+#[test]
+fn retag_in_base_reaches_trail() {
+    let world = World::new("retag");
+    let tour = world.record(b"a photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    assert_eq!(sports(&world.b, tour.id), [Activity::Hike, Activity::Bike]);
+
+    world.b.rename_track(tour.id, "Morning round Rad").unwrap();
+    let done = world
+        .b
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(done.len(), 1);
+    world.round(&world.b);
+    world.round(&world.a);
+    // Its first section is a hike: the tour is not listed as Rad, the name stays.
+    assert_eq!(
+        world
+            .a
+            .track_detail(tour.id)
+            .unwrap()
+            .record
+            .name
+            .as_deref(),
+        Some("Morning round Rad")
+    );
+    assert_eq!(
+        sports(&world.a, tour.id),
+        [Activity::Hike, Activity::Longboard]
+    );
+}
+
+#[test]
+fn retag_leaves_other_accounts_and_flights() {
+    let world = World::new("retag-others");
+    let other = Uuid::now_v7();
+    let foreign = World::storage(&world.b_dir, other)
+        .create_track(
+            Some("Her ride"),
+            Activity::Bike,
+            TrackState::Finished,
+            now_ms(),
+        )
+        .unwrap();
+    let flight = world
+        .b_storage()
+        .create_track(
+            Some("Flight"),
+            Activity::Flight,
+            TrackState::Finished,
+            now_ms(),
+        )
+        .unwrap();
+    let mine = world
+        .b_storage()
+        .create_track(Some("Mine"), Activity::Bike, TrackState::Finished, now_ms())
+        .unwrap();
+
+    let done = world
+        .b
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(done.iter().map(|d| d.id).collect::<Vec<_>>(), [mine]);
+    assert_eq!(
+        World::storage(&world.b_dir, other)
+            .track(foreign)
+            .unwrap()
+            .activity,
+        Activity::Bike
+    );
+    assert_eq!(
+        world.b_storage().track(flight).unwrap().activity,
+        Activity::Flight
+    );
+    assert_eq!(
+        world.b_storage().track(mine).unwrap().activity,
+        Activity::Longboard
+    );
+}
+
+#[test]
+fn retag_without_an_open_account_finds_nothing() {
+    let world = World::new("retag-locked");
+    let mine = world
+        .b_storage()
+        .create_track(Some("Mine"), Activity::Bike, TrackState::Finished, now_ms())
+        .unwrap();
+    world.b.lock().unwrap();
+    assert_eq!(
+        world
+            .b
+            .retag_activity(Activity::Bike, Activity::Longboard, true)
+            .unwrap(),
+        []
+    );
+    assert_eq!(
+        world.b_storage().track(mine).unwrap().activity,
+        Activity::Bike
+    );
+}
+
+#[test]
+fn a_tool_opens_an_account_of_the_device_without_its_password() {
+    let world = World::new("open-by-hand");
+    let mine = world
+        .b_storage()
+        .create_track(Some("Mine"), Activity::Bike, TrackState::Finished, now_ms())
+        .unwrap();
+    world.b.lock().unwrap();
+    assert_eq!(world.b.list_tracks().unwrap(), []);
+
+    assert!(core_app::testing::open_account(&world.b, Uuid::now_v7()).is_err());
+    assert_eq!(world.b.list_tracks().unwrap(), []);
+    core_app::testing::open_account(&world.b, world.user).unwrap();
+    let seen: Vec<Uuid> = world
+        .b
+        .list_tracks()
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(seen, [mine]);
 }
 
 #[test]

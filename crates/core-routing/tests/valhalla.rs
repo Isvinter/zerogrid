@@ -105,6 +105,70 @@ fn bike_profiles_reach_the_hut_and_cars_do_not() {
 }
 
 #[test]
+fn longboard_rides_through_town_at_about_its_speed() {
+    let town = LatLon {
+        lat: 47.7075,
+        lon: 11.7575,
+    };
+    let route = router()
+        .route(&request(Profile::Longboard, STATION, town))
+        .unwrap();
+    assert!(
+        (300.0..3000.0).contains(&route.distance_m),
+        "{} m",
+        route.distance_m
+    );
+    let at_speed_s = route.distance_m / (15.0 / 3.6);
+    let duration_s = route.duration_s.unwrap();
+    assert!(
+        (0.75 * at_speed_s..1.25 * at_speed_s).contains(&duration_s),
+        "{duration_s} s for {} m",
+        route.distance_m
+    );
+}
+
+/// Metres between two places close to each other.
+fn metres(a: LatLon, b: LatLon) -> f64 {
+    let north = (a.lat - b.lat) * 111_320.0;
+    let east = (a.lon - b.lon) * 111_320.0 * a.lat.to_radians().cos();
+    north.hypot(east)
+}
+
+/// Only forest tracks lead up to the hut. Rough surfaces cost a longboard
+/// dearly, but they are not closed: a route that ends at the last asphalt
+/// would look like one to the hut.
+#[test]
+fn longboard_reaches_a_place_only_rough_tracks_lead_to() {
+    let route = router()
+        .route(&request(Profile::Longboard, STATION, NEUREUTH))
+        .unwrap();
+    let end = *route.line.last().unwrap();
+    assert!(
+        metres(end, NEUREUTH) < 150.0,
+        "ends {} m from the hut after {} m",
+        metres(end, NEUREUTH),
+        route.distance_m
+    );
+}
+
+/// The same with the slider of the bikes at its end.
+#[test]
+fn bikes_avoiding_bad_surfaces_fully_still_reach_the_hut() {
+    let router = router();
+    for profile in [Profile::RoadBike, Profile::Trekking, Profile::Mtb] {
+        let mut request = request(profile, STATION, NEUREUTH);
+        request.options.avoid_bad_surfaces = Some(1.0);
+        let route = router.route(&request).unwrap();
+        let end = *route.line.last().unwrap();
+        assert!(
+            metres(end, NEUREUTH) < 150.0,
+            "{profile:?} ends {} m from the hut",
+            metres(end, NEUREUTH)
+        );
+    }
+}
+
+#[test]
 fn hiking_grade_limit_keeps_off_harder_paths() {
     // Both ends of a 1162 m path tagged sac_scale=mountain_hiking (grade 2, OSM way 15915757).
     let (from, to) = (

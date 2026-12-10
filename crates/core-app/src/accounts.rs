@@ -577,6 +577,19 @@ impl App {
         Ok(())
     }
 
+    /// Opens an account of this device without asking for its password and
+    /// without the server; see [`crate::testing::open_account`].
+    pub(crate) fn open_unchecked(&self, user: Uuid) -> Result<(), AppError> {
+        let mut inner = self.shared.inner();
+        inner
+            .storage
+            .account(user)?
+            .ok_or(StorageError::NotFound(user))?;
+        keeps_recording(&inner, Scope::Owner(user))?;
+        self.switch_scope(&mut inner, Scope::Owner(user));
+        Ok(())
+    }
+
     /// Base: back to the sign-in page; nothing is removed. Nothing happens
     /// without accounts on the device.
     pub fn lock(&self) -> Result<(), AppError> {

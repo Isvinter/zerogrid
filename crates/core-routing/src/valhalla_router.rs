@@ -29,6 +29,7 @@ use crate::valhalla_api::{
 /// build, median of 3) for every profile with that costing. For bikes
 /// (RoadBike, Trekking, Mtb) 300 km gives 237 / 133 / 164 ms and reaches
 /// 17 / 10 / 26 of 30 targets; 350 km already costs 314 ms for RoadBike.
+/// Longboard shares the costing and so the reach; it was not measured apart.
 const BICYCLE_REACH_M: f64 = 300_000.0;
 /// Reach for Hike. Valhalla's default; Hike takes about 280 ms at 50 km and
 /// reaches all 30 targets, and a larger value changes nothing.

@@ -98,6 +98,10 @@ fn ignores_waypoints_and_routes() {
 fn maps_common_activity_names_and_leaves_unknown_ones_empty() {
     for (ty, expected) in [
         ("cycling", Some(Activity::Bike)),
+        ("longboard", Some(Activity::Longboard)),
+        ("Longboarding", Some(Activity::Longboard)),
+        ("skateboard", Some(Activity::Longboard)),
+        ("Skateboarding", Some(Activity::Longboard)),
         ("MTB", Some(Activity::Mtb)),
         ("Hiking", Some(Activity::Hike)),
         ("ski_tour", Some(Activity::SkiTour)),
@@ -310,6 +314,28 @@ fn sections_round_trip() {
             (Some(Activity::Hike), SegmentReason::Rest),
             (None, SegmentReason::Gap),
         ]
+    );
+}
+
+#[test]
+fn longboard_round_trips() {
+    let doc = GpxDocument {
+        tracks: vec![Track {
+            name: None,
+            activity: Some(Activity::Longboard),
+            segments: vec![Segment {
+                points: vec![TrackPoint::new(47.0, 11.0), TrackPoint::new(47.1, 11.1)],
+                activity: Some(Activity::Longboard),
+                reason: SegmentReason::Start,
+            }],
+        }],
+        ..Default::default()
+    };
+    let back = parse_gpx(&write_gpx(&doc).unwrap()).unwrap();
+    assert_eq!(back.tracks[0].activity, Some(Activity::Longboard));
+    assert_eq!(
+        back.tracks[0].segments[0].activity,
+        Some(Activity::Longboard)
     );
 }
 

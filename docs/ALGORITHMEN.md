@@ -7,7 +7,8 @@ zeigt nur an. Herleitung, Alternativen und der Abgleich mit Komoot stehen in
 ## 1. Track-Statistik (`core-track`)
 
 Reine Funktion `compute_stats(Track, StatsParams) → TrackStats`; dieselbe Funktion rechnet
-während der Aufzeichnung, beim Import und in `track-cli`. Parameter je Aktivität:
+während der Aufzeichnung, beim Import und in `track-cli`. Parameter je Aktivität (Longboard
+rechnet mit den Werten von Rad):
 
 | Parameter | Rad | MTB | Wandern | Skitour |
 |---|---|---|---|---|
@@ -116,9 +117,21 @@ deshalb als zweite Meinung neben den GPS-Werten gedacht, nicht als deren Ersatz.
   | MTB | `bicycle`, Typ `mountain` | `use_roads` 0,1, `avoid_bad_surfaces` 0, `use_hills` 0,8 |
   | Trekkingrad | `bicycle`, Typ `hybrid` | `use_roads` 0,3, `avoid_bad_surfaces` 0,4 |
   | Rennrad | `bicycle`, Typ `road` | `use_roads` 0,6, `avoid_bad_surfaces` 0,8 |
+  | Longboard | `bicycle`, Typ `road`, `cycling_speed` 15 km/h (fest) | `use_hills` 0, `use_roads` 0,2, `avoid_bad_surfaces` 1 |
   | Auto | `auto` | Standard |
   | Skitour (manuell) | kein Router | gerade Linien, alle 50 m unterteilt |
 
+- **Schlechter Belag, alle Radprofile:** `avoid_bad_surfaces` geht höchstens mit 0,99 an
+  Valhalla, auch wenn der Regler auf 100 % steht. Bei genau 1 sperrt Valhalla rauen Belag ganz
+  und beendet die Route ohne Fehler am letzten glatten Weg, wo nur solche Wege weiterführen
+  (Bahnhof Tegernsee – Neureuth: Ende 1,7 km vor der Hütte; Trekkingrad fand gar keine Route).
+- **Longboard:** fährt nur, wo Räder fahren dürfen (keine Gehwege, keine Fußgängerzonen), und
+  ist eine grobe Orientierung. Der Typ `road` schließt den schlechtesten Belag ganz aus,
+  `avoid_bad_surfaces` nimmt für Kieswege Umwege in Kauf (gemessen 0,3–0,4 km auf Routen von
+  4–10 km). Der Regler für Steigungen wirkt bei Valhalla nur schwach: Zwischen 0 und 1 ändert
+  sich die Route selten und um wenige Höhenmeter. Das Tempo ist fest, weil das der Radtypen
+  (16–25 km/h) nicht passt; gemessen ergeben sich 13,5–14,4 km/h. Messung und Gründe:
+  `docs/superpowers/specs/2026-12-10-longboard-design.md`.
 - **MTB-Schwierigkeit:** Beim Bau des Graphs werden Wege mit `mtb:scale` über der Grenze
   (Standard 2) für Fahrräder gesperrt (`scripts/build-valhalla-tiles.sh --max-mtb-scale`).
   Valhalla speichert keine MTB-Schwierigkeit je Kante, eine Grenze pro Route gibt es deshalb
@@ -325,7 +338,7 @@ erste Werte nach dem Vorbild ähnlicher Apps und werden mit abgespielten echten 
   | Klasse | Profile | Vorankündigung | Unmittelbar („Jetzt“) | Tempo ohne GPS |
   |---|---|---|---|---|
   | Zu Fuß | `Hike` | 50 m | 12 m | — |
-  | Rad | `RoadBike`, `Trekking`, `Mtb` | 25 s, mindestens 100 m | 6 s, mindestens 30 m | 4,5 m/s |
+  | Rad | `RoadBike`, `Trekking`, `Mtb`, `Longboard` | 25 s, mindestens 100 m | 6 s, mindestens 30 m | 4,5 m/s |
   | Auto | `Car` | 35 s, mindestens 400 m; ab 22 m/s (80 km/h) mindestens 1500 m | 9 s, mindestens 100 m | 14 m/s |
 
   Ist die Abzweigung schon näher als der Abstand für „Jetzt“ (nach dem Start oder einer

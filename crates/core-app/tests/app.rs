@@ -908,6 +908,232 @@ fn set_section_activity_changes_one() {
     ));
 }
 
+/// Bike with a rest, then hiking, then bike again.
+fn bike_rest_bike_hike_bike(app: &App) -> Uuid {
+    app.set_rest_detection(Some(RestParams::DEFAULT));
+    app.start_recording(Activity::Bike).unwrap();
+    ride_rest_ride(app);
+    app.switch_recording_activity(Activity::Hike).unwrap();
+    for k in 21..=30 {
+        app.handle_fix(at(10 + k, 370 + k));
+    }
+    app.switch_recording_activity(Activity::Bike).unwrap();
+    for k in 31..=40 {
+        app.handle_fix(at(10 + k, 370 + k));
+    }
+    app.stop_recording().unwrap().unwrap().id
+}
+
+#[test]
+fn retag_changes_only_sections_of_that_sport() {
+    let (app, _, _) = open("retag-mixed");
+    let id = bike_rest_bike_hike_bike(&app);
+    let before = reasons(&app, id);
+    assert_eq!(
+        before.iter().map(|s| s.0).collect::<Vec<_>>(),
+        [
+            Activity::Bike,
+            Activity::Bike,
+            Activity::Bike,
+            Activity::Hike,
+            Activity::Bike
+        ]
+    );
+    assert_eq!(before[1].1, SegmentReason::Rest);
+
+    let done = app
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].id, id);
+    assert_eq!(done[0].sections, 3);
+    assert!(done[0].track);
+    assert_eq!(
+        reasons(&app, id).iter().map(|s| s.0).collect::<Vec<_>>(),
+        [
+            Activity::Longboard,
+            Activity::Bike,
+            Activity::Longboard,
+            Activity::Hike,
+            Activity::Longboard
+        ],
+        "the rest and the hike keep theirs"
+    );
+    assert_eq!(app.list_tracks().unwrap()[0].activity, Activity::Longboard);
+}
+
+#[test]
+fn retag_keeps_the_sport_of_a_tour_that_begins_with_another() {
+    let (app, _, _) = open("retag-hike-first");
+    app.start_recording(Activity::Hike).unwrap();
+    for i in 0..=10 {
+        app.handle_fix(fix(i));
+    }
+    app.switch_recording_activity(Activity::Bike).unwrap();
+    for i in 11..=20 {
+        app.handle_fix(fix(i));
+    }
+    let id = app.stop_recording().unwrap().unwrap().id;
+
+    let done = app
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!((done[0].sections, done[0].track), (1, false));
+    assert_eq!(
+        reasons(&app, id).iter().map(|s| s.0).collect::<Vec<_>>(),
+        [Activity::Hike, Activity::Longboard]
+    );
+    assert_eq!(app.list_tracks().unwrap()[0].activity, Activity::Hike);
+}
+
+#[test]
+fn retag_without_apply_lists_the_same_and_changes_nothing() {
+    let (app, _, _) = open("retag-dry");
+    let id = bike_rest_bike_hike_bike(&app);
+    let before = (reasons(&app, id), app.list_tracks().unwrap());
+    let listed = app
+        .retag_activity(Activity::Bike, Activity::Longboard, false)
+        .unwrap();
+    assert_eq!((reasons(&app, id), app.list_tracks().unwrap()), before);
+    let done = app
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(listed, done);
+}
+
+#[test]
+fn retag_twice_finds_nothing_the_second_time() {
+    let (app, _, _) = open("retag-twice");
+    bike_rest_bike_hike_bike(&app);
+    let retag = || {
+        app.retag_activity(Activity::Bike, Activity::Longboard, true)
+            .unwrap()
+    };
+    assert_eq!(retag().len(), 1);
+    assert_eq!(retag(), []);
+}
+
+#[test]
+fn retag_takes_an_imported_tour_without_sections_of_its_own() {
+    let (app, _, _) = open("retag-import");
+    let gpx = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"
+ xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Old</name>
+ <trkseg><trkpt lat="47.0" lon="11"><time>2026-01-15T08:00:00Z</time></trkpt>
+ <trkpt lat="47.001" lon="11"><time>2026-01-15T08:01:00Z</time></trkpt></trkseg>
+ </trk></gpx>"#;
+    let id = app
+        .import_gpx(gpx, Some(Activity::Bike))
+        .unwrap()
+        .remove(0)
+        .id;
+    let done = app
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(done.len(), 1);
+    assert!(done[0].track);
+    assert_eq!(done[0].name, "Old");
+    assert_eq!(
+        app.track_detail(id).unwrap().record.activity,
+        Activity::Longboard
+    );
+    assert_eq!(reasons(&app, id)[0].0, Activity::Longboard);
+}
+
+#[test]
+fn retag_computes_the_statistics_anew() {
+    let (app, _, path) = open("retag-stats");
+    app.start_recording(Activity::Other).unwrap();
+    for i in 0..=20 {
+        app.handle_fix(fix(i));
+    }
+    let record = app.stop_recording().unwrap().unwrap();
+    app.retag_activity(Activity::Other, Activity::Hike, true)
+        .unwrap();
+    let track = core_storage::Storage::open(&path)
+        .unwrap()
+        .load_track(record.id)
+        .unwrap();
+    let (total, _) = compute_section_stats(&track, StatsParams::for_activity);
+    let after = app.list_tracks().unwrap().remove(0);
+    assert_eq!(after.activity, Activity::Hike);
+    assert_eq!(after.stats, Some(total));
+}
+
+/// Trail names a recording by its start and its activity ("… Rad"); such a
+/// name follows the new activity, any other name stays.
+#[test]
+fn retag_renames_tours_named_after_the_old_sport() {
+    let (app, _, _) = open("retag-names");
+    let named = |name: &str| {
+        app.start_recording(Activity::Bike).unwrap();
+        for i in 0..=10 {
+            app.handle_fix(fix(i));
+        }
+        let id = app.stop_recording().unwrap().unwrap().id;
+        app.rename_track(id, name).unwrap();
+        id
+    };
+    let auto = named("2026-12-09 13:24 Rad");
+    let own = named("Feierabendrunde");
+    let inside = named("Rad am Ring");
+    let name_of = |id| app.track_detail(id).unwrap().record.name;
+
+    let listed = app
+        .retag_activity(Activity::Bike, Activity::Longboard, false)
+        .unwrap();
+    assert_eq!(name_of(auto).as_deref(), Some("2026-12-09 13:24 Rad"));
+    let done = app
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(listed, done);
+    let renamed = |id| done.iter().find(|d| d.id == id).unwrap().new_name.clone();
+    assert_eq!(renamed(auto).as_deref(), Some("2026-12-09 13:24 Longboard"));
+    assert_eq!(renamed(own), None);
+    assert_eq!(renamed(inside), None);
+    assert_eq!(name_of(auto).as_deref(), Some("2026-12-09 13:24 Longboard"));
+    assert_eq!(name_of(own).as_deref(), Some("Feierabendrunde"));
+    assert_eq!(name_of(inside).as_deref(), Some("Rad am Ring"));
+}
+
+/// As after a run that was cut off between the sections and the tour: the
+/// next run finishes it.
+#[test]
+fn retag_finishes_a_tour_left_half_changed() {
+    let (app, _, path) = open("retag-half");
+    let id = recorded_with_rest(&app);
+    let retag = || {
+        app.retag_activity(Activity::Bike, Activity::Longboard, true)
+            .unwrap()
+    };
+    assert_eq!(retag().len(), 1);
+    let changed = rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE tracks SET activity = 'bike' WHERE id = ?1", [id])
+        .unwrap();
+    assert_eq!(changed, 1);
+    assert_eq!(app.list_tracks().unwrap()[0].activity, Activity::Bike);
+
+    let done = retag();
+    assert_eq!(done.len(), 1);
+    assert_eq!((done[0].sections, done[0].track), (0, true));
+    assert_eq!(app.list_tracks().unwrap()[0].activity, Activity::Longboard);
+    assert_eq!(retag(), []);
+}
+
+#[test]
+fn retag_refuses_flights() {
+    let (app, _, _) = open("retag-flight");
+    for (from, to) in [
+        (Activity::Flight, Activity::Longboard),
+        (Activity::Bike, Activity::Flight),
+    ] {
+        assert!(matches!(
+            app.retag_activity(from, to, true),
+            Err(AppError::FlightActivity)
+        ));
+    }
+}
+
 /// Turning rest detection off during a rest ends the rest: the way on is no rest.
 #[test]
 fn turning_rest_detection_off_during_a_rest_ends_it() {

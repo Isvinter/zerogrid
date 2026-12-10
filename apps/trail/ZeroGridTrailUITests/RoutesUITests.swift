@@ -34,6 +34,25 @@ final class RoutesUITests: XCTestCase {
         return (app, saved)
     }
 
+    /// At the middle step a swipe in the sheet scrolls down to "Speichern"; the sheet stays
+    /// there instead of growing to the tabs (found on the iPhone, 2026-12-10).
+    func testSaveButtonsReachableAtHalfStep() {
+        let app = XCUIApplication.planning()
+        app.setWaypoints(Array(upper.prefix(2)))
+        app.waitForPlan(waypoints: 2)
+        app.raiseSheet(to: .half)
+        let save = app.buttons["route-save"]
+        let onScreen = { save.exists && app.frame.contains(save.frame) }
+        XCTAssertFalse(onScreen(), "below the visible part of the sheet at first")
+        for _ in 0..<4 where !onScreen() {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)))
+        }
+        XCTAssertEqual(app.sheetMarker.value as? String, "half")
+        XCTAssertTrue(onScreen())
+        XCTAssertTrue(save.isHittable)
+    }
+
     func testSaveTwiceKeepsOneRoute() {
         let (app, first) = appWithSavedRoute()
         XCTAssertTrue(app.staticTexts["plan-notice"].label.contains("Route gespeichert"))

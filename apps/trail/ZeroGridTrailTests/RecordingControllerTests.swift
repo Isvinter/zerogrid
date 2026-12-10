@@ -95,7 +95,18 @@ final class RecordingControllerTests: XCTestCase {
         let start = time.string(from: Date(timeIntervalSince1970: 1_795_511_100))
         XCTAssertEqual(RecordingController.name(startedMs: started, activity: "other"), start)
         XCTAssertEqual(RecordingController.name(startedMs: started, activity: "bike"), "\(start) Rad")
+        XCTAssertEqual(RecordingController.name(startedMs: started, activity: "longboard"), "\(start) Longboard")
         XCTAssertEqual(RecordingController.name(startedMs: started, activity: "ski_tour"), "\(start) Skitour")
+    }
+
+    func testLongboardIsOfferedAfterTheBikes() {
+        XCTAssertEqual(Activity.all.firstIndex(of: "longboard"), Activity.all.firstIndex(of: "bike").map { $0 + 1 })
+        XCTAssertEqual(Activity.name("longboard"), "Longboard")
+        XCTAssertEqual(PlanTexts.profile("longboard"), "Longboard")
+        XCTAssertEqual(
+            PlanTexts.profileOrder.firstIndex(of: "longboard"),
+            PlanTexts.profileOrder.firstIndex(of: "road_bike").map { $0 + 1 }
+        )
     }
 
     private func recordWalk(

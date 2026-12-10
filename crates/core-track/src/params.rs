@@ -51,7 +51,7 @@ impl StatsParams {
             ele_threshold_m: 3.0,
         };
         match activity {
-            Activity::Bike => base,
+            Activity::Bike | Activity::Longboard => base,
             Activity::Mtb => Self {
                 v_move_mps: 2.0 * KMH,
                 max_plausible_speed_mps: 90.0 * KMH,
@@ -83,5 +83,18 @@ impl StatsParams {
                 ..base
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longboard_is_measured_like_a_bike() {
+        assert_eq!(
+            StatsParams::for_activity(Activity::Longboard),
+            StatsParams::for_activity(Activity::Bike)
+        );
     }
 }

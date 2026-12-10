@@ -259,6 +259,7 @@ fn activity_from_type(text: &str) -> Option<Activity> {
         "bike" | "biking" | "cycling" | "ride" | "roadbiking" | "racebike" | "touringbicycle" => {
             Some(Activity::Bike)
         }
+        "longboard" | "longboarding" | "skateboard" | "skateboarding" => Some(Activity::Longboard),
         "mtb" | "mountainbiking" | "mountainbike" | "emountainbike" => Some(Activity::Mtb),
         "hike" | "hiking" | "walk" | "walking" | "mountaineering" => Some(Activity::Hike),
         "skitour" | "skitouring" | "backcountryski" | "backcountryskiing" => {

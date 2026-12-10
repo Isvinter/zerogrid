@@ -12,7 +12,7 @@ enum MapMode: String {
 /// German texts for what the core names by a code.
 enum PlanTexts {
     /// Profiles in the order they are offered, as on the desktop.
-    static let profileOrder = ["hike", "mtb", "trekking", "road_bike", "car", "manual"]
+    static let profileOrder = ["hike", "mtb", "trekking", "road_bike", "longboard", "car", "manual"]
 
     static func profile(_ profile: String) -> String {
         switch profile {
@@ -20,6 +20,7 @@ enum PlanTexts {
         case "mtb": return "MTB"
         case "trekking": return "Trekkingrad"
         case "road_bike": return "Rennrad"
+        case "longboard": return "Longboard"
         case "car": return "Auto"
         case "manual": return "Skitour (manuell)"
         default: return profile

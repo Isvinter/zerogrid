@@ -5,6 +5,7 @@ export const PROFILE_COLORS: Record<Profile, string> = {
   road_bike: "#1565c0",
   trekking: "#00897b",
   mtb: "#e07b00",
+  longboard: "#7cb342",
   hike: "#c62828",
   car: "#546e7a",
   manual: "#6a1b9a",

@@ -273,6 +273,17 @@ fn untimed_track_has_null_times() {
 }
 
 #[test]
+fn markdown_names_a_longboard_tour() {
+    let app = open("md-longboard");
+    let record = app
+        .import_gpx(UNTIMED_GPX, Some(Activity::Longboard))
+        .unwrap()
+        .remove(0);
+    let md = notes_markdown(&manifest(&app, record.id));
+    assert!(md.contains("Longboard"), "{md}");
+}
+
+#[test]
 fn markdown_layout() {
     let app = open("md");
     let (track, [_, photo, voice, _]) = rich_track(&app);

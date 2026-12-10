@@ -1,6 +1,7 @@
 /** German user interface texts. Keys are shared by all languages. */
 export const de = {
   "activity.bike": "Rad",
+  "activity.longboard": "Longboard",
   "activity.mtb": "MTB",
   "activity.hike": "Wandern",
   "activity.ski_tour": "Skitour",
@@ -609,6 +610,7 @@ export const de = {
   "route.profile.mtb": "MTB",
   "route.profile.trekking": "Trekkingrad",
   "route.profile.road_bike": "Rennrad",
+  "route.profile.longboard": "Longboard",
   "route.profile.car": "Auto",
   "route.profile.manual": "Skitour (manuell)",
   "route.profile.not_built": "{name} (nicht verfügbar)",

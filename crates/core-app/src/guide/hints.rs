@@ -51,14 +51,16 @@ impl HintParams {
         };
         match profile {
             Profile::Hike => Some(hike),
-            Profile::RoadBike | Profile::Trekking | Profile::Mtb => Some(HintParams {
-                ahead_s: 25.0,
-                ahead_min_m: 100.0,
-                now_s: 6.0,
-                now_min_m: 30.0,
-                default_speed_mps: Some(4.5),
-                ..hike
-            }),
+            Profile::RoadBike | Profile::Trekking | Profile::Mtb | Profile::Longboard => {
+                Some(HintParams {
+                    ahead_s: 25.0,
+                    ahead_min_m: 100.0,
+                    now_s: 6.0,
+                    now_min_m: 30.0,
+                    default_speed_mps: Some(4.5),
+                    ..hike
+                })
+            }
             Profile::Car => Some(HintParams {
                 ahead_s: 35.0,
                 ahead_min_m: 400.0,
@@ -377,6 +379,14 @@ mod tests {
             .unwrap_or_else(|| panic!("no fix at {along_m}"))
             .1
             .as_ref()
+    }
+
+    #[test]
+    fn longboard_is_told_like_a_bike() {
+        assert_eq!(
+            HintParams::for_profile(Profile::Longboard),
+            HintParams::for_profile(Profile::RoadBike)
+        );
     }
 
     #[test]

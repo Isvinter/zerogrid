@@ -39,8 +39,8 @@ import { syncBadge } from "./sync";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 /** Profiles in the order they are offered. */
-const ORDER: Profile[] = ["hike", "mtb", "trekking", "road_bike", "car", "manual"];
-const BIKES: Profile[] = ["mtb", "trekking", "road_bike"];
+const ORDER: Profile[] = ["hike", "mtb", "trekking", "road_bike", "longboard", "car", "manual"];
+const BIKES: Profile[] = ["mtb", "trekking", "road_bike", "longboard"];
 /** The profile "Route hierher" uses: the last one chosen, never the manual one. */
 const LAST_PROFILE_KEY = "outdoor.last-route-profile";
 /** How long "Route hierher" waits for a first position. */

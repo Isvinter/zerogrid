@@ -5,16 +5,17 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{
-    LatLon, MatrixEntry, MatrixRequest, Profile, Route, RouteOptions, RouteRequest, RoutingError,
-    Turn, TurnKind,
+    LONGBOARD_SPEED_KMH, LatLon, MAX_AVOID_BAD_SURFACES, MatrixEntry, MatrixRequest, Profile,
+    Route, RouteOptions, RouteRequest, RoutingError, Turn, TurnKind,
 };
 use crate::turns::{TURN_REACH_M, angle_at, kind_for_angle};
 
 /// The profiles Valhalla computes.
-pub const VALHALLA_PROFILES: [Profile; 5] = [
+pub const VALHALLA_PROFILES: [Profile; 6] = [
     Profile::RoadBike,
     Profile::Trekking,
     Profile::Mtb,
+    Profile::Longboard,
     Profile::Hike,
     Profile::Car,
 ];
@@ -45,6 +46,8 @@ fn costing_parts(
         Profile::RoadBike => ("bicycle", Some("road")),
         Profile::Trekking => ("bicycle", Some("hybrid")),
         Profile::Mtb => ("bicycle", Some("mountain")),
+        // The road bike refuses the roughest surfaces, as a longboard must.
+        Profile::Longboard => ("bicycle", Some("road")),
         Profile::Hike => ("pedestrian", None),
         Profile::Car => ("auto", None),
         Profile::Manual => return Err(RoutingError::NotRoutable(Profile::Manual)),
@@ -52,6 +55,9 @@ fn costing_parts(
     let mut options = Map::new();
     if let Some(bicycle_type) = bicycle_type {
         options.insert("bicycle_type".into(), json!(bicycle_type));
+    }
+    if profile == Profile::Longboard {
+        options.insert("cycling_speed".into(), json!(LONGBOARD_SPEED_KMH));
     }
     for spec in profile.options() {
         let value = route_options.get(spec.key).unwrap_or(spec.default);
@@ -61,6 +67,13 @@ fn costing_parts(
                 spec.key, spec.min, spec.max
             )));
         }
+        // At 1 Valhalla closes rough ways altogether and ends a route at the
+        // last smooth one, without an error, where only they lead on.
+        let value = if spec.key == "avoid_bad_surfaces" {
+            value.min(MAX_AVOID_BAD_SURFACES)
+        } else {
+            value
+        };
         // Whole-numbered settings (difficulty grades) are integers for Valhalla.
         let value = if spec.step >= 1.0 {
             json!(value.round() as i64)
@@ -426,6 +439,84 @@ mod tests {
         pairs.extend(walk((0.0, 0.0), 0.0, 5));
         pairs.extend(walk((50.0, 0.0), turn_deg, 5));
         points(&pairs)
+    }
+
+    #[test]
+    fn longboard_is_a_slow_road_bicycle_that_avoids_hills_and_bad_surfaces() {
+        let mut request = request();
+        request.profile = Profile::Longboard;
+        let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+        let options = &json["costing_options"]["bicycle"];
+        assert_eq!(json["costing"], "bicycle");
+        assert_eq!(options["bicycle_type"], "road");
+        assert_eq!(options["use_hills"], 0.0);
+        assert_eq!(options["use_roads"], 0.2);
+        // Not 1: Valhalla closes rough ways at 1 and ends the route before them.
+        assert_eq!(options["avoid_bad_surfaces"], 0.99);
+        assert_eq!(options["cycling_speed"], 15.0);
+    }
+
+    #[test]
+    fn longboard_takes_overrides_and_refuses_values_out_of_range() {
+        let mut request = request();
+        request.profile = Profile::Longboard;
+        request.options.use_hills = Some(0.4);
+        let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+        assert_eq!(json["costing_options"]["bicycle"]["use_hills"], 0.4);
+        request.options.use_hills = Some(2.0);
+        assert!(matches!(
+            costing_json(&request),
+            Err(RoutingError::InvalidOption(_))
+        ));
+    }
+
+    /// At 1 Valhalla closes rough ways and ends a route before them.
+    #[test]
+    fn no_bicycle_profile_sends_a_full_avoid_bad_surfaces() {
+        for profile in [
+            Profile::RoadBike,
+            Profile::Trekking,
+            Profile::Mtb,
+            Profile::Longboard,
+        ] {
+            let mut request = request();
+            request.profile = profile;
+            request.options.avoid_bad_surfaces = Some(1.0);
+            let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+            assert_eq!(
+                json["costing_options"]["bicycle"]["avoid_bad_surfaces"], 0.99,
+                "{profile:?}"
+            );
+            request.options.avoid_bad_surfaces = Some(0.5);
+            let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+            assert_eq!(
+                json["costing_options"]["bicycle"]["avoid_bad_surfaces"], 0.5,
+                "{profile:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_longboard_sets_a_cycling_speed() {
+        for profile in [Profile::RoadBike, Profile::Trekking, Profile::Mtb] {
+            let mut request = request();
+            request.profile = profile;
+            let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+            assert!(
+                json["costing_options"]["bicycle"]
+                    .get("cycling_speed")
+                    .is_none(),
+                "{profile:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn matrix_json_of_longboard_has_its_speed() {
+        let json: Value =
+            serde_json::from_str(&matrix_json(&matrix_request(Profile::Longboard)).unwrap())
+                .unwrap();
+        assert_eq!(json["costing_options"]["bicycle"]["cycling_speed"], 15.0);
     }
 
     #[test]
