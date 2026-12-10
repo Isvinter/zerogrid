@@ -48,7 +48,12 @@ pub async fn tour_import(
     path: String,
     mode: ImportMode,
 ) -> CommandResult<TourImport> {
-    blocking_job(handle, move |app| app.import_tour(Path::new(&path), mode)).await
+    let import = blocking_job(handle.clone(), move |app| {
+        app.import_tour(Path::new(&path), mode)
+    })
+    .await?;
+    crate::stats::refresh_in_background(&handle);
+    Ok(import)
 }
 
 /// `local_offset_min`: minutes east of UTC of the computer's zone at the track's

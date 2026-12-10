@@ -735,6 +735,20 @@ export const de = {
   "stats.descent_dem": "Abstieg (Gelände)",
   "stats.elevation_dem": "Höhe min / max (Gelände)",
 
+  /** Short month names under the bars of a year in the statistics. */
+  "statistics.month.1": "Jan",
+  "statistics.month.2": "Feb",
+  "statistics.month.3": "Mär",
+  "statistics.month.4": "Apr",
+  "statistics.month.5": "Mai",
+  "statistics.month.6": "Jun",
+  "statistics.month.7": "Jul",
+  "statistics.month.8": "Aug",
+  "statistics.month.9": "Sep",
+  "statistics.month.10": "Okt",
+  "statistics.month.11": "Nov",
+  "statistics.month.12": "Dez",
+
   "dialog.gpx": "GPX-Dateien",
   "dialog.igc": "IGC-Dateien",
   "dialog.tour_files": "Tourpakete, GPX, IGC und Fotos",

@@ -381,13 +381,16 @@ pub async fn track_delete(
 
 #[tauri::command]
 pub async fn track_import_gpx(
+    handle: AppHandle,
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     path: String,
     activity: Option<Activity>,
 ) -> CommandResult<Vec<TrackRecord>> {
     let _job = accounts.job();
-    Ok(app.import_gpx(&read_file(&path)?, activity)?)
+    let tracks = app.import_gpx(&read_file(&path)?, activity)?;
+    crate::stats::refresh_in_background(&handle);
+    Ok(tracks)
 }
 
 #[tauri::command]
