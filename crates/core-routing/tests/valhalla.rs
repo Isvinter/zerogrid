@@ -151,6 +151,23 @@ fn longboard_reaches_a_place_only_rough_tracks_lead_to() {
     );
 }
 
+/// The same with the slider of the bikes at its end.
+#[test]
+fn bikes_avoiding_bad_surfaces_fully_still_reach_the_hut() {
+    let router = router();
+    for profile in [Profile::RoadBike, Profile::Trekking, Profile::Mtb] {
+        let mut request = request(profile, STATION, NEUREUTH);
+        request.options.avoid_bad_surfaces = Some(1.0);
+        let route = router.route(&request).unwrap();
+        let end = *route.line.last().unwrap();
+        assert!(
+            metres(end, NEUREUTH) < 150.0,
+            "{profile:?} ends {} m from the hut",
+            metres(end, NEUREUTH)
+        );
+    }
+}
+
 #[test]
 fn hiking_grade_limit_keeps_off_harder_paths() {
     // Both ends of a 1162 m path tagged sac_scale=mountain_hiking (grade 2, OSM way 15915757).

@@ -74,6 +74,8 @@ pub struct Retagged {
     pub sections: usize,
     /// Whether the activity the tour is listed with changed.
     pub track: bool,
+    /// The new name, if the old one ended in the name of the old activity.
+    pub new_name: Option<String>,
 }
 
 /// A stored track with its geometry.
@@ -982,8 +984,10 @@ impl App {
     /// Changes `from` to `to` in every finished tour the current account sees:
     /// in each section that has `from`, and so in the tour if it is listed
     /// with `from`. Rests, sections of another activity, flights and a running
-    /// recording are left alone. Statistics are computed anew. With `apply`
-    /// false nothing changes; the answer is what would.
+    /// recording are left alone. Statistics are computed anew. A tour listed
+    /// with `from` whose name ends in the German name of `from`, as Trail
+    /// names a recording ("2026-12-09 13:24 Rad"), gets the name of `to`
+    /// there. With `apply` false nothing changes; the answer is what would.
     ///
     /// For a one-time correction (see `examples/retag_activity.rs`), unlike
     /// [`App::set_track_activity`], which overwrites the sections of a tour.
@@ -1020,6 +1024,13 @@ impl App {
             if sections.is_empty() && !listed {
                 continue;
             }
+            let old_end = format!(" {}", crate::package::activity_label(from));
+            let new_name = record
+                .name
+                .as_deref()
+                .filter(|_| listed)
+                .and_then(|name| name.strip_suffix(&old_end))
+                .map(|start| format!("{start} {}", crate::package::activity_label(to)));
             if apply {
                 // All of a tour or nothing of it.
                 let changed = inner.storage.transaction(|storage| {
@@ -1033,6 +1044,9 @@ impl App {
                     }
                     let (stats, _) = compute_section_stats(&track, StatsParams::for_activity);
                     storage.set_track_activity(record.id, first_activity(&track), &stats, now)?;
+                    if let Some(name) = &new_name {
+                        storage.rename_track(record.id, name, now)?;
+                    }
                     Ok::<_, AppError>(())
                 });
                 changed.map_err(|aborted| aborted.error)?;
@@ -1042,6 +1056,7 @@ impl App {
                 name: record.name.unwrap_or_default(),
                 sections: sections.len(),
                 track: listed,
+                new_name,
             });
         }
         if apply && !done.is_empty() {

@@ -85,7 +85,7 @@ München, im Isartal, bei Starnberg, Andechs und Bad Tölz; dazu Bahnhof Tegerns
 
 - Es bleibt bei `road`; das Tempo kommt mit 13,5–14,4 km/h heraus (Rennrad: rund 22,5).
 - **`avoid_bad_surfaces` geht höchstens mit 0,99 an Valhalla**, auch wenn der Regler auf 1
-  steht. Bei genau 1 sperrt Valhalla rauen Belag ganz und beendet die Route ohne Fehler am
+  steht; auf Wunsch des Nutzers (2026-12-10) gilt das für alle Radprofile. Bei genau 1 sperrt Valhalla rauen Belag ganz und beendet die Route ohne Fehler am
   letzten glatten Weg: Zur Neureuth endete sie nach 1,2 km und 1,7 km vor der Hütte. Die im
   Entwurf vorgesehene Ausweichlösung `hybrid` findet dort gar keine Route. Mit 0,99 kommt die
   Route an (4,3 km), und der Belag kostet weiter viel: Durch den Englischen Garten nimmt
@@ -106,6 +106,9 @@ Radtouren setzt er von Hand zurück.
   Tour und jeden Abschnitt mit „Rad“ über den normalen Weg (`set_track_activity` /
   `set_section_activity`) auf Longboard setzt. So rechnet es die Statistik neu und der Abgleich
   trägt die Änderung zu Trail. Abschnitte mit anderer Sportart (MTB, Wandern) bleiben.
+- Entscheidung des Nutzers (2026-12-10): Eine als Rad geführte Tour, deren Name auf „ Rad“
+  endet (so benennt Trail eine Aufzeichnung: „2026-12-09 13:24 Rad“), heißt danach „… Longboard“.
+  Andere Namen bleiben.
 - Erst ein Probelauf, der nur auflistet, was er ändern würde; dann der echte Lauf.
 - Claude führt es einmal aus, nach einer Sicherung des Datenordners (Base geschlossen) und
   erst, wenn Base und Trail die neue Version haben und alle Geräte abgeglichen sind: Touren, die

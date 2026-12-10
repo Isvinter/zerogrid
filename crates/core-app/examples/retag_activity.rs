@@ -3,7 +3,8 @@
 //! for example `… ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite bike longboard --login alex`.
 //!
 //! Without `--apply` it only lists what it would change. Sections of another
-//! activity, rests and flights stay as they are; the change travels to the
+//! activity, rests and flights stay as they are. A tour named after the old
+//! activity ("2026-12-09 13:24 Rad") is named after the new one; the change travels to the
 //! other devices with the next synchronisation of Base.
 //!
 //! Before running it: synchronise every device (a tour Base does not have
@@ -87,14 +88,18 @@ fn main() -> ExitCode {
     };
     for tour in &done {
         println!(
-            "  {:40} {} Abschnitt(e){}",
+            "  {:40} {} Abschnitt(e){}{}",
             if tour.name.is_empty() {
                 "(ohne Namen)"
             } else {
                 &tour.name
             },
             tour.sections,
-            if tour.track { ", Tour" } else { "" }
+            if tour.track { ", Tour" } else { "" },
+            tour.new_name
+                .as_ref()
+                .map(|new| format!(", heißt dann „{new}“"))
+                .unwrap_or_default()
         );
     }
     println!(

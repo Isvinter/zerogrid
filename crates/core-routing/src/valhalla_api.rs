@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::model::{
-    LONGBOARD_MAX_AVOID_BAD_SURFACES, LONGBOARD_SPEED_KMH, LatLon, MatrixEntry, MatrixRequest,
-    Profile, Route, RouteOptions, RouteRequest, RoutingError, Turn, TurnKind,
+    LONGBOARD_SPEED_KMH, LatLon, MAX_AVOID_BAD_SURFACES, MatrixEntry, MatrixRequest, Profile,
+    Route, RouteOptions, RouteRequest, RoutingError, Turn, TurnKind,
 };
 use crate::turns::{TURN_REACH_M, angle_at, kind_for_angle};
 
@@ -69,8 +69,8 @@ fn costing_parts(
         }
         // At 1 Valhalla closes rough ways altogether and ends a route at the
         // last smooth one, without an error, where only they lead on.
-        let value = if profile == Profile::Longboard && spec.key == "avoid_bad_surfaces" {
-            value.min(LONGBOARD_MAX_AVOID_BAD_SURFACES)
+        let value = if spec.key == "avoid_bad_surfaces" {
+            value.min(MAX_AVOID_BAD_SURFACES)
         } else {
             value
         };
@@ -468,6 +468,32 @@ mod tests {
             costing_json(&request),
             Err(RoutingError::InvalidOption(_))
         ));
+    }
+
+    /// At 1 Valhalla closes rough ways and ends a route before them.
+    #[test]
+    fn no_bicycle_profile_sends_a_full_avoid_bad_surfaces() {
+        for profile in [
+            Profile::RoadBike,
+            Profile::Trekking,
+            Profile::Mtb,
+            Profile::Longboard,
+        ] {
+            let mut request = request();
+            request.profile = profile;
+            request.options.avoid_bad_surfaces = Some(1.0);
+            let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+            assert_eq!(
+                json["costing_options"]["bicycle"]["avoid_bad_surfaces"], 0.99,
+                "{profile:?}"
+            );
+            request.options.avoid_bad_surfaces = Some(0.5);
+            let json: Value = serde_json::from_str(&costing_json(&request).unwrap()).unwrap();
+            assert_eq!(
+                json["costing_options"]["bicycle"]["avoid_bad_surfaces"], 0.5,
+                "{profile:?}"
+            );
+        }
     }
 
     #[test]

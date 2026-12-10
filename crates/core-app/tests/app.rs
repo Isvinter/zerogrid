@@ -1059,6 +1059,42 @@ fn retag_computes_the_statistics_anew() {
     assert_eq!(after.stats, Some(total));
 }
 
+/// Trail names a recording by its start and its activity ("… Rad"); such a
+/// name follows the new activity, any other name stays.
+#[test]
+fn retag_renames_tours_named_after_the_old_sport() {
+    let (app, _, _) = open("retag-names");
+    let named = |name: &str| {
+        app.start_recording(Activity::Bike).unwrap();
+        for i in 0..=10 {
+            app.handle_fix(fix(i));
+        }
+        let id = app.stop_recording().unwrap().unwrap().id;
+        app.rename_track(id, name).unwrap();
+        id
+    };
+    let auto = named("2026-12-09 13:24 Rad");
+    let own = named("Feierabendrunde");
+    let inside = named("Rad am Ring");
+    let name_of = |id| app.track_detail(id).unwrap().record.name;
+
+    let listed = app
+        .retag_activity(Activity::Bike, Activity::Longboard, false)
+        .unwrap();
+    assert_eq!(name_of(auto).as_deref(), Some("2026-12-09 13:24 Rad"));
+    let done = app
+        .retag_activity(Activity::Bike, Activity::Longboard, true)
+        .unwrap();
+    assert_eq!(listed, done);
+    let renamed = |id| done.iter().find(|d| d.id == id).unwrap().new_name.clone();
+    assert_eq!(renamed(auto).as_deref(), Some("2026-12-09 13:24 Longboard"));
+    assert_eq!(renamed(own), None);
+    assert_eq!(renamed(inside), None);
+    assert_eq!(name_of(auto).as_deref(), Some("2026-12-09 13:24 Longboard"));
+    assert_eq!(name_of(own).as_deref(), Some("Feierabendrunde"));
+    assert_eq!(name_of(inside).as_deref(), Some("Rad am Ring"));
+}
+
 /// As after a run that was cut off between the sections and the tour: the
 /// next run finishes it.
 #[test]

@@ -243,6 +243,7 @@ fn retag_in_base_reaches_trail() {
     world.round(&world.b);
     assert_eq!(sports(&world.b, tour.id), [Activity::Hike, Activity::Bike]);
 
+    world.b.rename_track(tour.id, "Morning round Rad").unwrap();
     let done = world
         .b
         .retag_activity(Activity::Bike, Activity::Longboard, true)
@@ -250,6 +251,17 @@ fn retag_in_base_reaches_trail() {
     assert_eq!(done.len(), 1);
     world.round(&world.b);
     world.round(&world.a);
+    // Its first section is a hike: the tour is not listed as Rad, the name stays.
+    assert_eq!(
+        world
+            .a
+            .track_detail(tour.id)
+            .unwrap()
+            .record
+            .name
+            .as_deref(),
+        Some("Morning round Rad")
+    );
     assert_eq!(
         sports(&world.a, tour.id),
         [Activity::Hike, Activity::Longboard]

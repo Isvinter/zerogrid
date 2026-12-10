@@ -1094,7 +1094,8 @@ cargo run --release -p track-cli -- record tour.gpx --db test.sqlite         # G
 ```
 
 Eine Sportart in allen Touren eines Kontos einmalig umstellen (etwa „Rad“ auf „Longboard“; nur
-Abschnitte dieser Sportart, keine Pausen, keine Flüge). Vorher alle Geräte abgleichen, Base
+Abschnitte dieser Sportart, keine Pausen, keine Flüge; eine Tour, deren Name auf die alte
+Sportart endet wie „2026-12-09 13:24 Rad“, heißt danach nach der neuen). Vorher alle Geräte abgleichen, Base
 schließen und den Datenordner sichern; alle Geräte brauchen eine Version, die die neue Sportart
 kennt, bevor Base wieder abgleicht. Ohne `--apply` listet der Lauf nur auf:
 
