@@ -1,6 +1,6 @@
 //! The `data` of track, media, route, recording and flight items, for `format == 1`.
 
-use core_track::{Activity, SegmentReason, TourSections, TrackStats};
+use core_track::{Activity, RulesVersion, SegmentReason, TourSections, TrackStats};
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
@@ -28,7 +28,52 @@ pub struct TrackData {
     /// The values of the sections; `None` from older apps and when they
     /// cannot be read, which leaves the rest of the tour readable.
     #[serde(default, deserialize_with = "lenient")]
-    pub values: Option<TourSections>,
+    pub values: Option<TrackValues>,
+}
+
+/// The values of the sections of a tour as they travel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackValues {
+    /// Made under the rules of this build or older ones.
+    Known(TourSections),
+    /// Made under newer rules ([`RulesVersion::is_newer`]): kept as they came
+    /// and passed on unchanged, also what this build cannot read of them.
+    Newer(serde_json::Value),
+}
+
+impl TrackValues {
+    /// The values in stored JSON; `None` if they cannot be read.
+    pub fn from_json(json: &str) -> Option<TrackValues> {
+        serde_json::from_str(json).ok()
+    }
+
+    /// The values as JSON to store, those of newer rules as they came.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+}
+
+impl Serialize for TrackValues {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            TrackValues::Known(sections) => sections.serialize(serializer),
+            TrackValues::Newer(value) => value.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TrackValues {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        // The version first: values of newer rules may have another shape.
+        let newer = RulesVersion::deserialize(&value).is_ok_and(RulesVersion::is_newer);
+        if newer {
+            return Ok(TrackValues::Newer(value));
+        }
+        TourSections::deserialize(value)
+            .map(TrackValues::Known)
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 /// `None` for a value this version cannot read, instead of an error.
@@ -160,7 +205,7 @@ mod tests {
                     reason: SegmentReason::ActivityChange,
                 },
             ],
-            values: Some(TourSections {
+            values: Some(TrackValues::Known(TourSections {
                 v: 1,
                 sections: vec![SectionValues {
                     activity: Activity::Hike,
@@ -176,7 +221,7 @@ mod tests {
                     max_speed_mps: 1.5,
                     max_ele_m: Some(512.0),
                 }],
-            }),
+            })),
         }
     }
 
@@ -345,6 +390,32 @@ mod tests {
             assert_eq!(back.values, None);
             assert_eq!(back.name, track().name);
         }
+    }
+
+    #[test]
+    fn values_of_newer_rules_are_kept_as_they_came() {
+        let newer = core_track::SECTION_RULES_VERSION + 1;
+        for values in [
+            serde_json::json!({"v": newer, "sections": {"other": "shape"}, "more": 1}),
+            serde_json::json!({"v": newer}),
+        ] {
+            let mut value = serde_json::to_value(track()).unwrap();
+            value["values"] = values.clone();
+            let back: TrackData = serde_json::from_value(value).unwrap();
+            assert_eq!(back.values, Some(TrackValues::Newer(values.clone())));
+            let sent = serde_json::to_value(&back).unwrap();
+            assert_eq!(sent["values"], values);
+            let json = back.values.unwrap().to_json().unwrap();
+            assert_eq!(
+                TrackValues::from_json(&json),
+                Some(TrackValues::Newer(values))
+            );
+        }
+        // Older rules are read as known values, to be computed anew.
+        let mut value = serde_json::to_value(track()).unwrap();
+        value["values"]["v"] = 0.into();
+        let back: TrackData = serde_json::from_value(value).unwrap();
+        assert!(matches!(back.values, Some(TrackValues::Known(s)) if s.v == 0));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use common::{open, temp_dir};
 use core_app::{App, StartValue, TourStatisticsView};
 use core_stats::{Before, FlightRecordKind, FlightStatistics, Metric, Query, Span};
 use core_storage::{AccountRow, HandTime, Storage};
-use core_track::Activity;
+use core_track::{Activity, SECTION_RULES_VERSION};
 use uuid::Uuid;
 
 /// 2026-11-08 12:00:00 UTC.
@@ -251,6 +251,39 @@ fn a_tour_whose_values_do_not_fit_its_sections_waits() {
         .unwrap();
     let view = tours(&app);
     assert_eq!((view.statistics.sums.tours, view.waiting), (0, 1));
+}
+
+#[test]
+fn a_tour_with_values_of_newer_rules_counts_if_they_can_be_read() {
+    let dir = temp_dir("stats-newer");
+    let app = open(&dir);
+    let readable = import_tour(&app, "Readable", "2026-01-15T08", 3);
+    let other_shape = import_tour(&app, "Other shape", "2026-01-16T08", 3);
+    let before = tours(&app).statistics.sums.distance_m;
+    let newer = SECTION_RULES_VERSION + 1;
+    // The values of a newer build: the same shape with more in it, and
+    // another shape this build cannot read.
+    raw(&dir)
+        .execute(
+            "UPDATE tracks SET sections_json = json_set(json_set(sections_json, '$.v', ?2),
+                 '$.sections[0].more', 'x')
+             WHERE id = ?1",
+            rusqlite::params![readable, newer],
+        )
+        .unwrap();
+    raw(&dir)
+        .execute(
+            "UPDATE tracks SET sections_json = json_object('v', ?2, 'sections', json_object())
+             WHERE id = ?1",
+            rusqlite::params![other_shape, newer],
+        )
+        .unwrap();
+
+    let view = tours(&app);
+    assert_eq!((view.statistics.sums.tours, view.waiting), (1, 1));
+    let only = app.track_detail(readable).unwrap().record.stats.unwrap();
+    assert!((view.statistics.sums.distance_m - only.distance_m).abs() < 1e-6);
+    assert!(view.statistics.sums.distance_m < before);
 }
 
 #[test]

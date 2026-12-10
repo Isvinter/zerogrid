@@ -13,9 +13,10 @@ use common::{app_with_ramp, open, position, ramp_routing_dir, temp_dir};
 use core_app::{App, AppError, MediaInput, ValuesRefresh};
 use core_gpx::{GpxDocument, write_gpx};
 use core_storage::{HandTime, MediaKind, MediaSource, Storage, TrackRecord};
-use core_sync::items::ROLE_POINTS;
-use core_track::{Activity, Segment, Track, TrackPoint, tour_values};
+use core_sync::items::{PushOutcome, ROLE_POINTS};
+use core_track::{Activity, SECTION_RULES_VERSION, Segment, Track, TrackPoint, tour_values};
 use rusqlite::types::Value;
+use serde_json::json;
 use uuid::Uuid;
 
 /// A hike outside of every terrain model.
@@ -237,7 +238,8 @@ fn terrain_is_filled_where_the_model_covers_the_tour() {
         ValuesRefresh {
             recomputed: 0,
             terrain: 1,
-            waiting: 0
+            waiting: 0,
+            failed: 0,
         }
     );
     let detail = app.track_detail(covered).unwrap();
@@ -372,7 +374,8 @@ fn tours_without_points_wait() {
         ValuesRefresh {
             recomputed: 0,
             terrain: 0,
-            waiting: 1
+            waiting: 1,
+            failed: 0,
         }
     );
     assert_eq!(record(&world.a, id), before);
@@ -485,8 +488,146 @@ fn a_damaged_tour_waits_and_the_others_go_on() {
         ValuesRefresh {
             recomputed: 1,
             terrain: 0,
-            waiting: 1
+            waiting: 1,
+            failed: 0,
         }
     );
     assert!(record(&app, fine).sections.is_some());
+}
+
+/// Puts `values` as the section values of the tour `id` at the server, as a
+/// newer app would send them.
+fn push_values(world: &World, id: Uuid, values: serde_json::Value) {
+    let mut item = world.server_item(id).unwrap();
+    item.updated_at_ms += 1_000;
+    item.data["values"] = values;
+    let outcomes = world.client().push(&[item]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+}
+
+#[test]
+fn received_values_of_a_newer_version_are_only_marked() {
+    let world = World::new("values-newer");
+    let id = import_ramp_tour(&world.a).id;
+    world.round(&world.a);
+    // Values of newer rules in a shape this build cannot read.
+    let newer = json!({
+        "v": SECTION_RULES_VERSION + 1,
+        "sections": {"by_kind": [{"kind": "glide", "m": 0.1}]},
+        "more": true,
+    });
+    push_values(&world, id, newer.clone());
+    world.round(&world.b);
+    let stored = |world: &World| {
+        let conn = rusqlite::Connection::open(world.b_dir.join("app.sqlite")).unwrap();
+        conn.query_row(
+            "SELECT sections_json, rev, updated_at, sections_checked FROM tracks WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let (json, rev, updated, checked) = stored(&world);
+    // Stored as received, not left out as unreadable.
+    let json = json.expect("the values as received");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        newer
+    );
+    assert_eq!(checked, None);
+    assert!(world.b.track_detail(id).unwrap().points_here);
+
+    // Base has the terrain of the tour, but neither computes nor completes them.
+    assert_eq!(
+        world.b.refresh_tour_values().unwrap(),
+        ValuesRefresh::default()
+    );
+
+    let (json_after, rev_after, updated_after, checked) = stored(&world);
+    assert_eq!(json_after.as_deref(), Some(json.as_str()));
+    assert_eq!((rev_after, updated_after), (rev, updated));
+    let checked = checked.expect("marked as checked");
+    assert!(
+        world
+            .b_storage()
+            .tours_to_check(checked)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        world.b.refresh_tour_values().unwrap(),
+        ValuesRefresh::default()
+    );
+    assert_eq!(world.round(&world.b).pushed, 0);
+}
+
+#[test]
+fn unsound_values_are_never_written() {
+    let dir = ramp_routing_dir("values-unsound");
+    let app = open(&dir);
+    let id = import_ramp_tour(&app).id;
+    // Values of another device with a number that cannot be right, and no
+    // terrain values, which the maps here could fill in.
+    let mut values = tour_values(&ramp_track());
+    values.sections.sections[0].distance_m = -1.0;
+    storage(&dir)
+        .set_tour_values(id, &values, 7, 1_800_000_000_000)
+        .unwrap();
+    let stored = "SELECT stats_json, sections_json, rev, updated_at FROM tracks";
+    let before = rows(&dir, stored);
+
+    let done = app.refresh_tour_values().unwrap();
+
+    assert_eq!(
+        done,
+        ValuesRefresh {
+            waiting: 1,
+            ..ValuesRefresh::default()
+        }
+    );
+    assert_eq!(rows(&dir, stored), before);
+    // Checked: not read again until the maps change.
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+}
+
+#[test]
+fn unreadable_terrain_is_counted_and_not_read_again() {
+    let dir = ramp_routing_dir("values-terrain-unreadable");
+    // The elevation tile cannot be decoded.
+    let path = dir.join("regions/ramp/dem.pmtiles");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let png = bytes.windows(4).position(|w| w == b"\x89PNG").unwrap();
+    bytes[png + 8..png + 40].fill(0x55);
+    std::fs::write(&path, bytes).unwrap();
+    let app = open(&dir);
+    let ids = [import_ramp_tour(&app).id, import_ramp_tour(&app).id];
+    execute(
+        &dir,
+        "UPDATE tracks SET sections_json = NULL WHERE id = ?1",
+        ids[1],
+    );
+
+    let done = app.refresh_tour_values().unwrap();
+
+    // The one without values gets them, without terrain values.
+    assert_eq!(
+        done,
+        ValuesRefresh {
+            recomputed: 1,
+            failed: 2,
+            ..ValuesRefresh::default()
+        }
+    );
+    for id in ids {
+        let sections = storage(&dir).track(id).unwrap().sections.unwrap();
+        assert!(sections.sections.iter().all(|s| s.dem_ascent_m.is_none()));
+    }
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
 }

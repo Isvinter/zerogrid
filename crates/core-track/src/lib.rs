@@ -19,5 +19,7 @@ pub use model::{Activity, Segment, SegmentReason, Track, TrackPoint};
 pub use params::StatsParams;
 pub use recorder::{Recorder, RecorderState};
 pub use rest::{RestDetector, RestEvent, RestParams};
-pub use sections::{SECTION_RULES_VERSION, SectionValues, TourSections, TourValues, tour_values};
+pub use sections::{
+    RulesVersion, SECTION_RULES_VERSION, SectionValues, TourSections, TourValues, tour_values,
+};
 pub use stats::{TrackStats, compute_section_stats, compute_stats, elevation_gain};

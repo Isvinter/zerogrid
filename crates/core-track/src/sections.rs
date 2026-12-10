@@ -47,6 +47,28 @@ pub struct TourValues {
 }
 
 impl TourValues {
+    /// Whether all numbers can be stored and counted as they are: every
+    /// section sound and the totals finite. JSON knows no NaN; one would be
+    /// stored as `null` and leave the values unreadable.
+    pub fn is_sound(&self) -> bool {
+        let s = &self.stats;
+        [
+            s.distance_m,
+            s.ascent_m,
+            s.descent_m,
+            s.max_speed_mps,
+            s.avg_moving_speed_mps,
+            s.avg_total_speed_mps,
+            s.total_time_s,
+            s.moving_time_s,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+            && s.min_ele_m.is_none_or(f64::is_finite)
+            && s.max_ele_m.is_none_or(f64::is_finite)
+            && self.sections.sections.iter().all(SectionValues::is_sound)
+    }
+
     /// Default statistics and no sections, under the current rules: the
     /// values of a track without points, such as a flight.
     pub fn empty() -> TourValues {
@@ -113,9 +135,28 @@ impl TourSections {
             .all(|s| s.rest || (s.dem_ascent_m.is_some() && s.dem_descent_m.is_some()))
     }
 
-    /// Whether the values come from the current rules and have one entry per segment.
+    /// Whether the values come from the current rules or newer ones and have
+    /// one entry per segment. Values of older rules are to be computed anew;
+    /// those of newer rules are taken as they are (see [`RulesVersion`]).
     pub fn fits(&self, segments: usize) -> bool {
-        self.v == SECTION_RULES_VERSION && self.sections.len() == segments
+        self.v >= SECTION_RULES_VERSION && self.sections.len() == segments
+    }
+}
+
+/// The rules version of stored section values alone: readable also when the
+/// rest is not, since values of newer rules may have another shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct RulesVersion {
+    pub v: u32,
+}
+
+impl RulesVersion {
+    /// Whether the values come from rules newer than this build's. Such values
+    /// are kept and passed on as they are, never computed anew or completed
+    /// here: an older build that did would send its own values back and forth
+    /// with the newer one without end.
+    pub fn is_newer(self) -> bool {
+        self.v > SECTION_RULES_VERSION
     }
 }
 

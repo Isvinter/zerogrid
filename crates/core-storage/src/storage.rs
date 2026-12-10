@@ -3,7 +3,8 @@ use std::path::Path;
 use std::str::FromStr;
 
 use core_track::{
-    Activity, Segment, SegmentReason, TourSections, TourValues, Track, TrackPoint, TrackStats,
+    Activity, RulesVersion, Segment, SegmentReason, TourSections, TourValues, Track, TrackPoint,
+    TrackStats,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -530,6 +531,26 @@ impl Storage {
             ),
             params![track, checked],
         )
+    }
+
+    /// Whether the stored section values of a track come from rules newer
+    /// than this build's ([`RulesVersion::is_newer`]), whatever their shape.
+    pub fn sections_of_newer_rules(&self, track: Uuid) -> Result<bool, StorageError> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT sections_json FROM tracks WHERE id = ?1 AND {}",
+                    self.scope.owns("owner")
+                ),
+                [track],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StorageError::NotFound(track))?;
+        Ok(json.is_some_and(|json| {
+            serde_json::from_str::<RulesVersion>(&json).is_ok_and(RulesVersion::is_newer)
+        }))
     }
 
     /// Finished tours (no flights) whose section values are missing or were

@@ -1392,3 +1392,65 @@ fn an_arrived_recording_is_told_as_its_flight() {
     wait_until("the flight told", || heard.tours().contains(&flight));
     assert_eq!(tracks(&base), vec![flight]);
 }
+
+#[test]
+fn values_written_before_a_failing_tour_still_go_up() {
+    let world = World::new("values-failing");
+    world.add_user("alex");
+    let heard = heard();
+    let app = world.app("base", AppKind::Base, &heard);
+    quick(&app);
+    sign_in(&app, "alex", "Base");
+    let tours = [import(&app), import(&app)];
+    wait_until("both tours at the server", || {
+        idle(&app)
+            && tours
+                .iter()
+                .all(|t| state_of(&app, *t) == Some(SyncState::Synced))
+    });
+    // A round now, so that none is still due from the imports.
+    next_round(&app, &heard);
+    // Values to compute anew for both; storing them (not a round taking the
+    // server's state) fails for the tour the pass takes last.
+    let conn = rusqlite::Connection::open(world.app_dir("base").join("app.sqlite")).unwrap();
+    conn.execute_batch(
+        "UPDATE tracks SET sections_json = NULL;
+         CREATE TRIGGER staged_failure BEFORE UPDATE OF stats_json ON tracks
+         WHEN NEW.sections_checked IS NOT NULL
+             AND NEW.id = (SELECT id FROM tracks ORDER BY created_at DESC, id DESC LIMIT 1)
+         BEGIN SELECT RAISE(ABORT, 'staged failure'); END;",
+    )
+    .unwrap();
+    let (first, last): (Uuid, Uuid) = (
+        conn.query_row(
+            "SELECT id FROM tracks ORDER BY created_at, id LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap(),
+        conn.query_row(
+            "SELECT id FROM tracks ORDER BY created_at DESC, id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap(),
+    );
+    let revs = |id: Uuid| {
+        conn.query_row(
+            "SELECT rev, synced_rev FROM tracks WHERE id = ?1",
+            [id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+        )
+        .unwrap()
+    };
+    let (rev, _) = revs(first);
+
+    assert!(app.refresh_tour_values().is_err());
+
+    // The first tour got its values and goes up by itself.
+    wait_until("the first tour's values at the server", || {
+        let (now, synced) = revs(first);
+        now > rev && synced == Some(now) && idle(&app)
+    });
+    assert_eq!(state_of(&app, last), Some(SyncState::Synced));
+}

@@ -31,21 +31,39 @@ pub struct ValuesRefresh {
     /// Tours that got terrain values.
     pub terrain: u32,
     /// Tours left for later: their points are not here, they are being
-    /// recorded, or they cannot be read.
+    /// recorded, they cannot be read, or their values could not be stored.
     pub waiting: u32,
+    /// Tours whose terrain elevation could not be read. They keep (or get)
+    /// their values without it and are not read again until the maps of this
+    /// device change.
+    pub failed: u32,
 }
 
 /// What became of one tour.
 enum Outcome {
     Waiting,
     /// Its stored values are up to date; only marked as checked.
-    Marked,
+    Marked {
+        failed: bool,
+    },
     Written {
         recomputed: bool,
         terrain: bool,
+        failed: bool,
     },
     /// It changed meanwhile; a later pass takes it.
     Skipped,
+}
+
+/// The values a tour should have, see [`App::current_values`].
+struct Current {
+    values: TourValues,
+    /// Computed anew.
+    recomputed: bool,
+    /// Terrain values filled in.
+    terrain: bool,
+    /// The terrain elevation could not be read.
+    failed: bool,
 }
 
 impl App {
@@ -62,27 +80,41 @@ impl App {
         };
         let mut done = ValuesRefresh::default();
         let mut changed = false;
+        let mut failure = None;
         for id in ids {
-            let outcome = self.refresh_tour(id, scope, stamp)?;
+            let outcome = match self.refresh_tour(id, scope, stamp) {
+                Ok(Some(outcome)) => outcome,
+                // Another account was opened: its tours are not ours to check.
+                Ok(None) => break,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            };
             match outcome {
-                Some(Outcome::Waiting) => done.waiting += 1,
-                Some(Outcome::Written {
+                Outcome::Waiting => done.waiting += 1,
+                Outcome::Written {
                     recomputed,
                     terrain,
-                }) => {
+                    failed,
+                } => {
                     done.recomputed += u32::from(recomputed);
                     done.terrain += u32::from(terrain);
+                    done.failed += u32::from(failed);
                     changed = true;
                 }
-                Some(Outcome::Marked | Outcome::Skipped) => {}
-                // Another account was opened: its tours are not ours to check.
-                None => break,
+                Outcome::Marked { failed } => done.failed += u32::from(failed),
+                Outcome::Skipped => {}
             }
         }
+        // Tours written before an error go up without waiting for another change.
         if changed {
             self.shared.changed_locally();
         }
-        Ok(done)
+        match failure {
+            Some(e) => Err(e),
+            None => Ok(done),
+        }
     }
 
     /// Checks one tour; `None` if the scope of the app changed.
@@ -93,9 +125,16 @@ impl App {
         stamp: i64,
     ) -> Result<Option<Outcome>, AppError> {
         let (record, track) = {
-            let inner = self.shared.inner();
+            let mut inner = self.shared.inner();
             if inner.storage.scope() != scope {
                 return Ok(None);
+            }
+            // Values of newer rules stay as they are, whatever this build can
+            // read of them: computing them anew here would send them back and
+            // forth with the newer build without end.
+            if matches!(inner.storage.sections_of_newer_rules(id), Ok(true)) {
+                inner.storage.set_sections_checked(id, stamp)?;
+                return Ok(Some(Outcome::Marked { failed: false }));
             }
             if inner.recording_track() == Some(id)
                 || crate::sync::points_not_here(&inner.storage, id)?
@@ -108,9 +147,15 @@ impl App {
                 _ => return Ok(Some(Outcome::Waiting)),
             }
         };
-        let Ok((values, recomputed, terrain)) = self.current_values(&record, &track) else {
-            return Ok(Some(Outcome::Waiting));
-        };
+        let Current {
+            values,
+            recomputed,
+            terrain,
+            failed,
+        } = self.current_values(&record, &track);
+        // Unsound values are never stored: JSON would turn a NaN into `null`
+        // and leave the values unreadable, or the terrain values missing, for good.
+        let sound = values.is_sound();
         let unchanged = record.stats.as_ref() == Some(&values.stats)
             && record.sections.as_ref() == Some(&values.sections);
 
@@ -125,9 +170,13 @@ impl App {
         if inner.recording_track() == Some(id) || !same {
             return Ok(Some(Outcome::Skipped));
         }
+        if !sound {
+            inner.storage.set_sections_checked(id, stamp)?;
+            return Ok(Some(Outcome::Waiting));
+        }
         if unchanged {
             inner.storage.set_sections_checked(id, stamp)?;
-            return Ok(Some(Outcome::Marked));
+            return Ok(Some(Outcome::Marked { failed }));
         }
         inner
             .storage
@@ -135,18 +184,14 @@ impl App {
         Ok(Some(Outcome::Written {
             recomputed,
             terrain,
+            failed,
         }))
     }
 
     /// The values a tour should have: the stored ones if they fit its
     /// segments, else computed anew; with terrain values filled in if there
-    /// are none yet and the maps cover the tour. Whether they were computed
-    /// anew, and whether terrain values were filled in.
-    fn current_values(
-        &self,
-        record: &TrackRecord,
-        track: &Track,
-    ) -> Result<(TourValues, bool, bool), AppError> {
+    /// are none yet and the maps cover the tour.
+    fn current_values(&self, record: &TrackRecord, track: &Track) -> Current {
         let stored = match (&record.stats, &record.sections) {
             (Some(stats), Some(sections)) if sections.fits(track.segments.len()) => {
                 Some(TourValues {
@@ -158,15 +203,23 @@ impl App {
         };
         let recomputed = stored.is_none();
         let mut values = stored.unwrap_or_else(|| tour_values(track));
-        let mut terrain = false;
+        let (mut terrain, mut failed) = (false, false);
         // Terrain values already there stay: devices with other maps would
         // otherwise push theirs back and forth.
-        if !values.sections.has_terrain()
-            && let Some((_, sections)) = self.dem_stats(track)?
-        {
-            terrain = values.sections.set_terrain(&sections);
+        if !values.sections.has_terrain() {
+            match self.dem_stats(track) {
+                Ok(Some((_, sections))) => terrain = values.sections.set_terrain(&sections),
+                Ok(None) => {}
+                // Without terrain values until the maps change; counted for Base to tell.
+                Err(_) => failed = true,
+            }
         }
-        Ok((values, recomputed, terrain))
+        Current {
+            values,
+            recomputed,
+            terrain,
+            failed,
+        }
     }
 
     /// Statistics of a track and its sections with the elevations taken from the

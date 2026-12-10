@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
-use core_track::{Activity, Segment, SegmentReason, TourSections, TrackPoint, TrackStats};
+use core_track::{Activity, Segment, SegmentReason, TrackPoint, TrackStats};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use uuid::Uuid;
@@ -27,7 +27,7 @@ use crate::flight_sync::{
 use crate::media::{MEDIA_COLUMNS, RawMedia};
 use crate::route_sync::{changed_routes, restamp_routes, route_states, unsent_routes};
 use crate::scope::{Scope, refuse_foreign};
-use crate::storage::{insert_points, insert_segment, sections_to_json, stats_to_json};
+use crate::storage::{insert_points, insert_segment, stats_to_json};
 use crate::transaction::atomic;
 use crate::{MediaRecord, Storage, StorageError};
 
@@ -82,8 +82,10 @@ pub struct SyncTrack {
     /// The sections in order: id, own activity, why it began. An activity or
     /// reason this version does not know reads as `None` and `Start`.
     pub sections: Vec<(Uuid, Option<Activity>, SegmentReason)>,
-    /// The values of the sections; `None` if missing or unreadable.
-    pub values: Option<TourSections>,
+    /// The JSON of the values of the sections, passed on as it is stored and
+    /// stored as it is given: values of newer rules must travel unchanged
+    /// through a build that cannot read them. `None` if there are none.
+    pub values: Option<String>,
 }
 
 /// A medium as the synchronisation sees it, deleted ones included.
@@ -396,7 +398,6 @@ impl Storage {
             .optional()?;
         let (name, activity, ended_at, stats_json, created_at, updated_at, deleted, sections_json) =
             raw.ok_or(StorageError::NotFound(id))?;
-        let values = sections_json.and_then(|json| serde_json::from_str(&json).ok());
         let stats = stats_json
             .map(|json| serde_json::from_str(&json))
             .transpose()
@@ -426,7 +427,7 @@ impl Storage {
             updated_at_ms: updated_at,
             deleted,
             sections: rows.collect::<Result<_, _>>()?,
-            values,
+            values: sections_json,
         })
     }
 
@@ -474,7 +475,7 @@ impl Storage {
             )));
         }
         let stats = track.stats.as_ref().map(stats_to_json).transpose()?;
-        let values = track.values.as_ref().map(sections_to_json).transpose()?;
+        let values = track.values.as_deref();
         let deleted_at = track.deleted.then_some(track.updated_at_ms);
         let tx = atomic(&mut self.conn)?;
         refuse_foreign(&tx, scope, "tracks", track.id)?;

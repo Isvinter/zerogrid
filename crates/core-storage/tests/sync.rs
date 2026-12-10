@@ -106,8 +106,13 @@ fn remote(id: Uuid, sections: &[Uuid], updated_at_ms: i64) -> SyncTrack {
             .iter()
             .map(|s| (*s, None, SegmentReason::Start))
             .collect(),
-        values: Some(values_of(sections.len())),
+        values: Some(json(&values_of(sections.len()))),
     }
+}
+
+/// Section values as they travel.
+fn json(sections: &TourSections) -> String {
+    serde_json::to_string(sections).unwrap()
 }
 
 /// Section values of a tour with `n` sections, as computed elsewhere.
@@ -385,14 +390,14 @@ fn values_travel_with_the_tour() {
     };
     a.set_tour_values(id, &values, 7, 3_000).unwrap();
     let sent = a.sync_track(id).unwrap();
-    assert_eq!(sent.values, Some(values.sections.clone()));
+    assert_eq!(sent.values, Some(json(&values.sections)));
 
     // B has them before the points are there.
     b.put_synced_track(&sent, None).unwrap();
     assert_eq!(b.segment_ids(id).unwrap(), [section]);
     assert!(b.load_track(id).unwrap().segments[0].points.is_empty());
     assert_eq!(b.track(id).unwrap().sections, Some(values.sections.clone()));
-    assert_eq!(b.sync_track(id).unwrap().values, Some(values.sections));
+    assert_eq!(b.sync_track(id).unwrap().values, sent.values);
 }
 
 #[test]
@@ -438,7 +443,7 @@ fn receiving_clears_the_checked_mark() {
     let mut theirs = remote(id, &[section], 9_000);
     let mut sections = values_of(1);
     sections.sections[0].distance_m = 999.0;
-    theirs.values = Some(sections.clone());
+    theirs.values = Some(json(&sections));
     let seen = rev(&db, SyncKind::Track, id);
     assert_eq!(
         db.put_synced_track(&theirs, Some(seen)).unwrap(),

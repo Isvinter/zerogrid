@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use core_track::{
-    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections, TourValues, Track,
-    TrackPoint, TrackStats, tour_values,
+    Activity, RulesVersion, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections,
+    TourValues, Track, TrackPoint, TrackStats, tour_values,
 };
 
 const M_PER_DEG_LAT: f64 = 111_195.08;
@@ -176,8 +176,45 @@ fn fits_checks_version_and_count() {
     let mut s = sample_sections();
     assert!(s.fits(3));
     assert!(!s.fits(2));
+    // Values of newer rules count as they are; older ones are to be computed anew.
     s.v = SECTION_RULES_VERSION + 1;
+    assert!(s.fits(3));
+    assert!(!s.fits(2));
+    s.v = SECTION_RULES_VERSION - 1;
     assert!(!s.fits(3));
+}
+
+#[test]
+fn rules_version_tells_newer_rules_also_of_values_of_another_shape() {
+    let version = |json: &str| serde_json::from_str::<RulesVersion>(json).unwrap();
+    assert!(!version(&format!("{{\"v\":{SECTION_RULES_VERSION}}}")).is_newer());
+    assert!(!version(r#"{"v":0,"sections":[]}"#).is_newer());
+    let newer = SECTION_RULES_VERSION + 1;
+    assert!(
+        version(&format!(
+            r#"{{"v":{newer},"sections":{{"other":"shape"}}}}"#
+        ))
+        .is_newer()
+    );
+    assert!(serde_json::from_str::<RulesVersion>(r#"{"v":"two"}"#).is_err());
+}
+
+#[test]
+fn values_with_a_non_finite_total_or_an_unsound_section_are_not_sound() {
+    let sound = TourValues {
+        stats: TrackStats::default(),
+        sections: sample_sections(),
+    };
+    assert!(sound.is_sound());
+    let mut v = sound.clone();
+    v.stats.avg_moving_speed_mps = f64::NAN;
+    assert!(!v.is_sound());
+    let mut v = sound.clone();
+    v.stats.max_ele_m = Some(f64::INFINITY);
+    assert!(!v.is_sound());
+    let mut v = sound;
+    v.sections.sections[1].moving_time_s = f64::NAN;
+    assert!(!v.is_sound());
 }
 
 #[test]
