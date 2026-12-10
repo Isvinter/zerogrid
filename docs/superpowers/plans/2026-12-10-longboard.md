@@ -80,7 +80,7 @@ fn longboard_has_a_stable_name_and_follows_bike() {
 
 **Interfaces:**
 - Consumes: `Activity::Longboard` (Task 1).
-- Produces: `core_routing::Profile::Longboard`, `as_str() == "longboard"`, between `RoadBike` and... in `ALL` after `Hike`'s bikes: order `RoadBike, Trekking, Mtb, Longboard, Hike, Car, Manual`; `color() == "#7cb342"`.
+- Produces: `core_routing::Profile::Longboard`, `as_str() == "longboard"`, `color() == "#7cb342"`; `ALL` in the order `RoadBike, Trekking, Mtb, Longboard, Hike, Car, Manual` (the order shown to the user is set by the UIs, see Global Constraints).
 
 - [ ] **Step 1: Failing tests**
 
