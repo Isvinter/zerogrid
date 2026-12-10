@@ -20,6 +20,7 @@ mod media;
 mod plan;
 mod search;
 mod share;
+mod stats;
 mod sync;
 mod track;
 mod transfer;
@@ -35,6 +36,10 @@ pub use plan::{
 };
 pub use search::{KnownPosition, RouteStart, SearchHit, SearchResults};
 pub use share::{ImportedRoute, RegionEntry, RegionList, RemoteRouteEntry};
+pub use stats::{
+    StatsBar, StatsMilestone, StatsQuery, StatsRecord, StatsSpan, StatsSport, StatsSums, TourStats,
+    ValuesRefreshInfo,
+};
 pub use sync::{SyncInfo, UnsyncedInfo};
 pub use track::{
     FixInput, LineVertex, RecordingInfo, RestSettings, TrackSection, TrackSummary, TrackView,

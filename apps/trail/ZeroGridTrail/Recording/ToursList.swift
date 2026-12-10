@@ -6,6 +6,8 @@ import SwiftUI
 struct ToursList: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var transfer: TransferController
+    /// Opens the page "Statistik".
+    let showStatistics: () -> Void
     /// The row that is open, by the id of its tour.
     @State private var expanded: String?
     /// The tour to delete, once the user agrees.
@@ -13,6 +15,12 @@ struct ToursList: View {
 
     var body: some View {
         List {
+            Button(action: showStatistics) {
+                Label("Statistik", systemImage: "chart.bar")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(ZGButtonStyle())
+            .accessibilityIdentifier("stats-open")
             SendNewToursButton(transfer: transfer, tracks: tracks.tracks)
             // After "Neue an Base senden" its summary already says why it stopped.
             if transfer.summaryText == nil {

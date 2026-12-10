@@ -30,6 +30,20 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Format.elevation(1210), "1.210 m")
     }
 
+    func testTotalKilometres() {
+        XCTAssertEqual(Format.totalKilometres(1200), "1,2 km")
+        XCTAssertEqual(Format.totalKilometres(0), "0,0 km")
+        XCTAssertEqual(Format.totalKilometres(99_940), "99,9 km")
+        XCTAssertEqual(Format.totalKilometres(123_456), "123 km")
+        XCTAssertEqual(Format.totalKilometres(1_640_000), "1.640 km")
+    }
+
+    func testWhole() {
+        XCTAssertEqual(Format.whole(10000), "10.000")
+        XCTAssertEqual(Format.whole(2.6), "3")
+        XCTAssertEqual(Format.whole(500), "500")
+    }
+
     func testOption() {
         XCTAssertEqual(Format.option("max_hiking_difficulty", 3), "T3")
         XCTAssertEqual(Format.option("use_hills", 0.8), "80 %")

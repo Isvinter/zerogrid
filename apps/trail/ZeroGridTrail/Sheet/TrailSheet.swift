@@ -28,7 +28,12 @@ struct TrailSheet: View {
     let trip: TripController
     /// Not observed: the page "Kartendarstellung" observes it.
     let map: MapController
+    /// Not observed: the statistics page observes it.
+    let stats: StatsController
     @State private var showingRemoteRoutes = false
+    @State private var showingStatistics = false
+    /// The tour of a record tapped on the statistics page, opened once the page is gone.
+    @State private var statisticsTour: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -60,6 +65,18 @@ struct TrailSheet: View {
         }
         .sheet(isPresented: $showingRemoteRoutes) {
             RemoteRoutesList(plan: plan)
+        }
+        // The tour opens only after the page went: opening moves this sheet to its middle step.
+        .sheet(
+            isPresented: $showingStatistics,
+            onDismiss: {
+                guard let id = statisticsTour else { return }
+                statisticsTour = nil
+                // A tour that is gone: its notice shows on the map, which the full sheet would cover.
+                if !tracks.open(id: id) { sheet.collapse() }
+            }
+        ) {
+            StatsView(stats: stats) { id in statisticsTour = id }
         }
         .onAppear {
             plan.onLoaded = {
@@ -107,10 +124,9 @@ struct TrailSheet: View {
         } else {
             SheetTabs(
                 plan: plan, regions: regions, tracks: tracks, transfer: transfer, sheet: sheet,
-                recording: recording, trip: trip, map: map
-            ) {
-                showingRemoteRoutes = true
-            }
+                recording: recording, trip: trip, map: map,
+                fromDesktop: { showingRemoteRoutes = true },
+                showStatistics: { showingStatistics = true })
         }
     }
 

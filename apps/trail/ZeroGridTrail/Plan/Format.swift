@@ -21,6 +21,24 @@ enum Format {
         metres < 1000 ? (number(metres, digits: 0), "m") : (number(metres / 1000, digits: 2), "km")
     }
 
+    /// A sum of kilometres as the statistics write it (`totalKilometres` of
+    /// the desktop): one decimal below 100 km, none from there on: "1,2 km", "1.640 km".
+    static func totalKilometres(_ metres: Double) -> String {
+        let (value, unit) = totalKilometresParts(metres)
+        return "\(value) \(unit)"
+    }
+
+    /// The number of `totalKilometres` and its unit apart: ("1,2", "km").
+    static func totalKilometresParts(_ metres: Double) -> (String, String) {
+        let kilometres = metres / 1000
+        return (number(kilometres, digits: abs(kilometres) < 100 ? 1 : 0), "km")
+    }
+
+    /// A whole number with a thousands dot, such as the steps of a ladder: "10.000".
+    static func whole(_ value: Double) -> String {
+        number(value, digits: 0)
+    }
+
     /// The numbers of `hours` and its unit apart: ("2:05", "h").
     static func hoursParts(_ seconds: Double) -> (String, String) {
         let minutes = Int((seconds / 60).rounded())

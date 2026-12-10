@@ -82,6 +82,19 @@ final class TracksController: ObservableObject {
         }
     }
 
+    /// Opens the tour of the list with this id, as `open(_:)`; the list is
+    /// read again first if it does not hold it. Without it a notice, and false.
+    @discardableResult
+    func open(id: String) -> Bool {
+        if !tracks.contains(where: { $0.id == id }) { refresh() }
+        guard let track = tracks.first(where: { $0.id == id }) else {
+            message = "Diese Tour ist nicht mehr da."
+            return false
+        }
+        open(track)
+        return true
+    }
+
     /// A tour of the account whose points are not on this iPhone yet: no
     /// line on the map, no export, no sending to Base until they are. The
     /// core tells; a synchronised tour that has no points is not missing any.
@@ -145,6 +158,8 @@ final class TracksController: ObservableObject {
             overlay?.setTrackRests(Self.rests(view))
             shareFile = try gpx(for: view)
             refresh()
+        } catch CoreError.Failed(let code, _) where code == "not_fetched_yet" {
+            message = "Die Sportart lässt sich ändern, sobald die Tour vollständig abgeglichen ist."
         } catch {
             message = "Die Sportart konnte nicht geändert werden: \(describe(error))"
         }
