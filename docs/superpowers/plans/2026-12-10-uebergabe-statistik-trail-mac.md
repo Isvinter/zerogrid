@@ -35,15 +35,25 @@ entsteht erst auf dem Mac. Deshalb zuerst `apps/trail/scripts/build-core.sh`, da
   Tests der neuen Funktionen in `crates/core-ffi` (`tour_statistics`, `refresh_tour_values`).
 - **Die reine Rechnung in Swift** (`Stats/StatsPeriods.swift`, `Stats/StatsTexts.swift`, die
   zwei neuen Funktionen in `Plan/Format.swift`): Die echten Testdateien liefen in einer
-  Wegwerf-Umgebung ohne Apple-Bibliotheken, 29 von 29 Fällen. `NumberFormatter` der Linux-
+  Wegwerf-Umgebung ohne Apple-Bibliotheken, 31 von 31 Fällen. `NumberFormatter` der Linux-
   Bibliothek rundet anders als Apples; dafür lief dort eine Kopie von `Format` mit vorgerundetem
   Wert. Das sagt also nichts über Apples `NumberFormatter`.
 - **Der Controller** (`Stats/StatsController.swift`): Die echte Testdatei lief mit XCTest von
-  Linux und mit Ersatz für die erzeugten Typen und `CoreApp`, 17 von 17 Fällen, dreimal
+  Linux und mit Ersatz für die erzeugten Typen und `CoreApp`, 18 von 18 Fällen, dreimal
   hintereinander; dazu eine Probe, in der jede Regel einzeln ausgebaut wurde und der zugehörige
   Test scheiterte.
+- **Gegen die echte Anbindung übersetzt:** Aus diesem Branch wurde unter Linux die Swift-Anbindung
+  (`outdoor_core.swift`) erzeugt. Gegen sie lassen sich die reinen Dateien (`StatsPeriods.swift`,
+  `StatsTexts.swift`, `Plan/Format.swift`), der Controller und alle vier Testdateien der
+  Unit-Tests (`StatsPeriodsTests`, `StatsTextsTests`, `StatsControllerTests`, `FormatTests`) ohne
+  Fehler übersetzen (nur Typprüfung; für `Combine` und `Activity` mit Ersatz). Falsche
+  Beschriftungen oder Optionalität an den erzeugten Typen sind damit **nicht mehr der erwartete
+  erste Fehler**.
 - **Die Schreibweise** jeder Swift-Datei von Trail mit `swiftc -parse`. Er findet Syntaxfehler,
-  aber keine Typfehler und keine falschen Namen aus SwiftUI, Charts oder der erzeugten Anbindung.
+  aber keine Typfehler und keine falschen Namen aus SwiftUI, Charts oder XCTest. **Nie
+  typgeprüft** sind deshalb `Stats/StatsView.swift`, `Stats/StatsChart.swift`, die Änderungen an
+  `ZeroGridTrailApp.swift`, `Sheet/TrailSheet.swift`, `Sheet/SheetTabs.swift`,
+  `Recording/ToursList.swift`, `Recording/TracksList.swift` und `StatsUITests.swift`.
 - **Die Kennungen** (`accessibilityIdentifier`): Jede Kennung, die `StatsUITests` sucht, kommt in
   der App vor (per Suche im Code geprüft, ohne dass ein Test lief).
 
@@ -62,16 +72,35 @@ entsteht erst auf dem Mac. Deshalb zuerst `apps/trail/scripts/build-core.sh`, da
   „Gesamt“), Kacheln, „Aktivität“ als Balken, „Sportarten“, „Persönliche Rekorde“ und
   „Meilensteine“. Ein Tipp auf einen Rekord schließt die Seite und öffnet die Tour. Trail zeigt
   keine Flüge.
-- **Nachrechnen im Hintergrund** (`Stats/StatsController.swift`): nach dem Start und nach jeder
-  Abgleichrunde, die Touren ändert. „x Touren werden noch berechnet“ verschwindet von selbst.
+- **Nachrechnen im Hintergrund** (`Stats/StatsController.swift`): nach dem Start, nach jeder
+  Abgleichrunde, die zur Ruhe kommt (nicht nur nach Runden, die Touren ändern), und nach einem
+  Wechsel des Kontos. Der Durchgang läuft mit niedriger Priorität, ohne dass etwas auf dem
+  Haupt-Thread auf ihn wartet. „x Touren werden noch berechnet“ verschwindet von selbst. Bringt
+  oder löscht eine Runde Touren, lädt die offene Seite neu, auch wenn das Nachrechnen danach
+  nichts schreibt.
+- **Während des Ladens** (Commit b77c97f): Oben links in der Leiste der Seite steht dann ein
+  Ladekreis (`stats-progress`, ein `ToolbarItem`, dessen Inhalt nur beim Laden da ist), und die
+  Zahlen darunter sind auf 40 % abgeblendet, bis die Antwort für die neue Wahl da ist.
+  „Erneut versuchen“ ist währenddessen gesperrt. Der UI-Test verlässt sich darauf, dass
+  `stats-progress` nur während des Ladens da ist: Er wartet, bis es verschwunden ist, und prüft
+  erst dann die Kachel „Touren“. Nach der abschließenden Durchsicht wurde der Test geändert (siehe
+  „Beim ersten Lauf der UI-Tests“): Er wartet auch auf die Kachel und prüft die Notiz des
+  Zeitraums davor.
+- **Leere Seite:** „Noch keine Touren …“ steht genau dann, wenn das Konto keine erste Tour, keinen
+  Rekord und keine wartende Tour hat (`StatsTexts.isEmpty`). Eine Tour ganz ohne positive Werte
+  versteckt die Zeiträume also nicht.
+- **Werteachse des Diagramms:** Die Balken werden in der angezeigten Einheit gezeichnet (Stunden,
+  Kilometer, Meter; `StatsTexts.chartValue`), damit die Achse runde Schritte bekommt. Hat kein
+  Balken einen Wert, hat die Achse keine Beschriftung.
 - **Neue Funktionen im Kern**, aufrufbar aus Swift: `tourStatistics(query:)` und
   `refreshTourValues()`.
 - **Neue Testdateien:** `ZeroGridTrailTests/StatsPeriodsTests.swift` (9 Fälle),
-  `StatsTextsTests.swift` (12), `StatsControllerTests.swift` (17), dazu zwei neue Fälle in
+  `StatsTextsTests.swift` (14), `StatsControllerTests.swift` (18), dazu zwei neue Fälle in
   `FormatTests.swift` (`testTotalKilometres`, `testWhole`); `ZeroGridTrailUITests/StatsUITests.swift`
   (`testStatisticsOfARecordedTour`, `testEmptyStatistics`).
 - **Kleine Änderungen daneben:** `TracksController.open(id:)` meldet, ob die Tour da ist (sonst
-  „Diese Tour ist nicht mehr da.“); ein Abschnitt einer noch nicht abgeglichenen Tour bekommt eine
+  „Diese Tour ist nicht mehr da.“; das Blatt geht dann nach unten, damit der Hinweis auf der Karte
+  zu sehen ist); ein Abschnitt einer noch nicht abgeglichenen Tour bekommt eine
   verständliche Meldung statt der Kennung des Kerns.
 
 ## Schritte auf dem Mac
@@ -90,24 +119,33 @@ entsteht erst auf dem Mac. Deshalb zuerst `apps/trail/scripts/build-core.sh`, da
 
 ## Worauf der erste Build am ehesten stößt
 
-Wo etwas anderes nötig ist, steht in Klammern, was zu versuchen ist.
+Wo etwas anderes nötig ist, steht in Klammern, was zu versuchen ist. Die erzeugte Anbindung ist
+gegen die Logik und die Unit-Tests schon geprüft (siehe oben); die ersten Fehler sind in den nie
+typgeprüften Dateien zu erwarten.
 
-- **Die erzeugte Anbindung** (`apps/trail/Generated/outdoor_core.swift`): Die Tests und
-  `StatsPeriods.query` rufen die Initialisierer der Typen `StatsQuery`, `StatsBar` und der
-  Antwort mit Beschriftungen in der Reihenfolge der Felder auf, in camelCase (`distanceM`,
-  `firstTourMs`, …), und nehmen an, welche Felder optional sind. Weichen Namen, Reihenfolge oder
-  Optionalität ab, meldet der Übersetzer es in `StatsPeriods.swift`, `StatsController.swift`,
-  `StatsView.swift` und den drei Testdateien. (Die Namen an den Feldern der Typen in
-  `crates/core-ffi/src/stats.rs` abgleichen; die Zahlen der Summen sind als `UInt32` angenommen.)
-- **Swift Charts** (`Stats/StatsChart.swift`): `AxisMarks(values:)` mit Zeichenketten,
-  `AxisMarks(position: .leading, values: .automatic(desiredCount: 3))`, `AxisValueLabel { … }`,
+- **Swift Charts** (`Stats/StatsChart.swift`): `AxisMarks(values: [String])` mit Zeichenketten,
+  `AxisMarks(position: .leading, values: .automatic(desiredCount: 3))`,
+  `AxisValueLabel { if let … }` (ein `if` im Inhalt der Beschriftung),
   `AxisGridLine().foregroundStyle(_:)`, `BarMark(x:y:)` mit einer Zeichenkette als Rubrik,
   `.cornerRadius(_:)` und `value.as(String.self)`. In `ProfileChart.swift` stehen schon
   `AreaMark`, `LineMark` und `RuleMark`; die Achsenaufrufe hier sind neu. Meldet der Übersetzer
   einen Typfehler an einer Achse, die Achse einfacher schreiben (`AxisMarks()` ohne Werte) und
   das notieren.
-- **`Grid` und `GridRow`** in `Stats/StatsView.swift` für die vier Kacheln. Gibt es Probleme,
-  genügen zwei `HStack` in einem `VStack`.
+- **`Grid` und `GridRow`** in `Stats/StatsView.swift` für die vier Kacheln, mit der lokalen
+  Hilfsfunktion `before { … }` (ein Abschluss, der in `tiles` vor dem `Grid` steht und in den
+  `GridRow` aufgerufen wird). Gibt es Probleme, genügen zwei `HStack` in einem `VStack`, oder die
+  Notizen vorher in eigene `let` ziehen.
+- **`Self.day`** in `StatsView.swift`: eine statische Funktion der Ansicht (die am Haupt-Thread
+  hängt), übergeben als `(Int64) -> String` an `StatsTexts.recordName` und
+  `StatsTexts.milestoneReached`. (Falls Swift das ablehnt: `{ Self.day($0) }` übergeben.)
+- **Das bedingte `ToolbarItem`** in `StatsView.swift`: `ToolbarItem` mit einem `if stats.loading`
+  im Inhalt. (Falls das nicht geht: `ProgressView().opacity(stats.loading ? 1 : 0)` und die
+  Kennung nur beim Laden setzen, dann aber den UI-Test anpassen, der auf das Verschwinden von
+  `stats-progress` wartet.)
+- **`StatsControllerTests`:** In mehreren Tests steht `FakeStatsCore(stats(1))` vor
+  `let stats = controller(core)`; der lokale Name `stats` verdeckt die Hilfsfunktion `stats(_:)`
+  erst ab seiner Zeile. Unter Linux übersetzt das; beanstandet Xcode es, `self.stats(1)`
+  schreiben.
 - **Mehrere `.sheet` an einer Kette** (`Sheet/TrailSheet.swift`): Neben den Blättern der
   Medien kommt `.sheet(isPresented: $showingStatistics, onDismiss:)` dazu. Öffnet sich die Seite
   nicht oder erscheint ein anderes Blatt, die Seite in eine eigene Hilfsansicht mit eigenem
@@ -131,12 +169,16 @@ Wo etwas anderes nötig ist, steht in Klammern, was zu versuchen ist.
   bei „4 Wochen“ oder beim Jahr, ohne dass die App falsch ist; „Gesamt“ steht zuerst und ist
   davon unabhängig.
 - Der Test liest die Zahl der Touren aus der zusammengefassten Beschriftung der Kachel
-  (`stats-tile-tours`, Muster `^Touren\W+1…`). Trennt Apple die Teile anders, ist das Muster
-  anzupassen.
-- Vor dem Tipp auf den Rekord wischt der Test auf `stats-scroll` nach oben, solange der Rekord nicht
-  erreichbar ist. Liegt er schon im Bild, entfällt das.
-- Das Blatt in der halben Stufe ist kleiner als der Bildschirm (siehe die Ergebnisse der UI-Runde):
-  Liegt „Statistik“ in der Liste zu nah am Rand, vorher das Blatt hochziehen.
+  (`stats-tile-tours`, Muster `^Touren\W+1…`), zum Beispiel „Touren, 1, 2025: 0“. Nach dem
+  Wechsel des Zeitraums steht die 1 schon vorher da; deshalb prüft er zusätzlich die Notiz des
+  Zeitraums davor: beim Jahr „<Vorjahr>:“, bei „4 Wochen“ „davor:“, bei „Gesamt“ gar keinen
+  Doppelpunkt. Trennt Apple die Teile anders, ist das Muster anzupassen.
+- Der Rekord „Längste Tour“ muss da sein, mit dem Wert „… · yyyy-MM-dd HH:mm Wandern“ (der Name,
+  den die Aufnahme bekommt); nach dem Tipp darauf muss `track-title` erscheinen. Der Spaziergang
+  der Aufnahme dauert 8 s; er muss nach den Filtern des Kerns noch eine Distanz über 0 haben,
+  sonst gibt es keinen Rekord.
+- Vor dem Tipp auf den Rekord schiebt der Test den Inhalt mit `revealInSheet` hoch, bis der
+  Rekord im Bild ist (wie in den anderen UI-Tests). Liegt er schon im Bild, entfällt das.
 
 ## Prüfliste am Gerät
 
@@ -172,11 +214,29 @@ sehen war), in `docs/superpowers/plans/2026-12-10-ergebnis-statistik-trail-mac.m
 9. **Flüssigkeit.** Das Öffnen der Seite und das Umschalten ruckeln mit allen echten Touren nicht
    spürbar; der Akku ist nach dem Nachrechnen nicht auffällig leer.
    - Ergebnis:
-10. **Ruhe nach dem Start.** Nach dem Start der App mit Konto kommt der Abgleich zur Ruhe: Es
-    laufen höchstens zwei Nachrechnen-Durchgänge hintereinander, keine endlose Folge. Zu sehen
-    ist das an „x Touren werden noch berechnet“ (verschwindet und kommt nicht wieder) und daran,
-    dass der Abgleich nach einigen Sekunden nicht erneut anläuft (Xcode-Konsole oder die
-    Anzeige des Abgleichs in den Einstellungen).
+10. **Ruhe nach dem Start.** Nach dem Start der App mit Konto kommt alles zur Ruhe: Die Zeile
+    „x Touren werden noch berechnet“ verschwindet und kommt nicht wieder, und der Abgleich läuft
+    nach einigen Sekunden nicht erneut an (Xcode-Konsole oder die Anzeige des Abgleichs in den
+    Einstellungen). Drei Nachrechnen-Durchgänge nach einem Start mit veralteten Touren sind
+    normal; eine endlose Folge nicht.
+    - Ergebnis:
+11. **Werteachse.** Bei Zeit, Distanz und Aufstieg stehen an der Achse runde Werte („1:00 h“,
+    „10,0 km“, „500 m“); ein Zeitraum ohne Touren (etwa ein leeres Jahr) zeigt keine Beschriftung
+    an der Werteachse, auch nicht mehrmals „0:00 h“.
+    - Ergebnis:
+12. **Abblenden.** Beim Wechsel des Zeitraums und beim stillen Neuladen (nach dem Nachrechnen oder
+    einem Abgleich) flackern die abgeblendeten Zahlen nicht störend.
+    - Ergebnis:
+13. **Leeres Konto.** Mit einem Konto ohne Touren (nur Testkonto) steht „Noch keine Touren …“;
+    die Seite zeigt nichts vom vorigen Konto.
+    - Ergebnis:
+14. **Tour ohne Punkte.** Der Rekord einer Tour, deren Punkte noch nicht vom Server geholt sind:
+    Der Tipp darauf schließt die Seite; die Tour öffnet sich (ohne Linie) oder ein verständlicher
+    Hinweis ist zu sehen. Bleibt das Blatt oben stehen, ohne dass etwas zu sehen ist, das notieren
+    (ein Fehler beim Öffnen steht auf der Karte, die das Blatt verdeckt).
+    - Ergebnis:
+15. **Kacheln und Monate.** Von den vier Kacheln sind die beiden einer Reihe gleich hoch; auf einem kleinen
+    iPhone (etwa SE oder mini) stehen beim Jahr alle 12 Monatsnamen lesbar unter den Balken.
     - Ergebnis:
 
 ## Danach
