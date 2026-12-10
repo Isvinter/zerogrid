@@ -1,15 +1,18 @@
 import SwiftUI
 
-/// The state of a tour at Base; only with pairing. In the tour (`detail`) an
-/// incomplete one says how many photos or notes Base did not take.
+/// The state of a tour at Base; only with pairing, and for a tour an account
+/// synchronises only what a direct send left behind (`SendRule`). In the tour
+/// (`detail`) an incomplete one says how many photos or notes Base did not take.
 struct TransferStatusLabel: View {
     @ObservedObject var transfer: TransferController
     let trackId: String
+    /// `TrackSummary.sync` of the tour.
+    var sync = ""
     var detail = false
 
     var body: some View {
-        if transfer.base != nil {
-            let info = transfer.states[trackId]
+        let info = transfer.states[trackId]
+        if transfer.base != nil, SendRule.showsStatus(info?.status, sync: sync) {
             Label(TransferMessages.status(info, detail: detail), systemImage: Self.icon(info?.status))
                 .font(.footnote)
                 .foregroundStyle(Self.attention(info?.status) ? Color.orange : Color.secondary)
@@ -65,7 +68,8 @@ struct SendProgressView: View {
 }
 
 /// "An Base senden" in the tour, above "Tour exportieren"; while it is sent, its progress.
-/// Without pairing the scanner opens; the tour is sent with the next tap.
+/// Without pairing the scanner opens; the tour is sent with the next tap. For a tour an
+/// account synchronises it is the side path "Direkt an Base senden", only with a pairing.
 struct SendTourButton: View {
     @ObservedObject var transfer: TransferController
     let track: TrackSummary
@@ -76,22 +80,22 @@ struct SendTourButton: View {
         VStack(alignment: .leading, spacing: 6) {
             if transfer.sendingTrack == track.id {
                 SendProgressView(transfer: transfer)
-            } else {
+            } else if SendRule.sendsFromTour(sync: track.sync, paired: transfer.base != nil) {
                 Button {
                     transfer.sendTapped(track)
                 } label: {
-                    Text("An Base senden")
+                    Text(SendRule.title(sync: track.sync))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
-                .buttonStyle(ZGButtonStyle(.primary))
+                .buttonStyle(ZGButtonStyle(SendRule.isMainAction(sync: track.sync) ? .primary : .neutral))
                 // Once paired the row of the list gave it 44 pt and the button gave way; it keeps its 56.
                 .fixedSize(horizontal: false, vertical: true)
                 .disabled(transfer.sendLocked || blocked)
                 .accessibilityIdentifier("tour-send")
             }
-            TransferStatusLabel(transfer: transfer, trackId: track.id, detail: true)
+            TransferStatusLabel(transfer: transfer, trackId: track.id, sync: track.sync, detail: true)
             TransferMessageLine(transfer: transfer)
         }
     }
@@ -124,20 +128,24 @@ struct TransferMessageLine: View {
 }
 
 /// "Neue an Base senden (n)" above the tracks, only with pairing and something to send;
-/// while sending, its progress; afterwards, what came of it.
+/// while sending, its progress; afterwards, what came of it. Tours an account
+/// synchronises do not count: with an account the button is usually gone.
 struct SendNewToursButton: View {
     @ObservedObject var transfer: TransferController
     let tracks: [TrackSummary]
 
     var body: some View {
         if transfer.base != nil {
+            let batch = tracks.filter {
+                SendRule.counts(inBatch: transfer.states[$0.id]?.inBatch == true, sync: $0.sync)
+            }
             if transfer.sendingBatch {
                 SendProgressView(transfer: transfer)
-            } else if transfer.batchCount > 0 {
+            } else if !batch.isEmpty {
                 Button {
-                    Task { await transfer.sendNew(tracks) }
+                    Task { await transfer.sendNew(batch) }
                 } label: {
-                    Text("Neue an Base senden (\(transfer.batchCount))")
+                    Text("Neue an Base senden (\(batch.count))")
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44)

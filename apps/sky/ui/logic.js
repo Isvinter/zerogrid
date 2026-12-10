@@ -126,7 +126,27 @@ const SkyLogic = (() => {
     return next;
   }
 
-  return { bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, rowValues, resetPage };
+  // The states a direct send to Base leaves behind that still say something
+  // about a flight the account synchronises.
+  const SEND_STATES_KEPT = ["sent", "confirm_in_base", "deleted_in_base"];
+
+  /**
+   * What of the direct send to Base a flight shows. `syncState`: its mark of the
+   * synchronisation, undefined without an account. A flight the account
+   * synchronises reaches Base through the server: it is not "nicht gesendet", it
+   * does not count for "Neue an Base senden", and the send is a side path. Sky
+   * knows that the server has a flight, not whether Base fetched it.
+   */
+  function sendView(transfer, syncState) {
+    const synced = syncState !== undefined && syncState !== "not_synced";
+    return {
+      showStatus: !synced || SEND_STATES_KEPT.includes(transfer.status),
+      inBatch: Boolean(transfer.in_batch) && !synced,
+      title: synced ? "Direkt an Base senden" : "An Base senden",
+    };
+  }
+
+  return { bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, rowValues, resetPage, sendView };
 })();
 
 if (typeof module !== "undefined") module.exports = SkyLogic;

@@ -810,6 +810,14 @@ Konsequenzen schon jetzt:
 > `docs/superpowers/specs/2026-12-09-server-dauerbetrieb-vpn-design.md`, Ergebnis
 > `docs/superpowers/plans/2026-12-09-ergebnis-server-vpn.md`. Kein Code des Servers oder der
 > Apps hat sich geändert.
+>
+> **Stand (2026-12-10, mit Konto zählt der Abgleich):** In Trail und Sky zeigt ein Eintrag, den
+> ein Konto mit dem Server abgleicht, kein „nicht gesendet“ mehr und zählt nicht für „Neue an Base
+> senden“. Das direkte Senden bleibt als neutraler Nebenweg „Direkt an Base senden“ (Trail: in der
+> Tour, Sky: in der Zeile des Flugs), nur bei Kopplung. Base, Server und Protokoll sind
+> unverändert. Am 2026-12-10 am Mac gebaut und am iPhone mit Konto und Kopplung geprüft: alles
+> bestanden. Entwurf und Ergebnis:
+> `docs/superpowers/specs/2026-12-09-abgleich-statt-senden-design.md`.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

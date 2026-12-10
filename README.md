@@ -460,7 +460,9 @@ früheren Einträge, Fotos und Notizen, wie beim erneuten Import. **Nein** läss
 „● verbunden · <Adresse>“ mit **Verbindung aufheben** (zweimal tippen; nicht während des Sendens
 und nicht im Flug). Aufheben beendet nur das Senden: Die Adresse bleibt, die Karte zeigt dann
 „◐ nur Karten – zum Senden den QR-Code in Base scannen“. Auf der Seite **Flüge** sendet
-**Neue an Base senden (n)** alle Flüge mit erkanntem Start, die noch nicht gesendet sind; ohne Kopplung
+**Neue an Base senden (n)** alle Flüge mit erkanntem Start, die noch nicht gesendet sind (Flüge, die ein
+Konto mit dem Server abgleicht, zählen nicht dazu und zeigen kein „nicht gesendet“; ihr Knopf in der
+Zeile heißt „Direkt an Base senden“, und mit Konto verschwindet der Sammelknopf, solange nichts wartet); ohne Kopplung
 heißt der Knopf „Mit Base koppeln“ und führt zu „Verbindungen“. **An Base senden** sendet einen
 Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (dann fragt
 Base wieder). Bei jedem Flug steht, ob er „nicht gesendet“, „gesendet“, „In Base bestätigen“
@@ -1310,6 +1312,13 @@ Sendens) beendet das Senden; Adresse, Karten und Routen bleiben.
   noch nicht gesendet sind oder seit dem Senden Neues haben. Eine Tour mit offener Rückfrage
   nimmt es nur mit, wenn sie seit der Frage Neues hat. In Base gelöschte Touren überspringt es.
   Danach steht eine Zusammenfassung da, etwa „3 gesendet · 1 in Base bestätigen“.
+- **Mit Konto zählt der Abgleich:** Eine Tour, die ein Konto mit dem Server abgleicht, kommt
+  von selbst zu Base. Sie zeigt nur das Zeichen des Abgleichs (nicht mehr „nicht gesendet“ oder
+  „Neues seit dem Senden“), zählt nicht für „Neue an Base senden“ (der Knopf erscheint nur,
+  solange es Touren ohne Abgleich gibt) und hat in der Liste kein „An Base senden“. In der Tour
+  selbst bleibt, wenn Trail gekoppelt ist, der Nebenweg **„Direkt an Base senden“** für den
+  Betrieb ohne Server. Trail weiß, dass eine Tour am Server liegt, nicht, ob Base sie schon
+  geholt hat.
 - **Während des Sendens** zeigt Trail die Phase („Wird mit Base abgeglichen …“, „Paket wird
   gebaut …“, „Wird gesendet … 42 %“, „Base importiert …“) und „Abbrechen“. Der Bildschirm bleibt
   an. Im Hintergrund nutzt Trail die Zeit, die iOS gewährt, und pausiert dann. Eine
