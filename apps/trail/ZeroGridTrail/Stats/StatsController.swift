@@ -151,6 +151,12 @@ final class StatsController: ObservableObject {
         runRefresh()
     }
 
+    /// A sync round brought, changed or deleted tours: the open page shows
+    /// them, also when the recompute pass after the round writes nothing.
+    func toursChanged() {
+        if open { load() }
+    }
+
     // MARK: - Loading
 
     /// The year of the account's first tour, as far as an answer told it.
@@ -205,13 +211,13 @@ final class StatsController: ObservableObject {
 
     // MARK: - Recomputing
 
+    /// The pass runs detached at low priority; nothing on the main actor waits
+    /// for it, so that it does not lift its priority.
     private func runRefresh() {
         let refresh = refresh
-        Task { [weak self] in
-            let result = await Task.detached(priority: .utility) {
-                Result { try refresh() }
-            }.value
-            self?.refreshed(result)
+        Task.detached(priority: .utility) { [weak self] in
+            let result = Result { try refresh() }
+            await self?.refreshed(result)
         }
     }
 

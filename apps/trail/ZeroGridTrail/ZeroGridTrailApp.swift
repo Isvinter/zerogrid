@@ -203,9 +203,11 @@ private struct RootView: View {
             }
             // What a round took from the server shows in the lists, in the tour looked at and
             // in the planner; the signs of the tours and routes follow each round.
+            // The recompute pass follows from `onSettled`, which the core tells right before
+            // the tours of a round; the open statistics page shows them in any case.
             sync.onToursChanged = { [weak tracks, weak stats] ids in
                 tracks?.toursSynced(ids)
-                stats?.valuesMayBeStale()
+                stats?.toursChanged()
             }
             sync.onRoutesChanged = { [weak plan] ids in plan?.routesSynced(ids) }
             sync.onSettled = { [weak tracks, weak plan, weak stats] in

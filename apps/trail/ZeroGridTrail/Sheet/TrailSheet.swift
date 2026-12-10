@@ -72,7 +72,8 @@ struct TrailSheet: View {
             onDismiss: {
                 guard let id = statisticsTour else { return }
                 statisticsTour = nil
-                tracks.open(id: id)
+                // A tour that is gone: its notice shows on the map, which the full sheet would cover.
+                if !tracks.open(id: id) { sheet.collapse() }
             }
         ) {
             StatsView(stats: stats) { id in statisticsTour = id }

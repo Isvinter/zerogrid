@@ -16,12 +16,15 @@ struct StatsChart: View {
         let id: Int
         /// The bar's place as a category, so that each bar has its own slot.
         let key: String
+        /// In the unit shown (`StatsTexts.chartValue`).
         let value: Double
     }
 
     private var items: [Item] {
         bars.enumerated().map { entry in
-            Item(id: entry.offset, key: String(entry.offset), value: StatsTexts.barValue(entry.element, metric: metric))
+            Item(
+                id: entry.offset, key: String(entry.offset),
+                value: StatsTexts.chartValue(entry.element, metric: metric))
         }
     }
 
@@ -34,6 +37,8 @@ struct StatsChart: View {
 
     var body: some View {
         let items = items
+        // Without any value the axis would only repeat its zero: no labels then.
+        let labelled = items.contains { $0.value > 0 }
         Chart {
             ForEach(items) { item in
                 BarMark(x: .value("Zeitraum", item.key), y: .value(metric.title, item.value))
@@ -58,8 +63,8 @@ struct StatsChart: View {
                 AxisGridLine()
                     .foregroundStyle(ZG.Color.line)
                 AxisValueLabel {
-                    if let amount = value.as(Double.self) {
-                        Text(axisText(amount))
+                    if labelled, let amount = value.as(Double.self) {
+                        Text(StatsTexts.axisText(amount, metric: metric))
                             .font(.system(size: ZG.FontSize.label))
                             .foregroundStyle(ZG.Color.muted)
                     }
@@ -71,15 +76,6 @@ struct StatsChart: View {
         .accessibilityIdentifier("stats-chart")
         .accessibilityLabel("Balkendiagramm der Aktivität")
         .accessibilityValue(filledText(items))
-    }
-
-    /// A step of the value axis in the unit of the measure.
-    private func axisText(_ value: Double) -> String {
-        switch metric {
-        case .time: Format.hours(value)
-        case .distance: Format.totalKilometres(value)
-        case .ascent: Format.elevation(value)
-        }
     }
 
     /// "3 Balken mit Wert": how many bars have anything, for VoiceOver and the tests.

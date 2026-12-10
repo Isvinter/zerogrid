@@ -34,6 +34,32 @@ final class StatsTextsTests: XCTestCase {
         XCTAssertEqual(StatsTexts.barText(bar, metric: .ascent), "800 m")
     }
 
+    func testChartValueIsInTheUnitShown() {
+        let bar = StatsBar(movingS: 5400, distanceM: 12500, ascentM: 800)
+        XCTAssertEqual(StatsTexts.chartValue(bar, metric: .time), 1.5)
+        XCTAssertEqual(StatsTexts.chartValue(bar, metric: .distance), 12.5)
+        XCTAssertEqual(StatsTexts.chartValue(bar, metric: .ascent), 800)
+        // A step of the value axis, in the same unit.
+        XCTAssertEqual(StatsTexts.axisText(1.5, metric: .time), "1:30 h")
+        XCTAssertEqual(StatsTexts.axisText(2, metric: .time), "2:00 h")
+        XCTAssertEqual(StatsTexts.axisText(12.5, metric: .distance), "12,5 km")
+        XCTAssertEqual(StatsTexts.axisText(400, metric: .ascent), "400 m")
+    }
+
+    func testEmptyOnlyWithoutAnyTour() {
+        let none = StatsSums(distanceM: 0, ascentM: 0, descentM: 0, movingS: 0, pauseS: 0, tours: 0)
+        func stats(firstTourMs: Int64? = nil, records: [StatsRecord] = [], waiting: UInt32 = 0) -> TourStats {
+            TourStats(
+                sums: none, previous: nil, sports: [], bars: [], records: records, milestones: [], waiting: waiting,
+                firstTourMs: firstTourMs)
+        }
+        XCTAssertTrue(StatsTexts.isEmpty(stats()))
+        // A tour without any positive value still has a start: the page shows its periods.
+        XCTAssertFalse(StatsTexts.isEmpty(stats(firstTourMs: 1_700_000_000_000)))
+        XCTAssertFalse(StatsTexts.isEmpty(stats(records: [record("longest_tour", value: 12353)])))
+        XCTAssertFalse(StatsTexts.isEmpty(stats(waiting: 2)))
+    }
+
     func testSportFacts() {
         let row = StatsSport(activity: "bike", distanceM: 123_456, ascentM: 1210, descentM: 1180, movingS: 7500)
         XCTAssertEqual(StatsTexts.sportFacts(row), "2:05 h · 123 km · ↑ 1.210 m · ↓ 1.180 m")

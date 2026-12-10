@@ -386,6 +386,24 @@ final class StatsControllerTests: XCTestCase {
         XCTAssertEqual(core.queries.count, 2)
     }
 
+    /// A sync round brought or deleted tours: the open page loads again, without a pass.
+    func testToursChangedReloadsTheOpenPage() async {
+        let core = FakeStatsCore(stats(1))
+        let stats = controller(core)
+        stats.appeared()
+        await wait("shown") { stats.shown != nil }
+        core.fallback = self.stats(2)
+        stats.toursChanged()
+        await wait("reloaded") { stats.shown?.sums.tours == 2 }
+        XCTAssertEqual(core.queries.count, 2)
+        XCTAssertEqual(core.refreshes, 0, "no recompute pass")
+        // A closed page does not load.
+        stats.disappeared()
+        stats.toursChanged()
+        await settle()
+        XCTAssertEqual(core.queries.count, 2)
+    }
+
     func testARefreshFailureShowsNothing() async {
         let core = FakeStatsCore(stats(1))
         core.refreshResult = .failure(CoreError.Failed(code: "x", message: "kaputt"))

@@ -36,7 +36,6 @@ struct StatsView: View {
                 }
                 .padding(ZG.Space.s4)
             }
-            .accessibilityIdentifier("stats-scroll")
             .background(ZG.Color.ground.ignoresSafeArea())
             .navigationTitle("Statistik")
             .navigationBarTitleDisplayMode(.inline)
@@ -67,7 +66,7 @@ struct StatsView: View {
     /// Nothing of an answer shows unless the controller holds one (`shown`):
     /// before it only the progress, the error or the empty state.
     @ViewBuilder private var content: some View {
-        if let shown = stats.shown, Self.isEmpty(shown) {
+        if let shown = stats.shown, StatsTexts.isEmpty(shown) {
             Text("Noch keine Touren. Zeichne eine Tour auf, dann erscheint hier deine Statistik.")
                 .font(.system(size: ZG.FontSize.body))
                 .foregroundStyle(ZG.Color.muted)
@@ -98,12 +97,6 @@ struct StatsView: View {
                     .padding(.vertical, ZG.Space.s4)
             }
         }
-    }
-
-    /// No tour counted at all: the records are always over everything, and
-    /// none waits for its values.
-    private static func isEmpty(_ shown: TourStats) -> Bool {
-        shown.records.isEmpty && shown.waiting == 0
     }
 
     private static func failureText(_ failure: String) -> String {

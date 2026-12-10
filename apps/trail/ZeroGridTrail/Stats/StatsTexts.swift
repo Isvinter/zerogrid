@@ -26,6 +26,33 @@ enum StatsTexts {
         }
     }
 
+    /// The height a bar is drawn with, in the unit the page shows: hours,
+    /// kilometres or metres, so that the steps of the value axis are round
+    /// numbers of that unit. A conversion for drawing, not a statistic.
+    static func chartValue(_ bar: StatsBar, metric: StatsMetric) -> Double {
+        switch metric {
+        case .time: bar.movingS / 3600
+        case .distance: bar.distanceM / 1000
+        case .ascent: bar.ascentM
+        }
+    }
+
+    /// A step of the value axis, given in the unit of `chartValue`: "1:30 h", "12,5 km", "400 m".
+    static func axisText(_ value: Double, metric: StatsMetric) -> String {
+        switch metric {
+        case .time: Format.hours(value * 3600)
+        case .distance: Format.totalKilometres(value * 1000)
+        case .ascent: Format.elevation(value)
+        }
+    }
+
+    /// The page has nothing to show: the account has no tour at all (no first
+    /// tour, no record) and none waits for its values. A tour without any
+    /// positive value still counts, so that the periods stay to choose.
+    static func isEmpty(_ stats: TourStats) -> Bool {
+        stats.firstTourMs == nil && stats.records.isEmpty && stats.waiting == 0
+    }
+
     /// The value of a bar as text, for the accessibility value.
     static func barText(_ bar: StatsBar, metric: StatsMetric) -> String {
         let value = barValue(bar, metric: metric)
