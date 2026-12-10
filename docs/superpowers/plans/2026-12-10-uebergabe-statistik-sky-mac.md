@@ -61,6 +61,9 @@ durch ist. Gemerged wird erst danach.
   gleich sind. Das erste Öffnen nach einem Start der App liest alle Dateien einmal; auf der Platte
   wird nichts abgelegt.
 - **Laufende Aufzeichnung:** Sie zählt mit dem Stand ihrer Datei.
+- **Fremde Aufzeichnung ohne Start:** Eine Datei, die über das Konto kam und nicht von Sky
+  geschrieben wurde, zählt mit ihrer ganzen Länge, wenn in ihr kein Start erkannt wird; nur Skys
+  eigener Vermerk „ohne erkannten Start“ nimmt eine Datei heraus.
 - **Rekord tippen:** führt zurück zur Flugliste und klappt diesen Flug auf.
 
 ## Schritte am Mac
@@ -76,8 +79,9 @@ cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TE
 # als Update über die installierte App von main installieren (Daten bleiben)
 ```
 
-Erwartet im Selbsttest (mit `VARIO_SMOKE_RUN_S=30`): `stats page: open=true …` mit beiden
-Pflichtzeilen, `stats year: … records=4 …`, `stats late answer: period=all bars=1`,
+Erwartet im Selbsttest (mit `VARIO_SMOKE_RUN_S=30`): `stats page: vario=stopped open=true …` mit
+beiden Pflichtzeilen (die Statistik stoppt das Vario nicht; gestoppt hat es schon die Prüfung der
+Flugliste davor), `stats year: … records=4 …`, `stats late answer: period=all bars=1`,
 `stats failure: message=Statistik konnte nicht geladen werden: Testfehler body=hidden …`,
 `stats empty state: empty=visible text=Noch keine Flüge mit erkanntem Start. body=hidden`,
 `stats metric: …`, `stats step: back=true next=true`, `stats record: page=true open row=…`,
@@ -91,15 +95,18 @@ Ergebnisse nach `docs/superpowers/plans/2026-12-10-ergebnis-statistik-sky-mac.md
 1. **„Flüge“ → „Statistik“** öffnet die Seite; „‹ Flüge“ und der Reiter „Flüge“ führen zur Liste
    zurück.
 2. **Zahlen gegen die Flugliste:** Zahl der Flüge und Flugzeit bei „Gesamt“ mit der Flugliste
-   vergleichen (nur Flüge mit erkanntem Start; doppelte Aufzeichnungen zählen einmal).
+   vergleichen (nur Flüge mit erkanntem Start; doppelte Aufzeichnungen zählen einmal). Kleine
+   Abweichungen der Flugzeit zur Liste sind zu erwarten: Die Liste zeigt den ersten bis letzten Fix,
+   die Statistik den erkannten Start bis zur Landung (der Rest am Ende fällt weg).
 3. **Mit Base vergleichen:** Flüge und Flugzeit des laufenden Jahres ohne Startwert und ohne von
    Hand eingetragene Flüge; kleine Abweichungen der Flugzeit sind möglich (Base kennt das Gelände
    und von Hand geänderte Zeiten).
 4. **Bedienelemente:** Zeitraum umschalten, Jahr zurück und vor, Messgröße umschalten.
 5. **Rekord tippen:** die Liste zeigt den Flug aufgeklappt.
 6. **Aussehen:** hell und dunkel lesbar; Tippflächen mit Handschuh treffbar.
-7. **Während das Vario läuft:** die Seite öffnet sich, der laufende Flug zählt mit seinem Stand, der
-   Ton setzt nicht aus.
+7. **Während das Vario läuft:** die Seite öffnet sich, der laufende Flug zählt mit dem Stand beim
+   Öffnen der Seite (sie zieht während des Flugs nicht von selbst nach; erneut öffnen oder den
+   Zeitraum wechseln liest den neuen Stand), der Ton setzt nicht aus.
 8. **Nach einem Abgleich**, der einen Flug bringt oder löscht: die Statistik zieht nach.
 9. **Alle echten Flüge:** Öffnen der Seite beim ersten Mal nach dem Start kurz, danach ohne
    spürbare Wartezeit.
@@ -109,3 +116,5 @@ Ergebnisse nach `docs/superpowers/plans/2026-12-10-ergebnis-statistik-sky-mac.md
 12. **Früheres Jahr:** sobald es Flüge aus zwei Jahren gibt, mit „‹“ zum früheren Jahr gehen (Balken,
     Zahlen, Vorjahr unter den Kacheln). Gibt es noch keine, hier vermerken, dass es sich noch nicht
     prüfen lässt.
+13. **Tipp auf einen Balken:** zeigt auf dem iPhone keinen Wert (der Wert steht nur als Titel beim
+    Überfahren mit der Maus). Vermerken, was man sieht und ob der Wert fehlt.

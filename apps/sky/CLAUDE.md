@@ -269,7 +269,15 @@ Rekord geht zur Flugliste zurück und klappt diesen Flug auf (gibt es ihn nicht 
 nicht mehr da.“). Der Selbsttest prüft das in den Zeilen `stats page`, `stats year`, `stats late
 answer`, `stats failure`, `stats empty state`, `stats metric`, `stats step`, `stats record`,
 `stats missing flight` und `stats errors`; späte Antwort, Fehler und leerer Zustand werden über die
-Prüfstelle `statsCall` in `app.js` erzwungen. Mit `VARIO_SMOKE_RUN_S=30` sinkt der simulierte Flug
+Prüfstelle `statsCall` in `app.js` erzwungen. Der Schritt stoppt das Vario nicht selbst und
+nennt in `stats page: vario=…`, ob es noch läuft; in jedem Lauf, in dem er vorkommt (ohne
+`VARIO_SMOKE_SHARE`, `_SERVER`, `_PAIR`, `_ACCOUNT`, `_OPENAIP`), hat die Prüfung der Flugliste
+davor schon „Stopp“ gedrückt (`vario=stopped`): Die Statistik liest dann die fertige Datei, und
+auch die Zeilen des Schlussberichts (`glide/wind/landing`, `flight phase`, `assist`,
+`airspace warning`) beschreiben in diesen Läufen das gestoppte Vario, schon vor der Statistik.
+Eine Datei, die über das Konto kam und nicht von Sky geschrieben wurde, zählt mit ihrer ganzen
+Länge, wenn in ihr kein Start erkannt wird; nur Skys Vermerk „ohne erkannten Start“ nimmt eine
+Datei heraus. Mit `VARIO_SMOKE_RUN_S=30` sinkt der simulierte Flug
 nur (4 Rekorde, kein „Bestes Steigen“), mit `VARIO_SMOKE_RUN_S=200` erscheinen alle 5.
 Auf der Karte ist die eigene Position ein runder Punkt mit einem Kegel in Richtung des Kurses über
 Grund; ohne Kurs gibt es keinen Kegel (`FlightMap.markerState()` für den Selbsttest).
