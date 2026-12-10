@@ -526,12 +526,52 @@ fn check_stats(window: &tauri::WebviewWindow) {
             " ladders=" + document.querySelectorAll("#stats-milestones > li").length +
             " empty=" + visible(el("stats-empty")) +
             (visible(el("stats-message")) ? " message=" + text("stats-message") : ""));
-          // Two periods at once: the answer to the first must not overwrite the second.
+          const seen = (id) => (visible(el(id)) ? "visible" : "hidden");
+          const seam = typeof statsCall === "function";
+          const real = seam ? statsCall : null;
+          // Two periods at once, the answer to the first held back until the second is
+          // shown: the late one must not overwrite it.
+          let release = () => {};
+          if (seam) {
+            const held = new Promise((done) => { release = done; });
+            statsCall = async (query) => {
+              if (query.bars.length === 28) await held;
+              return real(query);
+            };
+          }
           await press("stats-period-weeks");
           await press("stats-period-all");
-          await wait(1500);
+          await wait(1000);
+          release();
+          await wait(1000);
           lines.push("stats late answer: period=" + selected("stats-period").replace("stats-period-", "") +
-            " bars=" + columns());
+            " bars=" + columns() + (seam ? "" : " (no seam)"));
+          if (seam) {
+            // A load that fails: no old numbers under the message.
+            statsCall = () => Promise.reject("Testfehler");
+            await press("stats-period-all");
+            await wait(500);
+            lines.push("stats failure: message=" + text("stats-message") + " body=" + seen("stats-body") +
+              " empty=" + seen("stats-empty"));
+            // An answer without a counted flight, in the real shape.
+            statsCall = async (query) => ({
+              sums: { flights: 0, seconds: 0, at_least: false, longest_s: null, sites: 0 },
+              previous: null,
+              bars: query.bars.map(() => ({ seconds: 0, flights: 0 })),
+              records: [],
+              milestones: [],
+              first_flight_ms: null,
+            });
+            await press("stats-period-all");
+            await wait(500);
+            lines.push("stats empty state: empty=" + seen("stats-empty") + " text=" + text("stats-empty") +
+              " body=" + seen("stats-body"));
+            // The real answers again for the rest.
+            statsCall = real;
+            await press("stats-period-all");
+            await until(() => visible(el("stats-body")), 5);
+            await wait(300);
+          }
           await press("stats-metric-flights");
           await wait(200);
           const last = [...document.querySelectorAll("#stats-chart g title")].pop();

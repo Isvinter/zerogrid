@@ -703,6 +703,7 @@ function flightTitle(flight) {
   return start ? dateFormat.format(new Date(start)) : flight.fileName;
 }
 
+/** Draws the list anew; false if it could not be read (the page says why). */
 async function loadFlights() {
   let flights;
   try {
@@ -711,7 +712,7 @@ async function loadFlights() {
     $("flights-message").textContent = "Fehler: " + error;
     // Also here: after a send the buttons must not stay locked.
     showSendState();
-    return;
+    return false;
   }
   await loadTransfers();
   await loadSyncStates();
@@ -721,6 +722,7 @@ async function loadFlights() {
   list.replaceChildren();
   for (const flight of flights) list.append(flightElement(flight));
   showSendState();
+  return true;
 }
 
 /** What the list shows of the flights: names and marks; it is built anew when this changes. */
@@ -839,7 +841,8 @@ $("close-saved-flight").addEventListener("click", () => {
  * sentence on the page, if the flight is no longer there.
  */
 async function openFlightRow(fileName) {
-  await loadFlights();
+  // A list that could not be read keeps its own message.
+  if (!(await loadFlights())) return false;
   const rows = [...$("flights").querySelectorAll(".zg-list-row")];
   const row = rows.find((element) => element.dataset.key === fileName);
   if (!row) {
@@ -867,6 +870,9 @@ let statsMetric = "seconds"; // or "flights"; switches the chart only
 let statsFirstYear = null; // year of the first counted flight, from the last answer
 let statsShown = null; // { stats, labels } of the answer on the page
 let statsRequest = 0; // answers to older requests are dropped
+// The one way to the statistics in Rust. Only the smoke test (smoke.rs) puts another in
+// its place, to hold back, fail or empty an answer.
+let statsCall = (query) => invoke("flight_statistics", { query });
 
 /** The list (`false`) or the statistics, which start on the current year. */
 function showFlightStats(open) {
@@ -906,7 +912,7 @@ async function loadStats() {
   showStatsControls();
   let stats;
   try {
-    stats = await invoke("flight_statistics", { query: SkyLogic.statsQuery(choice, now, firstYear) });
+    stats = await statsCall(SkyLogic.statsQuery(choice, now, firstYear));
   } catch (error) {
     if (request !== statsRequest) return;
     // No old numbers under the message.
