@@ -60,6 +60,12 @@ pub(crate) const SPORT_DISTANCE_STEPS_M: [f64; 7] = [
     10_000_000.0,
 ];
 
+/// Flight count steps.
+pub(crate) const FLIGHT_STEPS: [f64; 6] = [10.0, 25.0, 50.0, 100.0, 250.0, 500.0];
+
+/// Flight hour steps.
+pub(crate) const FLIGHT_HOURS_STEPS: [f64; 6] = [5.0, 10.0, 25.0, 50.0, 100.0, 250.0];
+
 impl Milestone {
     /// Climbs `steps` (ascending) with `entries`: each a time (`None` when it
     /// has none) and an amount. Entries without time count as before all
