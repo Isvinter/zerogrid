@@ -343,6 +343,15 @@ dafür weder Netz noch die Punkte jeder Tour.
 
 Wie die Zahlen entstehen, steht in [docs/ALGORITHMEN.md](docs/ALGORITHMEN.md), Abschnitt 11.
 
+**Statistik in Sky:** Auch Sky zeigt eine Statistik der Flüge („Flüge“ → „Statistik“, gleiche Zeiträume,
+Kacheln, Rekorde und Meilensteine wie hier). Sie unterscheidet sich von der in Base: Sie gilt für das
+Gerät und rechnet nur die dort aufgezeichneten Flüge (alle IGC-Dateien im Flugordner, gleich von
+welchem Konto), und zwar nur solche mit erkanntem Start; überlappen sich zwei Aufzeichnungen,
+zählt die längere. Es gibt keinen Startwert, keine von Hand eingetragenen Flüge und keine Startplätze;
+das vollständige Flugbuch steht in Base. Start und Landung erkennt Sky je Datei ohne Gelände, die
+Flugzeit kann daher leicht von der in Base abweichen. Die Werte je Datei merkt Sky nur im Speicher:
+Das erste Öffnen nach dem Start der App liest alle Dateien einmal.
+
 ## Offline-Karten
 
 Die App zeigt Karten aus **Regionspaketen**, die einmal heruntergeladen werden und danach ohne

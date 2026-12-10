@@ -48,6 +48,7 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | Konto und Abgleich der Flüge mit dem ZeroGrid Server (Meilenstein 4 von Konten und Abgleich): Abschnitt „Konto“ in den Einstellungen, Crate `sky-sync`, Zeichen je Flug, Löschen überall. Spec: `docs/superpowers/specs/2026-12-04-konten-touren-abgleich-design.md`, Plan: `docs/superpowers/plans/2026-12-06-flug-abgleich-meilenstein-4.md` | gebaut, mit Unit-Tests (`sky-sync`, `vario-app`) und dem Desktop-Selbsttest mit Konto auf Linux gegen einen echten `zerogrid-server` in einem Wegwerf-Ordner geprüft (Anmelden mit Rückfrage, Runde, Zeichen, Löschen überall, „Start“ während einer Runde); iOS-Build, Scanner und Backup noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-06-uebergabe-fluege-mac.md` |
 | – | UI-Runde, Meilenstein 1 (Grundlage): gemeinsame Werte und Bausteine aus `design/` (`ui/design/tokens.css`, `components.css`, erzeugt von `scripts/make-tokens.py`), Einstellungen beginnen mit „Konto“ und „Verbindungen“ als Unterseiten, ein Scan-Knopf für alle Codes (`scan_code`), ein Kopplungscode setzt auch die Adresse von Base. Spec: `docs/superpowers/specs/2026-12-07-ui-runde-design.md`, Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-1-grundlage.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles; mit `VARIO_SMOKE_PAIR` gegen `share-serve --pair`: Code ersetzt die Adresse, Aufheben lässt sie stehen; mit `VARIO_SMOKE_ACCOUNT` gegen einen Wegwerf-Server); iOS-Build, Kamera und Aussehen auf dem iPhone noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-grundlage-mac.md` |
 | – | UI-Runde, Meilenstein 2 (Sky): Instrumente mit fester Assistenzzeile (`#assist`: fehlende Berechtigung, unterbrochene Aufzeichnung, Landepunkt) und Kacheln im neuen Aussehen; Einstellungen als Übersicht mit neun Unterseiten und „Standardwerte“ je Unterseite; Flüge, Regionen und Luftraumdateien als Zeilen, die beim Antippen aufklappen (`.zg-list-row`); Statuszeile auf „Flüge“; Standortpunkt mit Kegel für den Kurs; Reiterleiste und Überlagerungen der Karte im neuen Aussehen. Rechenbares in `ui/logic.js` mit Tests (`node --test`). Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-2-sky.md` | gebaut, mit `node --test`, Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles, dunkel, mit `VARIO_SMOKE_PAIR`, `VARIO_SMOKE_ACCOUNT`, `VARIO_SMOKE_SERVER` mit Region); das Aussehen nur als Bild aus Chromium mit Platzhalterdaten angesehen, nicht in WebKit; der Landepunkt in der Assistenzzeile nur mit gesetztem Wert (ohne Region gibt es keinen); iOS-Build und alles am iPhone noch nicht geprüft, nicht im Flug. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-sky-mac.md` |
+| – | Statistik der Flüge (Statistik, Meilenstein 3): Knopf „Statistik“ auf „Flüge“ öffnet eine Unterseite mit Kacheln, Aktivität (Flugzeit oder Zahl der Flüge), Rekorden und Meilensteinen; gerechnet in `src-tauri/src/stats.rs` aus den IGC-Dateien des Geräts mit `core-stats`, Zeiträume und Texte in `ui/logic.js`. Spec: `docs/superpowers/specs/2026-12-10-statistik-design.md`, Plan: `docs/superpowers/plans/2026-12-10-statistik-meilenstein-3-sky.md` | gebaut, mit Unit-Tests (`cargo test -p vario-app`, `node --test`) und dem Desktop-Selbsttest nur auf Linux (WebKitGTK) geprüft, das Aussehen nur als Bild, teils aus Chromium mit Platzhalterdaten; späte Antwort, Fehler und leerer Zustand im Selbsttest über eine Prüfstelle erzwungen; iOS-Build, macOS, WKWebView, Gerät und ein echter Flug nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-10-uebergabe-statistik-sky-mac.md` |
 
 Den Status hier nach jeder Freigabe aktualisieren.
 
@@ -253,6 +254,23 @@ Entfernung zum Landepunkt, sonst nichts. Die ausführlichen Kästen `#permission
 `#interrupted` stehen nur noch bei gestopptem Vario unter den Kacheln. „Instrumente“ und die Karte
 behalten Skys kontraststarke Farben (`--ink` auf `--paper`, 7:1); „Flüge“, „Einstellungen“, die
 Reiter und „Start“ nehmen die gemeinsamen Werte (`--zg-*`).
+Die Statistik der Flüge (Knopf „Statistik“ neben der Überschrift von „Flüge“, Unterseite
+`#flights-stats`, „‹ Flüge“ führt zurück; `showFlightStats`, `loadStats`) gilt für das Gerät: alle
+lesbaren IGC-Dateien im Flugordner, gleich von welchem Konto, nur Aufzeichnungen mit erkanntem Start;
+überlappen sich zwei zeitlich, zählt nur die längere. Kein Startwert, keine von Hand eingetragenen
+Flüge, keine Startplätze (das Flugbuch mit Startwert steht in Base). `src-tauri/src/stats.rs` liest
+je Datei die Fakten (`facts_of`; Start und Landung ohne Gelände erkannt, die Flugzeit kann also leicht
+von Base abweichen) und füttert `core-stats` (Befehl `flight_statistics`). Die Fakten je Datei
+werden nur im Speicher gemerkt, solange Name, Größe und Änderungszeit gleich sind (`Cache`); das erste
+Öffnen nach dem Start der App liest alle Dateien einmal, verschwundene Dateien werden vergessen. Eine
+laufende Aufzeichnung zählt mit dem Stand ihrer Datei. Die Oberfläche rechnet nichts: Zeitgrenzen und
+Texte kommen aus `SkyLogic.stats*`, Summen, Rekorde und „noch x“ aus dem Kern. Ein Tipp auf einen
+Rekord geht zur Flugliste zurück und klappt diesen Flug auf (gibt es ihn nicht mehr: „Dieser Flug ist
+nicht mehr da.“). Der Selbsttest prüft das in den Zeilen `stats page`, `stats year`, `stats late
+answer`, `stats failure`, `stats empty state`, `stats metric`, `stats step`, `stats record`,
+`stats missing flight` und `stats errors`; späte Antwort, Fehler und leerer Zustand werden über die
+Prüfstelle `statsCall` in `app.js` erzwungen. Mit `VARIO_SMOKE_RUN_S=30` sinkt der simulierte Flug
+nur (4 Rekorde, kein „Bestes Steigen“), mit `VARIO_SMOKE_RUN_S=200` erscheinen alle 5.
 Auf der Karte ist die eigene Position ein runder Punkt mit einem Kegel in Richtung des Kurses über
 Grund; ohne Kurs gibt es keinen Kegel (`FlightMap.markerState()` für den Selbsttest).
 Was sich rechnen lässt, steht ohne DOM in `ui/logic.js` (`SkyLogic`) und wird mit
