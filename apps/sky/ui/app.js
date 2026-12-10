@@ -105,6 +105,8 @@ function showPage(name) {
     showThermalSize();
   }
   if (name === "flights") {
+    // The list, like the settings show their overview.
+    showFlightStats(false);
     loadFlights();
     refreshTransfers();
   }
@@ -726,7 +728,10 @@ function flightsSignature(flights) {
   return JSON.stringify([flights.map((flight) => flight.fileName), [...syncStates.entries()].sort()]);
 }
 
-/** Shows the list again if a round brought or took a flight or changed a mark. */
+/**
+ * Shows the list again if a round brought or took a flight or changed a mark; the open
+ * statistics load anew as well.
+ */
 async function refreshFlightsIfChanged() {
   if (activePage !== "flights" || sending) return;
   let flights;
@@ -737,7 +742,10 @@ async function refreshFlightsIfChanged() {
     console.warn("refresh flights", error);
     return;
   }
-  if (flightsSignature(flights) !== shownFlights) loadFlights();
+  if (flightsSignature(flights) !== shownFlights) {
+    loadFlights();
+    if (!$("flights-stats").hidden) loadStats();
+  }
 }
 
 // Built with DOM calls instead of innerHTML: file names are not ours to trust.
@@ -825,6 +833,273 @@ $("close-saved-flight").addEventListener("click", () => {
   FlightMap.hideSavedFlight();
   $("saved-flight").style.display = "none";
 });
+
+/**
+ * Opens the row of `fileName` in the list and brings it into view. False, with a
+ * sentence on the page, if the flight is no longer there.
+ */
+async function openFlightRow(fileName) {
+  await loadFlights();
+  const rows = [...$("flights").querySelectorAll(".zg-list-row")];
+  const row = rows.find((element) => element.dataset.key === fileName);
+  if (!row) {
+    $("flights-message").textContent = "Dieser Flug ist nicht mehr da.";
+    return false;
+  }
+  openRows.set("flights", fileName);
+  for (const other of rows) rowOpeners.get(other)?.(other === row);
+  row.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+// ---- Statistics of the flights ----
+//
+// A subpage of "Flüge". Rust counts the flight files of the device (stats.rs), SkyLogic
+// makes the periods and the texts; this part only draws. Every load has a number and
+// only the newest may fill the page.
+
+const statsDay = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+const statsDate = (ms) => statsDay.format(new Date(ms));
+
+let statsChoice = { kind: "year", year: new Date().getFullYear() };
+let statsYear = statsChoice.year; // the year shown last, chosen again by a tap on it
+let statsMetric = "seconds"; // or "flights"; switches the chart only
+let statsFirstYear = null; // year of the first counted flight, from the last answer
+let statsShown = null; // { stats, labels } of the answer on the page
+let statsRequest = 0; // answers to older requests are dropped
+
+/** The list (`false`) or the statistics, which start on the current year. */
+function showFlightStats(open) {
+  $("flights-home").hidden = open;
+  $("flights-stats").hidden = !open;
+  if (open) {
+    statsYear = new Date().getFullYear();
+    statsChoice = { kind: "year", year: statsYear };
+    loadStats();
+  } else {
+    statsRequest++;
+  }
+  $("page-flights").scrollTop = 0;
+}
+
+/** The chosen period and metric, the year on its button and whether it can step. */
+function showStatsControls() {
+  const now = new Date();
+  for (const kind of ["weeks", "year", "all"]) {
+    $(`stats-period-${kind}`).setAttribute("aria-selected", String(statsChoice.kind === kind));
+  }
+  $("stats-period-year").textContent = String(statsYear);
+  for (const [id, by] of [["stats-year-back", -1], ["stats-year-next", 1]]) {
+    $(id).hidden = statsChoice.kind !== "year";
+    $(id).disabled = !SkyLogic.statsCanStep(statsChoice, by, now, statsFirstYear);
+  }
+  for (const metric of ["seconds", "flights"]) {
+    $(`stats-metric-${metric}`).setAttribute("aria-selected", String(statsMetric === metric));
+  }
+}
+
+async function loadStats() {
+  const request = ++statsRequest;
+  const choice = statsChoice;
+  const firstYear = statsFirstYear;
+  const now = new Date();
+  showStatsControls();
+  let stats;
+  try {
+    stats = await invoke("flight_statistics", { query: SkyLogic.statsQuery(choice, now, firstYear) });
+  } catch (error) {
+    if (request !== statsRequest) return;
+    // No old numbers under the message.
+    statsShown = null;
+    $("stats-body").hidden = true;
+    $("stats-empty").hidden = true;
+    $("stats-message").textContent = "Statistik konnte nicht geladen werden: " + error;
+    $("stats-message").hidden = false;
+    return;
+  }
+  if (request !== statsRequest) return;
+  const empty = SkyLogic.statsEmpty(stats);
+  statsFirstYear = empty ? null : SkyLogic.statsYearOf(stats.first_flight_ms);
+  // "Gesamt" asked from a later first year than there is: once more with its bars.
+  if (choice.kind === "all" && statsFirstYear !== null && statsFirstYear < (firstYear ?? now.getFullYear())) {
+    loadStats();
+    return;
+  }
+  showStatsControls();
+  $("stats-message").hidden = true;
+  $("stats-empty").hidden = !empty;
+  $("stats-body").hidden = empty;
+  statsShown = empty ? null : { stats, labels: SkyLogic.statsBarLabels(choice, now, firstYear) };
+  if (empty) return;
+  showStatsTiles(SkyLogic.statsTiles(stats, choice));
+  showStatsChart();
+  showStatsRecords(SkyLogic.statsRecordRows(stats, statsDate));
+  showStatsMilestones(SkyLogic.statsMilestoneRows(stats, statsDate));
+}
+
+/** Tiles of a label, a number with its unit small behind it, and small lines under it. */
+function showStatsTiles(tiles) {
+  $("stats-tiles").replaceChildren(
+    ...tiles.map(({ id, label, value, unit, notes }) => {
+      const tile = document.createElement("div");
+      tile.className = "zg-tile stats-tile";
+      tile.id = `stats-tile-${id}`;
+      const name = document.createElement("span");
+      name.className = "zg-tile-label";
+      name.textContent = label;
+      const big = document.createElement("span");
+      big.className = "zg-tile-value";
+      big.textContent = value;
+      tile.append(name, big);
+      if (unit) {
+        const small = document.createElement("span");
+        small.className = "zg-tile-unit";
+        small.textContent = unit;
+        tile.append(small);
+      }
+      for (const note of notes) {
+        const line = document.createElement("span");
+        line.className = "stats-tile-note";
+        line.textContent = note;
+        tile.append(line);
+      }
+      return tile;
+    }),
+  );
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+// The geometry of the bar chart, as `renderBars` in Base (apps/base/ui/src/stats-chart.ts).
+const CHART_WIDTH = 300;
+const CHART_BARS = 90; // height of the bars at their largest
+const CHART_LABELS = 16; // room under the bars for their labels
+const CHART_GAP = 0.25; // space between two bars, as a share of the room of one bar
+const CHART_ALL_LABELS = 12; // up to this many bars each has its label
+const CHART_SOME_LABELS = 7; // about as many labels as stand under more bars
+
+/** The bars of the shown answer for the chosen metric; the title of each tells its value. */
+function showStatsChart() {
+  if (!statsShown) return;
+  const { stats, labels } = statsShown;
+  const svg = $("stats-chart");
+  const heights = SkyLogic.barHeights(stats.bars.map((bar) => SkyLogic.statsBarValue(bar, statsMetric)));
+  const count = heights.length;
+  svg.setAttribute("viewBox", `0 0 ${CHART_WIDTH} ${CHART_BARS + CHART_LABELS}`);
+  const room = count > 0 ? CHART_WIDTH / count : CHART_WIDTH;
+  const width = room * (1 - CHART_GAP);
+  const step = count <= CHART_ALL_LABELS ? 1 : Math.ceil(count / CHART_SOME_LABELS);
+  const shape = (name, attributes) => {
+    const element = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+    return element;
+  };
+  const parts = [shape("line", { class: "zg-bars-base", x1: 0, x2: CHART_WIDTH, y1: CHART_BARS, y2: CHART_BARS })];
+  heights.forEach((height, i) => {
+    // The whole column answers to the pointer, so that a low bar shows its value too.
+    const column = document.createElementNS(SVG, "g");
+    const tip = document.createElementNS(SVG, "title");
+    tip.textContent = SkyLogic.statsBarText(labels[i] ?? "", stats.bars[i], statsMetric);
+    column.append(tip, shape("rect", {
+      class: "zg-bars-hit", x: (i * room).toFixed(2), y: 0, width: room.toFixed(2), height: CHART_BARS,
+    }));
+    if (height > 0) {
+      // A value above zero stays visible, however small it is beside the largest.
+      const tall = Math.max(height * CHART_BARS, 1);
+      column.append(shape("rect", {
+        class: "zg-bars-bar",
+        x: (i * room + (room - width) / 2).toFixed(2),
+        y: (CHART_BARS - tall).toFixed(2),
+        width: width.toFixed(2),
+        height: tall.toFixed(2),
+        rx: Math.min(2, width / 2),
+      }));
+    }
+    parts.push(column);
+    if ((count - 1 - i) % step === 0) {
+      const label = shape("text", {
+        class: "zg-bars-label", x: (i * room + room / 2).toFixed(2), y: CHART_BARS + CHART_LABELS - 4,
+        "text-anchor": "middle",
+      });
+      label.textContent = labels[i] ?? "";
+      parts.push(label);
+    }
+  });
+  svg.replaceChildren(...parts);
+}
+
+/** The records, each a button that opens its flight in the list. */
+function showStatsRecords(rows) {
+  $("stats-records").replaceChildren(
+    ...rows.map((row) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "stats-record";
+      button.id = `stats-record-${row.kind}`;
+      button.setAttribute("aria-label", `${row.title} öffnen`);
+      const title = document.createElement("span");
+      title.className = "stats-record-label";
+      title.textContent = row.title;
+      const value = document.createElement("span");
+      value.className = "stats-record-value";
+      value.textContent = `${row.value} · ${row.name}`;
+      button.append(title, value);
+      button.addEventListener("click", () => {
+        showFlightStats(false);
+        openFlightRow(row.fileName);
+      });
+      item.append(button);
+      return item;
+    }),
+  );
+  $("stats-records-block").hidden = rows.length === 0;
+}
+
+/** Per ladder the step reached and the next one; ladders with neither are left out. */
+function showStatsMilestones(rows) {
+  const chip = (text, reached) => {
+    const element = document.createElement("span");
+    element.className = reached ? "stats-chip reached" : "stats-chip";
+    element.textContent = text;
+    return element;
+  };
+  const items = rows.filter((row) => row.reached || row.next).map((row) => {
+    const item = document.createElement("li");
+    item.id = `stats-ladder-${row.ladder}`;
+    if (row.reached) item.append(chip(row.reached, true));
+    if (row.next) item.append(chip(row.next, false));
+    return item;
+  });
+  $("stats-milestones").replaceChildren(...items);
+  $("stats-milestones-block").hidden = items.length === 0;
+}
+
+$("stats-open").addEventListener("click", () => showFlightStats(true));
+$("stats-back").addEventListener("click", () => {
+  showFlightStats(false);
+  loadFlights();
+});
+for (const kind of ["weeks", "year", "all"]) {
+  $(`stats-period-${kind}`).addEventListener("click", () => {
+    statsChoice = kind === "year" ? { kind, year: statsYear } : { kind };
+    loadStats();
+  });
+}
+for (const [id, by] of [["stats-year-back", -1], ["stats-year-next", 1]]) {
+  $(id).addEventListener("click", () => {
+    if (!SkyLogic.statsCanStep(statsChoice, by, new Date(), statsFirstYear)) return;
+    statsYear += by;
+    statsChoice = { kind: "year", year: statsYear };
+    loadStats();
+  });
+}
+for (const metric of ["seconds", "flights"]) {
+  $(`stats-metric-${metric}`).addEventListener("click", () => {
+    statsMetric = metric;
+    showStatsControls();
+    showStatsChart();
+  });
+}
 
 // ---- Sending flights to ZeroGrid Base ----
 //

@@ -161,6 +161,18 @@ pub fn maybe_run(app: &AppHandle) {
         if pair_code().is_none() && !with_account {
             check_lists(&window);
         }
+        let plain = [
+            SHARE_ENV_VAR,
+            SERVER_ENV_VAR,
+            PAIR_ENV_VAR,
+            ACCOUNT_ENV_VAR,
+            "VARIO_SMOKE_OPENAIP",
+        ]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none());
+        if plain {
+            check_stats(&window);
+        }
         let _ = window.eval(
             "window.__TAURI__.core.invoke('smoke_report', { text: \
              [...document.querySelectorAll('.page')].map((page) => page.innerText).join('\\n') + \
@@ -451,6 +463,104 @@ fn check_lists(window: &tauri::WebviewWindow) {
           { text: "lists check failed: " + error }));"##,
     );
     wait_for_note(Duration::from_secs(15), "lists report");
+}
+
+/// Stops the flight and goes through the page "Statistik" of the flights with real
+/// pointer events: its fixed lines, the current year, a quick change of the period (the
+/// answer to the older one must not win), the measure of the chart, the year buttons, a
+/// record that opens its flight in the list, and a flight that is gone. Lines start with
+/// `stats`; a missing element is reported instead of failing the check.
+fn check_stats(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const errorsBefore = window.scriptErrors.length;
+          const el = (id) => document.getElementById(id);
+          const visible = (element) => element !== null && element.offsetParent !== null;
+          const text = (id) => (el(id) ? el(id).textContent.replace(/\s+/g, " ").trim() : "(missing)");
+          // The same event sequence as the map tap, at the middle of the element. A
+          // missing or hidden element is not pressed (the point would hit something else).
+          const press = async (id) => {
+            const element = el(id);
+            if (!visible(element)) return false;
+            element.scrollIntoView({ block: "center" });
+            const box = element.getBoundingClientRect();
+            const at = { bubbles: true, button: 0, clientX: box.left + box.width / 2,
+                         clientY: box.top + box.height / 2 };
+            const target = document.elementFromPoint(at.clientX, at.clientY);
+            if (!target) return false;
+            target.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "mouse", isPrimary: true }));
+            target.dispatchEvent(new MouseEvent("mousedown", at));
+            await wait(80);
+            target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse", isPrimary: true }));
+            target.dispatchEvent(new MouseEvent("mouseup", at));
+            target.dispatchEvent(new MouseEvent("click", at));
+            return true;
+          };
+          const shown = () => visible(el("stats-body")) || visible(el("stats-empty")) || visible(el("stats-message"));
+          const until = async (condition, seconds) => {
+            for (let i = 0; i < seconds * 10 && !condition(); i++) await wait(100);
+          };
+          const columns = () => document.querySelectorAll("#stats-chart g").length;
+          const selected = (id) => [...document.querySelectorAll("#" + id + " > button")]
+            .filter((button) => button.getAttribute("aria-selected") === "true")
+            .map((button) => button.id).join(",") || "(none)";
+          const lines = [];
+          // The flight first: its file is complete once Sky is stopped.
+          if (el("toggle").textContent === "Stopp") el("toggle").click();
+          await until(() => el("toggle").textContent === "Start" && !el("toggle").disabled, 15);
+          document.querySelector("[data-page=flights]").click();
+          await wait(1000);
+          const opened = await press("stats-open");
+          await until(shown, 10);
+          await wait(300);
+          lines.push("stats page: open=" + visible(el("flights-stats")) + (opened ? "" : " (no button)") +
+            " disclaimer=" + text("stats-disclaimer") + " note=" + text("stats-note"));
+          const tiles = [...document.querySelectorAll("#stats-tiles .zg-tile")]
+            .map((tile) => [...tile.children].map((part) => part.textContent).join(" ")).join(" | ");
+          lines.push("stats year: tiles=" + (tiles || "(none)") + " bars=" + columns() +
+            " filled=" + document.querySelectorAll("#stats-chart .zg-bars-bar").length +
+            " records=" + document.querySelectorAll("#stats-records li").length + " (" +
+              [...document.querySelectorAll("#stats-records button")].map((b) => b.id.replace("stats-record-", "")).join(",") + ")" +
+            " ladders=" + document.querySelectorAll("#stats-milestones > li").length +
+            " empty=" + visible(el("stats-empty")) +
+            (visible(el("stats-message")) ? " message=" + text("stats-message") : ""));
+          // Two periods at once: the answer to the first must not overwrite the second.
+          await press("stats-period-weeks");
+          await press("stats-period-all");
+          await wait(1500);
+          lines.push("stats late answer: period=" + selected("stats-period").replace("stats-period-", "") +
+            " bars=" + columns());
+          await press("stats-metric-flights");
+          await wait(200);
+          const last = [...document.querySelectorAll("#stats-chart g title")].pop();
+          lines.push("stats metric: " + selected("stats-metric") + " title=" + (last ? last.textContent : "(none)"));
+          await press("stats-period-year");
+          await wait(800);
+          await press("stats-year-back");
+          await wait(800);
+          lines.push("stats step: back=" + (el("stats-year-back")?.disabled ?? "(missing)") +
+            " next=" + (el("stats-year-next")?.disabled ?? "(missing)"));
+          if (el("stats-record-longest")) {
+            await press("stats-record-longest");
+            await wait(1500);
+            const open = document.querySelector("#flights .zg-list-row[data-open]");
+            lines.push("stats record: page=" + visible(el("flights-home")) +
+              " open row=" + (open ? open.dataset.key : "(none)"));
+            const found = typeof openFlightRow === "function" ? await openFlightRow("gibt-es-nicht.igc") : "(missing)";
+            lines.push("stats missing flight: " + text("flights-message") + " (result " + found + ")");
+          } else {
+            lines.push("stats record: (no record button)");
+          }
+          lines.push("stats errors: " + (window.scriptErrors.length - errorsBefore) +
+            (window.scriptErrors.length > errorsBefore ? " " + JSON.stringify(window.scriptErrors.slice(errorsBefore)) : ""));
+          window.__TAURI__.core.invoke("smoke_note", { text: lines.join("\n") });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "stats check failed: " + error +
+                  "\nstats errors: " + JSON.stringify(window.scriptErrors) }));"##,
+    );
+    wait_for_note(Duration::from_secs(40), "stats report");
 }
 
 /// The instruments while the flight runs: the assist row between the vario and the
