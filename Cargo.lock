@@ -926,6 +926,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-stats"
+version = "0.1.0"
+dependencies = [
+ "core-track",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "core-storage"
 version = "0.1.0"
 dependencies = [
