@@ -10,6 +10,7 @@ use crate::TrackError;
 #[serde(rename_all = "snake_case")]
 pub enum Activity {
     Bike,
+    Longboard,
     Mtb,
     Hike,
     SkiTour,
@@ -21,8 +22,9 @@ pub enum Activity {
 }
 
 impl Activity {
-    pub const ALL: [Activity; 6] = [
+    pub const ALL: [Activity; 7] = [
         Activity::Bike,
+        Activity::Longboard,
         Activity::Mtb,
         Activity::Hike,
         Activity::SkiTour,
@@ -31,8 +33,9 @@ impl Activity {
     ];
 
     /// The activities of tours: all but [`Activity::Flight`].
-    pub const TOURS: [Activity; 5] = [
+    pub const TOURS: [Activity; 6] = [
         Activity::Bike,
+        Activity::Longboard,
         Activity::Mtb,
         Activity::Hike,
         Activity::SkiTour,
@@ -43,6 +46,7 @@ impl Activity {
     pub fn as_str(self) -> &'static str {
         match self {
             Activity::Bike => "bike",
+            Activity::Longboard => "longboard",
             Activity::Mtb => "mtb",
             Activity::Hike => "hike",
             Activity::SkiTour => "ski_tour",
@@ -56,7 +60,11 @@ impl Activity {
     /// activity every second, since it may be anything.
     pub fn location_interval_ms(self) -> u32 {
         match self {
-            Activity::Bike | Activity::Mtb | Activity::Other | Activity::Flight => 1000,
+            Activity::Bike
+            | Activity::Longboard
+            | Activity::Mtb
+            | Activity::Other
+            | Activity::Flight => 1000,
             Activity::Hike | Activity::SkiTour => 3000,
         }
     }
@@ -224,5 +232,14 @@ mod tests {
         assert!(Activity::ALL.contains(&Activity::Flight));
         assert!(Activity::TOURS.iter().all(|a| Activity::ALL.contains(a)));
         assert_eq!(Activity::Flight.location_interval_ms(), 1000);
+    }
+
+    #[test]
+    fn longboard_has_a_stable_name_and_follows_bike() {
+        assert_eq!(Activity::Longboard.as_str(), "longboard");
+        assert_eq!("longboard".parse::<Activity>(), Ok(Activity::Longboard));
+        assert_eq!(Activity::TOURS[1], Activity::Longboard);
+        assert_eq!(Activity::ALL[1], Activity::Longboard);
+        assert_eq!(Activity::Longboard.location_interval_ms(), 1000);
     }
 }

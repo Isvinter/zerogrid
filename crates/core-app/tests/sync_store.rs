@@ -19,7 +19,7 @@ use core_storage::{
 };
 use core_sync::items::{FileRef, Item, KIND_MEDIA, KIND_TRACK, PushOutcome, ROLE_POINTS};
 use core_sync::store::MAX_FILE_BYTES;
-use core_track::Activity;
+use core_track::{Activity, SegmentReason};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -196,6 +196,32 @@ fn tour_with_photo_and_note_arrives_whole() {
     assert_eq!(note.section, Some(1));
     assert_eq!(note.record.text.as_deref(), Some("At the hut"));
     assert_eq!(note.record.kind, MediaKind::Text);
+}
+
+#[test]
+fn longboard_tour_arrives_as_longboard() {
+    let world = World::new("longboard");
+    let tour = world.record(b"a photo of the cycle path");
+    world
+        .a
+        .set_track_activity(tour.id, Activity::Longboard)
+        .unwrap();
+    world.round(&world.a);
+    world.round(&world.b);
+
+    let b = world.b.track_detail(tour.id).unwrap();
+    assert_eq!(b.record.activity, Activity::Longboard);
+    let sections: Vec<_> = b
+        .sections
+        .iter()
+        .filter(|s| s.reason != SegmentReason::Rest)
+        .map(|s| s.activity)
+        .collect();
+    assert!(!sections.is_empty());
+    assert!(
+        sections.iter().all(|a| *a == Activity::Longboard),
+        "{sections:?}"
+    );
 }
 
 #[test]

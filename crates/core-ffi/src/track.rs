@@ -40,7 +40,7 @@ pub struct RecordingInfo {
     /// "idle", "recording" or "paused".
     pub phase: String,
     pub track_id: Option<String>,
-    /// Activity of the running section: "bike", "mtb", "hike", "ski_tour" or "other" (a flight is refused).
+    /// Activity of the running section: "bike", "longboard", "mtb", "hike", "ski_tour" or "other" (a flight is refused).
     pub activity: Option<String>,
     /// Whether a rest is detected; told at once when it begins or ends.
     pub resting: bool,
@@ -298,7 +298,7 @@ impl CoreApp {
         self.app.handle_fix(fix.into());
     }
 
-    /// Starts recording; `activity` is "bike", "mtb", "hike" or "ski_tour".
+    /// Starts recording; `activity` is "bike", "longboard", "mtb", "hike" or "ski_tour".
     pub fn start_recording(&self, activity: String) -> Result<RecordingInfo, CoreError> {
         let status = self.app.start_recording(parse_activity(&activity)?)?;
         Ok(recording_info(&status))
@@ -413,7 +413,7 @@ impl CoreApp {
         Ok(self.track_view(detail))
     }
 
-    /// Sets the activity of a finished track ("bike", "mtb", "hike",
+    /// Sets the activity of a finished track ("bike", "longboard", "mtb", "hike",
     /// "ski_tour" or "other") and computes its statistics anew.
     pub fn set_track_activity(
         &self,

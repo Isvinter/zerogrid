@@ -331,6 +331,7 @@ fn distance_and_ascent(stats: &TrackStats) -> String {
 fn activity_label(activity: Activity) -> &'static str {
     match activity {
         Activity::Bike => "Rad",
+        Activity::Longboard => "Longboard",
         Activity::Mtb => "MTB",
         Activity::Hike => "Wandern",
         Activity::SkiTour => "Skitour",
