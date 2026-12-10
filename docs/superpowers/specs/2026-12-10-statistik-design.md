@@ -181,7 +181,8 @@ Neu:
 - Liegen die Punkte einer Tour noch nicht auf dem Gerät, lehnt der Kern das Ändern der Sportart
   (Tour, Abschnitt, Umstellen) mit dem vorhandenen Fehler „noch nicht geholt“ ab, statt wie
   heute Werte aus null Punkten zu schreiben. Trail sperrt das schon in der Oberfläche; Base
-  zeigt die Meldung. (Entscheidung von Claude; behebt nebenbei einen bestehenden Fehler.)
+  sperrt die Auswahl (unten). (Entscheidung von Claude; behebt nebenbei einen bestehenden
+  Fehler.)
 - Flüge bekommen keine Abschnittswerte; ihre Zahlen stehen in `flights.data_json`.
 
 ### Abgleich
@@ -220,6 +221,25 @@ Abgleich wiederholt (kein Blockieren der Oberfläche):
   Karten); das ist Gerätewissen und wird nicht abgeglichen.
 
 Vor dem ersten Lauf mit echten Daten sichert der Nutzer die Datenbank, wie bei Longboard.
+
+## Sportart in Base ändern
+
+Nachtrag vom 2026-12-10 (Wunsch des Nutzers während der Umsetzung): Base zeigt die Abschnitte
+einer Tour mit ihrer Sportart, kann sie aber nicht ändern; das ging bisher nur in Trail. Eine
+Statistik je Sportart braucht die Korrektur auch am Rechner.
+
+- In der Abschnittsliste der Tour-Ansicht ist die Sportart jedes Abschnitts eine Auswahl: Rad,
+  Longboard, MTB, Wandern, Skitour, Sonstiges. Rasten haben keine.
+- Im Kopf der Tour stellt eine Auswahl alle Abschnitte außer Rasten auf einmal um, wie in Trail
+  (`App::set_track_activity`).
+- Flüge haben keine Auswahl.
+- Sind die Punkte der Tour noch nicht auf dem Gerät, ist die Auswahl gesperrt, mit dem Hinweis,
+  dass die Tour erst vollständig abgeglichen sein muss.
+- Nach dem Wechsel sind die Werte der Tour neu gerechnet (im Kern), die Änderung geht über den
+  Abgleich an die anderen Geräte, das Nachrechnen wird angestoßen (Geländewerte) und die
+  Statistik zieht nach.
+- Während eine Notiz oder der Name der Tour ungespeichert ist, gelten dieselben Regeln wie für
+  andere Änderungen an der Tour in dieser Ansicht.
 
 ## Rechnen der Statistik
 

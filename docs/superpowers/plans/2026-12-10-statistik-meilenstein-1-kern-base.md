@@ -483,4 +483,37 @@ Aufbau wie in der Spec „Was gezeigt wird“ und im Entwurf `statistik-aufbau.h
 - [ ] **Step 4:** Doku ergänzen.
 - [ ] **Step 5: Gesamtprüfung:** `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `cargo check -p core-ffi` (Trail baut weiter, auch wenn es die Statistik noch nicht zeigt); UI-Tests; `pnpm build`.
 - [ ] **Step 6: Commit** `Self-test and document the statistics in Base`.
-- [ ] **Step 7: Anhalten.** Dem Nutzer zeigen: Bilder der Seite, Ergebnis der Prüfungen, und die Schritte für die echten Daten – Datenbank sichern (Pfad wie bei Longboard), Base starten, Nachrechnen abwarten, Distanz/Zeit/Tourenzahl mit der Tourenliste vergleichen, einen Rekord anklicken. Vor Merge und Push fragen.
+- [ ] **Step 7 (nach Task 11): Anhalten.** Dem Nutzer zeigen: Bilder der Seite, Ergebnis der Prüfungen, und die Schritte für die echten Daten – Datenbank sichern (Pfad wie bei Longboard), Base starten, Nachrechnen abwarten, Distanz/Zeit/Tourenzahl mit der Tourenliste vergleichen, einen Rekord anklicken. Vor Merge und Push fragen.
+
+---
+
+### Task 11: Sportart einer Tour und eines Abschnitts in Base ändern
+
+Nachtrag vom 2026-12-10, vom Nutzer freigegeben; Spec-Abschnitt „Sportart in Base ändern“.
+
+**Files:**
+- Modify: `apps/base/src-tauri/src/tours.rs` (zwei Befehle), `main.rs` (`generate_handler!`), `apps/base/ui/src/api.ts`, `apps/base/ui/src/tours.ts` (Tour-Ansicht: Kopf und Abschnittsliste), `i18n/de.ts`, `design/components.css` falls nötig, `apps/base/ui/src/stats-selftest.ts`
+- Test: Rust-Test der Befehle, wo Base seine Befehle heute testet; Selbsttest-Schritt
+
+**Interfaces:**
+- Consumes: `App::set_track_activity(id, activity) -> Result<TrackRecord, AppError>`, `App::set_section_activity(id, index, activity) -> Result<TrackDetail, AppError>` (beide mit `AppError::NotFetchedYet`, `FlightActivity`, `RecordingActive`, `InvalidSection`); `TrackDetail.points_here`; `SectionDetail { index, activity, reason }`; der Anstoß des Nachrechnens aus Task 8 (`stats.rs`).
+- Produces:
+  - Tauri-Befehle `track_set_activity(id, activity) -> TrackDetail` und `track_set_section_activity(id, index, activity) -> TrackDetail` (über `blocking_job`; danach das Nachrechnen im Hintergrund anstoßen wie nach einem Import).
+  - `api.trackSetActivity(id, activity)`, `api.trackSetSectionActivity(id, index, activity)`.
+
+Festlegungen:
+- Auswahl je Abschnitt in der Abschnittsliste (`tours.ts`, dort wo heute `activity.${section.activity}` als Text steht): Rad, Longboard, MTB, Wandern, Skitour, Sonstiges in der Reihenfolge, die Base sonst benutzt. Rasten zeigen weiter nur „Rast“.
+- Auswahl im Kopf der Tour (dort wo die Sportart der Tour steht): stellt alle Abschnitte außer Rasten um. Hat die Tour Abschnitte verschiedener Sportarten, zeigt sie vorher die gelistete Sportart der Tour; nach der Wahl sind alle gleich.
+- Flüge: keine Auswahl, Text wie heute.
+- `points_here == false`: beide Auswahlen gesperrt, darunter der Hinweis `tours.activity_needs_points` = „Die Sportart lässt sich ändern, sobald die Tour vollständig abgeglichen ist.“ Kommt `not_fetched_yet` dennoch vom Kern, dieselbe Meldung statt eines Fehlerdialogs.
+- Nach Erfolg: Ansicht aus dem zurückgegebenen `TrackDetail` neu zeichnen (Werte, Abschnitte, Karte/Farben wie nach dem Laden), Listenzeile der Tour aktualisieren (Sportart, Werte), Statistikseite über den vorhandenen Weg auffrischen.
+- Ungespeicherter Name oder Notiz: erst speichern wie bei den anderen Aktionen der Ansicht; schlägt das fehl, wird nichts geändert.
+- Die Auswahl ist per Tastatur bedienbar; während des Befehls gesperrt, damit kein zweiter Wechsel überholt.
+
+- [ ] **Step 1: Rust-Tests schreiben:** `set_section_activity_changes_one_section` (Rückgabe trägt die neue Sportart und neue Werte); `set_activity_changes_all_but_rests`; `a_flight_refuses` (Fehlercode `flight_activity`); Fehlercode `not_fetched_yet` wird durchgereicht.
+- [ ] **Step 2:** laufen lassen → schlagen fehl.
+- [ ] **Step 3: Implementieren** (Befehle, API, Oberfläche, Texte).
+- [ ] **Step 4: Selbsttest erweitern** (`stats-selftest.ts`): eine importierte Tour öffnen, mit echten Mausereignissen die Sportart eines Abschnitts auf eine andere stellen → Abschnitt zeigt die neue Sportart; „Statistik“ öffnen → die Zeile der neuen Sportart enthält die Distanz dieses Abschnitts, die der alten ist um sie kleiner (oder fehlt). Dann im Kopf die ganze Tour umstellen → alle Abschnitte außer Rasten tragen sie.
+- [ ] **Step 5:** `cargo test -p zerogrid-base`, UI-Tests, `pnpm build`, Selbsttest `OUTDOOR_SELFTEST_STATS` und `OUTDOOR_SELFTEST_TOURS` grün; README (Bedienung „Touren“) ergänzen.
+- [ ] **Step 6: Commit** `Change the sport of a tour and its sections in Base`.
+- [ ] **Step 7:** weiter mit Task 10, Step 7 (Anhalten und zeigen).
