@@ -151,6 +151,9 @@ pub fn maybe_run(app: &AppHandle) {
             update_from_openaip(&window);
         }
         check_settings(&window);
+        // Every step from here on stops the flight (the lists, pairing, the account), so
+        // what describes the flight is kept now for the final report.
+        keep_flight(&window);
         if let Some(code) = pair_code() {
             pair_and_send(&window, &code);
         }
@@ -161,41 +164,114 @@ pub fn maybe_run(app: &AppHandle) {
         if pair_code().is_none() && !with_account {
             check_lists(&window);
         }
-        let _ = window.eval(
-            "window.__TAURI__.core.invoke('smoke_report', { text: \
-             [...document.querySelectorAll('.page')].map((page) => page.innerText).join('\\n') + \
-             '\\ntrack points: ' + FlightMap.trackLength() + \
-             '\\nairspaces: ' + FlightMap.airspaceCount() + \
-             '\\ntapped airspaces: ' + (document.getElementById('airspace-info').hidden ? '(list not shown) ' : '') + \
-             document.getElementById('airspace-info-list').innerText.replace(/\\n/g, ' | ') + \
-             '\\nairspace warning: ' + (document.getElementById('warning').hidden ? 'none' : \
-             document.getElementById('warning-text').innerText.replace(/\\n/g, ' | ')) + \
-             '\\nwarned on map: ' + FlightMap.warnedCount() + \
-             '\\nglide/wind/landing: ' + document.getElementById('map-glide-value').innerText + '|' + \
-             (document.getElementById('wind-box').hidden ? '' : \
-              document.getElementById('wind-box').innerText.replace(/\\s+/g, ' ').trim()) + '|' + \
-             FlightMap.landingCount() + \
-             '\\nmarker: ' + JSON.stringify(FlightMap.markerState()) + ' without course: ' + \
-             (lastFix ? (FlightMap.setPosition(lastFix.latitude, lastFix.longitude, null), \
-              JSON.stringify(FlightMap.markerState())) : 'no fix') + \
-             '\\nassist: ' + document.getElementById('assist').dataset.kind + ' | ' + \
-             document.getElementById('assist-text').innerText + ' | arrow ' + \
-             (document.getElementById('assist-arrow').hidden ? 'none' : \
-              document.getElementById('assist-arrow').style.transform) + \
-             '\\nflight phase: ' + (lastFlight ? lastFlight.phase + ' · ' + \
-              (lastFlight.flightS == null ? '–' : Math.round(lastFlight.flightS) + ' s') : 'none') + \
-             '\\ntakeoff detected: ' + (document.querySelectorAll('#flights .flight').length === 0 ? 'no flight' : \
-              [...document.querySelectorAll('#flights .flight-facts')].map((facts) => \
-               facts.innerText.includes('ohne erkannten Start') ? 'no' : 'yes').join(',')) + \
-             '\\npermission warnings: ' + \
-             document.querySelectorAll('#permission-problems li').length + \
-             '\\nscript errors: ' + JSON.stringify(window.scriptErrors) })",
-        );
+        let plain = [
+            SHARE_ENV_VAR,
+            SERVER_ENV_VAR,
+            PAIR_ENV_VAR,
+            ACCOUNT_ENV_VAR,
+            "VARIO_SMOKE_OPENAIP",
+        ]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none());
+        if plain {
+            check_stats(&window);
+        }
+        // The lines that describe the flight come from `keep_flight`, taken before the
+        // flight was stopped; everything else is the state at the end.
+        let kept = KEPT_FLIGHT
+            .lock()
+            .ok()
+            .and_then(|kept| kept.clone())
+            .unwrap_or_else(|| "null".to_owned());
+        let report = "{".to_owned()
+            + FLIGHT_LINES_JS
+            + r##"
+          const kept = __KEPT__;
+          // Without a kept state the lines are taken now and say so.
+          const flight = kept ?? Object.fromEntries(Object.entries(flightLines())
+            .map(([key, value]) => [key, value + " (at the end, nothing kept in flight)"]));
+          window.__TAURI__.core.invoke("smoke_report", { text:
+            [...document.querySelectorAll(".page")].map((page) => page.id === "page-instruments"
+              ? "(instruments page in flight, before the stop)\n" + flight.instruments +
+                "\n(instruments page at the end)\n" + page.innerText
+              : page.innerText).join("\n") +
+            "\ntrack points: " + FlightMap.trackLength() +
+            "\nairspaces: " + FlightMap.airspaceCount() +
+            "\ntapped airspaces: " + ($("airspace-info").hidden ? "(list not shown) " : "") +
+            $("airspace-info-list").innerText.replace(/\n/g, " | ") +
+            "\nairspace warning: " + flight.warning +
+            "\nwarned on map: " + flight.warned +
+            "\nglide/wind/landing: " + flight.glide +
+            "\nmarker: " + flight.marker +
+            "\nassist: " + flight.assist +
+            "\nflight phase: " + flight.phase +
+            "\ntakeoff detected: " + (document.querySelectorAll("#flights .flight").length === 0 ? "no flight" :
+              [...document.querySelectorAll("#flights .flight-facts")].map((facts) =>
+                facts.innerText.includes("ohne erkannten Start") ? "no" : "yes").join(",")) +
+            "\npermission warnings: " + document.querySelectorAll("#permission-problems li").length +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        }"##;
+        let _ = window.eval(report.replace("__KEPT__", &kept));
         // If the page never answers, it is broken: fail instead of hanging.
         std::thread::sleep(Duration::from_secs(5));
         eprintln!("smoke test: the page did not report back");
         finish(&app, 1);
     });
+}
+
+/// Defines `flightLines()`: the values of the report lines that describe the flight
+/// (`airspace warning`, `warned on map`, `glide/wind/landing`, `marker`, `assist`,
+/// `flight phase`) and the text of the instruments page, as they are now. Stopping
+/// clears them, so they are taken by `keep_flight` while the flight runs.
+const FLIGHT_LINES_JS: &str = r##"
+          const flightLines = () => ({
+            instruments: $("page-instruments").innerText,
+            warning: $("warning").hidden ? "none" : $("warning-text").innerText.replace(/\n/g, " | "),
+            warned: String(FlightMap.warnedCount()),
+            glide: $("map-glide-value").innerText + "|" +
+              ($("wind-box").hidden ? "" : $("wind-box").innerText.replace(/\s+/g, " ").trim()) + "|" +
+              FlightMap.landingCount(),
+            // Sets the marker without a course to see it change; the next fix sets it again.
+            marker: JSON.stringify(FlightMap.markerState()) + " without course: " +
+              (lastFix ? (FlightMap.setPosition(lastFix.latitude, lastFix.longitude, null),
+                JSON.stringify(FlightMap.markerState())) : "no fix"),
+            assist: $("assist").dataset.kind + " | " + $("assist-text").innerText + " | arrow " +
+              ($("assist-arrow").hidden ? "none" : $("assist-arrow").style.transform),
+            phase: lastFlight ? lastFlight.phase + " · " +
+              (lastFlight.flightS == null ? "–" : Math.round(lastFlight.flightS) + " s") : "none",
+          });"##;
+
+/// What `keep_flight` took from the page while the flight ran, as a JSON object.
+static KEPT_FLIGHT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Keeps the lines of the final report that describe the flight, before a later step
+/// stops it. Kept in Rust, because the account check reloads the page.
+fn keep_flight(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let script = "{".to_owned()
+        + FLIGHT_LINES_JS
+        + r##"
+          try {
+            window.__TAURI__.core.invoke("smoke_keep_flight", { text: JSON.stringify(flightLines()) });
+          } catch (error) {
+            window.__TAURI__.core.invoke("smoke_note", { text: "keeping the flight failed: " + error });
+          }
+        }"##;
+    let _ = window.eval(script);
+    wait_for_note(Duration::from_secs(5), "the flight's state");
+}
+
+/// Keeps the flight's lines for the final report (see `keep_flight`).
+#[tauri::command]
+pub fn smoke_keep_flight(text: String) {
+    // Only a JSON object is put into the final report's script.
+    let is_object = serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object());
+    if enabled() && is_object {
+        if let Ok(mut kept) = KEPT_FLIGHT.lock() {
+            *kept = Some(text);
+        }
+        NOTED.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Presses "update airspaces" twice (with the default countries): the first time the
@@ -451,6 +527,144 @@ fn check_lists(window: &tauri::WebviewWindow) {
           { text: "lists check failed: " + error }));"##,
     );
     wait_for_note(Duration::from_secs(15), "lists report");
+}
+
+/// Goes, without stopping the flight, through the page "Statistik" of the flights with real
+/// pointer events: its fixed lines, the current year, a quick change of the period (the
+/// answer to the older one must not win), the measure of the chart, the year buttons, a
+/// record that opens its flight in the list, and a flight that is gone. Lines start with
+/// `stats`; a missing element is reported instead of failing the check.
+fn check_stats(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const errorsBefore = window.scriptErrors.length;
+          const el = (id) => document.getElementById(id);
+          const visible = (element) => element !== null && element.offsetParent !== null;
+          const text = (id) => (el(id) ? el(id).textContent.replace(/\s+/g, " ").trim() : "(missing)");
+          // The same event sequence as the map tap, at the middle of the element. A
+          // missing or hidden element is not pressed (the point would hit something else).
+          const press = async (id) => {
+            const element = el(id);
+            if (!visible(element)) return false;
+            element.scrollIntoView({ block: "center" });
+            const box = element.getBoundingClientRect();
+            const at = { bubbles: true, button: 0, clientX: box.left + box.width / 2,
+                         clientY: box.top + box.height / 2 };
+            const target = document.elementFromPoint(at.clientX, at.clientY);
+            if (!target) return false;
+            target.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "mouse", isPrimary: true }));
+            target.dispatchEvent(new MouseEvent("mousedown", at));
+            await wait(80);
+            target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse", isPrimary: true }));
+            target.dispatchEvent(new MouseEvent("mouseup", at));
+            target.dispatchEvent(new MouseEvent("click", at));
+            return true;
+          };
+          const shown = () => visible(el("stats-body")) || visible(el("stats-empty")) || visible(el("stats-message"));
+          const until = async (condition, seconds) => {
+            for (let i = 0; i < seconds * 10 && !condition(); i++) await wait(100);
+          };
+          const columns = () => document.querySelectorAll("#stats-chart g").length;
+          const selected = (id) => [...document.querySelectorAll("#" + id + " > button")]
+            .filter((button) => button.getAttribute("aria-selected") === "true")
+            .map((button) => button.id).join(",") || "(none)";
+          const lines = [];
+          // Sky is not stopped here: a running recording counts with the state of its
+          // file. Whether the vario still runs is part of the report.
+          const vario = el("toggle").textContent === "Stopp" ? "running" : "stopped";
+          document.querySelector("[data-page=flights]").click();
+          await wait(1000);
+          const opened = await press("stats-open");
+          await until(shown, 10);
+          await wait(300);
+          lines.push("stats page: vario=" + vario + " open=" + visible(el("flights-stats")) + (opened ? "" : " (no button)") +
+            " disclaimer=" + text("stats-disclaimer") + " note=" + text("stats-note"));
+          const tiles = [...document.querySelectorAll("#stats-tiles .zg-tile")]
+            .map((tile) => [...tile.children].map((part) => part.textContent).join(" ")).join(" | ");
+          lines.push("stats year: tiles=" + (tiles || "(none)") + " bars=" + columns() +
+            " filled=" + document.querySelectorAll("#stats-chart .zg-bars-bar").length +
+            " records=" + document.querySelectorAll("#stats-records li").length + " (" +
+              [...document.querySelectorAll("#stats-records button")].map((b) => b.id.replace("stats-record-", "")).join(",") + ")" +
+            " ladders=" + document.querySelectorAll("#stats-milestones > li").length +
+            " empty=" + visible(el("stats-empty")) +
+            (visible(el("stats-message")) ? " message=" + text("stats-message") : ""));
+          const seen = (id) => (visible(el(id)) ? "visible" : "hidden");
+          const seam = typeof statsCall === "function";
+          const real = seam ? statsCall : null;
+          // Two periods at once, the answer to the first held back until the second is
+          // shown: the late one must not overwrite it.
+          let release = () => {};
+          if (seam) {
+            const held = new Promise((done) => { release = done; });
+            statsCall = async (query) => {
+              if (query.bars.length === 28) await held;
+              return real(query);
+            };
+          }
+          await press("stats-period-weeks");
+          await press("stats-period-all");
+          await wait(1000);
+          release();
+          await wait(1000);
+          lines.push("stats late answer: period=" + selected("stats-period").replace("stats-period-", "") +
+            " bars=" + columns() + (seam ? "" : " (no seam)"));
+          if (seam) {
+            // A load that fails: no old numbers under the message.
+            statsCall = () => Promise.reject("Testfehler");
+            await press("stats-period-all");
+            await wait(500);
+            lines.push("stats failure: message=" + text("stats-message") + " body=" + seen("stats-body") +
+              " empty=" + seen("stats-empty"));
+            // An answer without a counted flight, in the real shape.
+            statsCall = async (query) => ({
+              sums: { flights: 0, seconds: 0, at_least: false, longest_s: null, sites: 0 },
+              previous: null,
+              bars: query.bars.map(() => ({ seconds: 0, flights: 0 })),
+              records: [],
+              milestones: [],
+              first_flight_ms: null,
+            });
+            await press("stats-period-all");
+            await wait(500);
+            lines.push("stats empty state: empty=" + seen("stats-empty") + " text=" + text("stats-empty") +
+              " body=" + seen("stats-body"));
+            // The real answers again for the rest.
+            statsCall = real;
+            await press("stats-period-all");
+            await until(() => visible(el("stats-body")), 5);
+            await wait(300);
+          }
+          await press("stats-metric-flights");
+          await wait(200);
+          const last = [...document.querySelectorAll("#stats-chart g title")].pop();
+          lines.push("stats metric: " + selected("stats-metric") + " title=" + (last ? last.textContent : "(none)"));
+          await press("stats-period-year");
+          await wait(800);
+          await press("stats-year-back");
+          await wait(800);
+          lines.push("stats step: back=" + (el("stats-year-back")?.disabled ?? "(missing)") +
+            " next=" + (el("stats-year-next")?.disabled ?? "(missing)"));
+          if (el("stats-record-longest")) {
+            await press("stats-record-longest");
+            await wait(1500);
+            const open = document.querySelector("#flights .zg-list-row[data-open]");
+            lines.push("stats record: page=" + visible(el("flights-home")) +
+              " open row=" + (open ? open.dataset.key : "(none)"));
+            const found = typeof openFlightRow === "function" ? await openFlightRow("gibt-es-nicht.igc") : "(missing)";
+            lines.push("stats missing flight: " + text("flights-message") + " (result " + found + ")");
+          } else {
+            lines.push("stats record: (no record button)");
+          }
+          lines.push("stats errors: " + (window.scriptErrors.length - errorsBefore) +
+            (window.scriptErrors.length > errorsBefore ? " " + JSON.stringify(window.scriptErrors.slice(errorsBefore)) : ""));
+          window.__TAURI__.core.invoke("smoke_note", { text: lines.join("\n") });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "stats check failed: " + error +
+                  "\nstats errors: " + JSON.stringify(window.scriptErrors) }));"##,
+    );
+    wait_for_note(Duration::from_secs(40), "stats report");
 }
 
 /// The instruments while the flight runs: the assist row between the vario and the

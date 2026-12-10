@@ -103,7 +103,11 @@
 
     <!-- Recorded flights -->
     <section id="page-flights" class="page">
-      <h2>Flüge</h2>
+      <div id="flights-home">
+      <div class="flights-head">
+        <h2>Flüge</h2>
+        <button id="stats-open" class="zg-btn" type="button">Statistik</button>
+      </div>
       <!-- How the flights get away from here: to Base, to the account, or where to set
            that up. -->
       <div id="send-box">
@@ -128,6 +132,53 @@
         Jeder Lauf von Start bis Stopp wird als IGC-Datei gespeichert, sobald GPS-Positionen
         ankommen. Die Dateien sind nicht signiert und damit nicht für Wettbewerbe gültig.
       </small>
+      </div>
+
+      <!-- Statistics of the flights on this device; the numbers come from Rust. -->
+      <div class="subpage" id="flights-stats" hidden>
+        <button id="stats-back" class="zg-back" type="button">‹ Flüge</button>
+        <h2>Statistik</h2>
+        <p id="stats-disclaimer" class="stats-note">Eigene Auswertung, kein amtlicher Flugnachweis</p>
+        <div class="stats-period">
+          <div id="stats-period" class="zg-seg" role="tablist" aria-label="Zeitraum">
+            <button id="stats-period-weeks" type="button" role="tab">4 Wochen</button>
+            <button id="stats-period-year" type="button" role="tab"></button>
+            <button id="stats-period-all" type="button" role="tab">Gesamt</button>
+          </div>
+          <button id="stats-year-back" class="zg-btn stats-step" type="button" aria-label="Jahr davor">‹</button>
+          <button id="stats-year-next" class="zg-btn stats-step" type="button" aria-label="Jahr danach">›</button>
+        </div>
+        <p id="stats-message" class="hint" hidden></p>
+        <p id="stats-empty" class="stats-empty" hidden>Noch keine Flüge mit erkanntem Start.</p>
+        <div id="stats-body" class="stats-body" hidden>
+          <div id="stats-tiles" class="zg-tiles"></div>
+          <p id="stats-note" class="stats-note">Nur aufgezeichnete Flüge. Das vollständige Flugbuch mit Startwert steht in Base.</p>
+          <div class="zg-card stats-block">
+            <div class="stats-head">
+              <h3 class="zg-card-title">Aktivität</h3>
+              <div id="stats-metric" class="zg-seg" role="tablist" aria-label="Messgröße">
+                <button id="stats-metric-seconds" type="button" role="tab">Flugzeit</button>
+                <button id="stats-metric-flights" type="button" role="tab">Flüge</button>
+              </div>
+            </div>
+            <svg id="stats-chart" class="zg-bars" role="img" aria-label="Balkendiagramm der Aktivität"></svg>
+          </div>
+          <div id="stats-records-block" class="zg-card stats-block">
+            <div class="stats-head">
+              <h3 class="zg-card-title">Rekorde</h3>
+              <span class="stats-aside">immer gesamt</span>
+            </div>
+            <ul id="stats-records" class="stats-records"></ul>
+          </div>
+          <div id="stats-milestones-block" class="zg-card stats-block">
+            <div class="stats-head">
+              <h3 class="zg-card-title">Meilensteine</h3>
+              <span class="stats-aside">immer gesamt</span>
+            </div>
+            <ul id="stats-milestones" class="stats-milestones"></ul>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Settings: an overview of rows, each opens its subpage -->

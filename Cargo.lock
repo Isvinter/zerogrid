@@ -5730,6 +5730,7 @@ version = "0.1.0"
 dependencies = [
  "airspace-store",
  "core-maps",
+ "core-stats",
  "core-sync",
  "core-transfer",
  "flight-core",
@@ -5743,6 +5744,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-vario-sensors",
  "ureq",
+ "uuid",
  "vario-audio",
  "vario-engine",
 ]

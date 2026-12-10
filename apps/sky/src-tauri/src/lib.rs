@@ -15,6 +15,7 @@ mod share;
 #[cfg(desktop)]
 mod sim;
 mod smoke;
+mod stats;
 mod sync;
 mod thermal_cache;
 mod thermal_layer;
@@ -611,6 +612,7 @@ pub fn run() {
         .manage(thermal_cache::ThermalState::default())
         .manage(airspace::Loaded::default())
         .manage(share::Downloads::default())
+        .manage(stats::Cache::default())
         .register_asynchronous_uri_scheme_protocol(maps::SCHEME, |context, request, responder| {
             // Tiles are read from disk; keep that off the main thread.
             let app = context.app_handle().clone();
@@ -627,6 +629,7 @@ pub fn run() {
             list_flights,
             flight_track,
             delete_flight,
+            stats::flight_statistics,
             test_tone,
             test_alert,
             get_settings,
@@ -685,6 +688,7 @@ pub fn run() {
             sync::flight_sync_states,
             smoke::smoke_report,
             smoke::smoke_note,
+            smoke::smoke_keep_flight,
             smoke::smoke_thermal_counts
         ])
         .setup(|app| {

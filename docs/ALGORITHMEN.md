@@ -545,9 +545,10 @@ aktuellen Ort (GPS, sonst Kartenmitte), sofern der Nutzer nichts fest eingestell
 
 ## 11. Statistik (`core-track`, `core-app`, `core-stats`)
 
-Die Seite „Statistik“ (bisher in Base; Trail und Sky folgen) zählt aus gespeicherten Werten,
-nicht aus den Punkten: Sie braucht keine Punkte auf dem Gerät und liest keine Tour neu.
-Entwurf und Entscheidungen: `docs/superpowers/specs/2026-12-10-statistik-design.md`.
+Die Seite „Statistik“ gibt es in Base, Trail (nur Touren) und Sky (nur Flüge). Base und Trail
+zählen aus gespeicherten Werten, nicht aus den Punkten: Sie brauchen keine Punkte auf dem Gerät
+und lesen keine Tour neu. Sky hat keine gespeicherten Werte und liest seine IGC-Dateien (unten,
+„Flüge in Sky“). Entwurf und Entscheidungen: `docs/superpowers/specs/2026-12-10-statistik-design.md`.
 
 ### Abschnittswerte einer Tour
 
@@ -629,6 +630,29 @@ bleibt ganz.
   Mindestwert („mind.“). Der Startwert aus dem Flugbuch (je Konto) zählt nur bei „Gesamt“ zu
   Flügen und Flugzeit und steht dann als „davon n Startwert“ darunter; er hat kein Datum.
   Startplätze = Zahl verschiedener nicht leerer Startplatz-Namen.
+
+### Flüge in Sky (`apps/sky/src-tauri/src/stats.rs`)
+
+Sky hat kein Flugbuch; seine Statistik gilt für das Gerät: alle lesbaren IGC-Dateien im
+Flugordner, gleich von welchem Konto. Kein Startwert, keine von Hand eingetragenen Flüge, keine
+Startplätze. Die Zeiträume, Rekorde und Meilensteine rechnet `core-stats` wie oben.
+
+- **Was zählt:** jede Datei, die sich als Flug lesen lässt und nicht Skys Vermerk „ohne
+  erkannten Start“ (`NO_TAKEOFF_MARK`) trägt. Start und Landung kommen aus
+  `flight_times::detect` ohne Gelände (wie Base beim Import), die Werte (größte Höhe,
+  geflogener Weg, bestes Steigen, stärkstes Sinken) aus `flight_data` zwischen Start und
+  Landung; Flugzeit = Landung − Start. Mit weniger als zwei Punkten dazwischen zählt die Datei
+  nicht. Eine Datei, die nicht Sky geschrieben hat (über das Konto gekommen) und in der kein
+  Start erkannt wird, zählt mit ihrer ganzen Länge.
+- **Überlappung:** Überlappen sich zwei Aufzeichnungen zeitlich, ist es ein Flug. Die Dateien
+  werden nach Flugzeit absteigend sortiert, bei Gleichstand nach dem früheren Start, dann nach
+  dem Dateinamen; eine Aufzeichnung bleibt, wenn sie keine schon gewählte überlappt. Berühren
+  sich zwei nur (Ende = Beginn), zählen beide. Das Ergebnis hängt so nicht von der Reihenfolge
+  im Ordner ab; dieselbe Datei unter zwei Namen zählt einmal.
+- **Merken:** Die Fakten je Datei bleiben nur im Speicher, solange Name, Größe und
+  Änderungszeit gleich sind; das erste Öffnen nach dem Start der App liest alle Dateien einmal,
+  verschwundene Dateien werden vergessen. Eine laufende Aufzeichnung (alle 10 s neu
+  geschrieben) zählt mit dem Stand ihrer Datei.
 
 ### Rekorde und Meilensteine
 

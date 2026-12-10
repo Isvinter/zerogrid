@@ -501,8 +501,8 @@ jederzeit neu berechenbar.
 
 Die Seite „Statistik“ über viele Touren und Flüge (Abschnittswerte, Version der Rechenregeln,
 Nachrechnen, Zeiträume, Rekorde, Meilensteine) beschreibt
-[docs/ALGORITHMEN.md](docs/ALGORITHMEN.md), Abschnitt 11. Base und Trail zeigen sie (Trail nur
-für Touren); Sky noch nicht.
+[docs/ALGORITHMEN.md](docs/ALGORITHMEN.md), Abschnitt 11. Base, Trail (nur Touren) und Sky (nur
+Flüge, aus den IGC-Dateien des Geräts) zeigen sie.
 
 ### 6.1 Vorverarbeitung / Ausreißerfilter
 

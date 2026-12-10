@@ -30,6 +30,9 @@ core-transfer.workspace = true
 # The account and the synchronisation of the flights with the ZeroGrid Server.
 sky-sync.workspace = true
 core-sync.workspace = true
+# The flight statistics of the flight files, shared with Base and Trail.
+core-stats.workspace = true
+uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
