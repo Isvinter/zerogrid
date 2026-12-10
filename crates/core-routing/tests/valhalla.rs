@@ -105,6 +105,29 @@ fn bike_profiles_reach_the_hut_and_cars_do_not() {
 }
 
 #[test]
+fn longboard_rides_through_town_at_about_its_speed() {
+    let town = LatLon {
+        lat: 47.7075,
+        lon: 11.7575,
+    };
+    let route = router()
+        .route(&request(Profile::Longboard, STATION, town))
+        .unwrap();
+    assert!(
+        (300.0..3000.0).contains(&route.distance_m),
+        "{} m",
+        route.distance_m
+    );
+    let at_speed_s = route.distance_m / (15.0 / 3.6);
+    let duration_s = route.duration_s.unwrap();
+    assert!(
+        (0.75 * at_speed_s..1.25 * at_speed_s).contains(&duration_s),
+        "{duration_s} s for {} m",
+        route.distance_m
+    );
+}
+
+#[test]
 fn hiking_grade_limit_keeps_off_harder_paths() {
     // Both ends of a 1162 m path tagged sac_scale=mountain_hiking (grade 2, OSM way 15915757).
     let (from, to) = (

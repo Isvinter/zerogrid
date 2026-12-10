@@ -287,6 +287,7 @@ fn activity_of(profile: Profile) -> Option<Activity> {
     match profile {
         Profile::RoadBike | Profile::Trekking => Some(Activity::Bike),
         Profile::Mtb => Some(Activity::Mtb),
+        Profile::Longboard => Some(Activity::Longboard),
         Profile::Hike => Some(Activity::Hike),
         Profile::Manual => Some(Activity::SkiTour),
         Profile::Car => None,
@@ -765,6 +766,11 @@ impl App {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_longboard_route_is_ridden_as_longboard() {
+        assert_eq!(activity_of(Profile::Longboard), Some(Activity::Longboard));
+    }
 
     #[test]
     fn format_2_plan_loads_without_turns() {

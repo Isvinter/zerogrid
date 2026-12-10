@@ -25,11 +25,17 @@ pub enum Profile {
     RoadBike,
     Trekking,
     Mtb,
+    /// A longboard: rides where bicycles may, slowly, and shuns hills and rough surfaces.
+    Longboard,
     Hike,
     Car,
     /// Straight lines between the waypoints, for terrain without ways (ski tours).
     Manual,
 }
+
+/// Speed of [`Profile::Longboard`] on the flat, for the time estimate: an
+/// ordinary training round on a long-distance pumping board.
+pub const LONGBOARD_SPEED_KMH: f64 = 15.0;
 
 /// Colour of a leg that could not be computed, drawn as a dashed straight line.
 pub const FAILED_LEG_COLOR: &str = "#d93025";
@@ -42,6 +48,7 @@ impl Profile {
             Profile::RoadBike => "#1565c0",
             Profile::Trekking => "#00897b",
             Profile::Mtb => "#e07b00",
+            Profile::Longboard => "#7cb342",
             Profile::Hike => "#c62828",
             Profile::Car => "#546e7a",
             Profile::Manual => "#6a1b9a",
@@ -71,10 +78,11 @@ const fn share(key: &'static str, default: f64) -> OptionSpec {
 }
 
 impl Profile {
-    pub const ALL: [Profile; 6] = [
+    pub const ALL: [Profile; 7] = [
         Profile::RoadBike,
         Profile::Trekking,
         Profile::Mtb,
+        Profile::Longboard,
         Profile::Hike,
         Profile::Car,
         Profile::Manual,
@@ -85,6 +93,7 @@ impl Profile {
             Profile::RoadBike => "road_bike",
             Profile::Trekking => "trekking",
             Profile::Mtb => "mtb",
+            Profile::Longboard => "longboard",
             Profile::Hike => "hike",
             Profile::Car => "car",
             Profile::Manual => "manual",
@@ -112,6 +121,11 @@ impl Profile {
             share("use_roads", 0.1),
             share("avoid_bad_surfaces", 0.0),
         ];
+        const LONGBOARD: [OptionSpec; 3] = [
+            share("use_hills", 0.0),
+            share("use_roads", 0.2),
+            share("avoid_bad_surfaces", 1.0),
+        ];
         const HIKE: [OptionSpec; 2] = [
             OptionSpec {
                 key: "max_hiking_difficulty",
@@ -126,6 +140,7 @@ impl Profile {
             Profile::RoadBike => &ROAD,
             Profile::Trekking => &TREKKING,
             Profile::Mtb => &MTB,
+            Profile::Longboard => &LONGBOARD,
             Profile::Hike => &HIKE,
             Profile::Car | Profile::Manual => &[],
         }
@@ -275,4 +290,30 @@ pub trait Router: Send + Sync {
     }
     /// The profiles this router can compute.
     fn profiles(&self) -> Vec<Profile>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longboard_has_a_name_a_colour_and_cautious_defaults() {
+        assert_eq!("longboard".parse::<Profile>().unwrap(), Profile::Longboard);
+        assert_eq!(Profile::Longboard.as_str(), "longboard");
+        assert_eq!(Profile::Longboard.color(), "#7cb342");
+        assert_eq!(Profile::ALL[3], Profile::Longboard);
+        let defaults: Vec<(&str, f64)> = Profile::Longboard
+            .options()
+            .iter()
+            .map(|spec| (spec.key, spec.default))
+            .collect();
+        assert_eq!(
+            defaults,
+            [
+                ("use_hills", 0.0),
+                ("use_roads", 0.2),
+                ("avoid_bad_surfaces", 1.0)
+            ]
+        );
+    }
 }

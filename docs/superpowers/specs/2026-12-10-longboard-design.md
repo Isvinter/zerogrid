@@ -80,6 +80,16 @@ Schotterweg verbindet, gar keine Route, dann stattdessen `hybrid` mit `avoid_bad
 nehmen und das hier vermerken. Die Zahlen sind übliche Werte und Vorschläge von Claude; der
 Nutzer stellt sie nach den ersten echten Fahrten nach.
 
+**Ergebnis der Prüfung (2026-12-10, Region „Hauptregion“, 14 Routen von 3–12 km in und um
+München, im Isartal, bei Starnberg, Andechs und Bad Tölz):** Es bleibt bei `road`; jede Route
+wurde gefunden. Das Tempo kommt mit 13,5–14,4 km/h heraus (Rennrad: rund 22,5). Der Belag-Regler
+wirkt deutlich: Durch den Englischen Garten und zwischen Andechs und Herrsching nimmt Longboard
+0,4 bzw. 1,7 km Umweg statt der Kieswege. Der Steigungs-Regler wirkt bei Valhalla nur schwach:
+Zwischen 0 und 1 ändert sich die Route selten und um wenige Höhenmeter. Gegenüber „Rennrad“ hat
+Longboard auf einigen Routen bis zu 11 m mehr Anstieg, weil es Radwege den Straßen vorzieht
+(`use_roads` 0,2); mit 0,5 folgt es der Rennrad-Route. Das bleibt so, weil der Nutzer Radwege
+bevorzugt; der Regler steht ihm je Route offen.
+
 ## Umstellung der alten Touren
 
 Entscheidung des Nutzers (2026-12-10): alle „Rad“-Touren werden Longboard; die etwa zwei echten
