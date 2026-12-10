@@ -402,7 +402,7 @@ export interface BuildRequest {
   template: MapTemplate | null;
 }
 
-export type Profile = "road_bike" | "trekking" | "mtb" | "hike" | "car" | "manual";
+export type Profile = "road_bike" | "trekking" | "mtb" | "longboard" | "hike" | "car" | "manual";
 export type SearchCategory =
   | "fuel"
   | "groceries"
