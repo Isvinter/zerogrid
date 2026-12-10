@@ -15,6 +15,31 @@ export function kilometres(metres: number): string {
   return `${number(metres / 1000, 2)} km`;
 }
 
+/** A number and its unit apart, such as `{ value: "1.640", unit: "km" }`, for tiles that show the unit small. */
+export interface Amount {
+  value: string;
+  /** Empty for a plain count. */
+  unit: string;
+}
+
+const joined = ({ value, unit }: Amount): string => (unit ? `${value} ${unit}` : value);
+
+/** A sum of kilometres: whole from 100 km on, such as "1.640 km", else "12,3 km". */
+export function totalKilometres(metres: number): string {
+  return joined(totalKilometresAmount(metres));
+}
+
+/** `totalKilometres` as number and unit. */
+export function totalKilometresAmount(metres: number): Amount {
+  const km = metres / 1000;
+  return { value: number(km, Math.abs(km) < 100 ? 1 : 0), unit: "km" };
+}
+
+/** A whole number with thousands separators, such as "12.500". */
+export function whole(value: number): string {
+  return number(value, 0);
+}
+
 export function duration(seconds: number): string {
   const s = Math.round(seconds);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -23,8 +48,13 @@ export function duration(seconds: number): string {
 
 /** A travel time such as "2:05 h". */
 export function hours(seconds: number): string {
+  return joined(hoursAmount(seconds));
+}
+
+/** `hours` as number and unit. */
+export function hoursAmount(seconds: number): Amount {
   const minutes = Math.round(seconds / 60);
-  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} h`;
+  return { value: `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`, unit: "h" };
 }
 
 /** The minutes of a time such as "2:05"; `null` if it is not one. */
@@ -63,7 +93,12 @@ export function climb(metresPerSecond: number): string {
 }
 
 export function elevation(metres: number | null): string {
-  return metres === null ? "–" : `${number(metres, 0)} m`;
+  return joined(elevationAmount(metres));
+}
+
+/** `elevation` as number and unit; "–" without a unit if there is none. */
+export function elevationAmount(metres: number | null): Amount {
+  return metres === null ? { value: "–", unit: "" } : { value: number(metres, 0), unit: "m" };
 }
 
 /** Storage size in megabytes (or gigabytes from 1000 MB on). */

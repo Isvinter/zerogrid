@@ -14,6 +14,7 @@ mod media;
 mod publish;
 mod selftest;
 mod share;
+mod stats;
 mod sync;
 mod tiles;
 mod tours;
@@ -98,6 +99,7 @@ fn main() -> ExitCode {
                 app.handle().clone(),
             )));
             app.manage(close::Closing::default());
+            app.manage(stats::Refresher::default());
             app.manage(selftest::Peer::new(dir.join("peer")));
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
@@ -127,6 +129,7 @@ fn main() -> ExitCode {
             app.state::<transfer::Transfer>().set(receiver);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || share::autostart(&handle));
+            stats::refresh_in_background(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -144,6 +147,8 @@ fn main() -> ExitCode {
             commands::track_import_gpx,
             commands::track_export_gpx,
             tours::tour_import,
+            tours::track_set_activity,
+            tours::track_set_section_activity,
             tours::tour_add_photos,
             tours::note_add,
             tours::media_set_text,
@@ -160,6 +165,10 @@ fn main() -> ExitCode {
             flights::flight_detach,
             flights::flight_set_times,
             flights::flight_confirm,
+            stats::tour_statistics,
+            stats::flight_statistics,
+            stats::statistics_extent,
+            stats::refresh_tour_values,
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,
@@ -172,6 +181,7 @@ fn main() -> ExitCode {
             commands::selftest_shell,
             commands::selftest_tours,
             commands::selftest_flights,
+            commands::selftest_stats,
             commands::selftest_flight_file,
             commands::selftest_flightmap,
             commands::selftest_flightmap_prepare,

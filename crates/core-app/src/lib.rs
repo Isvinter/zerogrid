@@ -18,8 +18,10 @@ mod routes;
 mod search;
 mod search_routes;
 mod share;
+mod statistics;
 mod sync;
 mod tour_import;
+mod tour_values;
 mod transfer;
 mod trip;
 
@@ -66,8 +68,10 @@ pub use search_routes::{ROUTE_LIMIT_M, RouteFrom};
 pub use share::{
     ImportOutcome, ImportedRoute, RemoteRoute, RemoteRouteState, SharedRoute, SharedRouteInfo,
 };
+pub use statistics::{StatisticsExtent, TourStatisticsView};
 pub use sync::{SyncPhase, SyncProblem, SyncStatus};
 pub use tour_import::{ImportMode, TourImport};
+pub use tour_values::ValuesRefresh;
 pub use transfer::{
     PairedBase, SectionMark, SendControl, SendPhase, SendProgress, SendStatus, SendSummary,
     SentTour, TourMarks, TourToSend, TourTransfer, wire,

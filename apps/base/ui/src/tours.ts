@@ -66,6 +66,8 @@ export interface ToursHost {
   confirm(text: string): Promise<boolean>;
   /** The activity for a GPX file that names none (chosen in the recording tools). */
   gpxActivity(): Activity;
+  /** Saves the notes being typed; `false` if one could not be saved. */
+  saveNotes(): Promise<boolean>;
 }
 
 export type TourTab = "logbook" | "photos" | "notes" | "sections";
@@ -218,6 +220,29 @@ function renderTiles(target: HTMLElement, tiles: [MessageKey, string][]): void {
   );
 }
 
+/**
+ * Puts the sports into a choice, with "Gemischt" first while `mixed`: then no
+ * sport is chosen, so that choosing any is a change.
+ */
+function showSports(select: HTMLSelectElement, value: Activity, mixed: boolean): void {
+  const wanted = [...(mixed ? ["mixed"] : []), ...ACTIVITIES];
+  if ([...select.options].map((option) => option.value).join() !== wanted.join()) {
+    const options = ACTIVITIES.map((activity) => new Option(t(`activity.${activity}`), activity));
+    if (mixed) {
+      const placeholder = new Option(t("tours.activity_mixed"), "mixed");
+      placeholder.disabled = true;
+      options.unshift(placeholder);
+    }
+    select.replaceChildren(...options);
+  }
+  select.value = mixed ? "mixed" : value;
+}
+
+/** Whether the sections, rests aside, are not all of the tour's sport. */
+function mixedSports({ record, sections }: TrackDetail): boolean {
+  return sections.some((section) => section.reason !== "rest" && section.activity !== record.activity);
+}
+
 function fillSelect(id: string, label: string, options: [string, string][]): void {
   const select = $<HTMLSelectElement>(id);
   select.setAttribute("aria-label", label);
@@ -273,6 +298,8 @@ export class ToursPanel {
   private nameEdits = 0;
   /** The tours being deleted, also while the user is asked. */
   private readonly deleting = new Set<string>();
+  /** Whether a change of sport is under way: the choices are locked meanwhile. */
+  private changingActivity = false;
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -371,6 +398,12 @@ export class ToursPanel {
     nameField.addEventListener("change", () => {
       this.host.clearMessage();
       void this.commitName();
+    });
+    const activity = $<HTMLSelectElement>("track-activity");
+    activity.setAttribute("aria-label", t("tours.activity"));
+    activity.addEventListener("change", () => {
+      const shown = this.detail;
+      if (shown) void this.changeActivity(shown.record.id, null, activity.value as Activity);
     });
     for (const button of document.querySelectorAll<HTMLButtonElement>("#track-detail .tabs [data-tab]")) {
       button.addEventListener("click", () => this.showTab(button.dataset.tab as TourTab));
@@ -723,6 +756,107 @@ export class ToursPanel {
     if (id === null || this.detail?.record.id !== id) return false;
     const typed = this.typed && $<HTMLInputElement>("track-name").value.trim() !== "";
     return typed || this.names.pendingName(id) !== undefined;
+  }
+
+  /**
+   * Gives the tour (`index` `null`) or one of its sections another sport. A
+   * name or note being typed is saved first; if that fails, nothing changes.
+   * The choices are locked until the core answered, and show the stored sport
+   * again if the change failed.
+   */
+  private async changeActivity(id: string, index: number | null, activity: Activity): Promise<void> {
+    if (this.changingActivity) return;
+    this.changingActivity = true;
+    this.showActivityChoices();
+    this.host.showMessage("");
+    try {
+      // Its error is shown by then.
+      if (!(await this.commitName())) return;
+      if (!(await this.host.saveNotes())) {
+        this.host.showMessage(t("tours.activity_unsaved"));
+        return;
+      }
+      let detail: TrackDetail;
+      try {
+        detail =
+          index === null
+            ? await api.trackSetActivity(id, activity)
+            : await api.trackSetSectionActivity(id, index, activity);
+      } catch (e) {
+        if (!isCommandError(e) || e.code !== "not_fetched_yet") throw e;
+        // The view did not know yet: loaded again, it shows the choices locked.
+        this.host.showMessage(t("tours.activity_needs_points"));
+        await this.loadAgain(id);
+        return;
+      }
+      await this.activityChanged(detail);
+    } catch (e) {
+      this.host.showError(e);
+    } finally {
+      this.changingActivity = false;
+      this.showActivityChoices();
+      this.focusActivity(index);
+    }
+  }
+
+  /** Takes over the tour as the core returned it after a change of sport: view, map, list. */
+  private async activityChanged(detail: TrackDetail): Promise<void> {
+    const { id } = detail.record;
+    // A list read or a load that began before does not know it: they are made again.
+    this.reads.changed();
+    this.replaced += 1;
+    const item = this.item(id);
+    if (item) {
+      item.record = detail.record;
+      item.activities = [
+        ...new Set(detail.sections.filter((section) => section.reason !== "rest").map((section) => section.activity)),
+      ];
+    }
+    if (this.take(id, ++this.loads)) {
+      this.details.set(id, detail);
+      if (this.selectedId === id) {
+        this.keepSection(detail);
+        this.setDetail(detail);
+      }
+    }
+    this.renderList();
+    await this.showOnMap();
+    this.refresh().catch((e) => this.host.showError(e));
+  }
+
+  /**
+   * The choices of sport show what is stored, locked while a change is under
+   * way or the points of the tour are not here.
+   */
+  private showActivityChoices(): void {
+    const detail = this.detail;
+    const head = $<HTMLSelectElement>("track-activity");
+    const tour = detail !== null && !isFlight(detail.record);
+    head.hidden = !tour;
+    $("track-activity-hint").hidden = !tour || detail.points_here;
+    if (!tour) return;
+    const locked = this.changingActivity || !detail.points_here;
+    showSports(head, detail.record.activity, mixedSports(detail));
+    head.disabled = locked;
+    for (const choice of document.querySelectorAll<HTMLSelectElement>("#tab-sections select")) {
+      const section = detail.sections.find(({ index }) => index === Number(choice.dataset.index));
+      if (section) choice.value = section.activity;
+      choice.disabled = locked;
+    }
+  }
+
+  /**
+   * Locking took the focus from the choice that was used: it goes back to it,
+   * unless the user went elsewhere meanwhile.
+   */
+  private focusActivity(index: number | null): void {
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const choice =
+      index === null
+        ? $<HTMLSelectElement>("track-activity")
+        : document.querySelector<HTMLSelectElement>(`#tab-sections select[data-index="${index}"]`);
+    if (choice && visible(choice) && !choice.disabled) choice.focus({ preventScroll: true });
   }
 
   /** Stores a name; what the page knows of the tour is patched by id. */
@@ -1442,7 +1576,8 @@ export class ToursPanel {
     }
     renderRows($("track-stats"), rows);
     $("track-dem-hint").textContent = dem ? t("tracks.dem_hint") : "";
-    this.renderSections(detail.sections);
+    this.renderSections(detail);
+    this.showActivityChoices();
   }
 
   /** The list, or the open tour in its place; the list is where it was when the tour was opened. */
@@ -1462,9 +1597,11 @@ export class ToursPanel {
     const flight = isFlight(detail.record);
     // For a flight the pilot of the logbook, else whoever is signed in.
     const person = flight ? detail.flight?.fields.pilot?.trim() || null : this.person;
-    const parts = [t(`activity.${detail.record.activity}`), day(beginOf(this.itemOf(detail)))];
+    // A tour has its sport in the choice in front of this line.
+    const parts = [...(flight ? [t("activity.flight")] : []), day(beginOf(this.itemOf(detail)))];
     if (person) parts.push(person);
     $("track-subtitle").textContent = parts.join(" · ");
+    this.showActivityChoices();
     renderTiles($("track-tiles"), flight ? flightTiles(detail) : tourTiles(detail.record.stats));
   }
 
@@ -1498,16 +1635,20 @@ export class ToursPanel {
     if (field.value !== title) field.value = title;
   }
 
-  private renderSections(sections: SectionDetail[]): void {
-    $("tab-sections").replaceChildren(
-      ...sections.map((section) => {
+  /** The sections, each with the choice of its sport; rests only named. */
+  private renderSections(detail: TrackDetail): void {
+    const list = $("tab-sections");
+    const focus = document.activeElement;
+    const focused = focus instanceof HTMLSelectElement && list.contains(focus) ? focus.dataset.index : undefined;
+    list.replaceChildren(
+      ...detail.sections.map((section) => {
         const rest = section.reason === "rest";
         const item = document.createElement("li");
         item.dataset.index = String(section.index);
         item.classList.toggle("selected", section.index === this.section);
-        const name = document.createElement("span");
+        const name = rest ? document.createElement("span") : this.sectionChoice(detail.record.id, section);
         name.className = "name";
-        name.textContent = rest ? t("tours.rest") : t(`activity.${section.activity}`);
+        if (rest) name.textContent = t("tours.rest");
         const meta = document.createElement("span");
         meta.className = "meta";
         const parts: string[] = [];
@@ -1520,6 +1661,23 @@ export class ToursPanel {
         return item;
       }),
     );
+    // A new list must not take the focus from the choice the user is on.
+    if (focused !== undefined) {
+      list.querySelector<HTMLSelectElement>(`select[data-index="${focused}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  /** The choice of the sport of a section, which `showActivityChoices` sets and locks. */
+  private sectionChoice(id: string, section: SectionDetail): HTMLSelectElement {
+    const choice = document.createElement("select");
+    choice.autocomplete = "off";
+    choice.dataset.index = String(section.index);
+    choice.setAttribute("aria-label", t("tours.section_activity"));
+    showSports(choice, section.activity, false);
+    // Choosing marks no section on the map.
+    choice.addEventListener("click", (e) => e.stopPropagation());
+    choice.addEventListener("change", () => void this.changeActivity(id, section.index, choice.value as Activity));
+    return choice;
   }
 
   /** Marks a section on the map; a second click on it takes the mark away. */

@@ -12,7 +12,10 @@ use core_storage::{
     PutSynced, RecordingRow, Scope, SentRow, Storage, StorageError, SyncBacklog, SyncFile,
     SyncKind, SyncMedia, SyncState, SyncTrack, SyncedRoute, TrackState, Unsynced, UploadRow,
 };
-use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use core_track::{
+    Activity, SECTION_RULES_VERSION, SectionValues, Segment, SegmentReason, TourSections,
+    TourValues, Track, TrackPoint, TrackStats,
+};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -48,7 +51,7 @@ fn tour(db: &mut Storage, now: i64) -> (Uuid, Uuid) {
             reason: SegmentReason::Start,
         }],
     };
-    let stats = TrackStats::default();
+    let stats = TourValues::empty();
     db.import_track_with_ids(id, &[section], &track, Activity::Hike, &stats, now)
         .unwrap();
     (id, section)
@@ -103,6 +106,34 @@ fn remote(id: Uuid, sections: &[Uuid], updated_at_ms: i64) -> SyncTrack {
             .iter()
             .map(|s| (*s, None, SegmentReason::Start))
             .collect(),
+        values: Some(json(&values_of(sections.len()))),
+    }
+}
+
+/// Section values as they travel.
+fn json(sections: &TourSections) -> String {
+    serde_json::to_string(sections).unwrap()
+}
+
+/// Section values of a tour with `n` sections, as computed elsewhere.
+fn values_of(n: usize) -> TourSections {
+    let section = SectionValues {
+        activity: Activity::Hike,
+        rest: false,
+        start_ms: Some(1_000),
+        distance_m: 617.0,
+        ascent_m: 20.0,
+        descent_m: 5.0,
+        dem_ascent_m: Some(18.0),
+        dem_descent_m: Some(4.0),
+        total_time_s: 600.0,
+        moving_time_s: 540.0,
+        max_speed_mps: 2.0,
+        max_ele_m: Some(800.0),
+    };
+    TourSections {
+        v: SECTION_RULES_VERSION,
+        sections: vec![section; n],
     }
 }
 
@@ -344,6 +375,83 @@ fn put_creates_with_sections_and_no_points() {
         matches!(refused, Err(StorageError::OtherOwner)),
         "{refused:?}"
     );
+}
+
+#[test]
+fn values_travel_with_the_tour() {
+    let (mut a, mut b) = (db(), db());
+    let (id, section) = tour(&mut a, 2_000);
+    let values = TourValues {
+        stats: TrackStats {
+            distance_m: 11.0,
+            ..TrackStats::default()
+        },
+        sections: values_of(1),
+    };
+    a.set_tour_values(id, &values, 7, 3_000).unwrap();
+    let sent = a.sync_track(id).unwrap();
+    assert_eq!(sent.values, Some(json(&values.sections)));
+
+    // B has them before the points are there.
+    b.put_synced_track(&sent, None).unwrap();
+    assert_eq!(b.segment_ids(id).unwrap(), [section]);
+    assert!(b.load_track(id).unwrap().segments[0].points.is_empty());
+    assert_eq!(b.track(id).unwrap().sections, Some(values.sections.clone()));
+    assert_eq!(b.sync_track(id).unwrap().values, sent.values);
+}
+
+#[test]
+fn a_tour_from_an_old_client_counts_as_not_computed() {
+    let mut db = db();
+    let (id, a) = (Uuid::now_v7(), Uuid::now_v7());
+    let old = SyncTrack {
+        values: None,
+        ..remote(id, &[a], 5_000)
+    };
+    db.put_synced_track(&old, None).unwrap();
+    assert_eq!(db.track(id).unwrap().sections, None);
+    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+
+    // An update without values takes away the ones it had.
+    db.put_synced_track(&remote(id, &[a], 6_000), Some(1))
+        .unwrap();
+    assert!(db.track(id).unwrap().sections.is_some());
+    db.put_synced_track(
+        &SyncTrack {
+            values: None,
+            ..remote(id, &[a], 7_000)
+        },
+        Some(1),
+    )
+    .unwrap();
+    assert_eq!(db.track(id).unwrap().sections, None);
+    assert_eq!(db.sync_track(id).unwrap().values, None);
+}
+
+#[test]
+fn receiving_clears_the_checked_mark() {
+    let mut db = db();
+    let (id, section) = tour(&mut db, 2_000);
+    let here = TourValues {
+        stats: TrackStats::default(),
+        sections: values_of(1),
+    };
+    db.set_tour_values(id, &here, 7, 3_000).unwrap();
+    sync_all(&mut db);
+    assert!(db.tours_to_check(7).unwrap().is_empty());
+
+    let mut theirs = remote(id, &[section], 9_000);
+    let mut sections = values_of(1);
+    sections.sections[0].distance_m = 999.0;
+    theirs.values = Some(json(&sections));
+    let seen = rev(&db, SyncKind::Track, id);
+    assert_eq!(
+        db.put_synced_track(&theirs, Some(seen)).unwrap(),
+        PutSynced::Done
+    );
+    assert_eq!(db.track(id).unwrap().sections, Some(sections));
+    assert_eq!(db.tours_to_check(7).unwrap(), [id]);
+    assert!(changed(&db).is_empty());
 }
 
 #[test]
@@ -1447,7 +1555,7 @@ fn purging_a_track_forgets_its_files_and_problems() {
         &sections_like(&sections),
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         40,
     )
     .unwrap();

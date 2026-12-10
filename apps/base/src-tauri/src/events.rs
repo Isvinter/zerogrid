@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use core_app::{AppListener, RecordingStatus, SyncStatus, TransferEvent};
+use core_app::{AppListener, RecordingStatus, SyncPhase, SyncStatus, TransferEvent};
 use core_location::{Fix, SourceStatus};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -13,11 +14,17 @@ pub struct EventForwarder {
     app: AppHandle,
     /// Whose entries the page shows.
     viewer: Arc<Viewer>,
+    /// The last status told was of a running round.
+    syncing: AtomicBool,
 }
 
 impl EventForwarder {
     pub fn new(app: AppHandle, viewer: Arc<Viewer>) -> Self {
-        Self { app, viewer }
+        Self {
+            app,
+            viewer,
+            syncing: AtomicBool::new(false),
+        }
     }
 
     fn emit(&self, event: &str, payload: impl Serialize + Clone) {
@@ -45,15 +52,24 @@ impl AppListener for EventForwarder {
     }
 
     /// May be called from server and import threads: only passes it on, if
-    /// it is for the account whose entries the page shows.
+    /// it is for the account whose entries the page shows. A tour that
+    /// arrived also starts the refresh of the tour values in the background.
     fn on_transfer(&self, event: &TransferEvent) {
         if crate::transfer::shown(event, self.viewer.scope()) {
+            if matches!(event, TransferEvent::Received { .. }) {
+                crate::stats::refresh_in_background(&self.app);
+            }
             self.emit("transfer:event", event.clone());
         }
     }
 
-    /// Called from the thread of the synchronisation: only emits.
+    /// Called from the thread of the synchronisation: only emits, and when
+    /// a round ended starts the refresh of the tour values in the background.
     fn on_sync(&self, status: &SyncStatus) {
+        let running = status.phase == SyncPhase::Running;
+        if self.syncing.swap(running, Ordering::Relaxed) && !running {
+            crate::stats::refresh_in_background(&self.app);
+        }
         self.emit(crate::sync::STATUS_EVENT, status.clone());
     }
 

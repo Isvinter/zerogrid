@@ -264,6 +264,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (item_id, owner)
     ) STRICT, WITHOUT ROWID;
     ",
+    // 13: per-section values of a tour, for statistics
+    "
+    -- JSON of the section values (`core_track::TourSections`), written together with `stats_json`.
+    ALTER TABLE tracks ADD COLUMN sections_json TEXT;
+    -- Device knowledge, never synchronised: the stamp of the last check of the section values.
+    ALTER TABLE tracks ADD COLUMN sections_checked INTEGER;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {

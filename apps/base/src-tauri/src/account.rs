@@ -407,7 +407,7 @@ pub async fn account_change_password(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashSet;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -422,7 +422,7 @@ mod tests {
     use super::*;
     use crate::transfer::shown;
 
-    const ALEX: Uuid = Uuid::from_u128(0xa1);
+    pub(crate) const ALEX: Uuid = Uuid::from_u128(0xa1);
     const KIM: Uuid = Uuid::from_u128(0xb2);
 
     /// The errors of the accounts and of the server, which have codes of
@@ -646,7 +646,7 @@ mod tests {
     /// An account on the device that no server is asked about: the address
     /// differs from the one the access was issued for, so the password is
     /// checked with the verifier on the device.
-    fn with_account(name: &str, password: &str) -> (App, PathBuf) {
+    pub(crate) fn with_account(name: &str, password: &str) -> (App, PathBuf) {
         use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
 
         let dir = std::env::temp_dir().join(format!("base-account-{}-{name}", std::process::id()));

@@ -82,6 +82,10 @@ pub struct SyncTrack {
     /// The sections in order: id, own activity, why it began. An activity or
     /// reason this version does not know reads as `None` and `Start`.
     pub sections: Vec<(Uuid, Option<Activity>, SegmentReason)>,
+    /// The JSON of the values of the sections, passed on as it is stored and
+    /// stored as it is given: values of newer rules must travel unchanged
+    /// through a build that cannot read them. `None` if there are none.
+    pub values: Option<String>,
 }
 
 /// A medium as the synchronisation sees it, deleted ones included.
@@ -369,10 +373,11 @@ impl Storage {
             i64,
             i64,
             bool,
+            Option<String>,
         );
         let sql = format!(
             "SELECT name, activity, ended_at, stats_json, created_at, updated_at,
-                 deleted_at IS NOT NULL
+                 deleted_at IS NOT NULL, sections_json
              FROM tracks WHERE id = ?1 AND {}",
             self.scope.syncs("owner")
         );
@@ -387,10 +392,11 @@ impl Storage {
                     row.get(4)?,
                     row.get(5)?,
                     row.get(6)?,
+                    row.get(7)?,
                 ))
             })
             .optional()?;
-        let (name, activity, ended_at, stats_json, created_at, updated_at, deleted) =
+        let (name, activity, ended_at, stats_json, created_at, updated_at, deleted, sections_json) =
             raw.ok_or(StorageError::NotFound(id))?;
         let stats = stats_json
             .map(|json| serde_json::from_str(&json))
@@ -421,6 +427,7 @@ impl Storage {
             updated_at_ms: updated_at,
             deleted,
             sections: rows.collect::<Result<_, _>>()?,
+            values: sections_json,
         })
     }
 
@@ -449,7 +456,9 @@ impl Storage {
     /// time; its `rev` stays and counts as synchronised. Sections that are
     /// gone lose their points, and their media move to the whole track
     /// without a change. A deletion leaves the media rows as they are; when a
-    /// deleted track lives again, so do the media deleted with it.
+    /// deleted track lives again, so do the media deleted with it. The section
+    /// values become the ones sent, none included, and count as not checked
+    /// on this device.
     /// [`StorageError::OtherOwner`] if the id is another owner's.
     pub fn put_synced_track(
         &mut self,
@@ -466,6 +475,7 @@ impl Storage {
             )));
         }
         let stats = track.stats.as_ref().map(stats_to_json).transpose()?;
+        let values = track.values.as_deref();
         let deleted_at = track.deleted.then_some(track.updated_at_ms);
         let tx = atomic(&mut self.conn)?;
         refuse_foreign(&tx, scope, "tracks", track.id)?;
@@ -483,8 +493,9 @@ impl Storage {
             (None, None) => {
                 tx.execute(
                     "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json,
-                         created_at, updated_at, deleted_at, rev, synced_rev, owner)
-                     VALUES (?1, ?2, ?3, 'finished', ?4, ?5, ?6, ?7, ?8, 1, 1, ?9)",
+                         created_at, updated_at, deleted_at, rev, synced_rev, owner,
+                         sections_json)
+                     VALUES (?1, ?2, ?3, 'finished', ?4, ?5, ?6, ?7, ?8, 1, 1, ?9, ?10)",
                     params![
                         track.id,
                         track.name,
@@ -494,7 +505,8 @@ impl Storage {
                         track.created_at_ms,
                         track.updated_at_ms,
                         deleted_at,
-                        owner
+                        owner,
+                        values
                     ],
                 )?;
                 PutSynced::Done
@@ -502,7 +514,8 @@ impl Storage {
             (Some((rev, was_deleted)), Some(seen)) if rev == seen => {
                 tx.execute(
                     "UPDATE tracks SET name = ?2, activity = ?3, ended_at = ?4, stats_json = ?5,
-                         created_at = ?6, updated_at = ?7, deleted_at = ?8, synced_rev = rev
+                         created_at = ?6, updated_at = ?7, deleted_at = ?8, synced_rev = rev,
+                         sections_json = ?9, sections_checked = NULL
                      WHERE id = ?1",
                     params![
                         track.id,
@@ -512,7 +525,8 @@ impl Storage {
                         stats,
                         track.created_at_ms,
                         track.updated_at_ms,
-                        deleted_at
+                        deleted_at,
+                        values
                     ],
                 )?;
                 match (was_deleted, deleted_at) {

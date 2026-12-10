@@ -508,6 +508,18 @@ impl Storage {
         self.recording_states_where("1")
     }
 
+    /// The owners of the flights on this device that are not deleted, each
+    /// once, whatever the scope; `None` for flights without owner. Only to
+    /// decide which account the start value of the flight log from before
+    /// accounts goes to: never for what is shown.
+    pub fn flight_owners_of_all_owners(&self) -> Result<Vec<Option<Uuid>>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT owner FROM tracks WHERE activity = 'flight' AND deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     fn recording_states_where(&self, condition: &str) -> Result<HashMap<Uuid, bool>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, deleted FROM flight_recordings WHERE {condition}"

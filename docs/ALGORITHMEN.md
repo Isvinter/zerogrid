@@ -77,7 +77,8 @@ Zum Ausprobieren: `track-cli stats tour.gpx --set ele_threshold_m=5`.
 
 GPS-Höhen rauschen und driften. Öffnet man einen Track, rechnet die App die Statistik ein
 zweites Mal mit Höhen aus dem Geländemodell und zeigt sie als „Aufstieg/Abstieg (Gelände)“
-neben den Werten des Empfängers.
+neben den Werten des Empfängers. Dieselbe Rechnung liefert die Geländewerte je Abschnitt,
+die die Statistik aufhebt (Abschnitt 11).
 
 - Nur wenn das Modell für **mindestens 99 %** der Punkte eine Höhe hat; ein Gemisch beider
   Quellen würde Höhenmeter erfinden.
@@ -541,3 +542,115 @@ aktuellen Ort (GPS, sonst Kartenmitte), sofern der Nutzer nichts fest eingestell
   Timeout beim Abruf: 3 s Verbindung, 8 s insgesamt.
 - **Wahl prüfen:** etwa einmal pro Minute; ändert sich der Layer (Tageszeit im Flug),
   bekommt die Karten-Quelle neue Kachel-Adressen.
+
+## 11. Statistik (`core-track`, `core-app`, `core-stats`)
+
+Die Seite „Statistik“ (bisher in Base; Trail und Sky folgen) zählt aus gespeicherten Werten,
+nicht aus den Punkten: Sie braucht keine Punkte auf dem Gerät und liest keine Tour neu.
+Entwurf und Entscheidungen: `docs/superpowers/specs/2026-12-10-statistik-design.md`.
+
+### Abschnittswerte einer Tour
+
+- `core_track::tour_values(Track)` rechnet in **einem** Durchlauf von `compute_section_stats`
+  die Summe (`stats_json`) und je Segment die Werte (`sections_json`, `TourSections`):
+  wirksame Sportart, Rast ja/nein, Beginn (erster Fix mit Zeit), Distanz, Aufstieg/Abstieg des
+  Empfängers, Aufstieg/Abstieg aus dem Gelände (leer, bis sie da sind), Gesamtzeit, Zeit in
+  Bewegung, Höchstgeschwindigkeit, höchster Punkt (Empfängerhöhe). Es gelten genau die Regeln
+  von Abschnitt 1, auch für Rast und die Zeit über Abschnittsgrenzen; die Abschnitte ergeben
+  zusammen die Summe.
+- `v` ist die Version dieser Rechenregeln (`SECTION_RULES_VERSION`, jetzt 1). Ändern sich
+  Filter oder Parameter, wird sie erhöht; das Nachrechnen (unten) nimmt dann alle Touren neu.
+  Werte passen nur, wenn `v` stimmt und es je Segment genau einen Eintrag gibt.
+- Geschrieben werden beide Spalten zusammen an jeder Stelle, die die Statistik einer Tour
+  schreibt (Aufnahme beenden, Sportart von Tour oder Abschnitt ändern, Umstellen, GPX- und
+  Tourpaket-Import, Abgleich). Der Abgleich überträgt die Abschnittswerte mit der Tour; der
+  Empfänger übernimmt sie wie gesendet. Flüge haben keine.
+- **Gelände vor Empfänger:** Aufstieg und Abstieg eines Abschnitts kommen aus dem Gelände,
+  wenn es Werte dafür gibt, sonst vom Empfänger. Geländewerte gibt es nach der Regel von
+  Abschnitt 2 (Höhenkorrektur) nur, wenn das Modell **die ganze Tour** zu mindestens 99 %
+  abdeckt, und dann für alle ihre Abschnitte (doppelte Glättung); sonst für keinen. Ein Rekord
+  zeigt so denselben Aufstieg wie die geöffnete Tour auf einem Gerät mit der Karte.
+
+### Nachrechnen (`App::refresh_tour_values`)
+
+Ein Durchgang im Hintergrund; Base stößt ihn nach dem Start, nach jedem Abgleich, nach einem
+Import oder Empfang von Touren und nach einem Kontowechsel an. Läuft schon einer, folgt genau
+einer nach. Danach meldet Base `stats:changed`, und die Seite lädt neu.
+
+- Er nimmt die fertigen Touren (keine Flüge) des offenen Kontos, deren Abschnittswerte fehlen
+  oder die unter dem jetzigen **Kartenstand** noch nicht geprüft sind (Spalte
+  `sections_checked`). Der Kartenstand ist ein Hash über die eingeschalteten Regionen mit
+  Höhenkacheln (Id, Version, Prüfsumme der Höhendatei); er ändert sich, wenn so eine Region
+  dazukommt, ersetzt, entfernt, ein- oder ausgeschaltet wird.
+- Passen die gespeicherten Werte nicht (fehlen, ältere `v`, andere Zahl von Segmenten), rechnet
+  er sie neu – auch `stats_json`, so dass überall eine Rechnung gilt.
+- Fehlen Geländewerte und deckt das Modell die Tour jetzt ab, füllt er sie nach. Vorhandene
+  Geländewerte überschreibt er nicht; sonst schöben sich zwei Geräte mit verschiedenen Karten
+  die Werte hin und her.
+- Ändert sich nichts, setzt er nur die Marke (`rev` bleibt, nichts wird abgeglichen); ein
+  zweiter Lauf ohne neue Lage schreibt nichts. Er ändert nichts außer `stats_json`,
+  `sections_json` und der Marke.
+- Touren, deren Punkte noch nicht da sind, die gerade aufgezeichnet werden oder die sich nicht
+  lesen lassen, warten. Er hält die Sperre der App nur zum Lesen und Schreiben je Tour und
+  hört auf, wenn ein anderes Konto geöffnet wird.
+- Touren ohne passende Abschnittswerte zählen in der Statistik nicht; die Seite zeigt „x Touren
+  werden noch berechnet“.
+
+### Zeiträume und Balken (`core-stats`)
+
+`core-stats` ist rein (keine Datenbank, keine Uhr, keine Zeitzone). Die Grenzen von Zeitraum,
+Vorzeitraum und Balken setzt die Oberfläche (`stats-periods.ts`), weil nur sie die Ortszeit
+kennt: jede Grenze ist eine örtliche Mitternacht, gebaut aus Jahr, Monat und Tag (ein Tag mit
+Zeitumstellung hat 23 oder 25 Stunden).
+
+| Wahl | Zeitraum | Vorzeitraum | Balken |
+|---|---|---|---|
+| 4 Wochen | die letzten 28 Kalendertage mit heute | die 28 Tage davor | je Tag |
+| Jahr | 1. Januar bis 1. Januar | das Jahr davor | je Monat |
+| Gesamt | alles | keiner | je Jahr vom ersten Jahr mit Daten bis heute |
+
+Das laufende Jahr (als Zeitraum und als Balken von „Gesamt“) endet mit dem heutigen Tag, also
+morgen um 00:00 Ortszeit; ein Abschnitt mit einem Datum in der Zukunft zählt dort nicht. Monate,
+die noch nicht begonnen haben, behalten ihren Balken, leer (Beginn gleich Ende). Das Vorjahr
+bleibt ganz.
+
+- **Touren:** Ein Abschnitt zählt in dem Zeitraum, in dem sein Beginn liegt; eine Tour über
+  einen Monatswechsel verteilt sich also auf beide Balken. Die Zahl der Touren richtet sich nach
+  dem frühesten Beginn ihrer Abschnitte. Rasten zählen nur mit ihrer ganzen Zeit zur Pause,
+  zu keiner Sportart und keinem Balken; Pause = Gesamtzeit − Zeit in Bewegung. Abschnitte mit
+  unbrauchbaren Zahlen zählen nirgends, solche ohne Zeit nur bei „Gesamt“, in Rekorden und
+  Meilensteinen.
+- **Sportarten:** Summen je Sportart aus den Abschnitten dieser Sportart, absteigend nach der
+  gewählten Messgröße (Zeit, Distanz, Aufstieg); Gleichstand in der festen Reihenfolge der
+  Sportarten.
+- **Flüge:** Es zählen nur bestätigte Flüge. Ein Flug mit Startzeit liegt nach dieser Zeit im
+  Zeitraum, ein von Hand eingetragener nach seinem Datum (`from_day ≤ Tag < to_day`), einer ohne
+  beides nur bei „Gesamt“. Fehlt einem gezählten Flug die Dauer, ist die Flugzeit ein
+  Mindestwert („mind.“). Der Startwert aus dem Flugbuch (je Konto) zählt nur bei „Gesamt“ zu
+  Flügen und Flugzeit und steht dann als „davon n Startwert“ darunter; er hat kein Datum.
+  Startplätze = Zahl verschiedener nicht leerer Startplatz-Namen.
+
+### Rekorde und Meilensteine
+
+Beide gelten immer über alles, unabhängig vom gewählten Zeitraum.
+
+- **Rekorde der Touren:** über alle Abschnitte außer Rasten längste Tour (Distanz), meiste
+  Höhenmeter, längste Zeit in Bewegung, höchster Punkt; je Sportart außer „Sonstiges“ längste
+  Tour und meiste Höhenmeter (Longboard: Höchstgeschwindigkeit statt Höhenmetern), dabei nur
+  aus den Abschnitten dieser Sportart in der Tour. Ein Rekord braucht einen Wert über 0; bei
+  Gleichstand gewinnt die früher begonnene Tour, dann die kleinere Id.
+- **Rekorde der Flüge:** längster Flug, längste Strecke (geflogener Weg), größte Höhe, bestes
+  Steigen, stärkstes Sinken; nur aus Flügen mit Aufzeichnung, Gleichstand wie oben.
+- **Meilensteine:** feste Leitern – Aufstieg 10 000 · 25 000 · 50 000 · 100 000 · 250 000 ·
+  500 000 m; Distanz 500 · 1 000 · 2 500 · 5 000 · 10 000 · 25 000 km; Distanz je Sportart
+  100 · 250 · 500 · 1 000 · 2 500 · 5 000 · 10 000 km (nur Sportarten, die schon eine Stufe
+  erreicht haben); Flüge 10 · 25 · 50 · 100 · 250 · 500; Flugstunden 5 · 10 · 25 · 50 · 100 ·
+  250. Gezeigt werden je Leiter die höchste erreichte Stufe und die nächste mit „noch x“. Das
+  Datum einer erreichten Stufe ist der Beginn des Abschnitts (bzw. Flugs), mit dem die Summe
+  sie überschritt, in zeitlicher Reihenfolge; Einträge ohne Zeit und der Startwert zählen als
+  vor allen anderen. Reichen sie allein, hat die Stufe kein Datum. Von Hand eingetragene Flüge
+  haben nur ein Datum: Sie stehen unter sich nach dem Tag und zwischen den aufgezeichneten
+  Flügen bei 00:00 UTC ihres Tages (der Kern kennt keine Zeitzone; neben einem Flug vom selben
+  oder vom Nachbartag kann die Reihenfolge darum um die Zeitverschiebung danebenliegen).
+  Überschreitet ein solcher Flug eine Stufe, hat sie kein Datum. „noch x“ rechnet der Kern
+  (`remaining`).

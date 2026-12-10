@@ -23,6 +23,7 @@ core-location.workspace = true
 core-maps.workspace = true
 core-routing.workspace = true
 core-share.workspace = true
+core-stats.workspace = true
 core-storage.workspace = true
 core-sync.workspace = true
 core-track.workspace = true

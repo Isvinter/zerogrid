@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use core_storage::{
     FlightFields, FlightRow, HandTime, RecordingRow, Storage, StorageError, TrackRecord,
 };
-use core_track::{Activity, Track};
+use core_track::{Activity, TourValues, Track};
 use flight_core::flight_data::FlightData;
 use flight_core::flight_times::TimesNote;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,12 @@ pub(crate) fn section_id_of(flight: Uuid) -> Uuid {
     let mut input = b"zerogrid flight section\0".to_vec();
     input.extend_from_slice(flight.as_bytes());
     recording_id(&crate::transfer::wire::sha256(&input))
+}
+
+/// What a flight stores as its values: flights have no statistics and no
+/// section values that mean anything.
+pub(crate) fn flight_values() -> TourValues {
+    TourValues::empty()
 }
 
 /// A flight in the list.
@@ -134,7 +140,11 @@ impl App {
     /// what can be read of them; they and questions about them are only left
     /// out if too little can. A damaged starting value is the default.
     pub fn tours_overview(&self) -> Result<ToursOverview, AppError> {
-        let inner = self.shared.inner();
+        let mut inner = self.shared.inner();
+        let start_value = match start_value(&mut inner.storage) {
+            Err(e) if e.is_damage() => StartValue::default(),
+            read => read?,
+        };
         let storage = &inner.storage;
         let tracks = storage.readable_tracks()?;
         let recordings = storage.readable_recordings()?;
@@ -154,10 +164,6 @@ impl App {
             .filter_map(question)
             .filter(|question| tracks.iter().any(|track| track.id == question.flight))
             .collect();
-        let start_value = match start_value(storage) {
-            Err(e) if e.is_damage() => StartValue::default(),
-            read => read?,
-        };
         Ok(ToursOverview {
             activities: storage.track_activities()?,
             flights,
@@ -212,7 +218,10 @@ pub(crate) fn flight_detail(
 
 /// Begin and duration come from the active recording, which must be among
 /// `recordings`; without one all times are those entered by hand.
-fn entry(flight: &FlightRow, recordings: &[RecordingRow]) -> Result<FlightEntry, StorageError> {
+pub(crate) fn entry(
+    flight: &FlightRow,
+    recordings: &[RecordingRow],
+) -> Result<FlightEntry, StorageError> {
     let id = flight.track_id;
     let hand = flight.hand.as_ref();
     let (start_ms, duration_s, date) = match recorded_span(flight, recordings)? {
@@ -335,7 +344,7 @@ mod tests {
     use std::sync::Arc;
 
     use core_storage::Launch;
-    use core_track::{Segment, TrackPoint, TrackStats};
+    use core_track::{Segment, TrackPoint};
     use serde_json::json;
 
     use super::*;
@@ -422,7 +431,7 @@ mod tests {
             }],
             ..Track::default()
         };
-        let stats = TrackStats::default();
+        let stats = flight_values();
         let id = storage
             .import_track(&track, Activity::Flight, &stats, T0)
             .unwrap();

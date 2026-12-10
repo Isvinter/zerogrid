@@ -13,7 +13,7 @@ use core_storage::{
     RecordingRow, Scope, Storage, StorageError, SyncBacklog, SyncFile, SyncFlight, SyncKind,
     SyncMark, SyncState, TrackState, Unsynced,
 };
-use core_track::{Activity, Track, TrackStats};
+use core_track::{Activity, TourValues, Track};
 use uuid::Uuid;
 
 const DAY_MS: i64 = 86_400_000;
@@ -87,7 +87,7 @@ fn flight(db: &mut Storage, now: i64) -> Uuid {
         .import_track(
             &Track::default(),
             Activity::Flight,
-            &TrackStats::default(),
+            &TourValues::empty(),
             now,
         )
         .unwrap();
@@ -766,7 +766,7 @@ fn future_flights_and_recordings_are_restamped() {
         .import_track(
             &Track::default(),
             Activity::Flight,
-            &TrackStats::default(),
+            &TourValues::empty(),
             future,
         )
         .unwrap();

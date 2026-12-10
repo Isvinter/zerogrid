@@ -20,6 +20,7 @@ const DROP_TRANSFER: &str =
     DROP TABLE transfer_declined; DROP TABLE transfer_base; DROP TABLE transfer_sent;
     DROP TABLE flights; DROP TABLE flight_recordings; DROP TABLE flight_apart;
     DROP INDEX tracks_owner; ALTER TABLE tracks DROP COLUMN owner;
+    ALTER TABLE tracks DROP COLUMN sections_json; ALTER TABLE tracks DROP COLUMN sections_checked;
     ALTER TABLE routes DROP COLUMN owner; ALTER TABLE routes DROP COLUMN server_rev;
     DROP TABLE accounts;";
 

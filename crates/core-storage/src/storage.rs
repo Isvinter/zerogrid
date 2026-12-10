@@ -1,7 +1,11 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 
-use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use core_track::{
+    Activity, RulesVersion, Segment, SegmentReason, TourSections, TourValues, Track, TrackPoint,
+    TrackStats,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -58,6 +62,9 @@ pub struct TrackRecord {
     pub ended_at_ms: Option<i64>,
     /// Statistics cached when the track was finished or imported.
     pub stats: Option<TrackStats>,
+    /// Section values stored with `stats`; `None` if there are none or they
+    /// cannot be read.
+    pub sections: Option<TourSections>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     /// Incremented on every change; basis for synchronisation.
@@ -83,7 +90,8 @@ pub struct Storage {
 const TRACK_COLUMNS: &str = "
     t.id, t.name, t.activity, t.state, t.ended_at, t.stats_json, t.created_at, t.updated_at, t.rev,
     (SELECT MIN(p.time_ms) FROM track_points p
-       JOIN track_segments s ON s.id = p.segment_id WHERE s.track_id = t.id)";
+       JOIN track_segments s ON s.id = p.segment_id WHERE s.track_id = t.id),
+    t.sections_json";
 
 fn finished_tracks(scope: Scope) -> String {
     format!(
@@ -160,12 +168,12 @@ impl Storage {
         &mut self,
         track: &Track,
         activity: Activity,
-        stats: &TrackStats,
+        values: &TourValues,
         now_ms: i64,
     ) -> Result<Uuid, StorageError> {
         let id = Uuid::now_v7();
         let segment_ids: Vec<Uuid> = track.segments.iter().map(|_| Uuid::now_v7()).collect();
-        self.import_track_with_ids(id, &segment_ids, track, activity, stats, now_ms)?;
+        self.import_track_with_ids(id, &segment_ids, track, activity, values, now_ms)?;
         Ok(id)
     }
 
@@ -178,7 +186,7 @@ impl Storage {
         segment_ids: &[Uuid],
         track: &Track,
         activity: Activity,
-        stats: &TrackStats,
+        values: &TourValues,
         now_ms: i64,
     ) -> Result<(), StorageError> {
         check_segment_ids(segment_ids, track)?;
@@ -186,16 +194,17 @@ impl Storage {
         let owner = self.scope.new_owner(&tx)?;
         refuse_foreign(&tx, self.scope, "tracks", id)?;
         tx.execute(
-            "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, created_at,
-                 updated_at, owner)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+            "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json, sections_json,
+                 created_at, updated_at, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)",
             params![
                 id,
                 track.name,
                 activity.as_str(),
                 TrackState::Finished.as_str(),
                 last_point_time(track),
-                stats_to_json(stats)?,
+                stats_to_json(&values.stats)?,
+                sections_to_json(&values.sections)?,
                 now_ms,
                 owner
             ],
@@ -284,32 +293,34 @@ impl Storage {
     }
 
     /// Replaces the segments and points of a track by those of `new`, under
-    /// the given ids, and updates its statistics and, if `new` names one, its
-    /// activity. Media of segments that are gone move to the whole track.
+    /// the given ids, and updates its statistics and section values (to be
+    /// checked again) and, if `new` names one, its activity. Media of segments
+    /// that are gone move to the whole track.
     pub fn replace_segments(
         &mut self,
         track: Uuid,
         segment_ids: &[Uuid],
         new: &Track,
-        stats: &TrackStats,
+        values: &TourValues,
         now_ms: i64,
     ) -> Result<(), StorageError> {
         check_segment_ids(segment_ids, new)?;
         let tx = atomic(&mut self.conn)?;
         let changed = tx.execute(
             &format!(
-                "UPDATE tracks SET stats_json = ?2, ended_at = ?3,
-                 activity = COALESCE(?5, activity), {}
+                "UPDATE tracks SET stats_json = ?2, sections_json = ?6, sections_checked = NULL,
+                 ended_at = ?3, activity = COALESCE(?5, activity), {}
                  WHERE id = ?1 AND deleted_at IS NULL AND {}",
                 local_change("?4"),
                 self.scope.owns("owner")
             ),
             params![
                 track,
-                stats_to_json(stats)?,
+                stats_to_json(&values.stats)?,
                 last_point_time(new),
                 now_ms,
-                new.activity.map(Activity::as_str)
+                new.activity.map(Activity::as_str),
+                sections_to_json(&values.sections)?
             ],
         )?;
         if changed == 0 {
@@ -453,42 +464,127 @@ impl Storage {
         )
     }
 
-    pub fn set_track_stats(
-        &mut self,
-        track: Uuid,
-        stats: &TrackStats,
-        now_ms: i64,
-    ) -> Result<(), StorageError> {
-        self.update_track(
-            track,
-            &format!(
-                "UPDATE tracks SET stats_json = ?2, {}
-             WHERE id = ?1 AND deleted_at IS NULL AND {}",
-                local_change("?3"),
-                self.scope.owns("owner")
-            ),
-            params![track, stats_to_json(stats)?, now_ms],
-        )
-    }
-
-    /// Sets the activity of a track and the statistics computed for it.
+    /// Sets the activity of a track and the statistics and section values
+    /// computed for it; the section values are to be checked again.
     pub fn set_track_activity(
         &mut self,
         track: Uuid,
         activity: Activity,
-        stats: &TrackStats,
+        values: &TourValues,
         now_ms: i64,
     ) -> Result<(), StorageError> {
         self.update_track(
             track,
             &format!(
-                "UPDATE tracks SET activity = ?2, stats_json = ?3, {}
+                "UPDATE tracks SET activity = ?2, stats_json = ?3, sections_json = ?5,
+                 sections_checked = NULL, {}
              WHERE id = ?1 AND deleted_at IS NULL AND {}",
                 local_change("?4"),
                 self.scope.owns("owner")
             ),
-            params![track, activity.as_str(), stats_to_json(stats)?, now_ms],
+            params![
+                track,
+                activity.as_str(),
+                stats_to_json(&values.stats)?,
+                now_ms,
+                sections_to_json(&values.sections)?
+            ],
         )
+    }
+
+    /// Stores recomputed statistics and section values of a track, a change
+    /// to be synchronised, and marks them as checked under the stamp `checked`.
+    pub fn set_tour_values(
+        &mut self,
+        track: Uuid,
+        values: &TourValues,
+        checked: i64,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        self.update_track(
+            track,
+            &format!(
+                "UPDATE tracks SET stats_json = ?2, sections_json = ?3, sections_checked = ?4, {}
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?5"),
+                self.scope.owns("owner")
+            ),
+            params![
+                track,
+                stats_to_json(&values.stats)?,
+                sections_to_json(&values.sections)?,
+                checked,
+                now_ms
+            ],
+        )
+    }
+
+    /// Marks the section values of a track as checked under the stamp
+    /// `checked`. Knowledge of this device only: not a change of the track.
+    pub fn set_sections_checked(&mut self, track: Uuid, checked: i64) -> Result<(), StorageError> {
+        self.update_track(
+            track,
+            &format!(
+                "UPDATE tracks SET sections_checked = ?2
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
+            params![track, checked],
+        )
+    }
+
+    /// Whether the stored section values of a track come from rules newer
+    /// than this build's ([`RulesVersion::is_newer`]), whatever their shape.
+    pub fn sections_of_newer_rules(&self, track: Uuid) -> Result<bool, StorageError> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT sections_json FROM tracks WHERE id = ?1 AND {}",
+                    self.scope.owns("owner")
+                ),
+                [track],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StorageError::NotFound(track))?;
+        Ok(json.is_some_and(|json| {
+            serde_json::from_str::<RulesVersion>(&json).is_ok_and(RulesVersion::is_newer)
+        }))
+    }
+
+    /// Finished tours (no flights) whose section values are missing or were
+    /// not checked under the stamp `stamp`, oldest first.
+    pub fn tours_to_check(&self, stamp: i64) -> Result<Vec<Uuid>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id FROM tracks
+             WHERE deleted_at IS NULL AND state = 'finished' AND activity <> 'flight'
+               AND (sections_json IS NULL OR sections_checked IS NOT ?1) AND {}
+             ORDER BY created_at, id",
+            self.scope.owns("owner")
+        ))?;
+        let rows = stmt.query_map([stamp], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The number of sections of each finished track that is not deleted,
+    /// rests included; what [`TourSections::fits`] wants.
+    pub fn segment_counts(&self) -> Result<HashMap<Uuid, usize>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT t.id, COUNT(s.id) FROM tracks t
+             LEFT JOIN track_segments s ON s.track_id = t.id
+             WHERE t.deleted_at IS NULL AND t.state = 'finished' AND {}
+             GROUP BY t.id",
+            self.scope.owns("t.owner")
+        ))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)))?;
+        rows.map(|row| {
+            let (id, n) = row?;
+            let n =
+                usize::try_from(n).map_err(|_| StorageError::Corrupt("negative count".into()))?;
+            Ok((id, n))
+        })
+        .collect()
     }
 
     pub fn rename_track(
@@ -892,6 +988,13 @@ impl Storage {
         )?;
         Ok(())
     }
+
+    /// Removes the setting `key`; nothing happens if there is none.
+    pub fn delete_setting(&mut self, key: &str) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
 }
 
 /// Removes the file row of the plan of route `id`: the plan here is this
@@ -977,6 +1080,16 @@ pub(crate) fn stats_to_json(stats: &TrackStats) -> Result<String, StorageError> 
     serde_json::to_string(stats).map_err(|e| StorageError::Corrupt(e.to_string()))
 }
 
+pub(crate) fn sections_to_json(sections: &TourSections) -> Result<String, StorageError> {
+    serde_json::to_string(sections).map_err(|e| StorageError::Corrupt(e.to_string()))
+}
+
+/// Section values from their stored JSON; `None` if missing or unreadable.
+fn read_sections(row: &Row<'_>) -> Option<TourSections> {
+    let json: Option<String> = row.get(10).unwrap_or_default();
+    json.and_then(|json| serde_json::from_str(&json).ok())
+}
+
 /// Row of the `tracks` table before validation.
 struct RawTrack {
     id: Uuid,
@@ -989,6 +1102,8 @@ struct RawTrack {
     updated_at: i64,
     rev: i64,
     started_at: Option<i64>,
+    /// Read leniently, see [`read_sections`].
+    sections: Option<TourSections>,
 }
 
 impl RawTrack {
@@ -1000,7 +1115,7 @@ impl RawTrack {
         })
     }
 
-    /// Without name and statistics.
+    /// Without name and statistics; section values as far as they can be read.
     fn read_required(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
@@ -1013,6 +1128,7 @@ impl RawTrack {
             updated_at: row.get(7)?,
             rev: row.get(8)?,
             started_at: row.get(9)?,
+            sections: read_sections(row),
         })
     }
 
@@ -1041,6 +1157,7 @@ impl RawTrack {
             started_at_ms: self.started_at,
             ended_at_ms: self.ended_at,
             stats,
+            sections: self.sections,
             created_at_ms: self.created_at,
             updated_at_ms: self.updated_at,
             rev: self.rev,

@@ -10,7 +10,7 @@ use core_storage::{
     RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia, SyncRoute,
     SyncTrack, SyncedRoute, TrackState, UploadRow,
 };
-use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -434,15 +434,18 @@ const CASES: &[Case] = &[
     ("set_track_state", |db, t, _| {
         out(db.set_track_state(t.running, TrackState::Finished, 50))
     }),
-    ("set_track_stats", |db, t, _| {
-        out(db.set_track_stats(t.track, &TrackStats::default(), 50))
+    ("set_tour_values", |db, t, _| {
+        out(db.set_tour_values(t.track, &TourValues::empty(), 1, 50))
+    }),
+    ("set_sections_checked", |db, t, _| {
+        out(db.set_sections_checked(t.track, 1))
     }),
     ("set_track_activity", |db, t, _| {
-        out(db.set_track_activity(t.track, Activity::Mtb, &TrackStats::default(), 50))
+        out(db.set_track_activity(t.track, Activity::Mtb, &TourValues::empty(), 50))
     }),
     ("replace_segments", |db, t, _| {
         let (ids, track) = one_segment();
-        out(db.replace_segments(t.track, &ids, &track, &TrackStats::default(), 50))
+        out(db.replace_segments(t.track, &ids, &track, &TourValues::empty(), 50))
     }),
     ("begin_segment", |db, t, _| {
         let begun = db.begin_segment(t.running, Activity::Bike, SegmentReason::Start, 50);
@@ -654,7 +657,7 @@ fn nobody_sees_and_creates_nothing() {
     no_owner(created.map(|_| ()));
     let (segments, track) = one_segment();
     no_owner(
-        db.import_track(&track, Activity::Hike, &TrackStats::default(), 1)
+        db.import_track(&track, Activity::Hike, &TourValues::empty(), 1)
             .map(|_| ()),
     );
     no_owner(db.import_track_with_ids(
@@ -662,7 +665,7 @@ fn nobody_sees_and_creates_nothing() {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         1,
     ));
     no_owner(db.save_route("R", "hike", 1.0, None, "{}", 1).map(|_| ()));
@@ -698,7 +701,7 @@ fn same_id_of_another_owner_is_refused() {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         50,
     ));
     other(db.import_track_with_ids(
@@ -706,7 +709,7 @@ fn same_id_of_another_owner_is_refused() {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         50,
     ));
     other(db.put_synced_route(a.route, &synced_route(), 50));
@@ -755,7 +758,7 @@ fn claim_gives_everything_unowned_to_one() {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         5,
     )
     .unwrap();
@@ -854,7 +857,7 @@ fn nothing_is_created(db: &mut Storage) {
     no_owner(created.map(|_| ()));
     let (segments, track) = one_segment();
     no_owner(
-        db.import_track(&track, Activity::Hike, &TrackStats::default(), 1)
+        db.import_track(&track, Activity::Hike, &TourValues::empty(), 1)
             .map(|_| ()),
     );
     no_owner(db.import_track_with_ids(
@@ -862,7 +865,7 @@ fn nothing_is_created(db: &mut Storage) {
         &segments,
         &track,
         Activity::Hike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         1,
     ));
     no_owner(db.save_route("R", "hike", 1.0, None, "{}", 1).map(|_| ()));
@@ -1069,12 +1072,44 @@ fn housekeeping_reads_see_every_owner() {
         }
         assert_eq!(devices.len(), filled.len());
         assert_eq!(uploads.len(), filled.len());
+        let owners = sorted(db.flight_owners_of_all_owners().unwrap());
+        assert_eq!(owners, vec![None, Some(alex()), Some(kim())], "{viewer:?}");
         let unknown = Uuid::now_v7();
         assert_eq!(
             db.track_presence_of_all_owners(unknown).unwrap(),
             core_storage::Presence::Absent
         );
     }
+}
+
+#[test]
+fn deleted_flights_have_no_owner_that_counts() {
+    let mut db = Storage::open_in_memory().unwrap();
+    assert_eq!(db.flight_owners_of_all_owners().unwrap(), Vec::new());
+    db.with_scope(Scope::Owner(alex()), |db| {
+        let flight = db
+            .create_track(None, Activity::Flight, TrackState::Finished, 1)
+            .unwrap();
+        db.put_flight(&flight_row(flight, 1)).unwrap();
+        db.delete_track(flight, 2).unwrap();
+        // A tour is no flight.
+        db.create_track(None, Activity::Hike, TrackState::Finished, 3)
+            .unwrap();
+    });
+    assert_eq!(db.flight_owners_of_all_owners().unwrap(), Vec::new());
+}
+
+#[test]
+fn segment_counts_name_exactly_the_own_finished_tracks() {
+    let (mut db, filled) = world();
+    for (scope, own) in &filled {
+        db.set_scope(*scope);
+        let counts: BTreeMap<_, _> = db.segment_counts().unwrap().into_iter().collect();
+        let wanted: BTreeMap<_, _> = [(own.track, 1), (own.flight, 0)].into_iter().collect();
+        assert_eq!(counts, wanted, "{scope:?}");
+    }
+    db.set_scope(Scope::Nobody);
+    assert!(db.segment_counts().unwrap().is_empty());
 }
 
 #[test]
@@ -1143,6 +1178,7 @@ fn sync_puts_refuse_ids_of_another_owner() {
         updated_at_ms: 2,
         deleted: false,
         sections: Vec::new(),
+        values: None,
     };
     for seen in [None, Some(1)] {
         let put = db.put_synced_track(&track, seen);

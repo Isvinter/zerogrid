@@ -172,6 +172,138 @@ export interface ToursOverview {
   start_value: StartValue;
 }
 
+// --- statistics (mirrors `core-stats` and `core-app::statistics`) -----------
+
+/** A span of time: from inclusive, to exclusive; the days are local `YYYY-MM-DD`. */
+export interface Span {
+  from_ms: number;
+  to_ms: number;
+  from_day: string;
+  to_day: string;
+}
+
+/** The measure the sports are ordered by; "time" is time in motion. */
+export type StatsMetric = "time" | "distance" | "ascent";
+
+export interface StatsQuery {
+  /** `null` = "Gesamt", everything. */
+  period: Span | null;
+  /** The period before, summed separately; `null` for "Gesamt". */
+  previous: Span | null;
+  /** One bar per span, in this order. */
+  bars: Span[];
+  metric: StatsMetric;
+}
+
+/** A ladder of thresholds; values in metres, flights or hours. */
+export type Ladder = "ascent" | "distance" | { distance_of: Activity } | "flights" | "flight_hours";
+
+export interface Milestone {
+  ladder: Ladder;
+  /** The total so far. */
+  current: number;
+  /** The highest step reached, if any. */
+  reached: number | null;
+  /** When `reached` was passed; `null` if undated entries alone reached it. */
+  reached_at_ms: number | null;
+  /** The next step; `null` above the last one. */
+  next: number | null;
+  /** What is left to the next step, never negative; `null` above the last one. */
+  remaining: number | null;
+}
+
+export interface TourSums {
+  distance_m: number;
+  ascent_m: number;
+  descent_m: number;
+  moving_s: number;
+  /** Pause of the moving sections plus the whole time of the rests. */
+  pause_s: number;
+  tours: number;
+}
+
+export interface SportRow {
+  activity: Activity;
+  distance_m: number;
+  ascent_m: number;
+  descent_m: number;
+  moving_s: number;
+}
+
+export interface TourBar {
+  moving_s: number;
+  distance_m: number;
+  ascent_m: number;
+}
+
+export type TourRecordKind = "longest_tour" | "most_ascent" | "longest_moving" | "highest_point" | "top_speed";
+
+export interface TourRecord {
+  kind: TourRecordKind;
+  /** `null` for a record over the whole tour. */
+  activity: Activity | null;
+  /** Metres, seconds or metres per second, after `kind`. */
+  value: number;
+  tour: string;
+  name: string | null;
+}
+
+export interface TourStatistics {
+  sums: TourSums;
+  previous: TourSums | null;
+  sports: SportRow[];
+  bars: TourBar[];
+  records: TourRecord[];
+  milestones: Milestone[];
+  /** Finished tours that have no usable section values yet. */
+  waiting: number;
+}
+
+export interface FlightSums {
+  flights: number;
+  seconds: number;
+  /** The time is a minimum: a counted flight (or the start value) has no duration. */
+  at_least: boolean;
+  longest_s: number | null;
+  /** Distinct non-empty site names. */
+  sites: number;
+}
+
+export interface FlightBar {
+  seconds: number;
+  flights: number;
+}
+
+export type FlightRecordKind = "longest" | "path" | "altitude" | "climb" | "sink";
+
+export interface FlightRecord {
+  kind: FlightRecordKind;
+  /** Seconds, metres or metres per second (sink negative), after `kind`. */
+  value: number;
+  flight: string;
+  label: string;
+}
+
+export interface FlightStatistics {
+  sums: FlightSums;
+  previous: FlightSums | null;
+  /** The start value; only without a period, and only if it has flights. */
+  before: { flights: number; minutes: number | null } | null;
+  bars: FlightBar[];
+  records: FlightRecord[];
+  milestones: Milestone[];
+}
+
+/** Where the statistics of the account begin, for the choice of periods. */
+export interface StatisticsExtent {
+  first_tour_ms: number | null;
+  first_flight_ms: number | null;
+  /** Earliest `YYYY-MM-DD` of a flight entered by hand without a time. */
+  first_flight_day: string | null;
+  /** The account has a counted flight or a start value. */
+  has_flights: boolean;
+}
+
 /** When a flight happened, as entered by hand. */
 export interface HandTime {
   /** `YYYY-MM-DD` */
@@ -276,6 +408,8 @@ export interface TrackDetail {
   media: MediaDetail[];
   /** `null` for a tour, and for a flight without any data. */
   flight: FlightDetail | null;
+  /** False while the points of a synchronised tour are not on this device yet. */
+  points_here: boolean;
 }
 
 export type SourceStatus =
@@ -819,6 +953,10 @@ export const api = {
   tracksList: () => invoke<TrackRecord[]>("tracks_list"),
   trackDetail: (id: string) => invoke<TrackDetail>("track_detail", { id }),
   trackRename: (id: string, name: string) => invoke<void>("track_rename", { id, name }),
+  /** Gives every section but the rests this sport; the values are computed anew. */
+  trackSetActivity: (id: string, activity: Activity) => invoke<TrackDetail>("track_set_activity", { id, activity }),
+  trackSetSectionActivity: (id: string, index: number, activity: Activity) =>
+    invoke<TrackDetail>("track_set_section_activity", { id, index, activity }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
   trackImportGpx: (path: string, activity: Activity | null) =>
     invoke<TrackRecord[]>("track_import_gpx", { path, activity }),
@@ -844,6 +982,11 @@ export const api = {
   trackExportGpx: (id: string, path: string) => invoke<void>("track_export_gpx", { id, path }),
 
   toursOverview: () => invoke<ToursOverview>("tours_overview"),
+  tourStatistics: (query: StatsQuery) => invoke<TourStatistics>("tour_statistics", { query }),
+  flightStatistics: (query: StatsQuery) => invoke<FlightStatistics>("flight_statistics", { query }),
+  statisticsExtent: () => invoke<StatisticsExtent>("statistics_extent"),
+  /** Brings the stored values of tours up to date in the background; returns at once. */
+  refreshTourValues: () => invoke<void>("refresh_tour_values"),
   /** Adds a flight without a track; resolves with its id. */
   flightAdd: (hand: HandTime) => invoke<string>("flight_add", { hand }),
   flightChange: (id: string, change: FlightChange) => invoke<void>("flight_change", { id, change }),
@@ -1022,6 +1165,8 @@ export const events = {
   /** A round took these routes from the server: changed, new, deleted, or their plan arrived. */
   onSyncRoutes: (handler: (routes: string[]) => void): Promise<UnlistenFn> =>
     listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
+  /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
+  onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };
 
 export function isCommandError(e: unknown): e is CommandError {

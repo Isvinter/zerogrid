@@ -37,6 +37,10 @@
  *  - OUTDOOR_SELFTEST_FLIGHTS=<folder>: import the IGC files of this folder
  *    (`fixtures/flights`) in "Touren", check list, filters, total, starting
  *    value and the questions about them, report, exit, see flight-selftest.ts.
+ *  - OUTDOOR_SELFTEST_STATS=<zip>;<folder>: import a tour package, a GPX file
+ *    and the IGC files of the folder, go through "Statistik" with real mouse
+ *    events (periods, measure, records, the tab "Flüge" with the start value)
+ *    and compare with "Touren", report, exit, see stats-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, report, exit, see flightmap-selftest.ts.
@@ -64,6 +68,7 @@ import { accountSelfTest, type AccountSelftestSetup } from "./account-selftest";
 import { syncSelfTest, type SyncSelftestSetup } from "./sync-selftest";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
+import { statsSelfTest } from "./stats-selftest";
 import type { AirspacePanel } from "./airspace";
 import type { RegionsPanel } from "./regions";
 import { t, type MessageKey } from "./i18n";
@@ -3110,21 +3115,28 @@ async function snapshot(
 /**
  * Opens what a picture of the window is to show, with real clicks: a section
  * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
- * one of the list, open), `region` (the first row of "Meine Karten" selected),
- * `region-menu` (and its "⋯" open), `route` (the first saved route selected)
- * or `pair` (the dialog "Gerät verbinden").
+ * one of the list, open; `tour-sections` with its tab "Abschnitte"), `region` (the first row of "Meine Karten" selected),
+ * `region-menu` (and its "⋯" open), `route` (the first saved route selected),
+ * `pair` (the dialog "Gerät verbinden") or `stats-flights` (the statistics on
+ * the tab "Flüge"); the statistics go back with "‹" to the latest year with
+ * bars. A suffix `/light`, `/base` or `/oled` draws the page in
+ * that theme (Base itself always uses `base`), e.g. `stats/light`.
  */
-async function showForSnapshot(tours: ToursPanel, what: string): Promise<void> {
+async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> {
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const [what = "", theme] = shown.split("/");
+  if (theme === "light" || theme === "base" || theme === "oled") document.documentElement.dataset.zgTheme = theme;
   const firstRow = (list: string, wanted: (id: string) => boolean = () => true) => {
     const ids = [...document.querySelectorAll<HTMLElement>(`#${list} > li[data-id]`)].map((row) => row.dataset.id!);
     const id = ids.find(wanted);
     if (!id) throw new Error(`nothing to show in ${list}`);
     return id;
   };
-  if (what === "tour" || what === "flight") {
+  if (what === "tour" || what === "tour-sections" || what === "flight") {
     await openView("tours");
     await until("tours listed", () => document.querySelector("#track-list > li[data-id]") !== null);
     await openTour(firstRow("track-list", (id) => (tours.item(id)?.flight != null) === (what === "flight")));
+    if (what === "tour-sections") clickElement(el("tab-button-sections"));
   } else if (what === "region" || what === "region-menu") {
     await openSection("maps-regions");
     await selectRow("region-list", firstRow("region-list"));
@@ -3136,6 +3148,23 @@ async function showForSnapshot(tours: ToursPanel, what: string): Promise<void> {
     await openConnections();
     clickElement(document.getElementById("pair-open") as HTMLElement);
     await until("pairing code", () => document.querySelector("#pair-qr svg") !== null, 15_000);
+  } else if (what === "stats" || what === "stats-flights") {
+    await openView("stats");
+    const shownStats = () => document.querySelector("#stats-tiles .zg-tile") !== null || !el("stats-empty").hidden;
+    await until("statistics shown", shownStats);
+    if (what === "stats-flights") {
+      await until("tab Flüge", () => !el("stats-tab-flights").hidden);
+      clickElement(el("stats-tab-flights"));
+      await until("flights shown", () => el("stats-tiles").textContent?.includes(t("statistics.tile.sites")) === true);
+    }
+    // Back with "‹" to the latest year with bars, so that the picture shows the page filled.
+    const prev = el("stats-year-prev") as HTMLButtonElement;
+    const filled = () => document.querySelector("#stats-chart rect.zg-bars-bar") !== null;
+    while (!filled() && !prev.hidden && !prev.disabled) {
+      const before = el("stats-tiles").firstElementChild;
+      clickElement(prev);
+      await until("year before", () => el("stats-tiles").firstElementChild !== before);
+    }
   } else {
     await openSection(what as Section);
   }
@@ -3816,8 +3845,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections", "speech",
-      "advanced", "about",
+      "plan", "tours", "stats", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections",
+      "speech", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
@@ -3943,8 +3972,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.ok =
       report.start_view === "tours" &&
       report.start_view_after_old_key === "tours" &&
-      (labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstellungen"]) ||
-        labels === JSON.stringify(["Planen", "Touren", "Karten", "Einstell."])) &&
+      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Karten", "Einstell."])) &&
       report.rail_labels_fit === true &&
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&
@@ -5859,7 +5888,10 @@ async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<s
   const accents = visiblePrimaries().map((button) => button.id);
   seen("no_main_action", accents, accents.length === 0);
   // The package's tour began at 1 800 000 000 000 ms, on 15 January 2027.
-  seen("subtitle", text("track-subtitle"), text("track-subtitle") === "Wandern · 15.01.2027");
+  // The sport stands in the choice in front of the line.
+  const sport = el("track-activity") as HTMLSelectElement;
+  const what = [sport.hidden, sport.selectedOptions[0]?.textContent ?? "", text("track-subtitle")];
+  seen("subtitle", what, !sport.hidden && what[1] === "Wandern" && what[2] === "15.01.2027");
   const tiles = [...el("track-tiles").querySelectorAll<HTMLElement>(".zg-tile")].map((tile) => ({
     label: tile.querySelector(".zg-tile-label")?.textContent ?? "",
     value: `${tile.querySelector(".zg-tile-value")?.textContent ?? ""} ${tile.querySelector(".zg-tile-unit")?.textContent ?? ""}`.trim(),
@@ -6103,6 +6135,8 @@ export async function runDiagnostics(
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
   const flights = await invoke<string | null>("selftest_flights");
   if (flights) return flightSelfTest(view, toursPanel, flightLog, flights);
+  const stats = await invoke<string | null>("selftest_stats");
+  if (stats) return statsSelfTest(toursPanel, stats);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

@@ -1,17 +1,19 @@
 //! What the pilot enters: flights without a track, the fields of all flights
 //! and the starting value of the log.
 
-use core_storage::{FlightFields, FlightRow, HandTime, Launch, Storage, StorageError};
-use core_track::{Activity, Track, TrackStats};
+use core_storage::{FlightFields, FlightRow, HandTime, Launch, Scope, Storage, StorageError};
+use core_track::{Activity, Track};
 use serde::{Deserialize, Serialize};
 use time::{Date, Month};
 use uuid::Uuid;
 
+use super::flight_values;
 use super::same::settled;
 use crate::app::now_ms;
 use crate::{App, AppError};
 
-/// Settings key holding the [`StartValue`] as JSON.
+/// Settings key holding the [`StartValue`] as JSON for the entries without
+/// owner; an account's key adds `:` and its id, see [`start_value_key`].
 const START_VALUE_KEY: &str = "flight_start_value";
 const MAX_START_FLIGHTS: u32 = 100_000;
 const MAX_START_MINUTES: u32 = 6_000_000;
@@ -46,7 +48,7 @@ impl App {
         let mut inner = self.shared.inner();
         settled(&self.shared.data_dir, &mut inner.storage, |storage| {
             let fields = prefilled(storage, None, None)?;
-            let (track, stats) = (Track::default(), TrackStats::default());
+            let (track, stats) = (Track::default(), flight_values());
             let id = storage.import_track(&track, Activity::Flight, &stats, now_ms())?;
             let edited_at = next_edit(storage)?;
             storage.put_flight(&FlightRow {
@@ -80,6 +82,8 @@ impl App {
         changed.map_err(|aborted| aborted.error)
     }
 
+    /// Sets the start value of the current account; signed out it fails
+    /// with `StorageError::NoOwner`.
     pub fn set_start_value(&self, value: StartValue) -> Result<(), AppError> {
         if value.flights > MAX_START_FLIGHTS || value.minutes > Some(MAX_START_MINUTES) {
             return Err(AppError::FlightInvalid("the starting value is too large"));
@@ -87,9 +91,8 @@ impl App {
         let json = serde_json::to_string(&value)
             .map_err(|e| StorageError::Invalid(format!("starting value: {e}")))?;
         let mut inner = self.shared.inner();
-        Ok(inner
-            .storage
-            .set_setting(START_VALUE_KEY, &json, now_ms())?)
+        let key = start_value_key(inner.storage.scope()).ok_or(StorageError::NoOwner)?;
+        Ok(inner.storage.set_setting(&key, &json, now_ms())?)
     }
 }
 
@@ -121,12 +124,59 @@ fn change_row(storage: &mut Storage, id: Uuid, change: FlightChange) -> Result<(
     put_edited(storage, flight)
 }
 
-pub(crate) fn start_value(storage: &Storage) -> Result<StartValue, StorageError> {
-    let Some(json) = storage.setting(START_VALUE_KEY)? else {
+/// The start value of the scope's account; the default signed out or if
+/// there is none. Settings are not synchronised, so it stays on the device.
+///
+/// The start value from before accounts belongs to the entries without
+/// owner. The first read of an account without one of its own takes it over
+/// if every flight on the device is the account's (at least one): it is
+/// that pilot's. Otherwise it stays where it is.
+pub(crate) fn start_value(storage: &mut Storage) -> Result<StartValue, StorageError> {
+    let Some(key) = start_value_key(storage.scope()) else {
+        return Ok(StartValue::default());
+    };
+    let json = match storage.setting(&key)? {
+        Some(json) => Some(json),
+        None => take_over_start_value(storage, &key)?,
+    };
+    let Some(json) = json else {
         return Ok(StartValue::default());
     };
     serde_json::from_str(&json)
         .map_err(|e| StorageError::Corrupt(format!("starting value of the flight log: {e}")))
+}
+
+/// The settings key of the start value of `scope`; `None` signed out.
+fn start_value_key(scope: Scope) -> Option<String> {
+    match scope {
+        Scope::Unowned => Some(START_VALUE_KEY.to_owned()),
+        Scope::Owner(user) => Some(format!("{START_VALUE_KEY}:{}", user.simple())),
+        Scope::Nobody => None,
+    }
+}
+
+/// Moves the start value without owner to `key`, the account's, if all
+/// flights on the device are the account's; the moved value, if any.
+fn take_over_start_value(storage: &mut Storage, key: &str) -> Result<Option<String>, StorageError> {
+    let Scope::Owner(user) = storage.scope() else {
+        return Ok(None);
+    };
+    let moved = storage.transaction(|storage| {
+        if storage.setting(key)?.is_some() {
+            return Ok(None);
+        }
+        let Some(old) = storage.setting(START_VALUE_KEY)? else {
+            return Ok(None);
+        };
+        let owners = storage.flight_owners_of_all_owners()?;
+        if owners.is_empty() || owners.iter().any(|owner| *owner != Some(user)) {
+            return Ok(None);
+        }
+        storage.set_setting(key, &old, now_ms())?;
+        storage.delete_setting(START_VALUE_KEY)?;
+        Ok::<_, StorageError>(Some(old))
+    });
+    moved.map_err(|aborted| aborted.error)
 }
 
 /// Fields of a new flight: from the file, else (always for the launch) from

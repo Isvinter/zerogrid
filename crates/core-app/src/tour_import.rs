@@ -12,7 +12,7 @@ use std::path::Path;
 use core_gpx::parse_gpx;
 use core_storage::{MediaKind, NewMedia, Presence, Scope, Storage, TrackRecord};
 use core_sync::items::ROLE_POINTS;
-use core_track::{Activity, StatsParams, Track, compute_section_stats};
+use core_track::{Activity, Track, tour_values};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -426,7 +426,7 @@ fn store_locked(
     let track = &package.track;
     let id = manifest.tour.id;
     let section_ids: Vec<Uuid> = manifest.sections.iter().map(|s| s.id).collect();
-    let (stats, _) = compute_section_stats(track, StatsParams::for_activity);
+    let values = tour_values(track);
     let now = now_ms();
 
     let presence = storage.track_presence(id)?;
@@ -449,7 +449,7 @@ fn store_locked(
                 &section_ids,
                 track,
                 manifest.tour.activity,
-                &stats,
+                &values,
                 now,
             )?;
             None
@@ -460,7 +460,7 @@ fn store_locked(
                 let media = storage.list_media(id)?.into_iter();
                 whole_tour.extend(media.filter(|m| m.segment_id.is_none()).map(|m| m.id));
                 storage.delete_transfer_declined(id)?;
-                storage.replace_segments(id, &section_ids, track, &stats, now)?;
+                storage.replace_segments(id, &section_ids, track, &values, now)?;
                 // The points are these now: the next round hashes them anew
                 // instead of naming those of a server's state not fetched here.
                 storage.delete_sync_file(id, ROLE_POINTS)?;
@@ -761,11 +761,11 @@ mod tests {
             }],
         };
         let section = Uuid::now_v7();
-        let (stats, _) = compute_section_stats(&track, StatsParams::for_activity);
+        let values = tour_values(&track);
         base.shared
             .inner()
             .storage
-            .import_track_with_ids(id, &[section], &track, Activity::Flight, &stats, now_ms())
+            .import_track_with_ids(id, &[section], &track, Activity::Flight, &values, now_ms())
             .unwrap();
 
         let modes = [

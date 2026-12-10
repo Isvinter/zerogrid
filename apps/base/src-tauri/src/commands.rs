@@ -381,13 +381,16 @@ pub async fn track_delete(
 
 #[tauri::command]
 pub async fn track_import_gpx(
+    handle: AppHandle,
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     path: String,
     activity: Option<Activity>,
 ) -> CommandResult<Vec<TrackRecord>> {
     let _job = accounts.job();
-    Ok(app.import_gpx(&read_file(&path)?, activity)?)
+    let tracks = app.import_gpx(&read_file(&path)?, activity)?;
+    crate::stats::refresh_in_background(&handle);
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -461,6 +464,16 @@ pub(crate) const SELFTEST_FLIGHTS_ENV: &str = "OUTDOOR_SELFTEST_FLIGHTS";
 #[tauri::command]
 pub fn selftest_flights() -> Option<String> {
     std::env::var(SELFTEST_FLIGHTS_ENV).ok()
+}
+
+/// Set to `<tour package>;<folder>` (`fixtures/tours/zugspitze-mini.zip` and
+/// `fixtures/flights`) to import them and go through "Statistik" on start,
+/// report and exit (see README).
+pub(crate) const SELFTEST_STATS_ENV: &str = "OUTDOOR_SELFTEST_STATS";
+
+#[tauri::command]
+pub fn selftest_stats() -> Option<String> {
+    std::env::var(SELFTEST_STATS_ENV).ok()
 }
 
 /// Writes a new file into the data folder, to be imported; returns its path.

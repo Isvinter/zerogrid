@@ -4,7 +4,7 @@ use core_storage::{
     FlightFields, FlightRow, HandTime, Launch, MediaKind, MediaSource, NewMedia, RecordingRow,
     Storage, StorageError, TrackState,
 };
-use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint, TrackStats};
+use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
 
 fn id(n: u128) -> Uuid {
@@ -269,7 +269,7 @@ fn media_move_and_empty_tracks() {
             &sections,
             &track,
             Activity::Hike,
-            &TrackStats::default(),
+            &TourValues::empty(),
             1,
         )
         .unwrap();
@@ -291,7 +291,7 @@ fn media_move_and_empty_tracks() {
     let n = db
         .add_media(&medium(to, Some(db.segment_ids(to).unwrap()[0])), 11)
         .unwrap();
-    db.replace_segments(to, &[], &Track::default(), &TrackStats::default(), 12)
+    db.replace_segments(to, &[], &Track::default(), &TourValues::empty(), 12)
         .unwrap();
     assert_eq!(db.media(n).unwrap().segment_id, None);
     assert!(db.load_track(to).unwrap().segments.is_empty());
@@ -320,7 +320,7 @@ fn activities_leave_rests_out() {
         &ids,
         &track,
         Activity::Other,
-        &TrackStats::default(),
+        &TourValues::empty(),
         1,
     )
     .unwrap();
@@ -330,7 +330,7 @@ fn activities_leave_rests_out() {
         &[],
         &Track::default(),
         Activity::Flight,
-        &TrackStats::default(),
+        &TourValues::empty(),
         1,
     )
     .unwrap();
@@ -340,7 +340,7 @@ fn activities_leave_rests_out() {
         &[],
         &Track::default(),
         Activity::Bike,
-        &TrackStats::default(),
+        &TourValues::empty(),
         1,
     )
     .unwrap();
@@ -539,7 +539,7 @@ fn damaged_tracks_hide_no_others() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("test.sqlite");
     let mut db = Storage::open(&path).unwrap();
-    let stats = TrackStats::default();
+    let stats = TourValues::empty();
     let named = Track {
         name: Some("Name".into()),
         ..two_sections()

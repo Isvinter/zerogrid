@@ -116,7 +116,7 @@ export class IncomingPanel {
     }
     this.host.showMessage(parts.join(" · "), "info", {
       label: t("incoming.show"),
-      run: (stillShown) => this.show(event.track_id, stillShown),
+      run: (stillShown) => this.open(event.track_id, stillShown),
     });
   }
 
@@ -127,7 +127,7 @@ export class IncomingPanel {
     const text = t("incoming.flight_received", { date: flightDate(event.start_ms), device: event.device });
     this.host.showMessage(text, "info", {
       label: t("incoming.show"),
-      run: (stillShown) => (flight === null ? this.showQuestion(recording) : this.show(flight, stillShown, true)),
+      run: (stillShown) => (flight === null ? this.showQuestion(recording) : this.open(flight, stillShown, true)),
     });
   }
 
@@ -138,10 +138,11 @@ export class IncomingPanel {
   }
 
   /**
-   * "Anzeigen": saves an open note first; if that fails, nothing else changes.
-   * A flight is shown with the filter "Flüge".
+   * "Anzeigen" (also a record of the statistics): saves an open note first; if
+   * that fails, nothing else changes. `stillShown` tells if what asked for it
+   * still counts. A flight is shown with the filter "Flüge".
    */
-  private async show(id: string, stillShown: () => boolean, flight = false): Promise<void> {
+  async open(id: string, stillShown: () => boolean, flight = false): Promise<void> {
     const saved = await this.host.saveNote();
     // A name that could not be saved was reported already.
     if (saved === "refused") return;

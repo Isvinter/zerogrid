@@ -9,7 +9,9 @@ use core_storage::{
     MediaKind, MediaRecord, MediaSource, PutSynced, Storage, StorageError, SyncFile, SyncKind,
     SyncMark, SyncMedia, SyncTrack, TrackState,
 };
-use core_sync::content::{MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TrackData};
+use core_sync::content::{
+    MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TrackData, TrackValues,
+};
 use core_sync::items::{
     FileRef, Item, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS, sha_from_hex,
 };
@@ -91,6 +93,8 @@ fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
                     reason,
                 })
                 .collect(),
+            // Unreadable stored values are not sent; those of newer rules as stored.
+            values: track.values.as_deref().and_then(TrackValues::from_json),
         };
         item.data = serde_json::to_value(data).map_err(corrupt)?;
         item.files.push(points_ref(storage, id)?);
@@ -413,6 +417,12 @@ pub(super) fn take_track(
                 .into_iter()
                 .map(|s| (s.id, s.activity, s.reason))
                 .collect(),
+            values: data
+                .values
+                .as_ref()
+                .map(TrackValues::to_json)
+                .transpose()
+                .map_err(corrupt)?,
         }
     };
 

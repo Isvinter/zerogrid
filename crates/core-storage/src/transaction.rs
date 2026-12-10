@@ -113,7 +113,7 @@ impl Deref for Atomic<'_> {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use core_track::{Activity, Segment, Track, TrackStats};
+    use core_track::{Activity, Segment, TourValues, Track};
     use uuid::Uuid;
 
     use super::*;
@@ -131,7 +131,7 @@ mod tests {
     /// that is left and the deleted one; a third one was purged.
     fn use_all(storage: &mut Storage) -> Result<[Uuid; 3], StorageError> {
         let tracks = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
-        let stats = TrackStats::default();
+        let stats = TourValues::empty();
         for id in tracks {
             let (ids, track) = segments(2);
             storage.import_track_with_ids(id, &ids, &track, Activity::Hike, &stats, 1)?;
@@ -203,7 +203,7 @@ mod tests {
         let fail = |storage: &mut Storage| {
             // The second section has the id of the first.
             let (ids, track) = segments(2);
-            let (id, stats) = (Uuid::now_v7(), TrackStats::default());
+            let (id, stats) = (Uuid::now_v7(), TourValues::empty());
             let ids = [ids[0], ids[0]];
             let failed = storage.import_track_with_ids(id, &ids, &track, Activity::Hike, &stats, 1);
             assert!(failed.unwrap_err().is_refusal());
