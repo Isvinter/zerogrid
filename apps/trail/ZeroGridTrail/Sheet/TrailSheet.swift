@@ -28,6 +28,8 @@ struct TrailSheet: View {
     let trip: TripController
     /// Not observed: the page "Kartendarstellung" observes it.
     let map: MapController
+    /// Not observed: the statistics page observes it.
+    let stats: StatsController
     @State private var showingRemoteRoutes = false
 
     var body: some View {

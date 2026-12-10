@@ -29,7 +29,7 @@ private struct RootView: View {
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
-            SyncController, SheetModel, TripController)
+            SyncController, SheetModel, TripController, StatsController)
         case failed(String)
     }
 
@@ -42,11 +42,11 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip):
+            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                sheet: sheet, trip: trip, start: start)
+                sheet: sheet, trip: trip, stats: stats, start: start)
                 .onChange(of: scenePhase) { scene in
                     // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
@@ -129,6 +129,8 @@ private struct RootView: View {
                 core: start.host.core, location: location, changes: start.host.recordingChanges, overlay: map.tracks)
             let tracks = TracksController(
                 core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges)
+            // The statistics page; its values of old tours are computed in the background.
+            let stats = StatsController(core: start.host.core)
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -201,13 +203,20 @@ private struct RootView: View {
             }
             // What a round took from the server shows in the lists, in the tour looked at and
             // in the planner; the signs of the tours and routes follow each round.
-            sync.onToursChanged = { [weak tracks] ids in tracks?.toursSynced(ids) }
+            sync.onToursChanged = { [weak tracks, weak stats] ids in
+                tracks?.toursSynced(ids)
+                stats?.valuesMayBeStale()
+            }
             sync.onRoutesChanged = { [weak plan] ids in plan?.routesSynced(ids) }
-            sync.onSettled = { [weak tracks, weak plan] in
+            sync.onSettled = { [weak tracks, weak plan, weak stats] in
                 tracks?.refresh()
                 plan?.refreshRoutes()
+                stats?.valuesMayBeStale()
             }
-            account.onChanged = { [weak tracks, weak sync, weak plan] in
+            account.onChanged = { [weak tracks, weak sync, weak plan, weak stats] in
+                // Nothing of the previous account may show on the statistics page.
+                stats?.reset()
+                stats?.valuesMayBeStale()
                 sync?.refresh()
                 tracks?.accountChanged()
                 plan?.accountChanged()
@@ -222,7 +231,9 @@ private struct RootView: View {
             let trip = TripController(core: start.host.core)
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip)
+                sheet, trip, stats)
+            // Tours of older versions of the app may lack their values.
+            stats.valuesMayBeStale()
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it.
             if scenePhase != .background {

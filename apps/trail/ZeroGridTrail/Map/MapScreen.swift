@@ -16,6 +16,8 @@ struct MapScreen: View {
     @ObservedObject var sheet: SheetModel
     /// Not observed: only the views that show its figures redraw with them, once a second.
     let trip: TripController
+    /// Not observed: the statistics page observes it.
+    let stats: StatsController
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.
@@ -178,7 +180,7 @@ struct MapScreen: View {
         .sheet(isPresented: .constant(true)) {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
-                sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller)
+                sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead
