@@ -13,9 +13,8 @@ final class StatsUITests: XCTestCase {
 
         app.openStatistics()
         let tours = app.descendants(matching: .any)["stats-tile-tours"]
-        app.waitForTourCount(tours, "1")
 
-        // "Gesamt" first: the records are always over everything.
+        // "Gesamt" first: whatever the date, the tour counts there.
         app.buttons["stats-period-all"].tap()
         app.waitForTourCount(tours, "1")
         XCTAssertTrue(app.descendants(matching: .any)["stats-chart"].waitForExistence(timeout: 5))
@@ -31,6 +30,8 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["stats-chart"].exists)
         XCTAssertTrue(record.exists)
 
+        app.buttons["stats-period-year"].tap()
+        app.waitForTourCount(tours, "1")
         app.buttons["stats-period-weeks"].tap()
         app.waitForTourCount(tours, "1")
 
@@ -76,10 +77,14 @@ private extension XCUIApplication {
         XCTAssertTrue(buttons["stats-done"].waitForExistence(timeout: 5), "Fertig", file: file, line: line)
     }
 
-    /// Waits until the tile "Touren" shows `count` as its figure: its label reads "Touren, <count>, …".
+    /// Waits until the answer for the period chosen is there (no progress) and the tile
+    /// "Touren" shows `count` as its figure: its label reads "Touren, <count>, …".
     func waitForTourCount(
         _ tile: XCUIElement, _ count: String, file: StaticString = #filePath, line: UInt = #line
     ) {
+        XCTAssertTrue(
+            descendants(matching: .any)["stats-progress"].waitForNonExistence(timeout: 10), "still loading",
+            file: file, line: line)
         let shows = NSPredicate(format: "label MATCHES %@", #"^Touren\W+\#(count)(\D.*)?$"#)
         let found = XCTWaiter().wait(
             for: [XCTNSPredicateExpectation(predicate: shows, object: tile)], timeout: 10)

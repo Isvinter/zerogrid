@@ -41,6 +41,14 @@ struct StatsView: View {
             .navigationTitle("Statistik")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // A load runs: shown in the bar, so that the page below does not move.
+                ToolbarItem(placement: .cancellationAction) {
+                    if stats.loading {
+                        ProgressView()
+                            .accessibilityLabel("Statistik wird geladen")
+                            .accessibilityIdentifier("stats-progress")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Fertig") { dismiss() }
                         .accessibilityIdentifier("stats-done")
@@ -76,10 +84,14 @@ struct StatsView: View {
                         .accessibilityIdentifier("stats-error")
                     Button("Erneut versuchen") { stats.choose(stats.period) }
                         .buttonStyle(ZGButtonStyle())
+                        .disabled(stats.loading)
                         .accessibilityIdentifier("stats-retry")
                 }
             } else if let shown = stats.shown, let period = stats.shownPeriod {
+                // Until the answer for the choice arrives, the figures before it are dimmed:
+                // they may be of another period or measure.
                 figures(shown, period: period)
+                    .opacity(stats.loading ? 0.4 : 1)
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity)
