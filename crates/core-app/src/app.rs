@@ -116,15 +116,6 @@ pub struct SectionDetail {
     pub stats: TrackStats,
 }
 
-/// Terrain elevation replaces receiver elevation only if it is known for this
-/// share of the points; a mix of both sources would invent ascent.
-const DEM_MIN_COVERAGE: f64 = 0.99;
-/// Terrain elevation read along a track is rough in its own way: on a road
-/// across a slope a few metres sideways are a few metres up or down. Smoothing
-/// over twice the distance used for receiver elevation evens that out
-/// (calibrated on the real tracks, see docs/ALGORITHMEN.md).
-const DEM_SMOOTH_FACTOR: f64 = 2.0;
-
 /// Receives what happens inside the app. Called from arbitrary threads; must not block.
 pub trait AppListener: Send + Sync {
     fn on_position(&self, fix: &Fix);
@@ -493,6 +484,15 @@ impl Inner {
             .set_track_activity(id, first_activity(track), &tour_values(track), now)?;
         Ok(())
     }
+}
+
+/// Values computed from the points a device does not hold would be wrong:
+/// [`AppError::NotFetchedYet`] while they are missing.
+fn not_without_points(storage: &Storage, id: Uuid) -> Result<(), AppError> {
+    if crate::sync::points_not_here(storage, id)? {
+        return Err(AppError::NotFetchedYet);
+    }
+    Ok(())
 }
 
 /// Activity of the first section of a track, the one the track is listed with.
@@ -923,33 +923,10 @@ impl App {
         Ok(self.shared.inner().storage.segment_ids(id)?)
     }
 
-    /// Statistics of a track and its sections with the elevations taken from the
-    /// terrain model.
-    fn dem_stats(&self, track: &Track) -> Result<Option<(TrackStats, Vec<TrackStats>)>, AppError> {
-        let store = self.shared.maps.store();
-        let mut corrected = track.clone();
-        let (mut total, mut known) = (0usize, 0usize);
-        for point in corrected.segments.iter_mut().flat_map(|s| &mut s.points) {
-            point.ele = store.elevation(point.lat, point.lon)?.map(f64::from);
-            total += 1;
-            known += usize::from(point.ele.is_some());
-        }
-        if total == 0 || (known as f64) < DEM_MIN_COVERAGE * total as f64 {
-            return Ok(None);
-        }
-        let params = |activity| {
-            let base = StatsParams::for_activity(activity);
-            StatsParams {
-                ele_smooth_m: base.ele_smooth_m * DEM_SMOOTH_FACTOR,
-                ..base
-            }
-        };
-        Ok(Some(compute_section_stats(&corrected, params)))
-    }
-
     /// Sets the activity of a finished track, such as the one chosen after
     /// recording: of all its sections but rests, and of the track. Computes its
-    /// statistics anew with that activity's values.
+    /// statistics anew with that activity's values. Not while its points are
+    /// not on this device: [`AppError::NotFetchedYet`].
     pub fn set_track_activity(
         &self,
         id: Uuid,
@@ -963,6 +940,7 @@ impl App {
         if inner.storage.track(id)?.activity == Activity::Flight {
             return Err(AppError::FlightActivity);
         }
+        not_without_points(&inner.storage, id)?;
         let mut track = inner.storage.load_track(id)?;
         let now = now_ms();
         for seq in 0..track.segments.len() {
@@ -987,6 +965,8 @@ impl App {
     /// with `from` whose name ends in the German name of `from`, as Trail
     /// names a recording ("2026-12-09 13:24 Rad"), gets the name of `to`
     /// there. With `apply` false nothing changes; the answer is what would.
+    /// If the points of a tour concerned are not on this device yet:
+    /// [`AppError::NotFetchedYet`], and nothing changes.
     ///
     /// For a one-time correction (see `examples/retag_activity.rs`), unlike
     /// [`App::set_track_activity`], which overwrites the sections of a tour.
@@ -1007,11 +987,25 @@ impl App {
         if from == to {
             return Ok(done);
         }
+        // Looked at first, so that a tour whose points are missing refuses
+        // the whole change before any of it is made.
+        let mut planned = Vec::new();
         for record in inner.storage.list_tracks()? {
             if record.activity == Activity::Flight || Some(record.id) == recording {
                 continue;
             }
-            let mut track = inner.storage.load_track(record.id)?;
+            if crate::sync::points_not_here(&inner.storage, record.id)? {
+                // What is known of its sections without the points.
+                let stored = record.sections.as_ref().is_some_and(|values| {
+                    let mut sections = values.sections.iter();
+                    sections.any(|s| !s.rest && s.activity == from)
+                });
+                if record.activity == from || stored {
+                    return Err(AppError::NotFetchedYet);
+                }
+                continue;
+            }
+            let track = inner.storage.load_track(record.id)?;
             let sections: Vec<usize> = (0..track.segments.len())
                 .filter(|&seq| {
                     !track.segments[seq].is_rest() && track.segment_activity(seq) == from
@@ -1030,6 +1024,9 @@ impl App {
                 .filter(|_| listed)
                 .and_then(|name| name.strip_suffix(&old_end))
                 .map(|start| format!("{start} {}", crate::package::activity_label(to)));
+            planned.push((record, track, sections, listed, new_name));
+        }
+        for (record, mut track, sections, listed, new_name) in planned {
             if apply {
                 // All of a tour or nothing of it.
                 let changed = inner.storage.transaction(|storage| {
@@ -1066,7 +1063,8 @@ impl App {
 
     /// Sets the activity of one section of a finished track and computes the
     /// statistics anew. A rest has none of its own: [`AppError::InvalidSection`],
-    /// as for an index beyond the sections.
+    /// as for an index beyond the sections. Not while its points are not on
+    /// this device: [`AppError::NotFetchedYet`].
     pub fn set_section_activity(
         &self,
         id: Uuid,
@@ -1082,6 +1080,7 @@ impl App {
             if inner.storage.track(id)?.activity == Activity::Flight {
                 return Err(AppError::FlightActivity);
             }
+            not_without_points(&inner.storage, id)?;
             let mut track = inner.storage.load_track(id)?;
             match track.segments.get(index) {
                 Some(segment) if !segment.is_rest() => {}
