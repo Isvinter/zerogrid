@@ -1285,6 +1285,24 @@ Aufnahmeansicht, die nach jedem Foto offen bleibt, bis man „Fertig“ tippt. S
 nicht gespiegelt) und zählt die Fotos. Sie nimmt in der größten Auflösung des Geräts. Blitz und
 Live Photos gibt es dort nicht; dafür die Kamera-App.
 
+**Statistik:** Im Reiter „Touren“ öffnet der Knopf **„Statistik“** ganz oben in der Liste eine
+Seite mit den Zahlen aller Touren (mit Konto die des Kontos), wie in Base
+(siehe [Statistik](#statistik)); gerechnet wird aus den gespeicherten Werten der Touren, ohne
+Netz. Trail zeigt nur Touren, keine Flüge.
+
+- **Zeitraum:** „4 Wochen“ (Balken je Tag), das Jahr (Balken je Monat, mit „‹ ›“ zwischen dem
+  ersten Jahr mit Touren und diesem Jahr) oder „Gesamt“ (Balken je Jahr). Unter den Kacheln steht
+  klein der Wert des Zeitraums davor.
+- **Kacheln** Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen) und Touren; darunter
+  „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz und Aufstieg, und „Sportarten“ mit
+  den Summen je Sportart.
+- **Rekorde und Meilensteine** gelten immer über alles („immer gesamt“). Ein Tipp auf einen
+  Rekord schließt die Seite und öffnet die Tour auf der Karte.
+- **„x Touren werden noch berechnet“:** Nach dem Start und nach jedem Abgleich rechnet Trail im
+  Hintergrund Touren nach, deren Werte fehlen oder nach älteren Regeln gerechnet sind; die Seite
+  zieht von selbst nach. Dabei können sich Distanz, Höhenmeter und Zeiten alter Touren leicht
+  ändern. Touren, deren Punkte noch nicht vom Server geholt sind, warten.
+
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
