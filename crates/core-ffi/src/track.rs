@@ -220,12 +220,17 @@ pub(crate) fn trip_info(trip: &TripStatus) -> TripInfo {
     }
 }
 
+/// When a tour started, as the lists show it.
+pub(crate) fn started_ms(record: &TrackRecord) -> i64 {
+    record.started_at_ms.unwrap_or(record.created_at_ms)
+}
+
 fn summary(record: &TrackRecord, stats: Option<&TrackStats>) -> TrackSummary {
     TrackSummary {
         id: record.id.to_string(),
         name: record.name.clone(),
         activity: record.activity.as_str().into(),
-        started_ms: record.started_at_ms.unwrap_or(record.created_at_ms),
+        started_ms: started_ms(record),
         distance_m: stats.map_or(0.0, |s| s.distance_m),
         moving_s: stats.map_or(0.0, |s| s.moving_time_s),
         ascent_m: stats.map(|s| s.ascent_m),
