@@ -1,6 +1,6 @@
 # Longboard als Sportart
 
-Stand: 2026-12-10 · Entwurf, wartet auf Freigabe (kleine Änderung)
+Stand: 2026-12-10 · vom Nutzer freigegeben (kleine Änderung)
 
 ## Worum es geht
 
@@ -65,7 +65,8 @@ zu Rad (Entscheidung des Nutzers: „ansonsten analog zu Rad“):
 - Valhalla: `bicycle`, `bicycle_type: road`.
 - Regler wie bei den Radprofilen, mit den Vorgaben `use_hills` 0,0 · `use_roads` 0,2 ·
   `avoid_bad_surfaces` 1,0. Der Nutzer kann sie je Route verstellen.
-- Tempo: `cycling_speed` 13 km/h, fest (kein Regler). Daraus kommt die Zeitschätzung.
+- Tempo: `cycling_speed` 15 km/h, fest (kein Regler); Wert des Nutzers für eine normale
+  Trainingsrunde. Daraus kommt die Zeitschätzung.
 - Eine Route in diesem Profil ergibt beim Fahren die Sportart Longboard (`activity_of`).
 - Abbiegehinweise: Klasse der Räder. Suche mit Wegdistanz: Reichweite wie die Räder.
 - Reihenfolge der Profile: Wandern, MTB, Trekking, Rennrad, Longboard, Auto, Skitour (manuell);
