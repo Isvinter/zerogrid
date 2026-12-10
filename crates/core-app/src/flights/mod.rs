@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use core_storage::{
     FlightFields, FlightRow, HandTime, RecordingRow, Storage, StorageError, TrackRecord,
 };
-use core_track::{Activity, SECTION_RULES_VERSION, TourSections, TourValues, Track, TrackStats};
+use core_track::{Activity, TourValues, Track};
 use flight_core::flight_data::FlightData;
 use flight_core::flight_times::TimesNote;
 use serde::{Deserialize, Serialize};
@@ -50,13 +50,7 @@ pub(crate) fn section_id_of(flight: Uuid) -> Uuid {
 /// What a flight stores as its values: flights have no statistics and no
 /// section values that mean anything.
 pub(crate) fn flight_values() -> TourValues {
-    TourValues {
-        stats: TrackStats::default(),
-        sections: TourSections {
-            v: SECTION_RULES_VERSION,
-            sections: Vec::new(),
-        },
-    }
+    TourValues::empty()
 }
 
 /// A flight in the list.

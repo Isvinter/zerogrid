@@ -1031,7 +1031,7 @@ pub(crate) fn stats_to_json(stats: &TrackStats) -> Result<String, StorageError> 
     serde_json::to_string(stats).map_err(|e| StorageError::Corrupt(e.to_string()))
 }
 
-fn sections_to_json(sections: &TourSections) -> Result<String, StorageError> {
+pub(crate) fn sections_to_json(sections: &TourSections) -> Result<String, StorageError> {
     serde_json::to_string(sections).map_err(|e| StorageError::Corrupt(e.to_string()))
 }
 

@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use core_track::{
-    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections, Track, TrackPoint,
-    TrackStats, tour_values,
+    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections, TourValues, Track,
+    TrackPoint, TrackStats, tour_values,
 };
 
 const M_PER_DEG_LAT: f64 = 111_195.08;
@@ -178,6 +178,15 @@ fn fits_checks_version_and_count() {
     assert!(!s.fits(2));
     s.v = SECTION_RULES_VERSION + 1;
     assert!(!s.fits(3));
+}
+
+#[test]
+fn empty_values_have_no_sections_under_the_current_rules() {
+    let empty = TourValues::empty();
+    assert_eq!(empty.stats, TrackStats::default());
+    assert_eq!(empty.sections.v, SECTION_RULES_VERSION);
+    assert!(empty.sections.sections.is_empty());
+    assert!(empty.sections.fits(0));
 }
 
 #[test]

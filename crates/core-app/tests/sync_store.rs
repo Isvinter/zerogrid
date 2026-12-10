@@ -199,6 +199,83 @@ fn tour_with_photo_and_note_arrives_whole() {
 }
 
 #[test]
+fn values_travel_with_the_tour() {
+    let world = World::new("values");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    let sent = world.a_storage().track(tour.id).unwrap().sections.unwrap();
+    assert_eq!(sent.sections.len(), 2);
+    let item = world.server_item(tour.id).unwrap();
+    assert_eq!(item.data["values"], serde_json::to_value(&sent).unwrap());
+
+    world.round(&world.b);
+    assert_eq!(
+        world.b_storage().track(tour.id).unwrap().sections,
+        Some(sent)
+    );
+}
+
+/// Puts `data` as a newer state of the tour `id` at the server, as another app would.
+fn push_track_data(world: &World, id: Uuid, data: serde_json::Value) {
+    let mut item = world.server_item(id).unwrap();
+    item.updated_at_ms += 1_000;
+    item.data = data;
+    let outcomes = world.client().push(&[item]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+}
+
+#[test]
+fn a_tour_from_an_old_client_counts_as_not_computed() {
+    let world = World::new("old-client");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    let mut data = world.server_item(tour.id).unwrap().data;
+    data.as_object_mut().unwrap().remove("values");
+    data["name"] = json!("Renamed by an old app");
+    push_track_data(&world, tour.id, data);
+
+    world.round(&world.b);
+    let b = world.b_storage();
+    let record = b.track(tour.id).unwrap();
+    assert_eq!(record.name.as_deref(), Some("Renamed by an old app"));
+    assert_eq!(record.sections, None);
+    assert_eq!(b.tours_to_check(1).unwrap(), [tour.id]);
+
+    // Values this version cannot read count as missing, the rest is taken.
+    let mut data = world.server_item(tour.id).unwrap().data;
+    data["values"] = json!({"v": "newer", "sections": 3});
+    data["name"] = json!("Renamed by a newer app");
+    push_track_data(&world, tour.id, data);
+    world.round(&world.a);
+    let a = world.a_storage();
+    let record = a.track(tour.id).unwrap();
+    assert_eq!(record.name.as_deref(), Some("Renamed by a newer app"));
+    assert_eq!(record.sections, None);
+    assert_eq!(a.tours_to_check(1).unwrap(), [tour.id]);
+}
+
+#[test]
+fn receiving_clears_the_checked_mark() {
+    let world = World::new("checked-mark");
+    let tour = world.record(b"photo");
+    world.round(&world.a);
+    world.round(&world.b);
+    world.b_storage().set_sections_checked(tour.id, 7).unwrap();
+    assert!(world.b_storage().tours_to_check(7).unwrap().is_empty());
+
+    world.a.rename_track(tour.id, "Evening round").unwrap();
+    world.round(&world.a);
+    world.round(&world.b);
+    let b = world.b_storage();
+    assert_eq!(
+        b.track(tour.id).unwrap().name.as_deref(),
+        Some("Evening round")
+    );
+    assert!(b.track(tour.id).unwrap().sections.is_some());
+    assert_eq!(b.tours_to_check(7).unwrap(), [tour.id]);
+}
+
+#[test]
 fn longboard_tour_arrives_as_longboard() {
     let world = World::new("longboard");
     let tour = world.record(b"a photo of the cycle path");

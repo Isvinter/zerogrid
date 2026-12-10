@@ -4,22 +4,8 @@ use core_storage::{
     FlightFields, FlightRow, HandTime, Launch, MediaKind, MediaSource, NewMedia, RecordingRow,
     Storage, StorageError, TrackState,
 };
-use core_track::{
-    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections, TourValues, Track,
-    TrackPoint, TrackStats,
-};
+use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
-
-/// Values of a track without statistics and without sections.
-fn no_values() -> TourValues {
-    TourValues {
-        stats: TrackStats::default(),
-        sections: TourSections {
-            v: SECTION_RULES_VERSION,
-            sections: Vec::new(),
-        },
-    }
-}
 
 fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
@@ -278,8 +264,15 @@ fn media_move_and_empty_tracks() {
     let (from, to) = (id(1), id(2));
     for t in [from, to] {
         let sections = [Uuid::now_v7(), Uuid::now_v7()];
-        db.import_track_with_ids(t, &sections, &track, Activity::Hike, &no_values(), 1)
-            .unwrap();
+        db.import_track_with_ids(
+            t,
+            &sections,
+            &track,
+            Activity::Hike,
+            &TourValues::empty(),
+            1,
+        )
+        .unwrap();
     }
     let section = db.segment_ids(from).unwrap()[0];
     let m = db.add_media(&medium(from, Some(section)), 5).unwrap();
@@ -298,7 +291,7 @@ fn media_move_and_empty_tracks() {
     let n = db
         .add_media(&medium(to, Some(db.segment_ids(to).unwrap()[0])), 11)
         .unwrap();
-    db.replace_segments(to, &[], &Track::default(), &no_values(), 12)
+    db.replace_segments(to, &[], &Track::default(), &TourValues::empty(), 12)
         .unwrap();
     assert_eq!(db.media(n).unwrap().segment_id, None);
     assert!(db.load_track(to).unwrap().segments.is_empty());
@@ -322,15 +315,22 @@ fn activities_leave_rests_out() {
     };
     let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
     let mixed = Uuid::now_v7();
-    db.import_track_with_ids(mixed, &ids, &track, Activity::Other, &no_values(), 1)
-        .unwrap();
+    db.import_track_with_ids(
+        mixed,
+        &ids,
+        &track,
+        Activity::Other,
+        &TourValues::empty(),
+        1,
+    )
+    .unwrap();
     let empty = Uuid::now_v7();
     db.import_track_with_ids(
         empty,
         &[],
         &Track::default(),
         Activity::Flight,
-        &no_values(),
+        &TourValues::empty(),
         1,
     )
     .unwrap();
@@ -340,7 +340,7 @@ fn activities_leave_rests_out() {
         &[],
         &Track::default(),
         Activity::Bike,
-        &no_values(),
+        &TourValues::empty(),
         1,
     )
     .unwrap();
@@ -539,7 +539,7 @@ fn damaged_tracks_hide_no_others() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("test.sqlite");
     let mut db = Storage::open(&path).unwrap();
-    let stats = no_values();
+    let stats = TourValues::empty();
     let named = Track {
         name: Some("Name".into()),
         ..two_sections()

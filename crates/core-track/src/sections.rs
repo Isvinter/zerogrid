@@ -46,6 +46,20 @@ pub struct TourValues {
     pub sections: TourSections,
 }
 
+impl TourValues {
+    /// Default statistics and no sections, under the current rules: the
+    /// values of a track without points, such as a flight.
+    pub fn empty() -> TourValues {
+        TourValues {
+            stats: TrackStats::default(),
+            sections: TourSections {
+                v: SECTION_RULES_VERSION,
+                sections: Vec::new(),
+            },
+        }
+    }
+}
+
 /// Total and section values from one computation, without terrain values.
 pub fn tour_values(track: &Track) -> TourValues {
     let (stats, per_section) = compute_section_stats(track, StatsParams::for_activity);

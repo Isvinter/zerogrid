@@ -113,24 +113,11 @@ impl Deref for Atomic<'_> {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use core_track::{
-        Activity, SECTION_RULES_VERSION, Segment, TourSections, TourValues, Track, TrackStats,
-    };
+    use core_track::{Activity, Segment, TourValues, Track};
     use uuid::Uuid;
 
     use super::*;
     use crate::{MediaKind, MediaSource, NewMedia, Presence};
-
-    /// Values of a track without statistics and without sections.
-    fn no_values() -> TourValues {
-        TourValues {
-            stats: TrackStats::default(),
-            sections: TourSections {
-                v: SECTION_RULES_VERSION,
-                sections: Vec::new(),
-            },
-        }
-    }
 
     fn segments(n: usize) -> (Vec<Uuid>, Track) {
         let track = Track {
@@ -144,7 +131,7 @@ mod tests {
     /// that is left and the deleted one; a third one was purged.
     fn use_all(storage: &mut Storage) -> Result<[Uuid; 3], StorageError> {
         let tracks = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
-        let stats = no_values();
+        let stats = TourValues::empty();
         for id in tracks {
             let (ids, track) = segments(2);
             storage.import_track_with_ids(id, &ids, &track, Activity::Hike, &stats, 1)?;
@@ -216,7 +203,7 @@ mod tests {
         let fail = |storage: &mut Storage| {
             // The second section has the id of the first.
             let (ids, track) = segments(2);
-            let (id, stats) = (Uuid::now_v7(), no_values());
+            let (id, stats) = (Uuid::now_v7(), TourValues::empty());
             let ids = [ids[0], ids[0]];
             let failed = storage.import_track_with_ids(id, &ids, &track, Activity::Hike, &stats, 1);
             assert!(failed.unwrap_err().is_refusal());

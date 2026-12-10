@@ -91,6 +91,7 @@ fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
                     reason,
                 })
                 .collect(),
+            values: track.values,
         };
         item.data = serde_json::to_value(data).map_err(corrupt)?;
         item.files.push(points_ref(storage, id)?);
@@ -413,6 +414,7 @@ pub(super) fn take_track(
                 .into_iter()
                 .map(|s| (s.id, s.activity, s.reason))
                 .collect(),
+            values: data.values,
         }
     };
 
