@@ -151,6 +151,9 @@ pub fn maybe_run(app: &AppHandle) {
             update_from_openaip(&window);
         }
         check_settings(&window);
+        // Every step from here on stops the flight (the lists, pairing, the account), so
+        // what describes the flight is kept now for the final report.
+        keep_flight(&window);
         if let Some(code) = pair_code() {
             pair_and_send(&window, &code);
         }
@@ -173,41 +176,102 @@ pub fn maybe_run(app: &AppHandle) {
         if plain {
             check_stats(&window);
         }
-        let _ = window.eval(
-            "window.__TAURI__.core.invoke('smoke_report', { text: \
-             [...document.querySelectorAll('.page')].map((page) => page.innerText).join('\\n') + \
-             '\\ntrack points: ' + FlightMap.trackLength() + \
-             '\\nairspaces: ' + FlightMap.airspaceCount() + \
-             '\\ntapped airspaces: ' + (document.getElementById('airspace-info').hidden ? '(list not shown) ' : '') + \
-             document.getElementById('airspace-info-list').innerText.replace(/\\n/g, ' | ') + \
-             '\\nairspace warning: ' + (document.getElementById('warning').hidden ? 'none' : \
-             document.getElementById('warning-text').innerText.replace(/\\n/g, ' | ')) + \
-             '\\nwarned on map: ' + FlightMap.warnedCount() + \
-             '\\nglide/wind/landing: ' + document.getElementById('map-glide-value').innerText + '|' + \
-             (document.getElementById('wind-box').hidden ? '' : \
-              document.getElementById('wind-box').innerText.replace(/\\s+/g, ' ').trim()) + '|' + \
-             FlightMap.landingCount() + \
-             '\\nmarker: ' + JSON.stringify(FlightMap.markerState()) + ' without course: ' + \
-             (lastFix ? (FlightMap.setPosition(lastFix.latitude, lastFix.longitude, null), \
-              JSON.stringify(FlightMap.markerState())) : 'no fix') + \
-             '\\nassist: ' + document.getElementById('assist').dataset.kind + ' | ' + \
-             document.getElementById('assist-text').innerText + ' | arrow ' + \
-             (document.getElementById('assist-arrow').hidden ? 'none' : \
-              document.getElementById('assist-arrow').style.transform) + \
-             '\\nflight phase: ' + (lastFlight ? lastFlight.phase + ' · ' + \
-              (lastFlight.flightS == null ? '–' : Math.round(lastFlight.flightS) + ' s') : 'none') + \
-             '\\ntakeoff detected: ' + (document.querySelectorAll('#flights .flight').length === 0 ? 'no flight' : \
-              [...document.querySelectorAll('#flights .flight-facts')].map((facts) => \
-               facts.innerText.includes('ohne erkannten Start') ? 'no' : 'yes').join(',')) + \
-             '\\npermission warnings: ' + \
-             document.querySelectorAll('#permission-problems li').length + \
-             '\\nscript errors: ' + JSON.stringify(window.scriptErrors) })",
-        );
+        // The lines that describe the flight come from `keep_flight`, taken before the
+        // flight was stopped; everything else is the state at the end.
+        let kept = KEPT_FLIGHT
+            .lock()
+            .ok()
+            .and_then(|kept| kept.clone())
+            .unwrap_or_else(|| "null".to_owned());
+        let report = "{".to_owned()
+            + FLIGHT_LINES_JS
+            + r##"
+          const kept = __KEPT__;
+          // Without a kept state the lines are taken now and say so.
+          const flight = kept ?? Object.fromEntries(Object.entries(flightLines())
+            .map(([key, value]) => [key, value + " (at the end, nothing kept in flight)"]));
+          window.__TAURI__.core.invoke("smoke_report", { text:
+            [...document.querySelectorAll(".page")].map((page) => page.id === "page-instruments"
+              ? "(instruments page in flight, before the stop)\n" + flight.instruments +
+                "\n(instruments page at the end)\n" + page.innerText
+              : page.innerText).join("\n") +
+            "\ntrack points: " + FlightMap.trackLength() +
+            "\nairspaces: " + FlightMap.airspaceCount() +
+            "\ntapped airspaces: " + ($("airspace-info").hidden ? "(list not shown) " : "") +
+            $("airspace-info-list").innerText.replace(/\n/g, " | ") +
+            "\nairspace warning: " + flight.warning +
+            "\nwarned on map: " + flight.warned +
+            "\nglide/wind/landing: " + flight.glide +
+            "\nmarker: " + flight.marker +
+            "\nassist: " + flight.assist +
+            "\nflight phase: " + flight.phase +
+            "\ntakeoff detected: " + (document.querySelectorAll("#flights .flight").length === 0 ? "no flight" :
+              [...document.querySelectorAll("#flights .flight-facts")].map((facts) =>
+                facts.innerText.includes("ohne erkannten Start") ? "no" : "yes").join(",")) +
+            "\npermission warnings: " + document.querySelectorAll("#permission-problems li").length +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        }"##;
+        let _ = window.eval(report.replace("__KEPT__", &kept));
         // If the page never answers, it is broken: fail instead of hanging.
         std::thread::sleep(Duration::from_secs(5));
         eprintln!("smoke test: the page did not report back");
         finish(&app, 1);
     });
+}
+
+/// Defines `flightLines()`: the values of the report lines that describe the flight
+/// (`airspace warning`, `warned on map`, `glide/wind/landing`, `marker`, `assist`,
+/// `flight phase`) and the text of the instruments page, as they are now. Stopping
+/// clears them, so they are taken by `keep_flight` while the flight runs.
+const FLIGHT_LINES_JS: &str = r##"
+          const flightLines = () => ({
+            instruments: $("page-instruments").innerText,
+            warning: $("warning").hidden ? "none" : $("warning-text").innerText.replace(/\n/g, " | "),
+            warned: String(FlightMap.warnedCount()),
+            glide: $("map-glide-value").innerText + "|" +
+              ($("wind-box").hidden ? "" : $("wind-box").innerText.replace(/\s+/g, " ").trim()) + "|" +
+              FlightMap.landingCount(),
+            // Sets the marker without a course to see it change; the next fix sets it again.
+            marker: JSON.stringify(FlightMap.markerState()) + " without course: " +
+              (lastFix ? (FlightMap.setPosition(lastFix.latitude, lastFix.longitude, null),
+                JSON.stringify(FlightMap.markerState())) : "no fix"),
+            assist: $("assist").dataset.kind + " | " + $("assist-text").innerText + " | arrow " +
+              ($("assist-arrow").hidden ? "none" : $("assist-arrow").style.transform),
+            phase: lastFlight ? lastFlight.phase + " · " +
+              (lastFlight.flightS == null ? "–" : Math.round(lastFlight.flightS) + " s") : "none",
+          });"##;
+
+/// What `keep_flight` took from the page while the flight ran, as a JSON object.
+static KEPT_FLIGHT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Keeps the lines of the final report that describe the flight, before a later step
+/// stops it. Kept in Rust, because the account check reloads the page.
+fn keep_flight(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let script = "{".to_owned()
+        + FLIGHT_LINES_JS
+        + r##"
+          try {
+            window.__TAURI__.core.invoke("smoke_keep_flight", { text: JSON.stringify(flightLines()) });
+          } catch (error) {
+            window.__TAURI__.core.invoke("smoke_note", { text: "keeping the flight failed: " + error });
+          }
+        }"##;
+    let _ = window.eval(script);
+    wait_for_note(Duration::from_secs(5), "the flight's state");
+}
+
+/// Keeps the flight's lines for the final report (see `keep_flight`).
+#[tauri::command]
+pub fn smoke_keep_flight(text: String) {
+    // Only a JSON object is put into the final report's script.
+    let is_object = serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object());
+    if enabled() && is_object {
+        if let Ok(mut kept) = KEPT_FLIGHT.lock() {
+            *kept = Some(text);
+        }
+        NOTED.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Presses "update airspaces" twice (with the default countries): the first time the

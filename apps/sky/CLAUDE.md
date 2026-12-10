@@ -272,9 +272,13 @@ answer`, `stats failure`, `stats empty state`, `stats metric`, `stats step`, `st
 Prüfstelle `statsCall` in `app.js` erzwungen. Der Schritt stoppt das Vario nicht selbst und
 nennt in `stats page: vario=…`, ob es noch läuft; in jedem Lauf, in dem er vorkommt (ohne
 `VARIO_SMOKE_SHARE`, `_SERVER`, `_PAIR`, `_ACCOUNT`, `_OPENAIP`), hat die Prüfung der Flugliste
-davor schon „Stopp“ gedrückt (`vario=stopped`): Die Statistik liest dann die fertige Datei, und
-auch die Zeilen des Schlussberichts (`glide/wind/landing`, `flight phase`, `assist`,
-`airspace warning`) beschreiben in diesen Läufen das gestoppte Vario, schon vor der Statistik.
+davor schon „Stopp“ gedrückt (`vario=stopped`): Die Statistik liest dann die fertige Datei.
+Was den Flug beschreibt, nimmt der Selbsttest vorher auf, noch während das Vario läuft
+(`keep_flight` in `smoke.rs`, direkt vor dem ersten Schritt, der stoppt: Flugliste, Koppeln oder
+Konto): Die Zeilen `airspace warning`, `warned on map`, `glide/wind/landing`, `marker`, `assist`
+und `flight phase` des Schlussberichts zeigen diesen Stand im Flug, die Seite „Instrumente“
+steht zweimal darin („(instruments page in flight, before the stop)“ und „(instruments page at
+the end)“). Alles andere (Flugliste, `takeoff detected`, die übrigen Seiten) ist der Stand am Ende.
 Eine Datei, die über das Konto kam und nicht von Sky geschrieben wurde, zählt mit ihrer ganzen
 Länge, wenn in ihr kein Start erkannt wird; nur Skys Vermerk „ohne erkannten Start“ nimmt eine
 Datei heraus. Mit `VARIO_SMOKE_RUN_S=30` sinkt der simulierte Flug

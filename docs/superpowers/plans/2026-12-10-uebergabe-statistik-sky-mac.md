@@ -74,6 +74,8 @@ cargo test -p vario-app
 node --test apps/sky/ui/tests/*.test.js
 # Desktop-Selbsttest (Fenster nicht anklicken)
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=30 target/debug/vario-app
+# Zeilen aus dem Flug (siehe unten), gut 8 min
+HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 target/debug/vario-app
 # iOS (Einzelheiten und das Installieren am Gerät: docs/sky/ios-test.md, Abschnitt 5)
 (cd apps/sky/src-tauri && cargo tauri ios build --debug --target aarch64 --ci)
 # als Update über die installierte App von main installieren (Daten bleiben)
@@ -87,6 +89,22 @@ Flugliste davor), `stats year: … records=4 …`, `stats late answer: period=al
 `stats metric: …`, `stats step: back=true next=true`, `stats record: page=true open row=…`,
 `stats missing flight: Dieser Flug ist nicht mehr da. (result false)`, `stats errors: 0` und
 überall `script errors: []`. Mit `VARIO_SMOKE_RUN_S=200` steht `records=5`.
+
+**Zeilen aus dem Flug im Schlussbericht:** Bisher (auch auf `main`) beschrieben `airspace warning`,
+`warned on map`, `glide/wind/landing`, `marker`, `assist`, `flight phase` und der Text der Seite
+„Instrumente“ das schon gestoppte Vario (z. B. `glide/wind/landing: ||0`, `flight phase: none`).
+Jetzt nimmt der Selbsttest sie auf, bevor die Prüfung der Flugliste (oder Koppeln, Konto) „Stopp“
+drückt; die Seite „Instrumente“ steht zweimal im Bericht, „(instruments page in flight, before the
+stop)“ und „(instruments page at the end)“. Unter Linux mit leerem HOME gesehen:
+
+- `VARIO_SMOKE_RUN_S=450`: `glide/wind/landing: 8,6|14 km/h ★★★|0`, `flight phase: airborne · 451 s`,
+  `assist: empty |  | arrow none`, `takeoff detected: yes` (Landepunkt 0: ohne Region gibt es keinen).
+- `VARIO_SMOKE_RUN_S=30`: `glide/wind/landing: 11,4||0` (noch kein Wind), `flight phase: airborne · 31 s`.
+- Mit den Testlufträumen (`brauneck-test.txt` im Ordner `airspace`, ohne `VARIO_SMOKE_RUN_S`):
+  `airspace warning: TEST CTR Brauneck | 760 m entfernt · GND bis 7000 ft | `, `warned on map: 1`.
+
+Bitte am Mac einmal `VARIO_SMOKE_RUN_S=450` laufen lassen (dauert gut 8 min) und bestätigen, dass
+`glide/wind/landing` eine Gleitzahl und Wind zeigt und `flight phase: airborne · …` steht.
 
 ## Prüfliste am Gerät
 

@@ -688,6 +688,7 @@ pub fn run() {
             sync::flight_sync_states,
             smoke::smoke_report,
             smoke::smoke_note,
+            smoke::smoke_keep_flight,
             smoke::smoke_thermal_counts
         ])
         .setup(|app| {
