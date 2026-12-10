@@ -37,6 +37,10 @@
  *  - OUTDOOR_SELFTEST_FLIGHTS=<folder>: import the IGC files of this folder
  *    (`fixtures/flights`) in "Touren", check list, filters, total, starting
  *    value and the questions about them, report, exit, see flight-selftest.ts.
+ *  - OUTDOOR_SELFTEST_STATS=<zip>;<folder>: import a tour package, a GPX file
+ *    and the IGC files of the folder, go through "Statistik" with real mouse
+ *    events (periods, measure, records, the tab "Flüge" with the start value)
+ *    and compare with "Touren", report, exit, see stats-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, report, exit, see flightmap-selftest.ts.
@@ -64,6 +68,7 @@ import { accountSelfTest, type AccountSelftestSetup } from "./account-selftest";
 import { syncSelfTest, type SyncSelftestSetup } from "./sync-selftest";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
+import { statsSelfTest } from "./stats-selftest";
 import type { AirspacePanel } from "./airspace";
 import type { RegionsPanel } from "./regions";
 import { t, type MessageKey } from "./i18n";
@@ -3113,7 +3118,8 @@ async function snapshot(
  * one of the list, open), `region` (the first row of "Meine Karten" selected),
  * `region-menu` (and its "⋯" open), `route` (the first saved route selected),
  * `pair` (the dialog "Gerät verbinden") or `stats-flights` (the statistics on
- * the tab "Flüge"). A suffix `/light`, `/base` or `/oled` draws the page in
+ * the tab "Flüge"); the statistics go back with "‹" to the latest year with
+ * bars. A suffix `/light`, `/base` or `/oled` draws the page in
  * that theme (Base itself always uses `base`), e.g. `stats/light`.
  */
 async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> {
@@ -3149,6 +3155,14 @@ async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> 
       await until("tab Flüge", () => !el("stats-tab-flights").hidden);
       clickElement(el("stats-tab-flights"));
       await until("flights shown", () => el("stats-tiles").textContent?.includes(t("statistics.tile.sites")) === true);
+    }
+    // Back with "‹" to the latest year with bars, so that the picture shows the page filled.
+    const prev = el("stats-year-prev") as HTMLButtonElement;
+    const filled = () => document.querySelector("#stats-chart rect.zg-bars-bar") !== null;
+    while (!filled() && !prev.hidden && !prev.disabled) {
+      const before = el("stats-tiles").firstElementChild;
+      clickElement(prev);
+      await until("year before", () => el("stats-tiles").firstElementChild !== before);
     }
   } else {
     await openSection(what as Section);
@@ -6117,6 +6131,8 @@ export async function runDiagnostics(
   if (tours) return toursSelfTest(view, toursPanel, notes, tours);
   const flights = await invoke<string | null>("selftest_flights");
   if (flights) return flightSelfTest(view, toursPanel, flightLog, flights);
+  const stats = await invoke<string | null>("selftest_stats");
+  if (stats) return statsSelfTest(toursPanel, stats);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

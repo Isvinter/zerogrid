@@ -564,7 +564,8 @@ button.icon svg { display: block; margin: auto; }
 .stats-record-value {
   min-width: 0; color: var(--accent); text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-.stats-record-value::after { content: " ›"; }
+/* A no-break space: the arrow stays with the last word. */
+.stats-record-value::after { content: "\00a0›"; }
 .stats-milestones { display: flex; flex-wrap: wrap; gap: 6px; }
 .stats-chip {
   padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px;

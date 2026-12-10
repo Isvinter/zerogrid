@@ -19,7 +19,19 @@ import {
   type TourStatistics,
   type TourSums,
 } from "./api";
-import { climb, elevation, hours, kilometres, speed, totalKilometres, whole } from "./format";
+import {
+  climb,
+  elevation,
+  elevationAmount,
+  hours,
+  hoursAmount,
+  kilometres,
+  speed,
+  totalKilometres,
+  totalKilometresAmount,
+  whole,
+  type Amount,
+} from "./format";
 import { t, type MessageKey } from "./i18n";
 import { barHeights, renderBars } from "./stats-chart";
 import { barLabels, queryFor, type Metric, type PeriodChoice } from "./stats-periods";
@@ -52,12 +64,15 @@ const FLIGHT_METRICS: [FlightMetric, MessageKey][] = [
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-/** A tile: its label, its value, small lines under it. */
+/** A tile: its label, its value with the unit apart, small lines under it. */
 interface Tile {
   label: MessageKey;
-  value: string;
+  value: Amount;
   notes: string[];
 }
+
+/** A count as the value of a tile: no unit. */
+const count = (value: number): Amount => ({ value: whole(value), unit: "" });
 
 /** The answer of one load, with what it was asked for. */
 type Loaded =
@@ -116,11 +131,32 @@ export class StatsView {
     if (this.active) await this.load();
   }
 
-  /** A change of tab, period or metric: shown at once, then asked for. */
+  /**
+   * A change of tab, period or metric: the switch marks the choice at once;
+   * everything else that belongs to the choice (the metric switch and the
+   * disclaimer of a tab, the year and its ‹ ›) changes together with the
+   * numbers when the answer is there, so that nothing of the new choice stands
+   * over the old numbers.
+   */
   private choose(change: () => void): void {
     change();
-    this.renderControls();
+    this.renderChoice();
     void this.load();
+  }
+
+  /** Only the marks of the chosen buttons. */
+  private renderChoice(): void {
+    const mark = (buttons: Iterable<HTMLButtonElement>, chosen: (button: HTMLButtonElement) => boolean) => {
+      for (const button of buttons) button.setAttribute("aria-selected", String(chosen(button)));
+    };
+    mark($("stats-tabs").querySelectorAll("button[data-tab]"), (button) => button.dataset.tab === this.tab);
+    const kind = this.period.kind;
+    mark($("stats-period").querySelectorAll("button[data-period]"), (button) => button.dataset.period === kind);
+    // The metric switch shown is that of the tab of the numbers shown.
+    if (this.shown?.tab === "tours" && this.tab === "tours") {
+      const metric = this.metric;
+      mark($("stats-metric").querySelectorAll("button[data-metric]"), (button) => button.dataset.metric === metric);
+    }
   }
 
   private stepYear(by: number): void {
@@ -194,6 +230,7 @@ export class StatsView {
         button.type = "button";
         button.setAttribute("role", "tab");
         button.setAttribute("aria-selected", String(value === chosen));
+        button.dataset.metric = value;
         button.textContent = t(key);
         button.addEventListener("click", () => {
           if (this.tab === "tours") {
@@ -229,12 +266,12 @@ export class StatsView {
     renderTiles([
       {
         label: "statistics.tile.distance",
-        value: totalKilometres(sums.distance_m),
+        value: totalKilometresAmount(sums.distance_m),
         notes: before((s) => totalKilometres(s.distance_m)),
       },
       {
         label: "statistics.tile.ascent",
-        value: elevation(sums.ascent_m),
+        value: elevationAmount(sums.ascent_m),
         notes: [
           t("statistics.tile.descent", { value: elevation(sums.descent_m) }),
           ...before((s) => elevation(s.ascent_m)),
@@ -242,10 +279,10 @@ export class StatsView {
       },
       {
         label: "statistics.tile.moving",
-        value: hours(sums.moving_s),
+        value: hoursAmount(sums.moving_s),
         notes: [t("statistics.tile.pause", { value: hours(sums.pause_s) }), ...before((s) => hours(s.moving_s))],
       },
-      { label: "statistics.tile.tours", value: whole(sums.tours), notes: before((s) => whole(s.tours)) },
+      { label: "statistics.tile.tours", value: count(sums.tours), notes: before((s) => whole(s.tours)) },
     ]);
     const pick = TOUR_BAR_VALUES[this.metric];
     const values = stats.bars.map(pick.value);
@@ -270,15 +307,26 @@ export class StatsView {
     const startTime =
       start && start.minutes !== null ? [t("statistics.tile.start_time", { value: hours(start.minutes * 60) })] : [];
     const longest = (s: FlightSums) => (s.longest_s === null ? "–" : hours(s.longest_s));
+    const flightTime = hoursAmount(sums.seconds);
     renderTiles([
       {
         label: "statistics.tile.flights",
-        value: whole(sums.flights),
+        value: count(sums.flights),
         notes: [...startFlights, ...before((s) => whole(s.flights))],
       },
-      { label: "statistics.tile.flight_time", value: time(sums), notes: [...startTime, ...before(time)] },
-      { label: "statistics.tile.longest", value: longest(sums), notes: before(longest) },
-      { label: "statistics.tile.sites", value: whole(sums.sites), notes: before((s) => whole(s.sites)) },
+      {
+        label: "statistics.tile.flight_time",
+        value: sums.at_least
+          ? { ...flightTime, value: t("statistics.tile.at_least", { value: flightTime.value }) }
+          : flightTime,
+        notes: [...startTime, ...before(time)],
+      },
+      {
+        label: "statistics.tile.longest",
+        value: sums.longest_s === null ? { value: "–", unit: "" } : hoursAmount(sums.longest_s),
+        notes: before(longest),
+      },
+      { label: "statistics.tile.sites", value: count(sums.sites), notes: before((s) => whole(s.sites)) },
     ]);
     this.renderFlightChart(stats, labels);
     $("stats-sports-block").hidden = true;
@@ -520,16 +568,15 @@ function renderTiles(tiles: Tile[]): void {
       const name = document.createElement("span");
       name.className = "zg-tile-label";
       name.textContent = t(label);
-      // As the tiles of a tour: the number large, what follows it small ("1.640 km", "mind. 3:10 h").
-      const [, prefix = "", number = value, unit = ""] = /^(\D*?)(\d(?:.*\d)?)\s+(\D+)$/.exec(value) ?? [];
+      // As the tiles of a tour: the number large, its unit small ("1.640 km", "mind. 3:10 h").
       const big = document.createElement("span");
       big.className = "zg-tile-value";
-      big.textContent = `${prefix}${number}`;
+      big.textContent = value.value;
       tile.append(name, big);
-      if (unit) {
+      if (value.unit) {
         const small = document.createElement("span");
         small.className = "zg-tile-unit";
-        small.textContent = unit;
+        small.textContent = value.unit;
         tile.append(small);
       }
       for (const note of notes) {

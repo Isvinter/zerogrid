@@ -478,7 +478,7 @@ Gemeinsam für alle synchronisierbaren Tabellen: `id` (UUIDv7, als 16-Byte-BLOB)
 
 | Tabelle | Inhalt |
 |---|---|
-| `tracks` | Name, Aktivität, Zustand (`recording`/`paused`/`finished`), Start/Ende, gecachte Statistik, Statistik-Parameter-Version |
+| `tracks` | Name, Aktivität, Zustand (`recording`/`paused`/`finished`), Start/Ende, gecachte Statistik (`stats_json`), Werte je Abschnitt (`sections_json`, seit Migration 13: `{ "v": …, "sections": […] }`, `v` ist die Version der Rechenregeln `SECTION_RULES_VERSION`; mit der Tour abgeglichen), `sections_checked` (Gerätewissen, nie abgeglichen: unter welchem Kartenstand die Werte zuletzt geprüft wurden) |
 | `track_segments` | gehört zu Track, laufende Nummer (neues Segment nach Pause/Absturz) |
 | `track_points` | `segment_id`, `seq`, Zeit, Lat, Lon, Höhe (GPS), Höhe (DEM, optional), Genauigkeit, Geschwindigkeit, Kurs |
 | `routes` | Name, Profil, Optionen, Geometrie, Distanz, Dauer, `manual` ja/nein |
@@ -498,6 +498,10 @@ UUID pro Punkt würde Speicher und Sync-Aufwand vervielfachen, ohne Nutzen.
 Alle Parameter sind je Aktivität konfigurierbar (Tabelle `settings`, Standardwerte im Code).
 Die Statistik ist eine reine Funktion `(Punkte, Parameter) → Statistik` und damit testbar und
 jederzeit neu berechenbar.
+
+Die Seite „Statistik“ über viele Touren und Flüge (Abschnittswerte, Version der Rechenregeln,
+Nachrechnen, Zeiträume, Rekorde, Meilensteine) beschreibt
+[docs/ALGORITHMEN.md](docs/ALGORITHMEN.md), Abschnitt 11.
 
 ### 6.1 Vorverarbeitung / Ausreißerfilter
 
