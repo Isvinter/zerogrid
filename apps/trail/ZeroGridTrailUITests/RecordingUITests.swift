@@ -127,7 +127,7 @@ final class RecordingUITests: XCTestCase {
         app.buttons["record"].tap()
         XCTAssertTrue(app.staticTexts["Aufnahme starten"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["activity-other"].value as? String, "gewählt")
-        for activity in ["bike", "mtb", "hike", "ski_tour"] {
+        for activity in ["bike", "longboard", "mtb", "hike", "ski_tour"] {
             XCTAssertTrue(app.buttons["activity-\(activity)"].exists, activity)
         }
         app.buttons["start-cancel"].tap()

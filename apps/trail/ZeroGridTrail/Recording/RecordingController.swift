@@ -5,11 +5,12 @@ import Foundation
 /// The activities a track can be saved as, with their German names.
 enum Activity {
     /// In the order offered when saving; "other" is "Keine Angabe".
-    static let all = ["other", "bike", "mtb", "hike", "ski_tour"]
+    static let all = ["other", "bike", "longboard", "mtb", "hike", "ski_tour"]
 
     static func name(_ activity: String) -> String {
         switch activity {
         case "bike": "Rad"
+        case "longboard": "Longboard"
         case "mtb": "MTB"
         case "hike": "Wandern"
         case "ski_tour": "Skitour"
