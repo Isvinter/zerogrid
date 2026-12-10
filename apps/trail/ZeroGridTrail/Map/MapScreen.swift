@@ -181,6 +181,9 @@ struct MapScreen: View {
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
+                // At the middle step a swipe scrolls its content (down to "Speichern") instead
+                // of drawing the sheet up to the tabs; the grabber still moves it.
+                .presentationContentInteraction(sheet.step == .half ? .scrolls : .automatic)
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled()
                 .preferredColorScheme(controller.dark ? .dark : .light)

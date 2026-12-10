@@ -129,3 +129,23 @@ oder die erste Longboard-Tour aufzeichnen. Sky ist nicht betroffen (nur Flüge).
   ergänzt.
 - Werkzeug: Probelauf ändert nichts; echter Lauf ändert nur „Rad“, nur das gewählte Konto.
 - Am Gerät durch den Nutzer: eine Route planen, eine kurze Fahrt aufzeichnen, Abgleich zu Base.
+
+## Ergebnis am Mac und iPhone (2026-12-10)
+
+- **Trail:** Kern mit `build-core.sh` neu gebaut. `apps/trail/scripts/test.sh`: alle 225
+  Unit-Tests grün, darunter `testLongboardIsOfferedAfterTheBikes`; von 115 UI-Tests 114 grün,
+  darunter die Wahl der Sportart mit Longboard. Gescheitert ist nur
+  `RecordingUITests.testSwitchActivityInBar`, der als wackelig bekannt ist
+  (`2026-12-08-ergebnis-ui-trail-mac.md`). Der UI-Test, der im Planer „Longboard“ wählt, entfällt
+  nach Entscheidung des Nutzers: Der Gerätetest reicht.
+- **Am iPhone:** Planen mit Longboard, eine Aufzeichnung als Longboard und das Teilen der Tour
+  funktionieren. Alle Prüfungen sind bestanden.
+- **Nebenbei gefunden und behoben:** Auf der halben Stufe zog ein Wisch im Blatt das Blatt zur
+  vollen Stufe hoch, statt zu „Speichern“ zu scrollen. Seitdem scrollt der Inhalt auf der halben
+  Stufe (`presentationContentInteraction(.scrolls)`, nur dort), und der Griff verschiebt das
+  Blatt. Die Höhe der halben Stufe (45 %) bleibt. Neuer UI-Test
+  `RoutesUITests.testSaveButtonsReachableAtHalfStep`: Gegen den alten Code scheitert er, das Blatt
+  springt auf „full“. Mit dem Fix ist er grün, ebenso die 51 übrigen Tests aus Planen, Routen,
+  Führung, Touren, Aufnahme und Abnahme. Am iPhone bestanden.
+- **Offen (auf Linux):** neues Base installieren, Datenordner sichern, `retag_activity` als
+  Probelauf, dann mit `--apply`; Abgleich und Blick in Trail.
