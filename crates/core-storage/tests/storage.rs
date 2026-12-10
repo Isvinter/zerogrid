@@ -213,6 +213,18 @@ fn settings_can_be_stored_overwritten_and_survive_reopening() {
 }
 
 #[test]
+fn a_setting_can_be_removed() {
+    let mut db = Storage::open_in_memory().unwrap();
+    db.set_setting("a", "1", 1).unwrap();
+    db.set_setting("b", "2", 1).unwrap();
+    db.delete_setting("a").unwrap();
+    // Removing what is not there is no error.
+    db.delete_setting("a").unwrap();
+    assert_eq!(db.setting("a").unwrap(), None);
+    assert_eq!(db.setting("b").unwrap().as_deref(), Some("2"));
+}
+
+#[test]
 fn database_from_a_newer_app_version_is_refused() {
     let path = temp_db("newer");
     drop(Storage::open(&path).unwrap());

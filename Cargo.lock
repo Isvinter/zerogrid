@@ -767,6 +767,7 @@ dependencies = [
  "core-maps",
  "core-routing",
  "core-search",
+ "core-stats",
  "core-storage",
  "core-sync",
  "core-track",

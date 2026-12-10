@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -545,6 +546,26 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The number of sections of each finished track that is not deleted,
+    /// rests included; what [`TourSections::fits`] wants.
+    pub fn segment_counts(&self) -> Result<HashMap<Uuid, usize>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT t.id, COUNT(s.id) FROM tracks t
+             LEFT JOIN track_segments s ON s.track_id = t.id
+             WHERE t.deleted_at IS NULL AND t.state = 'finished' AND {}
+             GROUP BY t.id",
+            self.scope.owns("t.owner")
+        ))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)))?;
+        rows.map(|row| {
+            let (id, n) = row?;
+            let n =
+                usize::try_from(n).map_err(|_| StorageError::Corrupt("negative count".into()))?;
+            Ok((id, n))
+        })
+        .collect()
+    }
+
     pub fn rename_track(
         &mut self,
         track: Uuid,
@@ -944,6 +965,13 @@ impl Storage {
              ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             params![key, value, now_ms],
         )?;
+        Ok(())
+    }
+
+    /// Removes the setting `key`; nothing happens if there is none.
+    pub fn delete_setting(&mut self, key: &str) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }
 }

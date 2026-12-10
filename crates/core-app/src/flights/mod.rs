@@ -140,7 +140,11 @@ impl App {
     /// what can be read of them; they and questions about them are only left
     /// out if too little can. A damaged starting value is the default.
     pub fn tours_overview(&self) -> Result<ToursOverview, AppError> {
-        let inner = self.shared.inner();
+        let mut inner = self.shared.inner();
+        let start_value = match start_value(&mut inner.storage) {
+            Err(e) if e.is_damage() => StartValue::default(),
+            read => read?,
+        };
         let storage = &inner.storage;
         let tracks = storage.readable_tracks()?;
         let recordings = storage.readable_recordings()?;
@@ -160,10 +164,6 @@ impl App {
             .filter_map(question)
             .filter(|question| tracks.iter().any(|track| track.id == question.flight))
             .collect();
-        let start_value = match start_value(storage) {
-            Err(e) if e.is_damage() => StartValue::default(),
-            read => read?,
-        };
         Ok(ToursOverview {
             activities: storage.track_activities()?,
             flights,
@@ -218,7 +218,10 @@ pub(crate) fn flight_detail(
 
 /// Begin and duration come from the active recording, which must be among
 /// `recordings`; without one all times are those entered by hand.
-fn entry(flight: &FlightRow, recordings: &[RecordingRow]) -> Result<FlightEntry, StorageError> {
+pub(crate) fn entry(
+    flight: &FlightRow,
+    recordings: &[RecordingRow],
+) -> Result<FlightEntry, StorageError> {
     let id = flight.track_id;
     let hand = flight.hand.as_ref();
     let (start_ms, duration_s, date) = match recorded_span(flight, recordings)? {

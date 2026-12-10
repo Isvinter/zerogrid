@@ -1072,12 +1072,44 @@ fn housekeeping_reads_see_every_owner() {
         }
         assert_eq!(devices.len(), filled.len());
         assert_eq!(uploads.len(), filled.len());
+        let owners = sorted(db.flight_owners_of_all_owners().unwrap());
+        assert_eq!(owners, vec![None, Some(alex()), Some(kim())], "{viewer:?}");
         let unknown = Uuid::now_v7();
         assert_eq!(
             db.track_presence_of_all_owners(unknown).unwrap(),
             core_storage::Presence::Absent
         );
     }
+}
+
+#[test]
+fn deleted_flights_have_no_owner_that_counts() {
+    let mut db = Storage::open_in_memory().unwrap();
+    assert_eq!(db.flight_owners_of_all_owners().unwrap(), Vec::new());
+    db.with_scope(Scope::Owner(alex()), |db| {
+        let flight = db
+            .create_track(None, Activity::Flight, TrackState::Finished, 1)
+            .unwrap();
+        db.put_flight(&flight_row(flight, 1)).unwrap();
+        db.delete_track(flight, 2).unwrap();
+        // A tour is no flight.
+        db.create_track(None, Activity::Hike, TrackState::Finished, 3)
+            .unwrap();
+    });
+    assert_eq!(db.flight_owners_of_all_owners().unwrap(), Vec::new());
+}
+
+#[test]
+fn segment_counts_name_exactly_the_own_finished_tracks() {
+    let (mut db, filled) = world();
+    for (scope, own) in &filled {
+        db.set_scope(*scope);
+        let counts: BTreeMap<_, _> = db.segment_counts().unwrap().into_iter().collect();
+        let wanted: BTreeMap<_, _> = [(own.track, 1), (own.flight, 0)].into_iter().collect();
+        assert_eq!(counts, wanted, "{scope:?}");
+    }
+    db.set_scope(Scope::Nobody);
+    assert!(db.segment_counts().unwrap().is_empty());
 }
 
 #[test]
