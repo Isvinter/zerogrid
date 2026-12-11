@@ -548,8 +548,68 @@ fn a_route_deleted_by_the_server_deletes_its_list() {
 }
 
 #[test]
+fn a_list_taken_for_a_route_deleted_here_goes_with_it() {
+    let (mut db, path) = file_db("route-deleted-here");
+    let route = route(&mut db, 1_000);
+    accept(&mut db, SyncKind::Route, route);
+    db.delete_route(route, 2_000).unwrap();
+    accept(&mut db, SyncKind::Route, route);
+    let list = pack_list_id(route);
+
+    // New here: written and deleted in one, a change of this device.
+    let put = db
+        .put_server_pack_list(&server_list(route, r#"{"x":1}"#, 1_500, false), None)
+        .unwrap();
+    assert_eq!(put, PutSynced::Done);
+    assert_eq!(row(&path, "pack_lists", list), Some((2, 1, Some(2_000))));
+    assert_eq!(db.pack_list(route).unwrap(), None);
+    assert_eq!(changed(&db), [(SyncKind::PackList, list)]);
+
+    // Known here, at a time after the route's deletion.
+    accept(&mut db, SyncKind::PackList, list);
+    let put = db
+        .put_server_pack_list(&server_list(route, r#"{"x":2}"#, 3_000, false), Some(2))
+        .unwrap();
+    assert_eq!(put, PutSynced::Done);
+    assert_eq!(row(&path, "pack_lists", list), Some((4, 3, Some(3_001))));
+    assert_eq!(changed(&db), [(SyncKind::PackList, list)]);
+
+    // A deletion is taken as it is.
+    accept(&mut db, SyncKind::PackList, list);
+    let put = db
+        .put_server_pack_list(&server_list(route, "{}", 4_000, true), Some(4))
+        .unwrap();
+    assert_eq!(put, PutSynced::Done);
+    assert_eq!(row(&path, "pack_lists", list), Some((5, 5, Some(4_000))));
+    assert_eq!(changed(&db), []);
+
+    // A live route keeps the list it takes.
+    let live = self::route(&mut db, 1_000);
+    db.put_server_pack_list(&server_list(live, "{}", 1_500, false), None)
+        .unwrap();
+    assert_eq!(
+        row(&path, "pack_lists", pack_list_id(live)),
+        Some((1, 1, None))
+    );
+    assert!(db.pack_list(live).unwrap().is_some());
+    remove(path);
+}
+
+#[test]
 fn level_four_forgets_unsent_deletions_and_sweeps_orphans() {
     let (mut db, path) = file_db("level-four");
+    // Gear and a list of a deleted route without owner, from before the account.
+    db.set_scope(Scope::Unowned);
+    let unowned_gear = db.save_gear(&jacket(), 1_000).unwrap();
+    db.delete_gear(unowned_gear, 2_000).unwrap();
+    let unowned_route = self::route(&mut db, 1_000);
+    db.put_pack_list(unowned_route, "{}", 1_000).unwrap();
+    let unowned_list = pack_list_id(unowned_route);
+    execute(
+        &path,
+        "UPDATE routes SET deleted_at = 3000 WHERE id = ?1",
+        unowned_route,
+    );
     db.save_account(&account(alex(), 3)).unwrap();
     db.set_scope(Scope::Owner(kim()));
     let theirs = db.save_gear(&jacket(), 1_000).unwrap();
@@ -569,6 +629,10 @@ fn level_four_forgets_unsent_deletions_and_sweeps_orphans() {
         "UPDATE routes SET deleted_at = 3000 WHERE id = ?1",
         route,
     );
+    // A live list of a live route.
+    let live_route = self::route(&mut db, 1_000);
+    db.put_pack_list(live_route, "{}", 1_000).unwrap();
+    let live = pack_list_id(live_route);
     // A list whose route is not on this device.
     let away = Uuid::from_u128(0x81);
     db.put_server_pack_list(&server_list(away, "{}", 1_000, false), None)
@@ -595,7 +659,15 @@ fn level_four_forgets_unsent_deletions_and_sweeps_orphans() {
         row(&path, "pack_lists", pack_list_id(away)),
         Some((1, 0, None))
     );
-    assert_eq!(changed(&db), [(SyncKind::Gear, kept)]);
+    assert_eq!(row(&path, "pack_lists", live), Some((1, 0, None)));
+    assert_eq!(
+        changed(&db),
+        [
+            (SyncKind::Route, live_route),
+            (SyncKind::Gear, kept),
+            (SyncKind::PackList, live)
+        ]
+    );
 
     let before: Vec<_> = [
         row(&path, "gear", gone),
@@ -614,8 +686,10 @@ fn level_four_forgets_unsent_deletions_and_sweeps_orphans() {
     .into();
     assert_eq!(before, after);
 
-    // Another account's entries were left alone.
+    // Another account's entries and those without owner were left alone.
     assert_eq!(row(&path, "gear", theirs), Some((2, 0, Some(2_000))));
+    assert_eq!(row(&path, "gear", unowned_gear), Some((2, 0, Some(2_000))));
+    assert_eq!(row(&path, "pack_lists", unowned_list), Some((1, 0, None)));
     remove(path);
 }
 

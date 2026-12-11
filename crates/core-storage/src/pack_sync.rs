@@ -12,6 +12,7 @@
 use rusqlite::{Connection, OptionalExtension, ToSql, params, params_from_iter};
 use uuid::Uuid;
 
+use crate::pack::delete_list_of_route;
 use crate::scope::{Scope, refuse_foreign};
 use crate::sync::{PutSynced, local_change, not_hopeless};
 use crate::transaction::atomic;
@@ -280,7 +281,7 @@ impl Storage {
             updated_at_ms: gear.updated_at_ms,
             deleted: gear.deleted,
         };
-        self.put_server_entry(&entry, seen, |_| Ok(()))
+        self.put_server_entry(&entry, seen, |_| Ok(()), |_| Ok(()))
     }
 
     /// Like [`Storage::put_server_gear`], for a packing module.
@@ -297,11 +298,14 @@ impl Storage {
             updated_at_ms: module.updated_at_ms,
             deleted: module.deleted,
         };
-        self.put_server_entry(&entry, seen, |_| Ok(()))
+        self.put_server_entry(&entry, seen, |_| Ok(()), |_| Ok(()))
     }
 
     /// Like [`Storage::put_server_gear`], for a packing list. Written also
-    /// while its route is not here; it shows once the route lives here.
+    /// while its route is not here; it shows once the route lives here. A
+    /// live list of a route deleted here is deleted with it in the same
+    /// transaction, as a local change at the route's time of deletion, as if
+    /// it had been here when the route was deleted.
     /// [`StorageError::Invalid`] if another list is stored under its route.
     pub fn put_server_pack_list(
         &mut self,
@@ -316,7 +320,8 @@ impl Storage {
             updated_at_ms: list.updated_at_ms,
             deleted: list.deleted,
         };
-        self.put_server_entry(&entry, seen, |tx| {
+        let scope = self.scope;
+        let check = |tx: &Connection| {
             let other: Option<Uuid> = tx
                 .query_row(
                     "SELECT id FROM pack_lists WHERE route_id = ?1 AND id <> ?2",
@@ -331,16 +336,35 @@ impl Storage {
                 ))),
                 None => Ok(()),
             }
-        })
+        };
+        let after = |tx: &Connection| {
+            let route_deleted: Option<Option<i64>> = tx
+                .query_row(
+                    &format!(
+                        "SELECT deleted_at FROM routes WHERE id = ?1 AND {}",
+                        scope.syncs("owner")
+                    ),
+                    [list.route],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match route_deleted {
+                Some(Some(deleted_at)) => delete_list_of_route(tx, scope, list.route, deleted_at),
+                _ => Ok(()),
+            }
+        };
+        self.put_server_entry(&entry, seen, check, after)
     }
 
     /// The rules of [`Storage::put_server_gear`] for any of the three kinds;
-    /// `check` runs in the transaction before anything is written.
+    /// `check` runs in the transaction before anything is written, `after`
+    /// once the entry is written, before the transaction is committed.
     fn put_server_entry(
         &mut self,
         entry: &ServerEntry,
         seen: Option<i64>,
         check: impl FnOnce(&Connection) -> Result<(), StorageError>,
+        after: impl FnOnce(&Connection) -> Result<(), StorageError>,
     ) -> Result<PutSynced, StorageError> {
         let owner = self.scope.sync_owner()?;
         let scope = self.scope;
@@ -400,6 +424,7 @@ impl Storage {
             )
         };
         tx.execute(&sql, params_from_iter(values))?;
+        after(&tx)?;
         tx.commit()?;
         Ok(PutSynced::Done)
     }

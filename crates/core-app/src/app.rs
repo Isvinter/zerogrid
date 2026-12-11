@@ -139,6 +139,10 @@ pub trait AppListener: Send + Sync {
     /// A round took these routes from the server (changed, new, deleted or their plan arrived).
     /// The planned route may have been replaced: see `App::planned_route` and `App::loaded_route`.
     fn on_sync_routes(&self, _routes: &[Uuid]) {}
+    /// A round took gear, packing modules or packing lists from the server
+    /// (changed, new or deleted); told once after such a round, without any
+    /// lock held. A list deleted with its route is told by `on_sync_routes`.
+    fn on_sync_pack(&self) {}
 }
 
 /// The application. One instance per database.

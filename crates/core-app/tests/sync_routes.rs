@@ -721,7 +721,7 @@ fn a_device_that_learns_routes_later_gets_them() {
     wanted.sort_unstable();
     assert_eq!(listed, wanted);
     let account = world.a_storage().account(world.user).unwrap().unwrap();
-    assert_eq!(account.sync_level, 3);
+    assert_eq!(account.sync_level, 4);
     // Fetched anew, but nothing of the tour of `a` went up or came again.
     assert_eq!((report.pushed, report.uploaded), (0, 0), "{report:?}");
     assert_eq!(report.downloaded, 2, "{report:?}");
@@ -752,7 +752,7 @@ fn raising_the_level_happens_once() {
     assert_eq!(world.round(&world.a), quiet());
     assert_eq!(from_start(start), 0);
     let account = world.a_storage().account(world.user).unwrap().unwrap();
-    assert_eq!((account.cursor, account.sync_level), (cursor, 3));
+    assert_eq!((account.cursor, account.sync_level), (cursor, 4));
 }
 
 // --- the route loaded in the planner ----------------------------------------

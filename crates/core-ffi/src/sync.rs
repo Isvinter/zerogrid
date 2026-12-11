@@ -45,7 +45,7 @@ pub struct UnsyncedInfo {
     pub media: u64,
     /// Routes not sent yet; routes taken from the server do not count.
     pub routes: u64,
-    /// Gear and packing modules not at the server; all of them until they sync.
+    /// Gear and packing modules changed since the server last had them.
     pub gear: u64,
     pub modules: u64,
 }
@@ -102,6 +102,7 @@ impl From<Unsynced> for UnsyncedInfo {
             routes: unsynced.routes,
             gear: unsynced.gear,
             modules: unsynced.modules,
+            // `unsynced.lists`: shown by Trail from milestone 4.
         }
     }
 }

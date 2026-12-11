@@ -8,6 +8,10 @@ pub const KIND_MEDIA: &str = "media";
 pub const KIND_ROUTE: &str = "route";
 pub const KIND_RECORDING: &str = "recording";
 pub const KIND_FLIGHT: &str = "flight";
+pub const KIND_GEAR: &str = "gear";
+pub const KIND_PACK_MODULE: &str = "pack_module";
+/// The packing list of a route; its parent is the route.
+pub const KIND_PACK_LIST: &str = "pack_list";
 pub const ROLE_POINTS: &str = "points";
 pub const ROLE_FILE: &str = "file";
 pub const ROLE_PLAN: &str = "plan";

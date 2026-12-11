@@ -91,6 +91,16 @@ pub(super) struct Outcome {
     pub(super) tours: Vec<Uuid>,
     /// The routes it took, for the listener.
     pub(super) routes: Vec<Uuid>,
+    /// Whether it took gear, packing modules or packing lists, for the listener.
+    pub(super) pack: bool,
+}
+
+/// What the listener is told after a round of `owner`.
+struct Told {
+    owner: Option<Uuid>,
+    tours: Vec<Uuid>,
+    routes: Vec<Uuid>,
+    pack: bool,
 }
 
 impl Outcome {
@@ -102,6 +112,7 @@ impl Outcome {
             then,
             tours: Vec::new(),
             routes: Vec::new(),
+            pack: false,
         }
     }
 }
@@ -487,10 +498,11 @@ impl Runner {
         open
     }
 
-    /// Takes in how the round ended; returns whose round it was and the
-    /// tours and routes it took. `None`: another account was signed in
+    /// Takes in how the round ended; returns whose round it was, the tours
+    /// and routes it took and whether it took gear, packing modules or
+    /// lists. `None`: another account was signed in
     /// meanwhile, and the outcome is dropped.
-    fn finish(&self, outcome: Outcome) -> Option<(Option<Uuid>, Vec<Uuid>, Vec<Uuid>)> {
+    fn finish(&self, outcome: Outcome) -> Option<Told> {
         let mut state = self.state();
         let round = state.running.take();
         let owner = round.and_then(|round| round.owner);
@@ -523,7 +535,12 @@ impl Runner {
         }
         drop(state);
         self.changed.notify_all();
-        Some((owner, outcome.tours, outcome.routes))
+        Some(Told {
+            owner,
+            tours: outcome.tours,
+            routes: outcome.routes,
+            pack: outcome.pack,
+        })
     }
 
     /// Whether `owner` is still the one signed in.
@@ -599,7 +616,13 @@ fn run(shared: Arc<Shared>) {
             )
         });
         // Each told only while the round's account is still the one signed in.
-        let Some((owner, tours, routes)) = runner.finish(outcome) else {
+        let Some(Told {
+            owner,
+            tours,
+            routes,
+            pack,
+        }) = runner.finish(outcome)
+        else {
             continue;
         };
         if runner.is_open(owner) {
@@ -611,6 +634,10 @@ fn run(shared: Arc<Shared>) {
         }
         if !routes.is_empty() && runner.is_open(owner) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_routes(&routes)));
+            drop(told);
+        }
+        if pack && runner.is_open(owner) {
+            let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_pack()));
             drop(told);
         }
     }

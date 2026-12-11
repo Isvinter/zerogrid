@@ -1,4 +1,5 @@
-//! The `data` of track, media, route, recording and flight items, for `format == 1`.
+//! The `data` of track, media, route, recording, flight, gear, packing module
+//! and packing list items, for `format == 1`.
 
 use core_track::{Activity, RulesVersion, SegmentReason, TourSections, TrackStats};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -9,6 +10,9 @@ pub const MEDIA_FORMAT: u32 = 1;
 pub const ROUTE_FORMAT: u32 = 1;
 pub const RECORDING_FORMAT: u32 = 1;
 pub const LOGBOOK_FORMAT: u32 = 1;
+pub const GEAR_FORMAT: u32 = 1;
+pub const PACK_MODULE_FORMAT: u32 = 1;
+pub const PACK_LIST_FORMAT: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectionData {
@@ -174,6 +178,36 @@ pub struct LogbookData {
     /// Recordings the pilot said are not of this flight; sorted.
     #[serde(default)]
     pub apart: Vec<Uuid>,
+}
+
+/// A piece of gear; kind `gear`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GearData {
+    pub name: String,
+    /// The category as stored, e.g. `clothing`.
+    pub category: String,
+    pub weight_g: Option<u32>,
+    pub worn: bool,
+    pub created_at_ms: i64,
+}
+
+/// A packing module; kind `pack_module`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackModuleData {
+    pub name: String,
+    pub created_at_ms: i64,
+    /// What the module stores besides its name, with its own `format`, as
+    /// stored (see `core_pack::ModuleData`).
+    pub module: serde_json::Value,
+}
+
+/// The packing list of a route; kind `pack_list`, parent the route.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackListData {
+    pub created_at_ms: i64,
+    /// What the user set on the list, with its own `format`, as stored (see
+    /// `core_pack::ListData`).
+    pub list: serde_json::Value,
 }
 
 #[cfg(test)]
@@ -348,6 +382,62 @@ mod tests {
         assert_eq!(back.active, None);
         assert!(back.recordings.is_empty());
         assert!(back.apart.is_empty());
+    }
+
+    #[test]
+    fn gear_data_round_trips() {
+        let data = GearData {
+            name: "Regenjacke".into(),
+            category: "clothing".into(),
+            weight_g: Some(310),
+            worn: true,
+            created_at_ms: 1_700_000_000_000,
+        };
+        let text = serde_json::to_string(&data).unwrap();
+        let back: GearData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
+        let none = GearData {
+            weight_g: None,
+            ..data
+        };
+        let value = serde_json::to_value(&none).unwrap();
+        assert_eq!(value["weight_g"], serde_json::Value::Null);
+        assert_eq!(serde_json::from_value::<GearData>(value).unwrap(), none);
+    }
+
+    #[test]
+    fn pack_module_data_round_trips() {
+        let module = serde_json::json!({
+            "format": 1,
+            "conditions": { "sports": ["hike"], "duration": "any" },
+            "items": [{ "gear": Uuid::from_u128(7), "count": 2 }],
+        });
+        let data = PackModuleData {
+            name: "Regen".into(),
+            created_at_ms: 1_700_000_000_000,
+            module: module.clone(),
+        };
+        let text = serde_json::to_string(&data).unwrap();
+        let back: PackModuleData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
+        assert_eq!(back.module, module);
+    }
+
+    #[test]
+    fn pack_list_data_round_trips() {
+        let list = serde_json::json!({
+            "format": 1,
+            "checked": [Uuid::from_u128(7)],
+            "removed": [],
+        });
+        let data = PackListData {
+            created_at_ms: 1_700_000_000_000,
+            list: list.clone(),
+        };
+        let text = serde_json::to_string(&data).unwrap();
+        let back: PackListData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
+        assert_eq!(back.list, list);
     }
 
     #[test]
