@@ -62,6 +62,10 @@ pub(super) fn draft(
         SyncKind::Route => draft_route(storage, id, mark),
         SyncKind::Recording => draft_recording(storage, data_dir, id, mark),
         SyncKind::Flight => draft_flight(storage, id, mark),
+        // Not sent by this store yet: read as gone, so the entry is left out.
+        SyncKind::Gear | SyncKind::PackModule | SyncKind::PackList => {
+            Err(StorageError::NotFound(id))
+        }
     }
 }
 

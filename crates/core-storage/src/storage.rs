@@ -14,6 +14,7 @@ use crate::StorageError;
 use crate::flight_sync::recording_change;
 use crate::flights::readable;
 use crate::migrations::{MIGRATIONS, migrate, schema_version};
+use crate::pack::delete_list_of_route;
 use crate::route_sync::PLAN_ROLE;
 use crate::scope::{Scope, refuse_foreign};
 use crate::sync::local_change;
@@ -891,15 +892,7 @@ impl Storage {
             return Err(StorageError::NotFound(id));
         }
         // The packing list of the route goes with it.
-        tx.execute(
-            &format!(
-                "UPDATE pack_lists SET deleted_at = MAX(?2, updated_at + 1), {}
-                 WHERE route_id = ?1 AND deleted_at IS NULL AND {}",
-                local_change("?2"),
-                self.scope.owns("owner")
-            ),
-            params![id, now_ms],
-        )?;
+        delete_list_of_route(&tx, self.scope, id, now_ms)?;
         tx.commit()?;
         Ok(())
     }

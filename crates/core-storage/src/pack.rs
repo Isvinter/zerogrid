@@ -2,11 +2,12 @@
 //! the data of a module are text here; `core-pack` gives them their meaning.
 //!
 //! Every change counts up `rev` and a delete leaves a tombstone, so that they
-//! can be synchronised later like routes.
+//! are synchronised like routes (see `pack_sync`).
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
+use crate::scope::Scope;
 use crate::sync::local_change;
 use crate::transaction::atomic;
 use crate::{Storage, StorageError};
@@ -188,15 +189,19 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The live packing list of a route of this scope.
+    /// The live packing list of a live route of this scope. A list whose
+    /// route is deleted or not here (yet) is none.
     pub fn pack_list(&self, route: Uuid) -> Result<Option<PackListRow>, StorageError> {
         Ok(self
             .conn
             .query_row(
                 &format!(
                     "SELECT id, route_id, data_json, updated_at, rev FROM pack_lists
-                     WHERE route_id = ?1 AND deleted_at IS NULL AND {}",
-                    self.scope.owns("owner")
+                     WHERE route_id = ?1 AND deleted_at IS NULL AND {}
+                     AND EXISTS (SELECT 1 FROM routes r
+                         WHERE r.id = pack_lists.route_id AND r.deleted_at IS NULL AND {})",
+                    self.scope.owns("owner"),
+                    self.scope.owns("r.owner")
                 ),
                 [route],
                 |row| {
@@ -296,6 +301,27 @@ impl Storage {
             _ => Ok(()),
         }
     }
+}
+
+/// Deletes the live packing list of `route` in `scope`, if there is one, as
+/// a local change at `now_ms`: it goes with its route, whether the route was
+/// deleted here or by the server. `conn` is the transaction of the route's deletion.
+pub(crate) fn delete_list_of_route(
+    conn: &Connection,
+    scope: Scope,
+    route: Uuid,
+    now_ms: i64,
+) -> Result<(), StorageError> {
+    conn.execute(
+        &format!(
+            "UPDATE pack_lists SET deleted_at = MAX(?2, updated_at + 1), {}
+             WHERE route_id = ?1 AND deleted_at IS NULL AND {}",
+            local_change("?2"),
+            scope.owns("owner")
+        ),
+        params![route, now_ms],
+    )?;
+    Ok(())
 }
 
 fn gear_row(row: &Row) -> rusqlite::Result<GearRow> {

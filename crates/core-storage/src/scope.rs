@@ -74,16 +74,20 @@ impl Scope {
     }
 
     /// SQL condition that the entry whose id is in `column`, a track, a
-    /// medium, a route or a flight recording, is synchronised in this scope.
-    /// The files and problems of an entry belong to the owner of its track,
-    /// route or recording; those of a recording that is not here yet to the
-    /// account that awaits it (see [`Scope::awaits`]).
+    /// medium, a route, a flight recording, a piece of gear, a packing module
+    /// or a packing list, is synchronised in this scope. The files and
+    /// problems of an entry belong to the owner of its track, route,
+    /// recording or packing entry; those of a recording that is not here yet
+    /// to the account that awaits it (see [`Scope::awaits`]).
     pub(crate) fn syncs_item(self, column: &str) -> String {
         format!(
             "({column} IN (SELECT id FROM tracks WHERE {owns}) OR {column} IN
                 (SELECT id FROM track_media WHERE {}) OR {column} IN
                 (SELECT id FROM routes WHERE {owns}) OR {column} IN
-                (SELECT id FROM flight_recordings WHERE {owns}) OR {})",
+                (SELECT id FROM flight_recordings WHERE {owns}) OR {column} IN
+                (SELECT id FROM gear WHERE {owns}) OR {column} IN
+                (SELECT id FROM pack_modules WHERE {owns}) OR {column} IN
+                (SELECT id FROM pack_lists WHERE {owns}) OR {})",
             self.syncs_track("track_id"),
             self.awaits(column),
             owns = self.syncs("owner"),

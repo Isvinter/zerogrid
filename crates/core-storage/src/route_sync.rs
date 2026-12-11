@@ -14,6 +14,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::flight_sync::forget_unsent_flight_deletions;
+use crate::pack::delete_list_of_route;
+use crate::pack_sync::start_pack_sync;
 use crate::scope::{Scope, refuse_foreign};
 use crate::sync::{PutSynced, SyncState, not_hopeless};
 use crate::transaction::atomic;
@@ -192,7 +194,8 @@ impl Storage {
     /// gets `rev + 1`, which is also its `server_rev`; its `created_at` stays
     /// the earlier of both. A deleted route that lives again loses its plan
     /// and reports [`PutSynced::Revived`]. Taking a deletion or a revival
-    /// also drops the file row of the plan. [`PutSynced::Changed`] if the
+    /// also drops the file row of the plan. Taking a deletion deletes the
+    /// route's live packing list as a local change. [`PutSynced::Changed`] if the
     /// route changed since it was seen; nothing is written then.
     /// [`StorageError::OtherOwner`] if the id is another owner's.
     pub fn put_server_route(
@@ -272,6 +275,11 @@ impl Storage {
             }
             _ => return Ok(PutSynced::Changed),
         };
+        // Its packing list goes with it, as a change of this device, also one
+        // that came before the route; a revived route leaves it deleted.
+        if route.deleted {
+            delete_list_of_route(&tx, scope, route.id, route.updated_at_ms)?;
+        }
         tx.commit()?;
         Ok(put)
     }
@@ -318,7 +326,10 @@ impl Storage {
     ///
     /// On reaching level 3, deleted flights (`synced_rev = 0`) and deleted
     /// recordings (`server_rev = 0`) that were never at the server count as
-    /// synchronised too. Like the other calls on accounts, whatever the
+    /// synchronised too. On reaching level 4, live packing lists of deleted
+    /// routes are deleted as a local change, and deleted gear, packing
+    /// modules and packing lists never at the server count as synchronised;
+    /// lists whose route is not here stay. Like the other calls on accounts, whatever the
     /// scope: only the entries of `user` count. [`StorageError::NotFound`]
     /// if there is no such account.
     pub fn raise_sync_level(&mut self, user: Uuid, level: u32) -> Result<bool, StorageError> {
@@ -347,6 +358,9 @@ impl Storage {
         )?;
         if current < 3 && level >= 3 {
             forget_unsent_flight_deletions(&tx, user)?;
+        }
+        if current < 4 && level >= 4 {
+            start_pack_sync(&tx, user)?;
         }
         tx.commit()?;
         Ok(true)

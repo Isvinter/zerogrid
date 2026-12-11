@@ -146,6 +146,7 @@ impl AppStore {
         match kind {
             SyncKind::Track | SyncKind::Media | SyncKind::Route => true,
             SyncKind::Recording | SyncKind::Flight => self.flights,
+            SyncKind::Gear | SyncKind::PackModule | SyncKind::PackList => false,
         }
     }
 
@@ -636,6 +637,10 @@ impl Store for AppStore {
             SyncKind::Route => ROUTE_FORMAT,
             SyncKind::Recording => RECORDING_FORMAT,
             SyncKind::Flight => LOGBOOK_FORMAT,
+            // `kind_of` names none of them yet.
+            SyncKind::Gear | SyncKind::PackModule | SyncKind::PackList => {
+                return Ok(Took::Skipped);
+            }
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -683,6 +688,7 @@ impl Store for AppStore {
             SyncKind::Route => route::take_route(&mut inner.storage, &cx, remote, mark),
             SyncKind::Recording => recording::take_recording(&mut inner.storage, &cx, remote, mark),
             SyncKind::Flight => flight::take_flight(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Gear | SyncKind::PackModule | SyncKind::PackList => return Ok(Took::Skipped),
         };
         let Taken {
             took,
