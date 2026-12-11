@@ -156,12 +156,13 @@ final class PackUITests: XCTestCase {
         strike.tap()
         app.waitForCount(items, 1)
         app.waitForLabel(progress, "1 von 1 gepackt")
+        // Below "Gegenstand hinzufügen": the list makes no cell for it until it is scrolled in.
         let removed = app.buttons["pack-removed-toggle"]
-        XCTAssertTrue(removed.waitForExistence(timeout: 5))
+        app.reveal(removed)
         XCTAssertTrue(removed.label.contains("Gestrichene zeigen (1)"), removed.label)
         removed.tap()
         let restore = app.buttons["pack-restore-\(pumpId)"]
-        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        app.reveal(restore)
         restore.tap()
         app.waitForCount(items, 2)
         app.waitForLabel(progress, "1 von 2 gepackt")
@@ -195,7 +196,8 @@ final class PackUITests: XCTestCase {
         let reset = app.buttons["pack-reset"]
         app.revealInSheet(reset)
         reset.tap()
-        let confirmReset = app.buttons["pack-reset-confirm"]
+        // iOS 27 nests the button of a confirmation dialog in a second one with the same identifier.
+        let confirmReset = app.buttons["pack-reset-confirm"].firstMatch
         XCTAssertTrue(confirmReset.waitForExistence(timeout: 5))
         confirmReset.tap()
         app.waitForLabel(progress, "0 von 3 gepackt")
@@ -216,7 +218,8 @@ final class PackUITests: XCTestCase {
         let delete = app.buttons["pack-delete"]
         app.revealInSheet(delete)
         delete.tap()
-        let confirmDelete = app.buttons["pack-delete-confirm"]
+        // iOS 27 nests the button of a confirmation dialog in a second one with the same identifier.
+        let confirmDelete = app.buttons["pack-delete-confirm"].firstMatch
         XCTAssertTrue(confirmDelete.waitForExistence(timeout: 5))
         confirmDelete.tap()
         // The page shows the list the route has without its stored one: MTB off again.
@@ -247,13 +250,14 @@ private extension XCUIApplication {
 
     /// Types into the text field `id`, after deleting `replacing` characters. The tap
     /// goes to the right end of the field, so that the cursor stands behind the text
-    /// also in a field aligned to the right.
+    /// also in a field aligned to the right (at 97 % a tap fell on the left half of a
+    /// single right-aligned "0" and put the cursor before it).
     func type(
         _ text: String, into id: String, replacing: Int = 0, file: StaticString = #filePath, line: UInt = #line
     ) {
         let field = textFields[id]
         XCTAssertTrue(field.waitForExistence(timeout: 5), id, file: file, line: line)
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.995, dy: 0.5)).tap()
         if replacing > 0 {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: replacing))
         }

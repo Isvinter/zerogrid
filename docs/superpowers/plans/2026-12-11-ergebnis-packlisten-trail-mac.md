@@ -1,0 +1,76 @@
+# Ergebnis des Gerätetests: Packlisten, Meilenstein 4 (Trail)
+
+Stand: 2026-12-11 · Branch `feature/packlisten-4`, geprüft ab `c8fe111` · Übergabe
+`docs/superpowers/plans/2026-12-11-uebergabe-packlisten-trail-mac.md`
+
+Getestet auf dem Mac (Xcode 27.2, Simulator iPhone 17 mit iOS 27.2) und dem iPhone 13 Pro Max.
+Trail als Build dieses Branchs über die installierte App gespielt (Daten bleiben). Server, Base
+und Sky unverändert (`main`).
+
+**Zusammenfassung:** Der unter Linux geschriebene Swift-Code baute beim ersten Versuch ohne
+einen Übersetzungsfehler, auch die nie typgeprüften Seiten (`PackTab`, `GearPages`,
+`ModulePages`, `PackListPage`) und die Verdrahtung (`TrailSheet`, `CoreHost`, `SyncController`,
+`AccountController` mit dem Muster `ClaimNeeded` …). Keine Stelle aus „Worauf der erste Build am
+ehesten stößt“ brauchte eine Änderung. Alle Unit-Tests bestanden im ersten Lauf. Von den drei
+neuen UI-Tests scheiterten zwei, beide an den Tests selbst, nicht an der App; nach drei kleinen
+Korrekturen in `PackUITests.swift` sind alle grün. An der App wurde nichts geändert.
+
+## Build und Tests am Mac
+
+| Prüfung | Ergebnis |
+|---|---|
+| `apps/trail/scripts/build-core.sh` | Bestanden. In `apps/trail/Generated/outdoor_core.swift` stehen 14 Records `Pack…`, 18 Methoden `pack…`, `onPackChanged()` in `CoreListener` und `ClaimNeeded(tours:routes:flights:gear:modules:message:)`. |
+| `xcodegen generate`, Build | Bestanden, ohne Änderung am Code. Keine Warnung in den Dateien dieses Branchs außer `SheetModel.swift:120` (`collapsed` aus nicht isoliertem Kontext), die es schon auf `main` gab; die übrigen Warnungen ebenso schon auf `main`. |
+| `PackTextsTests`, `PackInputTests`, `PackControllerTests` | 16, 5 und 23 von 23 bestanden, im ersten Lauf. |
+| Unit-Tests (`ZeroGridTrailTests`) | 312 von 312 bestanden. |
+| `PackUITests` | Erster Lauf: `testEmptyTabLeadsToTheGear` bestanden, die anderen beiden gescheitert (siehe „Korrekturen“). Danach alle drei bestanden. |
+| Alle UI-Tests (`ZeroGridTrailUITests`) | 120 von 121 bestanden. `MediaEditUITests.testInsertImageFromLibrary` scheiterte einmal beim Aufbau (Zeile 12, vor jeder Seite dieses Branchs) und war danach zweimal einzeln grün; der Branch berührt weder Test noch Medien, also ein wackelnder Test. |
+| Build für das iPhone, `devicectl device install app` | Bestanden, als Update über die vorhandene App installiert. |
+
+## Korrekturen
+
+Alle in `apps/trail/ZeroGridTrailUITests/PackUITests.swift`, nur am Test:
+
+1. **`testPackingListOfARoute`, „Gestrichene zeigen“** (vorher Zeile 160): `pack-removed-toggle`
+   steht unter „Gegenstand hinzufügen“ unterhalb des Bildschirmrands; die Liste legt dafür keine
+   Zelle an, `waitForExistence` fand ihn nicht. Das Streichen selbst (Wischen, Knopf
+   „Streichen“) ging. Jetzt holt `app.reveal(removed)` den Knopf ins Bild, ebenso
+   `app.reveal(restore)` für „Zurückholen“.
+2. **`testGearWithAnInvalidWeight`, „Helm, 3,1 kg“ statt 310 g** (Zeile 64): `type(_:into:)`
+   tippte bei 97 % der Breite ins rechtsbündige Feld „Gewicht“. Stand dort nur „0“, traf der Tipp
+   die linke Hälfte der Ziffer, der Cursor stand davor, das Löschen wirkte nicht, und aus „310“
+   wurde „3100“. Jetzt tippt der Helfer bei 99,5 %.
+3. **`testPackingListOfARoute`, Rückfragen:** iOS 27 legt die Schaltfläche einer
+   `confirmationDialog` verschachtelt zweimal mit derselben Kennung an („Multiple matching
+   elements found“ für `pack-reset-confirm`). Für `pack-reset-confirm` und `pack-delete-confirm`
+   jetzt `.firstMatch`.
+
+## Aufgefallen, nicht geändert
+
+- Die Rückfrage vor „Haken zurücksetzen“ lautet bei einem Haken „Alle 1 Haken entfernen?“
+  (`PackTexts.resetQuestion`). Für 1 wäre etwa „Den Haken entfernen?“ besser.
+
+## Prüfliste am Gerät
+
+1. **Update und Schema.** Offen.
+2. **Fünf Reiter.** Offen.
+3. **Erster Abgleich.** Offen.
+4. **Leeres Konto.** Offen.
+5. **Gegenstand und Modul anlegen.** Offen.
+6. **Tastatur über den Feldern.** Offen.
+7. **Packliste an einer Route.** Offen.
+8. **Schnell abhaken.** Offen.
+9. **Wischen zum Streichen.** Offen.
+10. **Hinzufügen, Zurücksetzen, Entfernen.** Offen.
+11. **Hell und dunkel.** Offen.
+12. **Abgleich mit Base, Trail → Base.** Offen.
+13. **Abgleich mit Base, Base → Trail.** Offen.
+14. **Gelöscht auf dem anderen Gerät.** Offen.
+15. **Route verschwindet.** Offen.
+16. **Ohne Netz.** Offen.
+17. **Konto wechseln.** Offen.
+
+## Offen
+
+- Die Prüfliste am Gerät.
+- `MediaEditUITests.testInsertImageFromLibrary` wackelt gelegentlich beim Aufbau.
