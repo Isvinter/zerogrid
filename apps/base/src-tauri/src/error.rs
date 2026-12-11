@@ -1,5 +1,4 @@
 use core_app::{AppError, OwnedCounts, SyncError};
-use core_pack::PackError;
 use core_storage::StorageError;
 use serde::Serialize;
 
@@ -48,7 +47,6 @@ fn code_of(e: &AppError) -> &'static str {
         AppError::WrongPassword => "wrong_password",
         AppError::NoLocalPassword => "no_local_password",
         AppError::Sync(e) => sync_code(e),
-        AppError::Pack(e) => pack_code(e),
         AppError::Storage(_)
         | AppError::Gpx(_)
         | AppError::Track(_)
@@ -92,19 +90,8 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishCancelled
         | AppError::PublishEmptyRegion
         | AppError::PublishVersionBlocked
+        | AppError::Pack(_)
         | AppError::NotFetchedYet => e.code(),
-    }
-}
-
-/// What the core refused of gear or a module.
-fn pack_code(e: &PackError) -> &'static str {
-    match e {
-        PackError::NameEmpty => "pack_name_empty",
-        PackError::NameTooLong => "pack_name_long",
-        PackError::Weight => "pack_weight",
-        PackError::Count => "pack_count",
-        PackError::Elevation => "pack_elevation",
-        PackError::TooManyItems => "pack_too_many",
     }
 }
 
@@ -188,6 +175,7 @@ pub type CommandResult<T> = Result<T, CommandError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core_pack::PackError;
 
     #[test]
     fn what_is_gone_can_be_told_from_other_trouble() {

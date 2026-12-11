@@ -203,7 +203,7 @@ impl AppError {
             AppError::NoLocalPassword => "account_no_local_password",
             AppError::Sync(e) => sync_code(e),
             AppError::NotFetchedYet => "not_fetched_yet",
-            AppError::Pack(_) => "pack_invalid",
+            AppError::Pack(e) => e.code(),
         }
     }
 }

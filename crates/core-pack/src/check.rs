@@ -23,6 +23,20 @@ pub enum PackError {
     TooManyItems,
 }
 
+impl PackError {
+    /// The stable code the apps know the error by, one per field it is about.
+    pub fn code(self) -> &'static str {
+        match self {
+            PackError::NameEmpty => "pack_name_empty",
+            PackError::NameTooLong => "pack_name_long",
+            PackError::Weight => "pack_weight",
+            PackError::Count => "pack_count",
+            PackError::Elevation => "pack_elevation",
+            PackError::TooManyItems => "pack_too_many",
+        }
+    }
+}
+
 fn check_name(name: &str) -> Result<String, PackError> {
     let name = name.trim();
     if name.is_empty() {

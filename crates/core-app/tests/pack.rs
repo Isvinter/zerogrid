@@ -207,6 +207,22 @@ fn invalid_input_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn input_errors_have_their_own_codes() {
+    // Trail gets these through core-ffi, which passes `AppError::code` on.
+    for (error, code) in [
+        (PackError::NameEmpty, "pack_name_empty"),
+        (PackError::NameTooLong, "pack_name_long"),
+        (PackError::Weight, "pack_weight"),
+        (PackError::Count, "pack_count"),
+        (PackError::Elevation, "pack_elevation"),
+        (PackError::TooManyItems, "pack_too_many"),
+    ] {
+        assert_eq!(error.code(), code);
+        assert_eq!(AppError::from(error).code(), code);
+    }
+}
+
+#[test]
 fn invalid_update_keeps_the_gear() {
     let (app, _dir) = new_app("invalid-update");
     let jacket = app
