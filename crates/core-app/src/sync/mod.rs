@@ -4,8 +4,10 @@
 //! (`store.rs`; routes in `route.rs`, recordings in `recording.rs`, the
 //! flight log in `flight.rs`, gear, modules and lists in `pack.rs`, messages,
 //! read marks and contacts in `message.rs`), the
-//! thread that runs the rounds by itself (`runner.rs`), what the app tells of
-//! it (`status.rs`), and removing an account from the device (`remove.rs`).
+//! thread that runs the rounds by itself (`runner.rs`), the thread that keeps
+//! a request open at the server and asks for a round when something new
+//! arrives there (`watch.rs`), what the app tells of it (`status.rs`), and
+//! removing an account from the device (`remove.rs`).
 
 mod entry;
 mod files;
@@ -19,6 +21,7 @@ mod route;
 mod runner;
 mod status;
 mod store;
+mod watch;
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};

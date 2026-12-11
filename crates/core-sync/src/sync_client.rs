@@ -24,6 +24,9 @@ use crate::items::{BeginFile, Changes, FileState, Item, PushItems, PushOutcome, 
 use crate::text::normalize_address;
 use crate::wire::{API, Contact, ErrorBody, Status, code};
 
+/// A request that waits for something new may take this much longer than
+/// its wait before it counts as lost.
+const WAIT_MARGIN_SECS: u64 = 10;
 /// Size of the pieces a file is sent in.
 pub const UPLOAD_CHUNK: usize = 4 << 20;
 
@@ -105,6 +108,17 @@ impl SyncClient {
             Payload::Empty,
             true,
         )
+    }
+
+    /// Whether the server has something after `since`, asked with one
+    /// request the server holds up to `wait_secs` while there is nothing.
+    /// Its whole time is limited to `wait_secs` and ten seconds more.
+    pub fn wait_changes(&self, since: i64, wait_secs: u32) -> Result<bool, SyncError> {
+        let limit = Duration::from_secs(u64::from(wait_secs) + WAIT_MARGIN_SECS);
+        let agent = Agent::new_with_config(agent_config(Some(limit), None));
+        let path = format!("api/v1/sync/changes?since={since}&wait={wait_secs}&limit=1");
+        let changes: Changes = self.json_on(&agent, "GET", &path, Payload::Empty, true)?;
+        Ok(!changes.items.is_empty())
     }
 
     /// At most 100 items and 8 MiB per call. The outcomes come in the order of `items`.
@@ -304,8 +318,20 @@ impl SyncClient {
         payload: Payload<'_>,
         sync_route: bool,
     ) -> Result<T, SyncError> {
+        self.json_on(&self.agent, method, path, payload, sync_route)
+    }
+
+    /// [`SyncClient::json`] with another agent.
+    fn json_on<T: DeserializeOwned>(
+        &self,
+        agent: &Agent,
+        method: &str,
+        path: &str,
+        payload: Payload<'_>,
+        sync_route: bool,
+    ) -> Result<T, SyncError> {
         let (status, bytes) = call(
-            &self.agent,
+            agent,
             &self.address,
             method,
             path,

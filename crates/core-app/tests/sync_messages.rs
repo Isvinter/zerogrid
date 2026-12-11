@@ -655,6 +655,7 @@ fn the_listener_hears_of_messages() {
         SyncTiming {
             after_change: Duration::from_millis(50),
             progress_every: Duration::ZERO,
+            watch_wait: Duration::ZERO,
             ..SyncTiming::default()
         },
     );
