@@ -26,7 +26,7 @@ pub use error::StorageError;
 pub use flight_sync::SyncFlight;
 pub use flights::{FlightFields, FlightRow, HandTime, Launch, RecordingRow};
 pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue};
-pub use pack::{GearFields, GearRow, ModuleRow};
+pub use pack::{GearFields, GearRow, ModuleRow, PACK_LIST_NAMESPACE, PackListRow, pack_list_id};
 pub use route_sync::SyncRoute;
 pub use scope::{OwnedCounts, Scope};
 pub use storage::{

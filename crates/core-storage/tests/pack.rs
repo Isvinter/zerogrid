@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use core_storage::{GearFields, OwnedCounts, Scope, Storage, StorageError, Unsynced};
+use core_storage::{GearFields, OwnedCounts, Scope, Storage, StorageError, Unsynced, pack_list_id};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -257,4 +257,163 @@ fn module_round_trips_and_keeps_json_as_given() {
     assert_eq!(row.data_json, changed);
     assert_eq!(row.rev, 2);
     assert_eq!(row.updated_at_ms, 2_000);
+}
+
+fn route(db: &mut Storage) -> Uuid {
+    db.save_route("Runde", "walking", 1_000.0, None, "{}", 1_000)
+        .unwrap()
+}
+
+fn route_rev(path: &std::path::Path, id: Uuid) -> i64 {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.query_row("SELECT rev FROM routes WHERE id = ?1", [id], |row| {
+        row.get(0)
+    })
+    .unwrap()
+}
+
+#[test]
+fn pack_list_id_is_stable_and_differs_from_the_route() {
+    let route = Uuid::from_u128(0x1234);
+    let id = pack_list_id(route);
+    assert_eq!(id, pack_list_id(route));
+    assert_ne!(id, route);
+    assert_eq!(id.get_version_num(), 5);
+    assert_eq!(id.to_string(), "0dc834f6-bf08-53f9-9b1c-c82b0db60775");
+}
+
+#[test]
+fn a_route_has_no_list_until_one_is_put() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let route = route(&mut db);
+    assert_eq!(db.pack_list(route).unwrap(), None);
+}
+
+#[test]
+fn put_then_read_round_trips() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let route = route(&mut db);
+    db.put_pack_list(route, r#"{"a":1}"#, 2_000).unwrap();
+    let row = db.pack_list(route).unwrap().unwrap();
+    assert_eq!(row.id, pack_list_id(route));
+    assert_eq!(row.route_id, route);
+    assert_eq!(row.data_json, r#"{"a":1}"#);
+    assert_eq!(row.updated_at_ms, 2_000);
+    assert_eq!(row.rev, 1);
+}
+
+#[test]
+fn second_put_raises_rev_and_keeps_the_id() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let route = route(&mut db);
+    db.put_pack_list(route, "{}", 2_000).unwrap();
+    db.put_pack_list(route, r#"{"b":2}"#, 3_000).unwrap();
+    let row = db.pack_list(route).unwrap().unwrap();
+    assert_eq!(row.id, pack_list_id(route));
+    assert_eq!(row.data_json, r#"{"b":2}"#);
+    assert_eq!(row.updated_at_ms, 3_000);
+    assert_eq!(row.rev, 2);
+}
+
+#[test]
+fn put_for_an_unknown_or_deleted_route_is_not_found() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let unknown = Uuid::from_u128(0x99);
+    not_found(db.put_pack_list(unknown, "{}", 2_000), unknown);
+    let route = route(&mut db);
+    db.delete_route(route, 2_000).unwrap();
+    not_found(db.put_pack_list(route, "{}", 3_000), route);
+    assert_eq!(db.pack_list(route).unwrap(), None);
+}
+
+#[test]
+fn delete_leaves_a_tombstone_and_put_revives_it_with_the_same_id() {
+    let path = temp_db("list-tombstone");
+    let mut db = Storage::open(&path).unwrap();
+    let route = route(&mut db);
+    db.put_pack_list(route, "{}", 2_000).unwrap();
+    db.delete_pack_list(route, 3_000).unwrap();
+    assert_eq!(db.pack_list(route).unwrap(), None);
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let (deleted_at, rev): (Option<i64>, i64) = conn
+        .query_row("SELECT deleted_at, rev FROM pack_lists", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((deleted_at, rev), (Some(3_000), 2));
+    not_found(db.delete_pack_list(route, 4_000), pack_list_id(route));
+
+    db.put_pack_list(route, r#"{"c":3}"#, 5_000).unwrap();
+    let row = db.pack_list(route).unwrap().unwrap();
+    assert_eq!(row.id, pack_list_id(route));
+    assert_eq!(row.data_json, r#"{"c":3}"#);
+    assert_eq!(row.rev, 3);
+    let deleted_at: Option<i64> = conn
+        .query_row("SELECT deleted_at FROM pack_lists", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(deleted_at, None);
+    drop(conn);
+    drop(db);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn deleting_the_route_deletes_its_list() {
+    let path = temp_db("route-list");
+    let mut db = Storage::open(&path).unwrap();
+    let route = route(&mut db);
+    db.put_pack_list(route, "{}", 2_000).unwrap();
+    db.delete_route(route, 3_000).unwrap();
+    assert_eq!(db.pack_list(route).unwrap(), None);
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let (deleted_at, rev): (Option<i64>, i64) = conn
+        .query_row("SELECT deleted_at, rev FROM pack_lists", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((deleted_at, rev), (Some(3_000), 2));
+    not_found(db.delete_route(route, 4_000), route);
+    drop(conn);
+    drop(db);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn lists_are_per_owner() {
+    let mut db = Storage::open_in_memory().unwrap();
+    db.set_scope(Scope::Owner(alex()));
+    let route = route(&mut db);
+    db.put_pack_list(route, "{}", 2_000).unwrap();
+
+    db.set_scope(Scope::Owner(kim()));
+    assert_eq!(db.pack_list(route).unwrap(), None);
+    not_found(db.put_pack_list(route, "{}", 3_000), route);
+    not_found(db.delete_pack_list(route, 3_000), pack_list_id(route));
+
+    db.set_scope(Scope::Unowned);
+    assert_eq!(db.pack_list(route).unwrap(), None);
+    not_found(db.put_pack_list(route, "{}", 3_000), route);
+
+    db.set_scope(Scope::Nobody);
+    assert_eq!(db.pack_list(route).unwrap(), None);
+    not_found(db.put_pack_list(route, "{}", 3_000), route);
+
+    db.set_scope(Scope::Owner(alex()));
+    assert_eq!(db.pack_list(route).unwrap().unwrap().rev, 1);
+}
+
+#[test]
+fn putting_a_list_does_not_touch_the_route() {
+    let path = temp_db("list-route-rev");
+    let mut db = Storage::open(&path).unwrap();
+    let route = route(&mut db);
+    let before = route_rev(&path, route);
+    db.put_pack_list(route, "{}", 2_000).unwrap();
+    db.put_pack_list(route, r#"{"a":1}"#, 3_000).unwrap();
+    db.delete_pack_list(route, 4_000).unwrap();
+    assert_eq!(route_rev(&path, route), before);
+    drop(db);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
