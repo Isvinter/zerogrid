@@ -45,6 +45,17 @@ function missingText(missing: string[]): string | null {
 interface OpenForm {
   id: string | null;
   form: HTMLFormElement;
+  /** The gear its pick list offers. */
+  gear: GearView[];
+  /** Offers `gear` instead, keeping what is ticked and typed; gear that is gone drops out. */
+  showGear(gear: GearView[]): void;
+}
+
+/** A piece of gear in the pick list of the form, with its box and count. */
+interface Pick {
+  gear: GearView;
+  box: HTMLInputElement;
+  count: HTMLInputElement;
 }
 
 export class GearModules {
@@ -55,13 +66,17 @@ export class GearModules {
     $("module-add").addEventListener("click", () => this.openForm(null));
   }
 
-  /** Draws the list; an open form stays with what was typed, if its module is still there. */
+  /**
+   * Draws the list; an open form stays with what was typed, if its module is
+   * still there, and offers the gear as it is now.
+   */
   render(overview: PackOverview): void {
     this.overview = overview;
     const { gear, modules } = overview;
     if (this.open?.id != null && !modules.some((m) => m.id === this.open?.id)) this.open = null;
     // Without gear there is nothing to put into a new module.
     if (this.open?.id === null && gear.length === 0) this.open = null;
+    if (this.open && this.open.gear !== gear) this.open.showGear(gear);
     $<HTMLButtonElement>("module-add").disabled = gear.length === 0;
     $("module-need-gear").hidden = gear.length > 0;
     $("modules-empty").hidden = modules.length > 0 || this.open !== null;
@@ -108,7 +123,7 @@ export class GearModules {
     const module = id === null ? null : (this.overview.modules.find((m) => m.id === id) ?? null);
     if (id !== null && module === null) return;
     if (id === null && this.overview.gear.length === 0) return;
-    this.open = { id, form: this.buildForm(module) };
+    this.open = { id, ...this.buildForm(module) };
     this.render(this.overview);
     $<HTMLInputElement>("module-name").focus();
   }
@@ -118,7 +133,7 @@ export class GearModules {
     this.render(this.overview);
   }
 
-  private buildForm(module: ModuleView | null): HTMLFormElement {
+  private buildForm(module: ModuleView | null): Omit<OpenForm, "id"> {
     const form = make("form", "gear-form");
     form.id = "module-form";
     form.noValidate = true;
@@ -171,35 +186,42 @@ export class GearModules {
     when.append(sports, field(t("gear.module.duration"), duration), eleField, manual.box);
 
     // The gear by category: a box each, and its count once ticked.
-    const counts = new Map((module?.items ?? []).map((i) => [i.gear, i.count]));
     const picks = make("div", "gear-picks");
-    picks.append(make("span", "gear-field-label", t("gear.module.gear")));
-    const picked: { gear: GearView; box: HTMLInputElement; count: HTMLInputElement }[] = [];
-    for (const group of byCategory(this.overview.gear)) {
-      picks.append(make("h3", "zg-group-title", t(`gear.category.${group.category}`)));
-      for (const gear of group.gear) {
-        const line = make("div", "gear-pick");
-        const label = make("label", "check");
-        const box = make("input");
-        box.type = "checkbox";
-        box.dataset.pick = gear.id;
-        box.checked = counts.has(gear.id);
-        label.append(box, make("span", "", gear.name));
-        const count = textInput("", "gear-number gear-count");
-        count.dataset.count = gear.id;
-        count.inputMode = "numeric";
-        count.setAttribute("aria-label", t("gear.module.count", { name: gear.name }));
-        count.value = String(counts.get(gear.id) ?? 1);
-        count.hidden = !box.checked;
-        box.addEventListener("change", () => {
+    let picked: Pick[] = [];
+    /** Offers `offered`, each ticked with the count typed as in `typed`. */
+    const fillPicks = (offered: GearView[], typed: Map<string, { checked: boolean; count: string }>) => {
+      picks.replaceChildren(make("span", "gear-field-label", t("gear.module.gear")));
+      picked = [];
+      for (const group of byCategory(offered)) {
+        picks.append(make("h3", "zg-group-title", t(`gear.category.${group.category}`)));
+        for (const gear of group.gear) {
+          const line = make("div", "gear-pick");
+          const label = make("label", "check");
+          const box = make("input");
+          box.type = "checkbox";
+          box.dataset.pick = gear.id;
+          box.checked = typed.get(gear.id)?.checked ?? false;
+          label.append(box, make("span", "", gear.name));
+          const count = textInput("", "gear-number gear-count");
+          count.dataset.count = gear.id;
+          count.inputMode = "numeric";
+          count.setAttribute("aria-label", t("gear.module.count", { name: gear.name }));
+          count.value = typed.get(gear.id)?.count ?? "1";
           count.hidden = !box.checked;
-          if (box.checked && count.value.trim() === "") count.value = "1";
-        });
-        line.append(label, count);
-        picks.append(line);
-        picked.push({ gear, box, count });
+          box.addEventListener("change", () => {
+            count.hidden = !box.checked;
+            if (box.checked && count.value.trim() === "") count.value = "1";
+          });
+          line.append(label, count);
+          picks.append(line);
+          picked.push({ gear, box, count });
+        }
       }
-    }
+    };
+    fillPicks(
+      this.overview.gear,
+      new Map((module?.items ?? []).map((i) => [i.gear, { checked: true, count: String(i.count) }])),
+    );
 
     const error = new FormError(make("p"));
     error.el.id = "module-form-error";
@@ -260,7 +282,15 @@ export class GearModules {
         () => (save.disabled = false),
       );
     });
-    return form;
+    const open: Omit<OpenForm, "id"> = {
+      form,
+      gear: this.overview.gear,
+      showGear: (gear) => {
+        open.gear = gear;
+        fillPicks(gear, new Map(picked.map((p) => [p.gear.id, { checked: p.box.checked, count: p.count.value }])));
+      },
+    };
+    return open;
   }
 
   /** Saves; an input error of the core stays in the form, which stays open. */

@@ -117,7 +117,8 @@ function openRow(list: "gear-list" | "module-list", id: string): void {
  * Goes through "Ausrüstung" with real mouse events and typed input: the empty
  * page, three items in three categories, a weight and a name the core
  * refuses, two modules (one only by hand), deleting an item that two modules
- * name and deleting a module; Escape on a select leaves its form open. Each
+ * name and deleting a module; Escape on a select leaves its form open, and an
+ * open module form offers an item added meanwhile. Each
  * check is `true` or what was found.
  */
 export async function gearSelfTest(gear: GearView): Promise<void> {
@@ -316,6 +317,42 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
       return right || { asked, modules, gearLeft };
     });
 
+    // An open module form offers gear added meanwhile on the other tab and
+    // keeps what was typed and ticked.
+    await run("gear_module_form_follows", async () => {
+      await modulesTab();
+      clickElement(el("module-add"));
+      typeInto(el<HTMLInputElement>("module-name"), "Zelten");
+      pickGear(ids.Schlauch!, "3");
+      await itemsTab();
+      fillNewItem("Zelt", "overnight", "1200");
+      await saveItem("Zelt");
+      const tent = gearRow("Zelt")!.id;
+      await modulesTab();
+      const box = (id: string) => document.querySelector<HTMLInputElement>(`#module-form input[data-pick="${id}"]`);
+      const count = (id: string) => document.querySelector<HTMLInputElement>(`#module-form input[data-count="${id}"]`);
+      const found = {
+        open: formOpen("module-form"),
+        name: el<HTMLInputElement>("module-name").value,
+        tube: { checked: box(ids.Schlauch!)?.checked, count: count(ids.Schlauch!)?.value },
+        helmet: box(ids.Helm!)?.checked,
+        tent: box(tent)?.checked,
+        offered: all<HTMLInputElement>("#module-form input[data-pick]").length,
+      };
+      escapeOn(el("module-name"));
+      await itemsTab();
+      const right =
+        found.open &&
+        found.name === "Zelten" &&
+        found.tube.checked === true &&
+        found.tube.count === "3" &&
+        found.helmet === false &&
+        found.tent === false &&
+        found.offered === 3 &&
+        !formOpen("module-form");
+      return right || found;
+    });
+
     // A change of account: the page closes an open form, goes back to
     // "Gegenstände" and reads again. Without a server the change is announced
     // as Base does it, to the same account; that another account sees none of
@@ -330,7 +367,7 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
       watch.observe(el("gear-list"), { childList: true });
       try {
         await emit("account-changed", await api.accountOverview());
-        await until("read again", () => emptied && gearRows().length === 2);
+        await until("read again", () => emptied && gearRows().length === 3);
       } finally {
         watch.disconnect();
       }
@@ -342,7 +379,7 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
     await run("gear_stored", async () => {
       await untilCore("stored", async () => {
         const overview = await pack.overview();
-        return overview.gear.length === 2 && overview.modules.length === 1;
+        return overview.gear.length === 3 && overview.modules.length === 1;
       });
       return true;
     });
