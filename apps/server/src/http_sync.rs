@@ -196,16 +196,16 @@ async fn push(
 ) -> Answer {
     let items = items_of(&app)?;
     let request: PushItems = json_body_up_to(&app, &headers, body, MAX_PUSH_BYTES).await?;
-    let pushed = blocking(move || {
-        items
-            .push(&caller, &request.items, now_ms())
-            .map_err(Failed::from)
+    let waiters = app.waiters.clone();
+    // Woken on the blocking thread: a client gone meanwhile drops this
+    // handler, but not the push it began.
+    let results = blocking(move || {
+        let pushed = items.push(&caller, &request.items, now_ms())?;
+        waiters.wake(pushed.touched);
+        Ok::<_, Failed>(pushed.outcomes)
     })
     .await?;
-    app.waiters.wake(pushed.touched);
-    Ok(ok_json(&PushResult {
-        results: pushed.outcomes,
-    })?)
+    Ok(ok_json(&PushResult { results })?)
 }
 
 async fn begin(
@@ -271,10 +271,15 @@ async fn commit(
 ) -> Answer {
     let files = files_of(&app)?;
     let sha = sha_of(path)?;
-    let user = caller.user.id;
-    if blocking(move || files.commit(&caller, sha, now_ms())).await? {
-        app.waiters.wake([user]);
-    }
+    let waiters = app.waiters.clone();
+    // Woken on the blocking thread, like in `push`.
+    blocking(move || {
+        if files.commit(&caller, sha, now_ms())? {
+            waiters.wake([caller.user.id]);
+        }
+        Ok::<_, Failed>(())
+    })
+    .await?;
     Ok(no_content()?)
 }
 
