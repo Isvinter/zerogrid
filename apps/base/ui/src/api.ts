@@ -218,7 +218,8 @@ export interface WeightSum {
   pack_g: number;
   /** Names of the gear without a weight. */
   missing: string[];
-  pieces: number;
+  /** How many gear entries the module has; one with a count of 2 is one. */
+  gear_count: number;
 }
 export interface ModuleView extends ModuleInput {
   id: string;

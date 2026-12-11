@@ -29,7 +29,16 @@ fn sums_weight_times_count() {
     let sum = weight_of(&items, &[jacket, tube]);
     assert_eq!(sum.total_g, 550);
     assert_eq!(sum.pack_g, 550);
-    assert_eq!(sum.pieces, 2);
+    assert_eq!(sum.gear_count, 2);
+}
+
+#[test]
+fn the_page_reads_the_gear_count_by_its_name() {
+    let tube = gear("Schlauch", Some(120), false);
+    let sum = weight_of(&[item(&tube, 2)], &[tube]);
+    let json = serde_json::to_value(&sum).unwrap();
+    assert_eq!(json["gear_count"], 1);
+    assert!(json.get("pieces").is_none(), "{json}");
 }
 
 #[test]
@@ -63,7 +72,7 @@ fn unknown_gear_is_skipped() {
         },
     ];
     let sum = weight_of(&items, &[jacket]);
-    assert_eq!(sum.pieces, 1);
+    assert_eq!(sum.gear_count, 1);
     assert_eq!(sum.total_g, 310);
     assert!(sum.missing.is_empty());
 }

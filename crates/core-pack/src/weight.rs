@@ -14,8 +14,8 @@ pub struct WeightSum {
     pub pack_g: u64,
     /// Names of gear without a weight, ordered like `sort_key`.
     pub missing: Vec<String>,
-    /// Number of gear entries found (not the number of pieces).
-    pub pieces: u32,
+    /// Number of gear entries found; an entry with a count of 2 is one.
+    pub gear_count: u32,
 }
 
 /// `items` whose gear is not in `gear` are skipped.
@@ -26,7 +26,7 @@ pub fn weight_of(items: &[ModuleItem], gear: &[Gear]) -> WeightSum {
         let Some(found) = by_id.get(&item.gear) else {
             continue;
         };
-        sum.pieces = sum.pieces.saturating_add(1);
+        sum.gear_count = sum.gear_count.saturating_add(1);
         match found.fields.weight_g {
             Some(weight) => {
                 let grams = u64::from(weight) * u64::from(item.count);

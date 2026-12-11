@@ -1,6 +1,6 @@
 /**
- * The tab "Module" of "Ausrüstung": the modules with their conditions, pieces
- * and weight as the core sums them, and the form that opens in place of a row
+ * The tab "Module" of "Ausrüstung": the modules with their conditions, gear
+ * count and weight as the core sums them, and the form that opens in place of a row
  * (or above the list for a new module). Counts and elevation are read with
  * `parseWhole`; every other check is the core's.
  */
@@ -91,9 +91,9 @@ export class GearModules {
     const head = make("button", "zg-list-head");
     head.type = "button";
     const text = make("span", "zg-list-text");
-    const pieces =
-      module.weight.pieces === 1 ? t("gear.modules.piece") : t("gear.modules.pieces", { count: module.weight.pieces });
-    const facts = [conditionText(module.conditions), pieces, weight(module.weight.total_g)].join(" · ");
+    const count = module.weight.gear_count;
+    const gearCount = count === 1 ? t("gear.modules.piece") : t("gear.modules.pieces", { count });
+    const facts = [conditionText(module.conditions), gearCount, weight(module.weight.total_g)].join(" · ");
     text.append(make("span", "zg-list-title", module.name), make("span", "zg-list-facts", facts));
     const missing = missingText(module.weight.missing);
     if (missing !== null) text.append(make("span", "zg-list-facts gear-missing", missing));

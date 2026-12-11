@@ -134,7 +134,7 @@ fn module_view_has_weight_and_missing() {
     let weight = &overview.modules[0].weight;
     assert_eq!(weight.total_g, 310);
     assert_eq!(weight.missing, ["Schlauch"]);
-    assert_eq!(weight.pieces, 2);
+    assert_eq!(weight.gear_count, 2);
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn deleting_gear_drops_it_from_module_views() {
     let overview = app.pack_overview().unwrap();
     let view = &overview.modules[0];
     assert_eq!(view.module.fields.items.len(), 1);
-    assert_eq!(view.weight.pieces, 1);
+    assert_eq!(view.weight.gear_count, 1);
     assert!(view.weight.missing.is_empty());
 
     // Saved again with what is shown, plus the deleted gear: it is not stored.
