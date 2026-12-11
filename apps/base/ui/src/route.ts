@@ -59,8 +59,8 @@ export interface RoutePanelHost {
   /** The bar of the selected saved route; `null` hides it. */
   showBar(content: BarContent | null): void;
   confirm(text: string): Promise<boolean>;
-  /** Opens the packing list of the saved route `route`. */
-  openPackList(route: string): void;
+  /** Opens the packing list of the saved route `route`, named `name`. */
+  openPackList(route: string, name: string): void;
 }
 
 /** The owner of the bar while a saved route is selected. */
@@ -951,7 +951,7 @@ export class RoutePanel {
       key: record.id,
       title: record.name,
       primary: { id: "load", label: t("route.load"), run: () => void this.load(record) },
-      actions: [{ id: "pack", label: t("route.pack"), run: () => this.host.openPackList(record.id) }],
+      actions: [{ id: "pack", label: t("route.pack"), run: () => this.host.openPackList(record.id, record.name) }],
       menu: [{ id: "delete", label: t("route.delete"), danger: true, run: () => void this.remove(record) }],
     });
     this.markMainAction();

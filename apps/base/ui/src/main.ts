@@ -518,9 +518,9 @@ const route = new RoutePanel(view, {
     actionBar.show(content);
   },
   confirm: (text) => ask(text, { kind: "warning" }),
-  openPackList: (id) => {
+  openPackList: (id, name) => {
     shell.show("plan-pack");
-    void packPage.open(id);
+    void packPage.open(id, name);
   },
 });
 const search = new SearchPanel(view, {

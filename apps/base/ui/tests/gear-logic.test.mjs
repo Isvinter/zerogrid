@@ -140,3 +140,50 @@ test("Steps: a failing step calls fail and does not hold up the next ones", asyn
   await steps.run(async () => "alone");
   assert.deepEqual(shown, ["after", "alone"]);
 });
+
+test("Steps: a step that succeeds and is followed by a failing one shows nothing", async () => {
+  // The first answer is dropped (a later step was asked) and the later one fails:
+  // nothing is shown, so the page must read the list again after a failed write.
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  const failed = [];
+  const steps = new Steps(
+    (value) => shown.push(value),
+    (e) => failed.push(e),
+  );
+  const boom = new Error("storage");
+  const first = steps.run(async () => "first ticked");
+  const second = steps.run(async () => {
+    throw boom;
+  });
+  await Promise.all([first, second]);
+  assert.deepEqual(shown, []);
+  assert.deepEqual(failed, [boom]);
+  // The read the page queues in `fail` is the last one asked, and its answer is shown.
+  await steps.run(async () => "read again");
+  assert.deepEqual(shown, ["read again"]);
+});
+
+test("Steps: a throwing show or fail does not stop the steps after it", async () => {
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  let failCalls = 0;
+  const steps = new Steps(
+    (value) => {
+      if (value === "bad") throw new Error("show broke");
+      shown.push(value);
+    },
+    () => {
+      failCalls++;
+      throw new Error("fail broke");
+    },
+  );
+  await steps.run(async () => "bad");
+  await steps.run(async () => {
+    throw new Error("step");
+  });
+  await steps.run(async () => "after");
+  assert.deepEqual(shown, ["after"]);
+  // The throwing show went to fail (which threw), then the failing step.
+  assert.equal(failCalls, 2);
+});

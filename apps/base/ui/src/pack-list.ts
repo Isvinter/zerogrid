@@ -18,12 +18,17 @@ const LENGTHS: TourLength[] = ["day", "multi_day", "multi_day_tent"];
 /** At most this many names of gear without a weight before "und n weitere". */
 const MISSING_NAMES = 3;
 
+/** A write that failed, told apart from a failed read: only after a write is the list read again. */
+class WriteFailed {
+  constructor(readonly error: unknown) {}
+}
+
 export class PackListPage {
   /** The route whose list is open; `null` before the first and after a reset. */
   private route: string | null = null;
   /** The steps of the open route; a new route gets new ones, so nothing of the last one is drawn. */
   private steps: Steps<PackListView>;
-  /** The last answer drawn: drawn again when a step fails, to take back a box the core did not change. */
+  /** The last answer drawn: "ohne: …" draws its names again from it after a click. */
   private shown: PackListView | null = null;
   /** "ohne: …" shows all names after a click, until another route opens. */
   private missingOpen = false;
@@ -45,13 +50,14 @@ export class PackListPage {
     $("pack-to-gear").addEventListener("click", () => this.deps.openGear());
   }
 
-  /** Reads the list of `route` and draws it; `main.ts` shows the subpage. */
-  open(route: string): Promise<void> {
+  /** Reads the list of `route` and draws it; `name` stands in the head until the answer comes. `main.ts` shows the subpage. */
+  open(route: string, name: string): Promise<void> {
     if (route !== this.route) {
       this.route = route;
       this.steps = this.newSteps();
       this.missingOpen = false;
       this.clear();
+      $("pack-route").textContent = name;
     }
     return this.steps.run(() => packList.get(route));
   }
@@ -86,10 +92,19 @@ export class PackListPage {
   /** One write of the core for a click; its answer is drawn. */
   private write(call: (route: string) => Promise<PackListView>): void {
     const route = this.route;
-    if (route !== null) void this.steps.run(() => call(route));
+    if (route === null) return;
+    void this.steps.run(async () => {
+      try {
+        return await call(route);
+      } catch (e) {
+        throw new WriteFailed(e);
+      }
+    });
   }
 
-  private failed(e: unknown): void {
+  private failed(raw: unknown): void {
+    const write = raw instanceof WriteFailed;
+    const e = write ? raw.error : raw;
     if (isCommandError(e) && e.code === "not_found") {
       this.deps.leave();
       return;
@@ -103,8 +118,10 @@ export class PackListPage {
       return;
     }
     this.deps.showError(e);
-    // A box the click turned shows what the core still has.
-    if (this.shown) this.draw(this.shown);
+    // The answer of an earlier write may have been dropped for this one: read what
+    // the core has now, once; a failing read is not followed by another.
+    const route = this.route;
+    if (write && route !== null) void this.steps.run(() => packList.get(route));
   }
 
   private clear(): void {
@@ -154,7 +171,10 @@ export class PackListPage {
         const { box, input } = check(`pack-sport-${state.sport}`, t(`gear.sport.${state.sport}`));
         input.checked = state.on;
         if (state.from_route) input.dataset.route = "";
-        input.addEventListener("change", () => this.write((route) => packList.setSport(route, state.sport, input.checked)));
+        input.addEventListener("change", () => {
+          const on = input.checked;
+          this.write((route) => packList.setSport(route, state.sport, on));
+        });
         return box;
       }),
     );
@@ -180,7 +200,10 @@ export class PackListPage {
         input.dataset.module = module.id;
         if (module.automatic) input.dataset.automatic = "";
         input.checked = module.on;
-        input.addEventListener("change", () => this.write((route) => packList.setModule(route, module.id, input.checked)));
+        input.addEventListener("change", () => {
+          const on = input.checked;
+          this.write((route) => packList.setModule(route, module.id, on));
+        });
         return box;
       }),
     );
@@ -237,7 +260,10 @@ export class PackListPage {
     input.type = "checkbox";
     input.id = `pack-item-${item.id}`;
     input.checked = item.checked;
-    input.addEventListener("change", () => this.write((route) => packList.setChecked(route, item.id, input.checked)));
+    input.addEventListener("change", () => {
+      const checked = input.checked;
+      this.write((route) => packList.setChecked(route, item.id, checked));
+    });
     const text = make("span", "zg-list-text");
     text.append(make("span", "zg-list-title", item.count > 1 ? `${item.count} × ${item.name}` : item.name));
     const sources = item.by_hand ? [...item.sources, t("pack.by_hand")] : item.sources;

@@ -98,14 +98,17 @@ export class Steps<T> {
   /** Resolves when the step has ended, shown or not; never rejects. */
   run(step: () => Promise<T>): Promise<void> {
     const number = ++this.asked;
-    this.queue = this.queue.then(async () => {
-      try {
-        const value = await step();
-        if (number === this.asked) this.show(value);
-      } catch (e) {
-        this.fail(e);
-      }
-    });
+    this.queue = this.queue
+      .then(async () => {
+        try {
+          const value = await step();
+          if (number === this.asked) this.show(value);
+        } catch (e) {
+          this.fail(e);
+        }
+      })
+      // A `show` or `fail` that throws must not stop the steps after it.
+      .catch(() => undefined);
     return this.queue;
   }
 }
