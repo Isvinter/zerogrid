@@ -104,6 +104,7 @@ fn main() -> ExitCode {
             app.manage(close::Closing::default());
             app.manage(stats::Refresher::default());
             app.manage(selftest::Peer::new(dir.join("peer")));
+            app.manage(selftest::TestServer::default());
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
             let config = app
@@ -287,6 +288,8 @@ fn main() -> ExitCode {
             selftest::selftest_peer,
             selftest::selftest_hold_routes,
             selftest::selftest_pack_damage,
+            selftest::selftest_messages,
+            selftest::selftest_server_user,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,
@@ -327,6 +330,9 @@ fn main() -> ExitCode {
                     }
                     if let Some(peer) = handle.try_state::<selftest::Peer>() {
                         peer.shutdown();
+                    }
+                    if let Some(server) = handle.try_state::<selftest::TestServer>() {
+                        server.shutdown();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

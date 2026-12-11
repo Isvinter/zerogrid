@@ -68,6 +68,10 @@
  *    sync tours with a second device through a server, see sync-selftest.ts.
  *    With OUTDOOR_SNAPSHOT a picture of the section "Konto", or with
  *    OUTDOOR_SELFTEST_SYNC_SHOT=tours one of the tour list.
+ *  - OUTDOOR_SELFTEST_MESSAGES=1: "Nachrichten" against a test server Base
+ *    starts itself, with a second device of another account, see
+ *    messages-selftest.ts. With OUTDOOR_SNAPSHOT a picture of the whole window
+ *    with a filled conversation.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { LngLat, LngLatBounds } from "maplibre-gl";
@@ -75,6 +79,8 @@ import { api, events, type Bbox, type TransferEvent } from "./api";
 import type { FlightLog } from "./flight-log";
 import { accountSelfTest, type AccountSelftestSetup } from "./account-selftest";
 import { syncSelfTest, type SyncSelftestSetup } from "./sync-selftest";
+import { messagesSelfTest, type MessagesSelftestSetup } from "./messages-selftest";
+import type { MessagesView } from "./messages-view";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
 import { statsSelfTest } from "./stats-selftest";
@@ -810,6 +816,15 @@ export async function elementPng(id: string): Promise<number[]> {
   const source = document.getElementById(id);
   if (!source) return [];
   return drawPng(source, Math.ceil(source.getBoundingClientRect().width) + 24, Math.ceil(source.scrollHeight) + 40, 12);
+}
+
+/**
+ * A picture of the whole window as it is now; the map is left out, as in an
+ * area that hides it. `adjust` changes the copy, e.g. to show where a box was
+ * scrolled to (a copy starts at the top).
+ */
+export async function pagePng(adjust?: (copy: HTMLElement) => void): Promise<number[]> {
+  return drawPng(document.body, innerWidth, innerHeight, 0, adjust, 1);
 }
 
 /**
@@ -6151,9 +6166,12 @@ export async function runDiagnostics(
   publish: PublishPanel,
   gear: GearView,
   packPage: PackListPage,
+  messages: MessagesView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
+  const talk = await invoke<MessagesSelftestSetup | null>("selftest_messages");
+  if (talk) return messagesSelfTest(view, messages, talk, (await api.snapshotRequest()) !== null);
   const sync = await invoke<SyncSelftestSetup | null>("selftest_sync");
   if (sync) return syncSelfTest(view, routePanel, toursPanel, sync, (await api.snapshotRequest()) !== null);
   const accounts = await invoke<AccountSelftestSetup | null>("selftest_accounts");
