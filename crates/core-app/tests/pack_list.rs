@@ -298,6 +298,37 @@ fn the_list_follows_a_changed_route_and_keeps_overrides() {
 }
 
 #[test]
+fn a_step_that_changes_nothing_writes_nothing_after_a_route_change() {
+    let (app, dir) = new_app("route-changed-no-op");
+    let route = save_route(&dir, "mtb", &plan(&["mtb"], None));
+    app.set_pack_sport(route, PackSport::Hike, true).unwrap();
+    assert_eq!(stored(&dir, route).sports_on, [PackSport::Hike]);
+    let rev = row(&dir, route).unwrap().rev;
+
+    // The route itself now has Hike, so the stored override says nothing more.
+    storage(&dir)
+        .replace_route(
+            route,
+            "Runde",
+            "mtb+hike",
+            1000.0,
+            None,
+            &plan(&["mtb", "hike"], None),
+            2,
+        )
+        .unwrap();
+
+    let view = app.pack_list(route).unwrap();
+    assert_eq!(sport_on(&view, PackSport::Hike), (true, true));
+    assert_eq!(row(&dir, route).unwrap().rev, rev);
+
+    let view = app.set_pack_sport(route, PackSport::Hike, true).unwrap();
+    assert_eq!(sport_on(&view, PackSport::Hike), (true, true));
+    app.set_pack_length(route, TourLength::Day).unwrap();
+    assert_eq!(row(&dir, route).unwrap().rev, rev);
+}
+
+#[test]
 fn a_step_does_not_touch_the_route() {
     let (app, dir) = new_app("route-untouched");
     let route = save_route(&dir, "mtb", &plan(&["mtb"], None));
@@ -352,7 +383,6 @@ fn old_plan_without_legs_uses_the_profile_column() {
     let (app, dir) = new_app("old-plan");
     let old = serde_json::json!({
         "route": { "profile": "mtb", "waypoints": [], "line": [] },
-        "max_ele_m": 3000.0,
     })
     .to_string();
     let route = save_route(&dir, "mtb+hike", &old);

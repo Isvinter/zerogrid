@@ -205,7 +205,8 @@ pub fn assemble(
                 sources: Vec::new(),
                 by_hand: false,
             });
-            entry.count = entry.count.max(item.count);
+            // A count of 0 only comes from unvalidated stored data: one, as by hand.
+            entry.count = entry.count.max(item.count.max(1));
             if !entry.sources.contains(&module.fields.name) {
                 entry.sources.push(module.fields.name.clone());
             }

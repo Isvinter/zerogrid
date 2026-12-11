@@ -655,3 +655,21 @@ fn list_data_round_trips_in_snake_case() {
     let back: ListData = serde_json::from_value(json).unwrap();
     assert_eq!(back, data);
 }
+
+#[test]
+fn a_module_item_with_count_zero_counts_as_one() {
+    // Only reachable with unvalidated stored module data.
+    let tube = gear("Schlauch", Category::Tools, None, false);
+    let jacket = gear("Jacke", Category::Clothing, Some(310), false);
+    let base = always("Basis", vec![item(&tube, 0), item(&jacket, 0)]);
+    let list = assemble(&route(&[]), &ListData::default(), &[base], &[tube, jacket]);
+    let counts: Vec<(&str, u32)> = list
+        .groups
+        .iter()
+        .flat_map(|g| g.items.iter().map(|i| (i.name.as_str(), i.count)))
+        .collect();
+    assert_eq!(counts, [("Jacke", 1), ("Schlauch", 1)]);
+    assert_eq!(list.weight.total_g, 310);
+    assert_eq!(list.weight.missing, ["Schlauch"]);
+    assert_eq!(list.weight.gear_count, 2);
+}
