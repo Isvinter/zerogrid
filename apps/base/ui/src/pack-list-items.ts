@@ -16,10 +16,41 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 /** What the panel and the struck gear need from the page. */
 export interface PackItemsHost {
   showError(e: unknown): void;
-  /** Adds `gear` `count` times to the open list; resolves with whether the core took it. */
-  add(gear: string, count: number): Promise<boolean>;
-  /** Brings the struck `gear` back into the open list. */
-  restore(gear: string): void;
+  /**
+   * Adds `gear` `count` times to the open list; resolves with whether the core
+   * took it. `inputError` shows an input error of the core at the field and
+   * says whether it did; such an error does not go to the message line.
+   */
+  add(gear: string, count: number, inputError: (e: unknown) => boolean): Promise<boolean>;
+  /** Brings the struck `gear` back into the open list; resolves with whether the core took it. */
+  restore(gear: string): Promise<boolean>;
+}
+
+/**
+ * After a step for the button `clicked` (one of `order`, the ids of its kind in
+ * the order shown at the click): if the redraw took the button away and the
+ * focus with it, the focus goes to the next one still there, else the one
+ * before, else to `fallback`.
+ */
+function focusAfter(clicked: string, order: string[], fallback: () => HTMLElement | null): void {
+  if (document.getElementById(clicked)) return;
+  const active = document.activeElement;
+  if (active !== null && active !== document.body) return;
+  const at = order.indexOf(clicked);
+  const candidates = [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0)).reverse()];
+  for (const id of candidates) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.focus({ preventScroll: true });
+      return;
+    }
+  }
+  fallback()?.focus({ preventScroll: true });
+}
+
+/** The ids of the buttons in `box` that carry `data-<key>`, in the order shown. */
+function idsIn(box: HTMLElement, key: string): string[] {
+  return [...box.querySelectorAll<HTMLElement>(`[data-${key}]`)].map((el) => el.id);
 }
 
 /** The panel "Gegenstand hinzufügen" (`#pack-add-panel`), opened by `#pack-add`. */
@@ -38,8 +69,10 @@ export class PackAddPanel {
   private loaded = false;
   /** The ids the list shows (all groups); struck gear is not among them and is offered again. */
   private inList = new Set<string>();
-  /** Counts openings and reads: a late answer of an earlier one is dropped. */
-  private epoch = 0;
+  /** Counts the closings: a new item saved after the panel closed is not added. */
+  private closings = 0;
+  /** Counts the reads of the gear: only the answer of the newest one is drawn. */
+  private loads = 0;
   /** The category of the last new item, for the next new one; only for this session. */
   private lastCategory: GearCategory = GEAR_CATEGORIES[0];
 
@@ -71,9 +104,15 @@ export class PackAddPanel {
     if (!this.panel.hidden) this.drawOffer();
   }
 
+  /** Reads the gear of the account again if the panel is open; count and an open new item stay. */
+  refresh(): void {
+    if (!this.panel.hidden) void this.load();
+  }
+
   /** Closes the panel; a new item typed and not saved is dropped. */
   close(): void {
-    this.epoch++;
+    this.closings++;
+    this.loads++;
     this.panel.hidden = true;
     $("pack-add").setAttribute("aria-expanded", "false");
     this.newBox.replaceChildren();
@@ -100,15 +139,15 @@ export class PackAddPanel {
 
   /** Reads the gear of the account and offers what the list does not show. */
   private async load(): Promise<void> {
-    const epoch = ++this.epoch;
+    const load = ++this.loads;
     try {
       const overview = await pack.overview();
-      if (epoch !== this.epoch) return;
+      if (load !== this.loads) return;
       this.gear = overview.gear;
       this.loaded = true;
       this.drawOffer();
     } catch (e) {
-      if (epoch !== this.epoch) return;
+      if (load !== this.loads) return;
       this.close();
       this.host.showError(e);
     }
@@ -122,23 +161,41 @@ export class PackAddPanel {
       rows.append(...gear.map((g) => this.offerRow(g)));
       return [make("h3", "zg-group-title", t(`gear.category.${category}`)), rows];
     });
+    // A button that has the focus keeps it, found again by its id.
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && this.offer.contains(active) ? active.id : "";
     this.offer.replaceChildren(...groups);
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   }
 
   private offerRow(gear: GearView): HTMLLIElement {
     const row = make("li", "zg-list-row");
     const head = make("button", "zg-list-head");
     head.type = "button";
+    head.id = `pack-add-${gear.id}`;
     head.dataset.add = gear.id;
     const text = make("span", "zg-list-text");
     text.append(make("span", "zg-list-title", gear.name));
     head.append(text, make("span", "zg-list-value", gear.weight_g === null ? t("gear.weight.none") : weight(gear.weight_g)));
     head.addEventListener("click", () => {
       const count = this.readCount();
-      if (count !== null) void this.host.add(gear.id, count);
+      if (count === null) return;
+      const order = idsIn(this.offer, "add");
+      void this.add(gear.id, count).then((done) => {
+        if (done) focusAfter(head.id, order, () => this.count);
+      });
     });
     row.append(head);
     return row;
+  }
+
+  /** Adds through the page; a count the core refuses shows `error.pack_count` at the count field. */
+  private add(gear: string, count: number): Promise<boolean> {
+    return this.host.add(gear, count, (e) => {
+      if (packErrorKey(e) !== "error.pack_count") return false;
+      this.error.show("error.pack_count", this.countField, this.count);
+      return true;
+    });
   }
 
   /** The count typed, or `null` after showing `error.pack_count` at the field. */
@@ -175,13 +232,15 @@ export class PackAddPanel {
   }
 
   /**
-   * Creates the gear, then adds it with the count typed. If adding fails, the
-   * gear stays in the account and is offered in the panel, which stays open.
+   * Creates the gear, then adds it with the count typed. An empty or invalid
+   * count stops before the gear is created. If adding fails (also for a count
+   * the core refuses, shown at the count field), the gear stays in the account
+   * and is offered in the panel, which stays open.
    */
   private async saveNew(input: GearInput, inputError: (key: MessageKey) => void): Promise<void> {
     const count = this.readCount();
     if (count === null) return;
-    const epoch = this.epoch;
+    const closings = this.closings;
     let id: string;
     try {
       id = await pack.addGear(input);
@@ -192,11 +251,11 @@ export class PackAddPanel {
       return;
     }
     // The panel closed meanwhile (another route, another account): the gear stays, nothing is added.
-    if (epoch !== this.epoch) return;
+    if (closings !== this.closings) return;
     this.lastCategory = input.category;
     this.closeNew();
     void this.load();
-    await this.host.add(id, count);
+    await this.add(id, count);
   }
 }
 
@@ -224,8 +283,14 @@ export class PackRemoved {
         const row = make("li", "zg-list-row pack-removed-row");
         const restore = make("button", "", t("pack.removed.restore"));
         restore.type = "button";
+        restore.id = `pack-restore-${item.id}`;
         restore.dataset.restore = item.id;
-        restore.addEventListener("click", () => this.host.restore(item.id));
+        restore.addEventListener("click", () => {
+          const order = idsIn(this.list, "restore");
+          void this.host.restore(item.id).then((done) => {
+            if (done) focusAfter(restore.id, order, () => (this.toggle.hidden ? null : this.toggle));
+          });
+        });
         row.append(make("span", "zg-list-title", item.name), restore);
         return row;
       }),

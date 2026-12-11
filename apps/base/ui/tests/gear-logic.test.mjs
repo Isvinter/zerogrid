@@ -187,3 +187,20 @@ test("Steps: a throwing show or fail does not stop the steps after it", async ()
   // The throwing show went to fail (which threw), then the failing step.
   assert.equal(failCalls, 2);
 });
+
+test("stepFailure: what the packing list does after a failed step", async () => {
+  const { stepFailure } = await import("../src/gear-logic.ts");
+  // A read that finds no route: the route is gone.
+  assert.equal(stepFailure("not_found", false, false), "leave");
+  // A write that finds no route or no gear: read again, no message; a gone route then leaves.
+  assert.equal(stepFailure("not_found", true, false), "reread");
+  assert.equal(stepFailure("pack_list_unreadable", false, false), "unreadable");
+  assert.equal(stepFailure("pack_list_unreadable", true, false), "unreadable");
+  // An error the caller shows at its field: read again, no message.
+  assert.equal(stepFailure("pack_count", true, true), "reread");
+  // Any other error: the message line; after a write also one read.
+  assert.equal(stepFailure("pack_count", true, false), "message_reread");
+  assert.equal(stepFailure(null, true, false), "message_reread");
+  assert.equal(stepFailure("io", false, false), "message");
+  assert.equal(stepFailure(null, false, false), "message");
+});

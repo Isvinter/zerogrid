@@ -9,7 +9,7 @@
 import { isCommandError, packList, type ListItem, type PackList, type PackListView, type TourLength } from "./api";
 import { weight } from "./format";
 import { check, make } from "./gear-form";
-import { missingShown, Steps } from "./gear-logic";
+import { missingShown, stepFailure, Steps } from "./gear-logic";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import { PackAddPanel, PackRemoved, type PackItemsHost } from "./pack-list-items";
@@ -20,9 +20,15 @@ const LENGTHS: TourLength[] = ["day", "multi_day", "multi_day_tent"];
 /** At most this many names of gear without a weight before "und n weitere". */
 const MISSING_NAMES = 3;
 
-/** A write that failed, told apart from a failed read: only after a write is the list read again. */
+/**
+ * A write that failed, told apart from a failed read: only after a write is the
+ * list read again. `shown`: the caller showed the error at its field.
+ */
 class WriteFailed {
-  constructor(readonly error: unknown) {}
+  constructor(
+    readonly error: unknown,
+    readonly shown: boolean,
+  ) {}
 }
 
 export class PackListPage {
@@ -54,8 +60,8 @@ export class PackListPage {
     $("pack-to-gear").addEventListener("click", () => this.deps.openGear());
     const host: PackItemsHost = {
       showError: (e) => this.deps.showError(e),
-      add: (gear, count) => this.write((route) => packList.addItem(route, gear, count)),
-      restore: (gear) => void this.write((route) => packList.restoreItem(route, gear)),
+      add: (gear, count, inputError) => this.write((route) => packList.addItem(route, gear, count), inputError),
+      restore: (gear) => this.write((route) => packList.restoreItem(route, gear)),
     };
     this.addPanel = new PackAddPanel(host);
     this.removed = new PackRemoved(host);
@@ -71,14 +77,18 @@ export class PackListPage {
       this.missingOpen = false;
       this.clear();
       $("pack-route").textContent = name;
-    }
+    } else this.addPanel.refresh();
     return this.steps.run(() => packList.get(route));
   }
 
   /** Reads the list again when the subpage comes into sight again. */
   setActive(active: boolean): void {
     const route = this.route;
-    if (active && !this.active && route !== null) void this.steps.run(() => packList.get(route));
+    if (active && !this.active && route !== null) {
+      void this.steps.run(() => packList.get(route));
+      // The gear may have changed in "Ausrüstung" meanwhile.
+      this.addPanel.refresh();
+    }
     this.active = active;
   }
 
@@ -102,8 +112,15 @@ export class PackListPage {
     return steps;
   }
 
-  /** One write of the core for a click; its answer is drawn. Resolves with whether the core took it. */
-  private async write(call: (route: string) => Promise<PackListView>): Promise<boolean> {
+  /**
+   * One write of the core for a click; its answer is drawn. Resolves with
+   * whether the core took it. `own` shows an error at its field and says so;
+   * such an error does not go to the message line.
+   */
+  private async write(
+    call: (route: string) => Promise<PackListView>,
+    own: (e: unknown) => boolean = () => false,
+  ): Promise<boolean> {
     const route = this.route;
     if (route === null) return false;
     let done = false;
@@ -113,7 +130,7 @@ export class PackListPage {
         done = true;
         return view;
       } catch (e) {
-        throw new WriteFailed(e);
+        throw new WriteFailed(e, own(e));
       }
     });
     return done;
@@ -144,11 +161,12 @@ export class PackListPage {
   private failed(raw: unknown): void {
     const write = raw instanceof WriteFailed;
     const e = write ? raw.error : raw;
-    if (isCommandError(e) && e.code === "not_found") {
+    const what = stepFailure(isCommandError(e) ? e.code : null, write, write && raw.shown);
+    if (what === "leave") {
       this.deps.leave();
       return;
     }
-    if (isCommandError(e) && e.code === "pack_list_unreadable") {
+    if (what === "unreadable" && isCommandError(e)) {
       $("pack-intro").hidden = true;
       $("pack-body").hidden = true;
       const line = $("pack-unreadable");
@@ -158,11 +176,12 @@ export class PackListPage {
       $("pack-delete").hidden = false;
       return;
     }
-    this.deps.showError(e);
-    // The answer of an earlier write may have been dropped for this one: read what
-    // the core has now, once; a failing read is not followed by another.
+    if (what !== "reread") this.deps.showError(e);
+    // The answer of an earlier write may have been dropped for this one, or the
+    // write found no gear or no route: read what the core has now, once; a
+    // failing read is not followed by another, and a gone route then leaves.
     const route = this.route;
-    if (write && route !== null) void this.steps.run(() => packList.get(route));
+    if (what !== "message" && route !== null) void this.steps.run(() => packList.get(route));
   }
 
   private clear(): void {
