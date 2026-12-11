@@ -13,7 +13,8 @@ einen Übersetzungsfehler, auch die nie typgeprüften Seiten (`PackTab`, `GearPa
 `AccountController` mit dem Muster `ClaimNeeded` …). Keine Stelle aus „Worauf der erste Build am
 ehesten stößt“ brauchte eine Änderung. Alle Unit-Tests bestanden im ersten Lauf. Von den drei
 neuen UI-Tests scheiterten zwei, beide an den Tests selbst, nicht an der App; nach drei kleinen
-Korrekturen in `PackUITests.swift` sind alle grün. An der App wurde nichts geändert.
+Korrekturen in `PackUITests.swift` sind alle grün. An der App wurde nichts geändert. Am Gerät
+bestanden alle 17 Prüfungen (4 und 17 im Simulator mit dem Testkonto `kim`, siehe dort).
 
 ## Build und Tests am Mac
 
@@ -61,18 +62,18 @@ Alle in `apps/trail/ZeroGridTrailUITests/PackUITests.swift`, nur am Test:
    Bildschirmfotos: Der Reiter erklärt, dass zuerst Gegenstände und Module nötig sind; „Module“
    hat „Modul hinzufügen“ gesperrt, „Lege zuerst Gegenstände an.“ und „Zur Ausrüstung“;
    „Ausrüstung“ zeigt „Noch keine Ausrüstung …“. Keine Seite ist leer.
-5. **Gegenstand und Modul anlegen.** Offen.
-6. **Tastatur über den Feldern.** Offen.
-7. **Packliste an einer Route.** Offen.
-8. **Schnell abhaken.** Offen.
-9. **Wischen zum Streichen.** Offen.
-10. **Hinzufügen, Zurücksetzen, Entfernen.** Offen.
-11. **Hell und dunkel.** Offen.
-12. **Abgleich mit Base, Trail → Base.** Offen.
-13. **Abgleich mit Base, Base → Trail.** Offen.
-14. **Gelöscht auf dem anderen Gerät.** Offen.
-15. **Route verschwindet.** Offen.
-16. **Ohne Netz.** Offen.
+5. **Gegenstand und Modul anlegen.** Bestanden.
+6. **Tastatur über den Feldern.** Bestanden.
+7. **Packliste an einer Route.** Bestanden.
+8. **Schnell abhaken.** Bestanden.
+9. **Wischen zum Streichen.** Bestanden.
+10. **Hinzufügen, Zurücksetzen, Entfernen.** Bestanden.
+11. **Hell und dunkel.** Bestanden.
+12. **Abgleich mit Base, Trail → Base.** Bestanden.
+13. **Abgleich mit Base, Base → Trail.** Bestanden.
+14. **Gelöscht auf dem anderen Gerät.** Bestanden.
+15. **Route verschwindet.** Bestanden.
+16. **Ohne Netz.** Bestanden.
 17. **Konto wechseln.** Bestanden, im Simulator mit `kim` (wie Prüfung 4). Für `kim` legte der
     Test zwei Gegenstände, ein Modul und an einer Route eine Packliste mit einem Haken an und
     glich ab. Ein frisch gestartetes Trail holte nach der Anmeldung alles vom Server (Reiter:
@@ -96,5 +97,4 @@ Wunsch aus dem Gerätetest, unabhängig von den Packlisten (gilt für alle Reite
 
 ## Offen
 
-- Die Prüfpunkte am Gerät, die noch „Offen“ sind.
 - `MediaEditUITests.testInsertImageFromLibrary` wackelt gelegentlich beim Aufbau.
