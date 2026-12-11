@@ -135,6 +135,10 @@ pub enum AppError {
     /// Gear or a packing module was refused by its rules; nothing was written.
     #[error(transparent)]
     Pack(#[from] core_pack::PackError),
+    /// The stored packing list cannot be read or is of a newer format; it is
+    /// neither shown nor changed, only deleted.
+    #[error("the packing list was written by a newer version or is damaged")]
+    PackListUnreadable,
 }
 
 impl AppError {
@@ -204,6 +208,7 @@ impl AppError {
             AppError::Sync(e) => sync_code(e),
             AppError::NotFetchedYet => "not_fetched_yet",
             AppError::Pack(e) => e.code(),
+            AppError::PackListUnreadable => "pack_list_unreadable",
         }
     }
 }
