@@ -1,13 +1,15 @@
-//! Synchronisation of tours, saved routes and (Base) flight recordings and
-//! the flight log with the server of the account: the store a round of
-//! `core_sync` works on (`store.rs`; routes in `route.rs`, recordings in
-//! `recording.rs`, the flight log in `flight.rs`), the
+//! Synchronisation of tours, saved routes, gear, packing modules and lists
+//! and (Base) flight recordings and the flight log with the server of the
+//! account: the store a round of `core_sync` works on (`store.rs`; routes in
+//! `route.rs`, recordings in `recording.rs`, the flight log in `flight.rs`,
+//! gear, modules and lists in `pack.rs`), the
 //! thread that runs the rounds by itself (`runner.rs`), what the app tells of
 //! it (`status.rs`), and removing an account from the device (`remove.rs`).
 
 mod entry;
 mod files;
 mod flight;
+mod pack;
 mod recording;
 mod remove;
 mod richer;
@@ -24,7 +26,10 @@ use std::time::Instant;
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
 use core_sync::error::SyncError;
-use core_sync::items::{KIND_FLIGHT, KIND_MEDIA, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_POINTS};
+use core_sync::items::{
+    KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_ROUTE, KIND_TRACK,
+    ROLE_FILE, ROLE_POINTS,
+};
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
 use core_sync::sync_client::SyncClient;
@@ -42,8 +47,9 @@ use crate::accounts::address_in;
 use crate::app::{Shared, now_ms};
 use crate::{App, AppError};
 
-/// What this version synchronises: 1 tours, 2 also routes, 3 also flights.
-pub(crate) const SYNC_LEVEL: u32 = 3;
+/// What this version synchronises: 1 tours, 2 also routes, 3 also flights,
+/// 4 also gear, packing modules and lists.
+pub(crate) const SYNC_LEVEL: u32 = 4;
 
 /// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
 const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
@@ -290,7 +296,8 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     outcome
 }
 
-/// A round that went well: when, and which tours and routes it took;
+/// A round that went well: when, which tours and routes it took and whether
+/// it took gear, packing modules or lists;
 /// `arrived`: the tours and the routes whose files arrived.
 fn finished(
     shared: &Shared,
@@ -298,7 +305,7 @@ fn finished(
     report: &Report,
     arrived: (Vec<Uuid>, Vec<Uuid>),
 ) -> Outcome {
-    let (tours, routes) = {
+    let (tours, routes, pack) = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
         inner.act_as(Scope::Owner(user));
@@ -311,8 +318,9 @@ fn finished(
             true => (
                 tours_of(&inner.storage, report, arrived.0),
                 routes_of(report, arrived.1),
+                took_pack(report),
             ),
-            false => (Vec::new(), Vec::new()),
+            false => (Vec::new(), Vec::new(), false),
         }
     };
     let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
@@ -320,6 +328,7 @@ fn finished(
         held_back: Some(u64::from(report.held_back)),
         tours,
         routes,
+        pack,
         ..Outcome::new(SyncPhase::Idle, problem, Then::Done)
     }
 }
@@ -354,6 +363,14 @@ fn routes_of(report: &Report, arrived: Vec<Uuid>) -> Vec<Uuid> {
     routes.sort_unstable();
     routes.dedup();
     routes
+}
+
+/// Whether the round took gear, packing modules or packing lists.
+fn took_pack(report: &Report) -> bool {
+    report
+        .touched
+        .iter()
+        .any(|(kind, _)| matches!(kind.as_str(), KIND_GEAR | KIND_PACK_MODULE | KIND_PACK_LIST))
 }
 
 /// The server no longer knows this device: its access goes here too, unless

@@ -83,13 +83,31 @@ export class PackListPage {
 
   /** Reads the list again when the subpage comes into sight again. */
   setActive(active: boolean): void {
-    const route = this.route;
-    if (active && !this.active && route !== null) {
-      void this.steps.run(() => packList.get(route));
-      // The gear may have changed in "Ausrüstung" meanwhile.
-      this.addPanel.refresh();
-    }
+    const comes = active && !this.active;
     this.active = active;
+    if (comes) this.reread();
+  }
+
+  /**
+   * A round took gear, modules or lists: reads the list again if it is in
+   * sight, as when it comes into sight. What is ticked, typed or open stays.
+   */
+  synced(): void {
+    if (this.active) this.reread();
+  }
+
+  /** A round took these routes: the open one may have other sports now, or be gone (back to "Planen"). */
+  routesSynced(routes: string[]): void {
+    if (this.route !== null && routes.includes(this.route)) this.synced();
+  }
+
+  /** Reads the list after the steps asked before; an open panel "Gegenstand hinzufügen" reads its gear again. */
+  private reread(): void {
+    const route = this.route;
+    if (route === null) return;
+    void this.steps.run(() => packList.get(route));
+    // The gear may have changed in "Ausrüstung" or on another device meanwhile.
+    this.addPanel.refresh();
   }
 
   /** Whose routes are shown changed: empties the page and goes back to "Planen". */
@@ -177,6 +195,8 @@ export class PackListPage {
       return;
     }
     if (what !== "reread") this.deps.showError(e);
+    // A write that found no gear: the panel may offer gear that is gone.
+    if (write && isCommandError(e) && e.code === "not_found") this.addPanel.refresh();
     // The answer of an earlier write may have been dropped for this one, or the
     // write found no gear or no route: read what the core has now, once; a
     // failing read is not followed by another, and a gone route then leaves.

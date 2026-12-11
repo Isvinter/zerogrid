@@ -426,6 +426,29 @@ export async function packSelfTest(view: MapView, page: PackListPage, setup: Pac
       return right || found;
     });
 
+    // Gear deleted behind the page's back while the panel offers it: the
+    // click finds it gone (`not_found`), the panel reads the gear again, no message.
+    await run("pack_add_gone", async () => {
+      const bivy = await pack.addGear({ name: "Biwaksack", category: "overnight", weight_g: 800, worn: false });
+      clickElement(el("pack-add-close"));
+      clickElement(el("pack-add"));
+      await until("bivy offered", () => document.getElementById(`pack-add-${bivy}`) !== null);
+      await pack.deleteGear(bivy);
+      const before = titles();
+      clickElement(el(`pack-add-${bivy}`));
+      await until("bivy no longer offered", () => document.getElementById(`pack-add-${bivy}`) === null);
+      await sleep(300);
+      const found = {
+        titles: titles(),
+        panel_open: shown("pack-add-panel"),
+        page: packShown(),
+        error: errorShown() ? text("message") : null,
+      };
+      const right =
+        JSON.stringify(found.titles) === JSON.stringify(before) && found.panel_open && found.page && found.error === null;
+      return right || found;
+    });
+
     await run("pack_layout", async () => {
       // The panel open with the form of a new item: the fullest the page gets.
       clickElement(el("pack-add-new"));

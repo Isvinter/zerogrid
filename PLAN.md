@@ -840,8 +840,15 @@ Konsequenzen schon jetzt:
 > Modulen, der Liste nach Kategorie mit Quellen, Gewicht, „ohne …“ und Fortschritt, Abhaken,
 > Streichen, Hinzufügen, „Haken zurücksetzen“ und „Packliste entfernen“; der Kern rechnet alles
 > (`core-pack::list`, `core-app::pack_list`), gespeichert wird erst mit der ersten Änderung;
-> Selbsttest `OUTDOOR_SELFTEST_PACK`. Offen: Meilenstein 3 (Abgleich, `SYNC_LEVEL` 4) und 4
-> (Trail, Reiter „Packen“).
+> Selbsttest `OUTDOOR_SELFTEST_PACK`. Meilenstein 3 ist fertig (Plan
+> `docs/superpowers/plans/2026-12-11-packlisten-meilenstein-3-abgleich.md`): Gegenstände, Module
+> und Packlisten gehen über den Abgleich (Arten `gear`, `pack_module`, `pack_list`, nach den
+> Routen gesendet; `SYNC_LEVEL` 4, alles Vorhandene geht einmal hoch); je Eintrag gilt ganz die
+> spätere Änderung, eine Liste hat die von ihrer Route abgeleitete Kennung und geht mit ihr; Base
+> liest „Ausrüstung“ und die offene Packliste nach einer Runde neu (Ereignis `sync:pack`), ohne
+> Getipptes oder Offenes zu verlieren; die Rückfrage beim Entfernen eines Kontos nennt Packlisten;
+> Selbsttest `OUTDOOR_SELFTEST_SYNC` mit Ausrüstung und Packliste. Trail gleicht sie stumm mit ab.
+> Offen: Meilenstein 4 (Trail, Reiter „Packen“).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

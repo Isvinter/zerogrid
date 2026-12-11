@@ -1042,9 +1042,10 @@ export interface Unsynced {
   media: number;
   routes: number;
   flights: number;
-  /** Gear and packing modules; all of them until they sync. */
+  /** Gear, packing modules and packing lists changed since the server last had them. */
   gear: number;
   modules: number;
+  lists: number;
 }
 
 /** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */
@@ -1310,6 +1311,8 @@ export const events = {
   /** A round took these routes from the server: changed, new, deleted, or their plan arrived. */
   onSyncRoutes: (handler: (routes: string[]) => void): Promise<UnlistenFn> =>
     listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
+  /** A round took gear, packing modules or packing lists from the server: changed, new or deleted. */
+  onSyncPack: (handler: () => void): Promise<UnlistenFn> => listen("sync:pack", () => handler()),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };

@@ -70,7 +70,7 @@ export function accountErrorText(e: unknown): string {
  * counts of 0 left out; empty if nothing would be lost.
  */
 export function unsyncedWarning(unsynced: Unsynced): string {
-  const parts = (["tours", "media", "routes", "flights", "gear", "modules"] as const)
+  const parts = (["tours", "media", "routes", "flights", "gear", "modules", "lists"] as const)
     .filter((kind) => unsynced[kind] > 0)
     .map((kind) => t(`account.remove.${kind}.${unsynced[kind] === 1 ? "one" : "many"}`, { n: unsynced[kind] }));
   return parts.length === 0 ? "" : t("account.remove.unsynced", { what: parts.join(", ") });

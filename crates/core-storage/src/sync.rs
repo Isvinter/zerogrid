@@ -1,11 +1,13 @@
-//! What the synchronisation of tours, routes and flights needs of the
-//! storage: which entries changed, the server's state taken over without
+//! What the synchronisation of tours, routes, flights and packing needs of
+//! the storage: which entries changed, the server's state taken over without
 //! counting as a change, the files of entries, problems, and the state of each
 //! tour, route and flight. What only routes need is in `route_sync`, what only
-//! flights and their recordings need in `flight_sync`.
+//! flights and their recordings need in `flight_sync`, what only gear,
+//! packing modules and packing lists need in `pack_sync`.
 //!
 //! Synchronised are finished tracks that are no flights, with their media,
-//! saved routes, flight recordings and flights of the log with their media.
+//! saved routes, flight recordings and flights of the log with their media,
+//! gear, packing modules and packing lists.
 //! Only an account's entries are synchronised: under
 //! `Scope::Unowned` and `Scope::Nobody` lists are empty, lookups find nothing
 //! and writes fail with `StorageError::NoOwner`. Files and problems belong to
@@ -25,6 +27,9 @@ use crate::flight_sync::{
     synced_flight, unsent_flights,
 };
 use crate::media::{MEDIA_COLUMNS, RawMedia};
+use crate::pack_sync::{
+    changed_entries, changed_lists, forget_unsent_pack_deletions, restamp_pack, unsent_lists,
+};
 use crate::route_sync::{changed_routes, restamp_routes, route_states, unsent_routes};
 use crate::scope::{Scope, refuse_foreign};
 use crate::storage::{insert_points, insert_segment, stats_to_json};
@@ -53,6 +58,11 @@ pub enum SyncKind {
     Recording,
     /// A flight of the log; its mark is its track's.
     Flight,
+    /// A piece of gear.
+    Gear,
+    PackModule,
+    /// The packing list of a route.
+    PackList,
 }
 
 /// Where an entry stands in the synchronisation.
@@ -153,10 +163,11 @@ pub struct Unsynced {
     pub media: u64,
     pub routes: u64,
     pub flights: u64,
-    /// Gear and packing modules changed since the server last had them; as
-    /// they are not synchronised yet, all live ones of the account.
+    /// Live gear, packing modules and packing lists changed since the
+    /// server last had them; lists only while their route lives here.
     pub gear: u64,
     pub modules: u64,
+    pub lists: u64,
 }
 
 /// The ids of the tracks that are synchronised in `scope`, deleted ones included.
@@ -260,6 +271,9 @@ fn entry_table(kind: SyncKind, scope: Scope) -> Entry {
         SyncKind::Route => ("routes", "server_rev", scope.syncs("owner")),
         SyncKind::Recording => ("flight_recordings", "server_rev", scope.syncs("owner")),
         SyncKind::Flight => ("tracks", "synced_rev", synced_flight(scope)),
+        SyncKind::Gear => ("gear", "server_rev", scope.syncs("owner")),
+        SyncKind::PackModule => ("pack_modules", "server_rev", scope.syncs("owner")),
+        SyncKind::PackList => ("pack_lists", "server_rev", scope.syncs("owner")),
     };
     let (time, deleted) = match kind {
         SyncKind::Recording => (recording_time(""), "deleted <> 0"),
@@ -315,7 +329,8 @@ impl Storage {
     /// Entries with local changes, at most `limit`, without those in `skip`,
     /// parents before children: changed recordings first, then flights, then
     /// tracks, deleted ones of these included, then changed media of live
-    /// tracks, then changed routes, deleted ones included, each by time.
+    /// tracks, then changed routes, deleted ones included, then changed gear,
+    /// packing modules and packing lists (see `pack_sync`), each by time.
     /// An entry the server refused at its `rev` as invalid or for a missing
     /// file is left out until it changes again.
     pub fn sync_changed(
@@ -330,6 +345,12 @@ impl Storage {
             (SyncKind::Track, changed_tracks(self.scope)),
             (SyncKind::Media, changed_media(self.scope)),
             (SyncKind::Route, changed_routes(self.scope)),
+            (SyncKind::Gear, changed_entries("gear", self.scope)),
+            (
+                SyncKind::PackModule,
+                changed_entries("pack_modules", self.scope),
+            ),
+            (SyncKind::PackList, changed_lists(self.scope)),
         ] {
             let mut stmt = self.conn.prepare(&sql)?;
             let mut rows = stmt.query([])?;
@@ -907,8 +928,9 @@ impl Storage {
     /// sent count as synchronised and are not sent. These are deleted tracks
     /// and media with `synced_rev` 0, and all media of such tracks. A tour
     /// deleted here before the account was used comes back from another
-    /// device that still has it, instead of being deleted there. No `rev`
-    /// and no time changes. [`StorageError::NoOwner`] without an owner.
+    /// device that still has it, instead of being deleted there. So are
+    /// deleted gear, packing modules and packing lists with `server_rev` 0.
+    /// No `rev` and no time changes. [`StorageError::NoOwner`] without an owner.
     pub fn mark_unsent_deletions_synced(&mut self) -> Result<(), StorageError> {
         self.scope.sync_owner()?;
         let synced = synced_tracks(self.scope);
@@ -937,6 +959,7 @@ impl Storage {
             ),
             [],
         )?;
+        forget_unsent_pack_deletions(&tx, self.scope)?;
         tx.commit()?;
         Ok(())
     }
@@ -959,7 +982,8 @@ impl Storage {
     /// (without a change); a medium deleted on its own keeps its time of
     /// deletion, which only serves to tell these apart. A deleted route or
     /// flight gets it as its time of deletion too (so do the media deleted
-    /// with the flight). Returns how many entries were restamped.
+    /// with the flight), and so does deleted gear, a deleted packing module
+    /// or list. Returns how many entries were restamped.
     pub fn restamp_future(&mut self, now_ms: i64) -> Result<u64, StorageError> {
         let scope = self.scope;
         let limit = now_ms.saturating_add(DAY_MS);
@@ -1002,8 +1026,9 @@ impl Storage {
         )?;
         let routes = restamp_routes(&tx, scope, now_ms, limit)?;
         let flights = restamp_flights(&tx, scope, now_ms, limit)?;
+        let pack = restamp_pack(&tx, scope, now_ms, limit)?;
         tx.commit()?;
-        Ok((tracks + media + routes + flights) as u64)
+        Ok((tracks + media + routes + flights + pack) as u64)
     }
 
     /// State of every synchronised track of the scope (no flights), its media
@@ -1110,7 +1135,12 @@ impl Storage {
                      OR EXISTS (SELECT 1 FROM track_media m WHERE m.id = p.item_id AND m.rev = p.rev)
                      OR EXISTS (SELECT 1 FROM routes r WHERE r.id = p.item_id AND r.rev = p.rev)
                      OR EXISTS (SELECT 1 FROM flight_recordings r
-                         WHERE r.id = p.item_id AND r.rev = p.rev))",
+                         WHERE r.id = p.item_id AND r.rev = p.rev)
+                     OR EXISTS (SELECT 1 FROM gear g WHERE g.id = p.item_id AND g.rev = p.rev)
+                     OR EXISTS (SELECT 1 FROM pack_modules m
+                         WHERE m.id = p.item_id AND m.rev = p.rev)
+                     OR EXISTS (SELECT 1 FROM pack_lists l
+                         WHERE l.id = p.item_id AND l.rev = p.rev))",
                 scope.syncs_item("p.item_id")
             ),
         )?;
@@ -1126,7 +1156,10 @@ impl Storage {
                 + entries(changed_flights(scope))?
                 + entries(changed_tracks(scope))?
                 + entries(changed_media(scope))?
-                + entries(changed_routes(scope))?,
+                + entries(changed_routes(scope))?
+                + entries(changed_entries("gear", scope))?
+                + entries(changed_entries("pack_modules", scope))?
+                + entries(changed_lists(scope))?,
             uploads: files(&uploads(scope))?,
             // Files of deleted entries come back with their entry, see `AppStore::downloads`.
             downloads: files(&format!("{DOWNLOADS} AND {}", live_item(scope, "item_id")))?,
@@ -1143,8 +1176,9 @@ impl Storage {
     /// of theirs is held here and not at the server; a route also while its
     /// plan is here and has no file row yet. A live flight counts while it is
     /// changed, or one of its recordings is changed or has its file here and
-    /// not at the server. Live gear and modules count while changed since the
-    /// server last had them.
+    /// not at the server. Live gear, modules and packing lists count while
+    /// changed since the server last had them, lists only while their route
+    /// lives here.
     pub fn unsynced(&self) -> Result<Unsynced, StorageError> {
         let scope = self.scope;
         let owns = scope.syncs("owner");
@@ -1180,6 +1214,7 @@ impl Storage {
             flights: count(&self.conn, &unsent_flights(scope))?,
             gear: count(&self.conn, &unsent_entries("gear", scope))?,
             modules: count(&self.conn, &unsent_entries("pack_modules", scope))?,
+            lists: count(&self.conn, &unsent_lists(scope))?,
         })
     }
 
@@ -1194,6 +1229,9 @@ impl Storage {
         let entries = format!(
             "item_id IN ({tracks}) OR item_id IN ({media}) OR item_id IN ({routes})
              OR item_id IN (SELECT id FROM flight_recordings WHERE owner = ?1)
+             OR item_id IN (SELECT id FROM gear WHERE owner = ?1)
+             OR item_id IN (SELECT id FROM pack_modules WHERE owner = ?1)
+             OR item_id IN (SELECT id FROM pack_lists WHERE owner = ?1)
              OR (item_id IN (SELECT item_id FROM sync_awaited WHERE owner = ?1)
                  AND item_id NOT IN (SELECT id FROM flight_recordings)
                  AND item_id NOT IN (SELECT item_id FROM sync_awaited

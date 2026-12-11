@@ -13,6 +13,8 @@ import { t, type MessageKey } from "./i18n";
 /** What a tab of "Ausrüstung" needs from the page. */
 export interface GearHost {
   showError(e: unknown): void;
+  /** A notice in the message line. */
+  showMessage(text: string): void;
   confirm(text: string): Promise<boolean>;
   /** Reads the overview again and draws both tabs; after every save and delete. */
   refresh(): Promise<void>;
@@ -37,15 +39,28 @@ export class GearItems {
   private open: OpenForm | null = null;
   /** The category of the last new item, for the next new one; only for this session. */
   private lastCategory: GearCategory = GEAR_CATEGORIES[0];
+  /** The form that closed because its item was deleted elsewhere: its save or delete under way says nothing more. */
+  private closedElsewhere: HTMLFormElement | null = null;
 
   constructor(private readonly host: GearHost) {
     $("gear-add").addEventListener("click", () => this.openForm(null));
   }
 
-  /** Draws the list of `gear`; an open form stays with what was typed, if its item is still there. */
+  /**
+   * Draws the list of `gear`; an open form stays with what was typed, if its
+   * item is still there. If it is not (deleted on another device; one's own
+   * delete closes the form before), the form closes with a notice and the
+   * focus it had goes to "Gegenstand hinzufügen".
+   */
   render(gear: GearView[]): void {
     this.gear = gear;
-    if (this.open?.id != null && !this.gear.some((g) => g.id === this.open?.id)) this.open = null;
+    let vanished: HTMLFormElement | null = null;
+    if (this.open?.id != null && !this.gear.some((g) => g.id === this.open?.id)) {
+      vanished = this.open.form;
+      this.closedElsewhere = vanished;
+      this.open = null;
+    }
+    const hadFocus = vanished !== null && vanished.contains(document.activeElement);
     $("gear-empty").hidden = this.gear.length > 0 || this.open !== null;
     $("gear-new").replaceChildren(...(this.open?.id === null ? [this.open.form] : []));
     const groups = byCategory(this.gear).flatMap(({ category, gear }) => {
@@ -54,6 +69,10 @@ export class GearItems {
       return [make("h2", "zg-group-title", t(`gear.category.${category}`)), list];
     });
     $("gear-list").replaceChildren(...groups);
+    if (vanished) {
+      this.host.showMessage(t("gear.deleted_elsewhere"));
+      if (hadFocus) $("gear-add").focus({ preventScroll: true });
+    }
   }
 
   /** Empties the list and closes the form (account switch). */
@@ -100,22 +119,30 @@ export class GearItems {
   }
 
   private buildForm(gear: GearView | null): HTMLFormElement {
-    return gearForm({
+    const form: HTMLFormElement = gearForm({
       ids: "gear",
       gear,
       category: this.lastCategory,
-      save: (input, inputError) => this.save(gear?.id ?? null, input, inputError),
+      save: (input, inputError) => this.save(gear?.id ?? null, input, inputError, form),
       cancel: () => this.close(),
-      remove: gear ? (remove) => void this.remove(gear, remove) : undefined,
+      remove: gear ? (remove) => void this.remove(gear, remove, form) : undefined,
     });
+    return form;
   }
 
   /** Saves; an input error of the core stays in the form, which stays open. */
-  private async save(id: string | null, input: GearInput, inputError: (key: MessageKey) => void): Promise<void> {
+  private async save(
+    id: string | null,
+    input: GearInput,
+    inputError: (key: MessageKey) => void,
+    form: HTMLFormElement,
+  ): Promise<void> {
     try {
       if (id === null) await pack.addGear(input);
       else await pack.updateGear(id, input);
     } catch (e) {
+      // The form closed meanwhile with the notice that the item is gone.
+      if (this.closedElsewhere === form) return;
       const key = packErrorKey(e);
       if (key) inputError(key);
       else this.host.showError(e);
@@ -126,7 +153,7 @@ export class GearItems {
     await this.host.refresh();
   }
 
-  private async remove(gear: GearView, remove: HTMLButtonElement): Promise<void> {
+  private async remove(gear: GearView, remove: HTMLButtonElement, form: HTMLFormElement): Promise<void> {
     const modules =
       gear.modules === 1
         ? ` ${t("gear.delete.in_module")}`
@@ -139,7 +166,7 @@ export class GearItems {
       await pack.deleteGear(gear.id);
     } catch (e) {
       remove.disabled = false;
-      this.host.showError(e);
+      if (this.closedElsewhere !== form) this.host.showError(e);
       return;
     }
     this.open = null;

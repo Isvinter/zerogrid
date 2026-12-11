@@ -88,6 +88,12 @@ impl AppListener for EventForwarder {
         self.emit(crate::sync::ROUTES_EVENT, crate::sync::routes_event(routes));
     }
 
+    /// As `on_sync_tours`: always for the account the page shows. Nothing to
+    /// name: the pages read gear, modules and the open list again.
+    fn on_sync_pack(&self) {
+        self.emit(crate::sync::PACK_EVENT, ());
+    }
+
     fn on_error(&self, message: &str) {
         eprintln!("error: {message}");
         self.emit("app:error", message.to_owned());

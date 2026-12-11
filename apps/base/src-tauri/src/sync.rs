@@ -1,4 +1,4 @@
-//! Synchronisation of tours, flights and routes in Base: what the page asks of it and what it is
+//! Synchronisation of tours, flights, routes and packing in Base: what the page asks of it and what it is
 //! told. The core runs the rounds by itself; these commands only read its
 //! state or ask for a round now. Base never pauses the core and never says
 //! the connection is metered (`sync_pause`, `sync_set_unmetered` are Trail's).
@@ -51,6 +51,10 @@ pub fn routes_event(routes: &[Uuid]) -> RoutesTaken {
         routes: routes.to_vec(),
     }
 }
+
+/// Sent without content when a round took gear, packing modules or packing
+/// lists from the server: the pages that show them read them again.
+pub const PACK_EVENT: &str = "sync:pack";
 
 /// The phase, the problem of the last round and what is still to do.
 #[tauri::command]
@@ -140,6 +144,7 @@ mod tests {
     fn the_routes_event_names_the_routes() {
         let id = Uuid::from_u128(8);
         assert_eq!(ROUTES_EVENT, "sync:routes");
+        assert_eq!(PACK_EVENT, "sync:pack");
         assert_eq!(
             serde_json::to_value(routes_event(&[id])).unwrap(),
             serde_json::json!({ "routes": [id.to_string()] })

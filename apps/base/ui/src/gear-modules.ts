@@ -62,6 +62,8 @@ interface Pick {
 export class GearModules {
   private overview: PackOverview = { gear: [], modules: [] };
   private open: OpenForm | null = null;
+  /** The form that closed because its module was deleted elsewhere: its save or delete under way says nothing more. */
+  private closedElsewhere: HTMLFormElement | null = null;
 
   constructor(private readonly host: GearHost) {
     $("module-add").addEventListener("click", () => this.openForm(null));
@@ -69,20 +71,36 @@ export class GearModules {
 
   /**
    * Draws the list; an open form stays with what was typed, if its module is
-   * still there, and offers the gear as it is now.
+   * still there, and offers the gear as it is now (a new one also none). A
+   * module deleted on another device (one's own delete closes the form
+   * before) closes its form with a notice; the focus it had goes to "Modul
+   * hinzufügen", or to the tab if that is locked.
    */
   render(overview: PackOverview): void {
     this.overview = overview;
     const { gear, modules } = overview;
-    if (this.open?.id != null && !modules.some((m) => m.id === this.open?.id)) this.open = null;
-    // Without gear there is nothing to put into a new module.
-    if (this.open?.id === null && gear.length === 0) this.open = null;
+    let vanished: HTMLFormElement | null = null;
+    if (this.open?.id != null && !modules.some((m) => m.id === this.open?.id)) {
+      vanished = this.open.form;
+      this.closedElsewhere = vanished;
+      this.open = null;
+    }
+    const hadFocus = vanished !== null && vanished.contains(document.activeElement);
     if (this.open && this.open.gear !== gear) this.open.showGear(gear);
     $<HTMLButtonElement>("module-add").disabled = gear.length === 0;
     $("module-need-gear").hidden = gear.length > 0;
     $("modules-empty").hidden = modules.length > 0 || this.open !== null;
     $("module-new").replaceChildren(...(this.open?.id === null ? [this.open.form] : []));
     $("module-list").replaceChildren(...modules.map((m) => this.row(m)));
+    if (vanished) {
+      this.host.showMessage(t("gear.module.deleted_elsewhere"));
+      if (hadFocus) {
+        const add = $<HTMLButtonElement>("module-add");
+        (add.disabled ? document.querySelector<HTMLElement>('#gear-tabs [data-tab="modules"]') : add)?.focus({
+          preventScroll: true,
+        });
+      }
+    }
   }
 
   /** Empties the list and closes the form (account switch). */
@@ -242,7 +260,7 @@ export class GearModules {
     actions.append(save, cancel);
     if (module) {
       const remove = button("module-delete", t("gear.form.delete"), "danger");
-      remove.addEventListener("click", () => void this.remove(module, remove));
+      remove.addEventListener("click", () => void this.remove(module, remove, form));
       actions.append(remove);
     }
     cancel.addEventListener("click", () => this.close());
@@ -289,7 +307,7 @@ export class GearModules {
         };
       }
       save.disabled = true;
-      void this.save(module?.id ?? null, { name: name.value, conditions, items }, place).finally(
+      void this.save(module?.id ?? null, { name: name.value, conditions, items }, place, form).finally(
         () => (save.disabled = false),
       );
     });
@@ -305,11 +323,18 @@ export class GearModules {
   }
 
   /** Saves; an input error of the core stays in the form, which stays open. */
-  private async save(id: string | null, input: ModuleInput, inputError: (key: MessageKey) => void): Promise<void> {
+  private async save(
+    id: string | null,
+    input: ModuleInput,
+    inputError: (key: MessageKey) => void,
+    form: HTMLFormElement,
+  ): Promise<void> {
     try {
       if (id === null) await pack.addModule(input);
       else await pack.updateModule(id, input);
     } catch (e) {
+      // The form closed meanwhile with the notice that the module is gone.
+      if (this.closedElsewhere === form) return;
       const key = packErrorKey(e);
       if (key) inputError(key);
       else this.host.showError(e);
@@ -319,14 +344,14 @@ export class GearModules {
     await this.host.refresh();
   }
 
-  private async remove(module: ModuleView, remove: HTMLButtonElement): Promise<void> {
+  private async remove(module: ModuleView, remove: HTMLButtonElement, form: HTMLFormElement): Promise<void> {
     if (!(await this.host.confirm(t("gear.module.delete.confirm", { name: module.name })))) return;
     remove.disabled = true;
     try {
       await pack.deleteModule(module.id);
     } catch (e) {
       remove.disabled = false;
-      this.host.showError(e);
+      if (this.closedElsewhere !== form) this.host.showError(e);
       return;
     }
     this.open = null;

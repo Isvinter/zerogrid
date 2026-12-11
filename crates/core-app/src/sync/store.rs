@@ -17,11 +17,12 @@ use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
-    LOGBOOK_FORMAT, MEDIA_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
+    GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT,
+    RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
 };
 use core_sync::items::{
-    FileRef, KIND_FLIGHT, KIND_MEDIA, KIND_RECORDING, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC,
-    ROLE_PLAN, ROLE_POINTS, ServerItem, sha_hex,
+    FileRef, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_RECORDING,
+    KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC, ROLE_PLAN, ROLE_POINTS, ServerItem, sha_hex,
 };
 use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
@@ -34,7 +35,7 @@ use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use super::route::{self, route_plan_file};
-use super::{flight, recording, richer};
+use super::{flight, pack, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::flights::files as originals;
 use crate::media::{is_media_path, remove_media_files_named};
@@ -137,6 +138,9 @@ impl AppStore {
             KIND_ROUTE => Some(SyncKind::Route),
             KIND_RECORDING if self.flights => Some(SyncKind::Recording),
             KIND_FLIGHT if self.flights => Some(SyncKind::Flight),
+            KIND_GEAR => Some(SyncKind::Gear),
+            KIND_PACK_MODULE => Some(SyncKind::PackModule),
+            KIND_PACK_LIST => Some(SyncKind::PackList),
             _ => None,
         }
     }
@@ -144,7 +148,12 @@ impl AppStore {
     /// Whether changed entries of `kind` are sent from here.
     fn sends(&self, kind: SyncKind) -> bool {
         match kind {
-            SyncKind::Track | SyncKind::Media | SyncKind::Route => true,
+            SyncKind::Track
+            | SyncKind::Media
+            | SyncKind::Route
+            | SyncKind::Gear
+            | SyncKind::PackModule
+            | SyncKind::PackList => true,
             SyncKind::Recording | SyncKind::Flight => self.flights,
         }
     }
@@ -636,6 +645,9 @@ impl Store for AppStore {
             SyncKind::Route => ROUTE_FORMAT,
             SyncKind::Recording => RECORDING_FORMAT,
             SyncKind::Flight => LOGBOOK_FORMAT,
+            SyncKind::Gear => GEAR_FORMAT,
+            SyncKind::PackModule => PACK_MODULE_FORMAT,
+            SyncKind::PackList => PACK_LIST_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -683,6 +695,9 @@ impl Store for AppStore {
             SyncKind::Route => route::take_route(&mut inner.storage, &cx, remote, mark),
             SyncKind::Recording => recording::take_recording(&mut inner.storage, &cx, remote, mark),
             SyncKind::Flight => flight::take_flight(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Gear => pack::take_gear(&mut inner.storage, &cx, remote, mark),
+            SyncKind::PackModule => pack::take_pack_module(&mut inner.storage, &cx, remote, mark),
+            SyncKind::PackList => pack::take_pack_list(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
             took,

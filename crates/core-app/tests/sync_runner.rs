@@ -20,6 +20,7 @@ use core_app::{
     SyncState, SyncStatus,
 };
 use core_location::{Fix, SourceStatus};
+use core_pack::{Category, GearInput};
 use core_routing::{Profile, RouteOptions};
 use core_storage::{MediaKind, MediaSource, Scope, Storage, TrackState};
 use core_sync::client::AccountClient;
@@ -78,6 +79,8 @@ struct HeardState {
     tours: Vec<Uuid>,
     /// Each call of `on_sync_routes`.
     routes: Vec<Vec<Uuid>>,
+    /// How often `on_sync_pack` was called.
+    pack: usize,
     /// `on_sync` stops (and with it the round) at the first status this holds for.
     stop_at: Option<StopAt>,
     stopped: bool,
@@ -108,6 +111,10 @@ impl Heard {
 
     fn routes(&self) -> Vec<Vec<Uuid>> {
         self.state().routes.clone()
+    }
+
+    fn pack(&self) -> usize {
+        self.state().pack
     }
 
     fn stop_when(&self, at: impl Fn(&SyncStatus) -> bool + Send + 'static) {
@@ -162,6 +169,10 @@ impl AppListener for Heard {
 
     fn on_sync_routes(&self, routes: &[Uuid]) {
         self.state().routes.push(routes.to_vec());
+    }
+
+    fn on_sync_pack(&self) {
+        self.state().pack += 1;
     }
 }
 
@@ -1255,6 +1266,52 @@ fn routes_are_told_after_a_round() {
         vec![vec![route]],
         "alex's routes told while kim is open"
     );
+}
+
+#[test]
+fn the_listener_hears_of_taken_pack_entries() {
+    let world = World::new("told-pack");
+    world.add_user("alex");
+    let heard = heard();
+    let base = world.app("base", AppKind::Base, &heard);
+    quick(&base);
+    sign_in(&base, "alex", "Base");
+    wait_until("the first round", || idle(&base));
+
+    let trail = world.app("trail", AppKind::Trail, &self::heard());
+    quick(&trail);
+    trail.sync_resume();
+    sign_in(&trail, "alex", "Trail");
+    let mut jacket = GearInput {
+        name: "Regenjacke".into(),
+        category: Category::Clothing,
+        weight_g: Some(310),
+        worn: false,
+    };
+    let gear = trail.add_gear(jacket.clone()).unwrap();
+    wait_until("the gear at the server", || {
+        world.item("alex", gear).is_some()
+    });
+
+    // Taken: told once.
+    next_round(&base, &heard);
+    wait_until("told of the gear", || heard.pack() == 1);
+    assert_eq!(base.pack_overview().unwrap().gear[0].gear.id, gear);
+    // A round that takes nothing tells nothing.
+    next_round(&base, &heard);
+    next_round(&base, &heard);
+    assert_eq!(heard.pack(), 1);
+
+    jacket.weight_g = Some(420);
+    trail.update_gear(gear, jacket).unwrap();
+    wait_until("the new weight at the server", || {
+        world.item("alex", gear).unwrap().data["weight_g"] == 420
+    });
+    next_round(&base, &heard);
+    wait_until("told of the change", || heard.pack() == 2);
+    next_round(&base, &heard);
+    assert_eq!(heard.pack(), 2);
+    assert!(heard.routes().is_empty());
 }
 
 #[test]
