@@ -369,6 +369,40 @@ Vom Nutzer nicht ausdrücklich entschieden:
     sind, lädt sein Gerät sie trotzdem noch hoch, damit der Empfänger sie bekommt. (Aus der
     Gegenprüfung.)
 
+## Beim Bauen von Meilenstein 1 ergänzt
+
+Was beim Bauen anders oder genauer entschieden wurde als oben:
+
+1. Der Lesestand hat eine eigene, abgeleitete Kennung je Konto und Gespräch, nicht die des
+   Gesprächs – sonst stießen zwei Konten im selben Base zusammen.
+2. Die Zeit einer Löschung liegt immer nach der Nachricht, die eines Lesestands immer nach dem
+   vorigen. Kommt vom Server ein niedrigerer Lesestand, geht der höhere von hier wieder hinauf.
+3. Der Server prüft den Fragenden nach einer wartenden Anfrage noch einmal und weckt wartende
+   Anfragen beim Beenden. Das Wecken nach einem Abgeben oder einer fertigen Datei geschieht auch,
+   wenn das abgebende Gerät vorher auflegt.
+4. Der Wächter gibt nie auf: Eine schnelle leere Antwort, ein Fehler oder eine Meldung, aus der
+   keine Runde etwas holt, führen zu wachsenden Pausen (5 s bis 5 min). Abmelden verwirft eine
+   offene Anfrage.
+5. Ein abgelehnter Lesestand mit einer Uhr in der Zukunft bekommt die Zeit von jetzt; jede andere
+   Ablehnung wird erst nach der nächsten Änderung wieder gesendet.
+6. Das Ereignis heißt `sync:messages` (wie die anderen mit Doppelpunkt).
+7. Base sendet Nachrichten nur an einen Server, der in seinem Status `messages` meldet.
+8. In Base: Entwürfe bleiben je Gespräch; eine nie gesendete Nachricht wird ohne Rückfrage
+   gelöscht; unter dem Feld steht der Hinweis zu Enter und Umschalt+Enter; in der Leiste heißt der
+   Bereich „Nachr.“.
+9. Eine abgelehnte Nachricht meldet die Runde wie eine geholte (`sync:messages`); sonst stünde sie
+   in Base als „wartend“ da, bis etwas anderes ankommt (im Selbsttest gefunden).
+10. Der Server lehnt nur die erste Nachricht an ein gesperrtes Konto ab (`no_recipient`); in einem
+    bestehenden Gespräch bekommt ein gesperrtes Konto bloß keine Kopie, und die Nachricht gilt als
+    gesendet. Der Selbsttest prüft „Empfänger nicht erreichbar“ deshalb mit einem dritten Konto.
+11. „Unterhaltung leeren“ nimmt das Gespräch auch aus der Liste, weil keine Nachricht mehr darin
+    ist; schreibt der andere wieder, steht es neu da.
+12. Der Selbsttest `OUTDOOR_SELFTEST_MESSAGES` startet seinen Testserver selbst (das
+    `zerogrid-server` neben Base, im Datenordner des Tests, auf einem freien Port von
+    `127.0.0.1`). Dass der Lesestand beim zweiten Gerät desselben Kontos ankommt, prüft er nicht
+    (sein zweites Gerät gehört zu einem anderen Konto); das deckt der Test
+    `read_marks_travel_between_own_devices` im Kern ab.
+
 ## Offene Punkte für später
 
 - Gruppen; „für alle löschen“; Weckruf für Android.
