@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const { weight, parseGrams, parseWhole, byCategory, conditionParts, missingShown } = await import("../src/gear-logic.ts");
+
+test("parseGrams reads digits with blanks at the edge only", () => {
+  assert.equal(parseGrams(""), null);
+  assert.equal(parseGrams("  "), null);
+  assert.equal(parseGrams(" 310 "), 310);
+  assert.equal(parseGrams("0"), 0);
+  for (const bad of ["1,2", "1.2", "1,2 kg", "-5", "12g", "1e3", "1 2"]) {
+    assert.equal(parseGrams(bad), "invalid", bad);
+  }
+});
+
+test("parseWhole follows the same rule as parseGrams", () => {
+  assert.equal(parseWhole(""), null);
+  assert.equal(parseWhole("  "), null);
+  assert.equal(parseWhole(" 2000 "), 2000);
+  assert.equal(parseWhole("0"), 0);
+  for (const bad of ["1,2", "1.2", "-5", "12m", "1e3"]) {
+    assert.equal(parseWhole(bad), "invalid", bad);
+  }
+});
+
+test("byCategory groups in category order and leaves empty ones out", () => {
+  const gear = [
+    { n: 1, category: "tech" },
+    { n: 2, category: "clothing" },
+    { n: 3, category: "tech" },
+    { n: 4, category: "other" },
+  ];
+  const groups = byCategory(gear);
+  assert.deepEqual(
+    groups.map((g) => g.category),
+    ["clothing", "tech", "other"],
+  );
+  assert.deepEqual(
+    groups[1].gear.map((g) => g.n),
+    [1, 3],
+  );
+  assert.deepEqual(byCategory([]), []);
+});
+
+test("conditionParts", () => {
+  const none = { sports: [], duration: "any", min_ele_m: null, manual_only: false };
+  assert.deepEqual(conditionParts(none), [{ key: "gear.condition.always" }]);
+  assert.deepEqual(conditionParts({ ...none, sports: ["mtb"], manual_only: true }), [{ key: "gear.condition.manual" }]);
+  assert.deepEqual(conditionParts({ sports: ["mtb"], duration: "tent", min_ele_m: 2000, manual_only: false }), [
+    { key: "gear.sport.mtb" },
+    { key: "gear.condition.tent" },
+    { key: "gear.condition.elevation", value: "2000" },
+  ]);
+  assert.deepEqual(conditionParts({ ...none, sports: ["hike", "road_bike"], duration: "multi_day" }), [
+    { key: "gear.sport.road_bike" },
+    { key: "gear.sport.hike" },
+    { key: "gear.condition.multi_day" },
+  ]);
+});
+
+test("missingShown", () => {
+  assert.deepEqual(missingShown(["a", "b", "c", "d", "e"], 3), { names: ["a", "b", "c"], more: 2 });
+  assert.deepEqual(missingShown(["a", "b"], 3), { names: ["a", "b"], more: 0 });
+});
+
+test("weight", () => {
+  assert.equal(weight(0), "0 g");
+  assert.equal(weight(310), "310 g");
+  assert.equal(weight(999), "999 g");
+  assert.equal(weight(1000), "1,0 kg");
+  assert.equal(weight(7449), "7,4 kg");
+  assert.equal(weight(7450), "7,5 kg");
+});

@@ -184,19 +184,8 @@ export type GearCategory =
   | "overnight"
   | "food"
   | "other";
-export const GEAR_CATEGORIES: GearCategory[] = [
-  "clothing",
-  "shoes",
-  "safety",
-  "sport_gear",
-  "tools",
-  "tech",
-  "overnight",
-  "food",
-  "other",
-];
+export { GEAR_CATEGORIES, PACK_SPORTS } from "./gear-logic";
 export type PackSport = "road_bike" | "trekking" | "mtb" | "longboard" | "hike" | "ski_tour";
-export const PACK_SPORTS: PackSport[] = ["road_bike", "trekking", "mtb", "longboard", "hike", "ski_tour"];
 export type DurationCondition = "any" | "multi_day" | "tent";
 export interface GearInput {
   name: string;
