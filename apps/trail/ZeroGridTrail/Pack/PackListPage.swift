@@ -23,6 +23,12 @@ struct PackListPage: View {
             }
             .navigationTitle(pack.openRoute?.name ?? "")
             .navigationBarTitleDisplayMode(.inline)
+            // Pulling reads the list again, also after a read that failed and left only the message.
+            .refreshable {
+                await MainActor.run {
+                    if let route = pack.openRoute { pack.open(route: route.id, name: route.name) }
+                }
+            }
             .toolbar {
                 // A read runs: shown in the bar, so that the list below does not move.
                 ToolbarItem(placement: .cancellationAction) {
@@ -376,6 +382,8 @@ struct PackAddPage: View {
             }
             .navigationTitle(PackTexts.addGear)
             .navigationBarTitleDisplayMode(.inline)
+            // Scrolling lets the keyboard of the count go: the gear below it comes into reach.
+            .scrollDismissesKeyboard(.immediately)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(PackTexts.addClose) { dismiss() }

@@ -179,6 +179,8 @@ struct ModuleForm: View {
                     }
                 }
             }
+            // Scrolling lets the keyboard go: the gear below it comes into reach.
+            .scrollDismissesKeyboard(.immediately)
             .confirmationDialog(
                 PackTexts.deleteModuleQuestion(storedName), isPresented: $askingDelete, titleVisibility: .visible
             ) {

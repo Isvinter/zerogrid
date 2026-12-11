@@ -84,9 +84,16 @@ final class PackUITests: XCTestCase {
         XCTAssertTrue(add.isEnabled)
         add.tap()
         app.type("MTB", into: "module-name")
-        XCTAssertTrue(app.staticTexts["module-always"].exists, "no condition yet")
-        app.flip(app.switches["module-sport-mtb"])
-        XCTAssertTrue(app.staticTexts["module-always"].waitForNonExistence(timeout: 5))
+        app.dismissKeyboard()
+        // No condition yet: the hint stands below "nur von Hand anhaken".
+        let always = app.staticTexts["module-always"]
+        app.reveal(always)
+        let mtbSport = app.switches["module-sport-mtb"]
+        app.reveal(mtbSport, towardTop: true)
+        app.flip(mtbSport)
+        XCTAssertEqual(mtbSport.value as? String, "1", "MTB is a condition now")
+        app.reveal(app.switches["module-manual"])
+        XCTAssertFalse(always.exists, "a condition: not in every list")
         app.pickInModule("Helm")
         app.pickInModule("Pumpe")
         app.buttons["module-save"].tap()
@@ -143,9 +150,9 @@ final class PackUITests: XCTestCase {
         let pump = app.packItem("Pumpe")
         let pumpId = String(pump.identifier.dropFirst("pack-item-".count))
         pump.swipeLeft()
-        let strike = app.buttons["pack-strike-\(pumpId)"]
+        // Swipe actions are UIKit's contextual actions: found by their label, not by an identifier.
+        let strike = app.buttons["Streichen"]
         XCTAssertTrue(strike.waitForExistence(timeout: 5))
-        XCTAssertEqual(strike.label, "Streichen")
         strike.tap()
         app.waitForCount(items, 1)
         app.waitForLabel(progress, "1 von 1 gepackt")
@@ -166,10 +173,11 @@ final class PackUITests: XCTestCase {
         let count = app.textFields["pack-add-count"]
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         app.type("2", into: "pack-add-count", replacing: 1)
+        app.dismissKeyboard()
         let tent = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'pack-add-' AND label CONTAINS 'Zelt'")
         ).firstMatch
-        XCTAssertTrue(tent.waitForExistence(timeout: 5))
+        app.reveal(tent)
         tent.tap()
         // Added: the tent is no longer offered.
         XCTAssertTrue(tent.waitForNonExistence(timeout: 5))
@@ -252,6 +260,31 @@ private extension XCUIApplication {
         field.typeText(text)
     }
 
+    /// Lets the keyboard go, if it is up: a short drag in the list (the forms dismiss the
+    /// keyboard when their list is scrolled). A text field's keyboard covers the lower half.
+    /// Upward, so that a list standing at its top does not pull its sheet down.
+    func dismissKeyboard(file: StaticString = #filePath, line: UInt = #line) {
+        guard keyboards.firstMatch.exists else { return }
+        coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)))
+        XCTAssertTrue(keyboards.firstMatch.waitForNonExistence(timeout: 5), "keyboard gone", file: file, line: line)
+    }
+
+    /// Scrolls the page in front until `element` exists and stands on the screen: a list
+    /// makes no cells for rows outside its visible part. Toward the end of the list, or
+    /// back toward its top.
+    func reveal(
+        _ element: XCUIElement, towardTop: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let onScreen = { element.exists && self.frame.contains(element.frame) && element.isHittable }
+        let (from, to) = towardTop ? (0.45, 0.7) : (0.7, 0.45)
+        for _ in 0..<8 where !onScreen() {
+            coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+        }
+        XCTAssertTrue(onScreen(), "\(element) on the screen", file: file, line: line)
+    }
+
     /// Flips a toggle by its switch, at the right end of the row: a tap on the
     /// middle of a row in a list hits its label, which does nothing.
     func flip(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -264,7 +297,8 @@ private extension XCUIApplication {
         let pick = buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'module-pick-' AND label == %@", name)
         ).firstMatch
-        XCTAssertTrue(pick.waitForExistence(timeout: 5), "pick \(name)", file: file, line: line)
+        dismissKeyboard(file: file, line: line)
+        reveal(pick, file: file, line: line)
         pick.tap()
         XCTAssertTrue(pick.isSelected, "picked \(name)", file: file, line: line)
     }

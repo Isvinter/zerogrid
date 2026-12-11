@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// The category a new piece of gear starts with: the one chosen last, for
-/// this run of the app (as Base keeps it for its session).
+/// this run of the app (as Base keeps it for its session). Read and written
+/// on the main thread only.
+@MainActor
 enum GearMemory {
     static var lastCategory = PackTexts.categories.first?.id ?? "other"
 }
@@ -122,13 +124,17 @@ struct GearForm: View {
     @State private var askingDelete = false
     /// Saved or deleted here, so the form goes: the piece missing from the overview is no news then.
     @State private var leaving = false
+    /// A new piece took the category chosen last (on the main thread, at the first appearance).
+    @State private var rememberedCategory = false
 
     init(pack: PackController, id: String?, gear: PackGear?, created: ((String) -> Void)? = nil) {
         self.pack = pack
         self.id = id
         self.created = created
         _name = State(initialValue: gear?.name ?? "")
-        _category = State(initialValue: gear?.category ?? GearMemory.lastCategory)
+        // A new piece: the category chosen last is set when the form appears (`GearMemory` is
+        // of the main actor, which a view's `init` is not on every SDK).
+        _category = State(initialValue: gear?.category ?? PackTexts.categories.first?.id ?? "other")
         _weight = State(initialValue: gear?.weightG.map { String($0) } ?? "")
         _worn = State(initialValue: gear?.worn ?? false)
     }
@@ -180,6 +186,8 @@ struct GearForm: View {
                     }
                 }
             }
+            // Scrolling lets the keyboard go: the rows below it come into reach.
+            .scrollDismissesKeyboard(.immediately)
             .confirmationDialog(question, isPresented: $askingDelete, titleVisibility: .visible) {
                 Button(PackTexts.delete, role: .destructive) { delete() }
                     .accessibilityIdentifier("gear-delete-confirm")
@@ -200,6 +208,10 @@ struct GearForm: View {
             }
         }
         .onAppear {
+            if id == nil && !rememberedCategory {
+                rememberedCategory = true
+                category = GearMemory.lastCategory
+            }
             if let ids = pack.overview?.gear.map({ $0.id }) { follow(ids) }
         }
         .onChange(of: pack.overview?.gear.map { $0.id }) { ids in
