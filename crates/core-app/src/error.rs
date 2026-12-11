@@ -139,6 +139,13 @@ pub enum AppError {
     /// neither shown nor changed, only deleted.
     #[error("the packing list was written by a newer version or is damaged")]
     PackListUnreadable,
+    /// A message needs 1 to 4000 characters once spaces at both ends are
+    /// left out; nothing was stored.
+    #[error("a message needs 1 to 4000 characters")]
+    MessageText,
+    /// Messages go only to a contact the server lists; nothing was stored.
+    #[error("no such contact")]
+    NoSuchContact,
 }
 
 impl AppError {
@@ -209,6 +216,8 @@ impl AppError {
             AppError::NotFetchedYet => "not_fetched_yet",
             AppError::Pack(e) => e.code(),
             AppError::PackListUnreadable => "pack_list_unreadable",
+            AppError::MessageText => "message_text",
+            AppError::NoSuchContact => "no_such_contact",
         }
     }
 }

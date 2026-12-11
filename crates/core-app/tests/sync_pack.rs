@@ -402,7 +402,7 @@ fn what_existed_before_level_four_goes_up_once() {
     let report = world.round(&world.b);
     assert_eq!(report.pushed, 2, "{report:?}");
     let account = world.b_storage().account(world.user).unwrap().unwrap();
-    assert_eq!(account.sync_level, 4);
+    assert_eq!(account.sync_level, 5);
     assert!(world.server_item(kept).is_some());
     assert!(world.server_item(module).is_some());
     assert_eq!(world.server_item(gone), None);

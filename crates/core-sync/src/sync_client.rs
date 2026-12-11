@@ -22,7 +22,7 @@ use crate::error::SyncError;
 use crate::items::sha_hex;
 use crate::items::{BeginFile, Changes, FileState, Item, PushItems, PushOutcome, PushResult};
 use crate::text::normalize_address;
-use crate::wire::{API, ErrorBody, Status, code};
+use crate::wire::{API, Contact, ErrorBody, Status, code};
 
 /// Size of the pieces a file is sent in.
 pub const UPLOAD_CHUNK: usize = 4 << 20;
@@ -89,6 +89,11 @@ impl SyncClient {
         } else {
             Err(SyncError::Unsupported)
         }
+    }
+
+    /// The other accounts of the server that can be written to, by name.
+    pub fn contacts(&self) -> Result<Vec<Contact>, SyncError> {
+        self.json("GET", "api/v1/users", Payload::Empty, false)
     }
 
     /// One page of the changes after `since`; the caller goes on with `next`

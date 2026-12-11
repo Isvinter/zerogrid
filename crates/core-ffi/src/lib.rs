@@ -238,7 +238,9 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishVersionBlocked
         | AppError::NotFetchedYet
         | AppError::Pack(_)
-        | AppError::PackListUnreadable => e.code(),
+        | AppError::PackListUnreadable
+        | AppError::MessageText
+        | AppError::NoSuchContact => e.code(),
     }
 }
 

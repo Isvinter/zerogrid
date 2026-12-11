@@ -1,14 +1,16 @@
-//! Synchronisation of tours, saved routes, gear, packing modules and lists
-//! and (Base) flight recordings and the flight log with the server of the
-//! account: the store a round of `core_sync` works on (`store.rs`; routes in
-//! `route.rs`, recordings in `recording.rs`, the flight log in `flight.rs`,
-//! gear, modules and lists in `pack.rs`), the
+//! Synchronisation of tours, saved routes, gear, packing modules and lists,
+//! messages and read marks and (Base) flight recordings and the flight log
+//! with the server of the account: the store a round of `core_sync` works on
+//! (`store.rs`; routes in `route.rs`, recordings in `recording.rs`, the
+//! flight log in `flight.rs`, gear, modules and lists in `pack.rs`, messages,
+//! read marks and contacts in `message.rs`), the
 //! thread that runs the rounds by itself (`runner.rs`), what the app tells of
 //! it (`status.rs`), and removing an account from the device (`remove.rs`).
 
 mod entry;
 mod files;
 mod flight;
+mod message;
 mod pack;
 mod recording;
 mod remove;
@@ -36,6 +38,7 @@ use core_sync::sync_client::SyncClient;
 use core_sync::wire::AppKind;
 use uuid::Uuid;
 
+pub(crate) use message::ChatMemo;
 pub(crate) use runner::Runner;
 pub use runner::SyncTiming;
 use runner::{Outcome, Then};
@@ -48,8 +51,8 @@ use crate::app::{Shared, now_ms};
 use crate::{App, AppError};
 
 /// What this version synchronises: 1 tours, 2 also routes, 3 also flights,
-/// 4 also gear, packing modules and lists.
-pub(crate) const SYNC_LEVEL: u32 = 4;
+/// 4 also gear, packing modules and lists, 5 also messages.
+pub(crate) const SYNC_LEVEL: u32 = 5;
 
 /// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
 const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
@@ -262,15 +265,25 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
             publish(shared, true);
         }
     };
+    let mut contacts = false;
     let result = SyncClient::new(&ready.server, &ready.token)
         .map_err(RoundError::from)
-        .and_then(|client| run_round(&client, &mut store, policy, cancel, &mut progress));
+        .and_then(|client| {
+            contacts = message::before_round(shared, user, &client, &mut store, None);
+            run_round(&client, &mut store, policy, cancel, &mut progress)
+        });
     // Also after a round that failed later on.
+    message::after_round(shared, user, &mut store);
     let arrived = store.take_arrived_recordings();
     let flights = recording::settle_arrived(shared, user, &arrived, store.take_released());
     let mut outcome = match result {
         Ok(report) => {
-            let arrived = (store.take_arrived(), store.take_arrived_routes());
+            let arrived = Arrived {
+                tours: store.take_arrived(),
+                routes: store.take_arrived_routes(),
+                chats: store.take_chats(),
+                contacts,
+            };
             finished(shared, user, &report, arrived)
         }
         Err(RoundError::Sync(SyncError::Cancelled)) => {
@@ -296,16 +309,23 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     outcome
 }
 
-/// A round that went well: when, which tours and routes it took and whether
-/// it took gear, packing modules or lists;
-/// `arrived`: the tours and the routes whose files arrived.
-fn finished(
-    shared: &Shared,
-    user: Uuid,
-    report: &Report,
-    arrived: (Vec<Uuid>, Vec<Uuid>),
-) -> Outcome {
-    let (tours, routes, pack) = {
+/// What a round that went well brought besides the entries it took.
+struct Arrived {
+    /// The tours whose files arrived.
+    tours: Vec<Uuid>,
+    /// The routes whose plan arrived.
+    routes: Vec<Uuid>,
+    /// The conversations whose messages or read marks it took.
+    chats: Vec<Uuid>,
+    /// Whether the contacts changed before it.
+    contacts: bool,
+}
+
+/// A round that went well: when, which tours and routes it took, whether it
+/// took gear, packing modules or lists, and the conversations it took.
+fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> Outcome {
+    let messages = (!arrived.chats.is_empty() || arrived.contacts).then_some(arrived.chats);
+    let (tours, routes, pack, messages) = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
         inner.act_as(Scope::Owner(user));
@@ -316,11 +336,12 @@ fn finished(
         let _ = inner.storage.set_account_synced_at(user, now_ms());
         match open {
             true => (
-                tours_of(&inner.storage, report, arrived.0),
-                routes_of(report, arrived.1),
+                tours_of(&inner.storage, report, arrived.tours),
+                routes_of(report, arrived.routes),
                 took_pack(report),
+                messages,
             ),
-            false => (Vec::new(), Vec::new(), false),
+            false => (Vec::new(), Vec::new(), false, None),
         }
     };
     let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
@@ -329,6 +350,7 @@ fn finished(
         tours,
         routes,
         pack,
+        messages,
         ..Outcome::new(SyncPhase::Idle, problem, Then::Done)
     }
 }
@@ -387,12 +409,14 @@ fn drop_access(shared: &Shared, user: Uuid, token: &str) {
 
 /// One round for the account `user` with its stored access, whoever is
 /// signed in and wherever the runner is; files above `max_file_bytes` count
-/// as too large. See [`crate::testing`].
+/// as too large; `delivers`, if given, says whether the server delivers
+/// messages instead of asking it. See [`crate::testing`].
 pub(crate) fn round_by_hand(
     app: &App,
     user: Uuid,
     policy: Policy,
     max_file_bytes: u64,
+    delivers: Option<bool>,
 ) -> Result<Report, RoundError> {
     let (row, kind) = {
         let inner = app.shared.inner();
@@ -410,9 +434,11 @@ pub(crate) fn round_by_hand(
         store = store.with_flights();
     }
     store.before_round()?;
+    message::before_round(&app.shared, user, &client, &mut store, delivers);
     let cancel = AtomicBool::new(false);
     let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {});
     // Settled as by the runner, also after a round that failed later on.
+    message::after_round(&app.shared, user, &mut store);
     let arrived = store.take_arrived_recordings();
     recording::settle_arrived(&app.shared, user, &arrived, store.take_released());
     let report = report?;
@@ -435,4 +461,85 @@ pub(crate) fn take_asked(app: &App) -> bool {
 /// Tests: other waiting times.
 pub(crate) fn set_timing(app: &App, timing: SyncTiming) {
     app.shared.sync.set_timing(timing);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use core_location::{Fix, SourceStatus};
+    use core_sync::store::MAX_FILE_BYTES;
+    use zerogrid_server::Config;
+    use zerogrid_server::testing::spawn;
+
+    use super::*;
+    use crate::{AppListener, MessageState, RecordingStatus, SignIn};
+
+    struct Quiet;
+
+    impl AppListener for Quiet {
+        fn on_position(&self, _: &Fix) {}
+        fn on_recording(&self, _: &RecordingStatus) {}
+        fn on_source_status(&self, _: &SourceStatus) {}
+        fn on_error(&self, _: &str) {}
+    }
+
+    fn clock_ms() -> i64 {
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        i64::try_from(elapsed.as_millis()).unwrap()
+    }
+
+    #[test]
+    fn nothing_is_sent_to_a_server_without_messages() {
+        let dir =
+            std::env::temp_dir().join(format!("core-app-unit-{}-no-messages", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        let server = spawn(Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            library: dir.join("server/library"),
+            upload_key: zerogrid_server::new_key().unwrap(),
+            keep_old_hours: 24,
+            min_free_mb: 0,
+            data: Some(dir.join("server/data")),
+            public_url: None,
+        })
+        .unwrap();
+        let accounts = server.accounts().unwrap();
+        let code = accounts.add_user("alex", "Alex", clock_ms()).unwrap();
+        accounts.add_user("kim", "Kim", clock_ms()).unwrap();
+        let app = App::open(&dir.join("app/app.sqlite"), Arc::new(Quiet)).unwrap();
+        set_manual(&app, true);
+        app.set_account_server(&server.url).unwrap();
+        let way = SignIn::Invite {
+            code,
+            password: "correct horse".into(),
+        };
+        let alex = app.sign_in(way, "Base", true).unwrap().user_id;
+        let policy = Policy { large_files: true };
+        round_by_hand(&app, alex, policy, MAX_FILE_BYTES, None).unwrap();
+        let kim = app.contacts().unwrap()[0].id;
+        let id = app.send_message(kim, "Hallo").unwrap();
+
+        // A server that does not say it delivers messages gets none.
+        let start = server.log_lines().len();
+        let report = round_by_hand(&app, alex, policy, MAX_FILE_BYTES, Some(false)).unwrap();
+        assert_eq!(report.pushed, 0, "{report:?}");
+        let requests = &server.log_lines()[start..];
+        assert!(
+            requests
+                .iter()
+                .all(|l| !l.contains("POST /api/v1/sync/items"))
+        );
+        assert_eq!(
+            app.chat_messages(kim).unwrap()[0].state,
+            MessageState::Pending
+        );
+
+        let report = round_by_hand(&app, alex, policy, MAX_FILE_BYTES, None).unwrap();
+        assert_eq!(report.pushed, 1, "{report:?}");
+        assert_eq!(app.chat_messages(kim).unwrap()[0].id, id);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

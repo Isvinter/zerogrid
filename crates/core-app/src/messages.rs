@@ -1,0 +1,257 @@
+//! Messages between the users of a server: contacts, conversations and their
+//! messages of the open account, as `core-storage` keeps them and the
+//! synchronisation carries them (see `sync/message.rs`).
+//!
+//! A conversation is named by the other member, `peer`; its id is derived
+//! from both (`core_sync::chat::chat_id`). Every read and write goes through
+//! the scope of the storage: signed out there is nothing to read, and
+//! writing fails. The order and "unread" follow the server's time; the time
+//! shown is the time of writing.
+
+use std::collections::HashMap;
+
+use core_storage::{MessageRow, NewMessage, Scope, Storage};
+use core_sync::chat::{chat_id, chat_state_id, text_ok};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::AppError;
+use crate::app::{App, now_ms};
+
+/// Someone of the server the account can write to, or could once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Contact {
+    pub id: Uuid,
+    pub name: String,
+    /// The server lists them still; only then can a message go to them.
+    pub listed: bool,
+}
+
+/// A conversation as the list of conversations shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChatSummary {
+    /// The other member.
+    pub peer: Uuid,
+    /// Their name among the contacts; empty if they are none of them.
+    pub name: String,
+    pub last_text: String,
+    /// When the last message was written.
+    pub last_at_ms: i64,
+    pub last_from_me: bool,
+    pub unread: u32,
+}
+
+/// Where a message stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MessageState {
+    /// The server has it: one of others, or one's own with the server's time.
+    Sent,
+    /// One's own, not accepted by the server yet.
+    Pending,
+    /// One's own, refused by the server; it is not sent again unless retried.
+    Failed { reason: String },
+}
+
+/// A message of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MessageView {
+    pub id: Uuid,
+    pub from_me: bool,
+    pub text: String,
+    /// When it was written, as the time shown.
+    pub sent_at_ms: i64,
+    pub state: MessageState,
+}
+
+/// The account open in `storage`, if any.
+fn owner(storage: &Storage) -> Option<Uuid> {
+    match storage.scope() {
+        Scope::Owner(user) => Some(user),
+        Scope::Unowned | Scope::Nobody => None,
+    }
+}
+
+fn owner_or_error(storage: &Storage) -> Result<Uuid, AppError> {
+    owner(storage).ok_or(AppError::NotSignedIn)
+}
+
+fn state_of(me: Uuid, row: &MessageRow) -> MessageState {
+    match (row.sender == me, row.server_at_ms, &row.problem) {
+        (false, _, _) | (true, Some(_), _) => MessageState::Sent,
+        (true, None, Some(reason)) => MessageState::Failed {
+            reason: reason.clone(),
+        },
+        (true, None, None) => MessageState::Pending,
+    }
+}
+
+impl App {
+    /// The contacts of the open account, by name.
+    pub fn contacts(&self) -> Result<Vec<Contact>, AppError> {
+        let rows = self.shared.inner().storage.contacts()?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Contact {
+                id: row.id,
+                name: row.display,
+                listed: row.listed,
+            })
+            .collect())
+    }
+
+    /// The conversations of the open account, the one with the latest
+    /// message first.
+    pub fn chats(&self) -> Result<Vec<ChatSummary>, AppError> {
+        let inner = self.shared.inner();
+        let Some(me) = owner(&inner.storage) else {
+            return Ok(Vec::new());
+        };
+        let chats = inner.storage.chats()?;
+        let names: HashMap<Uuid, String> = inner
+            .storage
+            .contacts()?
+            .into_iter()
+            .map(|row| (row.id, row.display))
+            .collect();
+        drop(inner);
+        Ok(chats
+            .into_iter()
+            .map(|chat| ChatSummary {
+                peer: chat.peer,
+                name: names.get(&chat.peer).cloned().unwrap_or_default(),
+                last_text: chat.last.text,
+                last_at_ms: chat.last.sent_at_ms,
+                last_from_me: chat.last.sender == me,
+                unread: chat.unread,
+            })
+            .collect())
+    }
+
+    /// The messages of the conversation with `peer`, in its order.
+    pub fn chat_messages(&self, peer: Uuid) -> Result<Vec<MessageView>, AppError> {
+        let inner = self.shared.inner();
+        let Some(me) = owner(&inner.storage) else {
+            return Ok(Vec::new());
+        };
+        let rows = inner.storage.chat_messages(chat_id(me, peer))?;
+        drop(inner);
+        Ok(rows
+            .into_iter()
+            .map(|row| MessageView {
+                id: row.id,
+                from_me: row.sender == me,
+                state: state_of(me, &row),
+                text: row.text,
+                sent_at_ms: row.sent_at_ms,
+            })
+            .collect())
+    }
+
+    /// Writes `text`, without spaces at both ends, to `peer`; it goes with
+    /// the next round. [`AppError::MessageText`] unless it has 1 to 4000
+    /// characters, [`AppError::NoSuchContact`] unless `peer` is a contact
+    /// the server lists; then nothing is stored. Returns its id.
+    pub fn send_message(&self, peer: Uuid, text: &str) -> Result<Uuid, AppError> {
+        let text = text.trim();
+        if !text_ok(text) {
+            return Err(AppError::MessageText);
+        }
+        let id = {
+            let mut inner = self.shared.inner();
+            let me = owner_or_error(&inner.storage)?;
+            let contacts = inner.storage.contacts()?;
+            if !contacts.iter().any(|row| row.id == peer && row.listed) {
+                return Err(AppError::NoSuchContact);
+            }
+            let id = Uuid::now_v7();
+            inner.storage.add_message(&NewMessage {
+                id,
+                chat: chat_id(me, peer),
+                peer,
+                sent_at_ms: now_ms(),
+                text: text.to_owned(),
+            })?;
+            id
+        };
+        self.shared.changed_locally();
+        Ok(id)
+    }
+
+    /// The conversation with `peer` is read up to its latest message the
+    /// server has; also on the other devices of the account.
+    pub fn mark_chat_read(&self, peer: Uuid) -> Result<(), AppError> {
+        let changed = {
+            let mut inner = self.shared.inner();
+            let me = owner_or_error(&inner.storage)?;
+            let chat = chat_id(me, peer);
+            inner
+                .storage
+                .mark_chat_read(chat, chat_state_id(me, chat), now_ms())?
+        };
+        if changed {
+            self.shared.changed_locally();
+        }
+        Ok(())
+    }
+
+    /// Deletes a message for the open account, on all its devices; the
+    /// other member keeps theirs.
+    pub fn delete_message(&self, id: Uuid) -> Result<(), AppError> {
+        let changed = {
+            let mut inner = self.shared.inner();
+            owner_or_error(&inner.storage)?;
+            let deleted = inner.storage.sync_message(id)?.deleted;
+            if !deleted {
+                inner.storage.delete_message(id, now_ms())?;
+            }
+            !deleted
+        };
+        if changed {
+            self.shared.changed_locally();
+        }
+        Ok(())
+    }
+
+    /// Deletes every message of the conversation with `peer` for the open
+    /// account, as [`App::delete_message`] does.
+    pub fn clear_chat(&self, peer: Uuid) -> Result<(), AppError> {
+        let deleted = {
+            let mut inner = self.shared.inner();
+            let me = owner_or_error(&inner.storage)?;
+            inner.storage.clear_chat(chat_id(me, peer), now_ms())?
+        };
+        if deleted > 0 {
+            self.shared.changed_locally();
+        }
+        Ok(())
+    }
+
+    /// Sends one's own message again that the server refused; any other
+    /// stays as it is.
+    pub fn retry_message(&self, id: Uuid) -> Result<(), AppError> {
+        let retried = {
+            let mut inner = self.shared.inner();
+            let me = owner_or_error(&inner.storage)?;
+            let message = inner.storage.sync_message(id)?;
+            let failed = !message.deleted && message.sender == me && {
+                let rows = inner.storage.chat_messages(message.chat)?;
+                rows.iter()
+                    .any(|row| row.id == id && row.server_at_ms.is_none() && row.problem.is_some())
+            };
+            if failed {
+                inner.storage.retry_message(id)?;
+            }
+            failed
+        };
+        if retried {
+            self.shared.changed_locally();
+        }
+        Ok(())
+    }
+
+    /// How many messages of others the open account has not read.
+    pub fn unread_messages(&self) -> Result<u32, AppError> {
+        Ok(self.shared.inner().storage.unread_messages()?)
+    }
+}

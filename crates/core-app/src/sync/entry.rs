@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::files::{file_ref, media_name, place, safe_ext, sha_of, track_points};
 use super::flight::{draft_flight, flight_section};
+use super::message::{draft_chat_state, draft_message};
 use super::pack::{draft_gear, draft_pack_list, draft_pack_module};
 use super::recording::draft_recording;
 use super::route::draft_route;
@@ -46,9 +47,9 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 }
 
 /// The entry of a changed track, medium, route, recording, flight, piece of
-/// gear, packing module or packing list as it goes to the server; `data_dir`
-/// is the folder of the database. Whoever drafts a recording holds
-/// `Shared::flight_files`.
+/// gear, packing module, packing list, message or read mark as it goes to
+/// the server; `data_dir` is the folder of the database. Whoever drafts a
+/// recording holds `Shared::flight_files`.
 pub(super) fn draft(
     storage: &mut Storage,
     data_dir: &Path,
@@ -67,8 +68,8 @@ pub(super) fn draft(
         SyncKind::Gear => draft_gear(storage, id, mark),
         SyncKind::PackModule => draft_pack_module(storage, id, mark),
         SyncKind::PackList => draft_pack_list(storage, id, mark),
-        // Not sent from here yet, see `Store::sends`.
-        SyncKind::Message | SyncKind::ChatState => Err(StorageError::NotFound(id)),
+        SyncKind::Message => draft_message(storage, id, mark),
+        SyncKind::ChatState => draft_chat_state(storage, id, mark),
     }
 }
 

@@ -93,6 +93,9 @@ pub(super) struct Outcome {
     pub(super) routes: Vec<Uuid>,
     /// Whether it took gear, packing modules or packing lists, for the listener.
     pub(super) pack: bool,
+    /// The conversations whose messages or read marks it took, for the
+    /// listener; `Some` also with none, if it changed the contacts.
+    pub(super) messages: Option<Vec<Uuid>>,
 }
 
 /// What the listener is told after a round of `owner`.
@@ -101,6 +104,7 @@ struct Told {
     tours: Vec<Uuid>,
     routes: Vec<Uuid>,
     pack: bool,
+    messages: Option<Vec<Uuid>>,
 }
 
 impl Outcome {
@@ -113,6 +117,7 @@ impl Outcome {
             tours: Vec::new(),
             routes: Vec::new(),
             pack: false,
+            messages: None,
         }
     }
 }
@@ -499,8 +504,8 @@ impl Runner {
     }
 
     /// Takes in how the round ended; returns whose round it was, the tours
-    /// and routes it took and whether it took gear, packing modules or
-    /// lists. `None`: another account was signed in
+    /// and routes it took, whether it took gear, packing modules or lists,
+    /// and the conversations it took. `None`: another account was signed in
     /// meanwhile, and the outcome is dropped.
     fn finish(&self, outcome: Outcome) -> Option<Told> {
         let mut state = self.state();
@@ -540,6 +545,7 @@ impl Runner {
             tours: outcome.tours,
             routes: outcome.routes,
             pack: outcome.pack,
+            messages: outcome.messages,
         })
     }
 
@@ -621,6 +627,7 @@ fn run(shared: Arc<Shared>) {
             tours,
             routes,
             pack,
+            messages,
         }) = runner.finish(outcome)
         else {
             continue;
@@ -638,6 +645,13 @@ fn run(shared: Arc<Shared>) {
         }
         if pack && runner.is_open(owner) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_pack()));
+            drop(told);
+        }
+        if let Some(chats) = messages
+            && runner.is_open(owner)
+        {
+            let listener = &shared.listener;
+            let told = catch_unwind(AssertUnwindSafe(|| listener.on_sync_messages(&chats)));
             drop(told);
         }
     }
