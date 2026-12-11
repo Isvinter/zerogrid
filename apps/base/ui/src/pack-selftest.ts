@@ -2,6 +2,7 @@
  * OUTDOOR_SELFTEST_PACK=1: the subpage "Packliste" of a saved route in a fresh
  * data folder, see `packSelfTest`.
  */
+import { invoke } from "@tauri-apps/api/core";
 import { api, pack, packList, type ModuleInput, type PackSport, type DurationCondition } from "./api";
 import {
   barAction,
@@ -19,6 +20,7 @@ import {
 } from "./diagnostics";
 import { modulesTab, moduleRow, openRow, pick, pickGear, saveModule, typeInto } from "./gear-selftest";
 import { t } from "./i18n";
+import { de } from "./i18n/de";
 import type { MapView } from "./map";
 import type { PackListPage } from "./pack-list";
 
@@ -93,6 +95,13 @@ function clickMap(view: MapView, lat: number, lon: number): void {
   canvas.dispatchEvent(new MouseEvent("click", mouse));
 }
 
+/** Clicks the map with real mouse events this many pixels from the middle of its canvas. */
+function clickMapAt(view: MapView, dx: number, dy: number): void {
+  const canvas = view.map.getCanvas();
+  const { lat, lng } = view.map.unproject([canvas.clientWidth / 2 + dx, canvas.clientHeight / 2 + dy]);
+  clickMap(view, lat, lng);
+}
+
 /**
  * Plans a route of two points through the page and saves it as `name`. With a
  * region that can compute "MTB", by mountain bike in its middle; without one,
@@ -156,9 +165,10 @@ async function untilRow(name: string, there = true): Promise<void> {
  * events and typed input: the hint without modules, the modules a route turns
  * on, the list with counts, sources, weight, "ohne: …" and the progress, the
  * length with tent, a module by hand, ticking (also ten quick clicks on one
- * box), striking and bringing back, adding from the gear and a new item, a
- * module changed in "Ausrüstung" (the ticks stay), "Haken zurücksetzen",
- * "Packliste entfernen" and a route deleted while the list is open. Each
+ * box), striking and bringing back (where the focus goes), adding from the
+ * gear and a new item, a module changed in "Ausrüstung" (the ticks stay),
+ * "Haken zurücksetzen", "Packliste entfernen", a map click while the list is
+ * open, a damaged list and a route deleted while the list is open. Each
  * check is `true` or what was found.
  */
 export async function packSelfTest(view: MapView, page: PackListPage, setup: PackSelftestSetup): Promise<void> {
@@ -332,6 +342,50 @@ export async function packSelfTest(view: MapView, page: PackListPage, setup: Pac
       return right || { toggle, struck, back };
     });
 
+    await run("pack_remove_focus", async () => {
+      // Strikes with "×" and brings back: the focus goes to the "×" of the next
+      // row, else of the one before. Only unticked rows, so the ticks stay.
+      const strike = async (gear: string) => {
+        const button = el(`pack-remove-${gear}`);
+        button.focus();
+        clickElement(button);
+        await until("row struck", () => rows().every((r) => r.id !== gear));
+        await sleep(100);
+        return document.activeElement?.id ?? "";
+      };
+      const restore = async (gear: string) => {
+        if (!shown("pack-removed")) clickElement(el("pack-removed-toggle"));
+        await until("struck gear shown", () => document.getElementById(`pack-restore-${gear}`) !== null && shown("pack-removed"));
+        clickElement(el(`pack-restore-${gear}`));
+        await until("brought back", () => rows().some((r) => r.id === gear));
+      };
+      const order = rows().map((r) => r.id);
+      const ids = all("#pack-items [data-remove]").map((button) => button.id);
+      const first = order[0]!;
+      const last = order[order.length - 1]!;
+      const unticked = rows()[0]?.checked === false && rows()[order.length - 1]?.checked === false;
+      const afterFirst = await strike(first);
+      await restore(first);
+      const afterLast = await strike(last);
+      await restore(last);
+      const found = {
+        ids,
+        afterFirst,
+        afterLast,
+        unticked,
+        titles: titles(),
+        progress: text("pack-progress"),
+      };
+      const right =
+        JSON.stringify(ids) === JSON.stringify(order.map((id) => `pack-remove-${id}`)) &&
+        unticked &&
+        afterFirst === `pack-remove-${order[1]}` &&
+        afterLast === `pack-remove-${order[order.length - 2]}` &&
+        JSON.stringify(found.titles) === JSON.stringify(["Daunenjacke", "Regenjacke", "Helm", "2 × Schlauch"]) &&
+        found.progress === "2 von 4 gepackt";
+      return right || found;
+    });
+
     await run("pack_add", async () => {
       clickElement(el("pack-add"));
       await until("tent offered", () => document.getElementById(`pack-add-${gear.tent}`) !== null);
@@ -445,6 +499,92 @@ export async function packSelfTest(view: MapView, page: PackListPage, setup: Pac
         found.day &&
         found.cold === false &&
         JSON.stringify(found.on) === JSON.stringify(fromRoute ? ["Basis", "MTB"] : ["Basis"]);
+      return right || found;
+    });
+
+    await run("pack_map_locked", async () => {
+      // Waypoint picking on in "Planen", then the list opened: a real map click
+      // changes nothing on the route, and back in "Planen" picking has ended.
+      clickElement(document.querySelector<HTMLElement>("#view-plan-pack [data-back]")!);
+      await until("back in Planen", () => !packShown() && !el("view-plan").hidden);
+      clickElement(el("route-edit"));
+      await selectRow("route-list", route);
+      const pickingBefore = text("route-edit") === t("route.edit.stop");
+      await barAction("pack");
+      await until("packing list shown", () => packShown() && text("pack-route") === name);
+      const before = view.waypointPositions().length;
+      const routeRev = async () => (await api.routesList()).find((r) => r.id === route)?.rev;
+      const revBefore = await routeRev();
+      clickMapAt(view, -120, 90);
+      await sleep(800);
+      const found = {
+        pickingBefore,
+        before,
+        after: view.waypointPositions().length,
+        draggable: view.waypointsDraggable(),
+        cursor: view.map.getCanvas().style.cursor,
+        rev: [revBefore, await routeRev()],
+        picking_back: false,
+      };
+      clickElement(document.querySelector<HTMLElement>("#view-plan-pack [data-back]")!);
+      await until("back in Planen", () => !packShown() && !el("view-plan").hidden);
+      found.picking_back = text("route-edit") === t("route.edit.stop");
+      await openPackList(route, name);
+      const right =
+        found.pickingBefore &&
+        before > 0 &&
+        found.after === before &&
+        found.draggable.every((d) => !d) &&
+        found.cursor === "" &&
+        found.rev[0] !== undefined &&
+        found.rev[0] === found.rev[1] &&
+        !found.picking_back;
+      return right || found;
+    });
+
+    await run("pack_unreadable", async () => {
+      await invoke("selftest_pack_damage", { route });
+      await openPackList(route, name);
+      await until("unreadable shown", () => shown("pack-unreadable"));
+      const damaged = {
+        text: text("pack-unreadable"),
+        body: shown("pack-body"),
+        intro: shown("pack-intro"),
+        delete: shown("pack-delete"),
+        error: errorShown() ? text("message") : null,
+      };
+      const before = asked.length;
+      clickElement(el("pack-delete"));
+      // The damaged list refuses to be read until it is removed.
+      await untilCore("damaged list removed", () =>
+        packList.get(route).then(
+          (stored) => !stored.exists,
+          () => false,
+        ),
+      );
+      await until("fresh list drawn", () => shown("pack-body") && !shown("pack-unreadable") && rows().length > 0);
+      const first = rows()[0]!;
+      clickElement(itemBox(first.id));
+      await until("fresh list ticks", () => text("pack-progress").startsWith("1 von "));
+      const stored = await packList.get(route);
+      const found = {
+        damaged,
+        asked: asked.slice(before),
+        exists: stored.exists,
+        packed: stored.list.packed,
+        delete: shown("pack-delete"),
+      };
+      const right =
+        damaged.text === de["error.pack_list_unreadable"] &&
+        !damaged.body &&
+        !damaged.intro &&
+        damaged.delete &&
+        damaged.error === null &&
+        found.asked.length === 1 &&
+        found.asked[0] === t("pack.delete.ask", { name }) &&
+        found.exists &&
+        found.packed === 1 &&
+        found.delete;
       return right || found;
     });
 

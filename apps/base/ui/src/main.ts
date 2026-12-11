@@ -79,8 +79,9 @@ const shell = new Shell(
   (section) => {
     const area = parentOf(section);
     dropSelection();
-    route.setActive(area === "plan");
-    search.setActive(area === "plan");
+    // Not on the subpage "Packliste": nothing on the map may change the route there.
+    route.setActive(section === "plan");
+    search.setActive(section === "plan");
     regions.setActive(section === "maps-build");
     if (section === "maps") showMapsValues();
     view.setTrackVisible(area === "tours");

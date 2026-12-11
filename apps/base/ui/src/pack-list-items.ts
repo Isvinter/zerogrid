@@ -32,7 +32,7 @@ export interface PackItemsHost {
  * focus with it, the focus goes to the next one still there, else the one
  * before, else to `fallback`.
  */
-function focusAfter(clicked: string, order: string[], fallback: () => HTMLElement | null): void {
+export function focusAfter(clicked: string, order: string[], fallback: () => HTMLElement | null): void {
   if (document.getElementById(clicked)) return;
   const active = document.activeElement;
   if (active !== null && active !== document.body) return;
@@ -49,7 +49,7 @@ function focusAfter(clicked: string, order: string[], fallback: () => HTMLElemen
 }
 
 /** The ids of the buttons in `box` that carry `data-<key>`, in the order shown. */
-function idsIn(box: HTMLElement, key: string): string[] {
+export function idsIn(box: HTMLElement, key: string): string[] {
   return [...box.querySelectorAll<HTMLElement>(`[data-${key}]`)].map((el) => el.id);
 }
 

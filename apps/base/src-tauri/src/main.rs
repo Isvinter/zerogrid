@@ -275,6 +275,7 @@ fn main() -> ExitCode {
             selftest::selftest_sync,
             selftest::selftest_peer,
             selftest::selftest_hold_routes,
+            selftest::selftest_pack_damage,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,

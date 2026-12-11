@@ -12,7 +12,7 @@ import { check, make } from "./gear-form";
 import { missingShown, stepFailure, Steps } from "./gear-logic";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
-import { PackAddPanel, PackRemoved, type PackItemsHost } from "./pack-list-items";
+import { focusAfter, idsIn, PackAddPanel, PackRemoved, type PackItemsHost } from "./pack-list-items";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -170,7 +170,7 @@ export class PackListPage {
       $("pack-intro").hidden = true;
       $("pack-body").hidden = true;
       const line = $("pack-unreadable");
-      line.textContent = e.message;
+      line.textContent = t("error.pack_list_unreadable");
       line.hidden = false;
       // The list can still be removed, so the route gets a fresh one.
       $("pack-delete").hidden = false;
@@ -340,11 +340,17 @@ export class PackListPage {
     // No question: the struck gear can be brought back below the list.
     const remove = make("button", "icon pack-remove");
     remove.type = "button";
+    remove.id = `pack-remove-${item.id}`;
     remove.dataset.remove = item.id;
     remove.setAttribute("aria-label", t("pack.remove"));
     remove.title = t("pack.remove");
     remove.innerHTML = PHOTO_ICONS.close;
-    remove.addEventListener("click", () => void this.write((route) => packList.removeItem(route, item.id)));
+    remove.addEventListener("click", () => {
+      const order = idsIn($("pack-items"), "remove");
+      void this.write((route) => packList.removeItem(route, item.id)).then((done) => {
+        if (done) focusAfter(remove.id, order, () => $("pack-add"));
+      });
+    });
     row.append(head, remove);
     return row;
   }

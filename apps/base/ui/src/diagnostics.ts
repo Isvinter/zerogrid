@@ -46,7 +46,8 @@
  *    see gear-selftest.ts.
  *  - OUTDOOR_SELFTEST_PACK=1: plan and save a route, go through its
  *    "Packliste" with real mouse events (modules, ticks, striking, adding, a
- *    changed module, reset, removing, the route deleted), report, exit, see
+ *    changed module, reset, removing, a map click with the list open, a
+ *    damaged list, the route deleted), report, exit, see
  *    pack-selftest.ts. With OUTDOOR_SNAPSHOT a picture of the sidebar in the
  *    state OUTDOOR_SELFTEST_PACK_SHOT names.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
