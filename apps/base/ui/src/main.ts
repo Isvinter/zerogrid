@@ -625,7 +625,11 @@ const stats = new StatsView({
     return item ? day(beginOf(item)) : null;
   },
 });
-const gear = new GearView({ showError, confirm: (text) => ask(text, { kind: "warning" }) });
+const gear = new GearView({
+  showError,
+  showMessage: (text) => showMessage(text),
+  confirm: (text) => ask(text, { kind: "warning" }),
+});
 const packPage = new PackListPage({
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),

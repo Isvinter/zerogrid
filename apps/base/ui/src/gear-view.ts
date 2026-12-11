@@ -46,9 +46,17 @@ export class GearView {
   /** Answers the questions before deleting in place of the dialog (self-tests). */
   autoConfirm: ((question: string) => boolean) | null = null;
 
-  constructor(private readonly deps: { showError(error: unknown): void; confirm(text: string): Promise<boolean> }) {
+  constructor(
+    private readonly deps: {
+      showError(error: unknown): void;
+      /** A notice in the message line. */
+      showMessage(text: string): void;
+      confirm(text: string): Promise<boolean>;
+    },
+  ) {
     const host: GearHost = {
       showError: (e) => this.deps.showError(e),
+      showMessage: (text) => this.deps.showMessage(text),
       confirm: (text) => (this.autoConfirm ? Promise.resolve(this.autoConfirm(text)) : this.deps.confirm(text)),
       refresh: () => this.refresh(),
     };

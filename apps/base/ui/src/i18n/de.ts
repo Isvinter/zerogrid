@@ -1000,6 +1000,8 @@ export const de = {
   "gear.module.always": "Ohne Bedingung ist das Modul in jeder Packliste dabei.",
   "gear.module.gear": "Ausrüstung",
   "gear.module.count": "Anzahl von {name}",
+  "gear.deleted_elsewhere": "Dieser Gegenstand wurde auf einem anderen Gerät gelöscht.",
+  "gear.module.deleted_elsewhere": "Dieses Modul wurde auf einem anderen Gerät gelöscht.",
   "gear.module.delete.confirm": "Modul ‚{name}‘ löschen? Die Gegenstände bleiben in der Ausrüstung.",
   "pack.sports": "Sport",
   "pack.length": "Dauer",

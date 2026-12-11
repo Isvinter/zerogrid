@@ -687,7 +687,9 @@ export async function syncSelfTest(
 
     // Gear, a module and the packing list of the synced route from the second
     // device: they come while a form is typed in, without a click.
-    const peerGear = { lamp: "", jacket: "", bivy: "" };
+    const peerGear = { lamp: "", jacket: "", bivy: "", spare: "" };
+    const gearRow = (id: string) => document.querySelector<HTMLElement>(`#gear-list li[data-gear="${CSS.escape(id)}"]`);
+    const gearTab = (tab: "items" | "modules") => clickElement(document.querySelector<HTMLElement>(`#gear-tabs [data-tab="${tab}"]`)!);
     await run("peer_gear_shown_while_typing", async () => {
       await openView("gear");
       clickElement($("gear-add"));
@@ -698,13 +700,38 @@ export async function syncSelfTest(
       peerGear.lamp = await peerAddGear("Stirnlampe vom Handy");
       peerGear.jacket = await peerAddGear("Regenjacke vom Handy");
       peerGear.bivy = await peerAddGear("Biwaksack vom Handy");
-      await peer({ op: "add_module", name: "Basis vom Handy", gear: [peerGear.lamp, peerGear.jacket] });
+      peerGear.spare = await peerAddGear("Ersatzakku vom Handy");
+      const module = (
+        await peer<{ id: string }>({ op: "add_module", name: "Basis vom Handy", gear: [peerGear.lamp, peerGear.jacket] })
+      ).id;
       await peer({ op: "pack_checked", route: routeId, gear: peerGear.lamp, checked: true });
-      const gearRow = (id: string) => document.querySelector(`#gear-list li[data-gear="${CSS.escape(id)}"]`);
-      await until("gear listed", () => gearRow(peerGear.bivy) !== null, 30_000);
+      await until("gear listed", () => gearRow(peerGear.spare) !== null, 30_000);
       const kept = name.value === typed && document.activeElement === name && name.selectionStart === typed.length;
       clickElement($("gear-cancel"));
-      return kept && gearRow(peerGear.lamp) !== null && gearRow(peerGear.jacket) !== null;
+      gearTab("modules");
+      const moduleRow = () => document.querySelector(`#module-list li[data-module="${CSS.escape(module)}"]`);
+      await until("module listed", () => !$("gear-modules").hidden && moduleRow() !== null, 30_000);
+      const moduleName = moduleRow()?.querySelector(".zg-list-title")?.textContent;
+      gearTab("items");
+      await until("items tab", () => !$("gear-items").hidden);
+      return kept && gearRow(peerGear.lamp) !== null && gearRow(peerGear.jacket) !== null && moduleName === "Basis vom Handy";
+    });
+
+    // The second device deletes the item whose form is open here with typed
+    // text: the form closes, the message line says why, the focus is on "+".
+    await run("gear_form_closed_when_deleted_elsewhere", async () => {
+      clickElement(gearRow(peerGear.spare)!.querySelector<HTMLElement>(".zg-list-head")!);
+      const name = $<HTMLInputElement>("gear-name");
+      await until("form open", () => document.activeElement === name);
+      typeInto(name, "Ersatzakku, geändert");
+      await peer({ op: "delete_gear", gear: peerGear.spare });
+      await until("form closed", () => document.getElementById("gear-form") === null, 30_000);
+      return (
+        gearRow(peerGear.spare) === null &&
+        text("message") === "Dieser Gegenstand wurde auf einem anderen Gerät gelöscht." &&
+        $("message").className !== "error" &&
+        document.activeElement === $("gear-add")
+      );
     });
 
     const tick = (gear: string) => document.getElementById(`pack-item-${gear}`) as HTMLInputElement | null;
