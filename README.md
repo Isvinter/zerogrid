@@ -390,6 +390,8 @@ Formular an ihrer Stelle; „Speichern“, „Abbrechen“ (oder `Escape`) und �
   Wurde sein Gegenstand oder Modul auf einem anderen Gerät gelöscht, schließt es sich; das
   Getippte geht verloren, und es erscheint „Dieser Gegenstand wurde auf einem anderen Gerät
   gelöscht.“ bzw. „Dieses Modul wurde auf einem anderen Gerät gelöscht.“
+- **Trail:** Ausrüstung und Module stehen dort im Reiter „Packen“, mit denselben Regeln (siehe
+  [iOS](#ios)).
 
 **Vor dem ersten Start dieser Version den Datenordner sichern** (siehe Backup oben): Die Datenbank
 geht auf Schema 14 (nur neue Tabellen); eine ältere Base öffnet sie danach nicht mehr.
@@ -421,7 +423,8 @@ rechnet sie sich bei jedem Öffnen neu aus Route und Modulen.
 Mit Konto wird die Packliste mit abgeglichen (siehe [Abgleich](#abgleich)): Haken und Angaben
 eines anderen Geräts erscheinen nach der Runde ohne Neuladen; was hier gerade offen ist (etwa
 „Gegenstand hinzufügen“), bleibt offen, und ein dort gelöschter Gegenstand verschwindet ohne
-Meldung aus dem Angebot. Trail gleicht sie schon mit ab, zeigt sie aber noch nicht.
+Meldung aus dem Angebot. Trail zeigt und bearbeitet Packlisten im Reiter „Packen“ (siehe
+[iOS](#ios)).
 
 ## Offline-Karten
 
@@ -1345,7 +1348,7 @@ eine Zeile (zwei bei der Aufzeichnung: Art und Dauer, darunter Strecke, Aufstieg
 die Summen der Route) mit Profil, Führen, Rückgängig, Leeren und „Aufzeichnen“. **Halb** zeigt
 „Unterwegs“ (sechs Kacheln, Pause und Beenden), solange aufgezeichnet oder geführt wird, und
 „Route“ (Profil-Optionen, Höhenprofil, Zahlen, Etappen, Speichern); gibt es beides, wählt ein
-Umschalter. **Ganz oben** stehen vier Reiter: **Routen**, **Touren**, **Karten** und
+Umschalter. **Ganz oben** stehen fünf Reiter: **Routen**, **Touren**, **Karten**, **Packen** und
 **Einstellungen**. Über dem Blatt liegen rechts der Kamera- und der Standort-Knopf; bei laufender
 Aufzeichnung stattdessen die Reihe **Foto · Sprachnotiz · Text**, die mit dem Blatt wandert und
 bei ganz hochgezogenem Blatt oder offener Suche verschwindet (eine laufende Sprachnotiz bleibt
@@ -1389,6 +1392,27 @@ Netz. Trail zeigt nur Touren, keine Flüge.
   und Zeiten alter Touren leicht ändern. Touren, deren Punkte noch nicht vom Server geholt sind,
   warten.
 
+**Packen:** Der vierte Reiter zeigt die Packlisten des Kontos (je Route „3 von 28“), darunter
+**Ausrüstung** und **Module**, mit denselben Regeln und Wörtern wie in Base (siehe
+[Ausrüstung](#ausrüstung) und [Packliste](#packliste)); gerechnet wird im Rust-Kern, alles geht
+ohne Netz. Ohne Module erklärt der Reiter, dass zuerst Gegenstände und Module nötig sind, und
+führt dorthin.
+
+- **Packliste einer Route:** im Reiter „Routen“ die Route aufklappen und „Packliste“ tippen; eine
+  Liste, die es schon gibt, öffnet auch ihre Zeile im Reiter „Packen“. Oben Sportarten (die der
+  Route mit einem kleinen Kartenzeichen), Dauer und Module, dann Gewicht, „ohne: …“ (höchstens
+  drei Namen, nicht aufklappbar) und „n von m gepackt“. Ein Tipp auf eine Zeile hakt ab; nach
+  links wischen (oder lange drücken) bietet „Streichen“, „Gestrichene zeigen (n)“ holt mit
+  „Zurückholen“ zurück. Dazu „Gegenstand hinzufügen“ (mit Anzahl, auch „Neuen Gegenstand
+  anlegen“), „Haken zurücksetzen“ und „Packliste entfernen“.
+- **Ausrüstung und Module** wie in Base, je mit Formular („Speichern“, „Abbrechen“, „Löschen“
+  mit Rückfrage). Ein Gegenstand mit einer Kategorie, die Trail nicht kennt, steht ganz unten
+  (Base blendet ihn aus).
+- **Abgleich:** Nach einer Runde lesen die Seiten neu, ein offenes Formular behält das Getippte;
+  wurde sein Eintrag woanders gelöscht, schließt es mit Hinweis. Verschwindet die Route der
+  offenen Liste, schließt die Seite und meldet „Die Route gibt es nicht mehr.“; nach einem
+  Kontowechsel schließt sie ohne Meldung.
+
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
@@ -1419,7 +1443,7 @@ Signiert wird mit dem „Personal Team“ aus `project.yml` (Profil gilt 7 Tage)
 muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut
 werden.
 
-**Einstellungen:** Der vierte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
+**Einstellungen:** Der fünfte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
 „Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit sieben Seiten, oben wie in Sky und
 Base **Konto** und **Verbindungen**, dann **Kartendarstellung** (Sommer/Winter, Hell/Dunkel,
 Hangneigung, Relief), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung** (Rast
@@ -1527,8 +1551,8 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
   die Route ändert.
 - **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
   speichern“** legt eine neue an. Ganz hochgezogen steht der Reiter „Routen“: Tippen klappt eine
-  Route auf („Laden“, „Umbenennen“, „Löschen“), Wischen nach links bietet „Umbenennen“ und
-  „Löschen“ wie bisher. Mit Konto zeigt jede Zeile
+  Route auf („Laden“, „Packliste“, „Umbenennen“, „Löschen“), Wischen nach links bietet
+  „Umbenennen“ und „Löschen“ wie bisher. Mit Konto zeigt jede Zeile
   das Zeichen ihres [Abgleichs](#abgleich).
 
 **Touren aufzeichnen:** „Aufzeichnen“ in der unteren Stufe des Blatts fragt nach der Sportart und
