@@ -129,6 +129,9 @@ pub enum AppError {
     /// The points of this tour are not on this device yet.
     #[error("the points of this tour are not on this device yet")]
     NotFetchedYet,
+    /// Gear or a packing module was refused by its rules; nothing was written.
+    #[error(transparent)]
+    Pack(#[from] core_pack::PackError),
 }
 
 impl AppError {
@@ -197,6 +200,7 @@ impl AppError {
             AppError::NoLocalPassword => "account_no_local_password",
             AppError::Sync(e) => sync_code(e),
             AppError::NotFetchedYet => "not_fetched_yet",
+            AppError::Pack(_) => "pack_invalid",
         }
     }
 }

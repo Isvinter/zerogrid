@@ -765,6 +765,7 @@ dependencies = [
  "core-gpx",
  "core-location",
  "core-maps",
+ "core-pack",
  "core-routing",
  "core-search",
  "core-stats",

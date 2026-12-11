@@ -15,6 +15,7 @@ argon2.workspace = true
 core-gpx.workspace = true
 core-location.workspace = true
 core-maps.workspace = true
+core-pack.workspace = true
 core-routing.workspace = true
 core-search.workspace = true
 core-stats.workspace = true
