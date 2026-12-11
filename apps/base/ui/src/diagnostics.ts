@@ -44,6 +44,11 @@
  *  - OUTDOOR_SELFTEST_GEAR=1: go through "Ausrüstung" with real mouse events
  *    and typed input (items, modules, input errors, deleting), report, exit,
  *    see gear-selftest.ts.
+ *  - OUTDOOR_SELFTEST_PACK=1: plan and save a route, go through its
+ *    "Packliste" with real mouse events (modules, ticks, striking, adding, a
+ *    changed module, reset, removing, the route deleted), report, exit, see
+ *    pack-selftest.ts. With OUTDOOR_SNAPSHOT a picture of the sidebar in the
+ *    state OUTDOOR_SELFTEST_PACK_SHOT names.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, report, exit, see flightmap-selftest.ts.
@@ -74,6 +79,8 @@ import { flightMapSelfTest } from "./flightmap-selftest";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
 import type { GearView } from "./gear-view";
+import { packSelfTest, type PackSelftestSetup } from "./pack-selftest";
+import type { PackListPage } from "./pack-list";
 import type { AirspacePanel } from "./airspace";
 import type { RegionsPanel } from "./regions";
 import { t, type MessageKey } from "./i18n";
@@ -6142,6 +6149,7 @@ export async function runDiagnostics(
   airspace: AirspacePanel,
   publish: PublishPanel,
   gear: GearView,
+  packPage: PackListPage,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6156,6 +6164,8 @@ export async function runDiagnostics(
   const stats = await invoke<string | null>("selftest_stats");
   if (stats) return statsSelfTest(toursPanel, stats);
   if (await invoke<boolean>("selftest_gear")) return gearSelfTest(gear);
+  const packSetup = await invoke<PackSelftestSetup | null>("selftest_pack");
+  if (packSetup) return packSelfTest(view, packPage, packSetup);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

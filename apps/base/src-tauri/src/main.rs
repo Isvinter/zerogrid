@@ -201,6 +201,7 @@ fn main() -> ExitCode {
             commands::selftest_flights,
             commands::selftest_stats,
             commands::selftest_gear,
+            commands::selftest_pack,
             commands::selftest_flight_file,
             commands::selftest_flightmap,
             commands::selftest_flightmap_prepare,
