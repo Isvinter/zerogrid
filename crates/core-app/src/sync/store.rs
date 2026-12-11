@@ -904,9 +904,18 @@ impl Store for AppStore {
             return Ok(());
         };
         let mut inner = self.inner()?;
+        // The conversation of a refused message: the page hears of it as of a
+        // taken one, else the message would show as waiting until the next.
+        let mut refused_in = None;
         let stored = match kind {
             // In its own row, shown at the message.
-            SyncKind::Message => inner.storage.set_message_problem(id, rev, why),
+            SyncKind::Message => {
+                let stored = inner.storage.set_message_problem(id, rev, why);
+                if stored.is_ok() {
+                    refused_in = inner.storage.sync_message(id).ok().map(|m| m.chat);
+                }
+                stored
+            }
             // Goes up again with the next round, once the clock is right.
             SyncKind::ChatState if why == reason::CLOCK_AHEAD => {
                 inner.storage.restamp_chat_state(id, rev, now_ms())
@@ -915,6 +924,8 @@ impl Store for AppStore {
             SyncKind::ChatState => inner.storage.set_synced(kind, id, rev),
             _ => inner.storage.set_sync_problem(id, rev, why),
         };
+        drop(inner);
+        self.chats.extend(refused_in);
         match stored {
             Ok(()) | Err(StorageError::NotFound(_)) => Ok(()),
             Err(e) => Err(err(e)),

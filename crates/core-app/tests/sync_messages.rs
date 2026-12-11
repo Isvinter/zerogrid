@@ -646,6 +646,8 @@ fn next_round(app: &App, heard: &Heard) {
 fn the_listener_hears_of_messages() {
     let (world, kim) = chat("msg-listener");
     let alex = world.user;
+    // Known to `three` from its first round; refuses messages later on.
+    let lena = world.second_account("lena", "Lena");
     let heard = Arc::new(Heard::default());
     let dir = world.dir.join("kim/three");
     std::fs::create_dir_all(&dir).unwrap();
@@ -680,4 +682,25 @@ fn the_listener_hears_of_messages() {
     next_round(&three, &heard);
     next_round(&three, &heard);
     assert_eq!(heard.messages().len(), 2);
+
+    // A message the server refuses is told as well: its state changed.
+    world
+        .server
+        .accounts()
+        .unwrap()
+        .set_disabled("lena", true)
+        .unwrap();
+    let refused = three.send_message(lena.user, "Hallo Lena").unwrap();
+    next_round(&three, &heard);
+    wait_until("told of the refusal", || heard.messages().len() == 3);
+    assert_eq!(heard.messages()[2], [chat_id(kim.user, lena.user)]);
+    assert!(matches!(
+        three
+            .chat_messages(lena.user)
+            .unwrap()
+            .iter()
+            .find(|m| m.id == refused)
+            .map(|m| &m.state),
+        Some(MessageState::Failed { .. })
+    ));
 }
