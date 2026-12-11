@@ -260,6 +260,25 @@ impl Storage {
         Ok(PutSynced::Done)
     }
 
+    /// The server refused a read mark of the scope's owner at `rev` as
+    /// ahead of its clock: its time becomes `now_ms`, and it stays a change
+    /// at the same `rev`, sent again with the next round. Nothing happens if
+    /// its `rev` is no longer `rev` or there is none.
+    /// [`StorageError::NoOwner`] without an account.
+    pub fn restamp_chat_state(
+        &mut self,
+        id: Uuid,
+        rev: i64,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let owner = self.scope.sync_owner()?;
+        self.conn.execute(
+            "UPDATE chat_states SET updated_at = ?4 WHERE id = ?1 AND owner = ?2 AND rev = ?3",
+            params![id, owner, rev, now_ms],
+        )?;
+        Ok(())
+    }
+
     /// Remembers that the server refused the scope's owner's copy of a
     /// message at `rev`, and why; it is not sent again until its `rev` rises.
     /// [`StorageError::NotFound`] if there is no such message.

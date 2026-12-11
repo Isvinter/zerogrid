@@ -308,6 +308,42 @@ fn a_server_state_never_lowers_the_mark() {
 }
 
 #[test]
+fn a_read_mark_ahead_of_the_clock_is_restamped() {
+    let (mut db, path) = file_db("mark-restamp");
+    receive(&mut db, Uuid::from_u128(1), 100, 10);
+    // Marked while the clock of this device was days ahead.
+    db.mark_chat_read(chat(), state_id(), 9_000_000).unwrap();
+    let rev = db
+        .sync_mark(SyncKind::ChatState, state_id())
+        .unwrap()
+        .unwrap()
+        .rev;
+    // Changed meanwhile: left as it is.
+    db.restamp_chat_state(state_id(), rev - 1, 1_000).unwrap();
+    assert_eq!(
+        db.sync_chat_state(state_id()).unwrap().updated_at_ms,
+        9_000_000
+    );
+
+    db.restamp_chat_state(state_id(), rev, 1_000).unwrap();
+    let state = db.sync_chat_state(state_id()).unwrap();
+    assert_eq!((state.read_until_ms, state.updated_at_ms), (10, 1_000));
+    // Still a change to send, at the same `rev`.
+    let mark = db
+        .sync_mark(SyncKind::ChatState, state_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(mark.rev, rev);
+    assert_eq!(changed(&db), [(SyncKind::ChatState, state_id())]);
+    // Only the scope's owner's.
+    db.set_scope(Scope::Owner(kim()));
+    db.restamp_chat_state(state_id(), rev, 5).unwrap();
+    db.set_scope(Scope::Owner(alex()));
+    assert_eq!(db.sync_chat_state(state_id()).unwrap().updated_at_ms, 1_000);
+    remove(path);
+}
+
+#[test]
 fn a_read_mark_is_later_than_the_one_before() {
     let (mut db, path) = file_db("mark-later");
     receive(&mut db, Uuid::from_u128(1), 100, 10);
