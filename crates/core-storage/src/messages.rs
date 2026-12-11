@@ -259,8 +259,8 @@ impl Storage {
     /// Raises the read mark of a conversation to the latest server time of
     /// its live messages, never lowers it. The row is made with `state_id`
     /// if there is none (`core-app` passes the id derived from owner and
-    /// conversation). A change raises `rev` and sets the time to `now_ms`;
-    /// `true` if there was one.
+    /// conversation). A change raises `rev` and sets the time to `now_ms`,
+    /// but always after the one before; `true` if there was one.
     pub fn mark_chat_read(
         &mut self,
         chat: Uuid,
@@ -288,7 +288,8 @@ impl Storage {
         match current {
             Some(read_until) if read_until >= latest => return Ok(false),
             Some(_) => tx.execute(
-                "UPDATE chat_states SET read_until = ?3, updated_at = ?4, rev = rev + 1
+                "UPDATE chat_states SET read_until = ?3, updated_at = MAX(?4, updated_at + 1),
+                     rev = rev + 1
                  WHERE owner = ?1 AND chat = ?2",
                 params![owner, chat, latest, now_ms],
             )?,

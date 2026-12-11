@@ -241,37 +241,53 @@ fn a_server_state_never_lowers_the_mark() {
     receive(&mut db, Uuid::from_u128(1), 100, 20);
     db.mark_chat_read(chat(), state_id(), 1_000).unwrap();
     accept(&mut db, SyncKind::ChatState, state_id());
-    let rev = db
-        .sync_mark(SyncKind::ChatState, state_id())
-        .unwrap()
-        .unwrap()
-        .rev;
+    let mark = |db: &Storage| {
+        db.sync_mark(SyncKind::ChatState, state_id())
+            .unwrap()
+            .unwrap()
+    };
+    let rev = mark(&db).rev;
 
-    let older = SyncChatState {
+    // Lower than here: the mark here is kept and goes up again, later than the server's.
+    let lower = SyncChatState {
         id: state_id(),
         chat: chat(),
         read_until_ms: 5,
         updated_at_ms: 2_000,
     };
-    let put = db.put_server_chat_state(&older, Some(rev)).unwrap();
+    let put = db.put_server_chat_state(&lower, Some(rev)).unwrap();
     assert_eq!(put, PutSynced::Done);
     let state = db.sync_chat_state(state_id()).unwrap();
-    assert_eq!((state.read_until_ms, state.updated_at_ms), (20, 2_000));
+    assert_eq!((state.read_until_ms, state.updated_at_ms), (20, 2_001));
+    assert_eq!((mark(&db).rev, mark(&db).synced_rev), (rev + 1, rev));
+    assert_eq!(changed(&db), [(SyncKind::ChatState, state_id())]);
+
+    // The server takes it and sends it back: nothing changes again.
+    accept(&mut db, SyncKind::ChatState, state_id());
+    let rev = mark(&db).rev;
+    let equal = SyncChatState {
+        read_until_ms: 20,
+        updated_at_ms: 2_001,
+        ..lower
+    };
+    assert_eq!(
+        db.put_server_chat_state(&equal, Some(rev)).unwrap(),
+        PutSynced::Done
+    );
+    assert_eq!(db.sync_chat_state(state_id()).unwrap(), equal);
+    assert_eq!(mark(&db).rev, mark(&db).synced_rev);
     assert!(changed(&db).is_empty());
 
     // A higher one is taken; a state of another device is created.
-    let rev = db
-        .sync_mark(SyncKind::ChatState, state_id())
-        .unwrap()
-        .unwrap()
-        .rev;
     let higher = SyncChatState {
         read_until_ms: 40,
         updated_at_ms: 3_000,
-        ..older
+        ..lower
     };
-    db.put_server_chat_state(&higher, Some(rev)).unwrap();
-    assert_eq!(db.sync_chat_state(state_id()).unwrap().read_until_ms, 40);
+    db.put_server_chat_state(&higher, Some(mark(&db).rev))
+        .unwrap();
+    assert_eq!(db.sync_chat_state(state_id()).unwrap(), higher);
+    assert!(changed(&db).is_empty());
     let other = SyncChatState {
         id: Uuid::from_u128(0x5b),
         chat: Uuid::from_u128(0xc1),
@@ -288,6 +304,33 @@ fn a_server_state_never_lowers_the_mark() {
     );
     assert_eq!(db.sync_chat_state(other.id).unwrap(), other);
     assert!(changed(&db).is_empty());
+    remove(path);
+}
+
+#[test]
+fn a_read_mark_is_later_than_the_one_before() {
+    let (mut db, path) = file_db("mark-later");
+    receive(&mut db, Uuid::from_u128(1), 100, 10);
+    db.mark_chat_read(chat(), state_id(), 1_000).unwrap();
+    // Taken from a device whose clock is ahead of this one's.
+    accept(&mut db, SyncKind::ChatState, state_id());
+    let rev = db
+        .sync_mark(SyncKind::ChatState, state_id())
+        .unwrap()
+        .unwrap()
+        .rev;
+    let ahead = SyncChatState {
+        id: state_id(),
+        chat: chat(),
+        read_until_ms: 10,
+        updated_at_ms: 9_000,
+    };
+    db.put_server_chat_state(&ahead, Some(rev)).unwrap();
+
+    receive(&mut db, Uuid::from_u128(2), 200, 20);
+    assert!(db.mark_chat_read(chat(), state_id(), 2_000).unwrap());
+    let state = db.sync_chat_state(state_id()).unwrap();
+    assert_eq!((state.read_until_ms, state.updated_at_ms), (20, 9_001));
     remove(path);
 }
 

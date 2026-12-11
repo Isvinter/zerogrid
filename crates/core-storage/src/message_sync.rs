@@ -203,8 +203,9 @@ impl Storage {
     }
 
     /// Like [`Storage::put_server_message`], for a read mark of the scope's
-    /// owner, which is never lowered: a lower `read_until` of the server
-    /// leaves the one here.
+    /// owner, which is never lowered: against a lower `read_until` of the
+    /// server the one here is kept and becomes a local change, later than
+    /// the server's, so that it goes up again.
     pub fn put_server_chat_state(
         &mut self,
         state: &SyncChatState,
@@ -212,11 +213,11 @@ impl Storage {
     ) -> Result<PutSynced, StorageError> {
         let owner = self.scope.sync_owner()?;
         let tx = atomic(&mut self.conn)?;
-        let current: Option<i64> = tx
+        let current: Option<(i64, i64)> = tx
             .query_row(
-                "SELECT rev FROM chat_states WHERE id = ?1 AND owner = ?2",
+                "SELECT rev, read_until FROM chat_states WHERE id = ?1 AND owner = ?2",
                 params![state.id, owner],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
         let values = params![
@@ -235,9 +236,19 @@ impl Storage {
                     values,
                 )?;
             }
-            (Some(rev), Some(seen)) if rev == seen => {
+            (Some((rev, read_until)), Some(seen))
+                if rev == seen && state.read_until_ms < read_until =>
+            {
                 tx.execute(
-                    "UPDATE chat_states SET chat = ?3, read_until = MAX(read_until, ?4),
+                    "UPDATE chat_states SET chat = ?3, updated_at = MAX(updated_at, ?5) + 1,
+                         rev = rev + 1, server_rev = rev
+                     WHERE id = ?1 AND owner = ?2",
+                    values,
+                )?;
+            }
+            (Some((rev, _)), Some(seen)) if rev == seen => {
+                tx.execute(
+                    "UPDATE chat_states SET chat = ?3, read_until = ?4,
                          updated_at = ?5, rev = rev + 1, server_rev = rev + 1
                      WHERE id = ?1 AND owner = ?2",
                     values,
