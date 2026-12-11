@@ -105,7 +105,10 @@ pub enum AppError {
     PublishVersionBlocked,
     /// The entries without owner would become those of the account; the
     /// user has to agree first.
-    #[error("{} tours, {} routes and {} flights would be taken over", .0.tours, .0.routes, .0.flights)]
+    #[error(
+        "{} tours, {} routes, {} flights, {} pieces of gear and {} modules would be taken over",
+        .0.tours, .0.routes, .0.flights, .0.gear, .0.modules
+    )]
     ClaimNeeded(OwnedCounts),
     #[error("another account is signed in on this device")]
     OtherAccountOnDevice,

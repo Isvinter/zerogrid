@@ -139,11 +139,13 @@ impl Scope {
 }
 
 /// Entries that belong to no account, as offered to the first one that signs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct OwnedCounts {
     pub tours: u64,
     pub routes: u64,
     pub flights: u64,
+    pub gear: u64,
+    pub modules: u64,
 }
 
 /// The tables whose rows carry an owner of their own.
@@ -191,7 +193,8 @@ impl Storage {
     }
 
     /// Not deleted, finished entries without owner; `flights` are tracks of the
-    /// activity flight, `tours` the others. Whatever the scope.
+    /// activity flight, `tours` the others; `gear` and `modules` the pieces of
+    /// gear and packing modules not deleted. Whatever the scope.
     pub fn unowned_counts(&self) -> Result<OwnedCounts, StorageError> {
         let count = |sql: &str| -> Result<u64, StorageError> {
             let n: i64 = self.conn.query_row(sql, [], |row| row.get(0))?;
@@ -205,6 +208,10 @@ impl Storage {
                 "SELECT COUNT(*) FROM routes WHERE owner IS NULL AND deleted_at IS NULL",
             )?,
             flights: count(&format!("{tracks} AND activity = 'flight'"))?,
+            gear: count("SELECT COUNT(*) FROM gear WHERE owner IS NULL AND deleted_at IS NULL")?,
+            modules: count(
+                "SELECT COUNT(*) FROM pack_modules WHERE owner IS NULL AND deleted_at IS NULL",
+            )?,
         })
     }
 

@@ -862,7 +862,7 @@ und „Einladung einlösen“; die Zeile **Konto** oben in den Einstellungen fü
 und mit Konto zur Seite „Konto“. Die Adresse ist dieselbe wie zum Veröffentlichen; Konten nutzen davon nur Schema,
 Rechner und Port.
 
-- **Erste Anmeldung:** Liegen schon Touren, Routen oder Flüge auf dem Rechner, fragt Base, ob
+- **Erste Anmeldung:** Liegen schon Touren, Routen, Flüge, Gegenstände oder Module auf dem Rechner, fragt Base, ob
   sie künftig zu diesem Konto gehören („Übernehmen“). **Das lässt sich nicht zurücknehmen;
   vorher den Datenordner sichern.** Ein zweites Konto übernimmt nichts.
 - **Anmeldeseite:** Sobald es ein Konto gibt, beginnt Base mit „Wer bist du?“: Konto wählen,
@@ -931,9 +931,10 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   große Fotoansicht öffnet für sie nicht. Eine Tour, deren Track noch nicht geholt ist, lässt sich
   noch nicht exportieren („Diese Tour ist noch nicht vollständig geholt.“).
 - **Konto entfernen:** **Konto → Dieses Konto von diesem Rechner entfernen** fragt nach dem
-  Passwort und löscht dann alle Touren, Routen und Flüge des Kontos von diesem Rechner; was am
-  Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog vorher, was dabei
-  verloren geht (etwa „2 Flüge“).
+  Passwort und löscht dann alle Touren, Routen, Flüge und die Ausrüstung des Kontos von diesem
+  Rechner; was am Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog
+  vorher, was dabei verloren geht (etwa „2 Flüge“). Gegenstände und Module gleicht Base noch
+  nicht ab; sie gehen dabei immer verloren und stehen deshalb mit in dieser Aufzählung.
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
 Server; dort muss genug Platz sein.

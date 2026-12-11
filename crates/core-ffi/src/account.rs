@@ -573,6 +573,8 @@ pub(crate) mod tests {
             tours: 3,
             routes: 2,
             flights: 1,
+            gear: 5,
+            modules: 4,
         }));
         assert_eq!(claim.code(), "claim_needed");
         assert!(matches!(
@@ -581,6 +583,8 @@ pub(crate) mod tests {
                 tours: 3,
                 routes: 2,
                 flights: 1,
+                gear: 5,
+                modules: 4,
                 ..
             }
         ));

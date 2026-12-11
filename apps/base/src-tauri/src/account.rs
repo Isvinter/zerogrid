@@ -433,6 +433,7 @@ pub(crate) mod tests {
             tours: 1,
             routes: 0,
             flights: 2,
+            ..OwnedCounts::default()
         };
         let sync = [
             SyncError::BadAddress,

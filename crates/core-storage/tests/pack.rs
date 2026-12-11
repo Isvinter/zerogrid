@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use core_storage::{GearFields, Scope, Storage, StorageError};
+use core_storage::{GearFields, OwnedCounts, Scope, Storage, StorageError, Unsynced};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -188,6 +188,51 @@ fn gear_and_modules_are_per_owner() {
     let rows = db.list_modules().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].id, rows[0].rev), (module, 1));
+}
+
+#[test]
+fn unsynced_counts_the_live_gear_and_modules_of_the_account() {
+    let mut db = Storage::open_in_memory().unwrap();
+    db.set_scope(Scope::Owner(alex()));
+    db.save_gear(&jacket(), 1_000).unwrap();
+    db.save_gear(&jacket(), 1_000).unwrap();
+    let gone = db.save_gear(&jacket(), 1_000).unwrap();
+    db.delete_gear(gone, 2_000).unwrap();
+    db.save_module("Regen", "{}", 1_000).unwrap();
+    let gone = db.save_module("Kälte", "{}", 1_000).unwrap();
+    db.delete_module(gone, 2_000).unwrap();
+
+    let expected = Unsynced {
+        gear: 2,
+        modules: 1,
+        ..Unsynced::default()
+    };
+    assert_eq!(db.unsynced().unwrap(), expected);
+    for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
+        db.set_scope(scope);
+        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+    }
+}
+
+#[test]
+fn unowned_counts_count_gear_and_modules() {
+    let mut db = Storage::open_in_memory().unwrap();
+    db.save_gear(&jacket(), 1_000).unwrap();
+    let gone = db.save_gear(&jacket(), 1_000).unwrap();
+    db.delete_gear(gone, 2_000).unwrap();
+    db.save_module("Regen", "{}", 1_000).unwrap();
+    db.save_module("Kälte", "{}", 1_000).unwrap();
+    db.set_scope(Scope::Owner(kim()));
+    db.save_gear(&jacket(), 1_000).unwrap();
+
+    let expected = OwnedCounts {
+        gear: 1,
+        modules: 2,
+        ..OwnedCounts::default()
+    };
+    assert_eq!(db.unowned_counts().unwrap(), expected);
+    db.claim_unowned(alex()).unwrap();
+    assert_eq!(db.unowned_counts().unwrap(), OwnedCounts::default());
 }
 
 #[test]

@@ -224,7 +224,7 @@ fn info(row: &AccountRow) -> AccountInfo {
 }
 
 fn is_empty(counts: &OwnedCounts) -> bool {
-    counts.tours == 0 && counts.routes == 0 && counts.flights == 0
+    *counts == OwnedCounts::default()
 }
 
 fn overview(storage: &Storage) -> Result<AccountsOverview, AppError> {

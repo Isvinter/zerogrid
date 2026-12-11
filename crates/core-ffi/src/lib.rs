@@ -92,6 +92,8 @@ pub enum CoreError {
         tours: u64,
         routes: u64,
         flights: u64,
+        gear: u64,
+        modules: u64,
         message: String,
     },
     /// `too_many_attempts`: the account waits this many seconds.
@@ -144,6 +146,8 @@ impl From<AppError> for CoreError {
                 tours: counts.tours,
                 routes: counts.routes,
                 flights: counts.flights,
+                gear: counts.gear,
+                modules: counts.modules,
                 message,
             },
             AppError::Sync(SyncError::TooManyAttempts { retry_after_s }) => {

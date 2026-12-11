@@ -1135,6 +1135,7 @@ fn unsynced_counts_unsent_routes_and_flights() {
         media: 2,
         routes: 2,
         flights: 2,
+        ..Unsynced::default()
     };
     assert_eq!(db.unsynced().unwrap(), expected);
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {

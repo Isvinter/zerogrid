@@ -146,7 +146,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const cancelShown = !$("account-gate-cancel").hidden;
       await redeem(alexCode, alexPassword);
       await until("question to take over", confirmOpen, 20_000);
-      const wanted = t("account.claim.invite", { what: claimWhat({ tours: 2, routes: 0, flights: 0 }) });
+      const wanted = t("account.claim.invite", { what: claimWhat({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0 }) });
       return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren");
     });
 

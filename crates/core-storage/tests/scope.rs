@@ -768,7 +768,8 @@ fn claim_gives_everything_unowned_to_one() {
         OwnedCounts {
             tours: 2,
             routes: 1,
-            flights: 1
+            flights: 1,
+            ..OwnedCounts::default()
         }
     );
 
@@ -778,7 +779,8 @@ fn claim_gives_everything_unowned_to_one() {
         OwnedCounts {
             tours: 0,
             routes: 0,
-            flights: 0
+            flights: 0,
+            ..OwnedCounts::default()
         }
     );
     assert_eq!(db.scope(), Scope::Unowned);
@@ -886,6 +888,7 @@ fn with_an_account_nothing_is_created_without_owner() {
         tours: 0,
         routes: 0,
         flights: 0,
+        ..OwnedCounts::default()
     };
     assert_eq!(db.unowned_counts().unwrap(), none);
 
@@ -921,6 +924,7 @@ fn counts_ignore_the_scope() {
         tours: 1,
         routes: 1,
         flights: 1,
+        ..OwnedCounts::default()
     };
     for scope in [Scope::Owner(alex()), Scope::Nobody] {
         db.set_scope(scope);

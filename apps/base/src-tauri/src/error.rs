@@ -213,14 +213,16 @@ mod tests {
             tours: 3,
             routes: 2,
             flights: 1,
+            gear: 5,
+            modules: 4,
         };
         let claim = serde_json::to_value(CommandError::from(AppError::ClaimNeeded(counts)));
         assert_eq!(
             claim.unwrap(),
             serde_json::json!({
                 "code": "claim_needed",
-                "message": "3 tours, 2 routes and 1 flights would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1 },
+                "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

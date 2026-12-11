@@ -482,6 +482,10 @@ export const de = {
   "account.claim.routes.many": "{n} Routen",
   "account.claim.flights.one": "{n} Flug",
   "account.claim.flights.many": "{n} Flüge",
+  "account.claim.gear.one": "{n} Gegenstand",
+  "account.claim.gear.many": "{n} Gegenstände",
+  "account.claim.modules.one": "{n} Modul",
+  "account.claim.modules.many": "{n} Module",
   "account.route_unsaved": "Die geplante Route ist nicht gespeichert und geht beim Abmelden verloren. Trotzdem abmelden?",
   "account.lock_failed":
     "Nicht alle Änderungen (Notizen, Flugbuch oder Namen) konnten gespeichert werden. Noch einmal abmelden verwirft sie.",
@@ -538,7 +542,7 @@ export const de = {
   "account.error.server": "Der Server hat die Anfrage nicht angenommen.",
   "account.remove": "Dieses Konto von diesem Rechner entfernen",
   "account.remove.text":
-    "Alle Touren, Routen und Flüge von ‚{name}‘ werden von diesem Rechner gelöscht. Was am Server liegt, bleibt dort.",
+    "Alle Touren, Routen, Flüge und die Ausrüstung von ‚{name}‘ werden von diesem Rechner gelöscht. Was am Server liegt, bleibt dort.",
   "account.remove.unsynced": "Noch nicht am Server: {what}. Das geht dabei verloren.",
   "account.remove.tours.one": "{n} Tour",
   "account.remove.tours.many": "{n} Touren",
@@ -548,6 +552,10 @@ export const de = {
   "account.remove.routes.many": "{n} Routen",
   "account.remove.flights.one": "{n} Flug",
   "account.remove.flights.many": "{n} Flüge",
+  "account.remove.gear.one": "{n} Gegenstand",
+  "account.remove.gear.many": "{n} Gegenstände",
+  "account.remove.modules.one": "{n} Modul",
+  "account.remove.modules.many": "{n} Module",
   "account.remove.yes": "Entfernen",
 
   "sync.now": "Jetzt abgleichen",

@@ -895,6 +895,8 @@ export interface OwnedCounts {
   tours: number;
   routes: number;
   flights: number;
+  gear: number;
+  modules: number;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -988,6 +990,9 @@ export interface Unsynced {
   media: number;
   routes: number;
   flights: number;
+  /** Gear and packing modules; all of them until they sync. */
+  gear: number;
+  modules: number;
 }
 
 /** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */
