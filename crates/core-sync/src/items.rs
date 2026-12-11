@@ -12,6 +12,10 @@ pub const KIND_GEAR: &str = "gear";
 pub const KIND_PACK_MODULE: &str = "pack_module";
 /// The packing list of a route; its parent is the route.
 pub const KIND_PACK_LIST: &str = "pack_list";
+/// A message between two users; its parent is none.
+pub const KIND_MESSAGE: &str = "message";
+/// What one user has read in one chat.
+pub const KIND_CHAT_STATE: &str = "chat_state";
 pub const ROLE_POINTS: &str = "points";
 pub const ROLE_FILE: &str = "file";
 pub const ROLE_PLAN: &str = "plan";
@@ -82,6 +86,7 @@ pub mod reason {
     pub const CLOCK_AHEAD: &str = "clock_ahead";
     pub const INVALID: &str = "invalid";
     pub const UNKNOWN_PARENT: &str = "unknown_parent";
+    pub const NO_RECIPIENT: &str = "no_recipient";
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

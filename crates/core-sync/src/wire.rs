@@ -98,6 +98,16 @@ pub struct Status {
     /// The server has a data folder and synchronises items.
     #[serde(default)]
     pub sync: bool,
+    /// The server delivers messages between users.
+    #[serde(default)]
+    pub messages: bool,
+}
+
+/// A user other than oneself, as the contact list shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contact {
+    pub id: Uuid,
+    pub display: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,6 +175,13 @@ mod tests {
             serde_json::from_str(r#"{"api":1,"server":"0.1.0","free_bytes":5}"#).unwrap();
         assert!(!status.accounts);
         assert_eq!(status.free_bytes, 5);
+    }
+
+    #[test]
+    fn an_old_status_has_no_messages() {
+        let status: Status =
+            serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0}"#).unwrap();
+        assert!(!status.messages);
     }
 
     #[test]

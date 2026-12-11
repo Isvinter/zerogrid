@@ -13,6 +13,10 @@ pub const LOGBOOK_FORMAT: u32 = 1;
 pub const GEAR_FORMAT: u32 = 1;
 pub const PACK_MODULE_FORMAT: u32 = 1;
 pub const PACK_LIST_FORMAT: u32 = 1;
+pub const MESSAGE_FORMAT: u32 = 1;
+pub const CHAT_STATE_FORMAT: u32 = 1;
+/// Longest message text, in Unicode scalars after `trim`.
+pub const MESSAGE_TEXT_MAX: usize = 4000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectionData {
@@ -208,6 +212,31 @@ pub struct PackListData {
     /// What the user set on the list, with its own `format`, as stored (see
     /// `core_pack::ListData`).
     pub list: serde_json::Value,
+}
+
+/// A message; kind `message`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MessageData {
+    pub chat: Uuid,
+    pub from: Uuid,
+    /// The other user, set when the message is stored on the server.
+    #[serde(default)]
+    pub peer: Option<Uuid>,
+    pub sent_at_ms: i64,
+    /// Set by the server on delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_at_ms: Option<i64>,
+    pub text: String,
+    /// Room for later attachments, kept as stored.
+    #[serde(default)]
+    pub attachment: Option<serde_json::Value>,
+}
+
+/// How far a user has read one chat; kind `chat_state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStateData {
+    pub chat: Uuid,
+    pub read_until_ms: i64,
 }
 
 #[cfg(test)]
@@ -552,5 +581,26 @@ mod tests {
             duration_s: None,
         });
         assert_eq!(back, expected);
+    }
+
+    #[test]
+    fn message_data_round_trips_without_server_time() {
+        let data = MessageData {
+            chat: Uuid::from_u128(1),
+            from: Uuid::from_u128(2),
+            peer: Some(Uuid::from_u128(3)),
+            sent_at_ms: 1_700_000_000_000,
+            server_at_ms: None,
+            text: "Hallo".into(),
+            attachment: None,
+        };
+        let value = serde_json::to_value(&data).unwrap();
+        assert!(value.get("server_at_ms").is_none());
+        assert_eq!(serde_json::from_value::<MessageData>(value).unwrap(), data);
+        let mut value = serde_json::to_value(&data).unwrap();
+        value["later_field"] = serde_json::json!(7);
+        value["server_at_ms"] = serde_json::json!(5);
+        let back: MessageData = serde_json::from_value(value).unwrap();
+        assert_eq!(back.server_at_ms, Some(5));
     }
 }

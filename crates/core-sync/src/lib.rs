@@ -1,5 +1,6 @@
 //! Wire types, text rules and code links of the account interface, and its client.
 
+pub mod chat;
 pub mod client;
 pub mod content;
 pub mod error;
