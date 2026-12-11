@@ -199,7 +199,8 @@ Rucksack 7,4 kg · gesamt 9,1 kg · ohne: Schlauch, Stirnlampe
 ## Speichern und Abgleich
 
 - Schema 14, nur neue Tabellen, bestehende Daten bleiben unberührt: `gear`, `pack_modules`,
-  `pack_lists`. Jede mit `owner`, `rev`, `synced_rev`, `server_rev`, `deleted_at` wie `routes`.
+  `pack_lists`. Jede mit `owner`, `rev`, `server_rev`, `deleted_at` wie `routes` (ohne
+  `synced_rev`: das heißt bei Routen „vom Desktop übernommen“ und hat hier keine Bedeutung).
   Die Gegenstände eines Moduls und die Angaben einer Packliste liegen als JSON in der Zeile.
   `pack_lists` hat die Route als Schlüssel-Bezug, eine Liste je Route.
 - Ohne Konto (Gerät nie angemeldet) funktioniert alles lokal mit `owner` NULL, wie bei Routen.
