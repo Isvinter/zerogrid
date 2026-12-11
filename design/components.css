@@ -547,3 +547,406 @@
 .zg-form-error[hidden] {
   display: none;
 }
+
+/* ==== The area "Nachrichten" of Base: the conversations in the sidebar, the open one in place of the map. ==== */
+
+/* The unread counter on the rail button: a number in accent at the top right of the icon. */
+.rail-button > .badge {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--zg-accent);
+  color: var(--zg-on-accent);
+  box-shadow: 0 0 0 2px var(--rail, var(--zg-ground));
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-button[aria-pressed="true"] > .badge {
+  box-shadow: 0 0 0 2px var(--zg-selected);
+}
+
+.rail-button > .badge[hidden] {
+  display: none;
+}
+
+/* Sidebar: "Neue Nachricht", the people to choose from, the list of conversations. */
+#view-messages {
+  flex: 1 0 auto;
+}
+
+.messages-bar {
+  display: flex;
+  gap: var(--zg-space-2);
+}
+
+.messages-empty {
+  margin: var(--zg-space-2) 2px;
+  color: var(--zg-muted);
+}
+
+.messages-bar[hidden],
+.messages-empty[hidden],
+.messages-pick[hidden],
+#messages-chats[hidden] {
+  display: none;
+}
+
+.messages-pick {
+  display: flex;
+  flex-direction: column;
+}
+
+.messages-pick > .zg-group-title {
+  margin-top: 0;
+}
+
+/* A conversation or a person: the first letter, name and time, below it the last message on one line, the unread count. */
+.messages-chat .zg-list-head {
+  padding: var(--zg-space-2) var(--zg-space-3);
+}
+
+.messages-initial {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--zg-selected);
+  color: var(--zg-accent);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.messages-chat[data-selected] .messages-initial {
+  background: var(--zg-surface);
+}
+
+.messages-chat-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--zg-space-2);
+}
+
+.messages-chat-line > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.messages-chat .zg-list-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.messages-chat-time {
+  flex: none;
+  color: var(--zg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.messages-chat-preview {
+  color: var(--zg-muted);
+  font-size: 13px;
+}
+
+.messages-chat .badge {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--zg-accent);
+  color: var(--zg-on-accent);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unread: the name in bold, the last message in the colour of the text, the time in accent. */
+.messages-chat.unread .zg-list-title {
+  font-weight: 800;
+}
+
+.messages-chat.unread .messages-chat-preview {
+  color: var(--zg-text);
+}
+
+.messages-chat.unread .messages-chat-time {
+  color: var(--zg-accent);
+  font-weight: 600;
+}
+
+/* The conversation takes the place of the map. */
+#messages-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--zg-ground);
+}
+
+#messages-pane[hidden],
+#messages-pane [hidden] {
+  display: none;
+}
+
+.messages-none {
+  margin: auto;
+  padding: var(--zg-space-4);
+  color: var(--zg-muted);
+  text-align: center;
+}
+
+.messages-open {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.messages-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--zg-space-3);
+  padding: var(--zg-space-2) var(--zg-space-4);
+  border-bottom: 1px solid var(--zg-line);
+  background: var(--zg-surface);
+}
+
+.messages-head .messages-initial {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+
+.messages-head-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* "Unterhaltung leeren": quiet, only a word; red under the mouse or the keyboard. */
+button.messages-quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--zg-muted);
+  font-size: 13px;
+}
+
+button.messages-quiet:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--zg-line);
+  color: var(--zg-danger);
+}
+
+#messages-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--zg-space-3) var(--zg-space-4);
+}
+
+.messages-thread-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+/* "Gestern", "Heute": a word between two lines. */
+.messages-day {
+  display: flex;
+  align-items: center;
+  gap: var(--zg-space-3);
+  margin: var(--zg-space-3) 0 var(--zg-space-1);
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.messages-day::before,
+.messages-day::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--zg-line);
+}
+
+/* A message: a bubble, one's own on the right in the colour of selection, the other's on the left. */
+.messages-item {
+  display: flex;
+  flex-direction: column;
+  max-width: 72%;
+  outline: none;
+}
+
+.messages-item.mine {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.messages-item.theirs {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.messages-item:focus-visible .messages-bubble {
+  outline: 2px solid var(--zg-accent);
+  outline-offset: 1px;
+}
+
+.messages-line {
+  display: flex;
+  align-items: center;
+  gap: var(--zg-space-2);
+  max-width: 100%;
+}
+
+.messages-item.mine .messages-line {
+  flex-direction: row-reverse;
+}
+
+.messages-bubble {
+  min-width: 0;
+  padding: var(--zg-space-2) var(--zg-space-3);
+  border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-group);
+  color: var(--zg-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.messages-item.theirs .messages-bubble {
+  border-bottom-left-radius: 4px;
+  background: var(--zg-surface);
+}
+
+.messages-item.mine .messages-bubble {
+  border-bottom-right-radius: 4px;
+  background: var(--zg-selected);
+}
+
+/* The time below the bubble; a waiting one has a small clock before it. */
+.messages-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 6px 0;
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.messages-meta svg {
+  display: block;
+  flex: none;
+}
+
+.messages-item[data-state="pending"] .messages-bubble {
+  opacity: 0.7;
+}
+
+/* Not sent: a red edge, below it the reason and its two actions. */
+.messages-item[data-state="failed"] .messages-bubble {
+  border-color: var(--zg-danger);
+}
+
+.messages-item[data-state="failed"] .messages-meta {
+  color: var(--zg-danger);
+  font-weight: 600;
+}
+
+.messages-actions {
+  display: flex;
+  gap: var(--zg-space-3);
+  margin: 2px 6px 0;
+}
+
+.messages-actions button.link {
+  font-size: 12px;
+}
+
+.messages-actions button.link.danger {
+  color: var(--zg-danger);
+}
+
+/* "Bei mir löschen" beside a message, under the mouse or when the message or the button has the focus. */
+.messages-delete {
+  flex: none;
+  opacity: 0;
+  min-height: 0;
+  padding: 2px 8px;
+  border-color: var(--zg-line);
+  background: var(--zg-surface);
+  color: var(--zg-muted);
+  font-size: 12px;
+}
+
+.messages-item:is(:hover, :focus-within) .messages-delete {
+  opacity: 1;
+}
+
+/* The field at the foot: grows with its text up to six lines, "Senden" beside it. */
+.messages-compose {
+  flex: none;
+  padding: var(--zg-space-3) var(--zg-space-4);
+  border-top: 1px solid var(--zg-line);
+  background: var(--zg-surface);
+}
+
+.messages-compose-inner {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--zg-space-2);
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+#messages-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  max-height: calc(6 * 1.4em + 18px);
+  padding: 8px 12px;
+  resize: none;
+  background: var(--zg-ground);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#messages-send {
+  flex: none;
+  min-height: 38px;
+  padding: 6px 16px;
+}
+
+.messages-compose-hint {
+  max-width: 760px;
+  margin: 4px auto 0;
+  color: var(--zg-muted);
+  font-size: var(--zg-font-label);
+}
+
+.messages-compose-hint[data-locked] {
+  color: var(--zg-danger);
+}

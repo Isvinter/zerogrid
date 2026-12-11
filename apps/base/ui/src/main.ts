@@ -1,6 +1,7 @@
 /** Wires the page to the core. Rendering and input handling only. */
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open } from "@tauri-apps/plugin-dialog";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   ACTIVITIES,
   api,
@@ -40,6 +41,7 @@ import { day, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { GearView } from "./gear-view";
+import { MessagesView } from "./messages-view";
 import { PackListPage } from "./pack-list";
 import { SyncStatusLine } from "./sync";
 import { MapsOverview, SettingsOverview } from "./settings";
@@ -93,6 +95,9 @@ const shell = new Shell(
     flightPane.setActive(area === "tours");
     stats.setActive(area === "stats");
     gear.setActive(area === "gear");
+    // The conversation takes the place of the map.
+    $("map-wrap").hidden = area === "messages";
+    messagesView.setActive(area === "messages");
     packPage.setActive(section === "plan-pack");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
@@ -630,6 +635,21 @@ const gear = new GearView({
   showMessage: (text) => showMessage(text),
   confirm: (text) => ask(text, { kind: "warning" }),
 });
+/** A notice of the system; if the system refuses, nothing happens. */
+async function notify(title: string, body: string): Promise<void> {
+  try {
+    const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
+    if (granted) sendNotification({ title, body });
+  } catch (e) {
+    void api.log("info", `notification: ${String(e)}`);
+  }
+}
+const messagesView = new MessagesView({
+  showError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  setCount: (text) => shell.setCount("messages", text),
+  notify: (title, body) => void notify(title, body),
+});
 const packPage = new PackListPage({
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),
@@ -719,6 +739,8 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   stats.reset();
   gear.reset();
   packPage.reset();
+  // Selection and drafts of the last account go; the list of this one is read below.
+  messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {
@@ -726,7 +748,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
   // The tours of the new account may still need their values; the run reports with `stats:changed`.
   api.refreshTourValues().catch(showError);
-  await Promise.all([stats.refresh(), gear.refresh()]);
+  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh()]);
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
@@ -749,6 +771,9 @@ async function loadAccounts(): Promise<void> {
       syncLine.setAccount(syncedAccount(accounts));
       tours.setSyncing(syncedAccount(accounts) !== null);
       route.setSyncing(syncedAccount(accounts) !== null);
+      // The counter on the rail shows from the start, whatever area is open.
+      messagesView.reset(signedIn);
+      void messagesView.refresh();
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -978,6 +1003,8 @@ async function start(): Promise<void> {
     if (parentOf(shell.current()) === "gear") void gear.refresh();
     packPage.synced();
   });
+  // Also out of sight: the counter on the rail and the notice of the system.
+  await events.onSyncMessages((chats) => void messagesView.synced(chats));
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
   await events.onStatsChanged(() => void stats.refresh());
 

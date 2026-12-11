@@ -63,6 +63,7 @@ fn main() -> ExitCode {
     }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(tiles::SCHEME, |context, request, responder| {
             // Tiles are read from disk; keep that off the UI thread.
             let handle = context.app_handle().clone();
