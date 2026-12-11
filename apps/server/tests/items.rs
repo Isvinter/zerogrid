@@ -54,7 +54,7 @@ impl Setup {
     }
 
     fn push(&self, caller: &Caller, items: &[Item]) -> Vec<PushOutcome> {
-        self.items.push(caller, items, T).unwrap()
+        self.items.push(caller, items, T).unwrap().outcomes
     }
 
     fn push_one(&self, caller: &Caller, item: &Item) -> PushOutcome {

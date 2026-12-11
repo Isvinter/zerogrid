@@ -173,6 +173,7 @@ async fn push(
     let results = blocking(move || {
         items
             .push(&caller, &request.items, now_ms())
+            .map(|pushed| pushed.outcomes)
             .map_err(Failed::from)
     })
     .await?;

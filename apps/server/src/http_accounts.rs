@@ -46,6 +46,7 @@ pub(crate) fn device_routes() -> Router<App> {
         .route("/api/v1/devices/{id}", delete(remove_device))
         .route("/api/v1/password", post(change_password))
         .route("/api/v1/password/check", post(check_password))
+        .route("/api/v1/users", get(contacts))
 }
 
 /// Why a request is not answered with its result.
@@ -305,6 +306,11 @@ async fn device_code(State(app): State<App>, Extension(caller): Extension<Caller
 async fn devices(State(app): State<App>, Extension(caller): Extension<Caller>) -> Answer {
     let accounts = accounts_of(&app)?;
     ok_json(&blocking(move || accounts.devices(&caller)).await?)
+}
+
+async fn contacts(State(app): State<App>, Extension(caller): Extension<Caller>) -> Answer {
+    let accounts = accounts_of(&app)?;
+    ok_json(&blocking(move || accounts.contacts(&caller)).await?)
 }
 
 async fn remove_device(

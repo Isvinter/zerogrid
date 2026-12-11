@@ -177,6 +177,54 @@ fn status_tells_whether_accounts_are_on() {
 }
 
 #[test]
+fn status_reports_messages() {
+    for on in [false, true] {
+        let server = start(on);
+        let status = server.get("/api/v1/status", None).json();
+        assert_eq!(status["messages"], json!(on));
+    }
+}
+
+#[test]
+fn contacts_lists_the_others() {
+    let server = start(true);
+    let me = server.user("alex");
+    for (login, display) in [
+        ("zoe", "Anna"),
+        ("kim", "Kim"),
+        ("bea", "Anna"),
+        ("gone", "Gone"),
+    ] {
+        server
+            .accounts()
+            .add_user(login, display, now_ms())
+            .unwrap();
+    }
+    server.accounts().set_disabled("gone", true).unwrap();
+    let ids: Vec<(String, String)> = server
+        .accounts()
+        .users()
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.user.login, row.user.id.to_string()))
+        .collect();
+    let id_of = |login: &str| ids.iter().find(|(l, _)| l == login).unwrap().1.clone();
+
+    let reply = server.get("/api/v1/users", Some(&token(&me)));
+
+    assert_eq!(reply.status, 200, "{}", text(&reply));
+    assert_eq!(
+        reply.json(),
+        json!([
+            {"id": id_of("bea"), "display": "Anna"},
+            {"id": id_of("zoe"), "display": "Anna"},
+            {"id": id_of("kim"), "display": "Kim"},
+        ])
+    );
+    assert_error(&server.get("/api/v1/users", None), 401, "unauthorized");
+}
+
+#[test]
 fn everything_is_off_without_data() {
     let server = start(false);
     let id = "0190a0a0-0000-7000-8000-000000000000";

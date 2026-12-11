@@ -383,6 +383,7 @@ async fn status(State(app): State<App>) -> Response {
                 "free_bytes": free_bytes,
                 "accounts": app.accounts.is_some(),
                 "sync": app.files.is_some(),
+                "messages": app.files.is_some(),
             }),
         ),
         Err(e) => library_error(e),
