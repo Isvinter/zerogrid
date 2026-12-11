@@ -199,6 +199,7 @@ pub(crate) async fn run(
     app.body_idle = timeouts.body_idle;
     let library = app.library.clone();
     let files = app.files.clone();
+    let waiters = app.waiters.clone();
     let service = TowerToHyperService::new(router(app));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -271,6 +272,8 @@ pub(crate) async fn run(
     }
 
     drop(listener);
+    // Waiting requests answer now instead of holding up the stop.
+    waiters.close();
     let _ = stop.send(true);
     let all = u32::try_from(MAX_CONNECTIONS).unwrap_or(u32::MAX);
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, permits.acquire_many(all)).await;

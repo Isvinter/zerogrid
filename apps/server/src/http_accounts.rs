@@ -122,14 +122,20 @@ pub(crate) async fn require_device(
     mut request: Request,
     next: Next,
 ) -> Answer {
-    let accounts = accounts_of(&app)?;
-    let token = bearer(request.headers())
+    let caller = authenticate(&app, request.headers()).await?;
+    request.extensions_mut().insert(caller);
+    Ok(next.run(request).await)
+}
+
+/// The caller of the device token in `headers`, checked now: the device
+/// still exists and its account is not disabled.
+pub(crate) async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Caller, Refused> {
+    let accounts = accounts_of(app)?;
+    let token = bearer(headers)
         .and_then(|token| std::str::from_utf8(token).ok())
         .ok_or(Refused::Error(StatusCode::UNAUTHORIZED, code::UNAUTHORIZED))?
         .to_owned();
-    let caller = blocking(move || accounts.authenticate(&token, now_ms())).await?;
-    request.extensions_mut().insert(caller);
-    Ok(next.run(request).await)
+    Ok(blocking(move || accounts.authenticate(&token, now_ms())).await?)
 }
 
 pub(crate) fn now_ms() -> i64 {

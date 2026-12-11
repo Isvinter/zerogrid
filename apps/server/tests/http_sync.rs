@@ -842,3 +842,86 @@ fn a_removed_device_is_refused_at_once_also_with_wait() {
     assert!(start.elapsed() < Duration::from_secs(1));
     assert_eq!(reply.status, 401);
 }
+
+#[test]
+fn a_device_removed_while_waiting_is_refused() {
+    let server = start(true);
+    let laptop = server.device("alex");
+    let phone = server.second_device("alex");
+    let accounts = server.running.accounts().unwrap();
+    let alex = accounts.authenticate(&laptop, now_ms()).unwrap();
+    let phone_id = accounts.authenticate(&phone, now_ms()).unwrap().device;
+
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        "since=0&wait=20",
+        Duration::from_millis(300),
+        || {
+            accounts.remove_device(&alex, phone_id).unwrap();
+            assert_eq!(
+                server
+                    .push(&laptop, &[item(Uuid::now_v7(), "Runde")])
+                    .status,
+                200
+            );
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let fresh = server.changes(&phone, "since=0");
+    assert_error(&reply, fresh.status, "unauthorized");
+    assert_eq!(reply.body, fresh.body);
+}
+
+#[test]
+fn an_account_disabled_while_waiting_is_refused() {
+    let server = start(true);
+    server.device("alex");
+    let phone = server.second_device("alex");
+    let accounts = server.running.accounts().unwrap();
+
+    // A disabled account gets no new entries, so nothing wakes it: the
+    // phone looks again when its time is up.
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        "since=0&wait=1",
+        Duration::from_millis(300),
+        || accounts.set_disabled("alex", true).unwrap(),
+    );
+    assert!(took >= Duration::from_secs(1), "took {took:?}");
+    let fresh = server.changes(&phone, "since=0");
+    assert_error(&reply, fresh.status, "disabled");
+    assert_eq!(reply.body, fresh.body);
+}
+
+#[test]
+fn stopping_answers_waiting_requests_at_once() {
+    let server = start(true);
+    let alex = server.device("alex");
+    let url = format!("{}api/v1/sync/changes?since=0&wait=20", server.url);
+    let asked = std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {alex}"))
+            .call()
+            .unwrap();
+        let status = response.status().as_u16();
+        let body: Value =
+            serde_json::from_slice(&response.body_mut().read_to_vec().unwrap()).unwrap();
+        (status, body)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    let start = Instant::now();
+    drop(server);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let (status, body) = asked.join().unwrap();
+    assert_eq!(status, 200);
+    assert!(body["items"].as_array().unwrap().is_empty());
+}

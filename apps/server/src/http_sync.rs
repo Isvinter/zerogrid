@@ -26,7 +26,7 @@ use crate::http::{
     App, Offset, PutError, append, blocking, content_length, error, io_error, reply, send_file,
 };
 use crate::http_accounts::{
-    Refused, accounts_of, json_body, json_body_up_to, no_content, now_ms, ok_json,
+    Refused, accounts_of, authenticate, json_body, json_body_up_to, no_content, now_ms, ok_json,
 };
 use crate::items::{Items, ItemsError};
 
@@ -156,11 +156,13 @@ struct Since {
 const MAX_WAIT_SECS: u64 = 30;
 
 /// With `wait`, an empty answer waits until a push or commit wakes the
-/// caller's account or the time is up, then looks once more. While it waits
-/// it holds neither the database nor a blocking thread.
+/// caller's account, the time is up or the server stops, then checks the
+/// caller again and looks once more. While it waits it holds neither the
+/// database nor a blocking thread.
 async fn changes(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
     query: Result<Query<Since>, QueryRejection>,
 ) -> Answer {
     let items = items_of(&app)?;
@@ -169,17 +171,19 @@ async fn changes(
     };
     // Registered before looking, so nothing that arrives meanwhile is missed.
     let changed = (wait > 0).then(|| app.waiters.changed(caller.user.id));
-    let read = move || {
-        let (items, caller) = (items.clone(), caller.clone());
+    let read = move |caller: Caller| {
+        let items = items.clone();
         blocking(move || items.changes(&caller, since, limit).map_err(Failed::from))
     };
-    let mut changes = read().await?;
+    let mut changes = read(caller).await?;
     if let Some(changed) = changed
         && changes.items.is_empty()
     {
         let wait = Duration::from_secs(wait.min(MAX_WAIT_SECS));
         let _ = tokio::time::timeout(wait, changed).await;
-        changes = read().await?;
+        // Removed or disabled meanwhile: refused like a new request.
+        let caller = authenticate(&app, &headers).await?;
+        changes = read(caller).await?;
     }
     Ok(ok_json(&changes)?)
 }

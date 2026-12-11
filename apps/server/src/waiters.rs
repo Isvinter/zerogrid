@@ -13,40 +13,64 @@ use uuid::Uuid;
 /// The accounts someone waits for, each with the channel that wakes them.
 #[derive(Clone, Default)]
 pub(crate) struct Waiters {
-    users: Arc<Mutex<HashMap<Uuid, watch::Sender<()>>>>,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    users: HashMap<Uuid, watch::Sender<()>>,
+    /// The server stops: nobody waits any more.
+    closed: bool,
 }
 
 impl Waiters {
-    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, watch::Sender<()>>> {
-        self.users.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Wakes everyone waiting for one of `users`.
     pub(crate) fn wake(&self, users: impl IntoIterator<Item = Uuid>) {
-        let waiting = self.lock();
+        let state = self.lock();
         for user in users {
-            if let Some(sender) = waiting.get(&user) {
+            if let Some(sender) = state.users.get(&user) {
                 sender.send_replace(());
             }
         }
     }
 
+    /// Wakes everyone; from now on `changed` returns at once.
+    pub(crate) fn close(&self) {
+        let mut state = self.lock();
+        state.closed = true;
+        for sender in state.users.values() {
+            sender.send_replace(());
+        }
+    }
+
     /// Registers now, at the call, not at the first poll: the future returns
-    /// once `wake` is called for `user` after this call.
+    /// once `wake` is called for `user` after this call, or `close` at any
+    /// time.
     pub(crate) fn changed(&self, user: Uuid) -> impl Future<Output = ()> + Send + 'static {
-        let receiver = self
-            .lock()
-            .entry(user)
-            .or_insert_with(|| watch::channel(()).0)
-            .subscribe();
-        let mut waiting = Waiting {
-            waiters: self.clone(),
-            user,
-            receiver,
+        let waiting = {
+            let mut state = self.lock();
+            (!state.closed).then(|| {
+                let receiver = state
+                    .users
+                    .entry(user)
+                    .or_insert_with(|| watch::channel(()).0)
+                    .subscribe();
+                Waiting {
+                    waiters: self.clone(),
+                    user,
+                    receiver,
+                }
+            })
         };
         async move {
-            // The sender stays while this receiver lives (see `Drop`).
-            let _ = waiting.receiver.changed().await;
+            if let Some(mut waiting) = waiting {
+                // The sender stays while this receiver lives (see `Drop`).
+                let _ = waiting.receiver.changed().await;
+            }
         }
     }
 }
@@ -60,13 +84,14 @@ struct Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let mut waiting = self.waiters.lock();
+        let mut state = self.waiters.lock();
         // Registering happens under the same lock: 1 is this receiver alone.
-        if waiting
+        if state
+            .users
             .get(&self.user)
             .is_some_and(|sender| sender.receiver_count() <= 1)
         {
-            waiting.remove(&self.user);
+            state.users.remove(&self.user);
         }
     }
 }
@@ -109,8 +134,18 @@ mod tests {
         let first = waiters.changed(user);
         let second = waiters.changed(user);
         drop(first);
-        assert_eq!(waiters.lock().len(), 1);
+        assert_eq!(waiters.lock().users.len(), 1);
         drop(second);
-        assert!(waiters.lock().is_empty());
+        assert!(waiters.lock().users.is_empty());
+    }
+
+    #[tokio::test]
+    async fn close_wakes_everyone_now_and_later() {
+        let waiters = Waiters::default();
+        let before = waiters.changed(Uuid::now_v7());
+        waiters.close();
+        tokio::time::timeout(SHORT, before).await.unwrap();
+        let after = waiters.changed(Uuid::now_v7());
+        tokio::time::timeout(SHORT, after).await.unwrap();
     }
 }
