@@ -54,7 +54,7 @@ pub fn routes_event(routes: &[Uuid]) -> RoutesTaken {
 
 /// Sent with [`MessagesTaken`] when a round took messages, read marks or
 /// contacts from the server.
-pub const MESSAGES_EVENT: &str = "sync-messages";
+pub const MESSAGES_EVENT: &str = "sync:messages";
 
 /// The chats (ids as `chat_id` builds them) a round took messages or read
 /// marks for; empty if only the contacts changed.
@@ -162,7 +162,7 @@ mod tests {
         let id = Uuid::from_u128(8);
         assert_eq!(ROUTES_EVENT, "sync:routes");
         assert_eq!(PACK_EVENT, "sync:pack");
-        assert_eq!(MESSAGES_EVENT, "sync-messages");
+        assert_eq!(MESSAGES_EVENT, "sync:messages");
         assert_eq!(
             serde_json::to_value(messages_event(&[id])).unwrap(),
             serde_json::json!({ "chats": [id.to_string()] })

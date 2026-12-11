@@ -1357,7 +1357,7 @@ export const events = {
   onSyncPack: (handler: () => void): Promise<UnlistenFn> => listen("sync:pack", () => handler()),
   /** A round took messages or read marks of these chats (chat ids; empty if only the contacts changed). */
   onSyncMessages: (handler: (chats: string[]) => void): Promise<UnlistenFn> =>
-    listen<{ chats: string[] }>("sync-messages", (e) => handler(e.payload.chats)),
+    listen<{ chats: string[] }>("sync:messages", (e) => handler(e.payload.chats)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };
