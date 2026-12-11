@@ -877,8 +877,8 @@ impl Storage {
 
     /// Marks a route as deleted. The row stays as a tombstone for synchronisation.
     pub fn delete_route(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
-        self.update_route(
-            id,
+        let tx = atomic(&mut self.conn)?;
+        let changed = tx.execute(
             &format!(
                 "UPDATE routes SET deleted_at = MAX(?2, updated_at + 1), {}
                  WHERE id = ?1 AND deleted_at IS NULL AND {}",
@@ -886,7 +886,22 @@ impl Storage {
                 self.scope.owns("owner")
             ),
             params![id, now_ms],
-        )
+        )?;
+        if changed == 0 {
+            return Err(StorageError::NotFound(id));
+        }
+        // The packing list of the route goes with it.
+        tx.execute(
+            &format!(
+                "UPDATE pack_lists SET deleted_at = MAX(?2, updated_at + 1), {}
+                 WHERE route_id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?2"),
+                self.scope.owns("owner")
+            ),
+            params![id, now_ms],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// The synchronisation state of a route, deleted ones included.

@@ -79,7 +79,7 @@ select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2393a39d' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 select option { background: var(--surface); color: var(--text); }
-input[type="checkbox"] { accent-color: var(--accent); }
+input:is([type="checkbox"], [type="radio"]) { accent-color: var(--accent); }
 input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, input[type="date"]:focus, input[type="time"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--muted); }
@@ -610,3 +610,38 @@ button.icon svg { display: block; margin: auto; }
 .gear-pick .check { flex: 1; min-width: 0; }
 .gear-actions { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
 .gear-actions .danger { margin-left: auto; }
+
+/* The packing list of a route ("Planen" → "Packliste"). */
+#pack-route { margin: 0 2px; color: var(--zg-text); font-size: var(--zg-font-title); font-weight: 650; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.pack-intro, .pack-body { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+.pack-intro[hidden], .pack-body[hidden], .pack-summary[hidden] { display: none; }
+.pack-intro p { margin: 0 2px; }
+.pack-intro button { align-self: flex-start; }
+.pack-choice { margin: 0; padding: 0; border: 0; min-width: 0; }
+.pack-choice legend { padding: 0; }
+.pack-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: var(--zg-space-1) var(--zg-space-2); }
+.pack-boxes .check { min-width: 0; overflow-wrap: anywhere; }
+.pack-summary { display: flex; flex-direction: column; gap: var(--zg-space-1); margin: var(--zg-space-2) 2px 0; }
+.pack-sums, .pack-progress { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pack-progress, .pack-sep, span.pack-missing { color: var(--zg-muted); }
+button.pack-missing { padding: 0; border: 0; background: none; color: var(--zg-muted); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+.pack-item-head { display: flex; align-items: center; gap: var(--zg-space-3); padding: var(--zg-space-2) var(--zg-space-3); cursor: pointer; }
+.pack-item-head input { flex: none; margin: 0; }
+.pack-item .zg-list-title { font-size: var(--zg-font-body); font-weight: 600; overflow-wrap: anywhere; }
+.pack-item { display: flex; align-items: center; }
+.pack-item-head { flex: 1; min-width: 0; }
+.pack-item button.pack-remove { flex: none; margin-right: var(--zg-space-2); border: 0; background: none; color: var(--zg-muted); }
+.pack-item button.pack-remove:hover { color: var(--zg-text); }
+.pack-progress-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--zg-space-2); }
+.pack-body > button, #pack-delete { align-self: flex-start; }
+.pack-add-panel[hidden], .pack-removed[hidden] { display: none; }
+.pack-add-panel { display: flex; flex-direction: column; gap: var(--zg-space-2); padding: var(--zg-space-3); border: 1px solid var(--zg-accent); border-radius: var(--zg-radius-tile); background: var(--zg-selected); }
+.pack-add-panel input.gear-count { flex: none; width: 56px; margin: 0; font-variant-numeric: tabular-nums; }
+.pack-add-panel .gear-field { align-self: flex-start; }
+.pack-add-gear .zg-group-title { margin: var(--zg-space-2) 0 var(--zg-space-1); }
+.pack-add-gear .zg-list-head { padding: var(--zg-space-2) var(--zg-space-3); }
+.pack-add-new .gear-form { padding: 0; }
+.pack-add-panel .gear-empty, .pack-add-panel .zg-form-error { margin: 0; }
+.pack-removed-row { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); padding: var(--zg-space-2) var(--zg-space-3); }
+.pack-removed-row .zg-list-title { min-width: 0; overflow-wrap: anywhere; }
+.pack-removed-row button { flex: none; }

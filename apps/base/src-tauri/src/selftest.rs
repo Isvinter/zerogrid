@@ -32,7 +32,8 @@ use uuid::Uuid;
 use crate::DATA_DIR_ENV;
 use crate::commands::{
     SELFTEST_ACCOUNTS_ENV, SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV, SELFTEST_FLIGHTS_ENV,
-    SELFTEST_GEAR_ENV, SELFTEST_PUBLISH_ENV, SELFTEST_STATS_ENV, SELFTEST_TOURS_ENV,
+    SELFTEST_GEAR_ENV, SELFTEST_PACK_ENV, SELFTEST_PUBLISH_ENV, SELFTEST_STATS_ENV,
+    SELFTEST_TOURS_ENV,
 };
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::error::{CommandError, CommandResult};
@@ -80,6 +81,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_FLIGHTS_ENV,
         SELFTEST_STATS_ENV,
         SELFTEST_GEAR_ENV,
+        SELFTEST_PACK_ENV,
         SELFTEST_FLIGHTMAP_ENV,
         SELFTEST_PUBLISH_ENV,
         SELFTEST_ACCOUNTS_ENV,
@@ -341,6 +343,28 @@ pub fn selftest_hold_routes(handle: AppHandle, hold: bool) -> CommandResult<Vec<
             .map_err(|e| CommandError::task(&e.to_string()))?;
     }
     Ok(routes)
+}
+
+/// The database in the data folder, as `main.rs` opens it.
+const DATABASE: &str = "outdoor.sqlite";
+
+/// Writes `{` as the stored packing list of `route`, so that the pack
+/// self-test can open a list that cannot be read. Only in that self-test.
+#[tauri::command]
+pub async fn selftest_pack_damage(handle: AppHandle, route: Uuid) -> CommandResult<()> {
+    if std::env::var_os(SELFTEST_PACK_ENV).is_none() {
+        let reason = format!("{SELFTEST_PACK_ENV} is not set");
+        return Err(CommandError::task(&reason));
+    }
+    check().map_err(|reason| CommandError::task(&reason))?;
+    let now = now_ms()?;
+    let data = std::env::var_os(DATA_DIR_ENV).unwrap_or_default();
+    let path = Path::new(&data).join(DATABASE);
+    crate::commands::blocking_job(handle, move |_| {
+        Storage::open(&path)?.put_pack_list(route, "{", now)?;
+        Ok(())
+    })
+    .await
 }
 
 struct PeerListener;
@@ -887,6 +911,7 @@ mod tests {
             SELFTEST_FLIGHTS_ENV,
             SELFTEST_STATS_ENV,
             SELFTEST_GEAR_ENV,
+            SELFTEST_PACK_ENV,
         ] {
             assert!(asks_for_folders(only(name)), "{name}");
         }
@@ -894,6 +919,7 @@ mod tests {
         assert!(!asks_for_folders(|_| false));
         assert_eq!(SELFTEST_TRANSFER_ENV, "OUTDOOR_SELFTEST_TRANSFER");
         assert_eq!(SELFTEST_GEAR_ENV, "OUTDOOR_SELFTEST_GEAR");
+        assert_eq!(SELFTEST_PACK_ENV, "OUTDOOR_SELFTEST_PACK");
     }
 
     #[test]

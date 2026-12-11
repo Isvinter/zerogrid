@@ -77,3 +77,56 @@ export function packErrorKey(e: unknown): MessageKey | null {
   const code = (e as { code: unknown }).code;
   return typeof code === "string" && PACK_ERRORS.includes(code) ? (`error.${code}` as MessageKey) : null;
 }
+
+/** What the packing list does after a failed step, see `stepFailure`. */
+export type StepFailure = "leave" | "unreadable" | "reread" | "message_reread" | "message";
+
+/**
+ * After a failed step of the packing list, by the error code and whether the
+ * step was a write: a read that finds no route leaves (the route is gone); a
+ * write that finds nothing (route or gear) and an error its caller shows at a
+ * field read the list again without a message; an unreadable list shows that;
+ * any other error goes to the message line, after a write followed by one read.
+ * A read is never followed by another read, so a failing one cannot loop.
+ */
+export function stepFailure(code: string | null, write: boolean, shownByCaller: boolean): StepFailure {
+  if (code === "pack_list_unreadable") return "unreadable";
+  if (!write) return code === "not_found" ? "leave" : "message";
+  if (code === "not_found" || shownByCaller) return "reread";
+  return "message_reread";
+}
+
+/**
+ * Runs writes one after another and shows only the answer of the last one
+ * asked: a step starts when the one before it has ended, and an answer that a
+ * later step will replace is dropped. A failing step calls `fail` and the next
+ * ones run all the same.
+ */
+export class Steps<T> {
+  private readonly show: (value: T) => void;
+  private readonly fail: (e: unknown) => void;
+  private queue: Promise<void> = Promise.resolve();
+  private asked = 0;
+
+  constructor(show: (value: T) => void, fail: (e: unknown) => void) {
+    this.show = show;
+    this.fail = fail;
+  }
+
+  /** Resolves when the step has ended, shown or not; never rejects. */
+  run(step: () => Promise<T>): Promise<void> {
+    const number = ++this.asked;
+    this.queue = this.queue
+      .then(async () => {
+        try {
+          const value = await step();
+          if (number === this.asked) this.show(value);
+        } catch (e) {
+          this.fail(e);
+        }
+      })
+      // A `show` or `fail` that throws must not stop the steps after it.
+      .catch(() => undefined);
+    return this.queue;
+  }
+}

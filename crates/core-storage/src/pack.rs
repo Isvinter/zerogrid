@@ -4,7 +4,7 @@
 //! Every change counts up `rev` and a delete leaves a tombstone, so that they
 //! can be synchronised later like routes.
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::sync::local_change;
@@ -41,6 +41,25 @@ pub struct ModuleRow {
     pub data_json: String,
     pub updated_at_ms: i64,
     pub rev: i64,
+}
+
+/// The packing list of a route; `data_json` as it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackListRow {
+    pub id: Uuid,
+    pub route_id: Uuid,
+    pub data_json: String,
+    pub updated_at_ms: i64,
+    pub rev: i64,
+}
+
+/// Namespace of the ids of packing lists: the id of a list is derived from
+/// the id of its route, so that every device names it the same.
+pub const PACK_LIST_NAMESPACE: Uuid = Uuid::from_u128(0x6f0c1b9e_5d0a_4c7e_9a41_70a3c1e5b2d4);
+
+/// The id of the packing list of `route`.
+pub fn pack_list_id(route: Uuid) -> Uuid {
+    Uuid::new_v5(&PACK_LIST_NAMESPACE, route.as_bytes())
 }
 
 impl Storage {
@@ -167,6 +186,90 @@ impl Storage {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The live packing list of a route of this scope.
+    pub fn pack_list(&self, route: Uuid) -> Result<Option<PackListRow>, StorageError> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT id, route_id, data_json, updated_at, rev FROM pack_lists
+                     WHERE route_id = ?1 AND deleted_at IS NULL AND {}",
+                    self.scope.owns("owner")
+                ),
+                [route],
+                |row| {
+                    Ok(PackListRow {
+                        id: row.get(0)?,
+                        route_id: row.get(1)?,
+                        data_json: row.get(2)?,
+                        updated_at_ms: row.get(3)?,
+                        rev: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Creates the packing list of a route, or changes it, or brings a deleted
+    /// one back; one local change. The route must be live and of this scope
+    /// ([`StorageError::NotFound`] otherwise); the list has the owner of the
+    /// route. [`StorageError::OtherOwner`] if the list row is another owner's.
+    pub fn put_pack_list(
+        &mut self,
+        route: Uuid,
+        data_json: &str,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let tx = atomic(&mut self.conn)?;
+        let owner: Option<Option<Uuid>> = tx
+            .query_row(
+                &format!(
+                    "SELECT owner FROM routes WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                    self.scope.owns("owner")
+                ),
+                [route],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(owner) = owner else {
+            return Err(StorageError::NotFound(route));
+        };
+        let id = pack_list_id(route);
+        let existing: Option<Option<Uuid>> = tx
+            .query_row("SELECT owner FROM pack_lists WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match existing {
+            None => {
+                tx.execute(
+                    "INSERT INTO pack_lists (id, route_id, owner, data_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                    params![id, route, owner, data_json, now_ms],
+                )?;
+            }
+            Some(list_owner) if list_owner == owner => {
+                tx.execute(
+                    &format!(
+                        "UPDATE pack_lists SET data_json = ?2, deleted_at = NULL, {} WHERE id = ?1",
+                        local_change("?3")
+                    ),
+                    params![id, data_json, now_ms],
+                )?;
+            }
+            Some(_) => return Err(StorageError::OtherOwner),
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Marks the packing list of a route as deleted. The row stays as a
+    /// tombstone; [`StorageError::NotFound`] (with the id of the list) if the
+    /// route has no live one in this scope.
+    pub fn delete_pack_list(&mut self, route: Uuid, now_ms: i64) -> Result<(), StorageError> {
+        self.delete_entry("pack_lists", pack_list_id(route), now_ms)
     }
 
     /// Sets `deleted_at` on the live row `id` of `table` in the scope, as a change.

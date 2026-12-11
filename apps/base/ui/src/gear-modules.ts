@@ -16,7 +16,8 @@ import {
   type PackSport,
 } from "./api";
 import { weight } from "./format";
-import { button, check, field, FormError, make, textInput, type GearHost } from "./gear-items";
+import { button, check, field, FormError, make, textInput } from "./gear-form";
+import type { GearHost } from "./gear-items";
 import { byCategory, conditionParts, missingShown, PACK_SPORTS, packErrorKey, parseWhole } from "./gear-logic";
 import { t, type MessageKey } from "./i18n";
 

@@ -90,3 +90,117 @@ test("packErrorKey names the six input errors of the core and nothing else", asy
     assert.equal(packErrorKey(other), null);
   }
 });
+
+test("Steps runs one after another and shows only the answer of the last one asked", async () => {
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  const failed = [];
+  const steps = new Steps(
+    (value) => shown.push(value),
+    (e) => failed.push(e),
+  );
+  const log = [];
+  let releaseFirst;
+  const first = steps.run(async () => {
+    log.push("first start");
+    await new Promise((resolve) => (releaseFirst = resolve));
+    log.push("first end");
+    return "first";
+  });
+  const second = steps.run(async () => {
+    log.push("second start");
+    return "second";
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(log, ["first start"], "the second waits for the first");
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(log, ["first start", "first end", "second start"]);
+  assert.deepEqual(shown, ["second"]);
+  assert.deepEqual(failed, []);
+});
+
+test("Steps: a failing step calls fail and does not hold up the next ones", async () => {
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  const failed = [];
+  const steps = new Steps(
+    (value) => shown.push(value),
+    (e) => failed.push(e),
+  );
+  const boom = new Error("boom");
+  const first = steps.run(async () => {
+    throw boom;
+  });
+  const second = steps.run(async () => "after");
+  await Promise.all([first, second]);
+  assert.deepEqual(failed, [boom]);
+  assert.deepEqual(shown, ["after"]);
+  // Alone, a step's answer is shown.
+  await steps.run(async () => "alone");
+  assert.deepEqual(shown, ["after", "alone"]);
+});
+
+test("Steps: a step that succeeds and is followed by a failing one shows nothing", async () => {
+  // The first answer is dropped (a later step was asked) and the later one fails:
+  // nothing is shown, so the page must read the list again after a failed write.
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  const failed = [];
+  const steps = new Steps(
+    (value) => shown.push(value),
+    (e) => failed.push(e),
+  );
+  const boom = new Error("storage");
+  const first = steps.run(async () => "first ticked");
+  const second = steps.run(async () => {
+    throw boom;
+  });
+  await Promise.all([first, second]);
+  assert.deepEqual(shown, []);
+  assert.deepEqual(failed, [boom]);
+  // The read the page queues in `fail` is the last one asked, and its answer is shown.
+  await steps.run(async () => "read again");
+  assert.deepEqual(shown, ["read again"]);
+});
+
+test("Steps: a throwing show or fail does not stop the steps after it", async () => {
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  let failCalls = 0;
+  const steps = new Steps(
+    (value) => {
+      if (value === "bad") throw new Error("show broke");
+      shown.push(value);
+    },
+    () => {
+      failCalls++;
+      throw new Error("fail broke");
+    },
+  );
+  await steps.run(async () => "bad");
+  await steps.run(async () => {
+    throw new Error("step");
+  });
+  await steps.run(async () => "after");
+  assert.deepEqual(shown, ["after"]);
+  // The throwing show went to fail (which threw), then the failing step.
+  assert.equal(failCalls, 2);
+});
+
+test("stepFailure: what the packing list does after a failed step", async () => {
+  const { stepFailure } = await import("../src/gear-logic.ts");
+  // A read that finds no route: the route is gone.
+  assert.equal(stepFailure("not_found", false, false), "leave");
+  // A write that finds no route or no gear: read again, no message; a gone route then leaves.
+  assert.equal(stepFailure("not_found", true, false), "reread");
+  assert.equal(stepFailure("pack_list_unreadable", false, false), "unreadable");
+  assert.equal(stepFailure("pack_list_unreadable", true, false), "unreadable");
+  // An error the caller shows at its field: read again, no message.
+  assert.equal(stepFailure("pack_count", true, true), "reread");
+  // Any other error: the message line; after a write also one read.
+  assert.equal(stepFailure("pack_count", true, false), "message_reread");
+  assert.equal(stepFailure(null, true, false), "message_reread");
+  assert.equal(stepFailure("io", false, false), "message");
+  assert.equal(stepFailure(null, false, false), "message");
+});

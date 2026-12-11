@@ -13,7 +13,7 @@ const all = <T extends Element = HTMLElement>(selector: string) => [...document.
 const shown = (id: string) => document.getElementById(id) !== null && el(id).getClientRects().length > 0;
 
 /** Types like a person: into the field, as one input. */
-function typeInto(input: HTMLInputElement, value: string): void {
+export function typeInto(input: HTMLInputElement, value: string): void {
   input.focus();
   input.select();
   document.execCommand(value === "" ? "delete" : "insertText", false, value);
@@ -23,7 +23,7 @@ function typeInto(input: HTMLInputElement, value: string): void {
  * Chooses in a select with real mouse events: a click on it, then the value
  * and `change`, as the list a select opens is no part of the page.
  */
-function pick(select: HTMLSelectElement, value: string): void {
+export function pick(select: HTMLSelectElement, value: string): void {
   clickElement(select);
   select.focus();
   select.value = value;
@@ -57,7 +57,7 @@ function rowOf(item: HTMLElement, id: string): Row {
 const gearRows = () => all("#gear-list li[data-gear]").map((item) => rowOf(item, item.dataset.gear!));
 const moduleRows = () => all("#module-list li[data-module]").map((item) => rowOf(item, item.dataset.module!));
 const gearRow = (name: string) => gearRows().find((row) => row.title === name) ?? null;
-const moduleRow = (name: string) => moduleRows().find((row) => row.title === name) ?? null;
+export const moduleRow = (name: string) => moduleRows().find((row) => row.title === name) ?? null;
 /** The category titles of the gear list, each with the names under it. */
 const groups = () =>
   all("#gear-list h2.zg-group-title").map((title) => ({
@@ -75,7 +75,7 @@ async function itemsTab(): Promise<void> {
   await until("tab Gegenstände", () => !el("gear-items").hidden);
 }
 
-async function modulesTab(): Promise<void> {
+export async function modulesTab(): Promise<void> {
   clickElement(el("gear-tab-modules"));
   await until("tab Module", () => !el("gear-modules").hidden);
 }
@@ -96,19 +96,19 @@ async function saveItem(name: string): Promise<void> {
 }
 
 /** Ticks the gear `id` in the open module form and types `count` if given. */
-function pickGear(id: string, count?: string): void {
+export function pickGear(id: string, count?: string): void {
   const box = document.querySelector<HTMLInputElement>(`#module-form input[data-pick="${id}"]`)!;
   if (!box.checked) clickElement(box);
   if (count !== undefined) typeInto(document.querySelector<HTMLInputElement>(`#module-form input[data-count="${id}"]`)!, count);
 }
 
-async function saveModule(name: string): Promise<void> {
+export async function saveModule(name: string): Promise<void> {
   clickElement(el("module-save"));
   await until(`${name} listed`, () => !formOpen("module-form") && moduleRow(name) !== null);
 }
 
 /** Opens the form of a listed row with a click on its head. */
-function openRow(list: "gear-list" | "module-list", id: string): void {
+export function openRow(list: "gear-list" | "module-list", id: string): void {
   const attribute = list === "gear-list" ? "data-gear" : "data-module";
   clickElement(document.querySelector<HTMLElement>(`#${list} li[${attribute}="${id}"] .zg-list-head`)!);
 }

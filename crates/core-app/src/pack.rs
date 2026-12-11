@@ -178,7 +178,7 @@ fn stored_fields(row: &GearRow) -> GearFields<'_> {
     }
 }
 
-fn read_gear(storage: &Storage) -> Result<Vec<Gear>, StorageError> {
+pub(crate) fn read_gear(storage: &Storage) -> Result<Vec<Gear>, StorageError> {
     Ok(storage.list_gear()?.into_iter().map(gear_of).collect())
 }
 
@@ -195,7 +195,10 @@ fn gear_of(row: GearRow) -> Gear {
 }
 
 /// The readable modules, each with only the items of `gear`.
-fn read_modules(storage: &Storage, gear: &[Gear]) -> Result<Vec<ModuleView>, StorageError> {
+pub(crate) fn read_modules(
+    storage: &Storage,
+    gear: &[Gear],
+) -> Result<Vec<ModuleView>, StorageError> {
     let known: HashSet<Uuid> = gear.iter().map(|g| g.id).collect();
     Ok(storage
         .list_modules()?

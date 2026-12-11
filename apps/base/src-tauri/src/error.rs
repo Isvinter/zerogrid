@@ -91,6 +91,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishEmptyRegion
         | AppError::PublishVersionBlocked
         | AppError::Pack(_)
+        | AppError::PackListUnreadable
         | AppError::NotFetchedYet => e.code(),
     }
 }
@@ -193,6 +194,12 @@ mod tests {
         assert_eq!(code(PackError::Count), "pack_count");
         assert_eq!(code(PackError::Elevation), "pack_elevation");
         assert_eq!(code(PackError::TooManyItems), "pack_too_many");
+    }
+
+    #[test]
+    fn pack_list_unreadable_has_its_code() {
+        let e = CommandError::from(AppError::PackListUnreadable);
+        assert_eq!(e.code, "pack_list_unreadable");
     }
 
     #[test]

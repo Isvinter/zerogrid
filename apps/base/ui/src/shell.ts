@@ -27,6 +27,7 @@ const PARENTS = {
   "maps-regions": "maps",
   "maps-build": "maps",
   "maps-airspace": "maps",
+  "plan-pack": "plan",
 } as const satisfies Record<string, ViewName>;
 
 export type Section = keyof typeof PARENTS;
@@ -62,8 +63,8 @@ export class Shell {
     account.addEventListener("click", onAccount);
     for (const back of document.querySelectorAll<HTMLElement>("[data-back]")) {
       const parent = parentOf(back.closest(".view")!.id.slice("view-".length) as Section);
-      // Only "Einstellungen" and "Karten" have subpages.
-      back.textContent = t(parent === "maps" ? "maps.back" : "settings.back");
+      // Only "Planen", "Karten" and "Einstellungen" have subpages.
+      back.textContent = t(parent === "plan" ? "plan.back" : parent === "maps" ? "maps.back" : "settings.back");
       back.addEventListener("click", () => this.show(parent));
     }
   }

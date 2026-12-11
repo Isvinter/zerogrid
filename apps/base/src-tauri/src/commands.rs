@@ -485,6 +485,28 @@ pub fn selftest_gear() -> bool {
     std::env::var_os(SELFTEST_GEAR_ENV).is_some()
 }
 
+/// Set to `1` to plan and save a route and go through its "Packliste" on
+/// start, report and exit (see README).
+pub(crate) const SELFTEST_PACK_ENV: &str = "OUTDOOR_SELFTEST_PACK";
+/// Which state of the packing list the picture of `OUTDOOR_SNAPSHOT` shows:
+/// `fresh`, `modules`, `ticked`, `removed`, `add` or `list` (see README).
+const SELFTEST_PACK_SHOT_ENV: &str = "OUTDOOR_SELFTEST_PACK_SHOT";
+
+/// What the packing list self-test needs to know.
+#[derive(Serialize)]
+pub struct SelftestPack {
+    /// The state the picture shows; `None` without `OUTDOOR_SNAPSHOT`.
+    shot: Option<String>,
+}
+
+#[tauri::command]
+pub fn selftest_pack() -> Option<SelftestPack> {
+    std::env::var_os(SELFTEST_PACK_ENV)?;
+    let shot = std::env::var_os(SNAPSHOT_ENV)
+        .map(|_| std::env::var(SELFTEST_PACK_SHOT_ENV).unwrap_or_else(|_| "list".into()));
+    Some(SelftestPack { shot })
+}
+
 /// Writes a new file into the data folder, to be imported; returns its path.
 /// Only in that self-test.
 #[tauri::command]
