@@ -626,9 +626,18 @@ impl Store for AppStore {
             return Ok(None);
         };
         let mark = self.inner()?.storage.sync_mark(kind, id).map_err(err)?;
+        // A packing entry deleted before the server ever had it is never
+        // sent; one the server shows under its id (a list's id is derived
+        // from its route, so another device may have sent one) is taken
+        // rather than kept apart for ever.
+        let packing = matches!(
+            kind,
+            SyncKind::Gear | SyncKind::PackModule | SyncKind::PackList
+        );
         Ok(mark.map(|mark| LocalState {
             rev: mark.rev,
-            changed: mark.rev > mark.synced_rev,
+            changed: mark.rev > mark.synced_rev
+                && !(packing && mark.deleted && mark.synced_rev == 0),
             updated_at_ms: mark.updated_at_ms,
         }))
     }

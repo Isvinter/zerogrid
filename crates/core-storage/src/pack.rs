@@ -195,26 +195,31 @@ impl Storage {
         Ok(self
             .conn
             .query_row(
-                &format!(
-                    "SELECT id, route_id, data_json, updated_at, rev FROM pack_lists
-                     WHERE route_id = ?1 AND deleted_at IS NULL AND {}
-                     AND EXISTS (SELECT 1 FROM routes r
-                         WHERE r.id = pack_lists.route_id AND r.deleted_at IS NULL AND {})",
-                    self.scope.owns("owner"),
-                    self.scope.owns("r.owner")
-                ),
+                &format!("{} AND route_id = ?1", self.live_lists_sql()),
                 [route],
-                |row| {
-                    Ok(PackListRow {
-                        id: row.get(0)?,
-                        route_id: row.get(1)?,
-                        data_json: row.get(2)?,
-                        updated_at_ms: row.get(3)?,
-                        rev: row.get(4)?,
-                    })
-                },
+                pack_list_row,
             )
             .optional()?)
+    }
+
+    /// The live packing lists of the live routes of this scope, in no order.
+    pub fn pack_lists(&self) -> Result<Vec<PackListRow>, StorageError> {
+        let mut stmt = self.conn.prepare(&self.live_lists_sql())?;
+        let rows = stmt.query_map([], pack_list_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The query of the live packing lists of live routes of this scope, as
+    /// [`pack_list_row`] reads them.
+    fn live_lists_sql(&self) -> String {
+        format!(
+            "SELECT id, route_id, data_json, updated_at, rev FROM pack_lists
+             WHERE deleted_at IS NULL AND {}
+             AND EXISTS (SELECT 1 FROM routes r
+                 WHERE r.id = pack_lists.route_id AND r.deleted_at IS NULL AND {})",
+            self.scope.owns("owner"),
+            self.scope.owns("r.owner")
+        )
     }
 
     /// Creates the packing list of a route, or changes it, or brings a deleted
@@ -322,6 +327,16 @@ pub(crate) fn delete_list_of_route(
         params![route, now_ms],
     )?;
     Ok(())
+}
+
+fn pack_list_row(row: &Row) -> rusqlite::Result<PackListRow> {
+    Ok(PackListRow {
+        id: row.get(0)?,
+        route_id: row.get(1)?,
+        data_json: row.get(2)?,
+        updated_at_ms: row.get(3)?,
+        rev: row.get(4)?,
+    })
 }
 
 fn gear_row(row: &Row) -> rusqlite::Result<GearRow> {

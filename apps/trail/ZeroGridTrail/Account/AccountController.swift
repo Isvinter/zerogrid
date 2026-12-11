@@ -58,11 +58,15 @@ enum AccountTexts {
 
     /// „Die 3 Touren und 1 Route auf diesem iPhone gehören künftig zum Konto ‚alex‘.“
     /// Counts of 0 are left out.
-    static func claim(tours: UInt64, routes: UInt64, flights: UInt64, owner: Owner) -> String {
+    static func claim(
+        tours: UInt64, routes: UInt64, flights: UInt64, gear: UInt64, modules: UInt64, owner: Owner
+    ) -> String {
         var parts: [String] = []
         if tours > 0 { parts.append(tours == 1 ? "1 Tour" : "\(tours) Touren") }
         if routes > 0 { parts.append(routes == 1 ? "1 Route" : "\(routes) Routen") }
         if flights > 0 { parts.append(flights == 1 ? "1 Flug" : "\(flights) Flüge") }
+        if gear > 0 { parts.append(gear == 1 ? "1 Gegenstand" : "\(gear) Gegenstände") }
+        if modules > 0 { parts.append(modules == 1 ? "1 Modul" : "\(modules) Module") }
         let what: String
         if parts.count <= 1 {
             what = parts.first ?? "Einträge"
@@ -289,10 +293,11 @@ final class AccountController: ObservableObject {
                 self.status = status
                 removalQuestion = nil
                 onChanged?()
-            case .failure(CoreError.ClaimNeeded(let tours, let routes, let flights, _, _, _)):
+            case .failure(CoreError.ClaimNeeded(let tours, let routes, let flights, let gear, let modules, _)):
                 self.claim = ClaimQuestion(
                     text: AccountTexts.claim(
-                        tours: tours, routes: routes, flights: flights, owner: Self.owner(of: request)),
+                        tours: tours, routes: routes, flights: flights, gear: gear, modules: modules,
+                        owner: Self.owner(of: request)),
                     request: request)
             case .failure(let error):
                 self.error = AccountTexts.error(error, account: accountName)

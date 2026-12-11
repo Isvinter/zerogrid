@@ -847,8 +847,16 @@ Konsequenzen schon jetzt:
 > spätere Änderung, eine Liste hat die von ihrer Route abgeleitete Kennung und geht mit ihr; Base
 > liest „Ausrüstung“ und die offene Packliste nach einer Runde neu (Ereignis `sync:pack`), ohne
 > Getipptes oder Offenes zu verlieren; die Rückfrage beim Entfernen eines Kontos nennt Packlisten;
-> Selbsttest `OUTDOOR_SELFTEST_SYNC` mit Ausrüstung und Packliste. Trail gleicht sie stumm mit ab.
-> Offen: Meilenstein 4 (Trail, Reiter „Packen“).
+> Selbsttest `OUTDOOR_SELFTEST_SYNC` mit Ausrüstung und Packliste. Meilenstein 4 ist am Mac
+> gebaut und am Gerät geprüft (Plan
+> `docs/superpowers/plans/2026-12-11-packlisten-meilenstein-4-trail.md`, Ergebnis
+> `docs/superpowers/plans/2026-12-11-ergebnis-packlisten-trail-mac.md`): in Trail der
+> fünfte Reiter „Packen“ mit den Packlisten des Kontos, Ausrüstung und Modulen, die Packliste an
+> der Route („Packliste“ im Reiter „Routen“), alles bearbeitbar und ohne Netz; der Kern reicht
+> Ausrüstung, Module und Listen über `core-ffi` durch (Rückruf `onPackChanged`), liefert die
+> Übersicht der Listen (`pack_lists`) und schließt zwei Lücken des Abgleichs (eine nie gesendete,
+> entfernte Liste nimmt die des anderen Geräts an; eine Liste geht erst, wenn ihre Route am
+> Server ist). Die Packlisten sind damit in Base und Trail fertig.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

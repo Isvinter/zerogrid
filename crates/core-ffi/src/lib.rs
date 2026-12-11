@@ -17,6 +17,7 @@ use core_storage::StorageError;
 mod account;
 mod guide;
 mod media;
+mod pack;
 mod plan;
 mod search;
 mod share;
@@ -28,6 +29,11 @@ mod transfer;
 pub use account::{AccountStatus, ScannedCode};
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use media::{MediaInput, MediaItem};
+pub use pack::{
+    PackGear, PackGearInput, PackGroup, PackItem, PackListInfo, PackListSummaryInfo, PackModule,
+    PackModuleInput, PackModuleItem, PackModuleState, PackOverviewInfo, PackRemoved,
+    PackSportState, PackWeight,
+};
 pub use plan::{
     ElevationSample, EngineFailure, LatLon, LegInput, OptionInfo, OptionValue, PlanInput, PlanLeg,
     PlanResult, PlanTotals, ProfileChoice, SavedRoute, StageSummary, ValhallaEngine,
@@ -76,6 +82,11 @@ pub trait CoreListener: Send + Sync {
     /// A round took these routes (ids) from the server: changed, new, deleted,
     /// or their plan arrived. Called from a background thread, with no lock held.
     fn on_routes_changed(&self, routes: Vec<String>);
+    /// A round took gear, packing modules or packing lists from the server
+    /// (changed, new or deleted); read again what is shown of them. A list
+    /// deleted with its route comes by `on_routes_changed`. Called from a
+    /// background thread, with no lock held.
+    fn on_pack_changed(&self);
 }
 
 /// A failure, with a stable code for a translated message. The codes of the
@@ -323,6 +334,9 @@ impl AppListener for Listener {
     fn on_sync_routes(&self, routes: &[uuid::Uuid]) {
         self.0
             .on_routes_changed(routes.iter().map(ToString::to_string).collect());
+    }
+    fn on_sync_pack(&self) {
+        self.0.on_pack_changed();
     }
 }
 

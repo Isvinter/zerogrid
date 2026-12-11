@@ -798,6 +798,7 @@ dependencies = [
  "core-app",
  "core-location",
  "core-maps",
+ "core-pack",
  "core-routing",
  "core-share",
  "core-stats",

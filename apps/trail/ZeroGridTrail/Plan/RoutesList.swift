@@ -50,14 +50,16 @@ struct SaveButtons: View {
     }
 }
 
-/// "Routen": the saved routes. A tap opens a row with "Laden", "Umbenennen" and
-/// "Löschen"; swiping and the context menu offer the last two as well.
+/// "Routen": the saved routes. A tap opens a row with "Laden", "Packliste",
+/// "Umbenennen" and "Löschen"; swiping and the context menu offer the last two as well.
 struct RoutesTab: View {
     @ObservedObject var plan: PlanController
     /// Whether an account is on this iPhone, also signed out with its entries kept.
     @ObservedObject var account: AccountController
     /// Opens the list of Base's routes.
     let fromDesktop: () -> Void
+    /// Opens the packing list of a route (id, name).
+    let openPackList: (_ route: String, _ name: String) -> Void
     /// The row that is open, by the id of its route.
     @State private var expanded: String?
     @State private var renaming: SavedRoute?
@@ -142,6 +144,8 @@ struct RoutesTab: View {
             Button("Laden") { plan.load(route) }
                 .buttonStyle(ZGButtonStyle(.primary, compact: true))
                 .accessibilityIdentifier("route-load-\(number)")
+            Button(PackTexts.routeAction) { openPackList(route.id, route.name) }
+                .accessibilityIdentifier("route-pack-\(number)")
             Button("Umbenennen") { rename(route) }
                 .accessibilityIdentifier("route-rename-\(number)")
             Button("Löschen") { plan.delete(route) }

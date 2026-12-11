@@ -13,7 +13,7 @@ extension SheetStep {
 
 /// The area below the map that can be pulled up, in three steps: the summary
 /// and the controls; the trip figures or the route; and the tabs with the
-/// saved routes, the tours, the maps and the settings.
+/// saved routes, the tours, the maps, the packing lists and the settings.
 struct TrailSheet: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var regions: RegionsController
@@ -30,10 +30,15 @@ struct TrailSheet: View {
     let map: MapController
     /// Not observed: the statistics page observes it.
     let stats: StatsController
+    /// Not observed: the tab "Packen", `PackPresenter` and the packing pages observe it.
+    let pack: PackController
     @State private var showingRemoteRoutes = false
     @State private var showingStatistics = false
     /// The tour of a record tapped on the statistics page, opened once the page is gone.
     @State private var statisticsTour: String?
+    /// The packing page shown over the sheet; one place for all of them, also for
+    /// the list opened from the tab "Routen" and from the tab "Packen".
+    @State private var packPage: PackPage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -78,6 +83,7 @@ struct TrailSheet: View {
         ) {
             StatsView(stats: stats) { id in statisticsTour = id }
         }
+        .modifier(PackPresenter(pack: pack, page: $packPage))
         .onAppear {
             plan.onLoaded = {
                 sheet.collapse()
@@ -126,7 +132,13 @@ struct TrailSheet: View {
                 plan: plan, regions: regions, tracks: tracks, transfer: transfer, sheet: sheet,
                 recording: recording, trip: trip, map: map,
                 fromDesktop: { showingRemoteRoutes = true },
-                showStatistics: { showingStatistics = true })
+                showStatistics: { showingStatistics = true },
+                pack: pack,
+                showPack: { page in packPage = page },
+                openPackList: { route, name in
+                    pack.open(route: route, name: name)
+                    packPage = .list
+                })
         }
     }
 

@@ -45,14 +45,16 @@ pub struct UnsyncedInfo {
     pub media: u64,
     /// Routes not sent yet; routes taken from the server do not count.
     pub routes: u64,
-    /// Gear and packing modules changed since the server last had them.
+    /// Gear, packing modules and packing lists changed since the server
+    /// last had them.
     pub gear: u64,
     pub modules: u64,
+    pub lists: u64,
 }
 
 /// The snake_case serde name of a unit variant of the core; the one place
 /// these names come from, so that they cannot drift from the core's.
-fn serde_name(value: Result<serde_json::Value, serde_json::Error>) -> String {
+pub(crate) fn serde_name(value: Result<serde_json::Value, serde_json::Error>) -> String {
     match value {
         Ok(serde_json::Value::String(name)) => name,
         _ => String::new(),
@@ -102,7 +104,7 @@ impl From<Unsynced> for UnsyncedInfo {
             routes: unsynced.routes,
             gear: unsynced.gear,
             modules: unsynced.modules,
-            // `unsynced.lists`: shown by Trail from milestone 4.
+            lists: unsynced.lists,
         }
     }
 }

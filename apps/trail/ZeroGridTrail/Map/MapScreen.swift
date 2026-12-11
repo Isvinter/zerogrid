@@ -18,6 +18,8 @@ struct MapScreen: View {
     let trip: TripController
     /// Not observed: the statistics page observes it.
     let stats: StatsController
+    /// Not observed: the tab "Packen" and the packing pages observe it.
+    let pack: PackController
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.
@@ -180,7 +182,8 @@ struct MapScreen: View {
         .sheet(isPresented: .constant(true)) {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
-                sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats)
+                sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
+                pack: pack)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead

@@ -158,10 +158,19 @@ fn marks_and_changed_cover_the_three_kinds() {
     db.put_pack_list(route, "{}", 1_000).unwrap();
     let list = pack_list_id(route);
 
+    // The list goes once its route is at the server.
     assert_eq!(
         changed(&db),
         [
             (SyncKind::Route, route),
+            (SyncKind::Gear, gear),
+            (SyncKind::PackModule, module),
+        ]
+    );
+    accept(&mut db, SyncKind::Route, route);
+    assert_eq!(
+        changed(&db),
+        [
             (SyncKind::Gear, gear),
             (SyncKind::PackModule, module),
             (SyncKind::PackList, list),
@@ -235,6 +244,39 @@ fn a_list_waits_for_a_live_route() {
     assert_eq!((rev, server_rev, deleted.is_some()), (2, 0, true));
     assert!(!changed(&db).contains(&(SyncKind::PackList, pack_list_id(other))));
     assert_eq!(db.unsynced().unwrap().lists, 0);
+    remove(path);
+}
+
+#[test]
+fn a_list_waits_until_its_route_is_at_the_server() {
+    let (mut db, path) = file_db("route-at-server");
+    let route = route(&mut db, 1_000);
+    db.put_pack_list(route, "{}", 1_000).unwrap();
+    let list = pack_list_id(route);
+
+    // Its route is not at the server yet: the list is not sent, not counted
+    // as to be sent, and still counted as not at the server.
+    assert_eq!(changed(&db), [(SyncKind::Route, route)]);
+    assert_eq!(db.sync_backlog().unwrap().entries, 1);
+    assert_eq!(db.unsynced().unwrap().lists, 1);
+
+    accept(&mut db, SyncKind::Route, route);
+    assert_eq!(changed(&db), [(SyncKind::PackList, list)]);
+    assert_eq!(db.sync_backlog().unwrap().entries, 1);
+    assert_eq!(db.unsynced().unwrap().lists, 1);
+
+    // A deletion of a list the server had goes up whatever its route.
+    accept(&mut db, SyncKind::PackList, list);
+    execute(
+        &path,
+        "UPDATE routes SET server_rev = 0 WHERE id = ?1",
+        route,
+    );
+    db.delete_pack_list(route, 2_000).unwrap();
+    assert_eq!(
+        changed(&db),
+        [(SyncKind::Route, route), (SyncKind::PackList, list)]
+    );
     remove(path);
 }
 
@@ -660,13 +702,15 @@ fn level_four_forgets_unsent_deletions_and_sweeps_orphans() {
         Some((1, 0, None))
     );
     assert_eq!(row(&path, "pack_lists", live), Some((1, 0, None)));
+    // The live list goes once its route is at the server.
     assert_eq!(
         changed(&db),
-        [
-            (SyncKind::Route, live_route),
-            (SyncKind::Gear, kept),
-            (SyncKind::PackList, live)
-        ]
+        [(SyncKind::Route, live_route), (SyncKind::Gear, kept)]
+    );
+    accept(&mut db, SyncKind::Route, live_route);
+    assert_eq!(
+        changed(&db),
+        [(SyncKind::Gear, kept), (SyncKind::PackList, live)]
     );
 
     let before: Vec<_> = [
