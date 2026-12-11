@@ -1031,4 +1031,7 @@ export const de = {
   "pack.reset.ask": "Alle {n} Haken entfernen?",
   "pack.delete": "Packliste entfernen",
   "pack.delete.ask": "Die Packliste von ‚{name}‘ entfernen? Deine Angaben und Haken gehen verloren, die Route bleibt.",
+  "messages.today": "Heute",
+  "messages.yesterday": "Gestern",
+  "messages.you": "Du: ",
 } as const;

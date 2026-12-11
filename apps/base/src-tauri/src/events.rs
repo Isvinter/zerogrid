@@ -94,6 +94,15 @@ impl AppListener for EventForwarder {
         self.emit(crate::sync::PACK_EVENT, ());
     }
 
+    /// As `on_sync_tours`: always for the account the page shows. The list
+    /// may be empty (only the contacts changed).
+    fn on_sync_messages(&self, chats: &[Uuid]) {
+        self.emit(
+            crate::sync::MESSAGES_EVENT,
+            crate::sync::messages_event(chats),
+        );
+    }
+
     fn on_error(&self, message: &str) {
         eprintln!("error: {message}");
         self.emit("app:error", message.to_owned());

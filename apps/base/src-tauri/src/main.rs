@@ -11,6 +11,7 @@ mod events;
 mod flights;
 mod heif;
 mod media;
+mod messages;
 mod pack;
 mod publish;
 mod selftest;
@@ -170,6 +171,15 @@ fn main() -> ExitCode {
             stats::flight_statistics,
             stats::statistics_extent,
             stats::refresh_tour_values,
+            messages::message_contacts,
+            messages::message_chats,
+            messages::message_list,
+            messages::message_send,
+            messages::message_mark_read,
+            messages::message_delete,
+            messages::message_clear,
+            messages::message_retry,
+            messages::message_unread,
             pack::pack_overview,
             pack::add_gear,
             pack::update_gear,
