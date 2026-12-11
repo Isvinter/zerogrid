@@ -269,10 +269,12 @@ export async function messagesSelfTest(
       await peerSend(annaId, "Antwort von Ben");
       await until("counter 1", () => railCount() === "1", 5000);
       report.answer_ms = Math.round(performance.now() - start);
+      // Read only counts while the window is in front; another window may have taken it.
+      await invoke("selftest_focus");
+      await until("window in front", () => document.hasFocus(), 3000);
       await openView("messages");
       // Still the open conversation: the answer is in sight and counts as read.
       await until("answer shown", () => itemWith("Antwort von Ben")?.classList.contains("theirs") === true);
-      report.window_focused = document.hasFocus();
       await until("counter gone", () => railCount() === "" && chatBadge(benId) === "", 10_000);
       return mapBack;
     });
@@ -362,7 +364,8 @@ export async function messagesSelfTest(
         failed.querySelector('[data-action="retry"]')?.textContent === t("messages.retry") &&
         failed.querySelector('[data-action="delete"]')?.textContent === t("messages.remove");
       await serverUser(carla.login, true);
-      clickElement(failed.querySelector<HTMLElement>('[data-action="retry"]')!);
+      // Drawn anew meanwhile perhaps: the button as it is now.
+      clickElement(entry(id)!.querySelector<HTMLElement>('[data-action="retry"]')!);
       await until("sent after retry", () => entry(id)?.dataset.state === "sent", 30_000);
       return said && offers && chatRow(carlaId) !== null;
     });

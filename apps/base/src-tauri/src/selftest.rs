@@ -1181,6 +1181,17 @@ pub async fn selftest_messages(handle: AppHandle) -> CommandResult<Option<Selfte
     .await
 }
 
+/// Brings the window to the front: a conversation counts as read only while
+/// it is. The desktop may refuse; the page then sees no focus.
+#[tauri::command]
+pub fn selftest_focus(handle: AppHandle) -> CommandResult<()> {
+    messages_selftest_allowed()?;
+    for window in handle.webview_windows().values() {
+        window.set_focus().map_err(task)?;
+    }
+    Ok(())
+}
+
 /// Locks an account of the test server out (`enabled == false`) or lets it in again.
 #[tauri::command]
 pub async fn selftest_server_user(

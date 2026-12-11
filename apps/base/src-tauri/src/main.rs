@@ -290,6 +290,7 @@ fn main() -> ExitCode {
             selftest::selftest_pack_damage,
             selftest::selftest_messages,
             selftest::selftest_server_user,
+            selftest::selftest_focus,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,

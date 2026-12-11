@@ -4012,8 +4012,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.ok =
       report.start_view === "tours" &&
       report.start_view_after_old_key === "tours" &&
-      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Ausrüstung", "Karten", "Einstellungen"]) ||
-        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Packen", "Karten", "Einstell."])) &&
+      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Ausrüstung", "Nachrichten", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Packen", "Nachr.", "Karten", "Einstell."])) &&
       report.rail_labels_fit === true &&
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&
