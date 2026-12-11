@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The top step of the sheet: the bar of the four tabs and, below it, the
+/// The top step of the sheet: the bar of the five tabs and, below it, the
 /// list of the one chosen.
 struct SheetTabs: View {
     @ObservedObject var plan: PlanController
@@ -16,6 +16,12 @@ struct SheetTabs: View {
     let fromDesktop: () -> Void
     /// Opens the page "Statistik" of the tours.
     let showStatistics: () -> Void
+    /// Not observed here: the tab "Packen" observes it.
+    let pack: PackController
+    /// Opens a page of the packing pages: the gear or the modules.
+    let showPack: (PackPage) -> Void
+    /// Opens the packing list of a route (id, name).
+    let openPackList: (_ route: String, _ name: String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -26,11 +32,14 @@ struct SheetTabs: View {
             Group {
                 switch sheet.tab {
                 case .routes:
-                    RoutesTab(plan: plan, account: regions.account, fromDesktop: fromDesktop)
+                    RoutesTab(
+                        plan: plan, account: regions.account, fromDesktop: fromDesktop, openPackList: openPackList)
                 case .tours:
                     ToursList(tracks: tracks, transfer: transfer, showStatistics: showStatistics)
                 case .maps:
                     MapsTab(regions: regions, sheet: sheet)
+                case .pack:
+                    PackTab(pack: pack, show: showPack, openList: openPackList)
                 case .settings:
                     // Its own stack, which scrolls its pages itself.
                     SettingsScreen(

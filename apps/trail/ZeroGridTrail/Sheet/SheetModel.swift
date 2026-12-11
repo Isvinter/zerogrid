@@ -6,13 +6,14 @@ enum SheetStep { case collapsed, half, full }
 
 /// The tabs of the sheet at the full step.
 enum SheetTab: String, CaseIterable {
-    case routes, tours, maps, settings
+    case routes, tours, maps, pack, settings
 
     var title: String {
         switch self {
         case .routes: return "Routen"
         case .tours: return "Touren"
         case .maps: return "Karten"
+        case .pack: return "Packen"
         case .settings: return "Einstellungen"
         }
     }

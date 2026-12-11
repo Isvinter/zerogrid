@@ -169,6 +169,12 @@ final class PackController: ObservableObject {
         message = nil
     }
 
+    /// A hint of a page for the line on top, such as a form that closed because
+    /// its entry was deleted elsewhere.
+    func showMessage(_ text: String) {
+        message = text
+    }
+
     // MARK: - Gear and modules
 
     /// Stores a new piece of gear (`id` nil) or replaces one.

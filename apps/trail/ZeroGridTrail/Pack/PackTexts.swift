@@ -75,6 +75,92 @@ enum PackTexts {
     static let listEmpty =
         "Für diese Angaben greift kein Modul. Hake oben ein Modul an oder nimm unten Gegenstände dazu."
 
+    // MARK: - Words of the pages (Base's where Base has them)
+
+    /// The tab and its parts.
+    static let tabLists = "Packlisten"
+    static let listsEmpty = "Noch keine Packliste. Öffne eine über „Packliste“ an einer Route im Reiter Routen."
+    static let gearTitle = "Ausrüstung"
+    static let modulesTitle = "Module"
+    /// The action at a route in the tab "Routen".
+    static let routeAction = "Packliste"
+    /// The page of a list closed because its route went (deleted elsewhere and synced).
+    static let routeGone = "Die Route gibt es nicht mehr."
+
+    /// The form of a piece of gear (`gear.form.*`).
+    static let gearForm = "Gegenstand"
+    static let addGear = "Gegenstand hinzufügen"
+    static let nameLabel = "Name"
+    static let categoryLabel = "Kategorie"
+    static let weightLabel = "Gewicht"
+    static let grams = "g"
+    static let wornLabel = "trage ich am Körper"
+    static let save = "Speichern"
+    static let cancel = "Abbrechen"
+    static let delete = "Löschen"
+    static let done = "Fertig"
+
+    /// The form of a module (`gear.module.*`).
+    static let moduleForm = "Modul"
+    static let addModule = "Modul hinzufügen"
+    static let moduleWhen = "Wann kommt es mit?"
+    static let moduleSports = "Sportart"
+    static let moduleDuration = "Dauer"
+    static let moduleElevation = "Höhe"
+    static let elevationFrom = "ab"
+    static let elevationUnit = "m"
+    static let elevationAny = "egal"
+    static let moduleManual = "nur von Hand anhaken"
+    static let moduleGear = "Ausrüstung"
+
+    /// The page of a packing list (`pack.*`).
+    static let sportsTitle = "Sport"
+    static let lengthTitle = "Dauer"
+    static let strike = "Streichen"
+    static let restore = "Zurückholen"
+    static let addCount = "Anzahl"
+    static let addNone = "Alle Gegenstände deiner Ausrüstung stehen schon in der Liste."
+    static let addNew = "Neuen Gegenstand anlegen"
+    static let addClose = "Schließen"
+    /// Read out at a sport that the route brings.
+    static let fromRoute = "von der Route"
+    /// Read out at a ticked item.
+    static let packed = "gepackt"
+
+    /// "Anzahl von Schlauch": the count field of a piece picked for a module.
+    static func moduleCount(_ name: String) -> String {
+        "Anzahl von \(name)"
+    }
+
+    /// "3 von 28": the state of a list in the tab.
+    static func shortProgress(packed: UInt32, total: UInt32) -> String {
+        "\(packed) von \(total)"
+    }
+
+    /// "Gestrichene zeigen (2)".
+    static func showRemoved(_ count: Int) -> String {
+        "Gestrichene zeigen (\(count))"
+    }
+
+    /// "am Körper · in 2 Modulen" (`gear.fact.*`); "" for neither.
+    static func gearFacts(_ gear: PackGear) -> String {
+        var facts: [String] = []
+        if gear.worn { facts.append("am Körper") }
+        if gear.modules == 1 { facts.append("in 1 Modul") }
+        if gear.modules > 1 { facts.append("in \(gear.modules) Modulen") }
+        return facts.joined(separator: " · ")
+    }
+
+    /// The weight of a piece of gear; "–" without one.
+    static func gearWeight(_ gear: PackGear) -> String {
+        gear.weightG.map { weight(UInt64($0)) } ?? noWeight
+    }
+
+    /// "MTB · 3 Gegenstände · 2,4 kg": a module's row in the order of Base.
+    static func moduleFacts(_ module: PackModule) -> String {
+        [conditions(module), pieces(module.weight.gearCount), weight(module.weight.totalG)].joined(separator: " · ")
+    }
+
     /// At most this many names of gear without a weight before "und n weitere".
     private static let missingNames = 3
 

@@ -29,7 +29,7 @@ private struct RootView: View {
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
-            SyncController, SheetModel, TripController, StatsController)
+            SyncController, SheetModel, TripController, StatsController, PackController)
         case failed(String)
     }
 
@@ -42,11 +42,11 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats):
+            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                sheet: sheet, trip: trip, stats: stats, start: start)
+                sheet: sheet, trip: trip, stats: stats, pack: pack, start: start)
                 .onChange(of: scenePhase) { scene in
                     // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
@@ -90,7 +90,7 @@ private struct RootView: View {
             // Runs no round before it knows the network and the app is in the foreground.
             let sync = SyncController(
                 core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges,
-                routes: start.host.routesChanges)
+                routes: start.host.routesChanges, pack: start.host.packChanges)
             let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
@@ -131,6 +131,8 @@ private struct RootView: View {
                 core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges)
             // The statistics page; its values of old tours are computed in the background.
             let stats = StatsController(core: start.host.core)
+            // Gear, packing modules and the packing lists of the routes.
+            let pack = PackController(core: start.host.core)
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -209,15 +211,23 @@ private struct RootView: View {
                 tracks?.toursSynced(ids)
                 stats?.toursChanged()
             }
-            sync.onRoutesChanged = { [weak plan] ids in plan?.routesSynced(ids) }
-            sync.onSettled = { [weak tracks, weak plan, weak stats] in
+            // A packing list may have lost its route or got other sports; the tab names the routes.
+            sync.onRoutesChanged = { [weak plan, weak pack] ids in
+                plan?.routesSynced(ids)
+                pack?.routesChanged(ids)
+            }
+            sync.onPackChanged = { [weak pack] in pack?.packChanged() }
+            sync.onSettled = { [weak tracks, weak plan, weak stats, weak pack] in
                 tracks?.refresh()
                 plan?.refreshRoutes()
                 stats?.valuesMayBeStale()
+                pack?.settled()
             }
-            account.onChanged = { [weak tracks, weak sync, weak plan, weak stats] in
+            account.onChanged = { [weak tracks, weak sync, weak plan, weak stats, weak pack] in
                 // Nothing of the previous account may show on the statistics page.
                 stats?.reset()
+                // Nor on the packing pages; an open packing list closes.
+                pack?.reset()
                 stats?.valuesMayBeStale()
                 sync?.refresh()
                 tracks?.accountChanged()
@@ -233,7 +243,7 @@ private struct RootView: View {
             let trip = TripController(core: start.host.core)
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip, stats)
+                sheet, trip, stats, pack)
             // Tours of older versions of the app may lack their values.
             stats.valuesMayBeStale()
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the

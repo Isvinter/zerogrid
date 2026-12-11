@@ -168,6 +168,24 @@ final class PackTextsTests: XCTestCase {
                        "Modul ‚MTB‘ löschen? Die Gegenstände bleiben in der Ausrüstung.")
     }
 
+    func testRowsOfTheTabAndThePages() {
+        XCTAssertEqual(PackTexts.shortProgress(packed: 3, total: 28), "3 von 28")
+        XCTAssertEqual(PackTexts.showRemoved(2), "Gestrichene zeigen (2)")
+        XCTAssertEqual(PackTexts.moduleCount("Schlauch"), "Anzahl von Schlauch")
+        XCTAssertEqual(PackTexts.gearFacts(gear(modules: 0)), "")
+        XCTAssertEqual(PackTexts.gearFacts(gear(modules: 1)), "in 1 Modul")
+        var worn = gear(modules: 2)
+        worn.worn = true
+        XCTAssertEqual(PackTexts.gearFacts(worn), "am Körper · in 2 Modulen")
+        XCTAssertEqual(PackTexts.gearWeight(gear(modules: 0)), "120 g")
+        var light = gear(modules: 0)
+        light.weightG = nil
+        XCTAssertEqual(PackTexts.gearWeight(light), "–")
+        var mtb = module(sports: ["mtb"])
+        mtb.weight = PackWeight(totalG: 2400, packG: 2400, missing: [], gearCount: 3)
+        XCTAssertEqual(PackTexts.moduleFacts(mtb), "MTB · 3 Gegenstände · 2,4 kg")
+    }
+
     func testFixedTexts() {
         XCTAssertEqual(PackTexts.gearDeletedElsewhere, "Dieser Gegenstand wurde auf einem anderen Gerät gelöscht.")
         XCTAssertEqual(PackTexts.moduleDeletedElsewhere, "Dieses Modul wurde auf einem anderen Gerät gelöscht.")

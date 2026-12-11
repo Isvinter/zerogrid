@@ -19,7 +19,7 @@ extension XCUIApplication {
         moveSheet(to: .collapsed, file: file, line: line)
     }
 
-    /// Draws the sheet all the way up and opens the tab `id` (`routes`, `tours`, `maps`, `settings`).
+    /// Draws the sheet all the way up and opens the tab `id` (`routes`, `tours`, `maps`, `pack`, `settings`).
     func openTab(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         raiseSheet(to: .full, file: file, line: line)
         let tab = buttons["tab-\(id)"]
