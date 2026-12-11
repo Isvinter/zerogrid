@@ -58,6 +58,9 @@ pub struct SyncTiming {
     /// How long the watcher asks the server to hold its request for
     /// something new (see `watch.rs`); zero switches the watcher off.
     pub watch_wait: Duration,
+    /// The watcher's first pause after an error; doubled after each further one.
+    pub watch_retry_first: Duration,
+    pub watch_retry_max: Duration,
 }
 
 impl Default for SyncTiming {
@@ -70,6 +73,8 @@ impl Default for SyncTiming {
             cancel_wait: Duration::from_secs(5),
             progress_every: Duration::from_millis(500),
             watch_wait: Duration::from_secs(25),
+            watch_retry_first: Duration::from_secs(5),
+            watch_retry_max: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -189,9 +194,6 @@ struct State {
     /// Counts the changes that end what the watcher is waiting for: a
     /// request open across one of them is discarded.
     watch_epoch: u64,
-    /// The account whose server does not hold a request open: not watched
-    /// again until an account is opened.
-    watch_given_up: Option<Uuid>,
     /// The number of the last round begun.
     started: u64,
     /// The number of the last round that ended.
@@ -237,7 +239,6 @@ impl State {
             return None;
         }
         self.owner
-            .filter(|owner| self.watch_given_up != Some(*owner))
     }
 
     /// Whether what `turn` waits for still counts.
@@ -251,8 +252,8 @@ impl State {
 pub(super) struct Turn {
     pub(super) owner: Uuid,
     pub(super) epoch: u64,
-    /// How long the server is asked to hold the request.
-    pub(super) wait: Duration,
+    /// The watcher's timing, as of this turn.
+    pub(super) timing: SyncTiming,
 }
 
 /// Until when the watcher does not wait again: unless one of the changes
@@ -299,7 +300,7 @@ impl Gate {
                     return Some(Turn {
                         owner,
                         epoch: state.watch_epoch,
-                        wait: state.timing.watch_wait,
+                        timing: state.timing,
                     });
                 }
                 (Some(_), Some(held)) => {
@@ -333,15 +334,6 @@ impl Gate {
             state.finished <= begun && state.watch_holds(turn)
         });
         drop(waited);
-    }
-
-    /// The server of `turn`'s account does not hold requests: it is not
-    /// watched again until an account is opened.
-    pub(super) fn give_up_watch(&self, turn: &Turn) {
-        let mut state = self.state();
-        if state.watch_holds(turn) {
-            state.watch_given_up = Some(turn.owner);
-        }
     }
 }
 
@@ -388,7 +380,6 @@ impl Runner {
                 refused: HashSet::new(),
                 watcher: false,
                 watch_epoch: 0,
-                watch_given_up: None,
                 started: 0,
                 finished: 0,
             }),
@@ -493,8 +484,6 @@ impl Runner {
             state.told = None;
             state.refused.clear();
         }
-        // An account opened (again) is watched again.
-        state.watch_given_up = None;
         state.watch_epoch += 1;
         state.reset_retry();
         state.ask(Instant::now());
