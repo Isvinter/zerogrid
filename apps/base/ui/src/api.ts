@@ -230,6 +230,57 @@ export interface PackOverview {
   modules: ModuleView[];
 }
 
+// --- packing list of a route (mirrors core-pack::list and core-app::pack_list) ---
+
+export type TourLength = "day" | "multi_day" | "multi_day_tent";
+export interface SportState {
+  sport: PackSport;
+  on: boolean;
+  from_route: boolean;
+}
+export interface ModuleState {
+  id: string;
+  name: string;
+  on: boolean;
+  automatic: boolean;
+  manual_only: boolean;
+}
+export interface ListItem {
+  id: string;
+  name: string;
+  weight_g: number | null;
+  worn: boolean;
+  count: number;
+  checked: boolean;
+  sources: string[];
+  by_hand: boolean;
+}
+export interface ListGroup {
+  category: GearCategory;
+  items: ListItem[];
+}
+export interface RemovedItem {
+  id: string;
+  name: string;
+}
+export interface PackList {
+  length: TourLength;
+  sports: SportState[];
+  modules: ModuleState[];
+  groups: ListGroup[];
+  removed: RemovedItem[];
+  weight: WeightSum;
+  packed: number;
+  total: number;
+}
+export interface PackListView {
+  route_id: string;
+  route_name: string;
+  exists: boolean;
+  has_modules: boolean;
+  list: PackList;
+}
+
 // --- statistics (mirrors `core-stats` and `core-app::statistics`) -----------
 
 /** A span of time: from inclusive, to exclusive; the days are local `YYYY-MM-DD`. */
@@ -1199,6 +1250,24 @@ export const pack = {
   addModule: (input: ModuleInput) => invoke<string>("add_module", { input }),
   updateModule: (id: string, input: ModuleInput) => invoke<void>("update_module", { id, input }),
   deleteModule: (id: string) => invoke<void>("delete_module", { id }),
+};
+
+/** Every step answers with the new list; the page keeps no copy of its own. */
+export const packList = {
+  get: (route: string) => invoke<PackListView>("pack_list", { route }),
+  setLength: (route: string, length: TourLength) => invoke<PackListView>("pack_set_length", { route, length }),
+  setSport: (route: string, sport: PackSport, on: boolean) =>
+    invoke<PackListView>("pack_set_sport", { route, sport, on }),
+  setModule: (route: string, module: string, on: boolean) =>
+    invoke<PackListView>("pack_set_module", { route, module, on }),
+  setChecked: (route: string, gear: string, checked: boolean) =>
+    invoke<PackListView>("pack_set_checked", { route, gear, checked }),
+  resetChecks: (route: string) => invoke<PackListView>("pack_reset_checks", { route }),
+  removeItem: (route: string, gear: string) => invoke<PackListView>("pack_remove_item", { route, gear }),
+  restoreItem: (route: string, gear: string) => invoke<PackListView>("pack_restore_item", { route, gear }),
+  addItem: (route: string, gear: string, count: number) =>
+    invoke<PackListView>("pack_add_item", { route, gear, count }),
+  deleteList: (route: string) => invoke<PackListView>("pack_delete_list", { route }),
 };
 
 export const events = {

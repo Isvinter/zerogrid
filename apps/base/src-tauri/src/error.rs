@@ -197,6 +197,12 @@ mod tests {
     }
 
     #[test]
+    fn pack_list_unreadable_has_its_code() {
+        let e = CommandError::from(AppError::PackListUnreadable);
+        assert_eq!(e.code, "pack_list_unreadable");
+    }
+
+    #[test]
     fn the_numbers_go_with_the_code() {
         let counts = OwnedCounts {
             tours: 3,
