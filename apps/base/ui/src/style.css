@@ -610,3 +610,21 @@ button.icon svg { display: block; margin: auto; }
 .gear-pick .check { flex: 1; min-width: 0; }
 .gear-actions { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
 .gear-actions .danger { margin-left: auto; }
+
+/* The packing list of a route ("Planen" → "Packliste"). */
+#pack-route { margin: 0 2px; color: var(--zg-text); font-size: var(--zg-font-title); font-weight: 650; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.pack-intro, .pack-body { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+.pack-intro[hidden], .pack-body[hidden], .pack-summary[hidden] { display: none; }
+.pack-intro p { margin: 0 2px; }
+.pack-intro button { align-self: flex-start; }
+.pack-choice { margin: 0; padding: 0; border: 0; min-width: 0; }
+.pack-choice legend { padding: 0; }
+.pack-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: var(--zg-space-1) var(--zg-space-2); }
+.pack-boxes .check { min-width: 0; overflow-wrap: anywhere; }
+.pack-summary { display: flex; flex-direction: column; gap: var(--zg-space-1); margin: var(--zg-space-2) 2px 0; }
+.pack-sums, .pack-progress { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pack-progress, .pack-sep, span.pack-missing { color: var(--zg-muted); }
+button.pack-missing { padding: 0; border: 0; background: none; color: var(--zg-muted); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+.pack-item-head { display: flex; align-items: center; gap: var(--zg-space-3); padding: var(--zg-space-2) var(--zg-space-3); cursor: pointer; }
+.pack-item-head input { flex: none; margin: 0; }
+.pack-item .zg-list-title { font-size: var(--zg-font-body); font-weight: 600; overflow-wrap: anywhere; }

@@ -86,6 +86,36 @@
 
       </div>
 
+      <div class="view" id="view-plan-pack" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <h2 id="pack-route" class="pack-route"></h2>
+        <p id="pack-unreadable" class="zg-form-error" role="alert" hidden></p>
+        <div id="pack-intro" class="pack-intro" hidden>
+          <p data-i18n="pack.intro"></p>
+          <button id="pack-to-gear" type="button" data-i18n="pack.intro.button"></button>
+        </div>
+        <div id="pack-body" class="pack-body" hidden>
+          <fieldset class="pack-choice">
+            <legend class="zg-group-title" data-i18n="pack.sports"></legend>
+            <div id="pack-sports" class="pack-boxes"></div>
+          </fieldset>
+          <fieldset class="pack-choice">
+            <legend class="zg-group-title" data-i18n="pack.length"></legend>
+            <div id="pack-length" class="pack-boxes" role="radiogroup"></div>
+          </fieldset>
+          <fieldset class="pack-choice">
+            <legend class="zg-group-title" data-i18n="pack.modules"></legend>
+            <div id="pack-modules" class="pack-boxes"></div>
+          </fieldset>
+          <div id="pack-summary" class="pack-summary">
+            <p id="pack-sums" class="pack-sums"><span id="pack-weight"></span></p>
+            <p id="pack-progress" class="pack-progress"></p>
+          </div>
+          <p id="pack-empty" class="gear-empty" data-i18n="pack.empty" hidden></p>
+          <div id="pack-items"></div>
+        </div>
+      </div>
+
       <div class="view" id="view-tours" hidden>
         <!-- Above the list and an open tour alike, so that they stay in sight. -->
         <ul id="flight-questions" class="questions" hidden></ul>

@@ -40,6 +40,7 @@ import { day, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { GearView } from "./gear-view";
+import { PackListPage } from "./pack-list";
 import { SyncStatusLine } from "./sync";
 import { MapsOverview, SettingsOverview } from "./settings";
 import { ActionBar, closeMenu } from "./action-bar";
@@ -91,6 +92,7 @@ const shell = new Shell(
     flightPane.setActive(area === "tours");
     stats.setActive(area === "stats");
     gear.setActive(area === "gear");
+    packPage.setActive(section === "plan-pack");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
@@ -516,6 +518,10 @@ const route = new RoutePanel(view, {
     actionBar.show(content);
   },
   confirm: (text) => ask(text, { kind: "warning" }),
+  openPackList: (id) => {
+    shell.show("plan-pack");
+    void packPage.open(id);
+  },
 });
 const search = new SearchPanel(view, {
   routeHere: (hit) => void route.routeHere({ lat: hit.lat, lon: hit.lon }),
@@ -619,6 +625,15 @@ const stats = new StatsView({
   },
 });
 const gear = new GearView({ showError, confirm: (text) => ask(text, { kind: "warning" }) });
+const packPage = new PackListPage({
+  showError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  // Only from the packing list: a route deleted meanwhile, or another account, while another area is open stays there.
+  leave: () => {
+    if (shell.current() === "plan-pack") shell.show("plan");
+  },
+  openGear: () => shell.show("gear"),
+});
 
 // --- settings ---------------------------------------------------------------
 
@@ -698,6 +713,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   // The statistics of the last account go at once; `refresh` below loads this one's.
   stats.reset();
   gear.reset();
+  packPage.reset();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {

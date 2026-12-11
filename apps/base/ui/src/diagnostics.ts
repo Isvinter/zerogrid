@@ -727,7 +727,7 @@ async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<s
   report.route_bar_ok =
     bar?.title === name &&
     bar.primary === t("route.load") &&
-    bar.actions.length === 0 &&
+    JSON.stringify(bar.actions) === JSON.stringify([t("route.pack")]) &&
     JSON.stringify(bar.menu) === JSON.stringify([t("route.delete")]);
   // The bar's "Laden" is the one main action while a route is selected.
   report.route_bar_main_action = visiblePrimaries().length === 1 && barPrimary() === t("route.load");

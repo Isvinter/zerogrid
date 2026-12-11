@@ -90,3 +90,53 @@ test("packErrorKey names the six input errors of the core and nothing else", asy
     assert.equal(packErrorKey(other), null);
   }
 });
+
+test("Steps runs one after another and shows only the answer of the last one asked", async () => {
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  const failed = [];
+  const steps = new Steps(
+    (value) => shown.push(value),
+    (e) => failed.push(e),
+  );
+  const log = [];
+  let releaseFirst;
+  const first = steps.run(async () => {
+    log.push("first start");
+    await new Promise((resolve) => (releaseFirst = resolve));
+    log.push("first end");
+    return "first";
+  });
+  const second = steps.run(async () => {
+    log.push("second start");
+    return "second";
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(log, ["first start"], "the second waits for the first");
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(log, ["first start", "first end", "second start"]);
+  assert.deepEqual(shown, ["second"]);
+  assert.deepEqual(failed, []);
+});
+
+test("Steps: a failing step calls fail and does not hold up the next ones", async () => {
+  const { Steps } = await import("../src/gear-logic.ts");
+  const shown = [];
+  const failed = [];
+  const steps = new Steps(
+    (value) => shown.push(value),
+    (e) => failed.push(e),
+  );
+  const boom = new Error("boom");
+  const first = steps.run(async () => {
+    throw boom;
+  });
+  const second = steps.run(async () => "after");
+  await Promise.all([first, second]);
+  assert.deepEqual(failed, [boom]);
+  assert.deepEqual(shown, ["after"]);
+  // Alone, a step's answer is shown.
+  await steps.run(async () => "alone");
+  assert.deepEqual(shown, ["after", "alone"]);
+});

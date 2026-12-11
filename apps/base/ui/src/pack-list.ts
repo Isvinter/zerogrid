@@ -1,0 +1,250 @@
+/**
+ * The subpage "Packliste" of a saved route in "Planen": sports, length and
+ * modules to choose, the list by category with its boxes, the weight and how
+ * much is packed. The page computes nothing and keeps no copy that it updates:
+ * every click calls one write of the core, and its answer, the whole new list,
+ * is drawn. The writes run one after another (`Steps`); only the answer of the
+ * last one asked is drawn.
+ */
+import { isCommandError, packList, type ListItem, type PackList, type PackListView, type TourLength } from "./api";
+import { weight } from "./format";
+import { check, make } from "./gear-form";
+import { missingShown, Steps } from "./gear-logic";
+import { t } from "./i18n";
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const LENGTHS: TourLength[] = ["day", "multi_day", "multi_day_tent"];
+/** At most this many names of gear without a weight before "und n weitere". */
+const MISSING_NAMES = 3;
+
+export class PackListPage {
+  /** The route whose list is open; `null` before the first and after a reset. */
+  private route: string | null = null;
+  /** The steps of the open route; a new route gets new ones, so nothing of the last one is drawn. */
+  private steps: Steps<PackListView>;
+  /** The last answer drawn: drawn again when a step fails, to take back a box the core did not change. */
+  private shown: PackListView | null = null;
+  /** "ohne: …" shows all names after a click, until another route opens. */
+  private missingOpen = false;
+  private active = false;
+  /** Answers the questions in place of the dialog (self-tests). */
+  autoConfirm: ((question: string) => boolean) | null = null;
+
+  constructor(
+    private readonly deps: {
+      showError(e: unknown): void;
+      confirm(text: string): Promise<boolean>;
+      /** Back to "Planen". */
+      leave(): void;
+      /** To the area "Ausrüstung". */
+      openGear(): void;
+    },
+  ) {
+    this.steps = this.newSteps();
+    $("pack-to-gear").addEventListener("click", () => this.deps.openGear());
+  }
+
+  /** Reads the list of `route` and draws it; `main.ts` shows the subpage. */
+  open(route: string): Promise<void> {
+    if (route !== this.route) {
+      this.route = route;
+      this.steps = this.newSteps();
+      this.missingOpen = false;
+      this.clear();
+    }
+    return this.steps.run(() => packList.get(route));
+  }
+
+  /** Reads the list again when the subpage comes into sight again. */
+  setActive(active: boolean): void {
+    const route = this.route;
+    if (active && !this.active && route !== null) void this.steps.run(() => packList.get(route));
+    this.active = active;
+  }
+
+  /** Whose routes are shown changed: empties the page and goes back to "Planen". */
+  reset(): void {
+    this.route = null;
+    this.steps = this.newSteps();
+    this.clear();
+    this.deps.leave();
+  }
+
+  private newSteps(): Steps<PackListView> {
+    const steps: Steps<PackListView> = new Steps(
+      (view) => {
+        if (steps === this.steps && view.route_id === this.route) this.draw(view);
+      },
+      (e) => {
+        if (steps === this.steps) this.failed(e);
+      },
+    );
+    return steps;
+  }
+
+  /** One write of the core for a click; its answer is drawn. */
+  private write(call: (route: string) => Promise<PackListView>): void {
+    const route = this.route;
+    if (route !== null) void this.steps.run(() => call(route));
+  }
+
+  private failed(e: unknown): void {
+    if (isCommandError(e) && e.code === "not_found") {
+      this.deps.leave();
+      return;
+    }
+    if (isCommandError(e) && e.code === "pack_list_unreadable") {
+      $("pack-intro").hidden = true;
+      $("pack-body").hidden = true;
+      const line = $("pack-unreadable");
+      line.textContent = e.message;
+      line.hidden = false;
+      return;
+    }
+    this.deps.showError(e);
+    // A box the click turned shows what the core still has.
+    if (this.shown) this.draw(this.shown);
+  }
+
+  private clear(): void {
+    this.shown = null;
+    $("pack-route").textContent = "";
+    $("pack-unreadable").hidden = true;
+    $("pack-intro").hidden = true;
+    $("pack-body").hidden = true;
+    for (const id of ["pack-sports", "pack-length", "pack-modules", "pack-items"]) $(id).replaceChildren();
+  }
+
+  /**
+   * Draws `view` in place of what is shown. The element that has the focus is
+   * found again by its id and focused, and the sidebar keeps its scroll position.
+   */
+  private draw(view: PackListView): void {
+    this.shown = view;
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && $("view-plan-pack").contains(active) ? active.id : "";
+    const sidebar = $("sidebar");
+    const scroll = sidebar.scrollTop;
+
+    $("pack-route").textContent = view.route_name;
+    $("pack-unreadable").hidden = true;
+    $("pack-intro").hidden = view.has_modules;
+    $("pack-body").hidden = !view.has_modules;
+    if (view.has_modules) {
+      const list = view.list;
+      this.drawChoices(list);
+      this.drawSums(list);
+      const empty = list.total === 0;
+      $("pack-empty").hidden = !empty;
+      $("pack-summary").hidden = empty;
+      this.drawItems(list);
+    }
+
+    sidebar.scrollTop = scroll;
+    if (focused) {
+      const again = document.getElementById(focused);
+      if (again && again !== document.activeElement) again.focus({ preventScroll: true });
+    }
+  }
+
+  private drawChoices(list: PackList): void {
+    $("pack-sports").replaceChildren(
+      ...list.sports.map((state) => {
+        const { box, input } = check(`pack-sport-${state.sport}`, t(`gear.sport.${state.sport}`));
+        input.checked = state.on;
+        if (state.from_route) input.dataset.route = "";
+        input.addEventListener("change", () => this.write((route) => packList.setSport(route, state.sport, input.checked)));
+        return box;
+      }),
+    );
+    $("pack-length").replaceChildren(
+      ...LENGTHS.map((length) => {
+        const box = make("label", "check");
+        const input = make("input");
+        input.type = "radio";
+        input.name = "pack-length";
+        input.id = `pack-length-${length}`;
+        input.value = length;
+        input.checked = list.length === length;
+        input.addEventListener("change", () => {
+          if (input.checked) this.write((route) => packList.setLength(route, length));
+        });
+        box.append(input, make("span", "", t(`pack.length.${length}`)));
+        return box;
+      }),
+    );
+    $("pack-modules").replaceChildren(
+      ...list.modules.map((module) => {
+        const { box, input } = check(`pack-module-${module.id}`, module.name);
+        input.dataset.module = module.id;
+        if (module.automatic) input.dataset.automatic = "";
+        input.checked = module.on;
+        input.addEventListener("change", () => this.write((route) => packList.setModule(route, module.id, input.checked)));
+        return box;
+      }),
+    );
+  }
+
+  /** "Rucksack 7,4 kg · gesamt 9,1 kg" (one value if both are the same), "ohne: …" and "3 von 28 gepackt". */
+  private drawSums(list: PackList): void {
+    const { pack_g, total_g, missing } = list.weight;
+    $("pack-weight").textContent =
+      pack_g === total_g
+        ? weight(total_g)
+        : `${t("pack.weight.pack", { value: weight(pack_g) })} · ${t("pack.weight.total", { value: weight(total_g) })}`;
+    const sums = $("pack-sums");
+    sums.replaceChildren($("pack-weight"));
+    if (missing.length > 0) {
+      const { names, more } = missingShown(missing, this.missingOpen ? missing.length : MISSING_NAMES);
+      const text = t("pack.missing", { names: names.join(", ") }) + (more > 0 ? t("pack.missing.more", { n: more }) : "");
+      let shown: HTMLElement;
+      if (more > 0) {
+        const button = make("button", "pack-missing", text);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          this.missingOpen = true;
+          if (this.shown) this.drawSums(this.shown.list);
+          $("pack-missing").focus({ preventScroll: true });
+        });
+        shown = button;
+      } else {
+        shown = make("span", "pack-missing", text);
+        // Keeps the focus after the click that showed all names.
+        shown.tabIndex = -1;
+      }
+      shown.id = "pack-missing";
+      sums.append(make("span", "pack-sep", " · "), shown);
+    }
+    $("pack-progress").textContent = t("pack.progress", { packed: list.packed, total: list.total });
+  }
+
+  private drawItems(list: PackList): void {
+    // Categories and rows in the order of the core.
+    const groups = list.groups.flatMap(({ category, items }) => {
+      const rows = make("ul", "zg-list");
+      rows.append(...items.map((item) => this.row(item)));
+      return [make("h2", "zg-group-title", t(`gear.category.${category}`)), rows];
+    });
+    $("pack-items").replaceChildren(...groups);
+  }
+
+  private row(item: ListItem): HTMLLIElement {
+    const row = make("li", "zg-list-row pack-item");
+    row.dataset.item = item.id;
+    const head = make("label", "pack-item-head");
+    const input = make("input");
+    input.type = "checkbox";
+    input.id = `pack-item-${item.id}`;
+    input.checked = item.checked;
+    input.addEventListener("change", () => this.write((route) => packList.setChecked(route, item.id, input.checked)));
+    const text = make("span", "zg-list-text");
+    text.append(make("span", "zg-list-title", item.count > 1 ? `${item.count} × ${item.name}` : item.name));
+    const sources = item.by_hand ? [...item.sources, t("pack.by_hand")] : item.sources;
+    if (sources.length > 0) text.append(make("span", "zg-list-facts", sources.join(", ")));
+    const grams = item.weight_g === null ? t("gear.weight.none") : weight(item.weight_g * item.count);
+    head.append(input, text, make("span", "zg-list-value", grams));
+    row.append(head);
+    return row;
+  }
+}
