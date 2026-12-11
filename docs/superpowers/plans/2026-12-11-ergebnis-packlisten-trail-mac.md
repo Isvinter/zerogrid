@@ -52,8 +52,8 @@ Alle in `apps/trail/ZeroGridTrailUITests/PackUITests.swift`, nur am Test:
 
 ## Prüfliste am Gerät
 
-1. **Update und Schema.** Offen.
-2. **Fünf Reiter.** Offen.
+1. **Update und Schema.** Bestanden.
+2. **Fünf Reiter.** Bestanden.
 3. **Erster Abgleich.** Offen.
 4. **Leeres Konto.** Offen.
 5. **Gegenstand und Modul anlegen.** Offen.
@@ -69,6 +69,15 @@ Alle in `apps/trail/ZeroGridTrailUITests/PackUITests.swift`, nur am Test:
 15. **Route verschwindet.** Offen.
 16. **Ohne Netz.** Offen.
 17. **Konto wechseln.** Offen.
+
+## Für die nächste Überarbeitung von Trail
+
+Wunsch aus dem Gerätetest, unabhängig von den Packlisten (gilt für alle Reiter):
+
+- **Ganz hochgezogenes Blatt:** Der Hinweis „Tippen auf die Karte setzt einen Wegpunkt“ und die
+  Leiste mit dem Auswahlfeld der Sportart und dem Knopf „Aufnehmen“ sollen dort wegfallen. Sie
+  nehmen nur Platz weg und bringen bei ganz hochgezogenem Blatt nichts.
+- **Halb hochgezogenes Blatt:** bleibt, wie es ist (Hinweis und Leiste sichtbar).
 
 ## Offen
 
