@@ -23,6 +23,15 @@ test("parseWhole follows the same rule as parseGrams", () => {
   }
 });
 
+test("more than nine digits read as invalid, not as an unsafe number", () => {
+  assert.equal(parseGrams("123456789"), 123456789);
+  assert.equal(parseWhole("123456789"), 123456789);
+  for (const long of ["1234567890", "9".repeat(400)]) {
+    assert.equal(parseGrams(long), "invalid", long);
+    assert.equal(parseWhole(long), "invalid", long);
+  }
+});
+
 test("byCategory groups in category order and leaves empty ones out", () => {
   const gear = [
     { n: 1, category: "tech" },
@@ -70,4 +79,14 @@ test("weight", () => {
   assert.equal(weight(1000), "1,0 kg");
   assert.equal(weight(7449), "7,4 kg");
   assert.equal(weight(7450), "7,5 kg");
+});
+
+test("packErrorKey names the six input errors of the core and nothing else", async () => {
+  const { packErrorKey } = await import("../src/gear-logic.ts");
+  for (const code of ["pack_name_empty", "pack_name_long", "pack_weight", "pack_count", "pack_elevation", "pack_too_many"]) {
+    assert.equal(packErrorKey({ code, message: "x" }), `error.${code}`);
+  }
+  for (const other of [{ code: "storage", message: "x" }, { code: "pack_other", message: "x" }, new Error("pack_weight"), "pack_weight", null]) {
+    assert.equal(packErrorKey(other), null);
+  }
 });

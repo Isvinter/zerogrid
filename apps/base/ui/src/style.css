@@ -578,3 +578,35 @@ button.icon svg { display: block; margin: auto; }
   font-variant-numeric: tabular-nums;
 }
 .stats-chip.reached { border-color: var(--selected); background: var(--selected); color: var(--text); }
+
+/* "Ausrüstung": the tabs, a bar with the add button, the lists by category; a form opens in place of a row. */
+#view-gear .tabs { margin-top: 0; }
+.gear-panel[hidden] { display: none; }
+.gear-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2); margin-bottom: var(--zg-space-2); }
+.gear-note, .gear-empty { color: var(--zg-muted); }
+.gear-empty { margin: var(--zg-space-2) 2px; }
+.gear-empty[hidden], .gear-note[hidden] { display: none; }
+#gear-list > .zg-group-title:first-child { margin-top: var(--zg-space-1); }
+.gear-missing { font-size: var(--zg-font-label); }
+.gear-form { display: flex; flex-direction: column; gap: var(--zg-space-2); padding: var(--zg-space-3); }
+:is(#gear-new, #module-new) > .gear-form {
+  margin-bottom: var(--zg-space-2); border: 1px solid var(--zg-accent); border-radius: var(--zg-radius-tile);
+  background: var(--zg-selected);
+}
+.gear-field { display: flex; flex-direction: column; gap: var(--zg-space-1); }
+.gear-field-label { padding: 0; color: var(--zg-muted); font-size: var(--zg-font-label); }
+.gear-form input[type="text"] { margin: 0; }
+.gear-field-line { display: flex; align-items: center; gap: var(--zg-space-2); }
+.gear-form input.gear-number { flex: none; width: 96px; font-variant-numeric: tabular-nums; }
+.gear-form input.gear-count { width: 56px; }
+.gear-form input.gear-count[hidden] { display: none; }
+.gear-unit { color: var(--zg-muted); }
+.gear-when { display: flex; flex-direction: column; gap: var(--zg-space-2); margin: 0; padding: 0; border: 0; }
+.gear-sports { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: var(--zg-space-1) var(--zg-space-2); }
+.gear-form .check:has(input:disabled) { color: var(--zg-muted); }
+.gear-picks { display: flex; flex-direction: column; gap: var(--zg-space-1); }
+.gear-picks .zg-group-title { margin: var(--zg-space-2) 0 0; }
+.gear-pick { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); min-height: 32px; }
+.gear-pick .check { flex: 1; min-width: 0; }
+.gear-actions { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
+.gear-actions .danger { margin-left: auto; }

@@ -1,0 +1,293 @@
+/**
+ * The tab "Module" of "Ausrüstung": the modules with their conditions, pieces
+ * and weight as the core sums them, and the form that opens in place of a row
+ * (or above the list for a new module). Counts and elevation are read with
+ * `parseWhole`; every other check is the core's.
+ */
+import {
+  pack,
+  type Conditions,
+  type DurationCondition,
+  type GearView,
+  type ModuleInput,
+  type ModuleItem,
+  type ModuleView,
+  type PackOverview,
+  type PackSport,
+} from "./api";
+import { weight } from "./format";
+import { button, check, field, FormError, make, textInput, type GearHost } from "./gear-items";
+import { byCategory, conditionParts, missingShown, PACK_SPORTS, packErrorKey, parseWhole } from "./gear-logic";
+import { t, type MessageKey } from "./i18n";
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const DURATIONS: DurationCondition[] = ["any", "multi_day", "tent"];
+/** Shown under a module row at most this many names of gear without a weight. */
+const MISSING_NAMES = 3;
+
+/** The conditions of a module as one line: "MTB · Mehrtagestour · ab 2000 m". */
+function conditionText(c: Conditions): string {
+  return conditionParts(c)
+    .map(({ key, value }) => t(key, value !== undefined ? { value } : undefined))
+    .join(" · ");
+}
+
+/** "ohne: a, b, c und 2 weitere"; `null` if every piece has a weight. */
+function missingText(missing: string[]): string | null {
+  if (missing.length === 0) return null;
+  const { names, more } = missingShown(missing, MISSING_NAMES);
+  const joined = names.join(", ");
+  return more > 0 ? t("gear.modules.missing_more", { names: joined, more }) : t("gear.modules.missing", { names: joined });
+}
+
+/** The open form: for a new module (`id` null) or for the module `id`. */
+interface OpenForm {
+  id: string | null;
+  form: HTMLFormElement;
+}
+
+export class GearModules {
+  private overview: PackOverview = { gear: [], modules: [] };
+  private open: OpenForm | null = null;
+
+  constructor(private readonly host: GearHost) {
+    $("module-add").addEventListener("click", () => this.openForm(null));
+  }
+
+  /** Draws the list; an open form stays with what was typed, if its module is still there. */
+  render(overview: PackOverview): void {
+    this.overview = overview;
+    const { gear, modules } = overview;
+    if (this.open?.id != null && !modules.some((m) => m.id === this.open?.id)) this.open = null;
+    // Without gear there is nothing to put into a new module.
+    if (this.open?.id === null && gear.length === 0) this.open = null;
+    $<HTMLButtonElement>("module-add").disabled = gear.length === 0;
+    $("module-need-gear").hidden = gear.length > 0;
+    $("modules-empty").hidden = modules.length > 0 || this.open !== null;
+    $("module-new").replaceChildren(...(this.open?.id === null ? [this.open.form] : []));
+    $("module-list").replaceChildren(...modules.map((m) => this.row(m)));
+  }
+
+  /** Empties the list and closes the form (account switch). */
+  clear(): void {
+    this.overview = { gear: [], modules: [] };
+    this.open = null;
+    $<HTMLButtonElement>("module-add").disabled = true;
+    $("module-need-gear").hidden = true;
+    $("modules-empty").hidden = true;
+    $("module-new").replaceChildren();
+    $("module-list").replaceChildren();
+  }
+
+  private row(module: ModuleView): HTMLLIElement {
+    const item = make("li", "zg-list-row");
+    item.dataset.module = module.id;
+    if (this.open?.id === module.id) {
+      item.dataset.open = "";
+      item.append(this.open.form);
+      return item;
+    }
+    const head = make("button", "zg-list-head");
+    head.type = "button";
+    const text = make("span", "zg-list-text");
+    const pieces =
+      module.weight.pieces === 1 ? t("gear.modules.piece") : t("gear.modules.pieces", { count: module.weight.pieces });
+    const facts = [conditionText(module.conditions), pieces, weight(module.weight.total_g)].join(" · ");
+    text.append(make("span", "zg-list-title", module.name), make("span", "zg-list-facts", facts));
+    const missing = missingText(module.weight.missing);
+    if (missing !== null) text.append(make("span", "zg-list-facts gear-missing", missing));
+    head.append(text);
+    head.addEventListener("click", () => this.openForm(module.id));
+    item.append(head);
+    return item;
+  }
+
+  /** Opens the form of `id` (or for a new module) in place; another open form closes without saving. */
+  private openForm(id: string | null): void {
+    const module = id === null ? null : (this.overview.modules.find((m) => m.id === id) ?? null);
+    if (id !== null && module === null) return;
+    if (id === null && this.overview.gear.length === 0) return;
+    this.open = { id, form: this.buildForm(module) };
+    this.render(this.overview);
+    $<HTMLInputElement>("module-name").focus();
+  }
+
+  private close(): void {
+    this.open = null;
+    this.render(this.overview);
+  }
+
+  private buildForm(module: ModuleView | null): HTMLFormElement {
+    const form = make("form", "gear-form");
+    form.id = "module-form";
+    form.noValidate = true;
+    const c = module?.conditions;
+
+    const name = textInput("module-name");
+    name.value = module?.name ?? "";
+    const nameField = field(t("gear.form.name"), name);
+
+    // When it comes along: sports, duration, elevation, or only by hand.
+    const when = make("fieldset", "gear-when");
+    when.append(make("legend", "gear-field-label", t("gear.module.when")));
+    const sports = make("div", "gear-sports");
+    sports.setAttribute("role", "group");
+    sports.setAttribute("aria-label", t("gear.module.sports"));
+    const sportBoxes = new Map<PackSport, HTMLInputElement>();
+    for (const sport of PACK_SPORTS) {
+      const box = check(`module-sport-${sport}`, t(`gear.sport.${sport}`));
+      box.input.checked = c?.sports.includes(sport) ?? false;
+      sportBoxes.set(sport, box.input);
+      sports.append(box.box);
+    }
+    const duration = make("select");
+    duration.id = "module-duration";
+    for (const d of DURATIONS) {
+      const option = make("option", "", t(`gear.module.duration.${d}`));
+      option.value = d;
+      duration.append(option);
+    }
+    duration.value = c?.duration ?? "any";
+    const ele = textInput("module-ele", "gear-number");
+    ele.inputMode = "numeric";
+    ele.placeholder = t("gear.module.ele.any");
+    ele.value = c?.min_ele_m == null ? "" : String(c.min_ele_m);
+    const eleField = field(
+      t("gear.module.ele"),
+      make("span", "gear-unit", t("gear.module.ele.from")),
+      ele,
+      make("span", "gear-unit", t("gear.module.ele.unit")),
+    );
+    const manual = check("module-manual", t("gear.module.manual"));
+    manual.input.checked = c?.manual_only ?? false;
+    const applyManual = () => {
+      for (const box of sportBoxes.values()) box.disabled = manual.input.checked;
+      duration.disabled = manual.input.checked;
+      ele.disabled = manual.input.checked;
+    };
+    manual.input.addEventListener("change", applyManual);
+    applyManual();
+    when.append(sports, field(t("gear.module.duration"), duration), eleField, manual.box);
+
+    // The gear by category: a box each, and its count once ticked.
+    const counts = new Map((module?.items ?? []).map((i) => [i.gear, i.count]));
+    const picks = make("div", "gear-picks");
+    picks.append(make("span", "gear-field-label", t("gear.module.gear")));
+    const picked: { gear: GearView; box: HTMLInputElement; count: HTMLInputElement }[] = [];
+    for (const group of byCategory(this.overview.gear)) {
+      picks.append(make("h3", "zg-group-title", t(`gear.category.${group.category}`)));
+      for (const gear of group.gear) {
+        const line = make("div", "gear-pick");
+        const label = make("label", "check");
+        const box = make("input");
+        box.type = "checkbox";
+        box.dataset.pick = gear.id;
+        box.checked = counts.has(gear.id);
+        label.append(box, make("span", "", gear.name));
+        const count = textInput("", "gear-number gear-count");
+        count.dataset.count = gear.id;
+        count.inputMode = "numeric";
+        count.setAttribute("aria-label", t("gear.module.count", { name: gear.name }));
+        count.value = String(counts.get(gear.id) ?? 1);
+        count.hidden = !box.checked;
+        box.addEventListener("change", () => {
+          count.hidden = !box.checked;
+          if (box.checked && count.value.trim() === "") count.value = "1";
+        });
+        line.append(label, count);
+        picks.append(line);
+        picked.push({ gear, box, count });
+      }
+    }
+
+    const error = new FormError(make("p"));
+    error.el.id = "module-form-error";
+    const actions = make("div", "gear-actions");
+    const save = button("module-save", t("gear.form.save"), "primary", "submit");
+    const cancel = button("module-cancel", t("gear.form.cancel"));
+    actions.append(save, cancel);
+    if (module) {
+      const remove = button("module-delete", t("gear.form.delete"), "danger");
+      remove.addEventListener("click", () => void this.remove(module, remove));
+      actions.append(remove);
+    }
+    cancel.addEventListener("click", () => this.close());
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") this.close();
+    });
+    form.append(nameField, when, picks, error.el, actions);
+
+    /** Where the error of `key` stands and which field it marks. */
+    const place = (key: MessageKey, invalid: HTMLElement | null = null) => {
+      if (key === "error.pack_elevation") error.show(key, eleField, invalid ?? ele);
+      else if (key === "error.pack_count" || key === "error.pack_too_many") error.show(key, picks, invalid);
+      else error.show(key, nameField, name);
+    };
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (save.disabled) return;
+      const items: ModuleItem[] = [];
+      for (const p of picked) {
+        if (!p.box.checked) continue;
+        const count = parseWhole(p.count.value);
+        if (count === null || count === "invalid") {
+          place("error.pack_count", p.count);
+          return;
+        }
+        items.push({ gear: p.gear.id, count });
+      }
+      let conditions: Conditions;
+      if (manual.input.checked) {
+        conditions = { sports: [], duration: "any", min_ele_m: null, manual_only: true };
+      } else {
+        const min_ele_m = parseWhole(ele.value);
+        if (min_ele_m === "invalid") {
+          place("error.pack_elevation");
+          return;
+        }
+        conditions = {
+          sports: PACK_SPORTS.filter((s) => sportBoxes.get(s)?.checked),
+          duration: duration.value as DurationCondition,
+          min_ele_m,
+          manual_only: false,
+        };
+      }
+      save.disabled = true;
+      void this.save(module?.id ?? null, { name: name.value, conditions, items }, place).finally(
+        () => (save.disabled = false),
+      );
+    });
+    return form;
+  }
+
+  /** Saves; an input error of the core stays in the form, which stays open. */
+  private async save(id: string | null, input: ModuleInput, inputError: (key: MessageKey) => void): Promise<void> {
+    try {
+      if (id === null) await pack.addModule(input);
+      else await pack.updateModule(id, input);
+    } catch (e) {
+      const key = packErrorKey(e);
+      if (key) inputError(key);
+      else this.host.showError(e);
+      return;
+    }
+    this.open = null;
+    await this.host.refresh();
+  }
+
+  private async remove(module: ModuleView, remove: HTMLButtonElement): Promise<void> {
+    if (!(await this.host.confirm(t("gear.module.delete.confirm", { name: module.name })))) return;
+    remove.disabled = true;
+    try {
+      await pack.deleteModule(module.id);
+    } catch (e) {
+      remove.disabled = false;
+      this.host.showError(e);
+      return;
+    }
+    this.open = null;
+    await this.host.refresh();
+  }
+}

@@ -314,6 +314,15 @@
   opacity: 0.55;
 }
 
+/* A value at the right end of a row, as the weight of a piece of gear. */
+.zg-list-value {
+  flex: none;
+  color: var(--zg-muted);
+  font-size: var(--zg-font-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .zg-list-mark {
   flex: none;
   padding: 2px var(--zg-space-2);
@@ -525,4 +534,16 @@
   fill: var(--zg-muted);
   font-size: 9px;
   font-variant-numeric: tabular-nums;
+}
+
+/* The error of a form, right under the field it is about. */
+.zg-form-error {
+  margin: 0;
+  color: var(--zg-danger);
+  font-size: var(--zg-font-label);
+  overflow-wrap: anywhere;
+}
+
+.zg-form-error[hidden] {
+  display: none;
 }

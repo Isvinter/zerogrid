@@ -27,10 +27,11 @@ export function weight(grams: number): string {
   return `${Math.floor(tenths / 10)},${tenths % 10} kg`;
 }
 
+/** At most nine digits: longer input would become an unsafe number or Infinity. */
 function parseDigits(text: string): number | null | "invalid" {
   const trimmed = text.trim();
   if (trimmed === "") return null;
-  return /^\d+$/.test(trimmed) ? Number(trimmed) : "invalid";
+  return /^\d{1,9}$/.test(trimmed) ? Number(trimmed) : "invalid";
 }
 
 /** Grams typed by hand: "" → null (no weight); digits → that number; anything else → "invalid". */
@@ -65,4 +66,14 @@ export function conditionParts(c: Conditions): { key: MessageKey; value?: string
 /** The "ohne: a, b und 5 weitere" names: at most `limit` names and the count of the rest. */
 export function missingShown(missing: string[], limit: number): { names: string[]; more: number } {
   return { names: missing.slice(0, limit), more: Math.max(0, missing.length - limit) };
+}
+
+/** The input errors of the core that the forms show as plain text, by code. */
+const PACK_ERRORS = ["pack_name_empty", "pack_name_long", "pack_weight", "pack_count", "pack_elevation", "pack_too_many"];
+
+/** The text key of an input error of the core (`pack_*`), else `null`: that error goes to the message line. */
+export function packErrorKey(e: unknown): MessageKey | null {
+  if (typeof e !== "object" || e === null || !("code" in e) || !("message" in e)) return null;
+  const code = (e as { code: unknown }).code;
+  return typeof code === "string" && PACK_ERRORS.includes(code) ? (`error.${code}` as MessageKey) : null;
 }

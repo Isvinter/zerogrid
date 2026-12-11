@@ -39,6 +39,7 @@ import { AccountGate, AccountPanel, askAccount } from "./account";
 import { day, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
+import { GearView } from "./gear-view";
 import { SyncStatusLine } from "./sync";
 import { MapsOverview, SettingsOverview } from "./settings";
 import { ActionBar, closeMenu } from "./action-bar";
@@ -89,6 +90,7 @@ const shell = new Shell(
     flightLog.setActive(area === "tours");
     flightPane.setActive(area === "tours");
     stats.setActive(area === "stats");
+    gear.setActive(area === "gear");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
@@ -616,6 +618,7 @@ const stats = new StatsView({
     return item ? day(beginOf(item)) : null;
   },
 });
+const gear = new GearView({ showError, confirm: (text) => ask(text, { kind: "warning" }) });
 
 // --- settings ---------------------------------------------------------------
 
@@ -694,6 +697,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   dropSelection();
   // The statistics of the last account go at once; `refresh` below loads this one's.
   stats.reset();
+  gear.reset();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {
@@ -701,7 +705,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
   // The tours of the new account may still need their values; the run reports with `stats:changed`.
   api.refreshTourValues().catch(showError);
-  await stats.refresh();
+  await Promise.all([stats.refresh(), gear.refresh()]);
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
