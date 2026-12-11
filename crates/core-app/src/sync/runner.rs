@@ -235,7 +235,12 @@ impl State {
 
     /// The account the watcher may wait for now, if any.
     fn watchable(&self) -> Option<Uuid> {
-        if self.closed || self.manual || !self.foreground || self.timing.watch_wait.is_zero() {
+        if self.closed
+            || self.manual
+            || self.holds > 0
+            || !self.foreground
+            || self.timing.watch_wait.is_zero()
+        {
             return None;
         }
         self.owner
@@ -315,8 +320,8 @@ impl Gate {
         }
     }
 
-    /// Whether the answer to `turn` still counts: no account was opened,
-    /// the app was not paused or closed meanwhile.
+    /// Whether the answer to `turn` still counts: no account was opened or
+    /// signed out, the app was not paused or closed meanwhile.
     pub(super) fn watch_holds(&self, turn: &Turn) -> bool {
         self.state().watch_holds(turn)
     }
@@ -535,6 +540,9 @@ impl Runner {
     pub(crate) fn hold(&self) -> Hold<'_> {
         let mut state = self.state();
         state.holds += 1;
+        // The access may change meanwhile (sign-out, removal): what the
+        // watcher waits for no longer counts.
+        state.watch_epoch += 1;
         state.cancel_running();
         self.wait_while(state, |state| state.running.is_some());
         Hold { runner: self }

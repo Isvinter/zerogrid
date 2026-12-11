@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use common::open_with;
 use common::sync::{PASSWORD, World};
 use core_app::testing::{SyncTiming, open_account, set_sync_manual, set_sync_timing};
-use core_app::{App, AppListener, RecordingStatus, SignIn, SyncPhase, SyncStatus};
+use core_app::{App, AppListener, RecordingStatus, SignIn, SyncPhase, SyncProblem, SyncStatus};
 use core_location::{Fix, SourceStatus};
 use uuid::Uuid;
 
@@ -98,6 +98,15 @@ fn waits_since(world: &World, start: usize) -> Vec<String> {
     requests
         .into_iter()
         .filter(|l| l.contains("&wait="))
+        .collect()
+}
+
+/// The requests of rounds logged after `start`.
+fn rounds_since(world: &World, start: usize) -> Vec<String> {
+    let requests = world.requests_since(start);
+    requests
+        .into_iter()
+        .filter(|l| l.contains("/api/v1/sync/") && !l.contains("&wait="))
         .collect()
 }
 
@@ -208,8 +217,44 @@ fn a_switched_account_is_not_synced_by_an_old_wait() {
     wait_until("kim's wait answered", || {
         waits_since(&world, before).iter().any(|l| bytes(l) > 100)
     });
+    // From here on alex's Base is done; any round now is the watched app's.
+    let quiet = world.server.log_lines().len();
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(heard.count(), told, "a round ran after kim's old wait");
+    let rounds = rounds_since(&world, quiet);
+    assert!(rounds.is_empty(), "{rounds:#?}");
+}
+
+#[test]
+fn a_signed_out_account_is_not_synced_by_an_old_wait() {
+    let world = World::new("watch-sign-out");
+    world.second_account("kim", "Kim");
+    let wait = Duration::from_secs(5);
+    let start = world.server.log_lines().len();
+    let (watched, heard) = watched_base(&world, &world.dir.join("kim/watched"), "kim", wait);
+    let kim = watched.accounts().unwrap().current.unwrap().user_id;
+    wait_until("the first round", || idle(&watched));
+    wait_for_a_full_wait(&world, start, wait);
+
+    // kim's next wait is open while this device signs out.
+    watched.sign_out_device(true).unwrap();
+    wait_until("the round after the sign-out", || {
+        watched.sync_status().unwrap().problem == Some(SyncProblem::SignedOut)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let (told, before) = (heard.count(), world.server.log_lines().len());
+    world.round(&world.b);
+    world.b.send_message(kim, "Hallo").unwrap();
+    world.round(&world.b);
+    // kim's old wait comes back: refused, the device is gone.
+    wait_until("kim's wait answered", || {
+        !waits_since(&world, before).is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(heard.count(), told, "a round ran after the sign-out");
+    // Nothing more goes out with kim's old access.
+    let waits = waits_since(&world, before);
+    assert_eq!(waits.len(), 1, "{waits:#?}");
 }
 
 #[test]

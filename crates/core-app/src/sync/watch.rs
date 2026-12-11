@@ -7,8 +7,10 @@
 //! open, the app is in the foreground (Base: always) and not closing, and
 //! `SyncTiming::watch_wait` is not zero. It holds the app only for short
 //! reads, neither while it waits nor across a request, and no lock across a
-//! request; closing the app does not wait for it. An answer that comes after another account was
-//! opened, after a pause or after closing is discarded (`Runner::watch_holds`).
+//! request; closing the app does not wait for it. An answer that comes
+//! after another account was opened, after a sign-out (anything that holds
+//! the runner, `Runner::hold`), after a pause or after closing is discarded
+//! (`Gate::watch_holds`).
 //!
 //! It never asks in a loop: after an error, after news that a round did not
 //! take (the cursor of the account did not move), and after an answer
@@ -84,6 +86,10 @@ pub(super) fn run(shared: &Weak<Shared>, gate: &Gate) {
             });
             continue;
         };
+        // Signed out or switched while the access was read: not sent.
+        if !gate.watch_holds(&turn) {
+            continue;
+        }
         let begun = Instant::now();
         let answer = target
             .client
@@ -148,7 +154,7 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread;
 
@@ -158,15 +164,27 @@ mod tests {
 
     use super::*;
     use crate::sync::{SYNC_LEVEL, SyncTiming, set_timing};
-    use crate::{App, AppListener, RecordingStatus};
+    use crate::{App, AppListener, RecordingStatus, SyncProblem, SyncStatus};
 
-    struct Quiet;
+    /// Counts what the app tells of its rounds.
+    #[derive(Default)]
+    struct Told(AtomicUsize);
 
-    impl AppListener for Quiet {
+    impl Told {
+        fn count(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    impl AppListener for Told {
         fn on_position(&self, _: &Fix) {}
         fn on_recording(&self, _: &RecordingStatus) {}
         fn on_source_status(&self, _: &SourceStatus) {}
         fn on_error(&self, _: &str) {}
+
+        fn on_sync(&self, _: &SyncStatus) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     /// How the stand-in server answers a request of the watcher; every
@@ -182,6 +200,8 @@ mod tests {
         /// The first at once without news (a server that stops); after it,
         /// held until there is news or the wait is over.
         Recovers,
+        /// Each held until there is news or the wait is over.
+        Holds,
     }
 
     /// A stand-in server; notes when each request came.
@@ -261,7 +281,7 @@ mod tests {
             (true, Answer::Empty) => (200, changes(Vec::new())),
             (true, Answer::News) => (200, changes(vec![news()])),
             (true, Answer::Recovers) if earlier == 0 => (200, changes(Vec::new())),
-            (true, Answer::Recovers) => (200, held(&line, heard)),
+            (true, Answer::Recovers | Answer::Holds) => (200, held(&line, heard)),
             (false, _) => (500, "{}".to_owned()),
         };
         let reply = format!(
@@ -327,12 +347,13 @@ mod tests {
     }
 
     /// A Base with an account at `stand`, watched with `timing`.
-    fn watched(name: &str, stand: &Stand, timing: SyncTiming) -> (App, PathBuf) {
+    fn watched(name: &str, stand: &Stand, timing: SyncTiming) -> (App, PathBuf, Arc<Told>) {
         let dir =
             std::env::temp_dir().join(format!("core-app-unit-{}-watch-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let app = App::open(&dir.join("app.sqlite"), Arc::new(Quiet)).unwrap();
+        let told = Arc::new(Told::default());
+        let app = App::open(&dir.join("app.sqlite"), told.clone()).unwrap();
         set_timing(&app, timing);
         let server = app.set_account_server(&stand.url).unwrap();
         let user = Uuid::now_v7();
@@ -352,7 +373,7 @@ mod tests {
         };
         app.shared.inner().storage.save_account(&row).unwrap();
         app.open_unchecked(user).unwrap();
-        (app, dir)
+        (app, dir, told)
     }
 
     /// Waits until `done` holds, at most 10 s.
@@ -374,7 +395,7 @@ mod tests {
     #[test]
     fn a_server_without_wait_is_asked_rarely() {
         let stand = Stand::new(Answer::Empty);
-        let (app, dir) = watched("rarely", &stand, timing());
+        let (app, dir, _) = watched("rarely", &stand, timing());
         first_wait(&stand);
         thread::sleep(Duration::from_secs(2));
         assert_eq!(stand.waits_within(Duration::from_secs(10)), 1);
@@ -390,7 +411,7 @@ mod tests {
             watch_retry_first: pause,
             ..timing()
         };
-        let (app, dir) = watched("recovers", &stand, timing);
+        let (app, dir, _) = watched("recovers", &stand, timing);
         wait_until("the second request", || stand.waits().len() == 2);
         let waits = stand.waits();
         assert!(waits[1] - waits[0] >= pause, "{:?}", waits[1] - waits[0]);
@@ -408,7 +429,7 @@ mod tests {
     #[test]
     fn errors_back_off() {
         let stand = Stand::new(Answer::Gone);
-        let (app, dir) = watched("errors", &stand, timing());
+        let (app, dir, _) = watched("errors", &stand, timing());
         first_wait(&stand);
         thread::sleep(Duration::from_secs(8));
         let asked = stand.waits_within(Duration::from_secs(8));
@@ -420,11 +441,33 @@ mod tests {
     #[test]
     fn news_that_no_round_takes_backs_off() {
         let stand = Stand::new(Answer::News);
-        let (app, dir) = watched("news", &stand, timing());
+        let (app, dir, _) = watched("news", &stand, timing());
         first_wait(&stand);
         thread::sleep(Duration::from_secs(8));
         let asked = stand.waits_within(Duration::from_secs(8));
         assert!((1..=2).contains(&asked), "{asked}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sign_out_discards_the_open_wait() {
+        let stand = Stand::new(Answer::Holds);
+        let (app, dir, told) = watched("sign-out", &stand, timing());
+        first_wait(&stand);
+        // The request is open while the access is dropped here.
+        app.sign_out_device(true).unwrap();
+        wait_until("the round after the sign-out", || {
+            app.sync_status().unwrap().problem == Some(SyncProblem::SignedOut)
+        });
+        thread::sleep(Duration::from_millis(300));
+        let before = told.count();
+
+        // The old request is answered with news: no round follows.
+        stand.heard.news.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(told.count(), before);
+        assert_eq!(stand.waits().len(), 1);
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }
