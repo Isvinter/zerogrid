@@ -1,0 +1,377 @@
+# Nachrichten und Teilen zwischen Nutzern
+
+Stand: 2026-12-11 · vom Nutzer freigegeben
+
+## Worum es geht
+
+Nutzer am selben ZeroGrid-Server sollen sich Dinge schicken können: eine Tour, Fotos, eine
+Route, einen Punkt auf der Karte und – bewusst eingeschaltet – den eigenen Live-Standort. Dazu
+kommt ein einfacher Messenger mit Text und Bildern, ähnlich WhatsApp oder Signal, nur viel
+schlichter.
+
+Warum: Private Daten und Fotos im eigenen System zu halten ist einer der Gründe für das ganze
+Projekt. Wer eine Tour oder ein Foto zeigen will, soll dafür nicht zu WhatsApp wechseln müssen.
+Der Live-Standort ist für die Ausnahme gedacht: sich in der Pampa oder in einer fremden Stadt
+finden.
+
+Die Beteiligten sind Familie und Freunde mit einem Konto am eigenen Server und Zugang zum
+eigenen VPN.
+
+Reihenfolge (Entscheidung des Nutzers 2026-12-11): Dieses Vorhaben wird **vor** Trail für
+Android gebaut. Einen technischen Grund für Android zuerst gibt es nicht: Der Kern liegt in
+Rust, Android bekommt die Oberfläche später mit dem Port.
+
+## Ziele
+
+- Jedes Konto sieht alle anderen Konten des Servers als Kontakte, ohne Anfragen.
+- Zweiergespräche mit Textnachrichten und Bildern, in Base und in Trail.
+- Eine Nachricht kann einen Anhang tragen: Bild, Kartenpunkt, Route, Tour (mit oder ohne ihre
+  Fotos und Notizen).
+- Der Empfänger sieht den Anhang als Vorschau und kann Tour oder Route als **eigene Kopie**
+  übernehmen. Danach sind beide unabhängig.
+- Ein Kartenpunkt lässt sich beim Empfänger auf der Karte zeigen und als Ziel nehmen („Route
+  hierher“).
+- Nachrichten lassen sich ohne Netz schreiben und gehen hinaus, sobald der Server erreichbar ist.
+- Alle Geräte einer Person zeigen dieselben Gespräche und denselben Lesestand.
+- Live-Standort: in Trail einschalten, Empfänger und Dauer wählen; die Empfänger sehen den Punkt
+  in Trail und Base auf der Karte, solange sie online sind.
+- Später (letzter Meilenstein): Das iPhone meldet eine neue Nachricht auch bei geschlossener App.
+
+## Nicht-Ziele
+
+- Gruppen in der Oberfläche. Der Server kennt Unterhaltungen mit Mitgliedern, damit Gruppen
+  später nichts umwerfen; gebaut werden nur Zweiergespräche.
+- Ende-zu-Ende-Verschlüsselung. Der Transport läuft durchs VPN, am Server liegen Nachrichten
+  lesbar wie die Touren (Entscheidung des Nutzers).
+- Freigaben, die dem Absender gehören und sich mit ihm ändern, und gemeinsam bearbeitete Touren
+  (Entscheidung des Nutzers: Momentaufnahme mit Kopie reicht).
+- „Für alle löschen“, Nachrichten bearbeiten, Reaktionen, Antworten auf einzelne Nachrichten,
+  „schreibt gerade“, Zustell- und Lesebestätigungen für den Absender.
+- Sprachnachrichten, Videos, beliebige Dateien, Anrufe.
+- Flüge, Packlisten-Module und Statistiken teilen. Sky bekommt nichts von alledem.
+- Live-Standort als Dauerfunktion, Standortverlauf, Live-Standort aus Base oder Sky senden.
+- Konten aus den Apps anlegen (eigener späterer Wunsch) und Nutzer außerhalb des VPN.
+- Weckruf für Android. Der Weg dafür wird mit dem Android-Port entschieden.
+
+## Was auf keinen Fall passieren darf
+
+- Eine Nachricht oder ein Standort erreicht ein Konto, das nicht Mitglied bzw. Empfänger ist.
+- Eine Nachricht geht verloren oder erscheint doppelt, auch nicht bei Abbruch und Wiederholung.
+- „Bei mir löschen“ löscht beim anderen. Übernehmen oder Löschen beim Empfänger ändert etwas an
+  der Tour oder Route des Absenders.
+- Eine übernommene fremde Tour verfälscht unbemerkt die eigene Statistik und die Rekorde.
+- Der Live-Standort läuft weiter, ohne dass der Sendende es sieht, oder über die gewählte Dauer
+  hinaus. Der Server hebt einen Verlauf auf.
+- Der Weckruf trägt Text, Absender oder Ort zu Apple.
+- Ein Gerät mit älterer App-Version (auch Sky) kommt durch die neuen Eintragsarten aus dem Tritt.
+
+## Was wir wissen
+
+- Der Server führt Einträge je Nutzer (`items`, Schlüssel `user_id` + `id`) mit fortlaufender
+  Nummer je Nutzer; den Inhalt (`data`) versteht er bisher nicht. Dateien liegen je Nutzer nach
+  SHA-256. Die Regeln stehen in `2026-12-04-konten-touren-abgleich-design.md`.
+- Die Apps gleichen ab, solange sie offen sind, Base und Trail alle 60 s. iOS erlaubt keine
+  Dauerverbindung im Hintergrund.
+- Der Server steht zu Hause und ist von außen nur über das eigene WireGuard erreichbar; das
+  iPhone baut den Tunnel bei Bedarf selbst auf.
+- Trail zeichnet schon im Hintergrund auf (Ortung bei gesperrtem Bildschirm).
+- Fotos und Sprachnotizen einer Tour gehen in Trail nur im WLAN, außer der Schalter für
+  Mobilfunk ist an.
+- Base hält mehrere Konten auf einem Rechner; jedes sieht nur das Eigene.
+- Der Nutzer hat den bezahlten Apple-Entwicklerzugang; der Weckruf über Apple ist damit möglich.
+- „Teilen“ heißt im Projekt schon zweierlei (Karten im Heimnetz freigeben, Teilstück teilen).
+  In der Oberfläche heißt das Neue deshalb **„Senden an …“** und der Bereich **„Nachrichten“**.
+
+## Wege, die in Frage kamen
+
+1. **Postfach im bestehenden Abgleich (gewählt).** Eine Nachricht ist eine neue Eintragsart.
+   Der Absender legt sie in sein Konto, der Server legt jedem Mitglied der Unterhaltung eine
+   Kopie ins eigene Konto; von dort läuft alles über den vorhandenen Abgleich. Die Regel „jeder
+   Eintrag gehört genau einem Konto“ bleibt. Schreiben ohne Netz, mehrere Geräte, „bei mir
+   löschen“ und das Nachladen von Dateien gibt es dadurch schon. Preis: jede Nachricht liegt je
+   Mitglied einmal in der Datenbank, der ganze Verlauf wandert auf jedes Gerät, und der Server
+   muss erstmals in den Inhalt einer Art hineinsehen.
+2. **Eigener Nachrichtendienst neben dem Abgleich.** Eigene Tabellen und Schnittstellen, nur
+   Konten und Dateiablage geteilt. Sauber getrennt, alte Verläufe ließen sich nachladen. Preis:
+   ein zweiter Abgleich mit eigener Warteschlange und eigenen Fehlerfällen in Rust, Base, Trail.
+3. **Fertiger Chat-Server (Matrix o. ä.) daneben.** Verworfen: zweiter Dienst, zweite
+   Kontenverwaltung, Touren und Routen als Anhang passen nicht.
+
+Der Nutzer hat Weg 1 gewählt (2026-12-11). Der Live-Standort läuft in jedem Fall getrennt über
+eine kleine eigene Schnittstelle, weil er flüchtig ist.
+
+## Entwurf
+
+### Überblick
+
+```
+  Trail (A)                    Server                         Trail / Base (B)
+ ┌───────────┐  Abgleich  ┌──────────────────────┐  Abgleich  ┌───────────┐
+ │ Nachricht │ ─────────▶ │ Einträge von A       │            │           │
+ │ schreiben │            │   └─ verteilen ──▶ Einträge von B │ ─────────▶│ Nachricht │
+ └───────────┘            │ Dateien: einmal auf der Platte    │           └───────────┘
+       │  Position melden │ Live-Standorte (nur im Speicher)  │ Positionen holen │
+       └────────────────▶ │                      │ ◀──────────────────────┘
+                          │ Weckruf ─▶ Apple ─▶ iPhone von B (Meilenstein 5)
+                          └──────────────────────┘
+```
+
+### Kontakte
+
+`GET /api/v1/users` (angemeldet): Kennung und Anzeigename aller nicht gesperrten Konten. Die
+Apps merken sich die Liste je Konto, damit Gespräche auch ohne Netz Namen zeigen, und holen sie
+bei jeder Runde neu, wenn sie sich geändert hat.
+
+### Unterhaltungen
+
+- Der Server bekommt die Tabellen `chats` und `chat_members`.
+- Ein Zweiergespräch hat eine **berechnete Kennung**: UUIDv5 aus den beiden sortierten
+  Nutzerkennungen. So landen zwei Leute, die sich ohne Netz gleichzeitig zum ersten Mal
+  schreiben, im selben Gespräch. Der Server legt es mit der ersten Nachricht an.
+- Gruppen bekämen später eine zufällige Kennung und eine eigene Anfrage zum Anlegen.
+
+### Neue Eintragsarten
+
+| Art | Inhalt | Dateien |
+|---|---|---|
+| `message` | `chat`, `from`, `peer` (der andere, nur im Zweiergespräch), `sent_at_ms`, `server_at_ms` (setzt der Server), `text`, `attachment` | je nach Anhang |
+| `message_part` | ein Foto oder eine Notiz einer geteilten Tour; `parent` ist die Nachricht; Inhalt wie bei `media` | `file` |
+| `chat_state` | Kennung = Kennung der Unterhaltung; `read_until_ms` (in Serverzeit, siehe unten) | – |
+
+Anhänge (`attachment.type`):
+
+| Typ | Inhalt | Dateien der Nachricht |
+|---|---|---|
+| `image` | Breite, Höhe | `file`: das Bild, verkleinert oder in voller Auflösung |
+| `point` | Breite, Länge, Name, optional Adresszeile | – |
+| `route` | Name, Profil, Distanz, Aufstieg | `plan`: dieselbe Plan-Datei wie am Routen-Eintrag |
+| `tour` | Name, Aktivität, Zeiten, Statistik, Abschnitte, Zahl der Teile | `points`: dieselbe Punkte-Datei wie am Track |
+| `live` | Beginn oder Ende eines Live-Standorts, `until_ms` | – |
+
+- Text höchstens 4000 Zeichen. Eine Nachricht hat Text, Anhang oder beides.
+- Ein Bild wird vor dem Senden auf höchstens 2048 px an der langen Kante verkleinert (JPEG),
+  außer der Schalter **„Bilder in voller Auflösung senden“** ist an (Wunsch des Nutzers
+  2026-12-11). Der Schalter steht in Trail bei „Konto“ und in Base in den Einstellungen, gilt
+  je Gerät und ist voreingestellt aus. Mit ihm geht die Datei unverändert hinaus.
+- Ein Bild im Gespräch geht **immer** sofort, auch über Mobilfunk und auch in voller Auflösung;
+  am Schalter steht der Hinweis auf den höheren Datenverbrauch.
+- Fotos und Sprachnotizen einer geteilten Tour (`message_part`) behalten ihre volle Größe und
+  folgen dem vorhandenen Schalter für Mobilfunk.
+- **Reihenfolge und „ungelesen“ richten sich nach der Uhr des Servers, nicht der Geräte.** Der
+  Server setzt beim Annehmen `server_at_ms` in alle Kopien, auch in die des Absenders; der
+  bekommt seinen Stand mit der nächsten Runde zurück (ein übernommener Stand ist keine
+  Änderung). Sortiert wird nach `server_at_ms`, bei Gleichstand nach der Kennung; eine noch
+  nicht angenommene eigene Nachricht steht am Ende. Angezeigt wird die Uhrzeit `sent_at_ms`.
+  So erscheint eine ohne Netz geschriebene Nachricht unten und als ungelesen, wenn sie ankommt,
+  und eine falsch gehende Geräteuhr verschiebt nichts.
+
+### Was der Server mit diesen Arten tut
+
+Für alle anderen Arten bleibt alles, wie es ist. Für `message` und `message_part` gilt:
+
+1. **Prüfen.** `server_at_ms` aus der Sendung wird verworfen. `from` muss der Aufrufer sein. Ist die Unterhaltung unbekannt, muss `chat` die
+   berechnete Kennung aus `from` und `peer` sein und `peer` ein nicht gesperrtes Konto; dann
+   legt der Server sie an. Ist sie bekannt, muss der Aufrufer Mitglied sein. Ein
+   `message_part` braucht eine eigene Nachricht des Aufrufers als `parent`. Sonst: abgelehnt
+   mit Grund; die App zeigt die Nachricht als „nicht gesendet“.
+2. **Verteilen.** Der Server setzt `server_at_ms` auf seine Uhr (nie kleiner als der größte
+   Wert, den die Unterhaltung schon hat). In derselben Transaktion bekommt jedes andere Mitglied eine Kopie mit
+   derselben Kennung und demselben Inhalt in sein Konto, mit der nächsten Nummer *seines*
+   Zählers. Eine wiederholte Sendung desselben Eintrags verteilt nicht noch einmal.
+3. **Unveränderlich.** Nach der Annahme nimmt der Server für diese Kennung nur noch eine
+   Löschung der **eigenen** Kopie an. Sie wird nicht verteilt. Jede andere Änderung beantwortet
+   er mit „überholt“ und seinem Stand.
+4. **Dateien.** Sobald eine Datei des Absenders vollständig ist, steht sie auch den Empfängern
+   zur Verfügung, deren Kopien sie nennen – ohne zweite Kopie auf der Platte. Die
+   Aufräumregel (30 Tage nach Löschung, wenn kein Eintrag des Nutzers sie braucht) gilt je
+   Nutzer weiter. „Inhalt vor Datei“ gilt wie bisher: Die Nachricht erscheint sofort, das Bild
+   folgt.
+5. **Gesperrte Konten** bekommen nichts verteilt; an sie lässt sich nichts senden.
+
+6. **Gelöscht, aber noch nicht hochgeladen.** Löscht der Absender seine Kopie, bevor ihre
+   Dateien am Server sind, bleibt die Pflicht zum Hochladen auf seinem Gerät bestehen: Das
+   Gerät behält die Datei, lädt sie hoch, und der Server nimmt sie für die Empfänger an, obwohl
+   kein lebender Eintrag des Absenders sie mehr nennt. Erst danach gibt das Gerät sie frei.
+   „Bei mir löschen“ nimmt dem Empfänger also nichts weg. Bekannte Grenze: Wird das Gerät des
+   Absenders vorher abgemeldet oder geht verloren, bleibt beim Empfänger „noch nicht
+   angekommen“ stehen; er kann die Nachricht löschen.
+
+`chat_state` ist ein gewöhnlicher Eintrag des eigenen Kontos: die spätere Änderung gewinnt. Die
+Apps setzen `read_until_ms` nur herauf, nie herunter.
+
+**Schneller als 60 s:** `GET /sync/changes` bekommt den Parameter `wait=<Sekunden>`. Gibt es
+nichts Neues, hält der Server die Anfrage so lange offen und antwortet, sobald für dieses Konto
+etwas ankommt. Base nutzt das, solange ein Konto angemeldet ist, Trail, solange die App im
+Vordergrund ist. Damit kommt eine Nachricht bei offener App nach etwa einer Sekunde an.
+
+### In den Apps
+
+- `core-storage`: neue Tabellen für Kontakte, Unterhaltungen, Nachrichten, Teile und Lesestand,
+  je Besitzer; eine Migration, die nur ergänzt.
+- `core-sync` / `core-app`: die drei Arten im Lager; das Verkleinern von Bildern; Senden,
+  Lesestand setzen, bei sich löschen, „Unterhaltung leeren“ (löscht alle eigenen Kopien),
+  Übernehmen. `core-ffi` reicht es an Trail.
+- Eine App-Version, die die neuen Arten lernt, setzt den Abgleich-Zeiger des Kontos zurück
+  (bekannte Regel) und hebt `SYNC_LEVEL` an. Ältere Versionen und Sky überspringen die Arten.
+- Ungelesen ist, was von anderen kommt und dessen `server_at_ms` größer als `read_until_ms`
+  ist. Ist das Gespräch sichtbar offen, rückt der Lesestand auf das größte gezeigte
+  `server_at_ms` vor.
+- **Trail hält:** Texte, Bilder und Kartenpunkte immer; Punkte- und Plan-Dateien, wenn die
+  Vorschau geöffnet wird; Teile einer Tour nach dem Schalter für Mobilfunk. **Base hält alles.**
+
+**Übernehmen**
+
+- Route: neue Route des Empfängers mit neuer Kennung, aus der Plan-Datei.
+- Tour: neuer Track mit neuer Kennung und neuen Kennungen für Abschnitte und Teile; die Teile
+  werden zu gewöhnlichen Fotos und Notizen der Tour. Fehlen noch Dateien, übernimmt die App,
+  was da ist, und sagt, was fehlt; ein zweites „Übernehmen“ derselben Nachricht ergänzt, statt
+  zu verdoppeln.
+- Die Kopie merkt sich „übernommen von <Name>“. Eine übernommene Tour **zählt nicht** in
+  Statistik und Rekorden, bis der Nutzer an der Tour „zählt in meiner Statistik“ einschaltet
+  (für den Fall, dass man sie zusammen gegangen ist und selbst nicht aufgezeichnet hat).
+
+**Oberfläche** (Skizze; das genaue Aussehen wird vor jedem Oberflächen-Meilenstein als Mockup
+gezeigt)
+
+```
+ Nachrichten                      │  Anna
+ ───────────────────────────────  │  ─────────────────────────────────────
+ ● Anna        Bin am Parkplatz   │               Wo treffen wir uns?  14:02
+   Jonas       📍 Hütte           │  ┌───────────────────────┐
+                                  │  │ 📍 Parkplatz Sutten   │  14:03
+                                  │  │ [Auf Karte] [Route hierher]
+                                  │  └───────────────────────┘
+                                  │  ┌───────────────────────┐
+                                  │  │ Tour: Risserkogel     │  14:10
+                                  │  │ 12,4 km · 980 hm · 6 Fotos
+                                  │  │ [Ansehen] [Übernehmen]│
+                                  │  └───────────────────────┘
+                                  │  [+]  Nachricht …               [Senden]
+```
+
+- Base: neuer Bereich „Nachrichten“ mit Liste links und Gespräch rechts; Zähler für Ungelesenes
+  am Bereich; Systembenachrichtigung, wenn das Fenster nicht im Vordergrund ist.
+- Trail: Liste der Gespräche und Gespräch als eigene Ansicht; Zähler am Einstieg; ein Hinweis
+  in der App, wenn bei offener App etwas ankommt.
+- „+“ im Gespräch: Foto (Kamera oder Auswahl), mein Standort jetzt, Punkt von der Karte, Tour,
+  Route.
+- „Senden an …“ an den Stellen, an denen die Dinge ohnehin stehen: Tour, Route, Suchtreffer,
+  langer Druck auf die Karte, Foto in einer Tour. Beim Senden einer Tour steht „mit Fotos und
+  Notizen“ (voreingestellt an).
+- „Ansehen“ zeigt Tour oder Route auf der Karte, ohne sie zu übernehmen.
+- Eine noch nicht gesendete Nachricht ist als wartend erkennbar, eine abgelehnte als „nicht
+  gesendet“ mit „Erneut versuchen“ und „Löschen“.
+
+### Live-Standort
+
+Schnittstelle (angemeldet):
+
+| Anfrage | Bedeutung |
+|---|---|
+| `PUT /api/v1/live` | eigene Position: Ort, Genauigkeit, Richtung, Zeit, Empfänger, `until_ms` |
+| `DELETE /api/v1/live` | beenden |
+| `GET /api/v1/live` | die Positionen, die andere gerade mit mir teilen |
+
+- Der Server hält je Sendendem nur die **letzte** Position, nur im Arbeitsspeicher. Sie
+  verfällt bei `until_ms`, beim Beenden und spätestens 12 Stunden nach der letzten Meldung.
+  Nach einem Neustart des Servers ist sie weg, bis die nächste Meldung kommt.
+- **Senden (nur Trail):** „Live-Standort senden“ → Empfänger wählen (mehrere möglich) → Dauer
+  1 h, 4 h oder „bis ich ausschalte“. Die Ortung läuft wie bei einer Aufzeichnung auch im
+  Hintergrund, gemeldet wird etwa alle 15 s, wenn man sich bewegt hat, sonst jede Minute.
+  Positionen werden nicht nachgereicht: ohne Netz zählt die nächste, die durchkommt. Läuft
+  zugleich eine Aufzeichnung, bleibt sie unberührt.
+- Solange gesendet wird, zeigt Trail das dauerhaft sichtbar an, mit „Beenden“. Nach Ablauf
+  endet die Ortung von selbst (wenn keine Aufzeichnung läuft).
+- Beginn und Ende gehen als Nachricht (`live`) ins Gespräch jedes Empfängers. So erfährt er
+  davon, und später weckt ihn das auch.
+- **Sehen (Trail und Base):** Solange jemand mit mir teilt, holt die App die Positionen bei
+  sichtbarer Karte etwa alle 15 s. Auf der Karte steht ein benannter Punkt mit dem Alter der
+  Position („vor 4 min“); Antippen bietet „Route hierher“. Ohne Netz bleibt der letzte Stand
+  mit wachsendem Alter stehen.
+
+### Weckruf über Apple (Meilenstein 5)
+
+- Trail meldet dem Server sein Geräte-Kennzeichen für Apples Benachrichtigungsdienst. Der
+  Server bekommt in `server.toml` Schlüssel, Schlüssel-ID, Team-ID und App-Kennung; fehlen sie,
+  gibt es keinen Weckruf und sonst ändert sich nichts.
+- Verteilt der Server eine Nachricht, schickt er den Trail-Geräten des Empfängers einen
+  Weckruf **ohne Inhalt** mit dem festen Text „Neue Nachricht“.
+- Eine Erweiterung in Trail versucht beim Eintreffen, die Nachricht durchs VPN zu holen und den
+  Text durch „Anna: …“ zu ersetzen. Gelingt das nicht, bleibt „Neue Nachricht“ stehen.
+- **Risiko, zuerst als Versuch klären:** ob das iPhone den Tunnel für diese Erweiterung von
+  selbst aufbaut. Wenn nicht, bleibt es beim festen Text; der Rest funktioniert trotzdem.
+- Apple erfährt: dass und wann dieses Gerät eine Nachricht bekam. Nicht: von wem und was.
+- Der Server braucht dafür eine ausgehende Verbindung zu Apple.
+
+## Prüfen
+
+- Server: Verteilen in beide Richtungen, wiederholte Sendung, zwei gleichzeitig begonnene
+  Gespräche, spät ankommende Nachricht und falsche Geräteuhr (Reihenfolge, ungelesen),
+  Löschen vor dem Hochladen, Nichtmitglied, falsches `from`, gesperrtes Konto, Löschen nur der eigenen Kopie,
+  Datei beim Empfänger vor und nach dem Abschluss beim Absender, Aufräumen der Dateien,
+  `wait` mit und ohne Neues, Live-Standort nur für Empfänger, Verfall.
+- Kern: zwei Konten mit je zwei Geräten gegen den Testserver; ohne Netz schreiben; Lesestand
+  über Geräte; Übernehmen von Route und Tour (vollständig, unvollständig, zweimal); Statistik
+  mit und ohne „zählt“; alte App-Version trifft neue Arten.
+- Base: Selbsttests mit echten Mausereignissen, zwei Konten in einem Base.
+- Der Nutzer probiert jeden Meilenstein von Hand, Trail auf dem Gerät. Gerätetests laufen nur
+  gegen den echten Server (bekannte Regel). Als zweites Gerät dient Trail im iOS-Simulator auf
+  dem Mac mit einem zweiten Konto (Text, Anhänge, Live-Standort mit simulierter Ortung, auch
+  der Weckruf). Nur der Versuch zum Tunnel in Meilenstein 5 braucht ein echtes iPhone.
+
+## Meilensteine
+
+Jeder für sich lauffähig; nach jedem anhalten und zeigen.
+
+1. **Server und Text in Base.** Kontakte, Unterhaltungen, Verteilen, `wait`; Kern und Lager;
+   Bereich „Nachrichten“ in Base mit Text. Zwei Konten im selben Base können sich schreiben.
+2. **Text in Trail.**
+3. **Anhänge.** Bild, Kartenpunkt, Route, Tour; Ansehen und Übernehmen; „Senden an …“.
+4. **Live-Standort.**
+5. **Weckruf über Apple.** Beginnt mit dem Versuch zum Tunnel.
+
+## Dem Bauenden überlassen
+
+- Tabellen und Indizes am Server und in `core-storage`; wie eine Datei ohne zweite Kopie für
+  den Empfänger bereitsteht (z. B. harter Link).
+- Wie `wait` am Server und im Client umgesetzt ist; der Abstand, in dem Trail im Vordergrund
+  neu anfragt, wenn die offene Anfrage abbricht.
+- Grenzen für Anfragen (Größe, Häufigkeit) im Rahmen des vorhandenen Begrenzers.
+- JPEG-Qualität, Umgang mit HEIC und Ausrichtung beim Verkleinern.
+- Wo genau „Nachrichten“ und „Live-Standort senden“ in Trails Aufbau sitzen – als Mockup
+  vorschlagen, der Nutzer entscheidet.
+- Aufteilung der Meilensteine in Aufgaben.
+
+## Festlegungen von Claude zum Gegenlesen
+
+Vom Nutzer nicht ausdrücklich entschieden:
+
+1. Zweiergespräche haben eine berechnete Kennung; es gibt kein „Gespräch anlegen“.
+2. Nachrichten sind unveränderlich; löschen geht nur bei sich selbst, auch für eigene.
+3. Der Lesestand ist ein Zeitpunkt je Gespräch, kein Haken je Nachricht; der Absender sieht
+   nicht, ob gelesen wurde.
+4. Bilder im Gespräch gehen immer sofort, auch über Mobilfunk – auch dann, wenn der Schalter
+   „Bilder in voller Auflösung senden“ an ist. Der Schalter gilt je Gerät, voreingestellt aus.
+   Fotos einer geteilten Tour bleiben groß und folgen dem Mobilfunk-Schalter.
+5. Eine Tour wird voreingestellt mit Fotos und Notizen gesendet, abwählbar.
+6. Eine übernommene Tour zählt erst nach Einschalten in der eigenen Statistik.
+7. Bei offener App kommen Nachrichten über die offen gehaltene Anfrage (`wait`) statt alle 60 s.
+8. Live-Standort: Meldung etwa alle 15 s; Dauer 1 h / 4 h / bis aus; Verfall am Server nach
+   12 h ohne Meldung; Beginn und Ende stehen als Nachricht im Gespräch.
+9. Der Weckruf zeigt „Neue Nachricht“ und nur dann Absender und Text, wenn das iPhone sie
+   selbst durchs VPN holen kann.
+10. Base zeigt eine Systembenachrichtigung, wenn das Fenster nicht im Vordergrund ist.
+11. In der Oberfläche heißt es „Senden an …“ und „Nachrichten“, nicht „Teilen“.
+12. Nachrichten bleiben, bis man sie löscht; es gibt kein automatisches Aufräumen.
+13. Reihenfolge und „ungelesen“ folgen der Uhr des Servers (`server_at_ms`); die gezeigte
+    Uhrzeit bleibt die des Absenders. (Aus der Gegenprüfung des Entwurfs.)
+14. Löscht der Absender eine Nachricht bei sich, bevor ihr Bild oder ihre Tourfotos hochgeladen
+    sind, lädt sein Gerät sie trotzdem noch hoch, damit der Empfänger sie bekommt. (Aus der
+    Gegenprüfung.)
+
+## Offene Punkte für später
+
+- Gruppen; „für alle löschen“; Weckruf für Android.
+- Packlisten-Module als Vorlage senden (Format ist in `2026-12-11-packlisten-design.md` vorgedacht).
+- Konten aus den Apps anlegen; ein einfacher Weg, einem neuen Nutzer VPN und Konto zu geben.
+- Vergleich von Statistiken zwischen Personen.
