@@ -1,0 +1,313 @@
+<!doctype html>
+<!--
+  Mockup of the area "Nachrichten" in ZeroGrid Base (task 8, step 1). Static, no build step.
+  It uses the real design system of Base (tokens, shared components, style.css) by relative path;
+  only the block "NEW: messages area" below is new and moves into design/components.css later.
+  Theme: as in Base, `data-zg-theme` on <html> ("base" = dark, "light"). Switch with the buttons
+  at the top right or open the page with #light / #base.
+-->
+<html lang="de" data-zg-theme="base">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mockup: Nachrichten – ZeroGrid Base</title>
+    <link rel="stylesheet" href="../../apps/base/ui/src/design/tokens.css" />
+    <link rel="stylesheet" href="../../apps/base/ui/src/design/components.css" />
+    <link rel="stylesheet" href="../../apps/base/ui/src/style.css" />
+    <style>
+      /* ---- Mockup only: the theme switch and the light colour scheme of the controls. ---- */
+      [data-zg-theme="light"] { color-scheme: light; }
+      #mockup-theme {
+        position: fixed; bottom: 8px; left: 80px; z-index: 100; display: flex; gap: 4px;
+        padding: 4px; border: 1px dashed var(--zg-muted); border-radius: var(--zg-radius-tile);
+        background: var(--zg-surface); font-size: 12px;
+      }
+      #mockup-theme button { min-height: 24px; padding: 2px 8px; font-size: 12px; }
+      #mockup-theme button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
+      .mockup-note { color: var(--zg-muted); font-size: 11px; font-style: italic; }
+
+      /* ==== NEW: messages area (moves into design/components.css in step 3) ==== */
+
+      /* The unread counter on the rail button: a number in accent, at the top right of the icon. */
+      .rail-button > .badge {
+        position: absolute; top: 2px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px;
+        border-radius: 999px; background: var(--zg-accent); color: var(--zg-on-accent);
+        box-shadow: 0 0 0 2px var(--rail);
+        font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
+      }
+      .rail-button[aria-pressed="true"] > .badge { box-shadow: 0 0 0 2px var(--selected); }
+
+      /* Sidebar: "Neue Nachricht" above the list of conversations. */
+      #view-messages { flex: 1 0 auto; }
+      .messages-bar { display: flex; gap: var(--zg-space-2); }
+      .messages-empty { margin: var(--zg-space-2) 2px; color: var(--zg-muted); }
+      /* A conversation: the first letter, name and time, below it the last message on one line, the unread count. */
+      .messages-chat .zg-list-head { padding: var(--zg-space-2) var(--zg-space-3); }
+      .messages-initial {
+        flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+        background: var(--zg-selected); color: var(--zg-accent); font-weight: 700; font-size: 15px;
+      }
+      .messages-chat[data-selected] .messages-initial { background: var(--zg-surface); }
+      .messages-chat-line { display: flex; align-items: baseline; gap: var(--zg-space-2); }
+      .messages-chat-line > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .messages-chat .zg-list-title { font-size: 15px; font-weight: 600; }
+      .messages-chat-time { flex: none; color: var(--zg-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+      .messages-chat-preview { color: var(--zg-muted); font-size: 13px; }
+      .messages-chat .badge {
+        flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+        background: var(--zg-accent); color: var(--zg-on-accent);
+        font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+      }
+      /* Unread: the name in bold, the last message in the colour of the text, the time in accent. */
+      .messages-chat.unread .zg-list-title { font-weight: 800; }
+      .messages-chat.unread .messages-chat-preview { color: var(--zg-text); }
+      .messages-chat.unread .messages-chat-time { color: var(--zg-accent); font-weight: 600; }
+
+      /* The conversation takes the place of the map. */
+      #messages-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--zg-ground); }
+      .messages-head {
+        flex: none; display: flex; align-items: center; gap: var(--zg-space-3);
+        padding: var(--zg-space-2) var(--zg-space-4); border-bottom: 1px solid var(--zg-line); background: var(--zg-surface);
+      }
+      .messages-head .messages-initial { width: 32px; height: 32px; font-size: 14px; }
+      .messages-head-name { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; }
+      /* "Unterhaltung leeren": quiet, only a word; red on hover. */
+      button.messages-quiet { border-color: transparent; background: none; color: var(--zg-muted); font-size: 13px; }
+      button.messages-quiet:hover:not(:disabled) { border-color: var(--zg-line); color: var(--zg-danger); }
+
+      #messages-thread { flex: 1; min-height: 0; overflow-y: auto; padding: var(--zg-space-3) var(--zg-space-4); }
+      .messages-thread-inner { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+      /* "Gestern", "Heute": a word between two lines. */
+      .messages-day {
+        display: flex; align-items: center; gap: var(--zg-space-3); margin: var(--zg-space-3) 0 var(--zg-space-1);
+        color: var(--zg-muted); font-size: var(--zg-font-label); letter-spacing: 0.06em; text-transform: uppercase;
+      }
+      .messages-day::before, .messages-day::after { content: ""; flex: 1; border-top: 1px solid var(--zg-line); }
+
+      /* A message: a bubble, own ones on the right in the colour of selection, the other's on the left as a tile. */
+      .messages-item { display: flex; flex-direction: column; max-width: 72%; }
+      .messages-item.mine { align-self: flex-end; align-items: flex-end; }
+      .messages-item.theirs { align-self: flex-start; align-items: flex-start; }
+      .messages-bubble {
+        padding: var(--zg-space-2) var(--zg-space-3); border: 1px solid var(--zg-tile-border);
+        border-radius: var(--zg-radius-group); color: var(--zg-text);
+        white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      .messages-item.theirs .messages-bubble { background: var(--zg-surface); border-bottom-left-radius: 4px; }
+      .messages-item.mine .messages-bubble { background: var(--zg-selected); border-bottom-right-radius: 4px; }
+      /* The time below the bubble; a waiting one shows a small clock in its place. */
+      .messages-meta {
+        display: flex; align-items: center; gap: 4px; margin: 2px 6px 0;
+        color: var(--zg-muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums;
+      }
+      .messages-meta svg { display: block; }
+      .messages-item[data-state="pending"] .messages-bubble { opacity: 0.7; }
+      /* Not sent: a red edge, below it the reason and its two actions. */
+      .messages-item[data-state="failed"] .messages-bubble { border-color: var(--zg-danger); }
+      .messages-item[data-state="failed"] .messages-meta { color: var(--zg-danger); font-weight: 600; }
+      .messages-actions { display: flex; gap: var(--zg-space-3); margin: 2px 6px 0; }
+      .messages-actions button.link { font-size: 12px; }
+      .messages-actions button.link.danger { color: var(--zg-danger); }
+      /* "Bei mir löschen" shows beside a message only under the mouse. */
+      .messages-hover { display: flex; align-items: center; gap: var(--zg-space-2); }
+      .messages-item.theirs .messages-hover { flex-direction: row; }
+      .messages-delete {
+        visibility: hidden; min-height: 0; padding: 2px 8px; border-color: var(--zg-line); background: var(--zg-surface);
+        color: var(--zg-muted); font-size: 12px;
+      }
+      .messages-item:hover .messages-delete, .messages-item.hovered .messages-delete { visibility: visible; }
+
+      /* The field at the foot: grows with its text up to six lines, "Senden" beside it. */
+      .messages-compose {
+        flex: none; padding: var(--zg-space-3) var(--zg-space-4); border-top: 1px solid var(--zg-line); background: var(--zg-surface);
+      }
+      .messages-compose-inner { max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: var(--zg-space-2); }
+      #messages-input {
+        flex: 1; min-width: 0; min-height: 38px; max-height: calc(6 * 1.4em + 18px); resize: none;
+        padding: 8px 12px; line-height: 1.4; background: var(--zg-ground);
+        white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      #messages-send { flex: none; min-height: 38px; padding: 6px 16px; }
+      .messages-compose-hint { max-width: 760px; margin: 4px auto 0; color: var(--zg-muted); font-size: var(--zg-font-label); }
+
+      /* ==== end NEW ==== */
+    </style>
+  </head>
+  <body>
+    <div id="mockup-theme">
+      <button type="button" data-theme="light">Hell</button>
+      <button type="button" data-theme="base">Dunkel</button>
+    </div>
+
+    <nav id="rail">
+      <button id="rail-plan" class="rail-button" type="button" aria-pressed="false" title="Planen">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+        <span class="rail-label">Planen</span>
+      </button>
+      <button id="rail-tours" class="rail-button" type="button" aria-pressed="false" title="Touren">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></svg>
+        <span class="rail-label">Touren</span>
+      </button>
+      <button id="rail-stats" class="rail-button" type="button" aria-pressed="false" title="Statistik">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        <span class="rail-label">Statistik</span>
+      </button>
+      <button id="rail-gear" class="rail-button" type="button" aria-pressed="false" title="Ausrüstung">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M8 10h8"/><path d="M8 18h8"/><path d="M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>
+        <span class="rail-label">Packen</span>
+      </button>
+      <!-- NEW: speech bubble (Lucide "message-circle", stroke 2 like the others) with the unread counter. -->
+      <button id="rail-messages" class="rail-button" type="button" aria-pressed="true" title="Nachrichten" aria-label="Nachrichten, 2 ungelesen">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+        <span class="rail-label">Nachr.</span>
+        <span class="badge">2</span>
+      </button>
+      <button id="rail-maps" class="rail-button" type="button" aria-pressed="false" title="Karten">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg>
+        <span class="rail-label">Karten</span>
+      </button>
+      <button id="rail-settings" class="rail-button bottom" type="button" aria-pressed="false" title="Einstellungen">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span class="rail-label">Einstell.</span>
+      </button>
+      <button id="rail-account" class="rail-button" type="button" title="Angemeldet als Lena">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span class="rail-label">Lena</span>
+      </button>
+    </nav>
+
+    <aside id="sidebar">
+      <header>
+        <h1 id="view-title">Nachrichten</h1>
+      </header>
+      <div class="view" id="view-messages">
+        <div class="messages-bar">
+          <button id="messages-new" type="button">Neue Nachricht</button>
+        </div>
+        <p id="messages-empty" class="messages-empty" hidden>Noch keine Nachrichten. Wähle „Neue Nachricht“, um jemandem an deinem Server zu schreiben.</p>
+        <ul id="messages-chats" class="zg-list" role="listbox" tabindex="-1" aria-labelledby="view-title">
+          <li class="zg-list-row messages-chat unread" role="option" data-chat="anna" aria-selected="false">
+            <div class="zg-list-head">
+              <span class="messages-initial" aria-hidden="true">A</span>
+              <span class="zg-list-text">
+                <span class="messages-chat-line">
+                  <span class="zg-list-title">Anna</span>
+                  <span class="messages-chat-time">09:14</span>
+                </span>
+                <span class="messages-chat-line">
+                  <span class="messages-chat-preview">Die Fotos vom Grünstein sind richtig gut geworden!</span>
+                  <span class="badge" aria-label="2 ungelesen">2</span>
+                </span>
+              </span>
+            </div>
+          </li>
+          <li class="zg-list-row messages-chat" role="option" data-chat="jonas" aria-selected="true" data-selected>
+            <div class="zg-list-head">
+              <span class="messages-initial" aria-hidden="true">J</span>
+              <span class="zg-list-text">
+                <span class="messages-chat-line">
+                  <span class="zg-list-title">Jonas</span>
+                  <span class="messages-chat-time">08:05</span>
+                </span>
+                <span class="messages-chat-line">
+                  <span class="messages-chat-preview">Du: Ich bin um Viertel vor sieben da.</span>
+                </span>
+              </span>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </aside>
+
+    <div id="main-column">
+      <section id="messages-pane" aria-label="Gespräch mit Jonas">
+        <header class="messages-head">
+          <span class="messages-initial" aria-hidden="true">J</span>
+          <span class="messages-head-name">Jonas</span>
+          <button id="messages-clear" class="messages-quiet" type="button">Unterhaltung leeren</button>
+        </header>
+
+        <div id="messages-thread" tabindex="0">
+          <div class="messages-thread-inner">
+            <div class="messages-day">Gestern</div>
+
+            <div class="messages-item theirs" data-message="m1" data-state="sent">
+              <div class="messages-bubble">Hast du die Tour zur Blaueishütte schon in Base? Ich würde sie gern am Samstag gehen.</div>
+              <div class="messages-meta">18:42</div>
+            </div>
+
+            <div class="messages-item mine" data-message="m2" data-state="sent">
+              <div class="messages-bubble">Ja, liegt bei mir unter Touren. Ich schicke sie dir nachher.</div>
+              <div class="messages-meta">18:50</div>
+            </div>
+
+            <div class="messages-item theirs hovered" data-message="m3" data-state="sent">
+              <div class="messages-hover">
+                <div class="messages-bubble">Super, danke! Zwei Fragen noch:
+– Wie lange hast du für den Abstieg gebraucht?
+– Gibt es unterwegs Wasser?</div>
+                <button class="messages-delete" type="button" data-action="delete">Bei mir löschen</button>
+              </div>
+              <div class="messages-meta">19:05 <span class="mockup-note">(unter der Maus)</span></div>
+            </div>
+
+            <div class="messages-item mine" data-message="m4" data-state="sent">
+              <div class="messages-bubble">Abstieg gut zwei Stunden bis zum Parkplatz.
+Wasser gibt es am Brunnen an der Hütte, danach nichts mehr – nimm lieber 1,5 Liter mit.</div>
+              <div class="messages-meta">19:12</div>
+            </div>
+
+            <div class="messages-day">Heute</div>
+
+            <div class="messages-item theirs" data-message="m5" data-state="sent">
+              <div class="messages-bubble">Wetter sieht gut aus. Treffen wir uns um 7 am Parkplatz Hintersee?</div>
+              <div class="messages-meta">07:31</div>
+            </div>
+
+            <div class="messages-item mine" data-message="m7" data-state="failed">
+              <div class="messages-bubble">Hast du noch einen zweiten Helm für Anna?</div>
+              <div class="messages-meta">
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+                Nicht gesendet
+              </div>
+              <div class="messages-actions">
+                <button class="link" type="button" data-action="retry">Erneut versuchen</button>
+                <button class="link danger" type="button" data-action="delete">Löschen</button>
+              </div>
+            </div>
+
+            <div class="messages-item mine" data-message="m8" data-state="pending">
+              <div class="messages-bubble">Ich bin um Viertel vor sieben da.</div>
+              <div class="messages-meta" title="Wartet auf den Server">
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="wartet"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                08:05
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="messages-compose">
+          <div class="messages-compose-inner">
+            <textarea id="messages-input" rows="1" placeholder="Nachricht …" aria-label="Nachricht">Und denk an die Stirnlampe, wir sind erst nach Sonnenuntergang zurück.</textarea>
+            <button id="messages-send" class="primary" type="button">Senden</button>
+          </div>
+          <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+        </footer>
+      </section>
+    </div>
+
+    <script>
+      // Mockup only: switch the theme the way Base does, by `data-zg-theme` on <html>.
+      const buttons = document.querySelectorAll("#mockup-theme button");
+      function setTheme(theme) {
+        document.documentElement.dataset.zgTheme = theme;
+        for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.theme === theme));
+      }
+      for (const b of buttons) b.addEventListener("click", () => setTheme(b.dataset.theme));
+      setTheme(location.hash === "#light" ? "light" : "base");
+      // As in the real view: the conversation starts at its end.
+      const thread = document.getElementById("messages-thread");
+      thread.scrollTop = thread.scrollHeight;
+    </script>
+  </body>
+</html>
