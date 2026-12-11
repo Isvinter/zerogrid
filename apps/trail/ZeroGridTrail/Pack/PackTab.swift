@@ -154,11 +154,12 @@ struct PackPresenter: ViewModifier {
     }
 
     /// A page went. The list's session ends here also when the user closed it;
-    /// the tab then shows its new state.
+    /// the tab then shows its new state. A list opened again before this ran
+    /// keeps its new session.
     private func dismissed() {
         let reason = closedBy
         closedBy = nil
-        if reason != nil || pack.openRoute != nil { pack.closeList() }
+        if page != .list, reason != nil || pack.openRoute != nil { pack.closeList() }
         if reason == .routeGone { routeGone = true }
     }
 }

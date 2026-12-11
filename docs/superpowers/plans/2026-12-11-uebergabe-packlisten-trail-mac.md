@@ -42,7 +42,11 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   `crates/core-storage` und `crates/core-ffi/tests/pack.rs` (7 Fälle: Ausrüstung, Module und jeder
   Schritt einer Liste über die Schnittstelle, Fehlercodes, unbekannte Wörter, der neue Rückruf
   `onPackChanged`). Base: Rust-Tests, `node --test` und die Selbsttests `OUTDOOR_SELFTEST_GEAR` und
-  `OUTDOOR_SELFTEST_PACK` (Ergebnisse im Bericht der Gesamtprüfung).
+  `OUTDOOR_SELFTEST_PACK`. Ergebnisse: `cargo test --workspace` 2635 bestanden, 0 gescheitert,
+  4 übersprungen; `cargo clippy --workspace --all-targets -- -D warnings` und `cargo fmt --check`
+  ohne Befund; `node --test` 35 von 35; beide Selbsttests von Base (Ausrüstung, Packliste) ok;
+  `swiftc -parse` über alle 153 Swift-Dateien von Trail ohne Ausgabe; die Swift-Unit-Tests unter
+  Linux 44 von 44 (siehe unten).
 - **Gegen die echte Anbindung:** Aus diesem Branch wurde unter Linux die Swift-Anbindung
   (`outdoor_core.swift`) erzeugt. Darin stehen alle 14 Records `Pack…`, `onPackChanged()` in
   `CoreListener`, das Feld `lists` in `UnsyncedInfo` und die 18 Methoden `pack…` von `CoreApp`.
@@ -127,7 +131,9 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   gelöscht, schließt es sich mit „Dieser Gegenstand wurde auf einem anderen Gerät gelöscht.“ bzw.
   „Dieses Modul wurde auf einem anderen Gerät gelöscht.“ Verschwindet die Route der offenen
   Liste, schließt die Seite, und danach erscheint einmal „Die Route gibt es nicht mehr.“ Nach
-  einem Kontowechsel schließt eine offene Seite ohne Meldung und zeigt nichts vom alten Konto.
+  einem Kontowechsel zeigt der Reiter nichts vom alten Konto. Von Hand ist während eines
+  Kontowechsels keine Packseite offen (sie liegen über dem Blatt mit „Einstellungen“); wäre doch
+  eine offen, schließt der Controller sie ohne Meldung.
 - **Kleine Änderungen daneben:** Die Rückfrage beim Abmelden nennt auch Gegenstände, Module und
   Packlisten, die noch nicht am Server sind; die Rückfrage, Einträge einem Konto zu geben, nennt
   Gegenstände und Module.
@@ -166,6 +172,11 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
 2. Zwei Geräte haben ohne Netz eine Liste für dieselbe Route begonnen; die neuere dieses Geräts
    hat beim Holen gewonnen, aber ihr Senden scheiterte, und dann entfernt man die Liste hier: Die
    Geräte zeigen Verschiedenes, bis das andere Gerät seine Liste ändert.
+
+**Bekannte Grenze beim Kontowechsel:** Ein Speichern eines Gegenstands oder Moduls, das beim
+Wechsel des Kontos noch läuft, könnte im neuen Konto landen. Von Hand lässt sich das nicht
+herbeiführen, weil die Seiten geschlossen sind, bevor man die Einstellungen des Kontos erreicht.
+Sauber behoben wäre es, wenn der Kern jeden Aufruf an ein Konto bindet.
 
 ## Schritte auf dem Mac
 
@@ -245,8 +256,10 @@ den nie typgeprüften Dateien zu erwarten: Typfehler in den SwiftUI-Seiten und d
   `Toggle` (bei 93 % der Breite), nicht seine Beschriftung. Liegt der Schalter anders, sind diese
   Werte anzupassen, nicht die App.
 - `testPackingListOfARoute` plant zwei Punkte mit dem Profil „Skitour (manuell)“ (gerade Linien,
-  wie die Tests der Routen), die Route bringt also keine Sportart; der Test hakt MTB selbst an. Er erwartet „0 von
-  2 gepackt“, nach dem Abhaken „1 von 2 gepackt“, „ohne: Pumpe“, und am Ende im Reiter „0 von 3“.
+  wie die Tests der Routen), die Route bringt also keine Sportart; der Test hakt MTB selbst an.
+  Er erwartet „0 von 2 gepackt“ und „ohne: Pumpe“, nach dem Abhaken „1 von 2 gepackt“, nach
+  „Haken zurücksetzen“ im Reiter „0 von 3“; danach öffnet er die Liste aus dem Reiter, hakt ab
+  („1 von 3 gepackt“), entfernt sie, und am Ende zeigt der Reiter keine Liste mehr.
 - Eine Prüfung `XCTAssertFalse(… .exists)` kann auch dann bestehen, wenn das Element nur außerhalb
   des Bilds liegt; sie belegt allein nicht viel.
 
@@ -270,7 +283,11 @@ sehen war), in `docs/superpowers/plans/2026-12-11-ergebnis-packlisten-trail-mac.
    führt zur Ausrüstung; „Modul hinzufügen“ ist ohne Gegenstände gesperrt. Keine Seite ist leer.
    - Ergebnis:
 5. **Gegenstand und Modul anlegen.** Ein Gegenstand mit Gewicht, einer ohne; ein Modul mit einer
-   Sportart. Gewicht „1,2 kg“, „1 kg“ oder „0“ bringt am Feld denselben Text wie in Base.
+   Sportart. Das Feld „Gewicht“ hat die Zifferntastatur (nur Gramm, ganze Zahlen). Dann beim
+   Speichern prüfen: „0“; eine viel zu lange Zahl (zehn Ziffern oder mehr, aber auch „100001“);
+   ein eingefügter Text wie „1,2 kg“. Jedes Mal bleibt das Formular offen, und unter dem Feld steht
+   „Das Gewicht muss zwischen 1 g und 100 kg liegen.“ (derselbe Text wie in Base); „100000“ wird
+   gespeichert und als „100,0 kg“ angezeigt.
    - Ergebnis:
 6. **Tastatur über den Feldern.** In den Formularen (Gegenstand, Modul, Hinzufügen) verdeckt die
    Tastatur das Feld, in das man gerade tippt, nicht; Rollen der Liste nimmt sie weg.
@@ -315,8 +332,11 @@ sehen war), in `docs/superpowers/plans/2026-12-11-ergebnis-packlisten-trail-mac.
     Gegenstände, Module und Packlisten, die noch nicht am Server sind. Nach dem Abschalten des
     Flugmodus gleicht die nächste Runde ab, und Base zeigt den Stand.
     - Ergebnis:
-17. **Konto wechseln** (nur mit einem Testkonto): bei offener Packliste abmelden oder wechseln.
-    Die Seite schließt ohne Meldung, und nichts vom vorigen Konto ist zu sehen, auch nicht kurz.
+17. **Konto wechseln** (nur mit einem Testkonto): den Reiter „Packen“ mit Listen ansehen →
+    „Einstellungen“ → abmelden bzw. das Konto wechseln → zurück zu „Packen“: Nichts vom vorigen
+    Konto ist zu sehen, auch nicht kurz. (Eine Packseite kann dabei nicht offen sein, sie liegt
+    über dem Blatt mit „Einstellungen“; dass eine offene Seite beim Kontowechsel schließt, prüfen
+    nur die Tests des Controllers.)
     - Ergebnis:
 
 ## Was bei einem Fehler zurückmelden

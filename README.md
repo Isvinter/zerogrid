@@ -1410,8 +1410,10 @@ führt dorthin.
   (Base blendet ihn aus).
 - **Abgleich:** Nach einer Runde lesen die Seiten neu, ein offenes Formular behält das Getippte;
   wurde sein Eintrag woanders gelöscht, schließt es mit Hinweis. Verschwindet die Route der
-  offenen Liste, schließt die Seite und meldet „Die Route gibt es nicht mehr.“; nach einem
-  Kontowechsel schließt sie ohne Meldung.
+  offenen Liste, schließt die Seite und meldet „Die Route gibt es nicht mehr.“ Nach einem
+  Kontowechsel zeigt der Reiter nichts vom alten Konto; von Hand ist dabei keine Packseite offen
+  (sie liegen über dem Blatt mit „Einstellungen“), wäre doch eine offen, schließt sie ohne
+  Meldung.
 
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.

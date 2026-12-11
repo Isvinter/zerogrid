@@ -66,7 +66,8 @@ enum PackSaved: Equatable {
     case done(String)
     /// The core refused the input: the form shows the text at the field.
     case field(PackField, String)
-    /// Failed; the text is in `message`.
+    /// Failed. The text, if any, is in `message`; an answer for an older
+    /// session or another account comes without one.
     case failed
     /// The entry was deleted elsewhere: the form closes; for gear and modules
     /// the hint is in `message`.
