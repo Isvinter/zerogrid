@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use common::{open, temp_dir};
 use core_app::{App, AppError, PackOverview};
 use core_pack::{Category, Conditions, GearInput, ModuleInput, ModuleItem, PackError};
-use core_storage::{AccountRow, GearFields, Storage};
+use core_storage::{AccountRow, GearFields, Storage, StorageError};
 use uuid::Uuid;
 
 fn gear(name: &str, category: Category, weight_g: Option<u32>) -> GearInput {
@@ -241,6 +241,72 @@ fn invalid_update_keeps_the_gear() {
     let overview = app.pack_overview().unwrap();
     assert_eq!(gear_names(&overview), ["Regenjacke"]);
     assert_eq!(overview.gear[0].gear.fields.weight_g, Some(300));
+}
+
+/// `rev` and time of change of every piece of gear and module, in the order made.
+fn changes(dir: &Path) -> Vec<(Uuid, i64, i64)> {
+    let storage = storage(dir);
+    let gear = storage.list_gear().unwrap();
+    let modules = storage.list_modules().unwrap();
+    gear.iter()
+        .map(|g| (g.id, g.rev, g.updated_at_ms))
+        .chain(modules.iter().map(|m| (m.id, m.rev, m.updated_at_ms)))
+        .collect()
+}
+
+#[test]
+fn saving_without_a_change_writes_nothing() {
+    let (app, dir) = new_app("unchanged");
+    let jacket = app
+        .add_gear(gear("Jacke", Category::Clothing, Some(310)))
+        .unwrap();
+    let tube = app
+        .add_gear(gear("Schlauch", Category::Tools, None))
+        .unwrap();
+    let bike = app
+        .add_module(module("Rad", &[(jacket, 1), (tube, 2)]))
+        .unwrap();
+    let before = changes(&dir);
+
+    // As the form sends it back: the name untrimmed, gear that is gone.
+    app.update_gear(jacket, gear(" Jacke ", Category::Clothing, Some(310)))
+        .unwrap();
+    app.update_module(
+        bike,
+        module(" Rad ", &[(jacket, 1), (tube, 2), (Uuid::now_v7(), 1)]),
+    )
+    .unwrap();
+    assert_eq!(changes(&dir), before);
+
+    app.update_gear(jacket, gear("Jacke", Category::Clothing, Some(300)))
+        .unwrap();
+    app.update_module(bike, module("Rad", &[(jacket, 2), (tube, 2)]))
+        .unwrap();
+    let after = changes(&dir);
+    let revs = |c: &[(Uuid, i64, i64)]| c.iter().map(|&(id, rev, _)| (id, rev)).collect::<Vec<_>>();
+    assert_eq!(revs(&after), [(jacket, 2), (tube, 1), (bike, 2)]);
+    assert!(after[0].2 > before[0].2 && after[2].2 > before[2].2);
+
+    // Gone stays gone, also unchanged.
+    app.delete_gear(tube).unwrap();
+    let unknown = Uuid::now_v7();
+    for id in [tube, unknown] {
+        let error = app
+            .update_gear(id, gear("Schlauch", Category::Tools, None))
+            .unwrap_err();
+        assert!(
+            matches!(error, AppError::Storage(StorageError::NotFound(found)) if found == id),
+            "{error:?}"
+        );
+    }
+    app.delete_module(bike).unwrap();
+    let error = app
+        .update_module(bike, module("Rad", &[(jacket, 2)]))
+        .unwrap_err();
+    assert!(
+        matches!(error, AppError::Storage(StorageError::NotFound(found)) if found == bike),
+        "{error:?}"
+    );
 }
 
 #[test]

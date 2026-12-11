@@ -85,12 +85,20 @@ impl App {
         Ok(id)
     }
 
+    /// Replaces a piece of gear; writes nothing if it is unchanged.
     pub fn update_gear(&self, id: Uuid, input: GearInput) -> Result<(), AppError> {
         let input = check_gear(input)?;
-        self.shared
-            .inner()
-            .storage
-            .update_gear(id, &fields(&input), now_ms())?;
+        {
+            let mut inner = self.shared.inner();
+            let stored = inner.storage.list_gear()?.into_iter().find(|g| g.id == id);
+            let Some(stored) = stored else {
+                return Err(StorageError::NotFound(id).into());
+            };
+            if stored_fields(&stored) == fields(&input) {
+                return Ok(());
+            }
+            inner.storage.update_gear(id, &fields(&input), now_ms())?;
+        }
         self.shared.changed_locally();
         Ok(())
     }
@@ -107,7 +115,7 @@ impl App {
         let input = check_module(input)?;
         let id = {
             let mut inner = self.shared.inner();
-            let json = module_json(&inner.storage, &input)?;
+            let json = module_json(&module_data(&inner.storage, &input)?)?;
             inner.storage.save_module(&input.name, &json, now_ms())?
         };
         self.shared.changed_locally();
@@ -115,11 +123,27 @@ impl App {
     }
 
     /// Replaces a module; items whose gear does not exist are dropped.
+    /// Writes nothing if name and data stay as stored.
     pub fn update_module(&self, id: Uuid, input: ModuleInput) -> Result<(), AppError> {
         let input = check_module(input)?;
         {
             let mut inner = self.shared.inner();
-            let json = module_json(&inner.storage, &input)?;
+            let stored = inner
+                .storage
+                .list_modules()?
+                .into_iter()
+                .find(|m| m.id == id);
+            let Some(stored) = stored else {
+                return Err(StorageError::NotFound(id).into());
+            };
+            let data = module_data(&inner.storage, &input)?;
+            let unchanged = stored.name == input.name
+                && serde_json::from_str::<ModuleData>(&stored.data_json)
+                    .is_ok_and(|stored| stored == data);
+            if unchanged {
+                return Ok(());
+            }
+            let json = module_json(&data)?;
             inner
                 .storage
                 .update_module(id, &input.name, &json, now_ms())?;
@@ -141,6 +165,16 @@ fn fields(input: &GearInput) -> GearFields<'_> {
         category: input.category.as_str(),
         weight_g: input.weight_g,
         worn: input.worn,
+    }
+}
+
+/// What is stored of `row`, to compare with [`fields`].
+fn stored_fields(row: &GearRow) -> GearFields<'_> {
+    GearFields {
+        name: &row.name,
+        category: &row.category,
+        weight_g: row.weight_g,
+        worn: row.worn,
     }
 }
 
@@ -195,10 +229,10 @@ fn module_of(row: ModuleRow, known: &HashSet<Uuid>) -> Option<Module> {
     })
 }
 
-/// What is stored of a checked module: its items whose gear exists.
-fn module_json(storage: &Storage, input: &ModuleInput) -> Result<String, StorageError> {
+/// What is stored of a checked module besides its name: its items whose gear exists.
+fn module_data(storage: &Storage, input: &ModuleInput) -> Result<ModuleData, StorageError> {
     let known: HashSet<Uuid> = storage.list_gear()?.into_iter().map(|g| g.id).collect();
-    let data = ModuleData {
+    Ok(ModuleData {
         format: MODULE_FORMAT,
         conditions: input.conditions.clone(),
         items: input
@@ -207,6 +241,9 @@ fn module_json(storage: &Storage, input: &ModuleInput) -> Result<String, Storage
             .filter(|item| known.contains(&item.gear))
             .cloned()
             .collect(),
-    };
-    serde_json::to_string(&data).map_err(|e| StorageError::Invalid(e.to_string()))
+    })
+}
+
+fn module_json(data: &ModuleData) -> Result<String, StorageError> {
+    serde_json::to_string(data).map_err(|e| StorageError::Invalid(e.to_string()))
 }
