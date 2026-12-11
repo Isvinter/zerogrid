@@ -100,68 +100,14 @@ export class GearItems {
   }
 
   private buildForm(gear: GearView | null): HTMLFormElement {
-    const form = make("form", "gear-form");
-    form.id = "gear-form";
-    form.noValidate = true;
-
-    const name = textInput("gear-name");
-    name.value = gear?.name ?? "";
-    const category = make("select");
-    category.id = "gear-category";
-    for (const c of GEAR_CATEGORIES) {
-      const option = make("option", "", t(`gear.category.${c}`));
-      option.value = c;
-      category.append(option);
-    }
-    category.value = gear?.category ?? this.lastCategory;
-    const grams = textInput("gear-weight", "gear-number");
-    grams.inputMode = "numeric";
-    grams.value = gear?.weight_g == null ? "" : String(gear.weight_g);
-    const worn = check("gear-worn", t("gear.form.worn"));
-    worn.input.checked = gear?.worn ?? false;
-
-    const nameField = field(t("gear.form.name"), name);
-    const weightField = field(t("gear.form.weight"), grams, make("span", "gear-unit", t("gear.form.grams")));
-    const error = new FormError(make("p"));
-    error.el.id = "gear-form-error";
-
-    const actions = make("div", "gear-actions");
-    const save = button("gear-save", t("gear.form.save"), "primary", "submit");
-    const cancel = button("gear-cancel", t("gear.form.cancel"));
-    actions.append(save, cancel);
-    if (gear) {
-      const remove = button("gear-delete", t("gear.form.delete"), "danger");
-      remove.addEventListener("click", () => void this.remove(gear, remove));
-      actions.append(remove);
-    }
-    cancel.addEventListener("click", () => this.close());
-    form.addEventListener("keydown", (e) => {
-      // Escape on a select closes its open list, not the form.
-      if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) this.close();
+    return gearForm({
+      ids: "gear",
+      gear,
+      category: this.lastCategory,
+      save: (input, inputError) => this.save(gear?.id ?? null, input, inputError),
+      cancel: () => this.close(),
+      remove: gear ? (remove) => void this.remove(gear, remove) : undefined,
     });
-
-    form.append(nameField, field(t("gear.form.category"), category), weightField, worn.box, error.el, actions);
-
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      if (save.disabled) return;
-      const weight_g = parseGrams(grams.value);
-      if (weight_g === "invalid") {
-        error.show("error.pack_weight", weightField, grams);
-        return;
-      }
-      const input: GearInput = {
-        name: name.value,
-        category: category.value as GearCategory,
-        weight_g,
-        worn: worn.input.checked,
-      };
-      save.disabled = true;
-      void this.save(gear?.id ?? null, input, (key) =>
-        error.show(key, key === "error.pack_weight" ? weightField : nameField, key === "error.pack_weight" ? grams : name),
-      ).finally(() => (save.disabled = false));
-    });
-    return form;
   }
 
   /** Saves; an input error of the core stays in the form, which stays open. */
@@ -199,4 +145,89 @@ export class GearItems {
     this.open = null;
     await this.host.refresh();
   }
+}
+
+/** What the form "Gegenstand" needs: where it saves, cancels and deletes. */
+export interface GearFormOptions {
+  /** The prefix of the ids: "gear" gives `gear-form`, `gear-name`, `gear-save`, … */
+  ids: string;
+  /** The item to change, or `null` for a new one. */
+  gear: GearView | null;
+  /** The category a new item starts with. */
+  category: GearCategory;
+  /** Saves `input`; an input error of the core goes to `inputError`, which shows it at its field. */
+  save(input: GearInput, inputError: (key: MessageKey) => void): Promise<void>;
+  cancel(): void;
+  /** Deletes the item; with it the form has a button "Löschen". */
+  remove?(button: HTMLButtonElement): void;
+}
+
+/** The form "Gegenstand": name, category, weight, "am Körper"; used by "Ausrüstung" and the packing list. */
+export function gearForm(options: GearFormOptions): HTMLFormElement {
+  const { ids, gear } = options;
+  const form = make("form", "gear-form");
+  form.id = `${ids}-form`;
+  form.noValidate = true;
+
+  const name = textInput(`${ids}-name`);
+  name.value = gear?.name ?? "";
+  const category = make("select");
+  category.id = `${ids}-category`;
+  for (const c of GEAR_CATEGORIES) {
+    const option = make("option", "", t(`gear.category.${c}`));
+    option.value = c;
+    category.append(option);
+  }
+  category.value = gear?.category ?? options.category;
+  const grams = textInput(`${ids}-weight`, "gear-number");
+  grams.inputMode = "numeric";
+  grams.value = gear?.weight_g == null ? "" : String(gear.weight_g);
+  const worn = check(`${ids}-worn`, t("gear.form.worn"));
+  worn.input.checked = gear?.worn ?? false;
+
+  const nameField = field(t("gear.form.name"), name);
+  const weightField = field(t("gear.form.weight"), grams, make("span", "gear-unit", t("gear.form.grams")));
+  const error = new FormError(make("p"));
+  error.el.id = `${ids}-form-error`;
+
+  const actions = make("div", "gear-actions");
+  const save = button(`${ids}-save`, t("gear.form.save"), "primary", "submit");
+  const cancel = button(`${ids}-cancel`, t("gear.form.cancel"));
+  actions.append(save, cancel);
+  const removeGear = options.remove;
+  if (removeGear) {
+    const remove = button(`${ids}-delete`, t("gear.form.delete"), "danger");
+    remove.addEventListener("click", () => removeGear(remove));
+    actions.append(remove);
+  }
+  cancel.addEventListener("click", () => options.cancel());
+  form.addEventListener("keydown", (e) => {
+    // Escape on a select closes its open list, not the form.
+    if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) options.cancel();
+  });
+
+  form.append(nameField, field(t("gear.form.category"), category), weightField, worn.box, error.el, actions);
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (save.disabled) return;
+    const weight_g = parseGrams(grams.value);
+    if (weight_g === "invalid") {
+      error.show("error.pack_weight", weightField, grams);
+      return;
+    }
+    const input: GearInput = {
+      name: name.value,
+      category: category.value as GearCategory,
+      weight_g,
+      worn: worn.input.checked,
+    };
+    save.disabled = true;
+    void options
+      .save(input, (key) =>
+        error.show(key, key === "error.pack_weight" ? weightField : nameField, key === "error.pack_weight" ? grams : name),
+      )
+      .finally(() => (save.disabled = false));
+  });
+  return form;
 }
