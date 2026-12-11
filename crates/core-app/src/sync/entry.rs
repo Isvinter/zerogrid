@@ -67,6 +67,8 @@ pub(super) fn draft(
         SyncKind::Gear => draft_gear(storage, id, mark),
         SyncKind::PackModule => draft_pack_module(storage, id, mark),
         SyncKind::PackList => draft_pack_list(storage, id, mark),
+        // Not sent from here yet, see `Store::sends`.
+        SyncKind::Message | SyncKind::ChatState => Err(StorageError::NotFound(id)),
     }
 }
 

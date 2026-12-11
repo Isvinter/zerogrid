@@ -1,7 +1,9 @@
 //! Whose entries the storage sees. Tracks, routes, recordings, paired devices,
 //! uploads, gear, packing modules and packing lists carry an owner; what hangs
 //! on a track (sections, points, media, the flight of the log, answered pairs)
-//! belongs to the track's owner.
+//! belongs to the track's owner. Contacts, messages and read marks always have
+//! an owner; a message is keyed by its owner and its id, as every account
+//! holds its own copy (see `messages`).
 //!
 //! Every query of these tables takes its condition from [`Scope::owns`] or
 //! [`Scope::owns_track`], the one place that turns a scope into SQL; what is

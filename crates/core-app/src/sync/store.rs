@@ -155,6 +155,8 @@ impl AppStore {
             | SyncKind::PackModule
             | SyncKind::PackList => true,
             SyncKind::Recording | SyncKind::Flight => self.flights,
+            // Not yet.
+            SyncKind::Message | SyncKind::ChatState => false,
         }
     }
 
@@ -657,6 +659,8 @@ impl Store for AppStore {
             SyncKind::Gear => GEAR_FORMAT,
             SyncKind::PackModule => PACK_MODULE_FORMAT,
             SyncKind::PackList => PACK_LIST_FORMAT,
+            // Not taken yet: `kind_of` never names them.
+            SyncKind::Message | SyncKind::ChatState => return Ok(Took::Skipped),
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -707,6 +711,7 @@ impl Store for AppStore {
             SyncKind::Gear => pack::take_gear(&mut inner.storage, &cx, remote, mark),
             SyncKind::PackModule => pack::take_pack_module(&mut inner.storage, &cx, remote, mark),
             SyncKind::PackList => pack::take_pack_list(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Message | SyncKind::ChatState => Ok(Taken::only(Took::Skipped)),
         };
         let Taken {
             took,
