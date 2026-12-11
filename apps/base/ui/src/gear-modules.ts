@@ -214,7 +214,8 @@ export class GearModules {
     }
     cancel.addEventListener("click", () => this.close());
     form.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this.close();
+      // Escape on a select closes its open list, not the form.
+      if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) this.close();
     });
     form.append(nameField, when, picks, error.el, actions);
 
