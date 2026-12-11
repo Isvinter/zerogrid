@@ -2,8 +2,8 @@
 import { ICONS, icon } from "./icons";
 import { t } from "./i18n";
 
-export type ViewName = "plan" | "tours" | "stats" | "maps" | "settings";
-export const VIEWS: ViewName[] = ["plan", "tours", "stats", "maps", "settings"];
+export type ViewName = "plan" | "tours" | "stats" | "gear" | "maps" | "settings";
+export const VIEWS: ViewName[] = ["plan", "tours", "stats", "gear", "maps", "settings"];
 /** Base always opens with the tours (user's choice), whatever was open last. */
 export const START_VIEW: ViewName = "tours";
 
@@ -16,6 +16,7 @@ const PARENTS = {
   plan: "plan",
   tours: "tours",
   stats: "stats",
+  gear: "gear",
   maps: "maps",
   settings: "settings",
   account: "settings",
@@ -51,9 +52,11 @@ export class Shell {
       button.setAttribute("aria-label", t(`nav.${view}`));
       button.addEventListener("click", () => this.show(view));
     }
-    // "Einstellungen" in full where it fits under its icon, else shortened.
-    const settings = this.label(this.button("settings"));
-    if (settings.scrollWidth > settings.clientWidth) settings.textContent = t("nav.settings.short");
+    // "Einstellungen" and "Ausrüstung" in full where they fit under their icon, else shortened.
+    for (const view of ["settings", "gear"] as const) {
+      const label = this.label(this.button(view));
+      if (label.scrollWidth > label.clientWidth) label.textContent = t(`nav.${view}.short`);
+    }
     const account = this.accountButton();
     account.innerHTML = `${icon("account", 20)}<span class="rail-label"></span>`;
     account.addEventListener("click", onAccount);

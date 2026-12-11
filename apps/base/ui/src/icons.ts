@@ -20,6 +20,7 @@ export const ICONS: Record<ViewName, string> = {
   plan: icon("route", 20),
   tours: icon("tour", 20),
   stats: icon("stats", 20),
+  gear: icon("gear", 20),
   maps: icon("map", 20),
   settings: icon("settings", 20),
 };

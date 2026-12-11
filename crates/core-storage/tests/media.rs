@@ -22,7 +22,7 @@ const DROP_TRANSFER: &str =
     DROP INDEX tracks_owner; ALTER TABLE tracks DROP COLUMN owner;
     ALTER TABLE tracks DROP COLUMN sections_json; ALTER TABLE tracks DROP COLUMN sections_checked;
     ALTER TABLE routes DROP COLUMN owner; ALTER TABLE routes DROP COLUMN server_rev;
-    DROP TABLE accounts;";
+    DROP TABLE accounts; DROP TABLE gear; DROP TABLE pack_modules; DROP TABLE pack_lists;";
 
 fn track_with_segment(db: &mut Storage) -> (Uuid, Uuid) {
     let track = db

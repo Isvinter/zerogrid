@@ -168,7 +168,7 @@ export async function syncSelfTest(
     // One and two of each, as the page writes them.
     await run("count_texts", async () => {
       const backlog = (n: number) => syncBacklogText({ entries: n, uploads: n, downloads: n, elsewhere: n, problems: n });
-      const warning = (n: number) => unsyncedWarning({ tours: n, media: n, routes: n, flights: n });
+      const warning = (n: number) => unsyncedWarning({ tours: n, media: n, routes: n, flights: n, gear: n, modules: n });
       return (
         backlog(1) ===
           "1 Änderung wird hochgeladen · 1 Datei wird hochgeladen · 1 Datei wird noch geholt · " +
@@ -178,9 +178,12 @@ export async function syncSelfTest(
           "2 Änderungen werden hochgeladen · 2 Dateien werden hochgeladen · 2 Dateien werden noch geholt · " +
             "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen) · " +
             "2 Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut" &&
-        warning(1) === "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, 1 Flug. Das geht dabei verloren." &&
+        warning(1) ===
+          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, 1 Flug, 1 Gegenstand, 1 Modul. " +
+            "Das geht dabei verloren." &&
         warning(2) ===
-          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, 2 Flüge. Das geht dabei verloren." &&
+          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, 2 Flüge, 2 Gegenstände, 2 Module. " +
+            "Das geht dabei verloren." &&
         t("flights.delete.everywhere") === "Er wird auch am Server und in Sky gelöscht." &&
         t("pane.pending") === "Die Aufzeichnung wird noch geholt …" &&
         t("route.changed_elsewhere") ===

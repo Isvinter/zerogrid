@@ -1,6 +1,7 @@
-//! Whose entries the storage sees. Tracks, routes, recordings, paired devices
-//! and uploads carry an owner; what hangs on a track (sections, points, media,
-//! the flight of the log, answered pairs) belongs to the track's owner.
+//! Whose entries the storage sees. Tracks, routes, recordings, paired devices,
+//! uploads, gear, packing modules and packing lists carry an owner; what hangs
+//! on a track (sections, points, media, the flight of the log, answered pairs)
+//! belongs to the track's owner.
 //!
 //! Every query of these tables takes its condition from [`Scope::owns`] or
 //! [`Scope::owns_track`], the one place that turns a scope into SQL; what is
@@ -138,20 +139,25 @@ impl Scope {
 }
 
 /// Entries that belong to no account, as offered to the first one that signs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct OwnedCounts {
     pub tours: u64,
     pub routes: u64,
     pub flights: u64,
+    pub gear: u64,
+    pub modules: u64,
 }
 
 /// The tables whose rows carry an owner of their own.
-const OWNED_TABLES: [&str; 5] = [
+const OWNED_TABLES: [&str; 8] = [
     "tracks",
     "routes",
     "flight_recordings",
     "transfer_devices",
     "transfer_uploads",
+    "gear",
+    "pack_modules",
+    "pack_lists",
 ];
 
 /// Sets the scope back when dropped, also on a panic.
@@ -187,7 +193,8 @@ impl Storage {
     }
 
     /// Not deleted, finished entries without owner; `flights` are tracks of the
-    /// activity flight, `tours` the others. Whatever the scope.
+    /// activity flight, `tours` the others; `gear` and `modules` the pieces of
+    /// gear and packing modules not deleted. Whatever the scope.
     pub fn unowned_counts(&self) -> Result<OwnedCounts, StorageError> {
         let count = |sql: &str| -> Result<u64, StorageError> {
             let n: i64 = self.conn.query_row(sql, [], |row| row.get(0))?;
@@ -201,11 +208,15 @@ impl Storage {
                 "SELECT COUNT(*) FROM routes WHERE owner IS NULL AND deleted_at IS NULL",
             )?,
             flights: count(&format!("{tracks} AND activity = 'flight'"))?,
+            gear: count("SELECT COUNT(*) FROM gear WHERE owner IS NULL AND deleted_at IS NULL")?,
+            modules: count(
+                "SELECT COUNT(*) FROM pack_modules WHERE owner IS NULL AND deleted_at IS NULL",
+            )?,
         })
     }
 
-    /// Gives every entry without owner (all five tables, deleted ones too) to
-    /// `owner`, in one transaction. Whatever the scope.
+    /// Gives every entry without owner (all tables with an owner, deleted ones
+    /// too) to `owner`, in one transaction. Whatever the scope.
     pub fn claim_unowned(&mut self, owner: Uuid) -> Result<(), StorageError> {
         let tx = crate::transaction::atomic(&mut self.conn)?;
         for table in OWNED_TABLES {

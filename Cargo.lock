@@ -765,6 +765,7 @@ dependencies = [
  "core-gpx",
  "core-location",
  "core-maps",
+ "core-pack",
  "core-routing",
  "core-search",
  "core-stats",
@@ -884,6 +885,16 @@ dependencies = [
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "core-pack"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -6539,6 +6550,7 @@ dependencies = [
  "core-gpx",
  "core-location",
  "core-maps",
+ "core-pack",
  "core-routing",
  "core-share",
  "core-stats",

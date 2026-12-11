@@ -8,6 +8,7 @@ mod error;
 mod flights;
 mod guide;
 mod media;
+mod pack;
 mod package;
 mod photos;
 mod plan;
@@ -45,6 +46,7 @@ pub use guide::{
     WayBackTarget,
 };
 pub use media::{FileState, MediaDetail, MediaInput};
+pub use pack::{GearView, ModuleView, PackOverview};
 pub use package::{
     Elevation, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, SectionInfo, TourInfo, TourManifest,
     notes_markdown, package_path, tour_manifest,

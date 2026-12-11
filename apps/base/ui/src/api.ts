@@ -172,6 +172,64 @@ export interface ToursOverview {
   start_value: StartValue;
 }
 
+// --- gear and modules (mirrors core-pack and core-app::pack) ---
+
+export type GearCategory =
+  | "clothing"
+  | "shoes"
+  | "safety"
+  | "sport_gear"
+  | "tools"
+  | "tech"
+  | "overnight"
+  | "food"
+  | "other";
+export { GEAR_CATEGORIES, PACK_SPORTS } from "./gear-logic";
+export type PackSport = "road_bike" | "trekking" | "mtb" | "longboard" | "hike" | "ski_tour";
+export type DurationCondition = "any" | "multi_day" | "tent";
+export interface GearInput {
+  name: string;
+  category: GearCategory;
+  weight_g: number | null;
+  worn: boolean;
+}
+/** `modules`: in how many modules the gear is used. */
+export interface GearView extends GearInput {
+  id: string;
+  modules: number;
+}
+export interface ModuleItem {
+  gear: string;
+  count: number;
+}
+export interface Conditions {
+  sports: PackSport[];
+  duration: DurationCondition;
+  min_ele_m: number | null;
+  manual_only: boolean;
+}
+export interface ModuleInput {
+  name: string;
+  conditions: Conditions;
+  items: ModuleItem[];
+}
+export interface WeightSum {
+  total_g: number;
+  pack_g: number;
+  /** Names of the gear without a weight. */
+  missing: string[];
+  /** How many gear entries the module has; one with a count of 2 is one. */
+  gear_count: number;
+}
+export interface ModuleView extends ModuleInput {
+  id: string;
+  weight: WeightSum;
+}
+export interface PackOverview {
+  gear: GearView[];
+  modules: ModuleView[];
+}
+
 // --- statistics (mirrors `core-stats` and `core-app::statistics`) -----------
 
 /** A span of time: from inclusive, to exclusive; the days are local `YYYY-MM-DD`. */
@@ -838,6 +896,8 @@ export interface OwnedCounts {
   tours: number;
   routes: number;
   flights: number;
+  gear: number;
+  modules: number;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -931,6 +991,9 @@ export interface Unsynced {
   media: number;
   routes: number;
   flights: number;
+  /** Gear and packing modules; all of them until they sync. */
+  gear: number;
+  modules: number;
 }
 
 /** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */
@@ -1123,6 +1186,19 @@ export const api = {
   probeEnabled: () => invoke<boolean>("probe_enabled"),
   probeReport: (report: unknown) => invoke<void>("probe_report", { report }),
   log: (level: "info" | "error", message: string) => void invoke("ui_log", { level, message }),
+};
+
+/** Gear and packing modules; the core checks the input and refuses with a `pack_*` code. */
+export const pack = {
+  overview: () => invoke<PackOverview>("pack_overview"),
+  /** Resolves with the id of the new gear. */
+  addGear: (input: GearInput) => invoke<string>("add_gear", { input }),
+  updateGear: (id: string, input: GearInput) => invoke<void>("update_gear", { id, input }),
+  deleteGear: (id: string) => invoke<void>("delete_gear", { id }),
+  /** Resolves with the id of the new module. */
+  addModule: (input: ModuleInput) => invoke<string>("add_module", { input }),
+  updateModule: (id: string, input: ModuleInput) => invoke<void>("update_module", { id, input }),
+  deleteModule: (id: string) => invoke<void>("delete_module", { id }),
 };
 
 export const events = {

@@ -476,6 +476,15 @@ pub fn selftest_stats() -> Option<String> {
     std::env::var(SELFTEST_STATS_ENV).ok()
 }
 
+/// Set to `1` to go through "Ausrüstung" on start (items, modules, deleting),
+/// report and exit (see README).
+pub(crate) const SELFTEST_GEAR_ENV: &str = "OUTDOOR_SELFTEST_GEAR";
+
+#[tauri::command]
+pub fn selftest_gear() -> bool {
+    std::env::var_os(SELFTEST_GEAR_ENV).is_some()
+}
+
 /// Writes a new file into the data folder, to be imported; returns its path.
 /// Only in that self-test.
 #[tauri::command]

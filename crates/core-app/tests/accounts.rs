@@ -12,6 +12,7 @@ use common::{open, temp_dir};
 use core_app::{
     AccountInfo, AppError, AppKind, OwnedCounts, SessionState, SignIn, SyncError, Unlocked,
 };
+use core_pack::{Category, Conditions, GearInput, ModuleInput, ModuleItem};
 use core_storage::{Scope, Storage};
 use core_sync::client::AccountClient;
 use core_sync::wire::{AppKind as WireApp, ChangePassword, Login, NewDevice, Session};
@@ -202,6 +203,7 @@ fn first_sign_in_takes_over_after_asking() {
         tours: 2,
         routes: 1,
         flights: 0,
+        ..OwnedCounts::default()
     };
     assert_eq!(app.accounts().unwrap().unowned, Some(counts));
     app.set_account_server(&server.url()).unwrap();
@@ -234,6 +236,46 @@ fn first_sign_in_takes_over_after_asking() {
     assert_eq!(overview.unowned, None);
     let session = server.second_device("alex", PASSWORD);
     assert!(server.device_names(&session).contains(&"Base".to_owned()));
+}
+
+#[test]
+fn first_sign_in_asks_for_gear_alone() {
+    let world = World::new("claim-gear");
+    let server = world.server("server");
+    let app = world.app();
+    let gear = app
+        .add_gear(GearInput {
+            name: "Regenjacke".into(),
+            category: Category::Clothing,
+            weight_g: Some(310),
+            worn: false,
+        })
+        .unwrap();
+    app.add_module(ModuleInput {
+        name: "Regen".into(),
+        conditions: Conditions::default(),
+        items: vec![ModuleItem { gear, count: 1 }],
+    })
+    .unwrap();
+    let counts = OwnedCounts {
+        gear: 1,
+        modules: 1,
+        ..OwnedCounts::default()
+    };
+    assert_eq!(app.accounts().unwrap().unowned, Some(counts));
+    app.set_account_server(&server.url()).unwrap();
+    let code = server.invite("alex");
+
+    match app.sign_in(invite(&code, PASSWORD), "Base", false) {
+        Err(AppError::ClaimNeeded(asked)) => assert_eq!(asked, counts),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(app.accounts().unwrap().state, SessionState::NoAccounts);
+
+    app.sign_in(invite(&code, PASSWORD), "Base", true).unwrap();
+    let overview = app.pack_overview().unwrap();
+    assert_eq!((overview.gear.len(), overview.modules.len()), (1, 1));
+    assert_eq!(app.accounts().unwrap().unowned, None);
 }
 
 #[test]

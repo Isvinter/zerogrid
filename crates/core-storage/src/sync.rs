@@ -153,6 +153,10 @@ pub struct Unsynced {
     pub media: u64,
     pub routes: u64,
     pub flights: u64,
+    /// Gear and packing modules changed since the server last had them; as
+    /// they are not synchronised yet, all live ones of the account.
+    pub gear: u64,
+    pub modules: u64,
 }
 
 /// The ids of the tracks that are synchronised in `scope`, deleted ones included.
@@ -1139,7 +1143,8 @@ impl Storage {
     /// of theirs is held here and not at the server; a route also while its
     /// plan is here and has no file row yet. A live flight counts while it is
     /// changed, or one of its recordings is changed or has its file here and
-    /// not at the server.
+    /// not at the server. Live gear and modules count while changed since the
+    /// server last had them.
     pub fn unsynced(&self) -> Result<Unsynced, StorageError> {
         let scope = self.scope;
         let owns = scope.syncs("owner");
@@ -1173,6 +1178,8 @@ impl Storage {
             )?,
             routes: count(&self.conn, &unsent_routes(scope))?,
             flights: count(&self.conn, &unsent_flights(scope))?,
+            gear: count(&self.conn, &unsent_entries("gear", scope))?,
+            modules: count(&self.conn, &unsent_entries("pack_modules", scope))?,
         })
     }
 
@@ -1226,6 +1233,9 @@ impl Storage {
             "DELETE FROM flight_recordings WHERE owner = ?1".into(),
             "DELETE FROM sync_awaited WHERE owner = ?1".into(),
             "DELETE FROM routes WHERE owner = ?1".into(),
+            "DELETE FROM gear WHERE owner = ?1".into(),
+            "DELETE FROM pack_modules WHERE owner = ?1".into(),
+            "DELETE FROM pack_lists WHERE owner = ?1".into(),
             "DELETE FROM transfer_uploads WHERE owner = ?1".into(),
             "DELETE FROM transfer_devices WHERE owner = ?1".into(),
             "DELETE FROM accounts WHERE user_id = ?1".into(),
@@ -1242,6 +1252,16 @@ impl Storage {
 /// deletion `?3`, without a change.
 pub(crate) const TIE_MEDIA: &str =
     "UPDATE track_media SET deleted_at = ?3 WHERE track_id = ?1 AND deleted_at = ?2";
+
+/// Counts the live rows of `table` in `scope` changed since the server last
+/// had them. `table` is a table with an owner and `rev` and `server_rev`.
+fn unsent_entries(table: &str, scope: Scope) -> String {
+    format!(
+        "SELECT COUNT(*) FROM {table}
+         WHERE deleted_at IS NULL AND rev > server_rev AND {}",
+        scope.syncs("owner")
+    )
+}
 
 /// SQL condition of files held here, not at the server, of live entries.
 fn uploads(scope: Scope) -> String {

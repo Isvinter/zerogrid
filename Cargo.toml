@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 core-track = { path = "crates/core-track" }
 core-stats = { path = "crates/core-stats" }
+core-pack = { path = "crates/core-pack" }
 region-builder = { path = "crates/region-builder" }
 airspace-store = { path = "crates/airspace-store" }
 core-app = { path = "crates/core-app" }

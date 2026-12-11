@@ -289,7 +289,7 @@ final class AccountController: ObservableObject {
                 self.status = status
                 removalQuestion = nil
                 onChanged?()
-            case .failure(CoreError.ClaimNeeded(let tours, let routes, let flights, _)):
+            case .failure(CoreError.ClaimNeeded(let tours, let routes, let flights, _, _, _)):
                 self.claim = ClaimQuestion(
                     text: AccountTexts.claim(
                         tours: tours, routes: routes, flights: flights, owner: Self.owner(of: request)),

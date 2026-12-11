@@ -105,7 +105,10 @@ pub enum AppError {
     PublishVersionBlocked,
     /// The entries without owner would become those of the account; the
     /// user has to agree first.
-    #[error("{} tours, {} routes and {} flights would be taken over", .0.tours, .0.routes, .0.flights)]
+    #[error(
+        "{} tours, {} routes, {} flights, {} pieces of gear and {} modules would be taken over",
+        .0.tours, .0.routes, .0.flights, .0.gear, .0.modules
+    )]
     ClaimNeeded(OwnedCounts),
     #[error("another account is signed in on this device")]
     OtherAccountOnDevice,
@@ -129,6 +132,9 @@ pub enum AppError {
     /// The points of this tour are not on this device yet.
     #[error("the points of this tour are not on this device yet")]
     NotFetchedYet,
+    /// Gear or a packing module was refused by its rules; nothing was written.
+    #[error(transparent)]
+    Pack(#[from] core_pack::PackError),
 }
 
 impl AppError {
@@ -197,6 +203,7 @@ impl AppError {
             AppError::NoLocalPassword => "account_no_local_password",
             AppError::Sync(e) => sync_code(e),
             AppError::NotFetchedYet => "not_fetched_yet",
+            AppError::Pack(e) => e.code(),
         }
     }
 }

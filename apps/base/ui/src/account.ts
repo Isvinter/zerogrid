@@ -70,7 +70,7 @@ export function accountErrorText(e: unknown): string {
  * counts of 0 left out; empty if nothing would be lost.
  */
 export function unsyncedWarning(unsynced: Unsynced): string {
-  const parts = (["tours", "media", "routes", "flights"] as const)
+  const parts = (["tours", "media", "routes", "flights", "gear", "modules"] as const)
     .filter((kind) => unsynced[kind] > 0)
     .map((kind) => t(`account.remove.${kind}.${unsynced[kind] === 1 ? "one" : "many"}`, { n: unsynced[kind] }));
   return parts.length === 0 ? "" : t("account.remove.unsynced", { what: parts.join(", ") });
@@ -78,7 +78,7 @@ export function unsyncedWarning(unsynced: Unsynced): string {
 
 /** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */
 export function claimWhat(counts: OwnedCounts): string {
-  const parts = (["tours", "routes", "flights"] as const)
+  const parts = (["tours", "routes", "flights", "gear", "modules"] as const)
     .filter((kind) => counts[kind] > 0)
     .map((kind) => t(`account.claim.${kind}.${counts[kind] === 1 ? "one" : "many"}`, { n: counts[kind] }));
   const and = t("account.claim.and");

@@ -90,6 +90,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PublishCancelled
         | AppError::PublishEmptyRegion
         | AppError::PublishVersionBlocked
+        | AppError::Pack(_)
         | AppError::NotFetchedYet => e.code(),
     }
 }
@@ -174,6 +175,7 @@ pub type CommandResult<T> = Result<T, CommandError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core_pack::PackError;
 
     #[test]
     fn what_is_gone_can_be_told_from_other_trouble() {
@@ -183,19 +185,32 @@ mod tests {
     }
 
     #[test]
+    fn pack_errors_have_their_own_codes() {
+        let code = |e: PackError| CommandError::from(AppError::from(e)).code;
+        assert_eq!(code(PackError::NameEmpty), "pack_name_empty");
+        assert_eq!(code(PackError::NameTooLong), "pack_name_long");
+        assert_eq!(code(PackError::Weight), "pack_weight");
+        assert_eq!(code(PackError::Count), "pack_count");
+        assert_eq!(code(PackError::Elevation), "pack_elevation");
+        assert_eq!(code(PackError::TooManyItems), "pack_too_many");
+    }
+
+    #[test]
     fn the_numbers_go_with_the_code() {
         let counts = OwnedCounts {
             tours: 3,
             routes: 2,
             flights: 1,
+            gear: 5,
+            modules: 4,
         };
         let claim = serde_json::to_value(CommandError::from(AppError::ClaimNeeded(counts)));
         assert_eq!(
             claim.unwrap(),
             serde_json::json!({
                 "code": "claim_needed",
-                "message": "3 tours, 2 routes and 1 flights would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1 },
+                "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

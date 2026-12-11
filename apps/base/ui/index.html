@@ -10,6 +10,7 @@
       <button id="rail-plan" class="rail-button" data-view="plan" type="button"></button>
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
       <button id="rail-stats" class="rail-button" data-view="stats" type="button"></button>
+      <button id="rail-gear" class="rail-button" data-view="gear" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
       <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
       <button id="rail-account" class="rail-button" type="button" hidden></button>
@@ -310,6 +311,30 @@
             </div>
             <ul id="stats-milestones" class="stats-milestones"></ul>
           </div>
+        </div>
+      </div>
+
+      <div class="view" id="view-gear" hidden>
+        <div id="gear-tabs" class="tabs" role="tablist">
+          <button id="gear-tab-items" type="button" role="tab" data-tab="items" aria-selected="true" data-i18n="gear.tab.items"></button>
+          <button id="gear-tab-modules" type="button" role="tab" data-tab="modules" aria-selected="false" data-i18n="gear.tab.modules"></button>
+        </div>
+        <div id="gear-items" class="gear-panel" role="tabpanel">
+          <div class="gear-bar">
+            <button id="gear-add" type="button" data-i18n="gear.add"></button>
+          </div>
+          <p id="gear-empty" class="gear-empty" data-i18n="gear.empty" hidden></p>
+          <div id="gear-new"></div>
+          <div id="gear-list"></div>
+        </div>
+        <div id="gear-modules" class="gear-panel" role="tabpanel" hidden>
+          <div class="gear-bar">
+            <button id="module-add" type="button" data-i18n="gear.modules.add"></button>
+            <span id="module-need-gear" class="gear-note" data-i18n="gear.modules.needGear" hidden></span>
+          </div>
+          <p id="modules-empty" class="gear-empty" data-i18n="gear.modules.empty" hidden></p>
+          <div id="module-new"></div>
+          <ul id="module-list" class="zg-list"></ul>
         </div>
       </div>
 

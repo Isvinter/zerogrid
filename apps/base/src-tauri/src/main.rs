@@ -11,6 +11,7 @@ mod events;
 mod flights;
 mod heif;
 mod media;
+mod pack;
 mod publish;
 mod selftest;
 mod share;
@@ -169,6 +170,13 @@ fn main() -> ExitCode {
             stats::flight_statistics,
             stats::statistics_extent,
             stats::refresh_tour_values,
+            pack::pack_overview,
+            pack::add_gear,
+            pack::update_gear,
+            pack::delete_gear,
+            pack::add_module,
+            pack::update_module,
+            pack::delete_module,
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,
@@ -182,6 +190,7 @@ fn main() -> ExitCode {
             commands::selftest_tours,
             commands::selftest_flights,
             commands::selftest_stats,
+            commands::selftest_gear,
             commands::selftest_flight_file,
             commands::selftest_flightmap,
             commands::selftest_flightmap_prepare,

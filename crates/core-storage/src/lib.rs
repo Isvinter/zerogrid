@@ -1,4 +1,5 @@
-//! SQLite persistence for tracks, their photos and notes, routes and settings.
+//! SQLite persistence for tracks, their photos and notes, routes, gear,
+//! packing modules and settings.
 //!
 //! The schema is prepared for synchronisation: UUID primary keys, creation and
 //! modification timestamps, soft deletes and a per-row revision counter.
@@ -12,6 +13,7 @@ mod flight_sync;
 mod flights;
 mod media;
 mod migrations;
+mod pack;
 mod route_sync;
 mod scope;
 mod storage;
@@ -24,6 +26,7 @@ pub use error::StorageError;
 pub use flight_sync::SyncFlight;
 pub use flights::{FlightFields, FlightRow, HandTime, Launch, RecordingRow};
 pub use media::{MediaKind, MediaRecord, MediaSource, NewMedia, UnknownMediaValue};
+pub use pack::{GearFields, GearRow, ModuleRow};
 pub use route_sync::SyncRoute;
 pub use scope::{OwnedCounts, Scope};
 pub use storage::{

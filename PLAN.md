@@ -485,6 +485,9 @@ Gemeinsam für alle synchronisierbaren Tabellen: `id` (UUIDv7, als 16-Byte-BLOB)
 | `route_waypoints` | gehört zu Route, Reihenfolge, Position, Name |
 | `regions` | installierte Regionen, Version, Größe, Pfad, Status |
 | `settings` | Schlüssel/Wert (Statistik-Parameter je Aktivität, Ortungsintervall, UI) |
+| `gear` | seit Migration 14: Gegenstände der Ausrüstung je Konto (`owner`): Name, Kategorie (fest), Gewicht in g (optional), am Körper |
+| `pack_modules` | seit Migration 14: Module je Konto: Name und `data_json` (Bedingungen und Gegenstände mit Anzahl, `core_pack::ModuleData`) |
+| `pack_lists` | seit Migration 14: höchstens eine Packliste je Route; leer bis Meilenstein 2 der Packlisten |
 
 `track_points` bekommen **keine** eigene UUID und keine Zeitstempelspalten für Sync (meine
 Entscheidung): Punkte sind unveränderlich und gehören immer zu genau einem Track. In Phase 3
@@ -823,6 +826,16 @@ Konsequenzen schon jetzt:
 > unverändert. Am 2026-12-10 am Mac gebaut und am iPhone mit Konto und Kopplung geprüft: alles
 > bestanden. Entwurf und Ergebnis:
 > `docs/superpowers/specs/2026-12-09-abgleich-statt-senden-design.md`.
+>
+> **Stand (2026-12-11, Packlisten):** Entwurf
+> `docs/superpowers/specs/2026-12-11-packlisten-design.md`, vier Meilensteine. Meilenstein 1 ist
+> fertig (Plan `docs/superpowers/plans/2026-12-11-packlisten-meilenstein-1-ausruestung-base.md`):
+> die Crate `core-pack` (Kategorien, Bedingungen, Gewicht mit „ohne …“), Schema 14 mit den Tabellen
+> `gear`, `pack_modules` und `pack_lists` (nur neue Tabellen, `pack_lists` noch leer), alles je
+> Konto über `Scope`, und in Base der Bereich „Ausrüstung“ (Leiste: „Packen“) mit den Reitern
+> „Gegenstände“ und „Module“; Selbsttest `OUTDOOR_SELFTEST_GEAR`. Noch nichts wird abgeglichen,
+> `SYNC_LEVEL` bleibt 3. Offen: Meilenstein 2 (Packliste an der Route in Base), 3 (Abgleich,
+> `SYNC_LEVEL` 4) und 4 (Trail, Reiter „Packen“).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

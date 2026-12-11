@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::DATA_DIR_ENV;
 use crate::commands::{
     SELFTEST_ACCOUNTS_ENV, SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV, SELFTEST_FLIGHTS_ENV,
-    SELFTEST_PUBLISH_ENV, SELFTEST_STATS_ENV, SELFTEST_TOURS_ENV,
+    SELFTEST_GEAR_ENV, SELFTEST_PUBLISH_ENV, SELFTEST_STATS_ENV, SELFTEST_TOURS_ENV,
 };
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::error::{CommandError, CommandResult};
@@ -79,6 +79,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_TRANSFER_ENV,
         SELFTEST_FLIGHTS_ENV,
         SELFTEST_STATS_ENV,
+        SELFTEST_GEAR_ENV,
         SELFTEST_FLIGHTMAP_ENV,
         SELFTEST_PUBLISH_ENV,
         SELFTEST_ACCOUNTS_ENV,
@@ -885,12 +886,14 @@ mod tests {
             SELFTEST_TRANSFER_ENV,
             SELFTEST_FLIGHTS_ENV,
             SELFTEST_STATS_ENV,
+            SELFTEST_GEAR_ENV,
         ] {
             assert!(asks_for_folders(only(name)), "{name}");
         }
         assert!(!asks_for_folders(only("OUTDOOR_SELFTEST_SHARE")));
         assert!(!asks_for_folders(|_| false));
         assert_eq!(SELFTEST_TRANSFER_ENV, "OUTDOOR_SELFTEST_TRANSFER");
+        assert_eq!(SELFTEST_GEAR_ENV, "OUTDOOR_SELFTEST_GEAR");
     }
 
     #[test]

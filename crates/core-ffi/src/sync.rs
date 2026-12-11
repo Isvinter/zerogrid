@@ -45,6 +45,9 @@ pub struct UnsyncedInfo {
     pub media: u64,
     /// Routes not sent yet; routes taken from the server do not count.
     pub routes: u64,
+    /// Gear and packing modules not at the server; all of them until they sync.
+    pub gear: u64,
+    pub modules: u64,
 }
 
 /// The snake_case serde name of a unit variant of the core; the one place
@@ -97,6 +100,8 @@ impl From<Unsynced> for UnsyncedInfo {
             tours: unsynced.tours,
             media: unsynced.media,
             routes: unsynced.routes,
+            gear: unsynced.gear,
+            modules: unsynced.modules,
         }
     }
 }

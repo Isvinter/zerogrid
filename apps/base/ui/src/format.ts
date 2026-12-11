@@ -3,6 +3,8 @@ import type { TrackStats } from "./api";
 import { currentLocale, t, type MessageKey } from "./i18n";
 import { localDay } from "./tour-filter";
 
+export { weight } from "./gear-logic";
+
 const number = (value: number, digits: number): string =>
   value.toLocaleString(currentLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
