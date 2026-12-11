@@ -837,6 +837,12 @@ export const de = {
   "dialog.images": "Fotos",
 
   "error.storage": "Datenbankfehler",
+  "error.pack_name_empty": "Bitte einen Namen eingeben.",
+  "error.pack_name_long": "Der Name ist zu lang (höchstens 80 Zeichen).",
+  "error.pack_weight": "Das Gewicht muss zwischen 1 g und 100 kg liegen.",
+  "error.pack_count": "Die Anzahl muss zwischen 1 und 99 liegen.",
+  "error.pack_elevation": "Die Höhe muss zwischen 1 m und 9000 m liegen.",
+  "error.pack_too_many": "Ein Modul fasst höchstens 1000 Gegenstände.",
   "error.gpx": "Die GPX-Datei kann nicht gelesen werden",
   "error.track": "Aktion in diesem Zustand nicht möglich",
   "error.location": "Positionsquelle kann nicht gestartet werden",

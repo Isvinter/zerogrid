@@ -6550,6 +6550,7 @@ dependencies = [
  "core-gpx",
  "core-location",
  "core-maps",
+ "core-pack",
  "core-routing",
  "core-share",
  "core-stats",
