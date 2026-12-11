@@ -13,6 +13,7 @@ pub mod items;
 pub mod library;
 mod limiter;
 pub mod ops;
+mod waiters;
 
 pub use config::{Config, ConfigError, KeyError, new_key};
 pub use http::serve;

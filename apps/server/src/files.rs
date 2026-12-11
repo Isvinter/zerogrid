@@ -281,7 +281,8 @@ impl Files {
     }
 
     /// Checks size and SHA-256, moves the file in place, bumps the numbers of the items that name it.
-    pub fn commit(&self, caller: &Caller, sha: [u8; 32], now_ms: i64) -> Result<(), FilesError> {
+    /// `true` if items got a new number, so the caller's devices have news.
+    pub fn commit(&self, caller: &Caller, sha: [u8; 32], now_ms: i64) -> Result<bool, FilesError> {
         let user = caller.user.id;
         if !allowed(caller, user, Access::Write) {
             return Err(FilesError::Forbidden);
@@ -292,7 +293,7 @@ impl Files {
         let size = {
             let conn = self.db.lock();
             if complete_size(&conn, user, &hex)?.is_some() {
-                return Ok(());
+                return Ok(false);
             }
             incoming_size(&conn, user, &hex)?.ok_or(FilesError::NotFound)?
         };
@@ -332,7 +333,7 @@ impl Files {
         let mut conn = self.db.lock();
         if complete_size(&conn, user, &hex)?.is_some() {
             // Another device committed the same upload meanwhile.
-            return Ok(());
+            return Ok(false);
         }
         if incoming_size(&conn, user, &hex)? != Some(size) {
             return Err(FilesError::NotFound);
@@ -365,6 +366,7 @@ impl Files {
             )?
             .query_map(params![user, hex], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let renumbered = !naming.is_empty();
         for id in naming {
             let seq = next_seq(&tx, user)?;
             tx.execute(
@@ -373,7 +375,7 @@ impl Files {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(renumbered)
     }
 
     /// Runs `hook` once in the next `commit`, after the file was checked and

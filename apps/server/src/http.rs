@@ -39,6 +39,7 @@ use crate::files::Files;
 use crate::items::Items;
 use crate::library::{Library, LibraryError};
 use crate::limiter::Limiter;
+use crate::waiters::Waiters;
 use crate::{http_accounts, http_sync};
 
 const MAX_CONNECTIONS: usize = 64;
@@ -157,6 +158,8 @@ pub(crate) struct App {
     pub(crate) items: Option<Arc<Items>>,
     pub(crate) files: Option<Arc<Files>>,
     pub(crate) limiter: Arc<Limiter>,
+    /// Requests for changes that wait for something new.
+    pub(crate) waiters: Waiters,
     key_hash: [u8; 32],
     log: Log,
     pub(crate) body_idle: Duration,
@@ -175,6 +178,7 @@ impl App {
             items: stores.as_ref().map(|s| s.items.clone()),
             files: stores.map(|s| s.files),
             limiter: Arc::new(Limiter::new()),
+            waiters: Waiters::default(),
             key_hash,
             log,
             body_idle: Timeouts::default().body_idle,

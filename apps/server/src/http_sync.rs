@@ -5,6 +5,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -146,19 +147,40 @@ struct Since {
     since: i64,
     #[serde(default)]
     limit: usize,
+    /// Seconds to wait for something new if there is nothing; 0 answers at once.
+    #[serde(default)]
+    wait: u64,
 }
 
+/// The longest `wait`; more is taken as this.
+const MAX_WAIT_SECS: u64 = 30;
+
+/// With `wait`, an empty answer waits until a push or commit wakes the
+/// caller's account or the time is up, then looks once more. While it waits
+/// it holds neither the database nor a blocking thread.
 async fn changes(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
     query: Result<Query<Since>, QueryRejection>,
 ) -> Answer {
     let items = items_of(&app)?;
-    let Ok(Query(Since { since, limit })) = query else {
+    let Ok(Query(Since { since, limit, wait })) = query else {
         return Ok(bad_request());
     };
-    let changes =
-        blocking(move || items.changes(&caller, since, limit).map_err(Failed::from)).await?;
+    // Registered before looking, so nothing that arrives meanwhile is missed.
+    let changed = (wait > 0).then(|| app.waiters.changed(caller.user.id));
+    let read = move || {
+        let (items, caller) = (items.clone(), caller.clone());
+        blocking(move || items.changes(&caller, since, limit).map_err(Failed::from))
+    };
+    let mut changes = read().await?;
+    if let Some(changed) = changed
+        && changes.items.is_empty()
+    {
+        let wait = Duration::from_secs(wait.min(MAX_WAIT_SECS));
+        let _ = tokio::time::timeout(wait, changed).await;
+        changes = read().await?;
+    }
     Ok(ok_json(&changes)?)
 }
 
@@ -170,14 +192,16 @@ async fn push(
 ) -> Answer {
     let items = items_of(&app)?;
     let request: PushItems = json_body_up_to(&app, &headers, body, MAX_PUSH_BYTES).await?;
-    let results = blocking(move || {
+    let pushed = blocking(move || {
         items
             .push(&caller, &request.items, now_ms())
-            .map(|pushed| pushed.outcomes)
             .map_err(Failed::from)
     })
     .await?;
-    Ok(ok_json(&PushResult { results })?)
+    app.waiters.wake(pushed.touched);
+    Ok(ok_json(&PushResult {
+        results: pushed.outcomes,
+    })?)
 }
 
 async fn begin(
@@ -243,7 +267,10 @@ async fn commit(
 ) -> Answer {
     let files = files_of(&app)?;
     let sha = sha_of(path)?;
-    blocking(move || files.commit(&caller, sha, now_ms())).await?;
+    let user = caller.user.id;
+    if blocking(move || files.commit(&caller, sha, now_ms())).await? {
+        app.waiters.wake([user]);
+    }
     Ok(no_content()?)
 }
 
