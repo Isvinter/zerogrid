@@ -271,6 +271,29 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     -- Device knowledge, never synchronised: the stamp of the last check of the section values.
     ALTER TABLE tracks ADD COLUMN sections_checked INTEGER;
     ",
+    // 14: gear, modules and packing lists
+    "
+    CREATE TABLE gear (
+        id BLOB PRIMARY KEY NOT NULL, owner BLOB, name TEXT NOT NULL, category TEXT NOT NULL,
+        weight_g INTEGER, worn INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX gear_owner ON gear (owner);
+    -- Conditions and gear of a module as JSON (`core_pack::ModuleData`).
+    CREATE TABLE pack_modules (
+        id BLOB PRIMARY KEY NOT NULL, owner BLOB, name TEXT NOT NULL, data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX pack_modules_owner ON pack_modules (owner);
+    -- At most one packing list per route; its id is derived from the route's. Filled from milestone 2 on.
+    CREATE TABLE pack_lists (
+        id BLOB PRIMARY KEY NOT NULL, route_id BLOB NOT NULL UNIQUE, owner BLOB, data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {

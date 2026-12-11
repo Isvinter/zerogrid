@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Debug;
 
 use core_storage::{
-    AccountRow, DeviceRow, FlightFields, FlightRow, MediaKind, MediaSource, NewMedia, OwnedCounts,
-    RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia, SyncRoute,
-    SyncTrack, SyncedRoute, TrackState, UploadRow,
+    AccountRow, DeviceRow, FlightFields, FlightRow, GearFields, MediaKind, MediaSource, NewMedia,
+    OwnedCounts, RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia,
+    SyncRoute, SyncTrack, SyncedRoute, TrackState, UploadRow,
 };
 use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
@@ -1261,4 +1261,85 @@ fn routes_of_another_owner_do_not_sync() {
         assert!(matches!(plan, Err(StorageError::NoOwner)), "{plan:?}");
     }
     assert_eq!(snapshot(&mut db, Scope::Owner(alex()), &a), before);
+}
+
+fn rain_jacket() -> GearFields<'static> {
+    GearFields {
+        name: "Regenjacke",
+        category: "clothing",
+        weight_g: Some(310),
+        worn: false,
+    }
+}
+
+#[test]
+fn claim_unowned_takes_gear_and_modules() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let gear = db.save_gear(&rain_jacket(), 1).unwrap();
+    let module = db.save_module("Regen", "{}", 1).unwrap();
+    let gone = db.save_gear(&rain_jacket(), 1).unwrap();
+    db.delete_gear(gone, 2).unwrap();
+    db.with_scope(Scope::Owner(kim()), |db| {
+        db.save_gear(&rain_jacket(), 1).unwrap();
+    });
+
+    db.claim_unowned(alex()).unwrap();
+    assert!(db.list_gear().unwrap().is_empty());
+    assert!(db.list_modules().unwrap().is_empty());
+
+    db.set_scope(Scope::Owner(alex()));
+    let ids: Vec<Uuid> = db.list_gear().unwrap().iter().map(|g| g.id).collect();
+    assert_eq!(ids, [gear]);
+    let ids: Vec<Uuid> = db.list_modules().unwrap().iter().map(|m| m.id).collect();
+    assert_eq!(ids, [module]);
+    // The deleted one went along: it is no longer a tombstone of nobody.
+    assert_eq!(out(db.delete_gear(gone, 3)), "NotFound");
+    db.set_scope(Scope::Unowned);
+    assert_eq!(out(db.delete_gear(gone, 3)), "NotFound");
+    db.set_scope(Scope::Owner(kim()));
+    assert_eq!(db.list_gear().unwrap().len(), 1);
+}
+
+#[test]
+fn removing_an_account_removes_its_gear_and_modules() {
+    let mut db = Storage::open_in_memory().unwrap();
+    let unowned_gear = db.save_gear(&rain_jacket(), 1).unwrap();
+    let unowned_module = db.save_module("Regen", "{}", 1).unwrap();
+    let mut kept = Vec::new();
+    for user in [alex(), kim()] {
+        db.save_account(&account(user)).unwrap();
+        db.with_scope(Scope::Owner(user), |db| {
+            let gear = db.save_gear(&rain_jacket(), 1).unwrap();
+            let module = db.save_module("Regen", "{}", 1).unwrap();
+            let gone = db.save_gear(&rain_jacket(), 1).unwrap();
+            db.delete_gear(gone, 2).unwrap();
+            kept.push((user, gear, module));
+        });
+    }
+
+    db.set_scope(Scope::Owner(kim()));
+    db.purge_owner(alex()).unwrap();
+    assert_eq!(db.scope(), Scope::Owner(kim()));
+
+    db.set_scope(Scope::Owner(alex()));
+    assert!(db.list_gear().unwrap().is_empty());
+    assert!(db.list_modules().unwrap().is_empty());
+    // Not even a tombstone: alex's ids are unknown to everybody.
+    let (_, alex_gear, alex_module) = kept[0];
+    for scope in [Scope::Owner(alex()), Scope::Owner(kim()), Scope::Unowned] {
+        db.set_scope(scope);
+        assert_eq!(out(db.delete_gear(alex_gear, 3)), "NotFound");
+        assert_eq!(out(db.delete_module(alex_module, 3)), "NotFound");
+    }
+    db.set_scope(Scope::Owner(kim()));
+    let (_, kim_gear, kim_module) = kept[1];
+    let ids: Vec<Uuid> = db.list_gear().unwrap().iter().map(|g| g.id).collect();
+    assert_eq!(ids, [kim_gear]);
+    let ids: Vec<Uuid> = db.list_modules().unwrap().iter().map(|m| m.id).collect();
+    assert_eq!(ids, [kim_module]);
+    db.set_scope(Scope::Unowned);
+    let ids: Vec<Uuid> = db.list_gear().unwrap().iter().map(|g| g.id).collect();
+    assert_eq!(ids, [unowned_gear]);
+    let ids: Vec<Uuid> = db.list_modules().unwrap().iter().map(|m| m.id).collect();
+    assert_eq!(ids, [unowned_module]);
 }

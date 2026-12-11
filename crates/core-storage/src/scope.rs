@@ -1,6 +1,7 @@
-//! Whose entries the storage sees. Tracks, routes, recordings, paired devices
-//! and uploads carry an owner; what hangs on a track (sections, points, media,
-//! the flight of the log, answered pairs) belongs to the track's owner.
+//! Whose entries the storage sees. Tracks, routes, recordings, paired devices,
+//! uploads, gear, packing modules and packing lists carry an owner; what hangs
+//! on a track (sections, points, media, the flight of the log, answered pairs)
+//! belongs to the track's owner.
 //!
 //! Every query of these tables takes its condition from [`Scope::owns`] or
 //! [`Scope::owns_track`], the one place that turns a scope into SQL; what is
@@ -146,12 +147,15 @@ pub struct OwnedCounts {
 }
 
 /// The tables whose rows carry an owner of their own.
-const OWNED_TABLES: [&str; 5] = [
+const OWNED_TABLES: [&str; 8] = [
     "tracks",
     "routes",
     "flight_recordings",
     "transfer_devices",
     "transfer_uploads",
+    "gear",
+    "pack_modules",
+    "pack_lists",
 ];
 
 /// Sets the scope back when dropped, also on a panic.
@@ -204,8 +208,8 @@ impl Storage {
         })
     }
 
-    /// Gives every entry without owner (all five tables, deleted ones too) to
-    /// `owner`, in one transaction. Whatever the scope.
+    /// Gives every entry without owner (all tables with an owner, deleted ones
+    /// too) to `owner`, in one transaction. Whatever the scope.
     pub fn claim_unowned(&mut self, owner: Uuid) -> Result<(), StorageError> {
         let tx = crate::transaction::atomic(&mut self.conn)?;
         for table in OWNED_TABLES {
