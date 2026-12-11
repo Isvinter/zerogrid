@@ -109,11 +109,19 @@
           </fieldset>
           <div id="pack-summary" class="pack-summary">
             <p id="pack-sums" class="pack-sums"><span id="pack-weight"></span></p>
-            <p id="pack-progress" class="pack-progress"></p>
+            <div class="pack-progress-line">
+              <p id="pack-progress" class="pack-progress"></p>
+              <button id="pack-reset" type="button" data-i18n="pack.reset"></button>
+            </div>
           </div>
           <p id="pack-empty" class="gear-empty" data-i18n="pack.empty" hidden></p>
           <div id="pack-items"></div>
+          <button id="pack-add" type="button" aria-controls="pack-add-panel" aria-expanded="false" data-i18n="pack.add"></button>
+          <div id="pack-add-panel" class="pack-add-panel" hidden></div>
+          <button id="pack-removed-toggle" type="button" aria-controls="pack-removed" aria-expanded="false" hidden></button>
+          <ul id="pack-removed" class="zg-list pack-removed" hidden></ul>
         </div>
+        <button id="pack-delete" class="danger pack-delete" type="button" data-i18n="pack.delete" hidden></button>
       </div>
 
       <div class="view" id="view-tours" hidden>

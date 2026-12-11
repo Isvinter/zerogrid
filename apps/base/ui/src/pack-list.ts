@@ -11,6 +11,8 @@ import { weight } from "./format";
 import { check, make } from "./gear-form";
 import { missingShown, Steps } from "./gear-logic";
 import { t } from "./i18n";
+import { PHOTO_ICONS } from "./icons";
+import { PackAddPanel, PackRemoved, type PackItemsHost } from "./pack-list-items";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -33,6 +35,8 @@ export class PackListPage {
   /** "ohne: …" shows all names after a click, until another route opens. */
   private missingOpen = false;
   private active = false;
+  private readonly addPanel: PackAddPanel;
+  private readonly removed: PackRemoved;
   /** Answers the questions in place of the dialog (self-tests). */
   autoConfirm: ((question: string) => boolean) | null = null;
 
@@ -48,6 +52,15 @@ export class PackListPage {
   ) {
     this.steps = this.newSteps();
     $("pack-to-gear").addEventListener("click", () => this.deps.openGear());
+    const host: PackItemsHost = {
+      showError: (e) => this.deps.showError(e),
+      add: (gear, count) => this.write((route) => packList.addItem(route, gear, count)),
+      restore: (gear) => void this.write((route) => packList.restoreItem(route, gear)),
+    };
+    this.addPanel = new PackAddPanel(host);
+    this.removed = new PackRemoved(host);
+    $("pack-reset").addEventListener("click", () => void this.resetChecks());
+    $("pack-delete").addEventListener("click", () => void this.deleteList());
   }
 
   /** Reads the list of `route` and draws it; `name` stands in the head until the answer comes. `main.ts` shows the subpage. */
@@ -89,17 +102,43 @@ export class PackListPage {
     return steps;
   }
 
-  /** One write of the core for a click; its answer is drawn. */
-  private write(call: (route: string) => Promise<PackListView>): void {
+  /** One write of the core for a click; its answer is drawn. Resolves with whether the core took it. */
+  private async write(call: (route: string) => Promise<PackListView>): Promise<boolean> {
     const route = this.route;
-    if (route === null) return;
-    void this.steps.run(async () => {
+    if (route === null) return false;
+    let done = false;
+    await this.steps.run(async () => {
       try {
-        return await call(route);
+        const view = await call(route);
+        done = true;
+        return view;
       } catch (e) {
         throw new WriteFailed(e);
       }
     });
+    return done;
+  }
+
+  private ask(question: string): Promise<boolean> {
+    return this.autoConfirm ? Promise.resolve(this.autoConfirm(question)) : this.deps.confirm(question);
+  }
+
+  /** "Haken zurücksetzen": asks with the number of boxes ticked now, then takes them all off. */
+  private async resetChecks(): Promise<void> {
+    const route = this.route;
+    const packed = this.shown?.list.packed ?? 0;
+    if (route === null || packed === 0) return;
+    if (!(await this.ask(t("pack.reset.ask", { n: packed })))) return;
+    if (this.route === route) void this.write((r) => packList.resetChecks(r));
+  }
+
+  /** "Packliste entfernen": the route stays; the page then shows the list without anything chosen. */
+  private async deleteList(): Promise<void> {
+    const route = this.route;
+    if (route === null) return;
+    const name = $("pack-route").textContent ?? "";
+    if (!(await this.ask(t("pack.delete.ask", { name })))) return;
+    if (this.route === route) void this.write((r) => packList.deleteList(r));
   }
 
   private failed(raw: unknown): void {
@@ -115,6 +154,8 @@ export class PackListPage {
       const line = $("pack-unreadable");
       line.textContent = e.message;
       line.hidden = false;
+      // The list can still be removed, so the route gets a fresh one.
+      $("pack-delete").hidden = false;
       return;
     }
     this.deps.showError(e);
@@ -130,7 +171,10 @@ export class PackListPage {
     $("pack-unreadable").hidden = true;
     $("pack-intro").hidden = true;
     $("pack-body").hidden = true;
+    $("pack-delete").hidden = true;
     for (const id of ["pack-sports", "pack-length", "pack-modules", "pack-items"]) $(id).replaceChildren();
+    this.addPanel.close();
+    this.removed.reset();
   }
 
   /**
@@ -148,6 +192,7 @@ export class PackListPage {
     $("pack-unreadable").hidden = true;
     $("pack-intro").hidden = view.has_modules;
     $("pack-body").hidden = !view.has_modules;
+    $("pack-delete").hidden = !view.exists;
     if (view.has_modules) {
       const list = view.list;
       this.drawChoices(list);
@@ -156,6 +201,9 @@ export class PackListPage {
       $("pack-empty").hidden = !empty;
       $("pack-summary").hidden = empty;
       this.drawItems(list);
+      $<HTMLButtonElement>("pack-reset").disabled = list.packed === 0;
+      this.removed.show(list);
+      this.addPanel.show(view);
     }
 
     sidebar.scrollTop = scroll;
@@ -173,7 +221,7 @@ export class PackListPage {
         if (state.from_route) input.dataset.route = "";
         input.addEventListener("change", () => {
           const on = input.checked;
-          this.write((route) => packList.setSport(route, state.sport, on));
+          void this.write((route) => packList.setSport(route, state.sport, on));
         });
         return box;
       }),
@@ -188,7 +236,7 @@ export class PackListPage {
         input.value = length;
         input.checked = list.length === length;
         input.addEventListener("change", () => {
-          if (input.checked) this.write((route) => packList.setLength(route, length));
+          if (input.checked) void this.write((route) => packList.setLength(route, length));
         });
         box.append(input, make("span", "", t(`pack.length.${length}`)));
         return box;
@@ -202,7 +250,7 @@ export class PackListPage {
         input.checked = module.on;
         input.addEventListener("change", () => {
           const on = input.checked;
-          this.write((route) => packList.setModule(route, module.id, on));
+          void this.write((route) => packList.setModule(route, module.id, on));
         });
         return box;
       }),
@@ -262,7 +310,7 @@ export class PackListPage {
     input.checked = item.checked;
     input.addEventListener("change", () => {
       const checked = input.checked;
-      this.write((route) => packList.setChecked(route, item.id, checked));
+      void this.write((route) => packList.setChecked(route, item.id, checked));
     });
     const text = make("span", "zg-list-text");
     text.append(make("span", "zg-list-title", item.count > 1 ? `${item.count} × ${item.name}` : item.name));
@@ -270,7 +318,15 @@ export class PackListPage {
     if (sources.length > 0) text.append(make("span", "zg-list-facts", sources.join(", ")));
     const grams = item.weight_g === null ? t("gear.weight.none") : weight(item.weight_g * item.count);
     head.append(input, text, make("span", "zg-list-value", grams));
-    row.append(head);
+    // No question: the struck gear can be brought back below the list.
+    const remove = make("button", "icon pack-remove");
+    remove.type = "button";
+    remove.dataset.remove = item.id;
+    remove.setAttribute("aria-label", t("pack.remove"));
+    remove.title = t("pack.remove");
+    remove.innerHTML = PHOTO_ICONS.close;
+    remove.addEventListener("click", () => void this.write((route) => packList.removeItem(route, item.id)));
+    row.append(head, remove);
     return row;
   }
 }
