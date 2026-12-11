@@ -42,7 +42,18 @@ pub fn weight_of(items: &[ModuleItem], gear: &[Gear]) -> WeightSum {
     sum
 }
 
-/// Order of names in lists: case-insensitive, then by the name itself.
+/// Order of names in lists: case-insensitive with umlauts as their vowel and
+/// ß as ss, as German dictionaries sort, then by the name itself.
 pub fn sort_key(name: &str) -> (String, &str) {
-    (name.to_lowercase(), name)
+    let mut key = String::with_capacity(name.len());
+    for c in name.to_lowercase().chars() {
+        match c {
+            'ä' => key.push('a'),
+            'ö' => key.push('o'),
+            'ü' => key.push('u'),
+            'ß' => key.push_str("ss"),
+            other => key.push(other),
+        }
+    }
+    (key, name)
 }

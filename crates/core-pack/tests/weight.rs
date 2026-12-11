@@ -1,4 +1,4 @@
-use core_pack::{Category, Gear, GearInput, ModuleItem, WeightSum, weight_of};
+use core_pack::{Category, Gear, GearInput, ModuleItem, WeightSum, sort_key, weight_of};
 use uuid::Uuid;
 
 fn gear(name: &str, weight_g: Option<u32>, worn: bool) -> Gear {
@@ -88,4 +88,31 @@ fn large_sum_does_not_overflow() {
     let items: Vec<ModuleItem> = (0..1000).map(|_| item(&anvil, 99)).collect();
     let sum = weight_of(&items, &[anvil]);
     assert_eq!(sum.total_g, 9_900_000_000);
+}
+
+#[test]
+fn umlauts_sort_like_their_vowels() {
+    let mut names = [
+        "Zelt",
+        "Überschuhe",
+        "Ärmlinge",
+        "Armlinge",
+        "Socken",
+        "Öl",
+        "Straße",
+    ];
+    names.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
+    assert_eq!(
+        names,
+        [
+            "Armlinge",
+            "Ärmlinge",
+            "Öl",
+            "Socken",
+            "Straße",
+            "Überschuhe",
+            "Zelt"
+        ]
+    );
+    assert_eq!(sort_key("ÄÖÜẞ").0, "aouss");
 }
