@@ -1,6 +1,6 @@
 # Packlisten in Base und Trail
 
-Stand: 2026-12-11 · Entwurf, noch nicht vom Nutzer freigegeben
+Stand: 2026-12-11 · vom Nutzer freigegeben
 
 ## Worum es geht
 
