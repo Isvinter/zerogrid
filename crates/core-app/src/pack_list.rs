@@ -9,7 +9,7 @@
 
 use core_pack::{
     COUNT_MAX, Gear, LIST_FORMAT, ListData, Module, ModuleItem, PackError, PackList, PackSport,
-    RouteFacts, TourLength, assemble, normalize,
+    RouteFacts, TourLength, assemble, normalize, sort_key,
 };
 use core_storage::{PackListRow, Storage, StorageError};
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,65 @@ pub struct PackListView {
     pub list: PackList,
 }
 
+/// A stored packing list in the overview of an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PackListSummary {
+    pub route_id: Uuid,
+    pub route_name: String,
+    /// As in [`PackList`]; both 0 for a list that cannot be read.
+    pub packed: u32,
+    pub total: u32,
+}
+
 impl App {
+    /// The stored lists of the account whose route lives here and has its
+    /// plan, ordered by the name of the route; writes nothing. A list that
+    /// cannot be read is there with nothing packed of nothing, so that it
+    /// can be opened and deleted.
+    pub fn pack_lists(&self) -> Result<Vec<PackListSummary>, AppError> {
+        let inner = self.shared.inner();
+        let storage = &inner.storage;
+        let rows = storage.pack_lists()?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let routes = storage.list_routes()?;
+        let gear = read_gear(storage)?;
+        let modules: Vec<Module> = read_modules(storage, &gear)?
+            .into_iter()
+            .map(|view| view.module)
+            .collect();
+        let mut summaries = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some(record) = routes.iter().find(|r| r.id == row.route_id) else {
+                continue;
+            };
+            let plan = match storage.route_plan(row.route_id) {
+                Ok(plan) => plan,
+                Err(StorageError::NotFound(_)) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let (packed, total) = match read_list(&row) {
+                Ok(data) => {
+                    let facts = route_facts(&plan, &record.profile);
+                    let data = normalize(data, &facts, &modules);
+                    let list = assemble(&facts, &data, &modules, &gear);
+                    (list.packed, list.total)
+                }
+                Err(AppError::PackListUnreadable) => (0, 0),
+                Err(e) => return Err(e),
+            };
+            summaries.push(PackListSummary {
+                route_id: row.route_id,
+                route_name: record.name.clone(),
+                packed,
+                total,
+            });
+        }
+        summaries.sort_by(|a, b| sort_key(&a.route_name).cmp(&sort_key(&b.route_name)));
+        Ok(summaries)
+    }
+
     /// The list of `route` as it is now; writes nothing.
     pub fn pack_list(&self, route: Uuid) -> Result<PackListView, AppError> {
         self.pack_step(route, |_, _| Ok(()))
@@ -232,15 +290,7 @@ struct Loaded {
 impl Loaded {
     /// What is stored of the list; `None` if there is no list.
     fn stored_data(&self) -> Result<Option<ListData>, AppError> {
-        let Some(row) = &self.row else {
-            return Ok(None);
-        };
-        let data: ListData =
-            serde_json::from_str(&row.data_json).map_err(|_| AppError::PackListUnreadable)?;
-        if data.format > LIST_FORMAT {
-            return Err(AppError::PackListUnreadable);
-        }
-        Ok(Some(data))
+        self.row.as_ref().map(read_list).transpose()
     }
 
     fn assemble(&self, data: &ListData) -> PackList {
@@ -264,6 +314,17 @@ impl Loaded {
             list: self.assemble(data),
         }
     }
+}
+
+/// What is stored of a list; [`AppError::PackListUnreadable`] if it cannot
+/// be read or was written by a newer version.
+fn read_list(row: &PackListRow) -> Result<ListData, AppError> {
+    let data: ListData =
+        serde_json::from_str(&row.data_json).map_err(|_| AppError::PackListUnreadable)?;
+    if data.format > LIST_FORMAT {
+        return Err(AppError::PackListUnreadable);
+    }
+    Ok(data)
 }
 
 /// [`StorageError::NotFound`] with the id of the route if it is not a saved

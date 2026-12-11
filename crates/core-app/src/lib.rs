@@ -48,7 +48,7 @@ pub use guide::{
 };
 pub use media::{FileState, MediaDetail, MediaInput};
 pub use pack::{GearView, ModuleView, PackOverview};
-pub use pack_list::PackListView;
+pub use pack_list::{PackListSummary, PackListView};
 pub use package::{
     Elevation, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, SectionInfo, TourInfo, TourManifest,
     notes_markdown, package_path, tour_manifest,

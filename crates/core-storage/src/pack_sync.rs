@@ -5,9 +5,9 @@
 //! The `rev` the server has of such an entry is its `server_rev`; the three
 //! kinds have no files. A deleted entry that was never at the server
 //! (`server_rev = 0`) is never sent. A live packing list is sent only while
-//! its route lives here; one whose route is not here yet is stored all the
-//! same and shows once the route arrives. The rules of scopes are those of
-//! `sync`.
+//! its route lives here and is at the server; one whose route is not here
+//! yet is stored all the same and shows once the route arrives. The rules of
+//! scopes are those of `sync`.
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params, params_from_iter};
 use uuid::Uuid;
@@ -86,15 +86,26 @@ fn route_lives(alias: &str, scope: Scope) -> String {
     )
 }
 
+/// SQL condition that the route of the list of `alias` lives in `scope` and
+/// the server has it: until then the server refuses the list.
+fn route_at_server(alias: &str, scope: Scope) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM routes r
+             WHERE r.id = {alias}.route_id AND r.deleted_at IS NULL AND r.server_rev > 0
+             AND {})",
+        scope.syncs("r.owner")
+    )
+}
+
 /// The ids of the changed packing lists to send, by time: live ones only
-/// while their route lives here.
+/// while their route lives here and is at the server.
 pub(crate) fn changed_lists(scope: Scope) -> String {
     format!(
         "SELECT l.id FROM pack_lists l
          WHERE {} AND (l.deleted_at IS NOT NULL OR {}) AND {} AND {}
          ORDER BY l.updated_at, l.id",
         to_send("l"),
-        route_lives("l", scope),
+        route_at_server("l", scope),
         scope.syncs("l.owner"),
         not_hopeless("l")
     )

@@ -591,3 +591,116 @@ fn lists_are_per_account() {
     assert!(view.exists);
     assert_eq!(view.list.length, TourLength::MultiDay);
 }
+
+fn save_named_route(dir: &Path, name: &str, plan_json: &str) -> Uuid {
+    storage(dir)
+        .save_route(name, "mtb", 1000.0, None, plan_json, 1)
+        .unwrap()
+}
+
+/// `(route, name, packed, total)` of every list of the overview.
+fn overview(app: &App) -> Vec<(Uuid, String, u32, u32)> {
+    app.pack_lists()
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.route_id, s.route_name, s.packed, s.total))
+        .collect()
+}
+
+#[test]
+fn the_overview_names_stored_lists_with_their_state() {
+    let (app, dir) = new_app("overview");
+    let jacket = gear(&app, "Jacke", Category::Clothing);
+    let lamp = gear(&app, "Lampe", Category::Tech);
+    module(&app, "Immer", Conditions::default(), &[jacket, lamp]);
+    let zugspitze = save_named_route(&dir, "Zugspitze", &plan(&["mtb"], None));
+    let oetztal = save_named_route(&dir, "Ötztal", &plan(&["hike"], None));
+    let without = save_named_route(&dir, "Alpsee", &plan(&["mtb"], None));
+    let no_plan = save_named_route(&dir, "Bodensee", "");
+    storage(&dir).put_pack_list(no_plan, "{}", 1).unwrap();
+    app.set_pack_checked(zugspitze, jacket, true).unwrap();
+    app.set_pack_length(oetztal, TourLength::MultiDay).unwrap();
+    app.pack_list(without).unwrap();
+
+    let expected = |route: Uuid| {
+        let view = app.pack_list(route).unwrap();
+        (route, view.route_name, view.list.packed, view.list.total)
+    };
+    assert_eq!(overview(&app), [expected(oetztal), expected(zugspitze)]);
+    assert_eq!(overview(&app)[1].2, 1);
+    assert_eq!(overview(&app)[1].3, 2);
+    assert_eq!(overview(&app)[0].1, "Ötztal");
+
+    // A deleted list or route leaves the overview.
+    app.delete_pack_list(zugspitze).unwrap();
+    assert_eq!(overview(&app), [expected(oetztal)]);
+    storage(&dir).delete_route(oetztal, 2).unwrap();
+    assert!(overview(&app).is_empty());
+}
+
+#[test]
+fn the_overview_is_per_account() {
+    let (app, dir) = new_app("overview-per-account");
+    add_account(&dir, alex());
+    add_account(&dir, kim());
+    let mut store = storage(&dir);
+    store.set_scope(Scope::Owner(alex()));
+    let route = store
+        .save_route("Runde", "mtb", 1000.0, None, &plan(&["mtb"], None), 1)
+        .unwrap();
+    drop(store);
+
+    switch(&app, alex());
+    app.set_pack_length(route, TourLength::MultiDay).unwrap();
+    assert_eq!(overview(&app).len(), 1);
+
+    switch(&app, kim());
+    assert!(overview(&app).is_empty());
+
+    switch(&app, alex());
+    assert_eq!(overview(&app)[0].0, route);
+}
+
+#[test]
+fn the_overview_writes_nothing() {
+    let (app, dir) = new_app("overview-writes-nothing");
+    let jacket = gear(&app, "Jacke", Category::Clothing);
+    module(&app, "Immer", Conditions::default(), &[jacket]);
+    let route = save_route(&dir, "mtb", &plan(&["mtb"], None));
+    // Stored as an older step left it: not normalised, so a step would write.
+    storage(&dir)
+        .put_pack_list(route, r#"{"format":1,"checked":[]}"#, 1)
+        .unwrap();
+    let before = row(&dir, route).unwrap();
+    let route_before = route_rev(&dir, route);
+
+    assert_eq!(overview(&app), [(route, "Runde".into(), 0, 1)]);
+    assert_eq!(row(&dir, route).unwrap(), before);
+    assert_eq!(route_rev(&dir, route), route_before);
+}
+
+#[test]
+fn an_unreadable_list_is_in_the_overview() {
+    let (app, dir) = new_app("overview-unreadable");
+    let jacket = gear(&app, "Jacke", Category::Clothing);
+    module(&app, "Immer", Conditions::default(), &[jacket]);
+    let broken = save_named_route(&dir, "A kaputt", &plan(&["mtb"], None));
+    let newer = save_named_route(&dir, "B neuer", &plan(&["mtb"], None));
+    storage(&dir).put_pack_list(broken, "{", 1).unwrap();
+    storage(&dir)
+        .put_pack_list(newer, r#"{"format":2}"#, 1)
+        .unwrap();
+
+    assert_eq!(
+        overview(&app),
+        [
+            (broken, "A kaputt".into(), 0, 0),
+            (newer, "B neuer".into(), 0, 0)
+        ]
+    );
+    // It can be opened (and refuses) and removed.
+    let error = app.pack_list(broken).unwrap_err();
+    assert!(matches!(error, AppError::PackListUnreadable), "{error:?}");
+    app.delete_pack_list(broken).unwrap();
+    assert_eq!(overview(&app), [(newer, "B neuer".into(), 0, 0)]);
+}

@@ -279,6 +279,47 @@ fn both_devices_start_a_list_for_the_same_route() {
 }
 
 #[test]
+fn a_list_removed_before_it_was_sent_takes_the_other_devices_list() {
+    let world = World::new("pack-removed-unsent");
+    let jacket = add_gear(&world.a, "Regenjacke", Category::Clothing, 310);
+    let tent = add_gear(&world.a, "Zelt", Category::Overnight, 1200);
+    world
+        .a
+        .add_module(module_input("Regen", &[jacket, tent]))
+        .unwrap();
+    let route = save_route(&world.a, "Runde");
+    world.round(&world.a);
+    world.round(&world.b);
+
+    // Both start the list without a round; `b` sends its list, `a` removes
+    // its own before it was ever at the server.
+    world.a.set_pack_checked(route, jacket, true).unwrap();
+    world.b.set_pack_checked(route, tent, true).unwrap();
+    world.round(&world.b);
+    later();
+    let view = world.a.delete_pack_list(route).unwrap();
+    assert!(!view.exists);
+    world.round(&world.a);
+
+    assert_same(&world, route);
+    let view = world.a.pack_list(route).unwrap();
+    assert!(view.exists);
+    assert_eq!(items(&view), [(jacket, false), (tent, true)]);
+    for storage in [world.a_storage(), world.b_storage()] {
+        let backlog = storage.sync_backlog().unwrap();
+        assert_eq!((backlog.entries, backlog.problems), (0, 0), "{backlog:?}");
+    }
+    assert_nothing_unsynced(&world.a);
+    assert_nothing_unsynced(&world.b);
+    // Further rounds send nothing.
+    for _ in 0..2 {
+        assert_eq!(world.round(&world.a).pushed, 0);
+        assert_eq!(world.round(&world.b).pushed, 0);
+    }
+    assert_same(&world, route);
+}
+
+#[test]
 fn a_list_arrives_before_its_route() {
     let world = World::new("pack-list-first");
     let lamp = add_gear(&world.a, "Stirnlampe", Category::Tech, 80);
