@@ -184,7 +184,17 @@ export class GearModules {
     };
     manual.input.addEventListener("change", applyManual);
     applyManual();
-    when.append(sports, field(t("gear.module.duration"), duration), eleField, manual.box);
+    // Without any condition the module is part of every list: say so, since it is easy to leave the fields empty.
+    const always = make("p", "hint", t("gear.module.always"));
+    always.id = "module-always";
+    const applyAlways = () => {
+      const none = ![...sportBoxes.values()].some((box) => box.checked) && duration.value === "any" && ele.value.trim() === "";
+      always.hidden = manual.input.checked || !none;
+    };
+    when.addEventListener("change", applyAlways);
+    when.addEventListener("input", applyAlways);
+    applyAlways();
+    when.append(sports, field(t("gear.module.duration"), duration), eleField, manual.box, always);
 
     // The gear by category: a box each, and its count once ticked.
     const picks = make("div", "gear-picks");

@@ -995,6 +995,7 @@ export const de = {
   "gear.module.ele.unit": "m",
   "gear.module.ele.any": "egal",
   "gear.module.manual": "nur von Hand anhaken",
+  "gear.module.always": "Ohne Bedingung ist das Modul in jeder Packliste dabei.",
   "gear.module.gear": "Ausrüstung",
   "gear.module.count": "Anzahl von {name}",
   "gear.module.delete.confirm": "Modul ‚{name}‘ löschen? Die Gegenstände bleiben in der Ausrüstung.",

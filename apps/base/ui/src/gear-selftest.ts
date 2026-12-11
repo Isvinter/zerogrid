@@ -229,7 +229,10 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
       const before = { add_disabled: el<HTMLButtonElement>("module-add").disabled, need_gear: shown("module-need-gear") };
       clickElement(el("module-add"));
       typeInto(el<HTMLInputElement>("module-name"), "MTB");
+      // Without a condition the form says that the module is always part of a list.
+      const always = { empty: shown("module-always"), sport: true };
       clickElement(el("module-sport-mtb"));
+      always.sport = shown("module-always");
       pickGear(ids.Regenjacke!);
       pickGear(ids.Helm!);
       pickGear(ids.Schlauch!, "2");
@@ -243,9 +246,11 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
         !before.add_disabled &&
         !before.need_gear &&
         openAfterEscape &&
+        always.empty &&
+        !always.sport &&
         facts.join() === [t("gear.sport.mtb"), t("gear.modules.pieces", { count: 3 }), "610 g"].join() &&
         row?.facts[1] === t("gear.modules.missing", { names: "Schlauch" });
-      return right || { before, openAfterEscape, row };
+      return right || { before, openAfterEscape, always, row };
     });
 
     await run("gear_module_manual", async () => {
@@ -253,6 +258,7 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
       typeInto(el<HTMLInputElement>("module-name"), "Kälte");
       clickElement(el("module-manual"));
       const locked = {
+        always: shown("module-always"),
         sports: all<HTMLInputElement>("#module-form input[id^='module-sport-']").map((box) => box.disabled),
         duration: el<HTMLSelectElement>("module-duration").disabled,
         elevation: el<HTMLInputElement>("module-ele").disabled,
@@ -267,6 +273,7 @@ export async function gearSelfTest(gear: GearView): Promise<void> {
         locked.sports.every(Boolean) &&
         locked.duration &&
         locked.elevation &&
+        !locked.always &&
         row?.facts[0]?.split(" · ")[0] === t("gear.condition.manual") &&
         jacket?.facts.join() === t("gear.fact.modules", { count: 2 });
       return right || { locked, row, jacket };
