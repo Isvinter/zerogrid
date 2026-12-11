@@ -12,6 +12,8 @@ export const de = {
   "nav.tours": "Touren",
   "nav.stats": "Statistik",
   "nav.gear": "Ausrüstung",
+  // In the rail where "Ausrüstung" does not fit; Trail's tab with gear and modules has the same name.
+  "nav.gear.short": "Packen",
   "nav.maps": "Karten",
   "nav.settings": "Einstellungen",
   "nav.settings.short": "Einstell.",

@@ -41,6 +41,9 @@
  *    and the IGC files of the folder, go through "Statistik" with real mouse
  *    events (periods, measure, records, the tab "Flüge" with the start value)
  *    and compare with "Touren", report, exit, see stats-selftest.ts.
+ *  - OUTDOOR_SELFTEST_GEAR=1: go through "Ausrüstung" with real mouse events
+ *    and typed input (items, modules, input errors, deleting), report, exit,
+ *    see gear-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, report, exit, see flightmap-selftest.ts.
@@ -69,6 +72,8 @@ import { syncSelfTest, type SyncSelftestSetup } from "./sync-selftest";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
 import { statsSelfTest } from "./stats-selftest";
+import { gearSelfTest } from "./gear-selftest";
+import type { GearView } from "./gear-view";
 import type { AirspacePanel } from "./airspace";
 import type { RegionsPanel } from "./regions";
 import { t, type MessageKey } from "./i18n";
@@ -3117,10 +3122,12 @@ async function snapshot(
  * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
  * one of the list, open; `tour-sections` with its tab "Abschnitte"), `region` (the first row of "Meine Karten" selected),
  * `region-menu` (and its "⋯" open), `route` (the first saved route selected),
- * `pair` (the dialog "Gerät verbinden") or `stats-flights` (the statistics on
- * the tab "Flüge"); the statistics go back with "‹" to the latest year with
- * bars. A suffix `/light`, `/base` or `/oled` draws the page in
- * that theme (Base itself always uses `base`), e.g. `stats/light`.
+ * `pair` (the dialog "Gerät verbinden"), `stats-flights` (the statistics on
+ * the tab "Flüge"; the statistics go back with "‹" to the latest year with
+ * bars), `gear` or `gear-modules` ("Ausrüstung" on the tab "Gegenstände" or
+ * "Module") or `gear-module-form` (there the first module open, else a new
+ * one). A suffix `/light`, `/base` or `/oled` draws the page in that theme
+ * (Base itself always uses `base`), e.g. `stats/light`.
  */
 async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> {
   const el = (id: string) => document.getElementById(id) as HTMLElement;
@@ -3164,6 +3171,16 @@ async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> 
       const before = el("stats-tiles").firstElementChild;
       clickElement(prev);
       await until("year before", () => el("stats-tiles").firstElementChild !== before);
+    }
+  } else if (what === "gear" || what === "gear-modules" || what === "gear-module-form") {
+    await openView("gear");
+    if (what !== "gear") clickElement(el("gear-tab-modules"));
+    const list = what === "gear" ? "#gear-list li" : "#module-list li";
+    const empty = what === "gear" ? "gear-empty" : "modules-empty";
+    await until("gear shown", () => document.querySelector(list) !== null || !el(empty).hidden);
+    if (what === "gear-module-form") {
+      const head = document.querySelector<HTMLElement>("#module-list .zg-list-head");
+      clickElement(head ?? el("module-add"));
     }
   } else {
     await openSection(what as Section);
@@ -3823,7 +3840,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.sidebar = sidebar;
     const label = (id: string) => el(id).querySelector<HTMLElement>(".rail-label");
     report.rail_labels = VIEWS.map((v) => label(`rail-${v}`)?.textContent ?? "");
-    // Each name on one line, whole: "Einstellungen" is shortened where it would not fit.
+    // Each name on one line, whole: "Einstellungen" and "Ausrüstung" are shortened where they would not fit.
     report.rail_labels_fit = VIEWS.every((v) => {
       const box = label(`rail-${v}`);
       return box !== null && box.scrollWidth <= box.clientWidth;
@@ -3845,8 +3862,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "stats", "maps", "maps-regions", "maps-build", "maps-airspace", "settings", "connections",
-      "speech", "advanced", "about",
+      "plan", "tours", "stats", "gear", "maps", "maps-regions", "maps-build", "maps-airspace", "settings",
+      "connections", "speech", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
@@ -3972,8 +3989,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.ok =
       report.start_view === "tours" &&
       report.start_view_after_old_key === "tours" &&
-      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Karten", "Einstellungen"]) ||
-        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Karten", "Einstell."])) &&
+      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Ausrüstung", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Packen", "Karten", "Einstell."])) &&
       report.rail_labels_fit === true &&
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&
@@ -6124,6 +6141,7 @@ export async function runDiagnostics(
   regions: RegionsPanel,
   airspace: AirspacePanel,
   publish: PublishPanel,
+  gear: GearView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6137,6 +6155,7 @@ export async function runDiagnostics(
   if (flights) return flightSelfTest(view, toursPanel, flightLog, flights);
   const stats = await invoke<string | null>("selftest_stats");
   if (stats) return statsSelfTest(toursPanel, stats);
+  if (await invoke<boolean>("selftest_gear")) return gearSelfTest(gear);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

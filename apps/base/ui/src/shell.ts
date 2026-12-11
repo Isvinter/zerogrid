@@ -52,9 +52,11 @@ export class Shell {
       button.setAttribute("aria-label", t(`nav.${view}`));
       button.addEventListener("click", () => this.show(view));
     }
-    // "Einstellungen" in full where it fits under its icon, else shortened.
-    const settings = this.label(this.button("settings"));
-    if (settings.scrollWidth > settings.clientWidth) settings.textContent = t("nav.settings.short");
+    // "Einstellungen" and "Ausrüstung" in full where they fit under their icon, else shortened.
+    for (const view of ["settings", "gear"] as const) {
+      const label = this.label(this.button(view));
+      if (label.scrollWidth > label.clientWidth) label.textContent = t(`nav.${view}.short`);
+    }
     const account = this.accountButton();
     account.innerHTML = `${icon("account", 20)}<span class="rail-label"></span>`;
     account.addEventListener("click", onAccount);
