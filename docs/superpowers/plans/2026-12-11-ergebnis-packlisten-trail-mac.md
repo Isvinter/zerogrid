@@ -54,8 +54,13 @@ Alle in `apps/trail/ZeroGridTrailUITests/PackUITests.swift`, nur am Test:
 
 1. **Update und Schema.** Bestanden.
 2. **Fünf Reiter.** Bestanden.
-3. **Erster Abgleich.** Offen.
-4. **Leeres Konto.** Offen.
+3. **Erster Abgleich.** Bestanden.
+4. **Leeres Konto.** Bestanden, im Simulator (iPhone 17, iOS 27.2) mit dem Testkonto `kim` am
+   Server, nicht am iPhone (dort hätte der Kontowechsel die Touren vom Gerät gelöscht). Ein
+   Wegwerf-UI-Test (nicht im Branch) meldete sich mit Anmeldename und Passwort an und machte
+   Bildschirmfotos: Der Reiter erklärt, dass zuerst Gegenstände und Module nötig sind; „Module“
+   hat „Modul hinzufügen“ gesperrt, „Lege zuerst Gegenstände an.“ und „Zur Ausrüstung“;
+   „Ausrüstung“ zeigt „Noch keine Ausrüstung …“. Keine Seite ist leer.
 5. **Gegenstand und Modul anlegen.** Offen.
 6. **Tastatur über den Feldern.** Offen.
 7. **Packliste an einer Route.** Offen.
@@ -68,7 +73,17 @@ Alle in `apps/trail/ZeroGridTrailUITests/PackUITests.swift`, nur am Test:
 14. **Gelöscht auf dem anderen Gerät.** Offen.
 15. **Route verschwindet.** Offen.
 16. **Ohne Netz.** Offen.
-17. **Konto wechseln.** Offen.
+17. **Konto wechseln.** Bestanden, im Simulator mit `kim` (wie Prüfung 4). Für `kim` legte der
+    Test zwei Gegenstände, ein Modul und an einer Route eine Packliste mit einem Haken an und
+    glich ab. Ein frisch gestartetes Trail holte nach der Anmeldung alles vom Server (Reiter:
+    Liste „1 von 1“, Ausrüstung 2). Danach „Abmelden“:
+    - **„Behalten“:** Das iPhone bleibt an `kim` gebunden („Nicht mehr mit dem Server verbunden …
+      Hier lässt sich nur dieses Konto wieder anmelden.“); Liste und Ausrüstung bleiben im
+      Reiter stehen, wie die Touren. Das ist so gewollt und kein Kontowechsel.
+    - **„Vom iPhone löschen“** (der Weg zu einem anderen Konto): Schon das erste Bild des Reiters
+      direkt danach zeigt nichts mehr von `kim` („Noch keine Packliste“, Ausrüstung 0, der
+      Hinweis für ein leeres Konto); Ausrüstung und Module sind leer, „Modul hinzufügen“
+      gesperrt.
 
 ## Für die nächste Überarbeitung von Trail
 
@@ -81,5 +96,5 @@ Wunsch aus dem Gerätetest, unabhängig von den Packlisten (gilt für alle Reite
 
 ## Offen
 
-- Die Prüfliste am Gerät.
+- Die Prüfpunkte am Gerät, die noch „Offen“ sind.
 - `MediaEditUITests.testInsertImageFromLibrary` wackelt gelegentlich beim Aufbau.
