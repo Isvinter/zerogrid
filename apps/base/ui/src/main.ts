@@ -966,6 +966,13 @@ async function start(): Promise<void> {
   await events.onSyncRoutes((routes) => {
     // The panel handles them one after the other, and "Speichern" waits for them.
     void route.synced(routes);
+    // The sports of the open route may have changed, or it is gone.
+    packPage.routesSynced(routes);
+  });
+  // Only what is in sight reads again; the rest reads when it comes into sight.
+  await events.onSyncPack(() => {
+    if (parentOf(shell.current()) === "gear") void gear.refresh();
+    packPage.synced();
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
   await events.onStatsChanged(() => void stats.refresh());

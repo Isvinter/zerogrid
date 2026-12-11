@@ -5,7 +5,8 @@
 //! second app of the kind Trail in a folder of its own, which the page drives
 //! through `selftest_peer`. It changes tours and saves routes, and with the
 //! access of that app it sends and deletes flight recordings at the server as
-//! Sky does (Trail itself leaves flights alone).
+//! Sky does (Trail itself leaves flights alone). It also makes gear and a
+//! packing module and ticks the packing list of a route.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -17,6 +18,7 @@ use core_app::{
     App, AppKind, AppListener, LegSpec, MediaInput, PlanRequest, RecordingStatus, SignIn,
     flight_id_of, recording_id,
 };
+use core_pack::{Category, Conditions, GearInput, ModuleInput, ModuleItem};
 use core_routing::{LatLon, Profile};
 use core_storage::{MediaKind, MediaSource, Storage};
 use core_sync::content::RecordingData;
@@ -488,6 +490,29 @@ pub enum PeerRequest {
         id: Uuid,
         fields: serde_json::Map<String, serde_json::Value>,
     },
+    /// A new piece of gear without a weight; answers its id.
+    AddGear {
+        name: String,
+    },
+    DeleteGear {
+        gear: Uuid,
+    },
+    /// A new module without conditions (part of every list) with one of
+    /// each of `gear`; answers its id.
+    AddModule {
+        name: String,
+        gear: Vec<Uuid>,
+    },
+    /// Ticks `gear` in the packing list of `route`, or takes the tick off.
+    PackChecked {
+        route: Uuid,
+        gear: Uuid,
+        checked: bool,
+    },
+    /// The gear ticked in the packing list of `route`.
+    PackTicks {
+        route: Uuid,
+    },
 }
 
 #[derive(Serialize)]
@@ -522,6 +547,13 @@ pub enum PeerAnswer {
     /// `None`: the server has no such entry.
     Item {
         item: Option<PeerItem>,
+    },
+    /// A piece of gear or a module the peer made.
+    Made {
+        id: Uuid,
+    },
+    Ticks {
+        ticked: Vec<Uuid>,
     },
 }
 
@@ -835,6 +867,47 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
                 change_peer_flight(&handle.state::<Peer>().client()?, id, fields)?;
                 Ok(PeerAnswer::Done)
             }
+            PeerRequest::AddGear { name } => Ok(PeerAnswer::Made {
+                id: peer.add_gear(GearInput {
+                    name,
+                    category: Category::Other,
+                    weight_g: None,
+                    worn: false,
+                })?,
+            }),
+            PeerRequest::DeleteGear { gear } => {
+                peer.delete_gear(gear)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::AddModule { name, gear } => Ok(PeerAnswer::Made {
+                id: peer.add_module(ModuleInput {
+                    name,
+                    conditions: Conditions::default(),
+                    items: gear
+                        .into_iter()
+                        .map(|gear| ModuleItem { gear, count: 1 })
+                        .collect(),
+                })?,
+            }),
+            PeerRequest::PackChecked {
+                route,
+                gear,
+                checked,
+            } => {
+                peer.set_pack_checked(route, gear, checked)?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::PackTicks { route } => Ok(PeerAnswer::Ticks {
+                ticked: peer
+                    .pack_list(route)?
+                    .list
+                    .groups
+                    .iter()
+                    .flat_map(|group| &group.items)
+                    .filter(|item| item.checked)
+                    .map(|item| item.id)
+                    .collect(),
+            }),
         }
     })
     .await

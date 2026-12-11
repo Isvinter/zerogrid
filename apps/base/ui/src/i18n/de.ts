@@ -558,6 +558,8 @@ export const de = {
   "account.remove.gear.many": "{n} Gegenstände",
   "account.remove.modules.one": "{n} Modul",
   "account.remove.modules.many": "{n} Module",
+  "account.remove.lists.one": "{n} Packliste",
+  "account.remove.lists.many": "{n} Packlisten",
   "account.remove.yes": "Entfernen",
 
   "sync.now": "Jetzt abgleichen",

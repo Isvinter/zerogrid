@@ -65,7 +65,12 @@ type PeerRequest =
   | { op: "send_recording"; file: string }
   | { op: "delete_recording"; recording: string }
   | { op: "server_item"; id: string }
-  | { op: "change_flight"; id: string; fields: Record<string, string> };
+  | { op: "change_flight"; id: string; fields: Record<string, string> }
+  | { op: "add_gear"; name: string }
+  | { op: "delete_gear"; gear: string }
+  | { op: "add_module"; name: string; gear: string[] }
+  | { op: "pack_checked"; route: string; gear: string; checked: boolean }
+  | { op: "pack_ticks"; route: string };
 
 /** An entry as the server has it. */
 interface PeerItem {
@@ -87,6 +92,11 @@ const serverItem = async (id: string) => (await peer<{ item: PeerItem | null }>(
 /** Saves a straight route at the second device; a new one if `route` is `null`. */
 const peerSaveRoute = (route: string | null, name: string, waypoints: LatLon[]) =>
   peer<{ id: string; distance_m: number }>({ op: "save_route", route, name, waypoints });
+
+/** Makes a piece of gear (without weight) at the second device. */
+const peerAddGear = async (name: string) => (await peer<{ id: string }>({ op: "add_gear", name })).id;
+/** The gear ticked in the packing list of `route` at the second device. */
+const peerTicks = async (route: string) => (await peer<{ ticked: string[] }>({ op: "pack_ticks", route })).ticked;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -168,7 +178,8 @@ export async function syncSelfTest(
     // One and two of each, as the page writes them.
     await run("count_texts", async () => {
       const backlog = (n: number) => syncBacklogText({ entries: n, uploads: n, downloads: n, elsewhere: n, problems: n });
-      const warning = (n: number) => unsyncedWarning({ tours: n, media: n, routes: n, flights: n, gear: n, modules: n });
+      const warning = (n: number) =>
+        unsyncedWarning({ tours: n, media: n, routes: n, flights: n, gear: n, modules: n, lists: n });
       return (
         backlog(1) ===
           "1 Änderung wird hochgeladen · 1 Datei wird hochgeladen · 1 Datei wird noch geholt · " +
@@ -179,10 +190,10 @@ export async function syncSelfTest(
             "2 Dateien fehlen noch (auf einem anderen Gerät noch nicht hochgeladen) · " +
             "2 Einträge mit Problem – „Jetzt abgleichen“ versucht es erneut" &&
         warning(1) ===
-          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, 1 Flug, 1 Gegenstand, 1 Modul. " +
+          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, 1 Flug, 1 Gegenstand, 1 Modul, 1 Packliste. " +
             "Das geht dabei verloren." &&
         warning(2) ===
-          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, 2 Flüge, 2 Gegenstände, 2 Module. " +
+          "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, 2 Flüge, 2 Gegenstände, 2 Module, 2 Packlisten. " +
             "Das geht dabei verloren." &&
         t("flights.delete.everywhere") === "Er wird auch am Server und in Sky gelöscht." &&
         t("pane.pending") === "Die Aufzeichnung wird noch geholt …" &&
@@ -672,6 +683,72 @@ export async function syncSelfTest(
         planned?.id === stored &&
         sameWaypoints(planned.plan.request.waypoints, shown)
       );
+    });
+
+    // Gear, a module and the packing list of the synced route from the second
+    // device: they come while a form is typed in, without a click.
+    const peerGear = { lamp: "", jacket: "", bivy: "" };
+    await run("peer_gear_shown_while_typing", async () => {
+      await openView("gear");
+      clickElement($("gear-add"));
+      const name = $<HTMLInputElement>("gear-name");
+      await until("form open", () => document.activeElement === name);
+      const typed = "Halb getippt";
+      typeInto(name, typed);
+      peerGear.lamp = await peerAddGear("Stirnlampe vom Handy");
+      peerGear.jacket = await peerAddGear("Regenjacke vom Handy");
+      peerGear.bivy = await peerAddGear("Biwaksack vom Handy");
+      await peer({ op: "add_module", name: "Basis vom Handy", gear: [peerGear.lamp, peerGear.jacket] });
+      await peer({ op: "pack_checked", route: routeId, gear: peerGear.lamp, checked: true });
+      const gearRow = (id: string) => document.querySelector(`#gear-list li[data-gear="${CSS.escape(id)}"]`);
+      await until("gear listed", () => gearRow(peerGear.bivy) !== null, 30_000);
+      const kept = name.value === typed && document.activeElement === name && name.selectionStart === typed.length;
+      clickElement($("gear-cancel"));
+      return kept && gearRow(peerGear.lamp) !== null && gearRow(peerGear.jacket) !== null;
+    });
+
+    const tick = (gear: string) => document.getElementById(`pack-item-${gear}`) as HTMLInputElement | null;
+    await run("peer_list_shown", async () => {
+      await openView("plan");
+      await selectRow("route-list", routeId);
+      await barAction("pack");
+      await until("packing list shown", () => !$("view-plan-pack").hidden && text("pack-route") === routeName);
+      await until("tick shown", () => tick(peerGear.lamp)?.checked === true, 30_000);
+      return tick(peerGear.jacket)?.checked === false && text("pack-progress") === "1 von 2 gepackt";
+    });
+
+    await run("base_tick_reaches_peer", async () => {
+      clickElement(tick(peerGear.jacket)!);
+      await until("ticked", () => tick(peerGear.jacket)?.checked === true && text("pack-progress") === "2 von 2 gepackt");
+      await untilCore(
+        "peer has both ticks",
+        async () => {
+          const ticked = await peerTicks(routeId);
+          return ticked.length === 2 && ticked.includes(peerGear.lamp) && ticked.includes(peerGear.jacket);
+        },
+        30_000,
+      );
+      return tick(peerGear.lamp)?.checked === true && tick(peerGear.jacket)?.checked === true;
+    });
+
+    // The second device deletes the gear the open panel offers: it goes from
+    // there by itself, without a message, and the list stays open.
+    await run("deleted_gear_leaves_open_panel", async () => {
+      clickElement($("pack-add"));
+      const offered = () => document.getElementById(`pack-add-${peerGear.bivy}`) !== null;
+      await until("bivy offered", offered);
+      const message = text("message");
+      await peer({ op: "delete_gear", gear: peerGear.bivy });
+      await until("bivy gone", () => !offered(), 30_000);
+      const right =
+        !$("view-plan-pack").hidden &&
+        !$("pack-add-panel").hidden &&
+        text("message") === message &&
+        tick(peerGear.lamp)?.checked === true;
+      clickElement($("pack-add-close"));
+      clickElement(document.querySelector<HTMLElement>("#view-plan-pack [data-back]")!);
+      await until("back in plan", () => !$("view-plan").hidden);
+      return right;
     });
 
     await run("route_deleted_reaches_peer", async () => {
