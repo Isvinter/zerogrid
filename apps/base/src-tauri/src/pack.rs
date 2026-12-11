@@ -7,7 +7,7 @@ use core_pack::{GearInput, ModuleInput};
 use tauri::AppHandle;
 use uuid::Uuid;
 
-use crate::commands::blocking;
+use crate::commands::{blocking, blocking_job};
 use crate::error::CommandResult;
 
 #[tauri::command]
@@ -17,30 +17,30 @@ pub async fn pack_overview(handle: AppHandle) -> CommandResult<PackOverview> {
 
 #[tauri::command]
 pub async fn add_gear(handle: AppHandle, input: GearInput) -> CommandResult<Uuid> {
-    blocking(handle, move |app| app.add_gear(input)).await
+    blocking_job(handle, move |app| app.add_gear(input)).await
 }
 
 #[tauri::command]
 pub async fn update_gear(handle: AppHandle, id: Uuid, input: GearInput) -> CommandResult<()> {
-    blocking(handle, move |app| app.update_gear(id, input)).await
+    blocking_job(handle, move |app| app.update_gear(id, input)).await
 }
 
 #[tauri::command]
 pub async fn delete_gear(handle: AppHandle, id: Uuid) -> CommandResult<()> {
-    blocking(handle, move |app| app.delete_gear(id)).await
+    blocking_job(handle, move |app| app.delete_gear(id)).await
 }
 
 #[tauri::command]
 pub async fn add_module(handle: AppHandle, input: ModuleInput) -> CommandResult<Uuid> {
-    blocking(handle, move |app| app.add_module(input)).await
+    blocking_job(handle, move |app| app.add_module(input)).await
 }
 
 #[tauri::command]
 pub async fn update_module(handle: AppHandle, id: Uuid, input: ModuleInput) -> CommandResult<()> {
-    blocking(handle, move |app| app.update_module(id, input)).await
+    blocking_job(handle, move |app| app.update_module(id, input)).await
 }
 
 #[tauri::command]
 pub async fn delete_module(handle: AppHandle, id: Uuid) -> CommandResult<()> {
-    blocking(handle, move |app| app.delete_module(id)).await
+    blocking_job(handle, move |app| app.delete_module(id)).await
 }
