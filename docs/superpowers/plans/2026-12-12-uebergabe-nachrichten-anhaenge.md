@@ -93,8 +93,9 @@ Am Ende steht ein Bericht mit `"ok":true`.
    **Nur weitermachen, wenn `ok` dasteht** und die Größe zu deinen Daten passt. Sonst die Datei
    löschen und die Schritte noch einmal, solange Schritt 3 noch nicht gemacht ist.
 
-   Steht da `GIBT ES SCHON`, hast du schon gesichert. Nach Schritt 3 nicht mehr neu sichern: Dann
-   enthielte die Datei schon die neue Datenbank.
+   Steht da `GIBT ES SCHON`, hast du schon gesichert. Ist das von einem früheren Versuch, seit dem
+   der alte Server wieder lief, die Datei löschen und neu sichern. War Schritt 3 aber schon gemacht,
+   **nicht** neu sichern: Dann enthielte die Datei die neue Datenbank.
 
    Den Namen bitte so lassen: Die tägliche Sicherung löscht nach etwa sieben Tagen alles, was
    `data-….tar` heißt.
