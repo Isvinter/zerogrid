@@ -5,12 +5,14 @@
 //! The database lock is held for short steps only, never while a file is
 //! hashed or copied. Moving a file in place and writing its row happen under
 //! the lock, so `cleanup` never sees one without the other.
+//!
+//! Files of messages reach other users by `Files::deliver` (`deliveries`).
 
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use core_sync::items::{FileState, sha_from_hex, sha_hex};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -19,7 +21,7 @@ use uuid::Uuid;
 use crate::access::{Access, allowed};
 use crate::accounts::Caller;
 use crate::db::Db;
-use crate::items::{next_seq, update_need};
+use crate::items::{renumber_naming, update_need};
 use crate::library::{file_len, free_bytes, hash_and_sync, sync_dir};
 
 /// Bytes of one file at most.
@@ -30,11 +32,13 @@ pub const KEEP_UNUSED_MS: i64 = 30 * 24 * 3600 * 1000;
 pub const KEEP_INCOMING_MS: i64 = 7 * 24 * 3600 * 1000;
 
 /// Free bytes that must be left on the disk besides a new file.
-const RESERVE_BYTES: u64 = 1 << 30;
+pub(crate) const RESERVE_BYTES: u64 = 1 << 30;
 
 const FILES: &str = "files";
 const INCOMING: &str = "incoming";
 const PART: &str = ".part";
+/// A copy on its way to a recipient, in the recipient's folder of `incoming`.
+const COPY: &str = ".copy";
 
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
@@ -60,10 +64,13 @@ pub enum FilesError {
 
 /// The files of all users in `<data>`.
 pub struct Files {
-    db: Arc<Db>,
-    data: PathBuf,
+    pub(crate) db: Arc<Db>,
+    pub(crate) data: PathBuf,
     /// The uploads being appended to, as user and SHA. Never the database lock.
     appending: Arc<Mutex<HashSet<(Uuid, String)>>>,
+    /// Held while a `.copy` file is in use. Taken before the database lock,
+    /// never while holding it.
+    copying: Mutex<()>,
     /// Runs once in `commit` between checking the file and taking the lock
     /// again. Only tests set it, to change the upload in that moment.
     after_commit_check: Mutex<Option<CommitHook>>,
@@ -94,20 +101,36 @@ impl Drop for Append {
 }
 
 /// Sizes are at most `MAX_FILE_BYTES` and fit.
-fn sql_size(size: u64) -> i64 {
+pub(crate) fn sql_size(size: u64) -> i64 {
     i64::try_from(size).unwrap_or(i64::MAX)
 }
 
 /// Removes a file; one that is not there is fine.
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
+/// Makes a file just put into `dir` of `files` last; for a new folder, its
+/// parents as well.
+pub(crate) fn sync_dirs(dir: &Path, new_dir: bool) -> io::Result<()> {
+    sync_dir(dir)?;
+    if new_dir {
+        for parent in dir.ancestors().skip(1).take(3) {
+            sync_dir(parent)?;
+        }
+    }
+    Ok(())
+}
+
 /// The size of the user's complete file.
-fn complete_size(conn: &Connection, user: Uuid, hex: &str) -> rusqlite::Result<Option<u64>> {
+pub(crate) fn complete_size(
+    conn: &Connection,
+    user: Uuid,
+    hex: &str,
+) -> rusqlite::Result<Option<u64>> {
     conn.query_row(
         "SELECT size FROM files WHERE user_id = ?1 AND sha256 = ?2",
         params![user, hex],
@@ -156,11 +179,12 @@ impl Files {
             db,
             data: data.to_path_buf(),
             appending: Arc::default(),
+            copying: Mutex::new(()),
             after_commit_check: Mutex::new(None),
         }
     }
 
-    fn file_path(&self, user: Uuid, hex: &str) -> PathBuf {
+    pub(crate) fn file_path(&self, user: Uuid, hex: &str) -> PathBuf {
         self.data
             .join(FILES)
             .join(user.to_string())
@@ -173,6 +197,18 @@ impl Files {
             .join(INCOMING)
             .join(user.to_string())
             .join(format!("{hex}{PART}"))
+    }
+
+    pub(crate) fn copy_path(&self, user: Uuid, hex: &str) -> PathBuf {
+        self.data
+            .join(INCOMING)
+            .join(user.to_string())
+            .join(format!("{hex}{COPY}"))
+    }
+
+    /// The right to use `.copy` files, for one at a time.
+    pub(crate) fn copying(&self) -> MutexGuard<'_, ()> {
+        self.copying.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Begins or continues an upload. `complete` if the user has the file already.
@@ -339,12 +375,7 @@ impl Files {
             return Err(FilesError::NotFound);
         }
         fs::rename(&part, &target)?;
-        sync_dir(dir)?;
-        if new_dir {
-            for parent in dir.ancestors().skip(1).take(3) {
-                sync_dir(parent)?;
-            }
-        }
+        sync_dirs(dir, new_dir)?;
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM incoming WHERE user_id = ?1 AND sha256 = ?2",
@@ -357,23 +388,7 @@ impl Files {
         )?;
         update_need(&tx, user, &hex, now_ms)?;
         // The other devices learn through `changes` that the file is here.
-        let naming: Vec<Uuid> = tx
-            .prepare(
-                "SELECT items.id FROM item_files
-                 JOIN items ON items.user_id = item_files.user_id AND items.id = item_files.item_id
-                 WHERE item_files.user_id = ?1 AND item_files.sha256 = ?2
-                 ORDER BY items.seq",
-            )?
-            .query_map(params![user, hex], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let renumbered = !naming.is_empty();
-        for id in naming {
-            let seq = next_seq(&tx, user)?;
-            tx.execute(
-                "UPDATE items SET seq = ?3 WHERE user_id = ?1 AND id = ?2",
-                params![user, id, seq],
-            )?;
-        }
+        let renumbered = renumber_naming(&tx, user, &hex)?;
         tx.commit()?;
         Ok(renumbered)
     }
@@ -445,7 +460,7 @@ impl Files {
     }
 
     /// Removes files and `.part` files without their row, as a crash between
-    /// the two steps leaves them.
+    /// the two steps leaves them, and `.copy` files nobody works on.
     fn remove_strays(&self) -> Result<(), FilesError> {
         for (user_name, user_dir) in entries(&self.data.join(FILES))? {
             let Ok(user) = Uuid::parse_str(&user_name) else {
@@ -468,6 +483,11 @@ impl Files {
                 continue;
             };
             for (name, path) in entries(&user_dir)? {
+                if name.strip_suffix(COPY).and_then(sha_name).is_some() {
+                    let _copying = self.copying();
+                    remove(&path)?;
+                    continue;
+                }
                 let Some(hex) = name.strip_suffix(PART).and_then(sha_name) else {
                     continue;
                 };

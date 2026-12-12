@@ -1,15 +1,21 @@
 //! Conversations between users. A message is checked, stamped with the
 //! server's time and stored, in the same transaction, in the items of every
 //! member that is not disabled. After that it never changes: each member can
-//! only delete their own copy.
+//! only delete their own copy. The parts of a message follow it the same way;
+//! the files of both reach the members by `deliveries`.
 
-use core_sync::chat::{chat_id, same_message, text_ok};
-use core_sync::content::{MESSAGE_TEXT_FORMAT, MessageData};
-use core_sync::items::{Item, PushOutcome, reason};
+use core_sync::chat::{chat_id, message_text_ok, same_message};
+use core_sync::content::{
+    Attachment, MESSAGE_FORMAT, MESSAGE_PART_FORMAT, MESSAGE_TEXT_FORMAT, MediaData, MessageData,
+};
+use core_sync::items::{FileRef, Item, PushOutcome, ROLE_FILE, reason, same_content};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use crate::items::{envelope, exists, kept, later_wins, next_seq, rejected, store};
+use crate::deliveries::owe;
+use crate::items::{
+    envelope, exists, kept, later_wins, mark_present, next_seq, rejected, store, update_need,
+};
 
 type Outcome = rusqlite::Result<(PushOutcome, Vec<Uuid>)>;
 
@@ -41,6 +47,53 @@ fn active(conn: &Connection, user: Uuid) -> rusqlite::Result<bool> {
         .exists([user])
 }
 
+/// Whether text, attachment and files of a message fit its format.
+fn content_ok(format: u32, data: &MessageData, files: &[FileRef]) -> bool {
+    if format == MESSAGE_TEXT_FORMAT {
+        return data.attachment.is_none() && message_text_ok(&data.text, false);
+    }
+    let Some(attachment) = data.known_attachment() else {
+        return false;
+    };
+    let files_ok = match (attachment.role(), files) {
+        (None, []) => true,
+        (Some(role), [file]) => file.role == role,
+        _ => false,
+    };
+    files_ok && attachment.valid() && message_text_ok(&data.text, true)
+}
+
+/// Stores `item` (already `kept`) for `user` and all `others`, and notes the
+/// files `user` owes them.
+fn distribute(
+    conn: &Connection,
+    user: Uuid,
+    others: Vec<Uuid>,
+    mut item: Item,
+    now_ms: i64,
+) -> Outcome {
+    let seq = next_seq(conn, user)?;
+    store(conn, user, &item, seq)?;
+    for &other in &others {
+        let other_seq = next_seq(conn, other)?;
+        store(conn, other, &item, other_seq)?;
+        owe(conn, user, other, &item.files)?;
+    }
+    let touched: Vec<Uuid> = [user].into_iter().chain(others).collect();
+    // Who has a file already that nothing needed keeps it from now on.
+    for &member in &touched {
+        for file in &item.files {
+            update_need(conn, member, &file.sha256, now_ms)?;
+        }
+    }
+    mark_present(conn, user, &mut item.files)?;
+    let outcome = PushOutcome::Accepted {
+        seq,
+        files: item.files,
+    };
+    Ok((outcome, touched))
+}
+
 /// The rules for an item of kind `message`, in this order; with the users
 /// that got a new entry.
 pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i64) -> Outcome {
@@ -48,7 +101,12 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
         Ok(current) => current,
         Err(refusal) => return Ok((refusal, Vec::new())),
     };
-    if item.parent.is_some() || !item.files.is_empty() || item.format != MESSAGE_TEXT_FORMAT {
+    let format_ok = match item.format {
+        MESSAGE_TEXT_FORMAT => item.files.is_empty(),
+        MESSAGE_FORMAT => true,
+        _ => false,
+    };
+    if item.parent.is_some() || !format_ok {
         return refused(reason::INVALID);
     }
     if item.deleted {
@@ -70,8 +128,7 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
         return refused(reason::INVALID);
     };
     if data.from != user
-        || data.attachment.is_some()
-        || !text_ok(&data.text)
+        || !content_ok(item.format, &data, &item.files)
         || data.sent_at_ms != item.updated_at_ms
     {
         return refused(reason::INVALID);
@@ -113,6 +170,11 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
             return refused(reason::INVALID);
         }
     }
+    let has_parts = matches!(data.known_attachment(), Some(Attachment::Tour { .. }));
+    if has_parts && message_with_parts(conn, item.id)?.is_some() {
+        // The id of a message between others.
+        return refused(reason::INVALID);
+    }
 
     let server_at_ms = match last {
         None => {
@@ -141,15 +203,90 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
     if let Some(map) = stamped.data.as_object_mut() {
         map.insert("server_at_ms".into(), server_at_ms.into());
     }
-    let seq = next_seq(conn, user)?;
-    store(conn, user, &stamped, seq)?;
-    for &other in &others {
-        let other_seq = next_seq(conn, other)?;
-        store(conn, other, &stamped, other_seq)?;
+    if has_parts {
+        conn.execute(
+            "INSERT INTO chat_messages (id, chat_id, sender) VALUES (?1, ?2, ?3)",
+            params![item.id, data.chat, user],
+        )?;
     }
-    let outcome = PushOutcome::Accepted {
-        seq,
-        files: Vec::new(),
+    distribute(conn, user, others, stamped, now_ms)
+}
+
+/// Chat and sender of a message that can have parts, also once deleted.
+fn message_with_parts(conn: &Connection, id: Uuid) -> rusqlite::Result<Option<(Uuid, Uuid)>> {
+    conn.prepare_cached("SELECT chat_id, sender FROM chat_messages WHERE id = ?1")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+}
+
+/// Whether `user` has the item `id` and did not delete it.
+fn keeps(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT 1 FROM items WHERE user_id = ?1 AND id = ?2 AND deleted = 0")?
+        .exists(params![user, id])
+}
+
+/// Whether `item` has the content of a part: a photo, a voice note or a text.
+fn part_ok(item: &Item) -> bool {
+    let files_ok = match item.files.as_slice() {
+        [] => true,
+        [file] => file.role == ROLE_FILE,
+        _ => false,
     };
-    Ok((outcome, [user].into_iter().chain(others).collect()))
+    files_ok
+        && serde_json::from_value::<MediaData>(item.data.clone())
+            .is_ok_and(|data| matches!(data.kind.as_str(), "photo" | "voice" | "text"))
+}
+
+/// The rules for an item of kind `message_part`, in this order; with the
+/// users that got a new entry.
+pub(crate) fn push_message_part(
+    conn: &Connection,
+    user: Uuid,
+    item: &Item,
+    now_ms: i64,
+) -> Outcome {
+    let current = match envelope(conn, user, item, now_ms)? {
+        Ok(current) => current,
+        Err(refusal) => return Ok((refusal, Vec::new())),
+    };
+    if item.format != MESSAGE_PART_FORMAT || item.deleted {
+        return refused(reason::INVALID);
+    }
+    if let Some(current) = current {
+        if !same_content(item, &current.item) {
+            return Ok((PushOutcome::Stale { current }, Vec::new()));
+        }
+        let outcome = PushOutcome::Accepted {
+            seq: current.seq,
+            files: current.item.files,
+        };
+        return Ok((outcome, Vec::new()));
+    }
+    if !part_ok(item) {
+        return refused(reason::INVALID);
+    }
+    let Some(parent) = item.parent else {
+        return refused(reason::UNKNOWN_PARENT);
+    };
+    let chat = match message_with_parts(conn, parent)? {
+        Some((chat, sender)) if sender == user => chat,
+        _ => return refused(reason::UNKNOWN_PARENT),
+    };
+    let mut others = members(conn, chat)?;
+    others.retain(|&(member, disabled)| member != user && !disabled);
+    if others.is_empty() {
+        return refused(reason::NO_RECIPIENT);
+    }
+    let mut recipients = Vec::new();
+    for (other, _) in others {
+        // Who deleted the message wants nothing more of it.
+        if !keeps(conn, other, parent)? {
+            continue;
+        }
+        if exists(conn, other, item.id)? {
+            return refused(reason::INVALID);
+        }
+        recipients.push(other);
+    }
+    distribute(conn, user, recipients, kept(item), now_ms)
 }

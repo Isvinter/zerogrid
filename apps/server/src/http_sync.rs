@@ -19,6 +19,7 @@ use core_sync::wire::code;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
 
 use crate::accounts::Caller;
 use crate::files::{Files, FilesError};
@@ -29,6 +30,7 @@ use crate::http_accounts::{
     Refused, accounts_of, authenticate, json_body, json_body_up_to, no_content, now_ms, ok_json,
 };
 use crate::items::{Items, ItemsError};
+use crate::waiters::Waiters;
 
 /// Largest body of `POST /api/v1/sync/items`.
 const MAX_PUSH_BYTES: usize = 8 << 20;
@@ -188,6 +190,15 @@ async fn changes(
     Ok(ok_json(&changes)?)
 }
 
+/// Delivers what `user` owes others and wakes them. What fails is logged and
+/// stays owed (see `http::run`); the request it follows is done all the same.
+fn deliver(files: &Files, waiters: &Waiters, user: Uuid) {
+    match files.deliver(user, now_ms()) {
+        Ok(touched) => waiters.wake(touched),
+        Err(e) => eprintln!("zerogrid-server: delivery failed: {e}"),
+    }
+}
+
 async fn push(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
@@ -195,6 +206,7 @@ async fn push(
     body: Body,
 ) -> Answer {
     let items = items_of(&app)?;
+    let files = files_of(&app)?;
     let request: PushItems = json_body_up_to(&app, &headers, body, MAX_PUSH_BYTES).await?;
     let waiters = app.waiters.clone();
     // Woken on the blocking thread: a client gone meanwhile drops this
@@ -202,6 +214,7 @@ async fn push(
     let results = blocking(move || {
         let pushed = items.push(&caller, &request.items, now_ms())?;
         waiters.wake(pushed.touched);
+        deliver(&files, &waiters, caller.user.id);
         Ok::<_, Failed>(pushed.outcomes)
     })
     .await?;
@@ -277,6 +290,7 @@ async fn commit(
         if files.commit(&caller, sha, now_ms())? {
             waiters.wake([caller.user.id]);
         }
+        deliver(&files, &waiters, caller.user.id);
         Ok::<_, Failed>(())
     })
     .await?;

@@ -222,13 +222,18 @@ pub(crate) async fn run(
             _ = cleanup.tick() => {
                 let library = library.clone();
                 let files = files.clone();
+                let waiters = waiters.clone();
                 tokio::task::spawn_blocking(move || {
                     if let Err(e) = library.cleanup(SystemTime::now()) {
                         eprintln!("zerogrid-server: cleanup failed: {e}");
                     }
-                    if let Some(files) = files
-                        && let Err(e) = files.cleanup(http_accounts::now_ms())
-                    {
+                    let Some(files) = files else { return };
+                    // Before the cleanup, which may remove a sender's file.
+                    match files.deliver_all(http_accounts::now_ms()) {
+                        Ok(touched) => waiters.wake(touched),
+                        Err(e) => eprintln!("zerogrid-server: delivery failed: {e}"),
+                    }
+                    if let Err(e) = files.cleanup(http_accounts::now_ms()) {
                         eprintln!("zerogrid-server: cleanup of files failed: {e}");
                     }
                 });
@@ -391,6 +396,7 @@ async fn status(State(app): State<App>) -> Response {
                 "accounts": app.accounts.is_some(),
                 "sync": app.files.is_some(),
                 "messages": app.files.is_some(),
+                "attachments": app.files.is_some(),
             }),
         ),
         Err(e) => library_error(e),
