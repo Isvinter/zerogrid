@@ -873,7 +873,7 @@ Konsequenzen schon jetzt:
 > „Erneut versuchen“ und Systembenachrichtigung (Ereignis `sync:messages`); Selbsttest
 > `OUTDOOR_SELFTEST_MESSAGES` mit eigenem Testserver. Auf dem Server zu Hause ausgerollt nach
 > `docs/superpowers/plans/2026-12-11-uebergabe-nachrichten-server.md`. Meilenstein 2 ist unter
-> Linux gebaut und geprüft, der Build am Mac steht aus (Plan
+> Linux geschrieben und, soweit unter Linux möglich, geprüft, der Build am Mac steht aus (Plan
 > `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-2-trail.md`, Übergabe
 > `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-trail-mac.md`): `core-ffi` reicht
 > Kontakte, Gespräche und Nachrichten an Swift (Rückruf `onMessagesChanged`, `UnsyncedInfo.messages`,

@@ -44,8 +44,9 @@ z. B. `192.0.2.45:8770`).
   der Server ausgerollt war.
 - **Das zweite Gerät** (deine Entscheidung): Trail im **iOS-Simulator** auf dem Mac mit dem
   **Testkonto `kim`** gegen den echten Server, über das VPN des Macs. Auf dem **iPhone** dein
-  eigenes Konto `alex`. **Base** daneben, ebenfalls mit `alex` (wie bisher). Die Prüfungen laufen
-  nur gegen den echten Server.
+  eigenes Konto `alex`. **Base** daneben, ebenfalls mit `alex` (wie bisher). Kurz: Base läuft mit
+  deinem eigenen Konto, demselben wie auf dem iPhone; nur der Simulator läuft mit dem Testkonto.
+  Die Prüfungen laufen nur gegen den echten Server.
   - Das Testkonto gibt es seit Meilenstein 1. Fehlt es oder ist sein Code abgelaufen, auf
     `<server>` einen neuen Code holen (als Benutzer des Dienstes, sonst gehören neue Dateien in
     `data` root):
@@ -54,16 +55,20 @@ z. B. `192.0.2.45:8770`).
     sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user invite kim
     ```
 
-    (Für ein neues Konto `user add kim --display Kim` statt `user invite kim`.)
+    (Für ein neues Konto `user add kim --display Kim` statt `user invite kim`.) Antwortet ein
+    solcher Befehl (auch `user disable`/`user enable` in Schritt 15) mit „database is locked“,
+    ihn einfach noch einmal ausführen (einmal in einem Test auf dem Linux-Rechner gesehen; der
+    Server ist in diesem Branch nicht geändert).
   - Im Simulator: Trail aus Xcode starten (Schema „ZeroGridTrail“, Ziel iPhone 17), **Einstellungen
-    → Verbindungen → Server → „Adresse eingeben“** mit `<adresse>`, dann **Konto** → „Einladung
-    einlösen“ mit dem Code und einem Passwort (oder mit Name und Passwort anmelden, wenn `kim`
-    schon eines hat). Eine Region braucht der Simulator dafür nicht; die Karte darf leer sein.
+    → Verbindungen → Server → „Adresse eingeben“** mit `<adresse>`, dann **Konto** → „Einladungscode
+    eingeben“, im Abschnitt „Einladung“ den Code und zweimal ein Passwort, dann „Einlösen“ (oder
+    mit Name und Passwort anmelden, wenn `kim` schon eines hat). Eine Region braucht der Simulator
+    dafür nicht; die Karte darf leer sein.
   - **`apps/trail/scripts/test.sh` setzt die App im Simulator zurück** (viele Tests beginnen mit
     `-resetData`). Erst alle Tests laufen lassen, dann `kim` im Simulator anmelden. Läuft
     `test.sh` später noch einmal, danach prüfen, ob `kim` noch angemeldet ist.
 - **Kein Testkonto auf dem iPhone.** Ein Kontowechsel dort würde die Touren des Kontos vom Gerät
-  nehmen; alles mit `kim` (auch der Kontowechsel, Punkt 16) läuft im Simulator.
+  nehmen; alles mit `kim` (auch der Kontowechsel, Punkt 17) läuft im Simulator.
 - Das Repository ist öffentlich: in Fehlerberichten und Bildschirmfotos keine echten Namen,
   Adressen oder Schlüssel; als Beispielnamen `alex` und `kim`.
 
@@ -87,7 +92,11 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   `--no-fail-fast`) brach nach 2597 bestandenen Tests an einem Test des Servers ab, den dieser
   Branch nicht berührt (`code_from_cli_works_over_http_while_serving`, „database is locked“);
   derselbe Test lief danach zehnmal einzeln grün. `node --test` der Oberfläche von Base 48 von 48;
-  Bases Selbsttest `OUTDOOR_SELFTEST_MESSAGES` „ok“ mit allen Schritten.
+  Bases Selbsttest `OUTDOOR_SELFTEST_MESSAGES` „ok“ mit allen Schritten. Nach der Nachbesserung
+  (nur ein Kommentar in `messages.rs` und der Test `summary_carries_the_sync_state` in `sync.rs`,
+  der jetzt auch auf das Ende der Runde wartet) liefen `cargo test -p core-ffi` dreimal grün,
+  `cargo clippy --workspace --all-targets -- -D warnings` und `cargo fmt --check` ohne Befund; die
+  ganze Workspace-Prüfung lief danach nicht noch einmal.
 - **Gegen die echte Anbindung:** Aus diesem Branch wurde unter Linux die Swift-Anbindung
   (`outdoor_core.swift`) erzeugt. Darin stehen die Records `MessageContact`, `ChatInfo` und
   `MessageInfo`, die Methoden `messageContacts()`, `messageChats()`, `messageList(peer:)`,
@@ -99,11 +108,16 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   `Messages/MessagesController.swift`, `Messages/MessageFakes.swift`): mit Swift 6.4.2 im
   Sprachmodus Swift 5 gegen die echte Anbindung übersetzt und gegen die echte Linux-Bibliothek des
   Kerns gelinkt; die echten Testdateien `MessageTextsTests` (14 Fälle) und
-  `MessagesControllerTests` (22) liefen mit XCTest von Linux, 36 von 36, ohne Warnungen (auch im
-  letzten Lauf gegen eine frisch erzeugte, gleiche Anbindung).
+  `MessagesControllerTests` (25) liefen mit XCTest von Linux, 39 von 39, ohne Warnungen, nach der
+  Nachbesserung fünfmal hintereinander.
   `MessageTextsTests` lief auch mit den Zeitzonen UTC, New York und Kiritimati grün. Für beide
-  Dateien gab es eine Probe, in der jede Regel einzeln verändert wurde und ein Test scheiterte
-  (6 Regeln der Texte, 33 des Controllers).
+  Dateien gab es vor der Nachbesserung eine Probe, in der jede Regel einzeln verändert wurde und
+  ein Test scheiterte (6 Regeln der Texte, 33 des Controllers). Die Regeln der Nachbesserung (das
+  Rollen nur bei einer neuen letzten Nachricht, der Zähler `restored` für einen zurückgelegten
+  Entwurf, die Nachrichten eines geschlossenen Gesprächs nur für seine eigene Seite, `name(of:)`
+  und `canWrite(to:)`, der Hinweis geht, sobald sein Gespräch gelesen ist) wurden zuerst als Tests
+  geschrieben und scheiterten, bevor es sie im Code gab; eine Probe Regel für Regel lief für sie
+  nicht.
   **Ersatz:** `Combine` (`ObservableObject`, `@Published`) war nur eine leere Attrappe; ob SwiftUI
   bei Änderungen neu zeichnet, ist damit nicht geprüft. `describe(_:)` aus `Core/CoreHost.swift`
   war eine Kopie. Im Test ist der Kern durch eingespeiste Funktionen ersetzt; die Zuordnung zu den
@@ -175,12 +189,15 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
     den Text nicht nähme: leer, nur Leerzeichen oder über 4000 Zeichen). Ist das andere Konto nicht
     mehr am Server, steht statt des Felds „Dieses Konto gibt es am Server nicht mehr.“ Beim Öffnen
     steht das Ende im Bild; neue Nachrichten holen das Ende nur ins Bild, wenn man schon am Ende
-    war oder die letzte Nachricht die eigene ist. Ziehen an der Liste nimmt die Tastatur weg.
+    war oder die letzte Nachricht die eigene ist. Löschen und der Wechsel von wartend zu gesendet
+    lassen die Stelle, wie sie ist. Ziehen an der Liste nimmt die Tastatur weg. Beim Zurückgehen
+    zeigt das Gespräch Namen und Nachrichten, bis es aus dem Bild ist.
   - **Abgemeldet** (und bei einem Konto, dessen Zugang weg ist, „getrennt“): „Melde dich an einem
     Server an, um Nachrichten zu schreiben.“ und „Zum Konto“, das die Seite schließt und
     **Einstellungen → Konto** öffnet.
 - **Der Hinweis** „Kim: Bin am Parkplatz“: Kommt bei offener App eine fremde Nachricht an, steht er
-  8 Sekunden unter der Suche über der Karte, bei ganz hochgezogenem Blatt oben im Blatt. Antippen
+  8 Sekunden (oder bis sein Gespräch gelesen ist, auch auf einem anderen Gerät) unter der Suche
+  über der Karte, bei ganz hochgezogenem Blatt oben im Blatt. Antippen
   öffnet das Gespräch. Kein Hinweis beim ersten Lesen nach dem Start oder einem Kontowechsel, keiner
   für die eigene Nachricht von einem anderen eigenen Gerät, keiner für das Gespräch, das gerade
   sichtbar offen ist. Kein Ton und keine Systembenachrichtigung in Trail (die kommt mit dem
@@ -205,7 +222,7 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   Kontakten Kim und Sam und einem Gespräch mit Kim (vier Nachrichten, die dritte nicht gesendet,
   die letzte ungelesen).
 - **Neue Testdateien:** `ZeroGridTrailTests/MessageTextsTests.swift` (14 Fälle),
-  `MessagesControllerTests.swift` (22), in `SheetLayoutTests.swift` der Fall `testChromeMessages`;
+  `MessagesControllerTests.swift` (25), in `SheetLayoutTests.swift` der Fall `testChromeMessages`;
   `ZeroGridTrailUITests/MessagesUITests.swift` (`testSignedOutLeadsToTheAccount`,
   `testAConversation`, `testANewConversation`).
 
@@ -230,21 +247,13 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
    `onTapGesture` (`ChatRow` in `MessagesPages.swift`), damit die Zahl `messages-chat-badge-N` für
    die Tests ein eigenes Element bleibt. VoiceOver kann die Zeile darum nicht als Ganzes
    auslösen, und ein Tipp eines UI-Tests könnte sie verfehlen (siehe unten).
-2. **Rollen ans Ende** läuft in `onChange(of: messages.messages)`, bevor die neuen Zeilen gelegt
-   sind; bei langen Gesprächen bleibt es vielleicht kurz vor dem Ende stehen. Ändert sich der
-   Zustand der letzten, eigenen Nachricht (wartend → gesendet, Löschen), springt das Gespräch
-   ebenfalls ans Ende, auch wenn man hochgescrollt war.
-3. **Ein zurückgelegter Entwurf kann verloren gehen:** Das Feld liest den Entwurf nach einem
-   gescheiterten Senden neu, wenn sich die Meldung oben ändert. Kommt zweimal hintereinander
-   derselbe Fehlertext, ändert sie sich nicht, und das Feld bleibt leer.
-4. **„Dieses Konto gibt es am Server nicht mehr.“ kann kurz aufblitzen,** wenn ein Gespräch geöffnet
-   wird, bevor die Kontakte nach dem Start gelesen sind (etwa über einen sehr frühen Hinweis).
-5. **Der Hinweis** füllt die Breite (bis 480 pt) und darf zwei Zeilen haben; `Notice` ist so breit
+2. **Der Hinweis** füllt die Breite (bis 480 pt) und darf zwei Zeilen haben; `Notice` ist so breit
    wie sein Text, der Plan sprach von einer Zeile.
-6. **Die Seiten** ziehen ihren Pfad aus dem offenen Gespräch des Controllers (`NavigationStack` mit
+3. **Die Seiten** ziehen ihren Pfad aus dem offenen Gespräch des Controllers (`NavigationStack` mit
    einem berechneten `Binding`, siehe unten).
-7. Der Hinweis über der Karte liegt hinter den offenen Nachrichtenseiten (verdeckt, harmlos; er
-   geht nach 8 Sekunden oder wenn sein Gespräch geöffnet wird).
+4. Der Hinweis über der Karte liegt hinter den offenen Nachrichtenseiten (verdeckt, harmlos; er
+   geht nach 8 Sekunden, wenn sein Gespräch geöffnet wird oder wenn es nichts Ungelesenes mehr
+   hat).
 
 ## Schritte auf dem Mac
 
@@ -275,12 +284,14 @@ gegen die echte Anbindung übersetzt (siehe oben); die ersten Fehler sind in den
 SwiftUI-Dateien und der Verdrahtung zu erwarten.
 
 - **`ChatThread` in `ChatPage.swift`: `ScrollViewReader` mit `onChange`.**
-  `.onChange(of: messages.messages) { list in … proxy.scrollTo(Self.end, anchor: .bottom) }` braucht,
-  dass `[MessageInfo]` `Equatable` ist (in der unter Linux erzeugten Anbindung steht
-  `public struct MessageInfo: Equatable, Hashable`; `build-core.sh` sollte dasselbe erzeugen). Neuere SDKs warnen vor der Form `onChange(of:) { neu in }` mit einem
-  Argument (seit iOS 17 veraltet); das Projekt zielt auf iOS 16.4, eine Warnung ist hier kein
-  Fehler. Rollt es nicht ganz ans Ende, siehe „Bekannt“ Punkt 2 (dann das `scrollTo` in
-  `DispatchQueue.main.async { … }` legen).
+  `.onChange(of: messages.messages(of: peer)) { list in … }` braucht, dass `[MessageInfo]`
+  `Equatable` ist (in der unter Linux erzeugten Anbindung steht
+  `public struct MessageInfo: Equatable, Hashable`; `build-core.sh` sollte dasselbe erzeugen).
+  Darin merkt sich `@State lastId` die Kennung der letzten Nachricht, und `proxy.scrollTo` läuft in
+  `DispatchQueue.main.async { … }`, damit die neuen Zeilen schon liegen. Neuere SDKs warnen vor der
+  Form `onChange(of:) { neu in }` mit einem Argument (seit iOS 17 veraltet); das Projekt zielt auf
+  iOS 16.4, eine Warnung ist hier kein Fehler. Bleibt das Rollen trotzdem kurz vor dem Ende stehen,
+  bitte notieren.
 - **`TextField(MessageTexts.placeholder, text: $text, axis: .vertical)` mit `.lineLimit(1...5)`**
   in `ChatComposer` (ab iOS 16). Für die UI-Tests kann das Feld ein `textView` statt eines
   `textField` sein; `messageInput` sucht darum über `descendants(matching: .any)`.
@@ -409,9 +420,10 @@ Vorher `"messages":true` geprüft (Vorbereitung). Nach jedem Schritt das Ergebni
     - Ergebnis:
 11. **Hochgescrollt bleibt die Stelle.** Ein Gespräch mit vielen Nachrichten weit hochrollen;
     `kim` schreibt: Die Stelle bleibt, nichts springt. Ans Ende rollen; `kim` schreibt: Die neue
-    Nachricht kommt ins Bild. Eine eigene Nachricht senden: Das Ende kommt ins Bild. (Siehe
-    „Bekannt“ Punkt 2: Springt es beim Wechsel einer eigenen Nachricht von wartend zu gesendet ans
-    Ende, obwohl man hochgerollt war, oder bleibt es kurz vor dem Ende stehen, bitte notieren.)
+    Nachricht kommt ins Bild. Eine eigene Nachricht senden: Das Ende kommt ins Bild. Danach (die
+    letzte Nachricht ist die eigene) wieder weit hochrollen und dort eine ältere Nachricht „Bei mir
+    löschen“: Die Stelle bleibt, nichts springt ans Ende. Bleibt das Rollen ans Ende kurz davor
+    stehen, bitte notieren.
     - Ergebnis:
 12. **Löschen nur bei sich.** Langes Drücken auf eine Nachricht → „Bei mir löschen“ → Rückfrage →
     weg auf dem iPhone und in Base (`alex`), im Simulator (`kim`) noch da. „⋯“ → „Unterhaltung
@@ -420,7 +432,8 @@ Vorher `"messages":true` geprüft (Vorbereitung). Nach jedem Schritt das Ergebni
     - Ergebnis:
 13. **Abmelden nennt wartende Nachrichten.** Flugmodus an, eine Nachricht senden (wartet), dann
     **Einstellungen → Konto → Abmelden**: Die Rückfrage nennt die Nachricht („Noch nicht am Server:
-    1 Nachricht. Das geht dabei verloren.“, ggf. mit anderen Einträgen davor). **Abbrechen** (nicht abmelden), Flugmodus aus; die Nachricht geht hinaus.
+    1 Nachricht. Das geht dabei verloren.“, ggf. mit anderen Einträgen davor).
+    **Abbrechen** (nicht abmelden), Flugmodus aus; die Nachricht geht hinaus.
     - Ergebnis:
 14. **Systembenachrichtigung von Base** (aus Meilenstein 1 verschoben). Base minimieren (einmal
     auch nur ein anderes Fenster nach vorn holen). Im Simulator schreibt `kim` an Alex: Es erscheint
@@ -439,7 +452,14 @@ Vorher `"messages":true` geprüft (Vorbereitung). Nach jedem Schritt das Ergebni
     (b) Im Simulator (`kim`): **Einstellungen → Konto** zeigt nach der nächsten Runde (sonst „Jetzt
     abgleichen“ tippen) „Dieses Konto ist gesperrt.“; eine Nachricht, die `kim` jetzt schreibt,
     bleibt „Wartet auf den Server“ und kommt beim iPhone nicht an.
-    (c) Entsperren:
+    (c) Noch gesperrt, auf dem iPhone: Trail liest die Kontakte des Kontos höchstens alle 10 Minuten
+    neu, in der ersten Runde nach einem Start der App sofort, und nach einer Nachricht von
+    jemandem, den das Gerät nicht kennt, in der Runde danach. Darum Trail auf dem iPhone ganz
+    schließen und wieder öffnen (oder 10 Minuten warten und „Jetzt abgleichen“ tippen). Nach der
+    ersten Runde ist das Gespräch mit Kim weiter lesbar, mit allen Nachrichten, aber statt des
+    Felds steht „Dieses Konto gibt es am Server nicht mehr.“ Die nicht gesendete Nachricht aus (a)
+    behält „Erneut versuchen“ und „Löschen“.
+    (d) Entsperren:
 
     ```sh
     sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user enable kim
@@ -447,23 +467,31 @@ Vorher `"messages":true` geprüft (Vorbereitung). Nach jedem Schritt das Ergebni
 
     Auf dem iPhone „Erneut versuchen“ → gesendet, und `kim` bekommt sie. Im Simulator „Jetzt
     abgleichen“ (nach „gesperrt“ wartet der Abgleich, bis man ihn anstößt): Die wartende Nachricht
-    von `kim` geht hinaus und kommt beim iPhone an.
+    von `kim` geht hinaus und kommt beim iPhone an. Das Feld im Gespräch mit Kim kommt auf dem
+    iPhone erst zurück, wenn die Kontakte wieder gelesen sind (wie in (c): Trail neu starten oder
+    bis zu 10 Minuten).
     - Ergebnis:
-16. **Kontowechsel im Simulator** (nur mit `kim`). Im Gespräch einen Entwurf tippen, nicht senden,
+16. **Keine Auswahl mehr.** Im Simulator (`kim`) „Neue Nachricht“: Hat `kim` mit jedem Konto am
+    Server schon ein Gespräch (bei nur `alex` und `kim` am Server ist das seit Schritt 3 so), steht
+    statt der Konten „Mit allen Konten an deinem Server hast du schon ein Gespräch.“ Gibt es am
+    Server weitere Konten, den Schritt als nicht geprüft notieren (dafür keine Gespräche mit echten
+    Konten beginnen).
+    - Ergebnis:
+17. **Kontowechsel im Simulator** (nur mit `kim`). Im Gespräch einen Entwurf tippen, nicht senden,
     die Seiten schließen. **Einstellungen → Konto → Abmelden**. Der Knopf über der Karte hat keine
     Zahl mehr; „Nachrichten“ zeigt „Melde dich an einem Server an, um Nachrichten zu schreiben.“
     mit „Zum Konto“, das die Seite schließt und „Konto“ öffnet. Nichts von `kim` ist zu sehen, auch
     nicht kurz. Wieder als `kim` anmelden: Die Gespräche kommen zurück, der Entwurf ist weg.
     - Ergebnis:
-17. **Hell und dunkel.** In beiden Darstellungen (Einstellungen → Kartendarstellung) sind lesbar:
+18. **Hell und dunkel.** In beiden Darstellungen (Einstellungen → Kartendarstellung) sind lesbar:
     Knopf mit Zahl, Hinweis, Liste, Auswahl, Gespräch mit eigenen, fremden, wartenden und nicht
     gesendeten Nachrichten, Feld und „Senden“ (gesperrt und frei). Querformat wird nicht verlangt.
     - Ergebnis:
-18. **Kleines iPhone**, wenn zur Hand (sonst im Simulator ein iPhone SE, falls installiert): Der
+19. **Kleines iPhone**, wenn zur Hand (sonst im Simulator ein iPhone SE, falls installiert): Der
     Knopf steht neben den anderen, „Neue Nachricht“ und „Fertig“ passen in die Leiste, Feld und
     „Senden“ passen nebeneinander.
     - Ergebnis:
-19. **Während einer Aufzeichnung.** Auf dem iPhone eine Aufzeichnung starten: Rechts stehen der
+20. **Während einer Aufzeichnung.** Auf dem iPhone eine Aufzeichnung starten: Rechts stehen der
     Knopf der Nachrichten oben und darunter die Reihe **Foto · Sprachnotiz · Text**. Eine
     Sprachnotiz beginnen: Ihr Knopf („Stopp“) bleibt erreichbar, der Knopf der Nachrichten liegt
     nicht darüber. Während der Aufzeichnung die Nachrichten öffnen, schreiben, schließen: Die
