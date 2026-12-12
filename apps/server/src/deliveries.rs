@@ -59,6 +59,35 @@ fn settle(conn: &Connection, owed: &Owed) -> rusqlite::Result<bool> {
     Ok(removed > 0)
 }
 
+/// Whether somebody still waits for this file of `sender`.
+pub(crate) fn owes(conn: &Connection, sender: Uuid, hex: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT 1 FROM deliveries WHERE sender = ?1 AND sha256 = ?2")?
+        .exists(params![sender, hex])
+}
+
+/// Removes the debts whose recipient has the file by now, or no living item
+/// that names it, whether the sender ever uploaded it or not.
+pub(crate) fn settle_unneeded(conn: &Connection) -> rusqlite::Result<()> {
+    let all: Vec<Owed> = conn
+        .prepare("SELECT sender, sha256, recipient FROM deliveries")?
+        .query_map([], |r| {
+            Ok(Owed {
+                sender: r.get(0)?,
+                hex: r.get(1)?,
+                recipient: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for owed in all {
+        if complete_size(conn, owed.recipient, &owed.hex)?.is_some()
+            || !needed(conn, owed.recipient, &owed.hex)?
+        {
+            settle(conn, &owed)?;
+        }
+    }
+    Ok(())
+}
+
 impl Files {
     /// Gives the recipients the files `sender` owes them and has complete.
     /// Returns the accounts whose items got new numbers. A file that cannot
@@ -67,7 +96,8 @@ impl Files {
         self.deliver_by(sender, now_ms, &|from, to| fs::hard_link(from, to))
     }
 
-    /// `deliver` for everyone who owes a file, as after a crash.
+    /// `deliver` for everyone who owes a file, as after a crash. A sender
+    /// whose files fail is logged; the others go on.
     pub fn deliver_all(&self, now_ms: i64) -> Result<BTreeSet<Uuid>, FilesError> {
         let senders: Vec<Uuid> = self
             .db
@@ -77,7 +107,10 @@ impl Files {
             .collect::<rusqlite::Result<_>>()?;
         let mut touched = BTreeSet::new();
         for sender in senders {
-            touched.extend(self.deliver(sender, now_ms)?);
+            match self.deliver(sender, now_ms) {
+                Ok(recipients) => touched.extend(recipients),
+                Err(e) => eprintln!("zerogrid-server: deliveries of one sender failed: {e}"),
+            }
         }
         Ok(touched)
     }
@@ -287,6 +320,39 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM deliveries", [], |r| r.get(0))
             .unwrap();
         assert_eq!(owed, 1);
+    }
+
+    #[test]
+    fn one_failing_sender_does_not_hold_up_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, hex) = owing(dir.path(), b"picture", b"picture");
+        // Names that cannot be read, of a sender before and one after the good one.
+        let conn = files.db.lock();
+        for broken in [Uuid::from_u128(0), Uuid::from_u128(3)] {
+            conn.execute(
+                "INSERT INTO users (id, login, display, created_at)
+                 VALUES (?1, hex(?1), 'c', 0)",
+                [broken],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO files (user_id, sha256, size, complete_at)
+                 VALUES (?1, CAST(x'ff' AS TEXT), 1, 0)",
+                [broken],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO deliveries (sender, sha256, recipient)
+                 VALUES (?1, CAST(x'ff' AS TEXT), ?2)",
+                params![broken, RECIPIENT],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        assert_eq!(files.deliver_all(5).unwrap(), [RECIPIENT].into());
+
+        assert!(files.file_path(RECIPIENT, &hex).is_file());
     }
 
     #[test]

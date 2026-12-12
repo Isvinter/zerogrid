@@ -378,6 +378,75 @@ fn deleting_before_the_upload_takes_nothing_away() {
     assert_eq!(setup.read(&kim, b"picture").unwrap(), b"picture");
 }
 
+/// Alex sent `picture` to Kim, deleted the message and has uploaded the file;
+/// it is not delivered yet.
+fn owed_but_deleted_by_the_sender(setup: &Setup) -> (Caller, Caller, Item) {
+    let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+    let sent = picture(1, &alex, &kim, b"picture", T);
+    accepted(setup.push(&alex, &sent));
+    accepted(setup.push(&alex, &deletion(&sent, T + 1)));
+    setup.upload(&alex, b"picture", T + 2);
+    (alex, kim, sent)
+}
+
+#[test]
+fn cleanup_keeps_a_file_that_is_still_owed() {
+    let setup = Setup::new();
+    let (alex, kim, _) = owed_but_deleted_by_the_sender(&setup);
+
+    // It could not be delivered for a long time, e.g. for want of space.
+    setup.files.cleanup(T + 2 + KEEP_UNUSED_MS).unwrap();
+
+    assert_eq!(setup.read(&alex, b"picture").unwrap(), b"picture");
+    assert_eq!(setup.deliver(&alex, T + 3 + KEEP_UNUSED_MS), [kim.user.id]);
+    assert_eq!(setup.read(&kim, b"picture").unwrap(), b"picture");
+    setup.files.cleanup(T + 4 + KEEP_UNUSED_MS).unwrap();
+    assert_eq!(setup.read(&alex, b"picture"), None);
+    assert_eq!(setup.read(&kim, b"picture").unwrap(), b"picture");
+}
+
+#[test]
+fn a_debt_nobody_needs_keeps_no_file() {
+    let setup = Setup::new();
+    let (alex, kim, sent) = owed_but_deleted_by_the_sender(&setup);
+    accepted(setup.push(&kim, &deletion(&sent, T + 3)));
+
+    setup.files.cleanup(T + 2 + KEEP_UNUSED_MS).unwrap();
+
+    assert_eq!(setup.count("deliveries"), 0);
+    assert_eq!(setup.read(&alex, b"picture"), None);
+    assert!(!setup.path(&alex, b"picture").exists());
+}
+
+#[test]
+fn a_debt_nobody_needs_ends_also_without_the_file() {
+    let setup = Setup::new();
+    let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+    let sent = picture(1, &alex, &kim, b"picture", T);
+    accepted(setup.push(&alex, &sent));
+    setup.files.cleanup(T).unwrap();
+    // Kim still waits for it.
+    assert_eq!(setup.count("deliveries"), 1);
+
+    accepted(setup.push(&kim, &deletion(&sent, T + 1)));
+    setup.files.cleanup(T + 1).unwrap();
+
+    assert_eq!(setup.count("deliveries"), 0);
+}
+
+#[test]
+fn a_file_lost_on_the_disk_is_not_kept_for_a_debt() {
+    let setup = Setup::new();
+    let (alex, _, _) = owed_but_deleted_by_the_sender(&setup);
+    std::fs::remove_file(setup.path(&alex, b"picture")).unwrap();
+
+    setup.files.cleanup(T + 2 + KEEP_UNUSED_MS).unwrap();
+
+    // Without its row it can be uploaded again and pay the debt.
+    assert_eq!(setup.count("files"), 0);
+    assert_eq!(setup.count("deliveries"), 1);
+}
+
 #[test]
 fn a_recipient_who_has_the_file_is_owed_nothing() {
     let setup = Setup::new();

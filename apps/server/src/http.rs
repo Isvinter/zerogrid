@@ -228,7 +228,7 @@ pub(crate) async fn run(
                         eprintln!("zerogrid-server: cleanup failed: {e}");
                     }
                     let Some(files) = files else { return };
-                    // Before the cleanup, which may remove a sender's file.
+                    // Before the cleanup: a file that was delivered need not be kept.
                     match files.deliver_all(http_accounts::now_ms()) {
                         Ok(touched) => waiters.wake(touched),
                         Err(e) => eprintln!("zerogrid-server: delivery failed: {e}"),

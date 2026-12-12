@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::access::{Access, allowed};
 use crate::accounts::Caller;
 use crate::db::Db;
+use crate::deliveries::{owes, settle_unneeded};
 use crate::items::{renumber_naming, update_need};
 use crate::library::{file_len, free_bytes, hash_and_sync, sync_dir};
 
@@ -417,8 +418,11 @@ impl Files {
         }
     }
 
-    /// Removes files without a living item for 30 days and uploads begun 7 days ago.
+    /// Removes files without a living item for 30 days and uploads begun 7
+    /// days ago. A file that is still owed to somebody stays until it is
+    /// delivered; what nobody needs any more is not owed any longer.
     pub fn cleanup(&self, now_ms: i64) -> Result<(), FilesError> {
+        settle_unneeded(&self.db.lock())?;
         let unused_before = now_ms.saturating_sub(KEEP_UNUSED_MS);
         let unused: Vec<(Uuid, String)> = self
             .db
@@ -429,6 +433,10 @@ impl Files {
         for (user, hex) in unused {
             // Row first, then file; an item pushed meanwhile keeps both.
             let conn = self.db.lock();
+            // One lost on the disk pays no debt; without its row it can be uploaded again.
+            if owes(&conn, user, &hex)? && self.file_path(user, &hex).is_file() {
+                continue;
+            }
             let removed = conn.execute(
                 "DELETE FROM files WHERE user_id = ?1 AND sha256 = ?2 AND unneeded_since <= ?3",
                 params![user, hex, unused_before],
