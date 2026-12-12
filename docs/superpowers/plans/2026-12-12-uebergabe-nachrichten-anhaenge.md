@@ -81,34 +81,79 @@ Am Ende steht ein Bericht mit `"ok":true`.
    scp target/x86_64-unknown-linux-musl/release/zerogrid-server <server>:
    ```
 
-2. **Dienst stoppen und `data` sichern** (auf `<server>`):
+2. **Dienst stoppen, `data` sichern, die Sicherung prüfen** (auf `<server>`):
 
    ```sh
    sudo systemctl stop zerogrid-server
-   sudo tar -C /var/lib/zerogrid -cf /var/backups/zerogrid/vor-anhaengen.tar data
+   sudo test -e /var/backups/zerogrid/vor-anhaengen.tar && echo "GIBT ES SCHON" || sudo tar -C /var/lib/zerogrid -cf /var/backups/zerogrid/vor-anhaengen.tar data
+   sudo tar -tf /var/backups/zerogrid/vor-anhaengen.tar > /dev/null && echo ok
    sudo ls -l /var/backups/zerogrid/vor-anhaengen.tar
    ```
 
-   Den Namen bitte so lassen: Die tägliche Sicherung löscht nach sieben Tagen alles, was
+   **Nur weitermachen, wenn `ok` dasteht** und die Größe zu deinen Daten passt. Sonst die Datei
+   löschen und die Schritte noch einmal, solange Schritt 3 noch nicht gemacht ist.
+
+   Steht da `GIBT ES SCHON`, hast du schon gesichert. Nach Schritt 3 nicht mehr neu sichern: Dann
+   enthielte die Datei schon die neue Datenbank.
+
+   Den Namen bitte so lassen: Die tägliche Sicherung löscht nach etwa sieben Tagen alles, was
    `data-….tar` heißt.
 
 3. **Ersetzen und starten:**
 
    ```sh
-   sudo cp /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.alt
+   sudo cp -n /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.vor-anhaengen
    sudo install -m 0755 zerogrid-server /usr/local/bin/
    sudo systemctl start zerogrid-server
    systemctl status zerogrid-server --no-pager
    ```
 
+   `-n` überschreibt nichts: Auch wenn du den Schritt wiederholst, bleibt das alte Programm
+   erhalten. `zerogrid-server.alt` vom letzten Ausrollen ist noch älter und passt nicht zu dieser
+   Sicherung.
+
 4. **Prüfen:** `curl http://<adresse>/api/v1/status` enthält `"attachments":true`. Direkt nach dem
    Start kann die Abfrage ein paar Sekunden lang scheitern. Fehlt `attachments`, läuft noch die alte
    Datei. Startet der Dienst nicht, steht der Grund in `journalctl -u zerogrid-server -n 50`.
 
-**Zurück:** Dienst stoppen, `/var/lib/zerogrid/data` weglegen,
-`sudo tar -C /var/lib/zerogrid -xpf /var/backups/zerogrid/vor-anhaengen.tar`,
-`zerogrid-server.alt` zurück nach `/usr/local/bin/zerogrid-server`, starten. Was seitdem
-geschrieben oder abgeglichen wurde, fehlt dann am Server.
+### Zurück zur alten Version des Servers
+
+**Gefahrlos ist das nur, solange seit Schritt 3 noch kein Gerät abgeglichen hat**, also vor allem,
+wenn der neue Server gar nicht erst startet. Base, Trail und Sky gleichen von allein ab, sobald sie
+den Server erreichen.
+
+**Hat schon ein Gerät abgeglichen, bitte erst fragen, nicht zurückgehen.** Der Grund:
+
+- Der Server nummeriert alle Änderungen. Jedes Gerät merkt sich die letzte Nummer, die es gesehen
+  hat, und fragt nur nach höheren. Die Sicherung ist älter und zählt ab ihrem Stand weiter. Neue
+  Änderungen bekommen dann Nummern, die ein Gerät für schon gesehen hält: **Sie kommen dort nicht
+  an, ohne Fehlermeldung.**
+- Was seit der Sicherung abgeglichen wurde, fehlt am Server. Die Geräte schicken es nicht noch
+  einmal, denn für sie ist es schon oben.
+- Einen sicheren Weg, ein Gerät alles neu holen zu lassen, gibt es bisher nicht. Ab- und wieder
+  anmelden hilft in Base und Trail nicht, die Nummer bleibt. **Das Konto nicht von einem Gerät
+  entfernen**: Das löscht dort auch, was am Server fehlt.
+
+Ist der neue Server nur kurz gestört, lieber stoppen und fragen: Ohne Server arbeiten die Geräte
+weiter und gleichen später ab.
+
+Wenn es wirklich zurückgehen soll, Zeile für Zeile, und bei einer Fehlermeldung anhalten:
+
+```sh
+sudo systemctl stop zerogrid-server
+sudo tar -tf /var/backups/zerogrid/vor-anhaengen.tar > /dev/null && echo ok
+sudo mv -T /var/lib/zerogrid/data /var/lib/zerogrid/data.neu
+sudo tar -C /var/lib/zerogrid -xpf /var/backups/zerogrid/vor-anhaengen.tar
+sudo install -m 0755 /usr/local/bin/zerogrid-server.vor-anhaengen /usr/local/bin/zerogrid-server
+sudo systemctl start zerogrid-server
+systemctl status zerogrid-server --no-pager
+curl http://<adresse>/api/v1/status
+```
+
+Nach der zweiten Zeile muss `ok` dastehen. Am Ende läuft der Dienst (`active (running)`), und die
+Antwort enthält `"messages":true`, aber kein `attachments`. `data.neu` aufheben: Darin steht alles,
+was seit dem Ausrollen dazukam. Die neue Base kann bleiben; einmal beenden und neu starten, damit sie
+merkt, dass der Server keine Anhänge mehr nimmt.
 
 ### Base
 
@@ -148,6 +193,17 @@ Mit zwei Rechnern oder zwei Konten im selben Base (dann zum Nachsehen jeweils um
 - [ ] An einer offenen Tour, an einem großen Foto, an einer gewählten Route und an einem Suchtreffer.
 - [ ] **Rechte Maustaste** auf der Karte: Ein Klick öffnet das Menü mit „Punkt senden an …“ und
       „Route hierher“. Mit gedrückter rechter Taste ziehen dreht die Karte und öffnet **kein** Menü.
+
+- [ ] **An ein gesperrtes Konto:** auf `<server>`
+      `sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user disable kim`,
+      dann gleich einen Punkt über „Senden an …“ an Kim. Der Dialog sagt „An Kim gesendet“, im
+      Gespräch steht kurz darauf „Nicht gesendet · Empfänger nicht erreichbar“. Dasselbe mit
+      `user enable kim`, dann „Erneut versuchen“: Es kommt an. (Base liest die Kontakte etwa alle
+      zehn Minuten neu; danach steht ein gesperrtes Konto nicht mehr zur Auswahl.)
+- [ ] **Hinweis auf fehlende Fotos**, nur mit dem Testserver aus (a): als Alex angemeldet den
+      Testserver mit `kill %1` beenden, das Tourpaket `fixtures/tours/zugspitze-mini.zip` in „Touren“
+      importieren, in `$T/media/` genau eine `.jpg`-Datei löschen und die Tour mit Fotos an Kim senden. Base sagt „An Kim gesendet.
+      1 Foto oder Notiz konnte nicht mitgeschickt werden.“ Nie im echten Datenordner machen.
 
 **Löschen**
 
