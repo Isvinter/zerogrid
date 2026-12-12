@@ -409,6 +409,40 @@ Was beim Bauen anders oder genauer entschieden wurde als oben:
     `MESSAGE_FORMAT` (oder die Stufe des Abgleichs) erhöhen, damit ein Base von Meilenstein 1 sie
     überspringt, statt eine leere Nachricht zu zeigen.
 
+## Beim Bauen von Meilenstein 2 ergänzt
+
+Was beim Bauen von Trail anders oder genauer entschieden wurde als oben (Plan
+`docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-2-trail.md`, Mockup
+`design/mockups/trail-messages.html`):
+
+1. **Einstieg** (Entscheidung des Nutzers am Mockup): ein runder Knopf mit Sprechblase und der
+   Zahl der ungelesenen rechts über der Karte, über Kamera und Standort-Knopf, wo auch der
+   Standort-Knopf steht (Blatt unten und halb, auch bei offener Suche und während einer
+   Aufzeichnung). Kein sechster Reiter – „sonst werden es irgendwann zu viele Reiter“. Liste,
+   Gespräch und Hinweis wie im Mockup.
+2. Die Nachrichten öffnen sich als eigene Seite über dem Blatt (wie Statistik und Packliste),
+   nicht im Blatt.
+3. Am Telefon macht die Eingabetaste einen Zeilenumbruch; gesendet wird nur mit „Senden“.
+4. Der Hinweis „Anna: …“ steht 8 Sekunden, über der Karte und bei ganz hochgezogenem Blatt oben im
+   Blatt. Es gibt in diesem Meilenstein keinen Ton und keine Systembenachrichtigung in Trail (die
+   kommt mit dem Weckruf). Ausgenommen ist nur das sichtbar offene Gespräch; der Hinweis erscheint
+   auch, während eine andere Unterhaltung offen ist oder die App gerade nicht aktiv ist.
+5. Gelesen ist ein Gespräch in Trail nur, solange es offen, die Seite vorn und die App aktiv ist;
+   beim Zurückkommen rückt der Lesestand nach.
+6. Entwürfe bleiben je Gespräch, solange die App läuft; ein Kontowechsel verwirft sie. „Löschen“
+   an einer nicht gesendeten Nachricht fragt nicht nach, „Bei mir löschen“ und „Unterhaltung
+   leeren“ fragen nach (wie Base).
+7. Ein Konto mit Eintrag, aber ohne Zugang („getrennt“) zeigt in den Nachrichten denselben Text
+   wie abgemeldet.
+8. Ungültige Kennungen aus Swift geben die Fehlercodes `contact_id` bzw. `message_id`.
+9. Die Vorschau schneidet nach 60 ganzen Zeichen (ein Emoji bleibt ganz); die Auswahl „Neue
+   Nachricht“ zeigt die Konten in der Reihenfolge des Kerns. Base schneidet nach Codepunkten und
+   sortiert nach Namen.
+10. Für die UI-Tests gibt es den Startschalter `-messageFakes` mit einem Gespräch aus dem
+    Arbeitsspeicher; Ankunft, Lesestand und gesperrte Konten werden mit Simulator und iPhone von
+    Hand gegen den echten Server geprüft.
+11. Wie in Base zeigt ein Gespräch alle seine Nachrichten, ohne Nachladen in Seiten.
+
 ## Offene Punkte für später
 
 - Gruppen; „für alle löschen“; Weckruf für Android.

@@ -871,10 +871,18 @@ Konsequenzen schon jetzt:
 > etwa einer Sekunde ankommt; Base hat den Bereich „Nachrichten“ (Leiste: „Nachr.“) mit Liste,
 > Gespräch an Stelle der Karte, Zähler am Knopf, „Bei mir löschen“, „Unterhaltung leeren“,
 > „Erneut versuchen“ und Systembenachrichtigung (Ereignis `sync:messages`); Selbsttest
-> `OUTDOOR_SELFTEST_MESSAGES` mit eigenem Testserver. Noch nicht auf dem Server zu Hause
-> ausgerollt; die Übergabe dafür steht in
-> `docs/superpowers/plans/2026-12-11-uebergabe-nachrichten-server.md`. Als Nächstes: Meilenstein 2
-> (Nachrichten in Trail).
+> `OUTDOOR_SELFTEST_MESSAGES` mit eigenem Testserver. Auf dem Server zu Hause ausgerollt nach
+> `docs/superpowers/plans/2026-12-11-uebergabe-nachrichten-server.md`. Meilenstein 2 ist unter
+> Linux gebaut und geprüft, der Build am Mac steht aus (Plan
+> `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-2-trail.md`, Übergabe
+> `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-trail-mac.md`): `core-ffi` reicht
+> Kontakte, Gespräche und Nachrichten an Swift (Rückruf `onMessagesChanged`, `UnsyncedInfo.messages`,
+> Fehlercodes `contact_id`/`message_id`); Trail hat einen runden Knopf mit Zähler über der Karte
+> (kein sechster Reiter), die Liste der Gespräche, „Neue Nachricht“, das Gespräch mit „Wartet auf
+> den Server“, „Erneut versuchen“, „Bei mir löschen“ und „Unterhaltung leeren“, einen Hinweis
+> „Kim: …“ für 8 Sekunden bei offener App, Lesestand nur bei sichtbarem Gespräch und Entwürfe je
+> Gespräch; Startschalter `-messageFakes` für die UI-Tests. Als Nächstes: Build und Prüfliste am
+> Mac, dann Meilenstein 3 (Anhänge).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger
