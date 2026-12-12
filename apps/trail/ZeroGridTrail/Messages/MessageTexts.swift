@@ -42,6 +42,9 @@ enum MessageTexts {
     static let signedOut = "Melde dich an einem Server an, um Nachrichten zu schreiben."
     static let toAccount = "Zum Konto"
     static let done = "Fertig"
+    static let cancel = "Abbrechen"
+    /// The label of the menu "⋯" of a conversation (Base's `action.more`).
+    static let more = "Weitere Aktionen"
     /// The core refused a text (`message_text`).
     static let textError = "Die Nachricht ist leer oder länger als 4000 Zeichen."
 

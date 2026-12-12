@@ -102,6 +102,9 @@ enum SyncTexts {
         if unsynced.gear > 0 { parts.append(unsynced.gear == 1 ? "1 Gegenstand" : "\(unsynced.gear) Gegenstände") }
         if unsynced.modules > 0 { parts.append(unsynced.modules == 1 ? "1 Modul" : "\(unsynced.modules) Module") }
         if unsynced.lists > 0 { parts.append(unsynced.lists == 1 ? "1 Packliste" : "\(unsynced.lists) Packlisten") }
+        if unsynced.messages > 0 {
+            parts.append(unsynced.messages == 1 ? "1 Nachricht" : "\(unsynced.messages) Nachrichten")
+        }
         guard !parts.isEmpty else { return "" }
         return "Noch nicht am Server: \(parts.joined(separator: ", ")). Das geht dabei verloren."
     }
@@ -149,6 +152,8 @@ final class SyncController: ObservableObject {
     var onSettled: (() -> Void)?
     /// A round took gear, packing modules or packing lists from the server.
     var onPackChanged: (() -> Void)?
+    /// A round took messages or contacts, or the server refused one of one's own messages.
+    var onMessagesChanged: (() -> Void)?
 
     private let core: CoreApp
     private let monitor = NWPathMonitor()
@@ -160,7 +165,8 @@ final class SyncController: ObservableObject {
 
     init(
         core: CoreApp, changes: AnyPublisher<SyncInfo, Never>, tours: AnyPublisher<[String], Never>,
-        routes: AnyPublisher<[String], Never>, pack: AnyPublisher<Void, Never>
+        routes: AnyPublisher<[String], Never>, pack: AnyPublisher<Void, Never>,
+        messages: AnyPublisher<Void, Never>
     ) {
         self.core = core
         status = try? core.syncStatus()
@@ -170,6 +176,7 @@ final class SyncController: ObservableObject {
         tours.sink { [weak self] ids in self?.onToursChanged?(ids) }.store(in: &watches)
         routes.sink { [weak self] ids in self?.onRoutesChanged?(ids) }.store(in: &watches)
         pack.sink { [weak self] _ in self?.onPackChanged?() }.store(in: &watches)
+        messages.sink { [weak self] _ in self?.onMessagesChanged?() }.store(in: &watches)
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             let free = online && !path.isExpensive

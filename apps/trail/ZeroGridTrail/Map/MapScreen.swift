@@ -20,6 +20,8 @@ struct MapScreen: View {
     let stats: StatsController
     /// Not observed: the tab "Packen" and the packing pages observe it.
     let pack: PackController
+    /// Not observed: the way in, the hint and the message pages observe it.
+    let messages: MessagesController
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.
@@ -56,6 +58,10 @@ struct MapScreen: View {
                             .onAppear { search.topInset = Double(bottom) }
                             .onChange(of: bottom) { search.topInset = Double($0) }
                     })
+                // At the top step the sheet shows the hint itself.
+                if sheet.step != .full {
+                    MessageHintRow(messages: messages, open: openChat)
+                }
                 if chrome.modeSwitch {
                     MapModeSwitch(plan: plan)
                 }
@@ -137,7 +143,9 @@ struct MapScreen: View {
                 let safeAreaBottom = outer.safeAreaInsets.bottom
                 GeometryReader { geometry in
                     VStack(alignment: .trailing, spacing: ZG.Space.s3) {
-                        MapSideColumn(controller: controller, media: media, chrome: chrome)
+                        MapSideColumn(
+                            controller: controller, media: media, messages: messages, chrome: chrome,
+                            openMessages: { sheet.messagesShown = true })
                         // At the full step the sheet itself carries the row while a voice note runs.
                         if chrome.mediaRow && sheet.step != .full {
                             MediaRow(media: media)
@@ -183,7 +191,7 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
-                pack: pack)
+                pack: pack, messages: messages)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead
@@ -194,6 +202,12 @@ struct MapScreen: View {
                 .preferredColorScheme(controller.dark ? .dark : .light)
         }
         .preferredColorScheme(controller.dark ? .dark : .light)
+    }
+
+    /// A tapped hint: its conversation over the sheet.
+    private func openChat(_ peer: String) {
+        messages.open(peer: peer)
+        sheet.messagesShown = true
     }
 }
 

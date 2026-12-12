@@ -26,14 +26,21 @@ struct MediaRow: View {
     }
 }
 
-/// At the right above the sheet: the camera (without a recording) and the own position.
+/// At the right above the sheet: the messages, the camera (without a recording) and the own
+/// position. The messages stand on top, clear of the row of the media during a recording.
 struct MapSideColumn: View {
     @ObservedObject var controller: MapController
     @ObservedObject var media: MediaController
+    /// Not observed: the button observes it for its count.
+    let messages: MessagesController
     let chrome: MapChrome
+    let openMessages: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: ZG.Space.s3) {
+            if chrome.messages {
+                MessagesEntryButton(messages: messages, open: openMessages)
+            }
             if chrome.camera {
                 // The photo goes to the library; during a recording "Foto" in the row takes its place.
                 Button {

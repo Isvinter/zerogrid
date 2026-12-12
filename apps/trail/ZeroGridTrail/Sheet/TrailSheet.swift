@@ -32,6 +32,8 @@ struct TrailSheet: View {
     let stats: StatsController
     /// Not observed: the tab "Packen", `PackPresenter` and the packing pages observe it.
     let pack: PackController
+    /// Not observed: the hint, `MessagesPresenter` and the message pages observe it.
+    let messages: MessagesController
     @State private var showingRemoteRoutes = false
     @State private var showingStatistics = false
     /// The tour of a record tapped on the statistics page, opened once the page is gone.
@@ -42,6 +44,13 @@ struct TrailSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // The map, which shows the hint below the top step, is covered here.
+            if sheet.step == .full {
+                MessageHintRow(messages: messages) { peer in
+                    messages.open(peer: peer)
+                    sheet.messagesShown = true
+                }
+            }
             SheetSummary(plan: plan, guide: guide, recording: recording, trip: trip)
             if sheet.step != .collapsed {
                 stepContent
@@ -84,6 +93,9 @@ struct TrailSheet: View {
             StatsView(stats: stats) { id in statisticsTour = id }
         }
         .modifier(PackPresenter(pack: pack, page: $packPage))
+        .modifier(
+            MessagesPresenter(
+                messages: messages, shown: $sheet.messagesShown, toAccount: { sheet.openSettings(.account) }))
         .onAppear {
             plan.onLoaded = {
                 sheet.collapse()

@@ -37,6 +37,8 @@ struct MapChrome: Equatable {
     let mediaRow: Bool
     let camera: Bool
     let locationButton: Bool
+    /// The way to the messages, with the count of unread ones.
+    let messages: Bool
 }
 
 /// The rules of what the sheet and the map show at which step.
@@ -61,7 +63,8 @@ enum SheetLayout {
             modeSwitch: open,
             mediaRow: recording && (open || voiceRunning),
             camera: !recording && open,
-            locationButton: step != .full)
+            locationButton: step != .full,
+            messages: step != .full)
     }
 
     /// The step shows the chosen tour, unless a link drew the tabs up over it.
@@ -100,6 +103,8 @@ final class SheetModel: ObservableObject {
     @Published var tab: SheetTab = .routes
     @Published var half: HalfPage = .route
     @Published var settingsPath: [SettingsPage] = []
+    /// The message pages are presented over the sheet.
+    @Published var messagesShown = false
     /// A link drew the tabs up over the chosen tour, which stays chosen.
     @Published private(set) var overTour = false
 
