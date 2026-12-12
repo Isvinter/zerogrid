@@ -4,6 +4,7 @@
  * conversation goes on saying it. Keyed by the own tour, so an account sees
  * only its own.
  */
+import { api } from "./api";
 import type { PartlyTaken } from "./messages-logic";
 
 const KEY = "outdoor.takeovers";
@@ -22,8 +23,12 @@ export function partlyTaken(tour: string): PartlyTaken | undefined {
   return Object.hasOwn(kept, tour) ? kept[tour] : undefined;
 }
 
-/** `null`: nothing is missing any more. */
+/** `null`: nothing is missing any more. A storage that takes nothing is no error: only the hint is lost. */
 export function keepPartlyTaken(tour: string, state: PartlyTaken | null): void {
   const { [tour]: _, ...others } = read();
-  localStorage.setItem(KEY, JSON.stringify(state === null ? others : { ...others, [tour]: state }));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state === null ? others : { ...others, [tour]: state }));
+  } catch (e) {
+    api.log("error", `takeovers: ${String(e)}`);
+  }
 }

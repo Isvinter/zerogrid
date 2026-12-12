@@ -55,7 +55,7 @@ export interface MessagesHost {
   look(message: MessageView, name: string): void;
   /** Lets the user choose a place on the map in place of the conversation. */
   pickPoint(send: (point: PlacePoint) => void, cancelled: () => void): void;
-  /** The conversation is to be seen: whatever shows the map in its place ends. */
+  /** The conversation is to be seen: whatever shows the map in its place ends, also what is still being read for it. */
   leaveMap(): void;
   /** The open conversation as it was just read. */
   threadRead(thread: MessageView[]): void;
@@ -88,9 +88,11 @@ export class MessagesView {
   private readonly drafts = new Map<string, string>();
   /** Counts the loads: only the answer of the newest one is drawn. */
   private loads = 0;
-  private sending = false;
-  /** Something larger than text is on its way; the hint says so. */
-  private attaching = false;
+  /** How many messages are on their way or wait for their turn, and the newest of them: one goes after the other. */
+  private sending = 0;
+  private sends: Promise<void> = Promise.resolve();
+  /** How many of them are larger than text; the hint says so. */
+  private attaching = 0;
   /** The messages being taken over: a second click does nothing. */
   private readonly taking = new Set<string>();
   private readonly conversation: MessagesThread;
@@ -168,8 +170,9 @@ export class MessagesView {
     this.epoch++;
     this.deps.leaveMap();
     this.closeOpen();
-    this.sending = false;
-    this.attaching = false;
+    this.sending = 0;
+    this.sends = Promise.resolve();
+    this.attaching = 0;
     this.taking.clear();
     this.loads++;
     this.signedIn = signedIn;
@@ -358,7 +361,7 @@ export class MessagesView {
     const writable = this.writable(peer);
     input.disabled = !writable;
     const hint = $("messages-hint");
-    hint.textContent = t(!writable ? "messages.gone" : this.attaching ? "messages.sending" : "messages.keys");
+    hint.textContent = t(!writable ? "messages.gone" : this.attaching > 0 ? "messages.sending" : "messages.keys");
     if (writable) delete hint.dataset.locked;
     else hint.dataset.locked = "";
     this.showSendState();
@@ -418,9 +421,9 @@ export class MessagesView {
   private showSendState(): void {
     const input = $<HTMLTextAreaElement>("messages-input");
     $<HTMLButtonElement>("messages-send").disabled =
-      this.sending || input.disabled || this.peer === null || !canSend(input.value);
+      this.sending > 0 || input.disabled || this.peer === null || !canSend(input.value);
     const plus = $<HTMLButtonElement>("messages-plus");
-    plus.disabled = this.sending || input.disabled || this.peer === null;
+    plus.disabled = this.sending > 0 || input.disabled || this.peer === null;
     if (plus.disabled) closeMenu(plus);
   }
 
@@ -503,28 +506,8 @@ export class MessagesView {
   private async send(): Promise<void> {
     const peer = this.peer;
     const input = $<HTMLTextAreaElement>("messages-input");
-    const text = input.value;
-    if (peer === null || this.sending || input.disabled || !canSend(text)) return;
-    const epoch = this.epoch;
-    this.sending = true;
-    this.showSendState();
-    try {
-      await messages.send(peer, text);
-      if (epoch !== this.epoch) return;
-      if (this.peer === peer) {
-        input.value = "";
-        this.fitInput();
-      }
-      this.drafts.delete(peer);
-      await this.refresh(true);
-    } catch (e) {
-      this.deps.showError(e);
-    } finally {
-      if (epoch === this.epoch) {
-        this.sending = false;
-        this.showSendState();
-      }
-    }
+    if (peer === null || this.sending > 0 || input.disabled || !canSend(input.value)) return;
+    await this.sendWith(peer, (text) => messages.send(peer, text), false);
   }
 
   // --- attachments ------------------------------------------------------------
@@ -564,16 +547,32 @@ export class MessagesView {
     this.showSendState();
   }
 
-  /** Sends something to `peer` with what stands in the field; if that fails, the text stands there again. */
-  private async sendWith(peer: string, run: (text: string) => Promise<unknown>): Promise<void> {
-    if (this.sending) return;
-    const epoch = this.epoch;
+  /**
+   * Sends to `peer` what stands in the field, with `attaching` something more.
+   * The text leaves the field at once, so that what is typed meanwhile stays;
+   * if sending fails, it stands there again. While something else is being
+   * sent, it waits for its turn.
+   */
+  private sendWith(peer: string, run: (text: string) => Promise<unknown>, attaching = true): Promise<void> {
+    const { epoch } = this;
     const text = this.textOf(peer);
     this.deps.clearMessage();
-    this.sending = true;
-    this.attaching = true;
+    this.sending++;
+    if (attaching) this.attaching++;
     this.setText(peer, "");
     this.render(false);
+    this.sends = this.sends.then(() => this.sendNow(peer, text, run, attaching, epoch)).catch(this.deps.showError);
+    return this.sends;
+  }
+
+  private async sendNow(
+    peer: string,
+    text: string,
+    run: (text: string) => Promise<unknown>,
+    attaching: boolean,
+    epoch: number,
+  ): Promise<void> {
+    if (epoch !== this.epoch) return;
     let sent = false;
     try {
       await run(text);
@@ -586,8 +585,8 @@ export class MessagesView {
     }
     // Another account has its own field and its own sending.
     if (epoch !== this.epoch) return;
-    this.sending = false;
-    this.attaching = false;
+    this.sending--;
+    if (attaching) this.attaching--;
     this.render(false);
     this.focusInput(peer);
     if (sent) await this.refresh(this.peer === peer);
@@ -603,6 +602,7 @@ export class MessagesView {
 
   private async sendPicture(peer: string): Promise<void> {
     const { epoch } = this;
+    this.deps.leaveMap();
     let path: string | null;
     try {
       path = this.autoPicture ?? (await this.deps.pickPicture());
@@ -624,6 +624,7 @@ export class MessagesView {
 
   private async choose(kind: "tour" | "route", peer: string): Promise<void> {
     const { epoch } = this;
+    this.deps.leaveMap();
     let choices: Choice[];
     try {
       choices = await this.deps.choices(kind);
@@ -633,6 +634,8 @@ export class MessagesView {
     }
     // Another account, conversation or area meanwhile.
     if (epoch !== this.epoch || this.peer !== peer || !this.active || this.covered) return;
+    // Something to be looked at may have been clicked while the choices were read.
+    this.deps.leaveMap();
     this.chooser.open({
       kind,
       name: this.nameOf(peer),
@@ -650,6 +653,7 @@ export class MessagesView {
   }
 
   private openImage(message: MessageView): void {
+    this.deps.leaveMap();
     const name = this.openName();
     const who = message.from_me ? t("messages.me") : name;
     const at = `${dayLabel(message.sent_at_ms, Date.now(), words())}, ${clock(message.sent_at_ms)}`;

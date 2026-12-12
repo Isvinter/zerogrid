@@ -97,6 +97,8 @@ export class RoutePanel {
   private states: SyncStates = {};
   /** Whether the open account syncs: only then a route shows its sign and "Löschen" asks. */
   private syncing = false;
+  /** Whether "Planen" is open. */
+  private active = false;
   /** The selected saved route; its actions stand in the bar. */
   private selected: string | null = null;
   /** For self-tests: answers the question of "Löschen" instead of the dialog. */
@@ -267,6 +269,7 @@ export class RoutePanel {
 
   /** Leaving the "plan" section ends waypoint picking and a pending "Route hierher". */
   setActive(active: boolean): void {
+    this.active = active;
     this.view.setWaypointsEditable(active);
     if (active) return;
     this.setPicking(false);
@@ -911,7 +914,11 @@ export class RoutePanel {
    * bar is for the user to press.
    */
   async reveal(id: string): Promise<void> {
+    const epoch = this.accountEpoch;
+    // Another area or account was chosen while something was read.
+    const left = () => !this.active || epoch !== this.accountEpoch;
     if (!this.records.some((record) => record.id === id)) await this.refreshList();
+    if (left()) return;
     const record = this.records.find((one) => one.id === id);
     if (!record) return this.host.showMessage(t("error.not_found"));
     this.select(id);
@@ -922,8 +929,8 @@ export class RoutePanel {
       row?.focus({ preventScroll: true });
     };
     show();
-    // Another route or area was chosen meanwhile.
-    if ((await this.isUnsaved()) || this.selected !== id) return;
+    // Or another route.
+    if ((await this.isUnsaved()) || left() || this.selected !== id) return;
     await this.load(record);
     // The loaded route stands above the list and moved it down.
     if (this.selected === id) show();

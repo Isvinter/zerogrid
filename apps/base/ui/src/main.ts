@@ -717,7 +717,11 @@ const messagesView = new MessagesView({
   setCount: (text) => shell.setCount("messages", text),
   notify: (title, body) => void notify(title, body),
   look: (message, name) => void messagePreview.open(message, name),
-  pickPoint: (send, cancelled) => pointPick.open(send, cancelled),
+  pickPoint: (send, cancelled) => {
+    // Also one still being read: it would open over the choice.
+    messagePreview.close();
+    pointPick.open(send, cancelled);
+  },
   leaveMap: leaveMessageMap,
   threadRead: (thread) => messagePreview.follow(thread),
   routeHere: routeToPoint,

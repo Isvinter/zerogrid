@@ -132,24 +132,41 @@ function picture(message: MessageView, view: ImageView, from: string, actions: A
     frame.append(size(waitingBox(message, view.file, height, actions)));
     return frame;
   }
-  const open = el("button", "messages-image");
-  open.type = "button";
-  open.dataset.action = "open-image";
-  open.setAttribute("aria-label", imageLabel(message, from));
-  open.addEventListener("click", () => actions.openImage(message));
-  const image = el("img");
-  image.alt = "";
-  image.addEventListener("error", () => {
-    frame.dataset.file = "failed";
-    frame.replaceChildren(size(waitingBox(message, "failed", height, actions)));
-  });
-  image.src = messageMediaUrl(message.id, true);
-  open.append(image);
-  frame.append(size(open));
+  /** Puts `node` into the frame; the focus stays in it, on `target`. */
+  const show = (file: AttachmentFile, node: HTMLElement, target: HTMLElement | null) => {
+    const focused = frame.contains(document.activeElement);
+    frame.dataset.file = file;
+    frame.replaceChildren(size(node));
+    if (focused) target?.focus({ preventScroll: true });
+  };
+  const load = () => {
+    const open = el("button", "messages-image");
+    open.type = "button";
+    open.dataset.action = "open-image";
+    open.setAttribute("aria-label", imageLabel(message, from));
+    open.addEventListener("click", () => actions.openImage(message));
+    const image = el("img");
+    image.alt = "";
+    image.addEventListener("error", () => {
+      const box = waitingBox(message, "failed", height, actions, load);
+      show("failed", box, box.querySelector("button"));
+    });
+    image.src = messageMediaUrl(message.id, true);
+    open.append(image);
+    show("here", open, open);
+  };
+  load();
   return frame;
 }
 
-function waitingBox(message: MessageView, file: Exclude<AttachmentFile, "here">, height: number, actions: AttachmentActions): HTMLElement {
+/** `retry`: the file is here but could not be shown; only the user tries it again. */
+function waitingBox(
+  message: MessageView,
+  file: Exclude<AttachmentFile, "here">,
+  height: number,
+  actions: AttachmentActions,
+  retry?: () => void,
+): HTMLElement {
   const box = el("div", "messages-image wait");
   if (height >= SIGN_MIN_PX) {
     const sign = el("span");
@@ -158,8 +175,11 @@ function waitingBox(message: MessageView, file: Exclude<AttachmentFile, "here">,
   }
   const text = t(IMAGE_TEXTS[file]);
   box.title = text;
-  if (file !== "not_fetched" || height >= SIGN_MIN_PX) box.append(el("span", "", text));
+  // A low box has room for the words or the button; the words are its title too.
+  const offers = file === "not_fetched" || retry !== undefined;
+  if (!offers || height >= SIGN_MIN_PX) box.append(el("span", "", text));
   if (file === "not_fetched") box.append(button("fetch", "messages.fetch", () => actions.fetch(message)));
+  else if (retry) box.append(button("reload-image", "messages.retry", retry));
   return box;
 }
 
