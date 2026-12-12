@@ -4,8 +4,9 @@
  * `selftest.rs`). Base signs in as Anna; the second device (an app of the kind
  * Trail, driven through `selftest_peer`) signs in as Ben and writes back.
  * Everything in Base is done with real mouse and keyboard events. The report
- * holds only `true` or an error code per step, and a few numbers: no address,
- * code or password.
+ * holds only `true`, an error code or the names of what did not hold per step,
+ * and a few numbers: no address, code or password. What is about attachments
+ * stands in `messages-selftest-attachments.ts`.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { isPermissionGranted } from "@tauri-apps/plugin-notification";
@@ -23,6 +24,8 @@ import {
 } from "./diagnostics";
 import { t } from "./i18n";
 import type { MapView } from "./map";
+import { attachmentSteps } from "./messages-selftest-attachments";
+import { $, all, newPassword, peer, peerMessages, peerSend, pressEnter, serverUser, typeInto } from "./messages-selftest-tools";
 import type { MessagesView } from "./messages-view";
 
 interface TestAccount {
@@ -35,52 +38,9 @@ export interface MessagesSelftestSetup {
   address: string;
   /** Anna (Base), Ben (the second device) and Carla (locked out for a while). */
   accounts: TestAccount[];
+  /** A HEIC picture to send, instead of one chosen in the dialog. */
+  picture: string;
   shot: string;
-}
-
-interface PeerMessage {
-  id: string;
-  from_me: boolean;
-  text: string;
-  state: { kind: string };
-}
-
-type PeerRequest =
-  | { op: "redeem"; address: string; code: string; password: string }
-  | { op: "contacts" }
-  | { op: "send_message"; to: string; text: string }
-  | { op: "messages"; with: string };
-
-const peer = <T = null>(request: PeerRequest) => invoke<T>("selftest_peer", { request });
-const peerMessages = async (other: string) =>
-  (await peer<{ messages: PeerMessage[] }>({ op: "messages", with: other })).messages;
-const peerSend = (to: string, text: string) => peer<{ id: string }>({ op: "send_message", to, text });
-/** Locks an account of the test server out, or lets it in again. */
-const serverUser = (login: string, enabled: boolean) => invoke<void>("selftest_server_user", { login, enabled });
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
-
-/** A password nobody knows: never part of the code or the report. */
-function newPassword(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(12));
-  return `Pw-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
-
-/** Types like a person: into the focused field, replacing what is in it, as one input. */
-function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  input.focus();
-  input.select();
-  document.execCommand(value === "" ? "delete" : "insertText", false, value);
-}
-
-/** Presses Enter (with Shift if asked) in `target`; whether the page took the key. */
-function pressEnter(target: HTMLElement, shiftKey = false): boolean {
-  target.focus();
-  const init = { key: "Enter", code: "Enter", shiftKey, bubbles: true, cancelable: true };
-  const taken = !target.dispatchEvent(new KeyboardEvent("keydown", init));
-  target.dispatchEvent(new KeyboardEvent("keyup", init));
-  return taken;
 }
 
 /** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
@@ -132,7 +92,7 @@ export async function messagesSelfTest(
 ): Promise<void> {
   const steps: Record<string, unknown> = {};
   const report: Record<string, unknown> = { steps };
-  const run = async (name: string, check: () => Promise<boolean>) => {
+  const run = async (name: string, check: () => Promise<unknown>) => {
     try {
       steps[name] = await check();
     } catch (e) {
@@ -154,6 +114,13 @@ export async function messagesSelfTest(
     await openAccount();
     clickElement($("account-lock"));
     await until("sign-in page", gateShown, 20_000);
+  };
+  /** On the sign-in page: opens an account that was open here before. */
+  const unlockAs = async (account: TestAccount, password: string) => {
+    clickElement(all("#account-picks .account-pick").find((one) => one.textContent === account.name)!);
+    typeInto($<HTMLInputElement>("account-password"), password);
+    pressEnter($("account-password"));
+    await until(`signed in as ${account.login}`, () => !gateShown() && menuName() === account.name, 20_000);
   };
   /** Opens "Neue Nachricht" and picks the contact named `name`; answers its id. */
   const pickContact = async (name: string) => {
@@ -273,7 +240,6 @@ export async function messagesSelfTest(
       // Still the open conversation: the answer is in sight.
       await until("answer shown", () => itemWith("Antwort von Ben")?.classList.contains("theirs") === true);
       // It counts as read only while the window is in front; another window may have taken it.
-      // The desktop may refuse: then this step fails with that reason, the next ones go on here.
       await invoke("selftest_focus");
       await until("window in front", () => document.hasFocus(), 3000);
       await until("counter gone", () => railCount() === "" && chatBadge(benId) === "", 10_000);
@@ -423,15 +389,23 @@ export async function messagesSelfTest(
       const onlyAnna = all("#messages-chats [data-chat]").length === 1;
       // Back to Anna: her list and counter as before.
       await lock();
-      const pick = all("#account-picks .account-pick").find((one) => one.textContent === anna.name)!;
-      clickElement(pick);
-      typeInto($<HTMLInputElement>("account-password"), annaPassword);
-      pressEnter($("account-password"));
-      await until("signed in as anna", () => !gateShown() && menuName() === anna.name, 20_000);
+      await unlockAs(anna, annaPassword);
       await openView("messages");
       await until("anna's list", () => listState() === annaList, 20_000);
       report.lists = { anna: annaList.split(",").length, ben_unread: wanted };
       return onlyAnna && benList !== annaList && railCount() === annaCount && chatRow(carlaId) !== null;
+    });
+
+    await attachmentSteps({
+      view,
+      messagesView,
+      run,
+      annaId,
+      benName: ben.name,
+      picture: setup.picture,
+      openBen: () => pickContact(ben.name),
+      signedOut: gateShown,
+      signInAsBen: () => unlockAs(ben, benPassword),
     });
 
     // Whether the system lets Base show notices; whether one appears is tried by hand (handover, part c).
@@ -439,6 +413,8 @@ export async function messagesSelfTest(
     report.not_driven = {
       read_mark_own_second_device: "core test read_marks_travel_between_own_devices",
       system_notification: "by hand, handover (c)",
+      file_dialog: "replaced by a fixed path",
+      real_mouse_and_keyboard: "events of a script; right button with a real mouse by hand",
     };
     report.notification_permission = await isPermissionGranted().catch(() => "error");
     report.ok = Object.values(steps).every((value) => value === true) && report.map_before === true;

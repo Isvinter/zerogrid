@@ -872,8 +872,8 @@ Konsequenzen schon jetzt:
 > Gespräch an Stelle der Karte, Zähler am Knopf, „Bei mir löschen“, „Unterhaltung leeren“,
 > „Erneut versuchen“ und Systembenachrichtigung (Ereignis `sync:messages`); Selbsttest
 > `OUTDOOR_SELFTEST_MESSAGES` mit eigenem Testserver. Auf dem Server zu Hause ausgerollt nach
-> `docs/superpowers/plans/2026-12-11-uebergabe-nachrichten-server.md`. Meilenstein 2 ist unter
-> Linux geschrieben und, soweit unter Linux möglich, geprüft, der Build am Mac steht aus (Plan
+> `docs/superpowers/plans/2026-12-11-uebergabe-nachrichten-server.md`. Meilenstein 2 ist fertig
+> und am iPhone geprüft (Plan
 > `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-2-trail.md`, Übergabe
 > `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-trail-mac.md`): `core-ffi` reicht
 > Kontakte, Gespräche und Nachrichten an Swift (Rückruf `onMessagesChanged`, `UnsyncedInfo.messages`,
@@ -881,8 +881,15 @@ Konsequenzen schon jetzt:
 > (kein sechster Reiter), die Liste der Gespräche, „Neue Nachricht“, das Gespräch mit „Wartet auf
 > den Server“, „Erneut versuchen“, „Bei mir löschen“ und „Unterhaltung leeren“, einen Hinweis
 > „Kim: …“ für 8 Sekunden bei offener App, Lesestand nur bei sichtbarem Gespräch und Entwürfe je
-> Gespräch; Startschalter `-messageFakes` für die UI-Tests. Als Nächstes: Build und Prüfliste am
-> Mac, dann Meilenstein 3 (Anhänge).
+> Gespräch; Startschalter `-messageFakes` für die UI-Tests. Meilenstein 3 ist geteilt; 3a (Plan
+> `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-3a-anhaenge-base.md`) ist gebaut und
+> unter Linux geprüft: Nachrichten tragen Bild, Kartenpunkt, Route oder Tour (Format 2, Art
+> `message_part` für Fotos und Notizen einer Tour), der Server (Schema 4, `attachments` im Status)
+> stellt die Dateien als Hardlink zu (`deliveries`), `core-storage` geht auf Schema 16 und
+> `SYNC_LEVEL` auf 6; Base kann senden („+“, „Senden an …“, rechte Maustaste), ansehen und
+> übernehmen („Übernommen von …“, „Zählt in meiner Statistik“). Als Nächstes: Ausrollen und
+> Prüfliste nach `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-anhaenge.md`, dann 3b
+> (Anhänge in Trail).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

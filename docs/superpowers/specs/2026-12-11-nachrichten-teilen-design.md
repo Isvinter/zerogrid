@@ -443,6 +443,46 @@ Was beim Bauen von Trail anders oder genauer entschieden wurde als oben (Plan
     Hand gegen den echten Server geprüft.
 11. Wie in Base zeigt ein Gespräch alle seine Nachrichten, ohne Nachladen in Seiten.
 
+## Beim Bauen von Meilenstein 3a ergänzt
+
+Was beim Bauen der Anhänge (Server, Kern, Base) anders oder genauer entschieden wurde als oben (Plan
+`docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-3a-anhaenge-base.md`):
+
+1. Meilenstein 3 ist geteilt: 3a Server, Kern und Base, 3b Trail.
+2. **Zustellung:** Der Server führt in der Tabelle `deliveries`, welche Datei welcher Absender wem
+   schuldet. Beglichen wird nur mit einer vollständigen Datei des Absenders: gleich nach dem
+   Abgeben, nach einem fertigen Upload und in einem stündlichen Lauf. Die Datei liegt danach als
+   Hardlink auch beim Empfänger (ohne Hardlinks als geprüfte Kopie); das Aufräumen des einen nimmt
+   dem anderen nichts.
+3. Das Aufräumen löscht keine Datei, auf die noch jemand wartet. Eine Schuld endet auch, wenn der
+   Empfänger die Datei schon hat oder nichts Lebendes von ihm sie mehr nennt.
+4. **Löschen gleich nach dem Senden:** Das Lager merkt sich, welche Nachrichten in einer Anfrage
+   unterwegs waren (`offered`). Wird eine davon gelöscht, behält es ihre Teile und Dateien und lädt
+   sie hoch, bis ein vollständiges Holen zeigt, dass der Server die Nachricht nicht hat. Es bleibt
+   ein sehr enger Fall: eine abgelaufene Anfrage, die der Server erst nach dem Holen der nächsten
+   Runde fertig bearbeitet.
+5. **Übernehmen:** Die Kennungen der Kopie sind aus Konto und Nachricht abgeleitet. Zweimal
+   übernehmen, auch auf zwei eigenen Geräten, gibt einen Eintrag. Wurde die Kopie gelöscht,
+   entsteht sie mit der nächsten Kennung neu.
+6. Übernehmen zwei eigene Geräte, bevor sie abgeglichen haben, gilt wie überall die spätere
+   Fassung; ein Umbenennen auf dem einen kann dabei verloren gehen.
+7. Wird eine Kopie auf einem Gerät gelöscht und auf einem anderen, das davon noch nichts weiß, noch
+   einmal übernommen, ist sie wieder da.
+8. Was einer unvollständig übernommenen Tour fehlt, merkt sich nur der Rechner, auf dem übernommen
+   wurde. Ein anderer zeigt „Übernommen“ ohne „Ergänzen“.
+9. Ein Tourpaket, das Trail mit Kopplung direkt an Base sendet, nennt keine Herkunft: Die Tour gilt
+   in Base als eigene und zählt.
+10. Eine Route ohne Namen heißt nach dem Übernehmen „Route“.
+11. Eine Datei, die laut Lager hier ist, aber auf der Platte fehlt, erscheint als „Nicht auf diesem
+    Rechner“ (`NotFetched`) und kommt nur auf „Laden“ wieder. An einer übernommenen Tour steht kein
+    „Laden“, weil ihre Fotos in der eigenen Kopie liegen.
+12. In Base ist der „lange Druck auf die Karte“ ein Klick mit der rechten Maustaste mit kleinem
+    Menü; Ziehen mit der rechten Taste dreht die Karte wie bisher.
+13. Der Dialog „Senden an …“ bleibt offen, bis das Ergebnis da ist, auch wenn der Bereich wechselt;
+    nach einem Fehler stehen Person und Text noch da. Nur ein Kontowechsel schließt ihn gleich.
+14. Im Selbsttest verweigert GNOME einem Fenster den Vordergrund, solange der Nutzer in einem
+    anderen arbeitet. Der Test blendet sein Fenster dann aus und wieder ein; danach ist es vorn.
+
 ## Offene Punkte für später
 
 - Gruppen; „für alle löschen“; Weckruf für Android.
