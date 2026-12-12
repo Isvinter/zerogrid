@@ -61,18 +61,22 @@ export class SettingsOverview {
 
 /**
  * "Bilder in voller Auflösung senden", a setting of this computer: read when
- * "Einstellungen" comes into sight, stored at once.
+ * "Einstellungen" comes into sight, stored at once. Locked until it is stored:
+ * it decides whether the place of a photo goes out.
  */
 export class PictureSetting {
   private readonly box = $<HTMLInputElement>("messages-full-images");
   /** Counts reads and changes: an older read does not undo a newer change. */
   private run = 0;
+  private storing = false;
 
   constructor(private readonly showError: (error: unknown) => void) {
     this.box.addEventListener("change", () => void this.store());
   }
 
   async refresh(): Promise<void> {
+    // What is being stored is newer than what would be read.
+    if (this.storing) return;
     const run = ++this.run;
     try {
       const on = await messages.fullPictures();
@@ -83,15 +87,25 @@ export class PictureSetting {
   }
 
   private async store(): Promise<void> {
-    const run = ++this.run;
+    this.run++;
     const on = this.box.checked;
+    const focused = document.activeElement === this.box;
+    let stored = false;
+    this.storing = true;
+    this.box.disabled = true;
     try {
       await messages.setFullPictures(on);
+      stored = true;
     } catch (e) {
       this.showError(e);
       // What is stored counts, not what was clicked.
-      if (run === this.run) await this.refresh();
+      this.box.checked = !on;
+    } finally {
+      this.storing = false;
+      this.box.disabled = false;
+      if (focused && document.activeElement === document.body) this.box.focus({ preventScroll: true });
     }
+    if (!stored) await this.refresh();
   }
 }
 

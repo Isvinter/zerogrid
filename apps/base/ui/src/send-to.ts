@@ -56,7 +56,12 @@ export class SendTo {
 
   /** Opens the dialog for `what` once the contacts are read. */
   open(what: Sendable): void {
-    void this.show(what).catch((e) => this.host.showError(e));
+    const shown = this.show(what);
+    // Counted up by `show` before it waits.
+    const { run } = this;
+    shown.catch((e) => {
+      if (run === this.run) this.host.showError(e);
+    });
   }
 
   /** Closes the dialog and forgets what was entered, e.g. for another account. */
@@ -155,8 +160,12 @@ export class SendTo {
     return 0;
   }
 
-  /** "Abbrechen" and `Escape`; not while it is being sent, so that a failure finds the text still there. */
-  private leave(): void {
+  /**
+   * "Abbrechen", `Escape` and another area. Not while it is being sent: the
+   * dialog stays until the outcome is known, so that a failure finds the
+   * text still there.
+   */
+  leave(): void {
     if (!this.sending) this.close();
   }
 

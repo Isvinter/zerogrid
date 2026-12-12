@@ -304,7 +304,7 @@ export class ToursPanel {
   private readonly deleting = new Set<string>();
   /** Whether a change of sport is under way: the choices are locked meanwhile. */
   private changingActivity = false;
-  private changingCounts = false;
+  private changingCounts: { id: string; counts: boolean } | null = null;
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -826,14 +826,16 @@ export class ToursPanel {
 
   /** "Zählt in meiner Statistik" of a tour taken over; locked until the core answered, then as it is stored. */
   private async changeCounts(id: string, counts: boolean): Promise<void> {
-    if (this.changingCounts) return;
+    if (this.changingCounts !== null) return;
+    const epoch = this.accountEpoch;
     const box = $<HTMLInputElement>("tour-counts");
     const focused = document.activeElement === box;
-    this.changingCounts = true;
+    this.changingCounts = { id, counts };
     box.disabled = true;
     this.host.showMessage("");
     try {
       await api.trackSetCounts(id, counts);
+      if (epoch !== this.accountEpoch) return;
       for (const record of [this.item(id)?.record, this.details.get(id)?.record, this.detail?.record]) {
         if (record?.id === id) record.counts = counts;
       }
@@ -842,9 +844,10 @@ export class ToursPanel {
       this.reads.changed();
       await this.received(id);
     } catch (e) {
-      this.host.showError(e);
+      // Another account is open by now: it hears nothing of this.
+      if (epoch === this.accountEpoch) this.host.showError(e);
     } finally {
-      this.changingCounts = false;
+      this.changingCounts = null;
       box.disabled = false;
       this.showOrigin();
       if (focused && document.activeElement === document.body && visible(box)) box.focus({ preventScroll: true });
@@ -858,8 +861,9 @@ export class ToursPanel {
     const origin = originText(record.taken_from);
     $("tour-origin").hidden = origin === null;
     $("tour-origin-text").textContent = origin ?? "";
-    // While a change is under way it shows what was chosen.
-    if (!this.changingCounts) $<HTMLInputElement>("tour-counts").checked = record.counts;
+    // While a change of this tour is under way it shows what was chosen.
+    const changing = this.changingCounts?.id === record.id ? this.changingCounts : record;
+    $<HTMLInputElement>("tour-counts").checked = changing.counts;
   }
 
   /** Takes over the tour as the core returned it after a change of sport: view, map, list. */

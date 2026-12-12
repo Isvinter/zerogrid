@@ -88,7 +88,7 @@ const shell = new Shell(
     const area = parentOf(section);
     // First of all: the map is as it was before for the area that comes.
     leaveMessageMap();
-    sendTo.close();
+    sendTo.leave();
     dropSelection();
     // Not on the subpage "Packliste": nothing on the map may change the route there.
     route.setActive(section === "plan");
