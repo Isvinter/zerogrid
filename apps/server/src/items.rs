@@ -18,6 +18,7 @@ use crate::access::{Access, allowed};
 use crate::accounts::Caller;
 use crate::chats;
 use crate::db::Db;
+use crate::files::complete_size;
 
 /// Items in a page of `changes` without a limit, and at most.
 pub const PAGE_DEFAULT: usize = 200;
@@ -126,16 +127,14 @@ fn read_row(r: &Row<'_>) -> rusqlite::Result<ServerItem> {
     })
 }
 
-/// Sets `present` of each file from the table `files`.
-pub(crate) fn mark_present(
-    conn: &Connection,
-    user: Uuid,
-    files: &mut [FileRef],
-) -> rusqlite::Result<()> {
-    let mut statement =
-        conn.prepare_cached("SELECT 1 FROM files WHERE user_id = ?1 AND sha256 = ?2")?;
-    for file in files {
-        file.present = statement.exists(params![user, file.sha256])?;
+/// Sets `present` of each file of `item` from the table `files`. One that a
+/// message or part names with another size than it has is never present:
+/// nobody could fetch it as it is named.
+pub(crate) fn mark_present(conn: &Connection, user: Uuid, item: &mut Item) -> rusqlite::Result<()> {
+    let from_others = matches!(item.kind.as_str(), KIND_MESSAGE | KIND_MESSAGE_PART);
+    for file in &mut item.files {
+        file.present = complete_size(conn, user, &file.sha256)?
+            .is_some_and(|size| !from_others || size == file.size);
     }
     Ok(())
 }
@@ -156,7 +155,7 @@ pub(crate) fn stored(
     let Some(mut found) = found else {
         return Ok(None);
     };
-    mark_present(conn, user, &mut found.item.files)?;
+    mark_present(conn, user, &mut found.item)?;
     Ok(Some(found))
 }
 
@@ -289,6 +288,31 @@ pub(crate) fn needed(conn: &Connection, user: Uuid, sha256: &str) -> rusqlite::R
     .exists(params![user, sha256])
 }
 
+/// Whether a living item, as for [`needed`], names the file with its real `size`.
+pub(crate) fn named_with_size(
+    conn: &Connection,
+    user: Uuid,
+    sha256: &str,
+    size: u64,
+) -> rusqlite::Result<bool> {
+    let naming: Vec<String> = conn
+        .prepare_cached(
+            "SELECT item.files FROM item_files
+             JOIN items AS item ON item.user_id = item_files.user_id
+                 AND item.id = item_files.item_id
+             LEFT JOIN items AS parent ON parent.user_id = item.user_id
+                 AND parent.id = item.parent
+             WHERE item_files.user_id = ?1 AND item_files.sha256 = ?2
+                 AND item.deleted = 0 AND COALESCE(parent.deleted, 0) = 0",
+        )?
+        .query_map(params![user, sha256], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(naming.iter().any(|files| {
+        serde_json::from_str::<Vec<StoredFile>>(files)
+            .is_ok_and(|files| files.iter().any(|f| f.sha256 == sha256 && f.size == size))
+    }))
+}
+
 /// Sets `unneeded_since` to `now_ms` when it
 /// was empty and no living item is left, clears it otherwise.
 pub(crate) fn update_need(
@@ -374,7 +398,7 @@ pub(crate) fn later_wins(
             for sha256 in &affected {
                 update_need(conn, user, sha256, now_ms)?;
             }
-            mark_present(conn, user, &mut item.files)?;
+            mark_present(conn, user, &mut item)?;
             let outcome = PushOutcome::Accepted {
                 seq,
                 files: item.files,
@@ -448,7 +472,7 @@ impl Items {
         let more = items.len() > limit;
         items.truncate(limit);
         for item in &mut items {
-            mark_present(&conn, user, &mut item.item.files)?;
+            mark_present(&conn, user, &mut item.item)?;
         }
         let next = items.last().map_or(since, |i| i.seq);
         Ok(Changes { items, next, more })

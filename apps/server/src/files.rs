@@ -132,12 +132,11 @@ pub(crate) fn complete_size(
     user: Uuid,
     hex: &str,
 ) -> rusqlite::Result<Option<u64>> {
-    conn.query_row(
-        "SELECT size FROM files WHERE user_id = ?1 AND sha256 = ?2",
-        params![user, hex],
-        |r| Ok(u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0)),
-    )
-    .optional()
+    conn.prepare_cached("SELECT size FROM files WHERE user_id = ?1 AND sha256 = ?2")?
+        .query_row(params![user, hex], |r| {
+            Ok(u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0))
+        })
+        .optional()
 }
 
 /// The announced size of the user's begun upload.

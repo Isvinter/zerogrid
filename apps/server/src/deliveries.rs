@@ -17,7 +17,7 @@ use rusqlite::{Connection, params};
 use uuid::Uuid;
 
 use crate::files::{Files, FilesError, RESERVE_BYTES, complete_size, remove, sql_size, sync_dirs};
-use crate::items::{needed, renumber_naming, update_need};
+use crate::items::{named_with_size, needed, renumber_naming, update_need};
 use crate::library::{file_len, free_bytes, hash_and_sync};
 
 /// One row of `deliveries`.
@@ -171,7 +171,10 @@ impl Files {
         let Some(size) = complete_size(&conn, *sender, hex)? else {
             return Ok(false);
         };
-        if complete_size(&conn, *recipient, hex)?.is_some() || !needed(&conn, *recipient, hex)? {
+        // Under another size than it has, the recipient could never fetch it.
+        if complete_size(&conn, *recipient, hex)?.is_some()
+            || !named_with_size(&conn, *recipient, hex, size)?
+        {
             settle(&conn, owed)?;
             return Ok(false);
         }
@@ -260,8 +263,9 @@ mod tests {
         }
         conn.execute(
             "INSERT INTO items (user_id, id, kind, updated_at, deleted, format, data, files, seq)
-             VALUES (?1, ?1, 'message', 0, 0, 2, 'null', '[]', 1)",
-            [RECIPIENT],
+             VALUES (?1, ?1, 'message', 0, 0, 2, 'null',
+                 json_array(json_object('role', 'file', 'sha256', ?2, 'size', ?3)), 1)",
+            params![RECIPIENT, hex, sql_size(content.len() as u64)],
         )
         .unwrap();
         conn.execute(

@@ -960,6 +960,46 @@ fn a_damaged_or_missing_own_file_fails_alone() {
     assert_eq!(file(again), AttachmentFile::Here);
 }
 
+/// What a server of before would leave on kim's Base: the file of `id` is
+/// still to be fetched and `size` bytes large, as its message says.
+fn named_with_size(world: &World, kim: &Account, id: Uuid, size: u64) {
+    let dir = kim_dir(world, "one");
+    std::fs::remove_file(kim.one.message_file(id).unwrap()).unwrap();
+    let mut storage = World::storage(&dir, kim.user);
+    let row = storage.message_file(id, "file").unwrap().unwrap();
+    let row = core_storage::MessageFile {
+        size,
+        held: false,
+        ..row
+    };
+    storage.put_message_file(&row).unwrap();
+}
+
+#[test]
+fn a_file_named_with_a_wrong_size_fails_alone() {
+    let (world, kim) = chat("att-wrong-size");
+    let alex = world.user;
+    for (n, size) in [5000, 5].into_iter().enumerate() {
+        let send = |bytes: String| {
+            let path = picture(&world, bytes.as_bytes());
+            world.b.send_picture(kim.user, &path, 4, 3, "").unwrap()
+        };
+        let wrong = send(format!("wrong size {n}"));
+        let good = send(format!("good {n}"));
+        world.round(&world.b);
+        world.round_of(&kim.one, kim.user);
+        named_with_size(&world, &kim, wrong, size);
+        named_with_size(&world, &kim, good, 6);
+
+        let report = world.round_of(&kim.one, kim.user);
+        assert_eq!((report.failed_files, report.downloaded), (1, 1));
+        let file = |id| file_of(&attachment(&kim.one, alex, id));
+        assert_eq!(file(wrong), AttachmentFile::Failed);
+        assert_eq!(file(good), AttachmentFile::Here);
+        assert_eq!(world.round_of(&kim.one, kim.user), quiet());
+    }
+}
+
 #[test]
 fn a_lost_connection_fails_no_file() {
     let (world, kim) = chat("att-offline");

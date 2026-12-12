@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::deliveries::owe;
+use crate::files::MAX_FILE_BYTES;
 use crate::items::{
     envelope, exists, kept, later_wins, mark_present, next_seq, rejected, store, update_need,
 };
@@ -47,6 +48,11 @@ fn active(conn: &Connection, user: Uuid) -> rusqlite::Result<bool> {
         .exists([user])
 }
 
+/// Whether files as large as named can be uploaded.
+fn sizes_ok(files: &[FileRef]) -> bool {
+    files.iter().all(|file| file.size <= MAX_FILE_BYTES)
+}
+
 /// Whether text, attachment and files of a message fit its format.
 fn content_ok(format: u32, data: &MessageData, files: &[FileRef]) -> bool {
     if format == MESSAGE_TEXT_FORMAT {
@@ -60,7 +66,7 @@ fn content_ok(format: u32, data: &MessageData, files: &[FileRef]) -> bool {
         (Some(role), [file]) => file.role == role,
         _ => false,
     };
-    files_ok && attachment.valid() && message_text_ok(&data.text, true)
+    files_ok && sizes_ok(files) && attachment.valid() && message_text_ok(&data.text, true)
 }
 
 /// Stores `item` (already `kept`) for `user` and all `others`, and notes the
@@ -86,7 +92,7 @@ fn distribute(
             update_need(conn, member, &file.sha256, now_ms)?;
         }
     }
-    mark_present(conn, user, &mut item.files)?;
+    mark_present(conn, user, &mut item)?;
     let outcome = PushOutcome::Accepted {
         seq,
         files: item.files,
@@ -233,6 +239,7 @@ fn part_ok(item: &Item) -> bool {
         _ => false,
     };
     files_ok
+        && sizes_ok(&item.files)
         && serde_json::from_value::<MediaData>(item.data.clone())
             .is_ok_and(|data| matches!(data.kind.as_str(), "photo" | "voice" | "text"))
 }

@@ -21,11 +21,12 @@ use uuid::Uuid;
 use zerogrid_server::Config;
 use zerogrid_server::accounts::{Accounts, Caller};
 use zerogrid_server::db::Db;
-use zerogrid_server::files::{Files, FilesError, KEEP_UNUSED_MS};
+use zerogrid_server::files::{Files, FilesError, KEEP_UNUSED_MS, MAX_FILE_BYTES};
 use zerogrid_server::items::{Items, Pushed};
 use zerogrid_server::testing::{self, RunningServer};
 
 const T: i64 = 1_800_000_000_000;
+const TOO_LARGE: u64 = MAX_FILE_BYTES + 1;
 const DAY_MS: i64 = 24 * 3600 * 1000;
 
 struct Setup {
@@ -150,6 +151,14 @@ fn file(role: &str, content: &[u8]) -> FileRef {
         sha256: hex(content),
         size: content.len() as u64,
         present: false,
+    }
+}
+
+/// `content` under another size than it has.
+fn sized(role: &str, content: &[u8], size: u64) -> FileRef {
+    FileRef {
+        size,
+        ..file(role, content)
     }
 }
 
@@ -307,6 +316,10 @@ fn what_is_refused() {
             of(image(), vec![file("file", b"a"), file("file", b"b")]),
         ),
         ("width 0", of(flat, one())),
+        (
+            "too large",
+            of(image(), vec![sized("file", b"a", TOO_LARGE)]),
+        ),
         ("long text", long),
     ];
     for (what, item) in &cases {
@@ -467,6 +480,43 @@ fn a_recipient_who_has_the_file_is_owed_nothing() {
 }
 
 #[test]
+fn a_file_of_another_size_than_named_is_not_delivered() {
+    for size in [5, 5000] {
+        let setup = Setup::new();
+        let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+        let mut wrong = picture(1, &alex, &kim, b"picture", T);
+        wrong.files = vec![sized("file", b"picture", size)];
+        let tour = tour_message(2, &alex, &kim, b"points");
+        let mut wrong_part = part(3, &tour, b"picture");
+        wrong_part.files = wrong.files.clone();
+        for item in [&wrong, &tour, &wrong_part] {
+            accepted(setup.push(&alex, item));
+        }
+        setup.upload(&alex, b"picture", T);
+
+        assert!(setup.deliver(&alex, T).is_empty());
+
+        assert_eq!(setup.read(&kim, b"picture"), None);
+        // Neither the recipient nor another device of the sender fetches it.
+        let present = |caller: &Caller, item: &Item| {
+            setup.find(caller, item.id).unwrap().item.files[0].present
+        };
+        for caller in [&alex, &kim] {
+            assert!(!present(caller, &wrong));
+            assert!(!present(caller, &wrong_part));
+        }
+
+        // Named as it is, it arrives; the others stay as they are.
+        let right = picture(4, &alex, &kim, b"picture", T);
+        accepted(setup.push(&alex, &right));
+        assert_eq!(setup.deliver(&alex, T), [kim.user.id]);
+        assert_eq!(setup.read(&kim, b"picture").unwrap(), b"picture");
+        assert!(present(&kim, &right) && present(&alex, &right));
+        assert!(!present(&kim, &wrong) && !present(&kim, &wrong_part));
+    }
+}
+
+#[test]
 fn a_file_the_recipient_uploads_first_is_not_delivered_again() {
     let setup = Setup::new();
     let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
@@ -586,6 +636,7 @@ fn what_is_no_part() {
         ("data", changed(&|i| i.data = json!({"kind": "photo"}))),
         ("role", changed(&|i| i.files[0].role = "points".into())),
         ("two files", changed(&|i| i.files.push(file("file", b"b")))),
+        ("too large", changed(&|i| i.files[0].size = TOO_LARGE)),
     ];
     for (what, item) in &cases {
         assert_eq!(setup.push(&alex, item), rejected(reason::INVALID), "{what}");
