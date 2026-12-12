@@ -482,6 +482,12 @@ Was beim Bauen der Anhänge (Server, Kern, Base) anders oder genauer entschieden
     nach einem Fehler stehen Person und Text noch da. Nur ein Kontowechsel schließt ihn gleich.
 14. Im Selbsttest verweigert GNOME einem Fenster den Vordergrund, solange der Nutzer in einem
     anderen arbeitet. Der Test blendet sein Fenster dann aus und wieder ein; danach ist es vorn.
+15. **Dateien machen Platz:** Eine Runde meldet ihre Nachrichten, bevor sie Dateien überträgt. Wird
+    währenddessen eine neue Runde gewünscht, endet sie zwischen zwei Dateien, frühestens nach einer
+    fertigen Datei und nach einer Sekunde; die nächste macht sofort weiter. Das gilt für alle Arten,
+    auch in Trail.
+16. **Falsche Größe:** Ist eine Datei anders groß, als die Nachricht sagt, scheitert nur sie. Der
+    Server stellt so eine Datei nicht zu und lehnt Größen über 1 GB ab.
 
 ## Offene Punkte für später
 
@@ -489,9 +495,3 @@ Was beim Bauen der Anhänge (Server, Kern, Base) anders oder genauer entschieden
 - Packlisten-Module als Vorlage senden (Format ist in `2026-12-11-packlisten-design.md` vorgedacht).
 - Konten aus den Apps anlegen; ein einfacher Weg, einem neuen Nutzer VPN und Konto zu geben.
 - Vergleich von Statistiken zwischen Personen.
-15. **Dateien machen Platz:** Eine Runde meldet ihre Nachrichten, bevor sie Dateien überträgt. Wird
-    währenddessen eine neue Runde gewünscht, endet sie zwischen zwei Dateien, frühestens nach einer
-    fertigen Datei und nach einer Sekunde; die nächste macht sofort weiter. Das gilt für alle Arten,
-    auch in Trail.
-16. **Falsche Größe:** Ist eine Datei anders groß, als die Nachricht sagt, scheitert nur sie. Der
-    Server stellt so eine Datei nicht zu und lehnt Größen über 1 GB ab.
