@@ -320,12 +320,10 @@ fn may_take_track(
     if storage.stored_activity(id)? == Some(Activity::Flight) && !(of_media && cx.flights) {
         return Ok(false);
     }
-    match storage.track(id) {
-        Ok(track) => Ok(track.state == TrackState::Finished),
-        // Deleted or absent.
-        Err(StorageError::NotFound(_)) => Ok(true),
-        Err(e) => Err(e),
-    }
+    // `None`: deleted or absent. Only the state is read: a tour with other
+    // damage must not stop the rounds.
+    let state = storage.stored_state(id)?;
+    Ok(state.is_none_or(|state| state == TrackState::Finished))
 }
 
 /// Writing refused for this entry, as nothing here may take it: skipped.
@@ -617,7 +615,7 @@ fn deleted_unseen(storage: &Storage, remote: &Item) -> Result<Option<SyncMedia>,
     let Some(track_id) = remote.parent else {
         return Ok(None);
     };
-    if storage.sync_track(track_id)?.taken_from.is_none() {
+    if !storage.is_taken_over(track_id)? {
         return Ok(None);
     }
     Ok(Some(SyncMedia {

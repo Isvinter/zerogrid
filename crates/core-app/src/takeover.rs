@@ -29,7 +29,7 @@ use crate::media::{MEDIA_DIR, check};
 use crate::messages::owner;
 use crate::plan::RoutePlan;
 use crate::receive::sync_dir;
-use crate::routes::{on_earth, plan_on_earth};
+use crate::routes::{label_and_name, on_earth, plan_on_earth};
 use crate::sync::message_files::{self, Staged};
 use crate::sync::{place_media, read_plan_file, safe_ext};
 
@@ -353,21 +353,22 @@ impl App {
         let plan = read_route(&self.shared.data_dir, source)?;
         let Some(Attachment::Route {
             name,
-            profile,
             distance_m,
             ascent_m,
+            ..
         }) = &source.attachment
         else {
             return Err(AppError::NotATakeover);
         };
+        let (profile, name) = label_and_name(&plan, name, *distance_m)?;
         let mut inner = self.shared.inner();
         let from = sender_name(&inner.storage, source)?;
         let (id, live) = own(&inner.storage)?;
         if !live {
             inner.storage.import_route_with_id(
                 id,
-                name,
-                profile,
+                &name,
+                &profile,
                 *distance_m,
                 *ascent_m,
                 &plan,

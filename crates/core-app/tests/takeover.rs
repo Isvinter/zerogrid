@@ -448,6 +448,115 @@ fn a_deleted_copy_can_be_taken_again() {
     }
 }
 
+/// The other device hears of everything at once: a copy deleted, which it
+/// never had, and the one made after.
+#[test]
+fn a_second_copy_is_found_by_a_device_that_never_saw_the_first() {
+    let (world, kim) = chat("take-unseen");
+    let alex = world.user;
+    let track = tour(&world.b);
+    add_note(&world.b, track, "Pause");
+    let message = sent(&world, &kim, track);
+    let route = save_route(&world.b, "Zum See");
+    let with_route = world.b.send_route(kim.user, route, "").unwrap();
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    let take = |app: &App| [message, with_route].map(|id| app.take_over(id).unwrap());
+    // Twice deleted, so that more than one attempt is unknown there.
+    for _ in 0..2 {
+        let [tour, route] = take(&kim.one);
+        world.round_of(&kim.one, kim.user);
+        kim.one.delete_track(tour.item).unwrap();
+        kim.one.delete_route(route.item).unwrap();
+        world.round_of(&kim.one, kim.user);
+    }
+    let [tour, route] = take(&kim.one).map(|over| over.item);
+    assert_eq!(tour, taken_id(kim.user, message, message, 2));
+    world.round_of(&kim.one, kim.user);
+
+    world.round_of(&kim.two, kim.user);
+    assert_eq!(taken(&kim.two, alex, message), Some(tour));
+    assert_eq!(taken(&kim.two, alex, with_route), Some(route));
+    let there = take(&kim.two);
+    assert_eq!(there.map(|over| over.item), [tour, route]);
+    assert!(there.iter().all(|over| over.existed && over.added == 0));
+    settle(&world, &kim);
+    for app in [&kim.one, &kim.two] {
+        assert_eq!(tracks(app), [tour]);
+        let routes = app.saved_routes().unwrap();
+        assert_eq!(routes.iter().map(|r| r.id).collect::<Vec<_>>(), [route]);
+        assert_eq!(texts(app, tour), ["Pause"]);
+    }
+    // Deleted there, the next one comes after it, not under an unknown one.
+    kim.two.delete_route(route).unwrap();
+    assert_eq!(taken(&kim.two, alex, with_route), None);
+    kim.two.fetch_message_files(with_route, true).unwrap();
+    world.round_of(&kim.two, kim.user);
+    let next = kim.two.take_over(with_route).unwrap();
+    assert_eq!(next.item, taken_id(kim.user, with_route, with_route, 3));
+}
+
+/// A tour that cannot be read does not stop the rounds when a medium of it
+/// this device never had was deleted.
+#[test]
+fn a_damaged_tour_does_not_stop_the_rounds() {
+    let (world, kim) = chat("take-damaged-row");
+    let track = tour(&world.b);
+    let message = sent(&world, &kim, track);
+    let over = kim.one.take_over(message).unwrap().item;
+    let own = tour(&kim.one);
+    settle(&world, &kim);
+    let conn = raw(&kim_dir(&world, "two"));
+    for damage in ["stats_json = '{'", "activity = 'swim'"] {
+        conn.execute(&format!("UPDATE tracks SET {damage}"), [])
+            .unwrap();
+        let notes = [over, own].map(|track| {
+            let note = add_note(&kim.one, track, "Weg damit");
+            kim.one.delete_media(note).unwrap();
+            note
+        });
+        world.round_of(&kim.one, kim.user);
+        world.round_of(&kim.two, kim.user);
+        let storage = kim_storage(&world, "two", &kim);
+        let known = notes.map(|note| storage.media_known(note).unwrap());
+        // Only of the one taken over is the deletion kept.
+        assert_eq!(known, [true, false], "{damage}");
+    }
+}
+
+/// The profile follows the plan, not what the message says of it; without a
+/// name the route gets the one the planner proposes.
+#[test]
+fn a_route_is_stored_as_saving_does() {
+    let (world, kim) = chat("take-route-label");
+    let route = save_route(&world.b, "Zum See");
+    let message = world.b.send_route(kim.user, route, "").unwrap();
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    let conn = raw(&kim_dir(&world, "one"));
+    for (name, distance_m, stored) in [
+        ("Zum See", 3000.0, "Zum See"),
+        (" ", 12_345.0, "Skitour (manuell) 12,35 km"),
+        ("", 850.4, "Skitour (manuell) 850 m"),
+    ] {
+        conn.execute(
+            "UPDATE messages SET attachment_json = json_set(attachment_json,
+                 '$.profile', 'rocket', '$.name', ?1, '$.distance_m', ?2)
+             WHERE attachment_json IS NOT NULL",
+            rusqlite::params![name, distance_m],
+        )
+        .unwrap();
+        let over = kim.one.take_over(message).unwrap();
+        let mine = kim.one.saved_routes().unwrap();
+        assert_eq!((mine.len(), mine[0].id), (1, over.item));
+        assert_eq!(
+            (mine[0].name.as_str(), mine[0].profile.as_str()),
+            (stored, "manual")
+        );
+        kim.one.delete_route(over.item).unwrap();
+    }
+}
+
 #[test]
 fn two_devices_take_over_one_tour() {
     let (world, kim) = chat("take-two-devices");

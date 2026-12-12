@@ -295,15 +295,58 @@ fn activity_of(profile: Profile) -> Option<Activity> {
 }
 
 /// The profiles of a route in order of first appearance, joined by `+`.
-fn profile_label(plan: &RoutePlan) -> String {
-    let mut profiles: Vec<&str> = Vec::new();
-    for leg in &plan.request.legs {
-        let name = leg.profile.as_str();
-        if !profiles.contains(&name) {
-            profiles.push(name);
+fn profile_label(request: &PlanRequest) -> String {
+    joined(request, Profile::as_str, "+")
+}
+
+fn joined(request: &PlanRequest, name: fn(Profile) -> &'static str, between: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for leg in &request.legs {
+        let name = name(leg.profile);
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
-    profiles.join("+")
+    names.join(between)
+}
+
+/// The profile and the name a route with the stored plan `json` gets when it
+/// is taken over as `name`. Without a name it gets the one the planner
+/// proposes ("Wandern 12,35 km", see `defaultName` in Base's `route.ts`).
+pub(crate) fn label_and_name(
+    json: &str,
+    name: &str,
+    distance_m: f64,
+) -> Result<(String, String), AppError> {
+    let request = match read_plan_json(json)? {
+        ReadPlan::Current(plan) => plan.request,
+        ReadPlan::Old(old) => old.into_request(),
+    };
+    let name = match name.trim() {
+        "" => {
+            let profiles = joined(&request, german_name, " + ");
+            let distance = match distance_m < 1000.0 {
+                true => format!("{distance_m:.0} m"),
+                false => format!("{:.2} km", distance_m / 1000.0).replace('.', ","),
+            };
+            format!("{profiles} {distance}")
+        }
+        name => name.to_owned(),
+    };
+    Ok((profile_label(&request), name))
+}
+
+/// As Base names the profiles (`route.profile.*` in `de.ts`).
+fn german_name(profile: Profile) -> &'static str {
+    match profile {
+        Profile::RoadBike => "Rennrad",
+        Profile::Trekking => "Trekkingrad",
+        Profile::Mtb => "MTB",
+        Profile::Longboard => "Longboard",
+        Profile::Hike => "Wandern",
+        Profile::Car => "Auto",
+        Profile::Manual => "Skitour (manuell)",
+    }
 }
 
 /// One track per stage, one segment per run of legs with the same activity;
@@ -618,7 +661,7 @@ impl App {
             None => return Err(AppError::PlanNotShown),
         };
         let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
-        let profile = profile_label(&plan);
+        let profile = profile_label(&plan.request);
         let replace = match into {
             SaveInto::Loaded => loaded.id,
             SaveInto::Over(believed) if believed == loaded.id => loaded.id,

@@ -539,23 +539,31 @@ pub(crate) fn state_of(file: Option<&MessageFile>, on_disk: &HashSet<[u8; 32]>) 
     }
 }
 
-/// The id the account `me` has or would have what `message` carries under:
-/// the first one not known here as deleted, and whether it lives here.
+/// How many unknown ids [`own_copy`] looks past.
+const LOOK_AHEAD: u32 = 8;
+
+/// The id the account `me` has or would have what `message` carries under,
+/// and whether it lives here: the copy that lives here, else the first id
+/// after the last one known here as deleted. A copy deleted on another
+/// device before this one ever had it is not known here, so some unknown ids
+/// are looked past for one that is.
 pub(crate) fn own_copy(
     storage: &Storage,
     me: Uuid,
     message: Uuid,
     presence: impl Fn(&Storage, Uuid) -> Result<Presence, StorageError>,
 ) -> Result<(Uuid, bool), StorageError> {
-    let mut attempt = 0;
-    loop {
-        let id = taken_id(me, message, message, attempt);
-        match presence(storage, id)? {
-            Presence::Live => return Ok((id, true)),
-            Presence::Absent => return Ok((id, false)),
-            Presence::Deleted => attempt += 1,
+    let id = |attempt| taken_id(me, message, message, attempt);
+    let (mut free, mut attempt) = (0, 0);
+    while attempt < free + LOOK_AHEAD {
+        match presence(storage, id(attempt))? {
+            Presence::Live => return Ok((id(attempt), true)),
+            Presence::Absent => {}
+            Presence::Deleted => free = attempt + 1,
         }
+        attempt += 1;
     }
+    Ok((id(free), false))
 }
 
 /// The own entry made from what `message` of another carries, if it lives here.

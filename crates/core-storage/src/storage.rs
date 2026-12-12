@@ -279,6 +279,34 @@ impl Storage {
         Ok(stored.and_then(|a| Activity::from_str(&a).ok()))
     }
 
+    /// The state stored for a track that is not deleted, whatever else of it
+    /// can be read; `None` if there is none.
+    pub fn stored_state(&self, id: Uuid) -> Result<Option<TrackState>, StorageError> {
+        let sql = format!(
+            "SELECT state FROM tracks WHERE id = ?1 AND deleted_at IS NULL AND {}",
+            self.scope.owns("owner")
+        );
+        let stored: Option<String> = self
+            .conn
+            .query_row(&sql, [id], |row| row.get(0))
+            .optional()?;
+        stored.map(|state| TrackState::parse(&state)).transpose()
+    }
+
+    /// Whether a track, also a deleted one, was taken over from a message,
+    /// whatever else of it can be read.
+    pub fn is_taken_over(&self, id: Uuid) -> Result<bool, StorageError> {
+        let sql = format!(
+            "SELECT taken_from IS NOT NULL FROM tracks WHERE id = ?1 AND {}",
+            self.scope.owns("owner")
+        );
+        let taken: Option<bool> = self
+            .conn
+            .query_row(&sql, [id], |row| row.get(0))
+            .optional()?;
+        Ok(taken.unwrap_or(false))
+    }
+
     /// Removes a track with its segments, points and media for good, leaving
     /// no tombstone. Only meant to create it anew under the same id. Does
     /// nothing to a track of another owner.
