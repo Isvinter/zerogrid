@@ -18,15 +18,16 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use core_app::{App, AppError};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-use crate::heif;
-use crate::pictures::{Format, brands, head, read_from};
+use crate::pictures::{Failed, Format, brands, head, run, upright};
 
 pub const SCHEME: &str = "media";
 const CACHE_DIR: &str = "media-cache";
@@ -54,11 +55,14 @@ impl Kind {
 pub(crate) struct Tools<'a> {
     pub ffmpeg: &'a str,
     pub ffprobe: &'a str,
+    /// How long one of them may work at a picture.
+    pub limit: Duration,
 }
 
 pub(crate) const TOOLS: Tools<'static> = Tools {
     ffmpeg: "ffmpeg",
     ffprobe: "ffprobe",
+    limit: Duration::from_secs(60),
 };
 
 fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
@@ -137,27 +141,34 @@ impl Item {
         }
     }
 
-    /// From the name of a converted picture, `<id>-<kind>.jpg` or
-    /// `message-<id>-<kind>.jpg`; one still being written is `<unique>.tmp.jpg`.
-    fn of_conversion(name: &str) -> Option<Item> {
+    /// From the name of a converted picture, with what follows the ID and its
+    /// `-`; one still being written is `<unique>.tmp.jpg`.
+    fn of_conversion(name: &str) -> Option<(Item, &str)> {
         let (message, name) = match name.strip_prefix(MESSAGE_PREFIX) {
             Some(name) => (true, name),
             None => (false, name),
         };
         let (id, rest) = name.split_at_checked(36)?;
-        let id = id.parse().ok().filter(|_| rest.starts_with('-'))?;
+        let (id, rest) = (id.parse().ok()?, rest.strip_prefix('-')?);
         Some(match message {
-            true => Item::Message(id),
-            false => Item::Medium(id),
+            true => (Item::Message(id), rest),
+            false => (Item::Medium(id), rest),
         })
     }
 
-    fn conversion(self, kind: Kind) -> String {
-        let (prefix, id) = match self {
-            Item::Medium(id) => ("", id),
-            Item::Message(id) => (MESSAGE_PREFIX, id),
-        };
-        format!("{prefix}{id}-{}.jpg", kind.suffix())
+    /// The name of the picture converted from its file `source`:
+    /// `<id>-<kind>.jpg`, or `message-<id>-<SHA>-<kind>.jpg`. Two accounts on
+    /// this device can have different messages with the same ID, so there the
+    /// content is named too, by the name the file has.
+    fn conversion(self, source: &Path, kind: Kind) -> String {
+        let kind = kind.suffix();
+        match self {
+            Item::Medium(id) => format!("{id}-{kind}.jpg"),
+            Item::Message(id) => {
+                let sha256 = source.file_name().unwrap_or_default().display();
+                format!("{MESSAGE_PREFIX}{id}-{sha256}-{kind}.jpg")
+            }
+        }
     }
 
     /// Its file, while it may be shown.
@@ -225,35 +236,33 @@ fn answer_with(
         if mime.is_some_and(|m| !m.starts_with("image/")) {
             return failure(StatusCode::NOT_FOUND, "not a picture");
         }
-        return convert_with(app, cache, item, Kind::Thumb, range, tools);
+        return convert_with(app, cache, item, &source, Kind::Thumb, range, tools);
     }
     match mime {
-        None => convert_with(app, cache, item, Kind::View, range, tools),
+        None => convert_with(app, cache, item, &source, Kind::View, range, tools),
         Some(mime) => serve(&source, mime, range),
     }
 }
 
-/// The converted picture of `item`, from the cache or made now with `tools`.
+/// The converted picture of `item`, whose file is `source`, from the cache or made now with `tools`.
 fn convert_with(
     app: &App,
     cache: &Path,
     item: Item,
+    source: &Path,
     kind: Kind,
     range: Option<&str>,
     tools: Tools<'_>,
 ) -> Response<Vec<u8>> {
-    let Some(source) = item.source(app) else {
-        return failure(StatusCode::NOT_FOUND, "not found");
-    };
-    let target = cache.join(item.conversion(kind));
+    let target = cache.join(item.conversion(source, kind));
     if !target.is_file()
-        && let Err(text) = run_ffmpeg(tools, &source, &target, kind)
+        && let Err(text) = run_ffmpeg(tools, source, &target, kind)
     {
         eprintln!("error: {}: {text}", source.display());
-        return failure(StatusCode::INTERNAL_SERVER_ERROR, &text);
+        return failure(StatusCode::INTERNAL_SERVER_ERROR, &text.to_string());
     }
-    if item.source(app).is_none() {
-        // Deleted, or its account closed, while it was converted; nothing
+    if item.source(app).as_deref() != Some(source) {
+        // Deleted, or another account opened, while it was converted; nothing
         // would remove this any more.
         let _ = std::fs::remove_file(&target);
         return failure(StatusCode::NOT_FOUND, "not found");
@@ -360,58 +369,35 @@ fn serve(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>> {
 
 /// Converts `source` into `target`. Written under another name first, so that a
 /// half-written file is never taken for a finished one.
-fn run_ffmpeg(tools: Tools<'_>, source: &Path, target: &Path, kind: Kind) -> Result<(), String> {
+fn run_ffmpeg(tools: Tools<'_>, source: &Path, target: &Path, kind: Kind) -> Result<(), Failed> {
     let format = Format::of(source).ok_or("not a picture")?;
-    let tiles = heif::tile_filters(source, tools.ffprobe)?;
+    let (size, quality) = match kind {
+        Kind::Thumb => (Some(THUMB_SIZE), "5"),
+        Kind::View => (None, "2"),
+    };
+    let mut command = upright(source, format, size, true, tools)?;
     let cache = target.parent().ok_or("no cache folder")?;
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let partial = cache.join(format!("{}.tmp.jpg", Uuid::now_v7()));
-    let mut command = Command::new(tools.ffmpeg);
-    command.args(["-v", "error", "-y"]);
-    let size = match kind {
-        Kind::Thumb => Some(THUMB_SIZE),
-        Kind::View => None,
-    };
-    if let Some(tiles) = tiles {
-        // A decoder per tile; each with a thread per processor would take
-        // gigabytes. The filters turn the whole picture themselves.
-        command.args(["-noautorotate", "-threads", "1"]);
-        read_from(&mut command, source, format);
-        let scale = size.map(|size| format!(",{size}")).unwrap_or_default();
-        command.args(["-filter_complex", &format!("{tiles}{scale}[out]")]);
-        command.args(["-map", "[out]"]);
-    } else {
-        read_from(&mut command, source, format);
-        if let Some(size) = size {
-            command.args(["-vf", size]);
-        }
-    }
-    let quality = if kind == Kind::Thumb { "5" } else { "2" };
-    command.args(["-frames:v", "1", "-q:v", quality]);
-    let output = command
-        .arg(&partial)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("ffmpeg could not be started ({e}); is it installed?"))?;
-    if !output.status.success() {
+    command.args(["-q:v", quality, "-y"]).arg(&partial);
+    if let Err(e) = run(&mut command, tools.limit) {
         let _ = std::fs::remove_file(&partial);
-        let tail = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("ffmpeg failed: {}", tail.trim()));
+        return Err(e);
     }
-    std::fs::rename(&partial, target).map_err(|e| format!("{}: {e}", target.display()))
+    std::fs::rename(&partial, target).map_err(|e| format!("{}: {e}", target.display()).into())
 }
 
 /// Deletes a photo or note with the pictures converted from it.
 pub fn delete_photo(app: &App, id: Uuid) -> Result<(), AppError> {
     app.delete_media(id)?;
-    remove_conversions(app, |of| of == Item::Medium(id));
+    remove_conversions(app, |of, _| of == Item::Medium(id));
     Ok(())
 }
 
 /// Deletes a track with its media and the pictures converted from them.
 pub fn delete_tour(app: &App, id: Uuid) -> Result<(), AppError> {
     app.delete_track(id)?;
-    remove_conversions(app, |of| {
+    remove_conversions(app, |of, _| {
         matches!(of, Item::Medium(_)) && of.source(app).is_none()
     });
     Ok(())
@@ -421,19 +407,22 @@ pub fn delete_tour(app: &App, id: Uuid) -> Result<(), AppError> {
 /// does not have (any more), those of other accounts too: they are made
 /// again when needed.
 pub fn forget_messages(app: &App) {
-    remove_conversions(app, |of| {
-        matches!(of, Item::Message(_)) && of.source(app).is_none()
+    remove_conversions(app, |of, rest| {
+        let source = of.source(app);
+        let sha256 = source.as_deref().and_then(Path::file_name);
+        let sha256 = sha256.and_then(|name| name.to_str());
+        matches!(of, Item::Message(_)) && !sha256.is_some_and(|sha256| rest.starts_with(sha256))
     });
 }
 
 /// Removes the pictures converted from what `gone` holds for, old
 /// versions too. They can be made again, so a failure is no error.
-fn remove_conversions(app: &App, gone: impl Fn(Item) -> bool) {
+fn remove_conversions(app: &App, gone: impl Fn(Item, &str) -> bool) {
     for entry in std::fs::read_dir(cache_dir(app)).into_iter().flatten() {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name();
         let of = name.to_str().and_then(Item::of_conversion);
-        if of.is_some_and(&gone) {
+        if of.is_some_and(|(of, rest)| gone(of, rest)) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -945,6 +934,14 @@ pub(crate) mod tests {
         format!("media://localhost/message/{id}{query}")
     }
 
+    /// The name of the small picture of a message.
+    fn converted(app: &App, id: Uuid) -> String {
+        let file = app.message_file(id).unwrap();
+        let sha256 = file.file_name().unwrap().to_str().unwrap();
+        assert_eq!(sha256.len(), 64);
+        format!("message-{id}-{sha256}-thumb-v2.jpg")
+    }
+
     #[test]
     fn serves_message_pictures() {
         let (app, cache) = app_with_account("serves");
@@ -990,7 +987,7 @@ pub(crate) mod tests {
             (StatusCode::OK, "image/jpeg")
         );
         assert_eq!(jpeg_size(r.body()), (240, 180));
-        assert!(cache.join(format!("message-{id}-thumb-v2.jpg")).is_file());
+        assert!(cache.join(converted(&app, id)).is_file());
         let heic =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/heic/tiled-rotated.heic");
         let heic = send(&heic);
@@ -1000,6 +997,108 @@ pub(crate) mod tests {
             (StatusCode::OK, "image/jpeg")
         );
         assert_eq!(jpeg_size(r.body()), (100, 144));
+    }
+
+    /// A message of another may have the id of one the first account has.
+    #[test]
+    fn accounts_with_the_same_id_see_their_own_picture() {
+        use crate::account::tests::ALEX;
+        use core_storage::{MessageFile, NewMessage, Scope, Storage};
+        const SAM: Uuid = Uuid::from_u128(0xc3);
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        let (app, cache) = app_with_account("same-id");
+        let mut storage = Storage::open(&cache.with_file_name("outdoor.sqlite")).unwrap();
+        let mut sam = storage.account(ALEX).unwrap().unwrap();
+        (sam.user_id, sam.login) = (SAM, "sam".into());
+        storage.save_account(&sam).unwrap();
+        storage.set_scope(Scope::Owner(SAM));
+        storage.set_contacts(&[(PEER, "Kim".into())]).unwrap();
+
+        let heic = |name: &str| {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/heic");
+            dir.join(name)
+        };
+        let id = app
+            .send_picture(PEER, &heic("tiled.heic"), 144, 100, "")
+            .unwrap();
+        let shown = |query: &str| {
+            let r = answer(&app, &cache, &message_uri(id, query), None);
+            assert_eq!(r.status(), StatusCode::OK);
+            corners(r.body(), &cache)
+        };
+        let of_alex = ["red", "blue", "green", "yellow"];
+        assert_eq!((shown(""), shown("?thumb")), (of_alex, of_alex));
+
+        app.lock().unwrap();
+        app.unlock(SAM, "correct horse battery").unwrap();
+        let other = app
+            .send_picture(PEER, &heic("single-rotated.heic"), 100, 144, "")
+            .unwrap();
+        let file = storage.message_file(other, "file").unwrap().unwrap();
+        let message = NewMessage {
+            id,
+            chat: core_sync::chat::chat_id(SAM, PEER),
+            peer: PEER,
+            sent_at_ms: 1,
+            text: String::new(),
+            attachment_json: Some(
+                r#"{"type":"image","width":100,"height":144,"ext":"heic"}"#.into(),
+            ),
+        };
+        let file = MessageFile { item: id, ..file };
+        storage.add_message_with(&message, &[file], &[]).unwrap();
+        let of_sam = ["green", "red", "yellow", "blue"];
+        assert_eq!((shown(""), shown("?thumb")), (of_sam, of_sam));
+        // What is not of the open account is made again when needed.
+        forget_messages(&app);
+        assert_eq!(shown("?thumb"), of_sam);
+        assert!(std::fs::read_dir(&cache).unwrap().count() >= 2);
+    }
+
+    /// As what is made smaller before it is sent.
+    #[test]
+    fn thumbs_are_upright_and_on_white() {
+        use crate::pictures::tests::{Folder, clear, turned_webp};
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        let (app, cache) = app_with_account("thumbs");
+        let folder = Folder::new("thumbs");
+        let white = ["red", "white", "white", "white"];
+        for (file, size, colours) in [
+            (
+                turned_webp(&folder),
+                (180, 240),
+                ["green", "red", "yellow", "blue"],
+            ),
+            (clear(&folder, "clear.png"), (240, 180), white),
+            (clear(&folder, "clear.webp"), (240, 180), white),
+        ] {
+            let id = app.send_picture(PEER, &file, 4, 3, "").unwrap();
+            let r = answer(&app, &cache, &message_uri(id, "?thumb"), None);
+            assert_eq!(r.status(), StatusCode::OK);
+            let got = (jpeg_size(r.body()), corners(r.body(), &cache));
+            assert_eq!(got, (size, colours), "{}", file.display());
+        }
+    }
+
+    #[test]
+    fn a_conversion_that_never_ends_is_stopped() {
+        let (app, cache, id) = app_with_photo("stuck");
+        let tools = Tools {
+            ffmpeg: crate::pictures::tests::STUCK,
+            limit: Duration::from_millis(300),
+            ..TOOLS
+        };
+        let began = std::time::Instant::now();
+        let r = answer_with(&app, &cache, &uri(id, "?thumb"), None, tools);
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(began.elapsed() < Duration::from_secs(10));
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
     }
 
     /// Whatever its sender calls it.
@@ -1030,9 +1129,10 @@ pub(crate) mod tests {
         let other = app.send_picture(PEER, &fixture("b.jpg"), 4, 3, "").unwrap();
         // Converted already; no ffmpeg is needed to serve these.
         std::fs::create_dir_all(&cache).unwrap();
-        let made = |id: Uuid| cache.join(format!("message-{id}-thumb-v2.jpg"));
-        std::fs::write(made(id), b"converted").unwrap();
-        std::fs::write(made(other), b"converted").unwrap();
+        let (made, made_other) = (converted(&app, id), converted(&app, other));
+        let (made, made_other) = (cache.join(made), cache.join(made_other));
+        std::fs::write(&made, b"converted").unwrap();
+        std::fs::write(&made_other, b"converted").unwrap();
         let status =
             |id: Uuid, query: &str| answer(&app, &cache, &message_uri(id, query), None).status();
         assert_eq!(status(id, "?thumb"), StatusCode::OK);
@@ -1041,11 +1141,11 @@ pub(crate) mod tests {
         app.delete_message(other).unwrap();
         assert_eq!(status(other, "?thumb"), StatusCode::NOT_FOUND);
         forget_messages(&app);
-        assert!(!made(other).exists());
-        assert!(made(id).exists());
+        assert!(!made_other.exists());
+        assert!(made.exists());
 
         app.lock().unwrap();
-        assert!(made(id).exists());
+        assert!(made.exists());
         assert_eq!(status(id, ""), StatusCode::NOT_FOUND);
         assert_eq!(status(id, "?thumb"), StatusCode::NOT_FOUND);
     }

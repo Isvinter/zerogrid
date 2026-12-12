@@ -10,6 +10,8 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use core_app::{App, AppError, picture_ext};
 use uuid::Uuid;
@@ -154,7 +156,11 @@ pub fn read_from(command: &mut Command, source: &Path, format: Format) {
 /// needed, and is the caller's to remove, also after an error.
 ///
 /// [`AppError::NotAPicture`] for another kind of file than Base takes as a
-/// photo, or a damaged one; [`AppError::PictureTool`] without ffmpeg.
+/// photo, or one ffmpeg cannot decode. One that is cut off or damaged but
+/// still decoded is taken: it becomes what ffmpeg made of it, with `full` it
+/// goes as it is. [`AppError::PictureTool`] without ffmpeg,
+/// [`AppError::MediaFile`] if the file cannot be read, the result not be
+/// written, or a program takes longer than [`Tools::limit`].
 pub fn prepare(source: &Path, full: bool, work: &Path) -> Result<Prepared, AppError> {
     prepare_with(source, full, work, TOOLS)
 }
@@ -175,17 +181,16 @@ fn prepare_with(
             height,
         });
     }
-    std::fs::create_dir_all(work)
-        .map_err(|e| AppError::MediaFile(format!("{}: {e}", work.display())))?;
-    let path = work.join("picture.jpg");
-    let mut filters = vec![SMALLER];
-    if matches!(format, Format::Png | Format::Webp) {
-        filters.push(ON_WHITE);
-    }
-    let mut command = upright(source, format, &filters, tools)?;
+    let mut command = upright(source, format, Some(SMALLER), true, tools)?;
     command.args(["-map_metadata", "-1", "-q:v", "3"]);
-    command.args(["-f", "image2", "-update", "1", "-y"]);
-    run(command.arg(input(&path)))?;
+    // Written here, not by ffmpeg: so an error in writing is told from a
+    // picture that is none.
+    command.args(["-c:v", "mjpeg", "-f", "image2pipe", "-"]);
+    let picture = run(&mut command, tools.limit)?;
+    let path = work.join("picture.jpg");
+    std::fs::create_dir_all(work)
+        .and_then(|()| std::fs::write(&path, picture))
+        .map_err(|e| AppError::MediaFile(format!("{}: {e}", path.display())))?;
     let (width, height) = measure(&path, Format::Jpeg, tools)?;
     Ok(Prepared {
         path,
@@ -194,30 +199,73 @@ fn prepare_with(
     })
 }
 
+/// Why a program made nothing of a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failed {
+    /// It cannot be started.
+    Start(String),
+    /// It was stopped, after [`Tools::limit`] or by somebody else.
+    Stopped(String),
+    /// The picture is none, or not one that can be read.
+    Picture(String),
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Failed::Start(text) | Failed::Stopped(text) | Failed::Picture(text)) = self;
+        f.write_str(text)
+    }
+}
+
+impl From<String> for Failed {
+    fn from(text: String) -> Self {
+        Failed::Picture(text)
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(text: &str) -> Self {
+        Failed::Picture(text.to_owned())
+    }
+}
+
+impl From<Failed> for AppError {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Start(text) => AppError::PictureTool(text),
+            Failed::Stopped(text) => AppError::MediaFile(text),
+            Failed::Picture(text) => AppError::NotAPicture(text),
+        }
+    }
+}
+
 /// ffmpeg reading the picture `source`, turned upright and then changed by
-/// `filters`. The output is for the caller to add.
-fn upright(
+/// `filter`, with `on_white` also white where it is clear. The output is for
+/// the caller to add.
+pub fn upright(
     source: &Path,
     format: Format,
-    filters: &[&str],
+    filter: Option<&'static str>,
+    on_white: bool,
     tools: Tools<'_>,
-) -> Result<Command, AppError> {
+) -> Result<Command, Failed> {
     let tiles = match format {
-        Format::Heif => {
-            heif::tile_filters(source, tools.ffprobe).map_err(|e| match runs(tools.ffprobe) {
-                true => AppError::NotAPicture(e),
-                false => AppError::PictureTool(e),
-            })?
-        }
+        Format::Heif => heif::tile_filters(source, tools)?,
         _ => None,
     };
+    let white = on_white && matches!(format, Format::Png | Format::Webp);
+    let filters: Vec<&str> = filter
+        .into_iter()
+        .chain(white.then_some(ON_WHITE))
+        .collect();
     let mut command = Command::new(tools.ffmpeg);
     command.args(["-v", "error"]);
     if let Some(tiles) = tiles {
-        // As for showing it, see `media::run_ffmpeg`.
+        // A decoder per tile; each with a thread per processor would take
+        // gigabytes. The filters turn the whole picture themselves.
         command.args(["-noautorotate", "-threads", "1"]);
         read_from(&mut command, source, format);
-        let chain = [&[tiles.as_str()], filters].concat().join(",");
+        let chain = [&[tiles.as_str()], &filters[..]].concat().join(",");
         command.args(["-filter_complex", &format!("{chain}[out]")]);
         command.args(["-map", "[out]"]);
     } else {
@@ -231,7 +279,7 @@ fn upright(
             }
         };
         read_from(&mut command, source, format);
-        command.args(["-vf", &[&[turn], filters].concat().join(",")]);
+        command.args(["-vf", &[&[turn], &filters[..]].concat().join(",")]);
     }
     command.args(["-frames:v", "1"]);
     Ok(command)
@@ -260,9 +308,10 @@ fn turn(source: &Path) -> &'static str {
 /// Width and height of a picture as it is shown. It is decoded for that, so
 /// it is one.
 fn measure(source: &Path, format: Format, tools: Tools<'_>) -> Result<(u32, u32), AppError> {
-    let mut command = upright(source, format, &[], tools)?;
+    let mut command = upright(source, format, None, false, tools)?;
     // A checksum of the picture, with its measures before it.
-    let output = run(command.args(["-f", "framecrc", "-"]))?;
+    let output = run(command.args(["-f", "framecrc", "-"]), tools.limit)?;
+    let output = String::from_utf8_lossy(&output);
     let size = output.lines().find_map(|line| {
         let (width, height) = line.strip_prefix("#dimensions 0: ")?.split_once('x')?;
         Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
@@ -273,36 +322,73 @@ fn measure(source: &Path, format: Format, tools: Tools<'_>) -> Result<(u32, u32)
         .ok_or_else(|| AppError::NotAPicture(source.display().to_string()))
 }
 
-/// Runs ffmpeg and returns what it wrote to its output.
-fn run(command: &mut Command) -> Result<String, AppError> {
-    let output = command.stdin(Stdio::null()).output().map_err(|e| {
-        AppError::PictureTool(format!(
-            "ffmpeg could not be started ({e}); is it installed?"
-        ))
-    })?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        let text = String::from_utf8_lossy(&output.stderr);
-        Err(AppError::NotAPicture(text.trim().to_owned()))
+/// Runs ffmpeg or ffprobe and returns what it wrote to its output. After
+/// `limit` it is killed.
+pub fn run(command: &mut Command, limit: Duration) -> Result<Vec<u8>, Failed> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let stopped = |e: &dyn std::fmt::Display| Failed::Stopped(format!("{name} was stopped: {e}"));
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            Failed::Start(format!(
+                "{name} could not be started ({e}); is it installed?"
+            ))
+        })?;
+    // Read meanwhile: it would wait at a full pipe.
+    let (output, errors) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
+    let until = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < until => std::thread::sleep(POLL),
+            waited => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match waited {
+                    Err(e) => stopped(&e),
+                    Ok(_) => stopped(&format!("it took longer than {} s", limit.as_secs())),
+                });
+            }
+        }
+    };
+    let output = output.join().unwrap_or_default();
+    if status.success() {
+        return Ok(output);
     }
+    let errors = errors.join().unwrap_or_default();
+    let text = String::from_utf8_lossy(&errors);
+    Err(match status.code() {
+        Some(_) => Failed::Picture(format!("{name} failed: {}", text.trim())),
+        // Killed, as when memory runs out.
+        None => stopped(&status),
+    })
 }
 
-/// Whether `tool` can be started at all.
-fn runs(tool: &str) -> bool {
-    let mut command = Command::new(tool);
-    command.arg("-version").stdin(Stdio::null());
-    command.output().is_ok()
+/// How often [`run`] looks whether the program has ended.
+const POLL: Duration = Duration::from_millis(5);
+
+/// Reads a pipe to its end on a thread of its own.
+fn read_all(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::media::ffmpeg_available;
     use crate::media::tests::{corners, jpeg_size};
 
     /// A folder of its own for a test, removed at its end.
-    struct Folder(PathBuf);
+    pub(crate) struct Folder(PathBuf);
 
     impl Drop for Folder {
         fn drop(&mut self) {
@@ -311,7 +397,7 @@ mod tests {
     }
 
     impl Folder {
-        fn new(name: &str) -> Folder {
+        pub(crate) fn new(name: &str) -> Folder {
             let name = format!("base-pictures-{}-{name}", std::process::id());
             let dir = std::env::temp_dir().join(name);
             let _ = std::fs::remove_dir_all(&dir);
@@ -471,11 +557,8 @@ mod tests {
         assert_eq!(look(&made, &folder), ((1536, 2048), turned[5]));
     }
 
-    /// ffmpeg itself does not turn these.
-    #[test]
-    fn turns_webp_upright() {
-        needs_ffmpeg!();
-        let folder = Folder::new("webp");
+    /// 400 x 300 as stored, to be turned clockwise when shown.
+    pub(crate) fn turned_webp(folder: &Folder) -> PathBuf {
         let source = folder.drawn("turned.webp", 400, 300);
         let mut bytes = std::fs::read(&source).unwrap();
         let exif = exif(6);
@@ -485,7 +568,22 @@ mod tests {
         let size = u32::try_from(bytes.len() - 8).unwrap().to_le_bytes();
         bytes[4..8].copy_from_slice(&size);
         std::fs::write(&source, bytes).unwrap();
-        let made = prepare(&source, false, &folder.work()).unwrap();
+        source
+    }
+
+    /// Clear but for the red top left quarter; black beneath what is clear.
+    pub(crate) fn clear(folder: &Folder, name: &str) -> PathBuf {
+        let filters = "color=black@0:size=400x300,format=rgba,\
+                       drawbox=0:0:200:150:red@1:fill:replace=1";
+        folder.made(name, filters)
+    }
+
+    /// ffmpeg itself does not turn these.
+    #[test]
+    fn turns_webp_upright() {
+        needs_ffmpeg!();
+        let folder = Folder::new("webp");
+        let made = prepare(&turned_webp(&folder), false, &folder.work()).unwrap();
         let colours = ["green", "red", "yellow", "blue"];
         assert_eq!(look(&made, &folder), ((300, 400), colours));
     }
@@ -585,10 +683,7 @@ mod tests {
         needs_ffmpeg!();
         let folder = Folder::new("white");
         for name in ["clear.png", "clear.webp"] {
-            // Clear but for a red corner; the clear part is black beneath.
-            let clear = "color=black@0:size=400x300,format=rgba,\
-                         drawbox=0:0:200:150:red@1:fill:replace=1";
-            let source = folder.made(name, clear);
+            let source = clear(&folder, name);
             let made = prepare(&source, false, &folder.work()).unwrap();
             let (size, colours) = look(&made, &folder);
             assert_eq!(size, (400, 300), "{name}");
@@ -622,6 +717,7 @@ mod tests {
         let tools = Tools {
             ffmpeg: "no-such-ffmpeg-binary",
             ffprobe: "no-such-ffprobe-binary",
+            ..TOOLS
         };
         for name in ["tours/src/a.jpg", "heic/tiled.heic"] {
             for full in [false, true] {
@@ -629,6 +725,42 @@ mod tests {
                 assert_eq!(error.unwrap_err().code(), "picture_tool", "{name}");
             }
         }
+    }
+
+    pub(crate) const STUCK: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/stuck-ffmpeg.sh"
+    );
+
+    #[test]
+    fn what_never_ends_is_stopped() {
+        let folder = Folder::new("stuck");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
+        let tools = Tools {
+            ffmpeg: STUCK,
+            ffprobe: STUCK,
+            limit: Duration::from_millis(300),
+        };
+        let began = Instant::now();
+        // The second one gets stuck at ffprobe.
+        for name in ["tours/src/a.jpg", "heic/tiled.heic"] {
+            for full in [false, true] {
+                let made = prepare_with(&source.join(name), full, &folder.work(), tools);
+                assert_eq!(made.unwrap_err().code(), "media_file", "{name}");
+            }
+        }
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_written_is_still_a_picture() {
+        needs_ffmpeg!();
+        let folder = Folder::new("unwritable");
+        let source = folder.drawn("good.jpg", 400, 300);
+        // In the way of the prepared picture.
+        std::fs::create_dir_all(folder.work().join("picture.jpg")).unwrap();
+        let error = prepare(&source, false, &folder.work()).unwrap_err();
+        assert_eq!(error.code(), "media_file");
     }
 
     #[test]
