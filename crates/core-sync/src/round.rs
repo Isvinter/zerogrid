@@ -39,6 +39,9 @@ pub struct Report {
     pub downloaded: u32,
     pub held_back: u32,
     pub failed_files: u32,
+    /// The files were not all looked at, as another round was wanted at once
+    /// (`Store::round_wanted`): `held_back` is not all there is.
+    pub cut_short: bool,
     /// Kinds and ids of entries the round took or revived.
     pub touched: Vec<(String, Uuid)>,
 }
@@ -112,9 +115,12 @@ pub fn run_round(
     }
 
     check(cancel)?;
+    store.entries_done();
     upload_files(client, store, policy, cancel, progress, &mut report)?;
     check(cancel)?;
-    download_files(client, store, policy, cancel, progress, &mut report)?;
+    if !report.cut_short {
+        download_files(client, store, policy, cancel, progress, &mut report)?;
+    }
 
     report.touched.sort_unstable();
     report.touched.dedup();
@@ -328,6 +334,9 @@ fn total_of(jobs: &[FileJob], policy: Policy) -> u64 {
         .sum()
 }
 
+/// Ends early, with `Report::cut_short`, if another round is wanted at once:
+/// only after a file went up, so that each round moves one. What failed does
+/// not count, as it may be offered first again in the next round.
 fn upload_files(
     client: &SyncClient,
     store: &mut dyn Store,
@@ -380,6 +389,10 @@ fn upload_files(
                 Ok(()) => {
                     store.uploaded(&job.sha256)?;
                     report.uploaded += 1;
+                    if store.round_wanted() {
+                        report.cut_short = true;
+                        return Ok(());
+                    }
                 }
                 // The local bytes are not what was hashed: the store looks
                 // again; the rest of the round goes on.
@@ -396,6 +409,8 @@ fn upload_files(
     }
 }
 
+/// Ends early as `upload_files` does; here a file that failed counts too, as
+/// the store does not offer it again.
 fn download_files(
     client: &SyncClient,
     store: &mut dyn Store,
@@ -446,6 +461,10 @@ fn download_files(
                 Err(e) => return Err(e.into()),
             }
             before += job.size;
+            if store.round_wanted() {
+                report.cut_short = true;
+                return Ok(());
+            }
         }
     }
 }

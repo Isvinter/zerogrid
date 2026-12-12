@@ -14,6 +14,7 @@ use std::fs::File;
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
+use std::time::Instant;
 
 use core_storage::{MessageFile, Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
@@ -39,6 +40,7 @@ use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use super::message_files::{self, Staged};
 use super::route::{self, route_plan_file};
+use super::runner::tell_messages;
 use super::{flight, message, pack, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::flights::files as originals;
@@ -84,11 +86,19 @@ pub(crate) struct AppStore {
     messages: bool,
     /// It also takes messages with attachments, and their parts.
     attachments: bool,
-    /// The conversations whose messages or read marks this round took, or
-    /// whose files it fetched.
+    /// The conversations whose messages or read marks this round took or
+    /// sent, or whose files it fetched.
     chats: Vec<Uuid>,
     /// Whether this round took a message of someone not among the contacts.
     unknown_sender: bool,
+    /// The contacts changed before this round, and the listener did not hear
+    /// of it yet.
+    contacts_changed: bool,
+    /// A round of the runner: the listener hears of messages before the
+    /// files, and the files make way for another round.
+    by_runner: bool,
+    /// Since when this round moves files.
+    files_since: Option<Instant>,
 }
 
 /// A store error for a full disk says only that, so that the runner can tell it.
@@ -160,6 +170,17 @@ impl AppStore {
             attachments: false,
             chats: Vec::new(),
             unknown_sender: false,
+            contacts_changed: false,
+            by_runner: false,
+            files_since: None,
+        }
+    }
+
+    /// For a round of the runner, see [`super::runner`].
+    pub(crate) fn by_runner(self) -> AppStore {
+        AppStore {
+            by_runner: true,
+            ..self
         }
     }
 
@@ -338,13 +359,20 @@ impl AppStore {
         self.inner()?.storage.set_contacts(&listed).map_err(err)
     }
 
-    /// The conversations whose messages or read marks this round took, each
-    /// once; emptied by the call.
-    pub(crate) fn take_chats(&mut self) -> Vec<Uuid> {
+    /// The contacts changed before this round.
+    pub(crate) fn note_contacts_changed(&mut self) {
+        self.contacts_changed = true;
+    }
+
+    /// What the listener is to hear of messages since the last call: the
+    /// conversations this round changed, each once; `Some` also with none, if
+    /// the contacts changed.
+    pub(crate) fn take_messages(&mut self) -> Option<Vec<Uuid>> {
+        let contacts = std::mem::take(&mut self.contacts_changed);
         let mut chats = std::mem::take(&mut self.chats);
         chats.sort_unstable();
         chats.dedup();
-        chats
+        (contacts || !chats.is_empty()).then_some(chats)
     }
 
     /// Whether a message of someone not among the contacts was taken since
@@ -1085,8 +1113,14 @@ impl Store for AppStore {
             Err(e) => return Err(err(e)),
         }
         if matches!(kind, SyncKind::Message | SyncKind::MessagePart) {
+            // Before: what is kept of a deleted message may go now.
+            let message = message_files::message_of(&inner.storage, id).ok();
             message_files::note_present(&mut inner.storage, id, files).map_err(err)?;
-            return self.release_sent(&mut inner.storage, false);
+            self.release_sent(&mut inner.storage, false)?;
+            drop(inner);
+            // The page hears that it was sent.
+            self.chats.extend(message.map(|message| message.chat));
+            return Ok(());
         }
         for file in files {
             let Some(sha256) = core_sync::items::sha_from_hex(&file.sha256) else {
@@ -1144,6 +1178,25 @@ impl Store for AppStore {
             Ok(()) | Err(StorageError::NotFound(_)) => Ok(()),
             Err(e) => Err(err(e)),
         }
+    }
+
+    fn entries_done(&mut self) {
+        if !self.by_runner {
+            return;
+        }
+        if let Some(chats) = self.take_messages() {
+            tell_messages(&self.shared, Some(self.user), &chats);
+        }
+        self.shared.sync.entries_done();
+        self.files_since = Some(Instant::now());
+    }
+
+    fn round_wanted(&mut self) -> bool {
+        let sync = &self.shared.sync;
+        let files_first = sync.timing().files_first;
+        self.files_since
+            .is_some_and(|since| since.elapsed() >= files_first)
+            && sync.round_due()
     }
 
     fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {

@@ -262,7 +262,7 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
         return Outcome::new(SyncPhase::Idle, None, Then::Again);
     }
     publish(shared, false);
-    let mut store = AppStore::new(Arc::clone(shared), user, ready.fetch_all);
+    let mut store = AppStore::new(Arc::clone(shared), user, ready.fetch_all).by_runner();
     if ready.fetch_all {
         store = store.with_flights();
     }
@@ -281,20 +281,21 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
             publish(shared, true);
         }
     };
-    let mut contacts = false;
     let result = SyncClient::new(&ready.server, &ready.token)
         .map_err(RoundError::from)
         .and_then(|client| {
-            contacts = message::before_round(shared, user, &client, &mut store, None, None);
+            if message::before_round(shared, user, &client, &mut store, None, None) {
+                store.note_contacts_changed();
+            }
             run_round(&client, &mut store, policy, cancel, &mut progress)
         });
     // Also after a round that failed later on.
     message::after_round(shared, user, &mut store);
     let arrived = store.take_arrived_recordings();
     let flights = recording::settle_arrived(shared, user, &arrived, store.take_released());
-    // What the pull stored stays stored whatever ends the round: told in every case.
-    let chats = store.take_chats();
-    let mut messages = (!chats.is_empty() || contacts).then_some(chats);
+    // What the pull stored stays stored whatever ends the round: told in
+    // every case, unless it was before the files.
+    let mut messages = store.take_messages();
     let mut outcome = match result {
         Ok(report) => {
             let arrived = Arrived {
@@ -336,8 +337,8 @@ struct Arrived {
     tours: Vec<Uuid>,
     /// The routes whose plan arrived.
     routes: Vec<Uuid>,
-    /// The conversations whose messages or read marks it took; `Some` also
-    /// with none, if the contacts changed before it.
+    /// The conversations it changed that the listener did not hear of yet;
+    /// `Some` also with none, if the contacts changed before it.
     messages: Option<Vec<Uuid>>,
 }
 
@@ -366,7 +367,8 @@ fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> O
     };
     let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
     Outcome {
-        held_back: Some(u64::from(report.held_back)),
+        // As before, if not all files were looked at.
+        held_back: (!report.cut_short).then_some(u64::from(report.held_back)),
         tours,
         routes,
         pack,

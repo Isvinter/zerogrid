@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 use common::chat::{
     GPX, add, add_note, add_photo, attachment, chat, import, kim_dir, message, save_route,
 };
-use common::proxy::{Wire, wire};
+use common::proxy::{Wire, slow_files, wire};
 use common::sync::{Account, MOBILE, World, now_ms, quiet};
 use core_app::{
     App, AppError, AppListener, AttachmentFile, AttachmentView, MessageState, PlacePoint,
-    RecordingStatus, SyncPhase,
+    RecordingStatus, SyncPhase, SyncStatus,
 };
 use core_location::{Fix, SourceStatus};
 use core_storage::{HandTime, MediaKind, SyncKind};
@@ -748,13 +748,23 @@ fn a_file_gone_from_the_disk_is_fetched_again() {
 }
 
 #[derive(Default)]
-struct Heard(Mutex<Vec<Vec<Uuid>>>);
+struct Heard(Mutex<Vec<Vec<Uuid>>>, Mutex<Vec<SyncStatus>>);
+
+impl Heard {
+    fn of(&self, chat: Uuid) -> bool {
+        self.0.lock().unwrap().concat().contains(&chat)
+    }
+}
 
 impl AppListener for Heard {
     fn on_position(&self, _: &Fix) {}
     fn on_recording(&self, _: &RecordingStatus) {}
     fn on_source_status(&self, _: &SourceStatus) {}
     fn on_error(&self, _: &str) {}
+
+    fn on_sync(&self, status: &SyncStatus) {
+        self.1.lock().unwrap().push(status.clone());
+    }
 
     fn on_sync_messages(&self, chats: &[Uuid]) {
         self.0.lock().unwrap().push(chats.to_vec());
@@ -803,6 +813,151 @@ fn the_listener_hears_of_a_file_alone() {
     wait_until("told of the file", || told().len() > before);
     assert_eq!(told()[before..], [vec![chat]]);
     assert!(three.message_file(id).is_some());
+}
+
+/// Another Base of `login` that runs by itself and watches the server, each
+/// file taking `each`; its first round is over.
+fn running_base(world: &World, login: &str, each: Duration) -> (App, Arc<Heard>) {
+    let heard = Arc::new(Heard::default());
+    let dir = world.dir.join(format!("{login}-running"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = common::open_with(&dir, heard.clone());
+    let timing = core_app::testing::SyncTiming {
+        regular: Duration::from_secs(600),
+        after_change: Duration::from_millis(50),
+        ..Default::default()
+    };
+    core_app::testing::set_sync_timing(&app, timing);
+    let address = slow_files(&world.server.url, each);
+    app.set_account_server(&address).unwrap();
+    let way = core_app::SignIn::Password {
+        login: login.into(),
+        password: common::sync::PASSWORD.into(),
+    };
+    app.sign_in(way, "Running", true).unwrap();
+    wait_until("the first round", || {
+        !app.contacts().unwrap().is_empty() && app.sync_status().unwrap().phase == SyncPhase::Idle
+    });
+    heard.1.lock().unwrap().clear();
+    (app, heard)
+}
+
+fn photo_tour(app: &App, photos: usize) -> Uuid {
+    let track = import(app);
+    for n in 0..photos {
+        add_photo(app, track, format!("photo {n}").as_bytes());
+    }
+    track
+}
+
+/// Nothing of a transfer that made way for a round showed as a failure.
+fn assert_no_failure(heard: &Heard) {
+    let statuses = heard.1.lock().unwrap();
+    assert!(!statuses.is_empty());
+    for status in statuses.iter() {
+        assert_eq!(status.problem, None, "{status:?}");
+        assert_ne!(status.phase, SyncPhase::Retrying, "{status:?}");
+    }
+}
+
+#[test]
+fn messages_go_on_while_files_come_in() {
+    let (world, kim) = chat("att-busy-in");
+    let alex = world.user;
+    let (app, heard) = running_base(&world, "kim", Duration::from_millis(700));
+    let track = photo_tour(&world.b, 8);
+    let tour = world.b.send_tour(kim.user, track, true, "").unwrap().id;
+    world.round(&world.b);
+
+    let here = || match app.chat_messages(alex).unwrap().first() {
+        Some(message) => parts_of(message.attachment.as_ref().unwrap()).1,
+        None => 0,
+    };
+    wait_until("told of the tour", || heard.of(chat_id(alex, kim.user)));
+    assert!(here() < 8);
+
+    // Both ways.
+    let mine = app.send_message(alex, "Schon da").unwrap();
+    wait_until("kim's text at the server", || {
+        world.server_item(mine).is_some()
+    });
+    assert!(here() < 8);
+    let other = world.b.send_message(kim.user, "Noch was").unwrap();
+    world.round(&world.b);
+    wait_until("alex's text", || {
+        app.chat_messages(alex)
+            .unwrap()
+            .iter()
+            .any(|m| m.id == other)
+    });
+    assert!(here() < 8);
+
+    wait_until("all photos", || {
+        parts_of(&attachment(&app, alex, tour)) == (8, 8)
+    });
+    assert_no_failure(&heard);
+}
+
+#[test]
+fn messages_go_on_while_files_go_out() {
+    let (world, kim) = chat("att-busy-out");
+    let alex = world.user;
+    let (app, heard) = running_base(&world, "alex", Duration::from_millis(700));
+    let track = photo_tour(&app, 8);
+    let tour = app.send_tour(kim.user, track, true, "").unwrap().id;
+    let there = || {
+        world.round_of(&kim.one, kim.user);
+        let messages = kim.one.chat_messages(alex).unwrap();
+        let tour = messages.iter().find(|m| m.id == tour);
+        tour.map_or(0, |m| parts_of(m.attachment.as_ref().unwrap()).1)
+    };
+    wait_until("told of the tour", || heard.of(chat_id(alex, kim.user)));
+    // As sent once the server's time of it came back, with the next pull.
+    wait_until("the tour sent", || {
+        message(&app, kim.user, tour).state == MessageState::Sent
+    });
+    assert!(there() < 8);
+
+    let mine = app.send_message(kim.user, "Kommt gleich").unwrap();
+    wait_until("alex's text at the server", || {
+        world.server_item(mine).is_some()
+    });
+    assert!(there() < 8);
+    let other = kim.one.send_message(alex, "Ja").unwrap();
+    world.round_of(&kim.one, kim.user);
+    wait_until("kim's text", || {
+        app.chat_messages(kim.user)
+            .unwrap()
+            .iter()
+            .any(|m| m.id == other)
+    });
+    assert!(there() < 8);
+
+    wait_until("all photos", || there() == 8);
+    assert_no_failure(&heard);
+}
+
+#[test]
+fn many_small_files_do_not_mean_many_rounds() {
+    let (world, kim) = chat("att-small");
+    let (app, heard) = running_base(&world, "alex", Duration::ZERO);
+    let start = world.server.log_lines().len();
+    let track = photo_tour(&app, 60);
+    app.send_tour(kim.user, track, true, "").unwrap();
+    wait_until("all photos", || {
+        world.round_of(&kim.one, kim.user);
+        let messages = kim.one.chat_messages(world.user).unwrap();
+        messages
+            .first()
+            .is_some_and(|m| parts_of(m.attachment.as_ref().unwrap()) == (60, 60))
+    });
+    // Each file that arrives wakes the watcher of this device as well.
+    let puts = puts(&world, start).len();
+    assert!(puts >= 60, "{puts}");
+    let statuses = heard.1.lock().unwrap();
+    let rounds = statuses.iter().filter(|s| s.phase == SyncPhase::Idle);
+    let rounds = rounds.count();
+    assert!(rounds < 15, "{rounds} rounds");
 }
 
 #[test]

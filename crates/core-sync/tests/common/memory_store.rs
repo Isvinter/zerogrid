@@ -34,6 +34,11 @@ pub struct MemoryStore {
     pub ignore_limit: bool,
     /// Switch: failed files are offered again, as by a store that re-hashes.
     pub relist_failed: bool,
+    /// Switch: another round is always wanted.
+    pub always_wanted: bool,
+    /// The files moved, whenever `entries_done` was called.
+    pub entries_done: Vec<usize>,
+    moved: usize,
     pub upload_failed: Vec<[u8; 32]>,
     pub download_failed: Vec<[u8; 32]>,
     pub rejected: Vec<(Uuid, String)>,
@@ -61,6 +66,9 @@ impl MemoryStore {
             force: HashSet::new(),
             ignore_limit: false,
             relist_failed: false,
+            always_wanted: false,
+            entries_done: Vec::new(),
+            moved: 0,
             upload_failed: Vec::new(),
             download_failed: Vec::new(),
             rejected: Vec::new(),
@@ -263,6 +271,14 @@ impl Store for MemoryStore {
         Ok(())
     }
 
+    fn entries_done(&mut self) {
+        self.entries_done.push(self.moved);
+    }
+
+    fn round_wanted(&mut self) -> bool {
+        self.always_wanted
+    }
+
     fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
         Ok(self.jobs(skip, |sha| {
             self.holds(sha)
@@ -277,6 +293,7 @@ impl Store for MemoryStore {
 
     fn uploaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
         self.server_has.insert(*sha256);
+        self.moved += 1;
         Ok(())
     }
 
@@ -303,6 +320,7 @@ impl Store for MemoryStore {
 
     fn downloaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
         let part = self.part_path(sha256)?;
+        self.moved += 1;
         fs::rename(part, self.file_path(sha256)).map_err(err)
     }
 

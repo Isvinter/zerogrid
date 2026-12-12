@@ -87,6 +87,14 @@ pub trait Store {
         files: &[FileRef],
     ) -> Result<(), StoreError>;
     fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StoreError>;
+    /// The entries of this round went both ways; its files follow.
+    fn entries_done(&mut self) {}
+    /// Asked between two files, once one of this round is done with: whether
+    /// another round is wanted at once. Then this one ends well with the
+    /// files that are left, and the next goes on with them.
+    fn round_wanted(&mut self) -> bool {
+        false
+    }
     /// Files this device holds and the server lacks, without those in `skip`.
     /// Never a file above `MAX_FILE_BYTES`: the store marks such a file as a
     /// problem itself.
