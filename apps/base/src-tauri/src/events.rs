@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use core_app::{AppListener, RecordingStatus, SyncPhase, SyncStatus, TransferEvent};
+use core_app::{App, AppListener, RecordingStatus, SyncPhase, SyncStatus, TransferEvent};
 use core_location::{Fix, SourceStatus};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::account::Viewer;
@@ -95,8 +95,13 @@ impl AppListener for EventForwarder {
     }
 
     /// As `on_sync_tours`: always for the account the page shows. The list
-    /// may be empty (only the contacts changed).
+    /// may be empty (only the contacts changed). Pictures converted from what
+    /// another device deleted go.
     fn on_sync_messages(&self, chats: &[Uuid]) {
+        // Not there yet while the core is being opened.
+        if let Some(core) = self.app.try_state::<App>() {
+            crate::media::forget_messages(&core);
+        }
         self.emit(
             crate::sync::MESSAGES_EVENT,
             crate::sync::messages_event(chats),

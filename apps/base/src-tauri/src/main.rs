@@ -136,6 +136,10 @@ fn main() -> ExitCode {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || share::autostart(&handle));
             stats::refresh_in_background(app.handle());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                media::forget_messages(&handle.state::<App>());
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

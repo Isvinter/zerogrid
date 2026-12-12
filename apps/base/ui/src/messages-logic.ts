@@ -5,7 +5,7 @@
 // `Words` (the page fills them from `messages.today`, `messages.yesterday` and
 // `messages.you`), like the locale of the date.
 
-import type { AttachmentKind, AttachmentView, ChatSummary, Contact, MessageView } from "./api";
+import type { AttachmentFile, AttachmentKind, AttachmentView, ChatSummary, Contact, MessageView } from "./api";
 
 /** Words and locale the page passes in. */
 export interface Words {
@@ -161,6 +161,11 @@ export function routeFacts(view: Extract<AttachmentView, { kind: "route" }>, wor
 export function coordinates(lat: number, lon: number, locale: string): string {
   const options = { minimumFractionDigits: 5, maximumFractionDigits: 5 };
   return [lat, lon].map((value) => value.toLocaleString(locale, options)).join(", ");
+}
+
+/** Whether the files of a message can be asked for: also again after a failure, but not one's own, which are gone then. */
+export function offersLoading(file: AttachmentFile, fromMe: boolean): boolean {
+  return file === "not_fetched" || (file === "failed" && !fromMe);
 }
 
 /** What is remembered of a tour taken over in part. */

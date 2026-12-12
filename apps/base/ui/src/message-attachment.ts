@@ -6,7 +6,7 @@
 import { messageMediaUrl, type AttachmentFile, type AttachmentView, type MessageView, type PlacePoint } from "./api";
 import { currentLocale, t, type MessageKey } from "./i18n";
 import { ATTACHMENT_ICONS } from "./icons";
-import { coordinates, imageBox, routeFacts, tourFacts, type Words } from "./messages-logic";
+import { coordinates, imageBox, offersLoading, routeFacts, tourFacts, type Words } from "./messages-logic";
 import { profileNames } from "./route";
 
 type Taken = { missing: number; more: boolean };
@@ -152,6 +152,8 @@ function picture(message: MessageView, view: ImageView, from: string, actions: A
     open.addEventListener("click", () => actions.openImage(message));
     const image = el("img");
     image.alt = "";
+    // Before `src`: else a long conversation asks for all its pictures at once.
+    image.loading = "lazy";
     image.addEventListener("error", () => {
       const box = waitingBox(message, "failed", height, actions, load);
       show("failed", box, box.querySelector("button"));
@@ -181,9 +183,10 @@ function waitingBox(
   const text = t(IMAGE_TEXTS[file]);
   box.title = text;
   // A low box has room for the words or the button; the words are its title too.
-  const offers = file === "not_fetched" || retry !== undefined;
+  const fetches = retry === undefined && offersLoading(file, message.from_me);
+  const offers = fetches || retry !== undefined;
   if (!offers || height >= SIGN_MIN_PX) box.append(el("span", "", text));
-  if (file === "not_fetched") box.append(button("fetch", "messages.fetch", () => actions.fetch(message)));
+  if (fetches) box.append(button("fetch", "messages.fetch", () => actions.fetch(message)));
   else if (retry) box.append(button("reload-image", "messages.retry", retry));
   return box;
 }
@@ -219,7 +222,7 @@ function card(message: MessageView, view: Exclude<AttachmentView, ImageView>, ac
   } else {
     const here = view.file === "here";
     if (view.file !== "here") node.append(el("p", "messages-attach-state", t(FILE_TEXTS[view.file])));
-    if (view.file === "not_fetched") row.append(button("fetch", "messages.fetch", () => actions.fetch(message)));
+    if (offersLoading(view.file, message.from_me)) row.append(button("fetch", "messages.fetch", () => actions.fetch(message)));
     row.append(button("look", "messages.look", () => actions.look(message), !here));
     if (!message.from_me) row.append(button("take-over", "messages.take", () => actions.takeOver(message), !here));
   }

@@ -20,6 +20,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use core_app::{App, AppError};
@@ -64,6 +65,44 @@ pub(crate) const TOOLS: Tools<'static> = Tools {
     ffprobe: "ffprobe",
     limit: Duration::from_secs(60),
 };
+
+/// How many pictures are converted at the same time: each takes a program of
+/// its own, and a page may ask for many at once.
+static CONVERSIONS: Slots = Slots::new(4);
+
+/// Lets a limited number of threads work at the same time; the others wait.
+struct Slots {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// One place, given back when dropped.
+struct Slot<'a>(&'a Slots);
+
+impl Slots {
+    const fn new(count: usize) -> Slots {
+        Slots {
+            free: Mutex::new(count),
+            freed: Condvar::new(),
+        }
+    }
+
+    fn take(&self) -> Slot<'_> {
+        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let free = self.freed.wait_while(free, |free| *free == 0);
+        *free.unwrap_or_else(PoisonError::into_inner) -= 1;
+        Slot(self)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut free = self.0.free.lock().unwrap_or_else(PoisonError::into_inner);
+        *free += 1;
+        drop(free);
+        self.0.freed.notify_one();
+    }
+}
 
 fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
     let mut response = Response::new(body);
@@ -255,11 +294,15 @@ fn convert_with(
     tools: Tools<'_>,
 ) -> Response<Vec<u8>> {
     let target = cache.join(item.conversion(source, kind));
-    if !target.is_file()
-        && let Err(text) = run_ffmpeg(tools, source, &target, kind)
-    {
-        eprintln!("error: {}: {text}", source.display());
-        return failure(StatusCode::INTERNAL_SERVER_ERROR, &text.to_string());
+    if !target.is_file() {
+        let _slot = CONVERSIONS.take();
+        // Another request may have made it meanwhile.
+        if !target.is_file()
+            && let Err(text) = run_ffmpeg(tools, source, &target, kind)
+        {
+            eprintln!("error: {}: {text}", source.display());
+            return failure(StatusCode::INTERNAL_SERVER_ERROR, &text.to_string());
+        }
     }
     if item.source(app).as_deref() != Some(source) {
         // Deleted, or another account opened, while it was converted; nothing
@@ -405,13 +448,18 @@ pub fn delete_tour(app: &App, id: Uuid) -> Result<(), AppError> {
 
 /// Removes the pictures converted from files of messages the open account
 /// does not have (any more), those of other accounts too: they are made
-/// again when needed.
+/// again when needed. Called when messages were deleted here, and at the
+/// start and after each change of messages by the synchronisation, as another
+/// device may have deleted some.
 pub fn forget_messages(app: &App) {
     remove_conversions(app, |of, rest| {
+        if !matches!(of, Item::Message(_)) {
+            return false;
+        }
         let source = of.source(app);
         let sha256 = source.as_deref().and_then(Path::file_name);
         let sha256 = sha256.and_then(|name| name.to_str());
-        matches!(of, Item::Message(_)) && !sha256.is_some_and(|sha256| rest.starts_with(sha256))
+        !sha256.is_some_and(|sha256| rest.starts_with(sha256))
     });
 }
 
@@ -1084,6 +1132,26 @@ pub(crate) mod tests {
             let got = (jpeg_size(r.body()), corners(r.body(), &cache));
             assert_eq!(got, (size, colours), "{}", file.display());
         }
+    }
+
+    #[test]
+    fn only_so_many_work_at_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let slots = Slots::new(3);
+        let (working, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..12 {
+                scope.spawn(|| {
+                    let _slot = slots.take();
+                    let now = working.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    working.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 3);
+        assert_eq!(*slots.free.lock().unwrap(), 3);
     }
 
     #[test]

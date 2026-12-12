@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, afterTakeOver, textGivenBack, found, excerpt, byName, initial } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, afterTakeOver, textGivenBack, offersLoading, found, excerpt, byName, initial } = await import("../src/messages-logic.ts");
 
 const words = {
   today: "Heute",
@@ -257,4 +257,11 @@ test("people stand by name, and the list given stays as it is", () => {
 test("a person is shown by the first letter, also without a name", () => {
   assert.equal(initial(" änne"), "Ä");
   assert.equal(initial("  "), "?");
+});
+
+test("offersLoading for what is not here, and for what failed of others", () => {
+  const offered = (from_me) => ["here", "waiting", "loading", "not_fetched", "failed"].filter((file) => offersLoading(file, from_me));
+  assert.deepEqual(offered(false), ["not_fetched", "failed"]);
+  // An own file that failed is gone: nothing could be fetched.
+  assert.deepEqual(offered(true), ["not_fetched"]);
 });
