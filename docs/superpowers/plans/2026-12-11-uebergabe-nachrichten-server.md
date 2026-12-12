@@ -89,7 +89,7 @@ Version startet danach nicht mehr mit diesem `data`; zurück geht es nur mit der
    ```sh
    sudo systemctl stop zerogrid-server
    sudo tar -C /var/lib/zerogrid -cf /var/backups/zerogrid/data-vor-nachrichten.tar data
-   ls -l /var/backups/zerogrid/data-vor-nachrichten.tar
+   sudo ls -l /var/backups/zerogrid/data-vor-nachrichten.tar
    ```
 
    Die tägliche Sicherung löscht nach sieben Tagen; diese Datei hat einen eigenen Namen und
@@ -111,6 +111,9 @@ Version startet danach nicht mehr mit diesem `data`; zurück geht es nur mit der
    ```
 
    Die Antwort enthält `"messages":true` (und wie bisher `"accounts":true` und `"sync":true`).
+   Direkt nach dem Start kann die Abfrage noch scheitern („Could not connect“): der Server hebt
+   erst die Datenbank und lauscht dann. Nach ein paar Sekunden noch einmal fragen. Fehlt
+   `"messages"`, läuft noch die alte Binärdatei (`sha256sum` beider Dateien vergleichen).
    Startet der Dienst nicht, steht der Grund in `journalctl -u zerogrid-server -n 50`.
 
 **Zurück, falls etwas schiefgeht:** Dienst stoppen, `/var/lib/zerogrid/data` durch den Inhalt
