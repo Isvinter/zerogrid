@@ -269,12 +269,13 @@ export async function messagesSelfTest(
       await peerSend(annaId, "Antwort von Ben");
       await until("counter 1", () => railCount() === "1", 5000);
       report.answer_ms = Math.round(performance.now() - start);
-      // Read only counts while the window is in front; another window may have taken it.
+      await openView("messages");
+      // Still the open conversation: the answer is in sight.
+      await until("answer shown", () => itemWith("Antwort von Ben")?.classList.contains("theirs") === true);
+      // It counts as read only while the window is in front; another window may have taken it.
+      // The desktop may refuse: then this step fails with that reason, the next ones go on here.
       await invoke("selftest_focus");
       await until("window in front", () => document.hasFocus(), 3000);
-      await openView("messages");
-      // Still the open conversation: the answer is in sight and counts as read.
-      await until("answer shown", () => itemWith("Antwort von Ben")?.classList.contains("theirs") === true);
       await until("counter gone", () => railCount() === "" && chatBadge(benId) === "", 10_000);
       return mapBack;
     });
@@ -433,7 +434,12 @@ export async function messagesSelfTest(
       return onlyAnna && benList !== annaList && railCount() === annaCount && chatRow(carlaId) !== null;
     });
 
-    // Whether the system lets Base show notices; whether one appears is tried by hand (README).
+    // Whether the system lets Base show notices; whether one appears is tried by hand (handover, part c).
+    // What the brief asks and this test does not drive, and what covers it instead.
+    report.not_driven = {
+      read_mark_own_second_device: "core test read_marks_travel_between_own_devices",
+      system_notification: "by hand, handover (c)",
+    };
     report.notification_permission = await isPermissionGranted().catch(() => "error");
     report.ok = Object.values(steps).every((value) => value === true) && report.map_before === true;
   } catch (e) {

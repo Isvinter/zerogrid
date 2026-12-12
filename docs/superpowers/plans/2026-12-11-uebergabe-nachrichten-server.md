@@ -21,7 +21,7 @@ steht (z. B. `192.0.2.45:8770`), `<name>` ein Anmeldename.
 `pnpm typecheck` und `pnpm build`, dazu die Selbsttests `OUTDOOR_SELFTEST_MESSAGES` (neu),
 `OUTDOOR_SELFTEST_SYNC`, `OUTDOOR_SELFTEST_ACCOUNTS` und `OUTDOOR_SELFTEST_SHELL`. Der neue
 Selbsttest startet einen eigenen Testserver mit drei Konten und geht mit echten Maus- und
-Tastatureingaben durch alles, was Base kann: schreiben, Antwort in unter einer Sekunde mit „1“ am
+Tastatureingaben durch alles, was Base kann: schreiben, Antwort in etwa einer Sekunde mit „1“ am
 Knopf, Zeilenumbruch, leeres Feld, Scrollstelle, „Bei mir löschen“, „Empfänger nicht erreichbar“
 mit „Erneut versuchen“, „Unterhaltung leeren“ und der Wechsel zu einem zweiten Konto im selben
 Base und zurück. Er hat einen Fehler gefunden, der behoben ist: Eine vom Server abgelehnte
