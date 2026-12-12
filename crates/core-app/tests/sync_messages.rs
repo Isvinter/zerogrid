@@ -733,3 +733,37 @@ fn the_listener_hears_of_messages() {
         Some(MessageState::Failed { .. })
     ));
 }
+
+#[test]
+fn a_round_that_fails_after_the_pull_still_tells_of_its_messages() {
+    let (world, kim) = chat("msg-failed-round");
+    let alex = world.user;
+    know_each_other(&world, &kim);
+    // A tour of kim with a file: the new device downloads it after the pull.
+    kim.one.import_gpx(GPX, None).unwrap();
+    world.round_of(&kim.one, kim.user);
+    world.b.send_message(kim.user, "Hallo").unwrap();
+    world.round(&world.b);
+
+    let heard = Arc::new(Heard::default());
+    let dir = world.dir.join("kim/three");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Where the downloads go is a file: the round fails after it took the message.
+    std::fs::write(dir.join("sync"), b"in the way").unwrap();
+    let three = open_with(&dir, heard.clone());
+    three.set_account_server(&world.server.url).unwrap();
+    let way = SignIn::Password {
+        login: "kim".into(),
+        password: PASSWORD.into(),
+    };
+    three.sign_in(way, "Base 3", true).unwrap();
+
+    wait_until("the failed round", || {
+        three.sync_status().unwrap().phase == SyncPhase::Retrying
+    });
+    assert_eq!(ids(&three, alex).len(), 1);
+    let chat = chat_id(alex, kim.user);
+    wait_until("told of the message", || {
+        heard.messages().iter().any(|chats| chats.contains(&chat))
+    });
+}

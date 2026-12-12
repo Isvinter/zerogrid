@@ -279,13 +279,15 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     message::after_round(shared, user, &mut store);
     let arrived = store.take_arrived_recordings();
     let flights = recording::settle_arrived(shared, user, &arrived, store.take_released());
+    // What the pull stored stays stored whatever ends the round: told in every case.
+    let chats = store.take_chats();
+    let mut messages = (!chats.is_empty() || contacts).then_some(chats);
     let mut outcome = match result {
         Ok(report) => {
             let arrived = Arrived {
                 tours: store.take_arrived(),
                 routes: store.take_arrived_routes(),
-                chats: store.take_chats(),
-                contacts,
+                messages: messages.take(),
             };
             finished(shared, user, &report, arrived)
         }
@@ -304,6 +306,9 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
         Err(error) => Outcome::new(SyncPhase::Retrying, Some(problem_of(&error)), Then::Retry),
     };
     // Told only while the account is the one signed in, see `runner::run`.
+    if messages.is_some() {
+        outcome.messages = messages;
+    }
     if !flights.is_empty() {
         outcome.tours.extend(flights);
         outcome.tours.sort_unstable();
@@ -318,16 +323,15 @@ struct Arrived {
     tours: Vec<Uuid>,
     /// The routes whose plan arrived.
     routes: Vec<Uuid>,
-    /// The conversations whose messages or read marks it took.
-    chats: Vec<Uuid>,
-    /// Whether the contacts changed before it.
-    contacts: bool,
+    /// The conversations whose messages or read marks it took; `Some` also
+    /// with none, if the contacts changed before it.
+    messages: Option<Vec<Uuid>>,
 }
 
 /// A round that went well: when, which tours and routes it took, whether it
 /// took gear, packing modules or lists, and the conversations it took.
 fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> Outcome {
-    let messages = (!arrived.chats.is_empty() || arrived.contacts).then_some(arrived.chats);
+    let messages = arrived.messages;
     let (tours, routes, pack, messages) = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
