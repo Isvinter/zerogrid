@@ -69,6 +69,8 @@ pub(super) fn draft(
         SyncKind::PackModule => draft_pack_module(storage, id, mark),
         SyncKind::PackList => draft_pack_list(storage, id, mark),
         SyncKind::Message => draft_message(storage, id, mark),
+        // Not sent yet: left out of the round.
+        SyncKind::MessagePart => Err(StorageError::NotFound(id)),
         SyncKind::ChatState => draft_chat_state(storage, id, mark),
     }
 }
@@ -432,6 +434,9 @@ pub(super) fn take_track(
                 .map(TrackValues::to_json)
                 .transpose()
                 .map_err(corrupt)?,
+            // Not read yet: the origin here stays.
+            taken_from: None,
+            counts: true,
         }
     };
 

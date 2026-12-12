@@ -107,6 +107,8 @@ fn remote(id: Uuid, sections: &[Uuid], updated_at_ms: i64) -> SyncTrack {
             .map(|s| (*s, None, SegmentReason::Start))
             .collect(),
         values: Some(json(&values_of(sections.len()))),
+        taken_from: None,
+        counts: true,
     }
 }
 

@@ -17,8 +17,9 @@ use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
-    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_TEXT_FORMAT,
-    PACK_LIST_FORMAT, PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
+    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_PART_FORMAT,
+    MESSAGE_TEXT_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT,
+    TRACK_FORMAT,
 };
 use core_sync::items::{
     FileRef, KIND_CHAT_STATE, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_MESSAGE, KIND_PACK_LIST,
@@ -172,6 +173,8 @@ impl AppStore {
             SyncKind::Recording | SyncKind::Flight => self.flights,
             // Only to a server that delivers them.
             SyncKind::Message | SyncKind::ChatState => self.messages,
+            // Not sent yet.
+            SyncKind::MessagePart => false,
         }
     }
 
@@ -723,6 +726,7 @@ impl Store for AppStore {
             SyncKind::PackModule => PACK_MODULE_FORMAT,
             SyncKind::PackList => PACK_LIST_FORMAT,
             SyncKind::Message => MESSAGE_TEXT_FORMAT,
+            SyncKind::MessagePart => MESSAGE_PART_FORMAT,
             SyncKind::ChatState => CHAT_STATE_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
@@ -778,6 +782,8 @@ impl Store for AppStore {
             SyncKind::PackModule => pack::take_pack_module(&mut inner.storage, &cx, remote, mark),
             SyncKind::PackList => pack::take_pack_list(&mut inner.storage, &cx, remote, mark),
             SyncKind::Message => message::take_message(&mut inner.storage, &cx, remote, mark),
+            // Not taken yet.
+            SyncKind::MessagePart => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
             SyncKind::ChatState => message::take_chat_state(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
@@ -926,6 +932,7 @@ impl Store for AppStore {
                 }
                 stored
             }
+            SyncKind::MessagePart => inner.storage.set_message_part_problem(id, rev, why),
             // Goes up again with the next round, once the clock is right.
             SyncKind::ChatState if why == reason::CLOCK_AHEAD => {
                 inner.storage.restamp_chat_state(id, rev, now_ms())

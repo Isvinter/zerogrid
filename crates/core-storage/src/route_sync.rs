@@ -37,6 +37,10 @@ pub struct SyncRoute {
     pub deleted: bool,
     /// The plan is stored here; false while it is still to be fetched.
     pub has_plan: bool,
+    /// The name of the sender, for a route taken from a message. The state
+    /// of the server may name none although there is one, as apps that do
+    /// not know it leave it out.
+    pub taken_from: Option<String>,
 }
 
 /// SQL condition that the route of `alias` has a file row of its plan that
@@ -150,7 +154,7 @@ impl Storage {
     pub fn sync_route(&self, id: Uuid) -> Result<SyncRoute, StorageError> {
         let sql = format!(
             "SELECT name, profile, distance_m, ascent_m, created_at, updated_at,
-                 deleted_at IS NOT NULL, plan_json <> ''
+                 deleted_at IS NOT NULL, plan_json <> '', taken_from
              FROM routes WHERE id = ?1 AND {}",
             self.scope.syncs("owner")
         );
@@ -166,6 +170,7 @@ impl Storage {
                     updated_at_ms: row.get(5)?,
                     deleted: row.get(6)?,
                     has_plan: row.get(7)?,
+                    taken_from: row.get(8)?,
                 })
             })
             .optional()?
@@ -192,7 +197,7 @@ impl Storage {
     ///
     /// An unknown route is created at `rev` 1 without a plan. A known one
     /// gets `rev + 1`, which is also its `server_rev`; its `created_at` stays
-    /// the earlier of both. A deleted route that lives again loses its plan
+    /// the earlier of both, and its origin if the server names none. A deleted route that lives again loses its plan
     /// and reports [`PutSynced::Revived`]. Taking a deletion or a revival
     /// also drops the file row of the plan. Taking a deletion deletes the
     /// route's live packing list as a local change. [`PutSynced::Changed`] if the
@@ -222,8 +227,9 @@ impl Storage {
             (None, None) => {
                 tx.execute(
                     "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json,
-                         created_at, updated_at, deleted_at, rev, server_rev, owner)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, 1, 1, ?9)",
+                         created_at, updated_at, deleted_at, rev, server_rev, owner,
+                         taken_from)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, 1, 1, ?9, ?10)",
                     params![
                         route.id,
                         route.name,
@@ -233,7 +239,8 @@ impl Storage {
                         route.created_at_ms,
                         route.updated_at_ms,
                         deleted_at,
-                        owner
+                        owner,
+                        route.taken_from
                     ],
                 )?;
                 PutSynced::Done
@@ -244,6 +251,7 @@ impl Storage {
                     "UPDATE routes SET name = ?2, profile = ?3, distance_m = ?4, ascent_m = ?5,
                          created_at = MIN(created_at, ?6), updated_at = ?7, deleted_at = ?8,
                          plan_json = CASE WHEN ?9 THEN '' ELSE plan_json END,
+                         taken_from = COALESCE(?10, taken_from),
                          rev = rev + 1, server_rev = rev + 1
                      WHERE id = ?1",
                     params![
@@ -255,7 +263,8 @@ impl Storage {
                         route.created_at_ms,
                         route.updated_at_ms,
                         deleted_at,
-                        revived
+                        revived,
+                        route.taken_from
                     ],
                 )?;
                 // A revived route has no plan here, and a deleted one needs

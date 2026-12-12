@@ -22,6 +22,9 @@ const DROP_TRANSFER: &str =
     DROP INDEX tracks_owner; ALTER TABLE tracks DROP COLUMN owner;
     ALTER TABLE tracks DROP COLUMN sections_json; ALTER TABLE tracks DROP COLUMN sections_checked;
     ALTER TABLE routes DROP COLUMN owner; ALTER TABLE routes DROP COLUMN server_rev;
+    ALTER TABLE tracks DROP COLUMN taken_from; ALTER TABLE tracks DROP COLUMN counts;
+    ALTER TABLE routes DROP COLUMN taken_from;
+    DROP TABLE message_parts; DROP TABLE message_files;
     DROP TABLE accounts; DROP TABLE gear; DROP TABLE pack_modules; DROP TABLE pack_lists;
     DROP TABLE contacts; DROP TABLE messages; DROP TABLE chat_states;";
 

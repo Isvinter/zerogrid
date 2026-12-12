@@ -1183,6 +1183,8 @@ fn sync_puts_refuse_ids_of_another_owner() {
         deleted: false,
         sections: Vec::new(),
         values: None,
+        taken_from: None,
+        counts: true,
     };
     for seen in [None, Some(1)] {
         let put = db.put_synced_track(&track, seen);
@@ -1235,6 +1237,7 @@ fn routes_of_another_owner_do_not_sync() {
         updated_at_ms: 2,
         deleted: false,
         has_plan: false,
+        taken_from: None,
     };
 
     db.set_scope(Scope::Owner(kim()));

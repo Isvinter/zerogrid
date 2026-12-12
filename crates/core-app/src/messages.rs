@@ -171,6 +171,7 @@ impl App {
                 peer,
                 sent_at_ms: now_ms(),
                 text: text.to_owned(),
+                attachment_json: None,
             })?;
             id
         };

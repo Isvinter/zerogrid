@@ -127,6 +127,8 @@ pub(super) fn take_route(
             updated_at_ms: remote.updated_at_ms,
             deleted: false,
             has_plan: false,
+            // Not read yet: the origin here stays.
+            taken_from: None,
         };
         (route, Some(plan))
     };
