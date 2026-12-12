@@ -1,0 +1,163 @@
+import Foundation
+
+/// The messages of one day, in the order the core gave them, under their day label.
+struct MessageDay: Equatable {
+    let label: String
+    let messages: [MessageInfo]
+}
+
+/// The texts of the messages, in the German of Base (`messages.*` in
+/// `apps/base/ui/src/i18n/de.ts`, composed as `apps/base/ui/src/messages-logic.ts`
+/// does), and the pure rules of how they are shown. The core holds every
+/// message and state; this only picks words, formats and groups. A message's
+/// text stays a plain `String`: nothing in it is read as Markdown or a link.
+enum MessageTexts {
+    static let title = "Nachrichten"
+    static let newMessage = "Neue Nachricht"
+    static let pickTitle = "An wen möchtest du schreiben?"
+    static let placeholder = "Nachricht …"
+    static let send = "Senden"
+    /// Put before the preview of one's own last message.
+    static let you = "Du: "
+    /// A contact without a name.
+    static let unknown = "Unbekannt"
+    static let notSent = "Nicht gesendet"
+    static let noRecipient = "Empfänger nicht erreichbar"
+    static let retry = "Erneut versuchen"
+    /// Removes a message that was not sent.
+    static let remove = "Löschen"
+    static let pending = "Wartet auf den Server"
+    static let delete = "Bei mir löschen"
+    static let deleteConfirm = "Diese Nachricht bei dir löschen? Beim anderen bleibt sie."
+    static let clear = "Unterhaltung leeren"
+    static let clearConfirm = "Alle Nachrichten dieser Unterhaltung bei dir löschen? Beim anderen bleiben sie."
+    /// The other account was removed at the server.
+    static let gone = "Dieses Konto gibt es am Server nicht mehr."
+    static let today = "Heute"
+    static let yesterday = "Gestern"
+    static let empty =
+        "Noch keine Nachrichten. Wähle „Neue Nachricht“, um jemandem an deinem Server zu schreiben."
+    static let noContacts = "An deinem Server ist noch kein weiteres Konto."
+    static let allTalking = "Mit allen Konten an deinem Server hast du schon ein Gespräch."
+    static let signedOut = "Melde dich an einem Server an, um Nachrichten zu schreiben."
+    static let toAccount = "Zum Konto"
+    static let done = "Fertig"
+    /// The core refused a text (`message_text`).
+    static let textError = "Die Nachricht ist leer oder länger als 4000 Zeichen."
+
+    /// At most this many characters of a last text in the list of conversations.
+    private static let previewMax = 60
+
+    /// "Heute", "Gestern" by the calendar day of `calendar` (its time zone),
+    /// else the date as Trail writes days elsewhere: "12.03.2026".
+    static func dayLabel(_ ms: Int64, now: Date, calendar: Calendar) -> String {
+        let date = self.date(ms)
+        if calendar.isDate(date, inSameDayAs: now) { return today }
+        if let before = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: before) {
+            return yesterday
+        }
+        return format(date, "dd.MM.yyyy", calendar: calendar)
+    }
+
+    /// "14:02" in the time zone of `calendar`.
+    static func time(_ ms: Int64, calendar: Calendar) -> String {
+        format(date(ms), "HH:mm", calendar: calendar)
+    }
+
+    /// Neighbouring messages of one day together; the order of the input stays,
+    /// a new day begins where the day label changes.
+    static func days(_ messages: [MessageInfo], now: Date, calendar: Calendar) -> [MessageDay] {
+        var days: [MessageDay] = []
+        for message in messages {
+            let label = dayLabel(message.sentAtMs, now: now, calendar: calendar)
+            if let last = days.last, last.label == label {
+                days[days.count - 1] = MessageDay(label: label, messages: last.messages + [message])
+            } else {
+                days.append(MessageDay(label: label, messages: [message]))
+            }
+        }
+        return days
+    }
+
+    /// The first line of the last text, cut after 60 characters (whole
+    /// characters, so an emoji is never split) with "…"; "Du: " before one's own.
+    static func preview(_ chat: ChatInfo) -> String {
+        chat.lastFromMe ? you + cut(chat.lastText) : cut(chat.lastText)
+    }
+
+    /// The time of a conversation in the list: the clock today, else the day label.
+    static func listTime(_ ms: Int64, now: Date, calendar: Calendar) -> String {
+        let label = dayLabel(ms, now: now, calendar: calendar)
+        return label == today ? time(ms, calendar: calendar) : label
+    }
+
+    /// The counter of unread messages: nothing for 0, the number up to 99, then "99+".
+    static func badge(_ unread: UInt32) -> String {
+        if unread == 0 { return "" }
+        return unread > 99 ? "99+" : String(unread)
+    }
+
+    /// A contact's name; "Unbekannt" for an empty one.
+    static func name(_ name: String) -> String {
+        name.isEmpty ? unknown : name
+    }
+
+    /// The listed contacts one has no conversation with yet, in the order of the core.
+    static func pickable(contacts: [MessageContact], chats: [ChatInfo]) -> [MessageContact] {
+        let talking = Set(chats.map(\.peer))
+        return contacts.filter { $0.listed && !talking.contains($0.id) }
+    }
+
+    /// Whether one can write to `peer`: it is a listed contact.
+    static func canWrite(peer: String, contacts: [MessageContact]) -> Bool {
+        contacts.contains { $0.id == peer && $0.listed }
+    }
+
+    /// The line under a message that was not sent, with the reason the core gave.
+    static func failed(_ reason: String) -> String {
+        reason == "no_recipient" ? "\(notSent) – \(noRecipient)" : notSent
+    }
+
+    /// Whether the conversation scrolls to its end after new content: it was
+    /// at the end already, or the last message is one's own.
+    static func follows(atEnd: Bool, lastFromMe: Bool) -> Bool {
+        atEnd || lastFromMe
+    }
+
+    /// The text of a notice of a new message: "Anna: Bin am Parkplatz".
+    static func hint(_ chat: ChatInfo) -> String {
+        "\(name(chat.name)): \(cut(chat.lastText))"
+    }
+
+    /// The text of an error of the messages; for any other code the core's own message.
+    static func error(_ error: Error) -> String {
+        guard case CoreError.Failed(let code, _) = error else { return describe(error) }
+        switch code {
+        case "message_text": return textError
+        case "no_such_contact": return gone
+        case "not_signed_in": return signedOut
+        default: return describe(error)
+        }
+    }
+
+    /// The first line of `text`, cut after `previewMax` characters with "…".
+    private static func cut(_ text: String) -> String {
+        let line = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).first ?? ""
+        return line.count > previewMax ? String(line.prefix(previewMax)) + "…" : String(line)
+    }
+
+    private static func date(_ ms: Int64) -> Date {
+        Date(timeIntervalSince1970: Double(ms) / 1000)
+    }
+
+    private static func format(_ date: Date, _ pattern: String, calendar: Calendar) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        // The days are told apart in `calendar`; the digits are always Gregorian.
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = pattern
+        return formatter.string(from: date)
+    }
+}
