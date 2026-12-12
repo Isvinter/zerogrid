@@ -153,6 +153,13 @@ pub enum AppError {
     /// message, are not on this device yet.
     #[error("what is to be sent or shown is not on this device yet")]
     AttachmentNotHere,
+    /// The tour or route in a message cannot be read; nothing was stored.
+    #[error("what the message carries is damaged")]
+    AttachmentDamaged,
+    /// Only a tour or route in a message of another account is taken over,
+    /// and only such a tour can be left out of the statistics.
+    #[error("this is no tour or route taken from somebody else")]
+    NotATakeover,
 }
 
 impl AppError {
@@ -227,6 +234,8 @@ impl AppError {
             AppError::NoSuchContact => "no_such_contact",
             AppError::AttachmentTooLarge => "attachment_too_large",
             AppError::AttachmentNotHere => "attachment_not_here",
+            AppError::AttachmentDamaged => "attachment_damaged",
+            AppError::NotATakeover => "not_a_takeover",
         }
     }
 }

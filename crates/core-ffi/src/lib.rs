@@ -249,7 +249,9 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::MessageText
         | AppError::NoSuchContact
         | AppError::AttachmentTooLarge
-        | AppError::AttachmentNotHere => e.code(),
+        | AppError::AttachmentNotHere
+        | AppError::AttachmentDamaged
+        | AppError::NotATakeover => e.code(),
     }
 }
 

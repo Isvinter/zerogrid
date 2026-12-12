@@ -102,6 +102,12 @@ impl Staged {
         File::options().write(true).open(&self.path)?.sync_all()
     }
 
+    /// Where it lies until it is placed. Whoever takes it away from there
+    /// gives it another place.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// SHA-256 and size.
     pub(crate) fn hash(&self) -> io::Result<([u8; 32], u64)> {
         hash_file(&self.path)

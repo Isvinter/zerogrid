@@ -81,7 +81,7 @@ pub(super) fn media_name(id: Uuid, ext: Option<&str>) -> String {
 /// Moves `source` to `media/<id>.<ext>`, or to `media/<id>-<unique>.<ext>`
 /// if that is taken, as an import does: a file that is there already is
 /// never replaced. Returns the name relative to `data_dir`.
-pub(super) fn place(
+pub(crate) fn place(
     data_dir: &Path,
     source: &Path,
     id: Uuid,

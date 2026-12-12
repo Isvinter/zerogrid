@@ -12,7 +12,9 @@ use core_storage::{Storage, StorageError};
 use core_track::Activity;
 use flight_core::flight_data::FlightData;
 use serde::Serialize;
+use uuid::Uuid;
 
+use crate::app::now_ms;
 use crate::flights::{StartValue, entry, start_value};
 use crate::{App, AppError};
 
@@ -82,16 +84,36 @@ impl App {
                 || before.minutes.is_some_and(|m| m > 0),
         })
     }
+
+    /// Sets whether a tour taken over from a message counts in statistics
+    /// and records; the other devices of the account follow.
+    /// [`AppError::NotATakeover`] for an own tour, which always counts.
+    pub fn set_track_counts(&self, track: Uuid, counts: bool) -> Result<(), AppError> {
+        {
+            let mut inner = self.shared.inner();
+            let record = inner.storage.track(track)?;
+            if record.taken_from.is_none() {
+                return Err(AppError::NotATakeover);
+            }
+            if record.counts == counts {
+                return Ok(());
+            }
+            inner.storage.set_track_counts(track, counts, now_ms())?;
+        }
+        self.shared.changed_locally();
+        Ok(())
+    }
 }
 
 /// The tours whose section values fit their sections, and the number of
 /// the other finished tours: they wait for [`App::refresh_tour_values`].
+/// Those taken over from others are in neither unless the user counts them.
 fn counted_tours(storage: &Storage) -> Result<(Vec<TourInput>, u32), StorageError> {
     let segments = storage.segment_counts()?;
     let mut tours = Vec::new();
     let mut waiting = 0;
     for track in storage.readable_tracks()? {
-        if track.activity == Activity::Flight {
+        if track.activity == Activity::Flight || !track.counts {
             continue;
         }
         let fits = |n: &usize| track.sections.as_ref().is_some_and(|s| s.fits(*n));

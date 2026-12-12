@@ -140,7 +140,7 @@ enum Found {
     LeftOut,
 }
 
-fn file_error(e: io::Error) -> AppError {
+pub(crate) fn file_error(e: io::Error) -> AppError {
     match e.kind() {
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
             AppError::MediaNoSpace(e.to_string())
@@ -523,7 +523,7 @@ pub(crate) fn kind_of(attachment_json: &str) -> String {
 /// `on_disk`: the contents in the folder of the account. A row may name a
 /// file that is gone from there: it is fetched when asked, and one that
 /// never reached the server can no longer be sent.
-fn state_of(file: Option<&MessageFile>, on_disk: &HashSet<[u8; 32]>) -> AttachmentFile {
+pub(crate) fn state_of(file: Option<&MessageFile>, on_disk: &HashSet<[u8; 32]>) -> AttachmentFile {
     match file {
         Some(file) if file.failed => AttachmentFile::Failed,
         Some(file) if file.held => match on_disk.contains(&file.sha256) {
@@ -539,8 +539,26 @@ fn state_of(file: Option<&MessageFile>, on_disk: &HashSet<[u8; 32]>) -> Attachme
     }
 }
 
-/// The own entry made from what `message` of another carries, if it lives
-/// here: the first of its ids that was not deleted.
+/// The id the account `me` has or would have what `message` carries under:
+/// the first one not known here as deleted, and whether it lives here.
+pub(crate) fn own_copy(
+    storage: &Storage,
+    me: Uuid,
+    message: Uuid,
+    presence: impl Fn(&Storage, Uuid) -> Result<Presence, StorageError>,
+) -> Result<(Uuid, bool), StorageError> {
+    let mut attempt = 0;
+    loop {
+        let id = taken_id(me, message, message, attempt);
+        match presence(storage, id)? {
+            Presence::Live => return Ok((id, true)),
+            Presence::Absent => return Ok((id, false)),
+            Presence::Deleted => attempt += 1,
+        }
+    }
+}
+
+/// The own entry made from what `message` of another carries, if it lives here.
 fn taken(
     storage: &Storage,
     message: &MessageRow,
@@ -552,15 +570,8 @@ fn taken(
     if message.sender == me {
         return Ok(None);
     }
-    for attempt in 0.. {
-        let id = taken_id(me, message.id, message.id, attempt);
-        match presence(storage, id)? {
-            Presence::Live => return Ok(Some(id)),
-            Presence::Absent => return Ok(None),
-            Presence::Deleted => {}
-        }
-    }
-    Ok(None)
+    let (id, live) = own_copy(storage, me, message.id, presence)?;
+    Ok(live.then_some(id))
 }
 
 /// What a message carries, as its rows say it: read under the lock of the

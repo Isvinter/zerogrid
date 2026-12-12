@@ -480,6 +480,15 @@ impl App {
     pub fn plan_route(&self, request: &PlanRequest) -> Result<RoutePlan, AppError> {
         request.validate()?;
         let generation = self.shared.routing.begin_plan();
+        let plan = self.compute_plan(request)?;
+        if self.shared.routing.finish_plan(generation, plan.clone()) {
+            self.shared.plan_changed();
+        }
+        Ok(plan)
+    }
+
+    /// The plan for a valid `request`; it does not become the planned route.
+    pub(crate) fn compute_plan(&self, request: &PlanRequest) -> Result<RoutePlan, AppError> {
         let mut legs = Vec::with_capacity(request.legs.len());
         let mut samples = Vec::with_capacity(request.legs.len());
         for (i, spec) in request.legs.iter().enumerate() {
@@ -497,11 +506,7 @@ impl App {
                 }
             }
         }
-        let plan = assemble(request, legs, &samples);
-        if self.shared.routing.finish_plan(generation, plan.clone()) {
-            self.shared.plan_changed();
-        }
-        Ok(plan)
+        Ok(assemble(request, legs, &samples))
     }
 
     fn leg(&self, from: LatLon, to: LatLon, spec: &LegSpec) -> Result<CachedLeg, AppError> {

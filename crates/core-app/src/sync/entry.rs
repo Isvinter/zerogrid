@@ -530,7 +530,10 @@ pub(super) fn take_media(
         return not_taken(storage, SyncKind::Media, id, mark);
     }
     let media = match (&local, remote.deleted) {
-        (None, true) => return Ok(Taken::only(Took::Skipped)),
+        (None, true) => match deleted_unseen(storage, remote)? {
+            Some(media) => media,
+            None => return Ok(Taken::only(Took::Skipped)),
+        },
         (Some(local), true) => {
             let mut record = local.record.clone();
             record.updated_at_ms = remote.updated_at_ms;
@@ -604,6 +607,40 @@ pub(super) fn take_media(
         remove,
         package: None,
     })
+}
+
+/// What is kept of a medium another device deleted before this one ever had
+/// it: for a tour taken over from a message the deletion itself, as taking
+/// over here again would give the medium the same id and bring it back (see
+/// `takeover.rs`). `None` for any other tour: nothing to delete here.
+fn deleted_unseen(storage: &Storage, remote: &Item) -> Result<Option<SyncMedia>, StorageError> {
+    let Some(track_id) = remote.parent else {
+        return Ok(None);
+    };
+    if storage.sync_track(track_id)?.taken_from.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(SyncMedia {
+        // A deletion says nothing of what the medium was.
+        record: MediaRecord {
+            id: remote.id,
+            track_id,
+            segment_id: None,
+            kind: MediaKind::Text,
+            source: MediaSource::Typed,
+            time_ms: None,
+            lat: None,
+            lon: None,
+            file: None,
+            text: None,
+            transcribed: false,
+            created_at_ms: remote.updated_at_ms,
+            updated_at_ms: remote.updated_at_ms,
+            rev: 0,
+            original_name: None,
+        },
+        deleted: true,
+    }))
 }
 
 /// The record of a medium from the server's state; `None` if this version

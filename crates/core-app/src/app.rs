@@ -303,7 +303,7 @@ pub(crate) fn now_ms() -> i64 {
     now.saturating_add(CLOCK_OFFSET_MS.load(Ordering::Relaxed))
 }
 
-fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
+pub(crate) fn line_of(track: &Track) -> Vec<Vec<[f64; 2]>> {
     track
         .segments
         .iter()

@@ -44,9 +44,9 @@ use core_sync::wire::AppKind;
 use uuid::Uuid;
 
 pub(crate) use entry::media_data;
-pub(crate) use files::{safe_ext, track_points};
+pub(crate) use files::{place as place_media, safe_ext, track_points};
 pub(crate) use message::ChatMemo;
-pub(crate) use route::route_plan_file;
+pub(crate) use route::{read_plan_file, route_plan_file};
 pub(crate) use runner::Runner;
 pub use runner::SyncTiming;
 use runner::{Outcome, Then};

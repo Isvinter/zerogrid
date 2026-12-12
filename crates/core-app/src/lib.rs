@@ -24,6 +24,7 @@ mod search_routes;
 mod share;
 mod statistics;
 mod sync;
+mod takeover;
 mod tour_import;
 mod tour_values;
 mod transfer;
@@ -79,6 +80,7 @@ pub use share::{
 };
 pub use statistics::{StatisticsExtent, TourStatisticsView};
 pub use sync::{SyncPhase, SyncProblem, SyncStatus};
+pub use takeover::{PreviewMedia, TakenKind, TakenOver, TourPreview};
 pub use tour_import::{ImportMode, TourImport};
 pub use tour_values::ValuesRefresh;
 pub use transfer::{

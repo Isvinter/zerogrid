@@ -206,7 +206,7 @@ pub(super) const MAX_PLAN_FILE_BYTES: u64 = MAX_PLAN_BYTES as u64 + (1 << 20);
 
 /// The text of a fetched plan file, if it reads as a plan the planner can
 /// work on; `None` for a file that is no plan file or no such plan.
-pub(super) fn read_plan_file(part: &Path) -> Option<String> {
+pub(crate) fn read_plan_file(part: &Path) -> Option<String> {
     // Not read into memory first: its length is whatever was sent.
     if std::fs::metadata(part).ok()?.len() > MAX_PLAN_FILE_BYTES {
         return None;
