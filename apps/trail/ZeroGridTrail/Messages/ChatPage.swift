@@ -31,7 +31,9 @@ struct NumberedDay: Identifiable {
 
 /// One conversation: the messages by day, one's own at the right in the accent and
 /// the other's at the left on a tile, and below the input. Every state comes from
-/// the controller; the input is the conversation's draft, kept in the controller.
+/// the controller, asked for this page's own `peer`: while the page slides away
+/// after the conversation closed, it still shows its name and messages. The input
+/// is the conversation's draft, kept in the controller.
 struct ChatPage: View {
     @ObservedObject var messages: MessagesController
     let peer: String
@@ -47,20 +49,21 @@ struct ChatPage: View {
                 .padding(.horizontal, ZG.Space.s4)
             ChatThread(
                 messages: messages,
+                peer: peer,
                 retry: { messages.retry($0) },
                 remove: { messages.delete($0) },
                 askDelete: { deleting = $0 })
             bottom
         }
-        .navigationTitle(messages.openName)
+        .navigationTitle(messages.name(of: peer))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) { menu }
         }
         .onAppear { text = messages.draft(for: peer) }
         .onChange(of: text) { typed in messages.setDraft(typed, for: peer) }
-        // A send that failed puts its text back into the draft, with the message.
-        .onChange(of: messages.message) { _ in text = messages.draft(for: peer) }
+        // A send that failed puts its text back into the draft.
+        .onChange(of: messages.restored) { _ in text = messages.draft(for: peer) }
         .confirmationDialog(
             MessageTexts.deleteConfirm,
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -96,7 +99,7 @@ struct ChatPage: View {
 
     /// The input, or why there is none.
     @ViewBuilder private var bottom: some View {
-        if messages.canWrite {
+        if messages.canWrite(to: peer) {
             ChatComposer(text: $text, canSend: messages.canSend(text), send: send)
         } else {
             Text(MessageTexts.gone)
@@ -160,11 +163,14 @@ private struct ChatComposer: View {
 /// new content as `MessageTexts.follows` says; dragging it lets the keyboard go.
 private struct ChatThread: View {
     @ObservedObject var messages: MessagesController
+    let peer: String
     let retry: (String) -> Void
     let remove: (String) -> Void
     let askDelete: (String) -> Void
     /// The end of the conversation is on the screen.
     @State private var atEnd = true
+    /// The id of the last message as last seen, to tell new content from other changes.
+    @State private var lastId: String?
 
     private static let end = "chat-end"
 
@@ -185,17 +191,28 @@ private struct ChatThread: View {
                 .padding(.bottom, ZG.Space.s2)
             }
             .scrollDismissesKeyboard(.interactively)
-            .onAppear { proxy.scrollTo(Self.end, anchor: .bottom) }
-            .onChange(of: messages.messages) { list in
-                let lastFromMe = list.last?.fromMe ?? false
-                guard MessageTexts.follows(atEnd: atEnd, lastFromMe: lastFromMe) else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            .onAppear {
+                lastId = messages.messages(of: peer).last?.id
+                proxy.scrollTo(Self.end, anchor: .bottom)
+            }
+            .onChange(of: messages.messages(of: peer)) { list in
+                let last = list.last
+                let lastChanged = last?.id != lastId
+                lastId = last?.id
+                let lastFromMe = last?.fromMe ?? false
+                guard MessageTexts.follows(atEnd: atEnd, lastFromMe: lastFromMe, lastChanged: lastChanged) else {
+                    return
+                }
+                // After the new rows are laid out.
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                }
             }
         }
     }
 
     private var days: [NumberedDay] {
-        NumberedDay.of(MessageTexts.days(messages.messages, now: Date(), calendar: .current))
+        NumberedDay.of(MessageTexts.days(messages.messages(of: peer), now: Date(), calendar: .current))
     }
 
     @ViewBuilder private func dayView(_ day: NumberedDay) -> some View {

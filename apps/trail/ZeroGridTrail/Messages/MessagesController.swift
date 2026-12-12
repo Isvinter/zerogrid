@@ -63,13 +63,20 @@ final class MessagesController: ObservableObject {
     @Published private(set) var unread: UInt32 = 0
     /// The conversation that is open, nil on the list.
     @Published private(set) var openPeer: String?
-    /// The messages of the open conversation, in the core's order.
+    /// The messages of the open conversation, in the core's order. They stay after
+    /// it closes, for its page while it slides away, until another one opens;
+    /// `messages(of:)` gives them only to their own conversation.
     @Published private(set) var messages: [MessageInfo] = []
+    /// The peer whose messages `messages` holds; nil when it holds none.
+    private var messagesPeer: String?
     @Published private(set) var hint: MessageHint?
     /// An error for the page in front; `clearMessage()` once shown.
     @Published private(set) var message: String?
     /// The account changed: the pages close; `acknowledgeClosed()` once they did.
     @Published private(set) var closed = false
+    /// Rises each time a failed send put its text back into a draft, so that the
+    /// page reads the draft again even when the error text is the same as before.
+    @Published private(set) var restored = 0
 
     private let calls: MessageCalls
     private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.messages", qos: .userInitiated)
@@ -109,17 +116,21 @@ final class MessagesController: ObservableObject {
         calls.textOk(text)
     }
 
-    /// The name of the open conversation's peer.
-    var openName: String {
-        guard let peer = openPeer else { return "" }
+    /// The name of `peer`, from the contacts or else its conversation.
+    func name(of peer: String) -> String {
         let name = contacts.first { $0.id == peer }?.name ?? chats.first { $0.peer == peer }?.name ?? ""
         return MessageTexts.name(name)
     }
 
-    /// Whether one can write in the open conversation.
-    var canWrite: Bool {
-        guard let peer = openPeer else { return false }
-        return MessageTexts.canWrite(peer: peer, contacts: contacts)
+    /// Whether one can write to `peer`.
+    func canWrite(to peer: String) -> Bool {
+        MessageTexts.canWrite(peer: peer, contacts: contacts)
+    }
+
+    /// The messages of the conversation with `peer`: the open one's, or the
+    /// closed one's while nothing else opened; empty for any other peer.
+    func messages(of peer: String) -> [MessageInfo] {
+        messagesPeer == peer ? messages : []
     }
 
     // MARK: - Reading
@@ -158,15 +169,16 @@ final class MessagesController: ObservableObject {
             session += 1
             openPeer = peer
             messages = []
+            messagesPeer = peer
         }
         if hint?.peer == peer { removeHint() }
         readChat()
     }
 
+    /// Closes the open conversation; its messages stay for its page (see `messages`).
     func closeChat() {
         session += 1
         openPeer = nil
-        messages = []
     }
 
     // MARK: - Visibility
@@ -202,7 +214,10 @@ final class MessagesController: ObservableObject {
             DispatchQueue.main.async {
                 guard account == self.account else { return }
                 if case .failure(let error) = result {
-                    if self.draft(for: peer).isEmpty { self.drafts[peer] = text }
+                    if self.draft(for: peer).isEmpty {
+                        self.drafts[peer] = text
+                        self.restored += 1
+                    }
                     self.message = MessageTexts.error(error)
                 }
                 self.refresh()
@@ -254,6 +269,7 @@ final class MessagesController: ObservableObject {
         unread = 0
         openPeer = nil
         messages = []
+        messagesPeer = nil
         drafts = [:]
         message = nil
         previousUnread = nil
@@ -291,6 +307,7 @@ final class MessagesController: ObservableObject {
         chats = []
         unread = 0
         messages = []
+        messagesPeer = nil
     }
 
     private func readChat() {
@@ -351,10 +368,13 @@ final class MessagesController: ObservableObject {
 
     /// The conversation with the latest message among those whose unread count
     /// rose since the previous read gets a hint, unless it can be seen. The first
-    /// read since start or `reset()` only takes the counts.
+    /// read since start or `reset()` only takes the counts. A hint whose
+    /// conversation has nothing unread any more (read here or on another device)
+    /// goes at once.
     private func updateHint(_ chats: [ChatInfo]) {
         let now = Dictionary(chats.map { ($0.peer, $0.unread) }, uniquingKeysWith: { first, _ in first })
         defer { previousUnread = now }
+        if let shown = hint, (now[shown.peer] ?? 0) == 0 { removeHint() }
         guard let previous = previousUnread else { return }
         let rose = chats.filter { chat in
             chat.unread > (previous[chat.peer] ?? 0) && !(visible && chat.peer == openPeer)

@@ -53,6 +53,12 @@ final class MessageTextsTests: XCTestCase {
         XCTAssertEqual(MessageTexts.listTime(ms(at(2026, 3, 12, 14, 2)), now: now, calendar: berlin), "14:02")
         XCTAssertEqual(MessageTexts.listTime(ms(at(2026, 3, 11, 14, 2)), now: now, calendar: berlin), "Gestern")
         XCTAssertEqual(MessageTexts.listTime(ms(at(2026, 3, 1, 9, 0)), now: now, calendar: berlin), "01.03.2026")
+
+        // The formatters are kept, but each time zone writes its own clock.
+        var utc = berlin
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        XCTAssertEqual(MessageTexts.time(ms(at(2026, 3, 12, 14, 2)), calendar: utc), "13:02")
+        XCTAssertEqual(MessageTexts.time(ms(at(2026, 3, 12, 14, 2)), calendar: berlin), "14:02")
     }
 
     func testDaysKeepTheOrderAndStartWhereTheLabelChanges() {
@@ -131,10 +137,15 @@ final class MessageTextsTests: XCTestCase {
     }
 
     func testFollows() {
-        XCTAssertTrue(MessageTexts.follows(atEnd: true, lastFromMe: true))
-        XCTAssertTrue(MessageTexts.follows(atEnd: true, lastFromMe: false))
-        XCTAssertTrue(MessageTexts.follows(atEnd: false, lastFromMe: true))
-        XCTAssertFalse(MessageTexts.follows(atEnd: false, lastFromMe: false))
+        XCTAssertTrue(MessageTexts.follows(atEnd: true, lastFromMe: true, lastChanged: true))
+        XCTAssertTrue(MessageTexts.follows(atEnd: true, lastFromMe: false, lastChanged: true))
+        XCTAssertTrue(MessageTexts.follows(atEnd: false, lastFromMe: true, lastChanged: true))
+        XCTAssertFalse(MessageTexts.follows(atEnd: false, lastFromMe: false, lastChanged: true))
+        // A deletion or pending → sent leaves the last message as it was: the place stays.
+        XCTAssertFalse(MessageTexts.follows(atEnd: true, lastFromMe: true, lastChanged: false))
+        XCTAssertFalse(MessageTexts.follows(atEnd: true, lastFromMe: false, lastChanged: false))
+        XCTAssertFalse(MessageTexts.follows(atEnd: false, lastFromMe: true, lastChanged: false))
+        XCTAssertFalse(MessageTexts.follows(atEnd: false, lastFromMe: false, lastChanged: false))
     }
 
     func testHint() {

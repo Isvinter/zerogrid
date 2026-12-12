@@ -307,6 +307,14 @@ final class MessagesControllerTests: XCTestCase {
             await wait("failed \(code)") { controller.message != nil }
             XCTAssertEqual(controller.draft(for: "kim"), "Hallo Kim", code)
             XCTAssertEqual(controller.message, MessageTexts.error(CoreError.Failed(code: code, message: "kaputt")))
+            XCTAssertEqual(controller.restored, 1, code)
+
+            // The same failure again: the error text stays the same, the counter still rises.
+            core.fail("send", code)
+            controller.send()
+            XCTAssertEqual(controller.draft(for: "kim"), "", "empty at once")
+            await wait("restored again \(code)") { controller.restored == 2 }
+            XCTAssertEqual(controller.draft(for: "kim"), "Hallo Kim", code)
             controller.clearMessage()
             XCTAssertNil(controller.message)
         }
@@ -324,6 +332,7 @@ final class MessagesControllerTests: XCTestCase {
         core.release(token)
         await wait("failed") { controller.message != nil }
         XCTAssertEqual(controller.draft(for: "kim"), "Neu")
+        XCTAssertEqual(controller.restored, 0, "nothing was put back")
     }
 
     func testDraftsAreKeptPerChat() async {
@@ -363,19 +372,72 @@ final class MessagesControllerTests: XCTestCase {
         controller.clear()
         await wait("closed") { controller.openPeer == nil }
         XCTAssertEqual(core.count("clear kim"), 1)
-        XCTAssertTrue(controller.messages.isEmpty)
         await wait("list read again") { controller.chats.isEmpty }
+        XCTAssertEqual(
+            controller.messages(of: "kim").map(\.id), ["m1", "m2"], "kept for the page that slides away")
 
         // A read of a conversation that ends after it closed shows nothing.
         core.arrive("sam", "Hallo", at: 5_000)
         let read = core.hold("list")
         controller.open(peer: "sam")
+        XCTAssertTrue(controller.messages(of: "kim").isEmpty, "another conversation opened")
         await wait("read runs") { core.count("list sam") == 1 }
         controller.closeChat()
         core.release(read)
         await settle()
         XCTAssertNil(controller.openPeer)
         XCTAssertTrue(controller.messages.isEmpty)
+        XCTAssertTrue(controller.messages(of: "sam").isEmpty)
+    }
+
+    func testAClosedChatKeepsItsMessagesForItsPageOnly() async {
+        let core = core()
+        let controller = await opened(core, shown: false)
+        controller.closeChat()
+        XCTAssertNil(controller.openPeer)
+        XCTAssertEqual(controller.messages(of: "kim").map(\.id), ["m1", "m2"])
+        XCTAssertTrue(controller.messages(of: "sam").isEmpty, "never shown for another peer")
+
+        // Kept, but not open: becoming visible marks nothing read and reads nothing.
+        let before = core.log.count
+        controller.setPagesShown(true)
+        controller.setAppActive(false)
+        controller.setAppActive(true)
+        controller.settled()
+        await settle()
+        XCTAssertEqual(core.log.count, before)
+        XCTAssertEqual(core.count("markRead"), 0)
+
+        // Opened again, it starts empty and is read anew.
+        controller.open(peer: "kim")
+        XCTAssertTrue(controller.messages(of: "kim").isEmpty)
+        await wait("read again") { controller.messages(of: "kim").count == 2 }
+        await wait("marked read") { core.count("markRead kim") == 1 }
+
+        // Another account drops what was kept.
+        controller.closeChat()
+        controller.reset()
+        XCTAssertTrue(controller.messages.isEmpty)
+        XCTAssertTrue(controller.messages(of: "kim").isEmpty)
+    }
+
+    func testNameAndCanWriteFollowThePeerNotTheOpenChat() async {
+        let core = core()
+        core.contacts = [MessageContact(id: "kim", name: "Kim", listed: false), sam]
+        core.arrive("lee", "Hi", at: 3_000)
+        let controller = await started(core)
+        XCTAssertNil(controller.openPeer)
+        XCTAssertEqual(controller.name(of: "kim"), "Kim")
+        XCTAssertEqual(controller.name(of: "sam"), "Sam")
+        XCTAssertEqual(controller.name(of: "lee"), "Unbekannt", "a conversation without a contact or name")
+        XCTAssertEqual(controller.name(of: "nobody"), "Unbekannt")
+        XCTAssertFalse(controller.canWrite(to: "kim"), "no longer listed")
+        XCTAssertTrue(controller.canWrite(to: "sam"))
+        XCTAssertFalse(controller.canWrite(to: "lee"), "not a contact")
+        controller.open(peer: "sam")
+        controller.closeChat()
+        XCTAssertEqual(controller.name(of: "sam"), "Sam", "the same after closing")
+        XCTAssertTrue(controller.canWrite(to: "sam"))
     }
 
     // MARK: Hints
@@ -431,7 +493,7 @@ final class MessagesControllerTests: XCTestCase {
 
     func testTheHintGoesAfterItsTime() async {
         let seconds = MessagesController.hintSeconds
-        MessagesController.hintSeconds = 0.05
+        MessagesController.hintSeconds = 0.3
         defer { MessagesController.hintSeconds = seconds }
         let core = core()
         let controller = await started(core)
@@ -439,6 +501,31 @@ final class MessagesControllerTests: XCTestCase {
         controller.messagesChanged()
         await wait("hint") { controller.hint != nil }
         await wait("gone") { controller.hint == nil }
+    }
+
+    func testTheHintGoesOnceItsChatIsRead() async {
+        // Read by catching up: the conversation was open while the app was in the background.
+        let core = core()
+        let controller = await opened(core, shown: true, active: false)
+        core.arrive("kim", "Noch da?", at: 5_000)
+        controller.messagesChanged()
+        await wait("hint") { controller.hint?.peer == "kim" }
+        controller.setAppActive(true)
+        await wait("read by catching up") { core.count("markRead kim") == 1 && controller.unread == 0 }
+        XCTAssertNil(controller.hint)
+
+        // Read on another device.
+        core.arrive("sam", "Hallo", at: 6_000)
+        controller.messagesChanged()
+        await wait("hint for sam") { controller.hint?.peer == "sam" }
+        core.chats = core.chats.map { chat in
+            var chat = chat
+            chat.unread = 0
+            return chat
+        }
+        controller.messagesChanged()
+        await wait("gone") { controller.hint == nil }
+        XCTAssertEqual(controller.unread, 0)
     }
 
     func testATappedHintOfAClearedChatOpensEmpty() async {
@@ -459,8 +546,8 @@ final class MessagesControllerTests: XCTestCase {
         XCTAssertEqual(controller.openPeer, "sam")
         XCTAssertTrue(controller.messages.isEmpty)
         XCTAssertNil(controller.message)
-        XCTAssertEqual(controller.openName, "Sam")
-        XCTAssertTrue(controller.canWrite)
+        XCTAssertEqual(controller.name(of: "sam"), "Sam")
+        XCTAssertTrue(controller.canWrite(to: "sam"))
     }
 
     // MARK: Account
@@ -544,8 +631,14 @@ final class MessagesControllerTests: XCTestCase {
         await wait("read") { controller.messages.last?.state == "sent" }
         XCTAssertEqual(Array(core.log[before...]), ["list kim"], "only the open conversation")
 
-        before = core.log.count
+        // A closed conversation keeps its messages for its page, a waiting one too: nothing is read.
+        controller.setDraft("Noch eine", for: "kim")
+        controller.send()
+        await wait("pending shown again") { controller.messages.last?.text == "Noch eine" }
+        await settle()
         controller.closeChat()
+        XCTAssertEqual(controller.messages(of: "kim").last?.state, "pending")
+        before = core.log.count
         controller.settled()
         await settle()
         XCTAssertEqual(core.log.count, before)
@@ -555,11 +648,11 @@ final class MessagesControllerTests: XCTestCase {
         let core = core()
         core.contacts = [MessageContact(id: "kim", name: "Kim", listed: false), sam]
         let controller = await opened(core)
-        XCTAssertFalse(controller.canWrite)
-        XCTAssertEqual(controller.messages.map(\.id), ["m1", "m2"], "still readable")
-        XCTAssertEqual(controller.openName, "Kim")
+        XCTAssertFalse(controller.canWrite(to: "kim"))
+        XCTAssertEqual(controller.messages(of: "kim").map(\.id), ["m1", "m2"], "still readable")
+        XCTAssertEqual(controller.name(of: "kim"), "Kim")
         controller.open(peer: "sam")
-        XCTAssertTrue(controller.canWrite)
+        XCTAssertTrue(controller.canWrite(to: "sam"))
     }
 
     // MARK: The fake for UI tests

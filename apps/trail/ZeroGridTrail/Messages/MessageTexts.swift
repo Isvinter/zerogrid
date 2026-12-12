@@ -71,16 +71,18 @@ enum MessageTexts {
     /// Neighbouring messages of one day together; the order of the input stays,
     /// a new day begins where the day label changes.
     static func days(_ messages: [MessageInfo], now: Date, calendar: Calendar) -> [MessageDay] {
-        var days: [MessageDay] = []
+        var labels: [String] = []
+        var groups: [[MessageInfo]] = []
         for message in messages {
             let label = dayLabel(message.sentAtMs, now: now, calendar: calendar)
-            if let last = days.last, last.label == label {
-                days[days.count - 1] = MessageDay(label: label, messages: last.messages + [message])
+            if labels.last == label {
+                groups[groups.count - 1].append(message)
             } else {
-                days.append(MessageDay(label: label, messages: [message]))
+                labels.append(label)
+                groups.append([message])
             }
         }
-        return days
+        return zip(labels, groups).map { MessageDay(label: $0, messages: $1) }
     }
 
     /// The first line of the last text, cut after 60 characters (whole
@@ -122,10 +124,12 @@ enum MessageTexts {
         reason == "no_recipient" ? "\(notSent) – \(noRecipient)" : notSent
     }
 
-    /// Whether the conversation scrolls to its end after new content: it was
-    /// at the end already, or the last message is one's own.
-    static func follows(atEnd: Bool, lastFromMe: Bool) -> Bool {
-        atEnd || lastFromMe
+    /// Whether the conversation scrolls to its end after a change: only for new
+    /// content (the last message is another one than before), and then if it was
+    /// at the end already or the last message is one's own. A deletion or a
+    /// message going from waiting to sent keeps the place.
+    static func follows(atEnd: Bool, lastFromMe: Bool, lastChanged: Bool) -> Bool {
+        lastChanged && (atEnd || lastFromMe)
     }
 
     /// The text of a notice of a new message: "Anna: Bin am Parkplatz".
@@ -155,12 +159,37 @@ enum MessageTexts {
     }
 
     private static func format(_ date: Date, _ pattern: String, calendar: Calendar) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "de_DE")
-        // The days are told apart in `calendar`; the digits are always Gregorian.
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        formatters.formatter(pattern, calendar.timeZone).string(from: date)
+    }
+
+    /// One formatter per pattern and time zone, made once: the conversation
+    /// formats every message on each drawing.
+    private static let formatters = MessageFormatters()
+}
+
+/// The formatters of `MessageTexts`, kept per pattern and time zone. A formatter
+/// is only set up here; formatting with it from several threads is safe.
+private final class MessageFormatters: @unchecked Sendable {
+    private struct Key: Hashable {
+        let pattern: String
+        let timeZone: TimeZone
+    }
+
+    private let lock = NSLock()
+    private var kept: [Key: DateFormatter] = [:]
+
+    func formatter(_ pattern: String, _ timeZone: TimeZone) -> DateFormatter {
+        let key = Key(pattern: pattern, timeZone: timeZone)
+        return lock.withLock {
+            if let formatter = kept[key] { return formatter }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "de_DE")
+            // The days are told apart in the caller's calendar; the digits are always Gregorian.
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = timeZone
+            formatter.dateFormat = pattern
+            kept[key] = formatter
+            return formatter
+        }
     }
 }
