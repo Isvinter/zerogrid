@@ -22,6 +22,7 @@ impl CoreListener for Quiet {
     fn on_tours_changed(&self, _tracks: Vec<String>) {}
     fn on_routes_changed(&self, _routes: Vec<String>) {}
     fn on_pack_changed(&self) {}
+    fn on_messages_changed(&self) {}
 }
 
 fn repo() -> PathBuf {
@@ -427,6 +428,7 @@ impl CoreListener for RouteWatch {
         self.0.lock().unwrap().extend(routes);
     }
     fn on_pack_changed(&self) {}
+    fn on_messages_changed(&self) {}
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {

@@ -17,6 +17,7 @@ use core_storage::StorageError;
 mod account;
 mod guide;
 mod media;
+mod messages;
 mod pack;
 mod plan;
 mod search;
@@ -29,6 +30,7 @@ mod transfer;
 pub use account::{AccountStatus, ScannedCode};
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use media::{MediaInput, MediaItem};
+pub use messages::{ChatInfo, MessageContact, MessageInfo, message_text_ok};
 pub use pack::{
     PackGear, PackGearInput, PackGroup, PackItem, PackListInfo, PackListSummaryInfo, PackModule,
     PackModuleInput, PackModuleItem, PackModuleState, PackOverviewInfo, PackRemoved,
@@ -87,6 +89,11 @@ pub trait CoreListener: Send + Sync {
     /// deleted with its route comes by `on_routes_changed`. Called from a
     /// background thread, with no lock held.
     fn on_pack_changed(&self);
+    /// A round took messages or contacts from the server, or the server
+    /// refused one of one's own messages; read again what is shown of them
+    /// (conversations, the open conversation, the unread count). Called from
+    /// a background thread, with no lock held.
+    fn on_messages_changed(&self);
 }
 
 /// A failure, with a stable code for a translated message. The codes of the
@@ -339,6 +346,9 @@ impl AppListener for Listener {
     }
     fn on_sync_pack(&self) {
         self.0.on_pack_changed();
+    }
+    fn on_sync_messages(&self, _chats: &[uuid::Uuid]) {
+        self.0.on_messages_changed();
     }
 }
 

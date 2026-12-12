@@ -19,19 +19,36 @@ final class SheetLayoutTests: XCTestCase {
     func testChrome() {
         XCTAssertEqual(
             SheetLayout.chrome(step: .collapsed, searchOpen: false, recording: true, voiceRunning: false),
-            MapChrome(modeSwitch: true, mediaRow: true, camera: false, locationButton: true))
+            MapChrome(modeSwitch: true, mediaRow: true, camera: false, locationButton: true, messages: true))
         XCTAssertTrue(
             SheetLayout.chrome(step: .half, searchOpen: false, recording: false, voiceRunning: false).camera)
         XCTAssertEqual(
             SheetLayout.chrome(step: .full, searchOpen: false, recording: true, voiceRunning: false),
-            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: false))
+            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: false, messages: false))
         XCTAssertTrue(
             SheetLayout.chrome(step: .full, searchOpen: false, recording: true, voiceRunning: true).mediaRow)
         XCTAssertTrue(
             SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: true, voiceRunning: true).mediaRow)
         XCTAssertEqual(
             SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: false, voiceRunning: false),
-            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: true))
+            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: true, messages: true))
+    }
+
+    /// The way to the messages stands where the button of the own position does: at the lower
+    /// and the middle step, also with the search open and during a recording; not at the top.
+    func testChromeMessages() {
+        for recording in [false, true] {
+            XCTAssertTrue(
+                SheetLayout.chrome(step: .collapsed, searchOpen: false, recording: recording, voiceRunning: false).messages)
+            XCTAssertTrue(
+                SheetLayout.chrome(step: .half, searchOpen: false, recording: recording, voiceRunning: false).messages)
+            XCTAssertFalse(
+                SheetLayout.chrome(step: .full, searchOpen: false, recording: recording, voiceRunning: recording).messages)
+            XCTAssertTrue(
+                SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: recording, voiceRunning: false).messages)
+            XCTAssertTrue(
+                SheetLayout.chrome(step: .half, searchOpen: true, recording: recording, voiceRunning: false).messages)
+        }
     }
 
     func testBottomInset() {

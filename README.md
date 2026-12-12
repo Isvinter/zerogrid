@@ -978,7 +978,8 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   löschen nur im eigenen Konto (auch auf dessen anderen Geräten), beim anderen bleibt alles, und
   eine abgelehnte („Nicht gesendet“) lässt sich erneut versuchen oder ohne Rückfrage löschen.
   Gelesen ist ein Gespräch, sobald es offen und das Fenster vorn ist; der Lesestand geht an die
-  eigenen anderen Geräte, der Absender sieht ihn nicht.
+  eigenen anderen Geräte, der Absender sieht ihn nicht. Trail kann dasselbe (siehe
+  [iOS](#ios), „Nachrichten“); Sky zeigt keine Nachrichten.
 - **Was nicht:** das Startguthaben des Flugbuchs („Ändern“ bei der Summe) ist eine Einstellung
   dieses Rechners; auf einer neuen Base ist es neu einzutragen. Trail sieht keine Flüge.
 - **Routen:** Dafür braucht es kein neues Serverprogramm, aber Base und Trail müssen beide in der
@@ -1384,8 +1385,9 @@ die Summen der Route) mit Profil, Führen, Rückgängig, Leeren und „Aufzeichn
 „Unterwegs“ (sechs Kacheln, Pause und Beenden), solange aufgezeichnet oder geführt wird, und
 „Route“ (Profil-Optionen, Höhenprofil, Zahlen, Etappen, Speichern); gibt es beides, wählt ein
 Umschalter. **Ganz oben** stehen fünf Reiter: **Routen**, **Touren**, **Karten**, **Packen** und
-**Einstellungen**. Über dem Blatt liegen rechts der Kamera- und der Standort-Knopf; bei laufender
-Aufzeichnung stattdessen die Reihe **Foto · Sprachnotiz · Text**, die mit dem Blatt wandert und
+**Einstellungen**. Über dem Blatt liegen rechts der Knopf der Nachrichten, der Kamera- und der
+Standort-Knopf; bei laufender Aufzeichnung steht statt der Kamera die Reihe
+**Foto · Sprachnotiz · Text**, die mit dem Blatt wandert und
 bei ganz hochgezogenem Blatt oder offener Suche verschwindet (eine laufende Sprachnotiz bleibt
 sichtbar, damit „Stopp“ erreichbar ist).
 
@@ -1450,6 +1452,29 @@ führt dorthin.
   (sie liegen über dem Blatt mit „Einstellungen“), wäre doch eine offen, schließt sie ohne
   Meldung.
 
+**Nachrichten:** Der runde Knopf mit Sprechblase rechts über der Karte (über Kamera und
+Standort-Knopf, bei Blatt unten und halb, auch während einer Aufzeichnung) öffnet die
+Nachrichten des Kontos, mit denselben Regeln und Wörtern wie in Base (siehe
+[Abgleich](#abgleich)); an ihm steht die Zahl der ungelesenen. Gerechnet wird im Rust-Kern, Trail
+zeigt nur an.
+
+- **„Nachrichten“:** die Gespräche, neueste zuerst, mit Name, Vorschau, Zeit und Zahl;
+  **„Neue Nachricht“** bietet die Konten des Servers, mit denen es noch kein Gespräch gibt.
+  Abgemeldet (oder ohne Zugang) steht dort, dass man sich anmelden muss, mit „Zum Konto“.
+- **Das Gespräch:** Nachrichten nach Tagen, eigene rechts; wartende mit „Wartet auf den Server“,
+  abgelehnte mit „Nicht gesendet“, „Erneut versuchen“ und „Löschen“. Das Feld hat bis zu fünf
+  Zeilen, die Eingabetaste macht einen Zeilenumbruch, gesendet wird mit „Senden“. Langes Drücken
+  auf eine Nachricht: „Bei mir löschen“; „⋯“: „Unterhaltung leeren“ (beides mit Rückfrage, beides
+  nur im eigenen Konto). Entwürfe bleiben je Gespräch, solange die App läuft.
+- **Ankunft:** Bei offener App kommt eine Nachricht über die offen gehaltene Anfrage in etwa einer
+  Sekunde an; eine fremde zeigt 8 Sekunden einen Hinweis „Kim: …“ unter der Suche (bei ganz
+  hochgezogenem Blatt oben im Blatt), Antippen öffnet das Gespräch. Kein Ton und keine
+  Systembenachrichtigung, solange die App geschlossen ist. Gelesen ist ein Gespräch nur, solange es
+  offen und die App vorn ist; der Lesestand geht an die anderen Geräte des Kontos.
+- **Konto:** Nach einem Kontowechsel schließen die Seiten, und nichts vom alten Konto bleibt
+  sichtbar, auch kein Entwurf. Die Rückfrage beim Abmelden nennt Nachrichten, die noch nicht am
+  Server sind.
+
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
@@ -1475,6 +1500,11 @@ gibt den Kopplungscode nur an diesen Test weiter. Im Simulator geht das von selb
 `DEVICE` werden diese Tests übersprungen. Diese Tests beginnen mit `-resetData` und
 löschen damit Regionen und Routen der App. Im Simulator ist das gewollt, auf einem iPhone mit
 eigenen Daten nicht: dort nur gezielt mit `-only-testing:` laufen lassen.
+
+Die UI-Tests der Nachrichten (`MessagesUITests`) starten die App mit `-messageFakes` (nur mit
+`-selftest` im Debug-Build): Die Nachrichten kommen dann ohne Server aus einem Ersatz im
+Arbeitsspeicher, angemeldet, mit den Kontakten Kim und Sam und einem Gespräch mit Kim. Ankunft,
+Lesestand und gesperrte Konten prüft man von Hand gegen einen echten Server.
 
 Signiert wird mit dem „Personal Team“ aus `project.yml` (Profil gilt 7 Tage). Auf dem iPhone
 muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut

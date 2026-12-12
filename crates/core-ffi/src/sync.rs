@@ -50,6 +50,9 @@ pub struct UnsyncedInfo {
     pub gear: u64,
     pub modules: u64,
     pub lists: u64,
+    /// Messages changed since the server last had them; deleted ones do
+    /// not count.
+    pub messages: u64,
 }
 
 /// The snake_case serde name of a unit variant of the core; the one place
@@ -105,6 +108,7 @@ impl From<Unsynced> for UnsyncedInfo {
             gear: unsynced.gear,
             modules: unsynced.modules,
             lists: unsynced.lists,
+            messages: unsynced.messages,
         }
     }
 }
@@ -254,8 +258,10 @@ mod tests {
         let (_server, app) = with_tour(&dir);
         assert_eq!(app.list_tracks().unwrap()[0].sync, "waiting");
         app.sync_resume(true);
-        wait_until("the tour synced", || {
+        // The tour is synced before the round ends and records its time.
+        wait_until("the tour synced and the round ended", || {
             app.list_tracks().unwrap()[0].sync == "synced"
+                && app.sync_status().unwrap().last_ok_ms.is_some()
         });
         let status = app.sync_status().unwrap();
         assert!(status.last_ok_ms.is_some());

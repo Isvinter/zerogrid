@@ -29,7 +29,7 @@ private struct RootView: View {
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
-            SyncController, SheetModel, TripController, StatsController, PackController)
+            SyncController, SheetModel, TripController, StatsController, PackController, MessagesController)
         case failed(String)
     }
 
@@ -42,15 +42,18 @@ private struct RootView: View {
             ProgressView("Karte wird vorbereitet …")
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
-            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack):
+            let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack,
+            let messages):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                sheet: sheet, trip: trip, stats: stats, pack: pack, start: start)
+                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, start: start)
                 .onChange(of: scenePhase) { scene in
                     // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
                     trip.setVisible(scene == .active)
+                    // An open conversation counts as read only while the app is in front.
+                    messages.setAppActive(scene == .active)
                     switch scene {
                     case .active:
                         sync.enteredForeground()
@@ -90,7 +93,8 @@ private struct RootView: View {
             // Runs no round before it knows the network and the app is in the foreground.
             let sync = SyncController(
                 core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges,
-                routes: start.host.routesChanges, pack: start.host.packChanges)
+                routes: start.host.routesChanges, pack: start.host.packChanges,
+                messages: start.host.messagesChanges)
             let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
@@ -133,6 +137,9 @@ private struct RootView: View {
             let stats = StatsController(core: start.host.core)
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
+            // The messages between the accounts of the server; for the UI tests a stand-in.
+            let messages = MessagesController(
+                calls: start.options.messageFakes ? MessageCalls.fake() : MessageCalls(core: start.host.core))
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -217,17 +224,22 @@ private struct RootView: View {
                 pack?.routesChanged(ids)
             }
             sync.onPackChanged = { [weak pack] in pack?.packChanged() }
-            sync.onSettled = { [weak tracks, weak plan, weak stats, weak pack] in
+            sync.onMessagesChanged = { [weak messages] in messages?.messagesChanged() }
+            sync.onSettled = { [weak tracks, weak plan, weak stats, weak pack, weak messages] in
                 tracks?.refresh()
                 plan?.refreshRoutes()
                 stats?.valuesMayBeStale()
                 pack?.settled()
+                // Own messages that waited may have gone out.
+                messages?.settled()
             }
-            account.onChanged = { [weak tracks, weak sync, weak plan, weak stats, weak pack] in
+            account.onChanged = { [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages] in
                 // Nothing of the previous account may show on the statistics page.
                 stats?.reset()
                 // Nor on the packing pages; an open packing list closes.
                 pack?.reset()
+                // Nor on the message pages, which close.
+                messages?.reset()
                 stats?.valuesMayBeStale()
                 sync?.refresh()
                 tracks?.accountChanged()
@@ -243,15 +255,18 @@ private struct RootView: View {
             let trip = TripController(core: start.host.core)
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip, stats, pack)
+                sheet, trip, stats, pack, messages)
             // Tours of older versions of the app may lack their values.
             stats.valuesMayBeStale()
+            // The conversations and the count on the way in.
+            messages.refresh()
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it.
             if scenePhase != .background {
                 sync.enteredForeground()
                 map.setMapVisible(true)
                 trip.setVisible(true)
+                messages.setAppActive(true)
             }
         case .failure(let error):
             phase = .failed(describe(error))
