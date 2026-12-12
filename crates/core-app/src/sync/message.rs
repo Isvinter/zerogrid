@@ -1,7 +1,8 @@
-//! Messages, their parts and read marks between the storage and the server: the entry of
-//! a changed one (`Store::changed`) and the server's state written into its
-//! row (`Store::take`); and what a round of an account does for them before
-//! it starts: whether its server delivers messages, and its contacts.
+//! Messages, their parts and read marks between the storage and the server:
+//! the entry of a changed one (`Store::changed`) and the server's state
+//! written into its row (`Store::take`); and what a round of an account does
+//! for them before it starts: whether its server delivers messages, and its
+//! contacts.
 //!
 //! A message never changes after it was sent; what goes up again is only
 //! its deletion, which is the account's own and never reaches the other
@@ -377,9 +378,13 @@ impl ChatMemo {
     }
 
     /// Whether the files of the messages of `user` were looked through in
-    /// this program run; from now on they were.
+    /// this program run.
     fn swept(&self, user: Uuid) -> bool {
-        self.with(user, |learnt| std::mem::replace(&mut learnt.swept, true))
+        self.with(user, |learnt| learnt.swept)
+    }
+
+    fn set_swept(&self, user: Uuid) {
+        self.with(user, |learnt| learnt.swept = true);
     }
 
     /// Whether the contacts of `user` are to be fetched before a round at
@@ -410,8 +415,9 @@ impl ChatMemo {
 /// Before a round of `user` with `client`: removes what a crash left of the
 /// files of messages (once in a program run), tells `store` whether messages
 /// go to this server, and whether those with attachments do (`delivers` and
-/// `attachments`, if given, instead of asking it), and fetches the contacts of the account if they are due. Nothing here stops
-/// the round. Returns whether the contacts changed.
+/// `attachments`, if given, instead of asking it), and fetches the contacts
+/// of the account if they are due. Nothing here stops the round. Returns
+/// whether the contacts changed.
 pub(super) fn before_round(
     shared: &Shared,
     user: Uuid,
@@ -420,8 +426,8 @@ pub(super) fn before_round(
     delivers: Option<bool>,
     attachments: Option<bool>,
 ) -> bool {
-    if !shared.chats.swept(user) {
-        store.sweep_message_files();
+    if !shared.chats.swept(user) && store.sweep_message_files() {
+        shared.chats.set_swept(user);
     }
     // Asked at most once, and only for what it has not said yet.
     let status = OnceCell::new();

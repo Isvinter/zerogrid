@@ -216,10 +216,10 @@ impl AppStore {
     }
 
     /// Removes what a crash left of the files of the account's messages.
-    pub(crate) fn sweep_message_files(&self) {
-        if let Ok(inner) = self.inner() {
-            message_files::sweep(&inner.storage, self.data_dir(), self.user);
-        }
+    /// Returns whether it could.
+    pub(crate) fn sweep_message_files(&self) -> bool {
+        self.inner()
+            .is_ok_and(|inner| message_files::sweep(&inner.storage, self.data_dir(), self.user))
     }
 
     /// Drops what is kept of messages deleted here and has been sent, or can
@@ -292,6 +292,7 @@ impl AppStore {
         let data_dir = shared.data_dir.as_path();
         // Without the lock, as it may have to be copied.
         let staged = Staged::link(data_dir, self.user, part).map_err(err)?;
+        staged.last().map_err(err)?;
         let mut chats = Vec::new();
         {
             let mut inner = self.inner()?;
@@ -965,7 +966,10 @@ impl Store for AppStore {
             shared.delete_package(track);
         }
         // A part the server has, of a message deleted here, is done with too.
-        if attachment_gone || kind == SyncKind::MessagePart {
+        let part_gone = kind == SyncKind::MessagePart
+            && message_files::message_of(&inner.storage, remote.id)
+                .is_ok_and(|message| message.deleted);
+        if attachment_gone || part_gone {
             self.release_sent(&mut inner.storage, attachment_gone)?;
         }
         // The conversation, for the listener, and whether its sender is unknown.

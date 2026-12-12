@@ -6,11 +6,12 @@
 //! A message holds a copy of what it was sent with: the original may change
 //! or go, here as at the recipient, and neither touches the other.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use core_storage::{
-    MediaRecord, MessageFile, MessageRow, NewMessage, NewPart, Presence, Scope, Storage,
+    MediaRecord, MessageFile, MessageRow, NewMessage, NewPart, PartRow, Presence, Scope, Storage,
     StorageError, SyncFile, SyncTrack, TrackState,
 };
 use core_sync::chat::{chat_id, message_text_ok, taken_id};
@@ -459,8 +460,8 @@ impl App {
     }
 
     /// Wants the files of a message and of its parts, `force` also over
-    /// mobile data, and tries those that failed again; a round to fetch them
-    /// is asked for.
+    /// mobile data, and tries those that failed again, or are gone from the
+    /// disk; a round to fetch them is asked for.
     pub fn fetch_message_files(&self, id: Uuid, force: bool) -> Result<(), AppError> {
         {
             let mut inner = self.shared.inner();
@@ -468,9 +469,18 @@ impl App {
                 return Err(StorageError::NotFound(id).into());
             }
             let level = if force { 2 } else { 1 };
+            let Some(me) = owner(&inner.storage) else {
+                return Err(AppError::NotSignedIn);
+            };
+            // Gone from the disk although a row says it is here.
+            let gone = |file: &MessageFile| {
+                let path = message_files::path(&self.shared.data_dir, me, &file.sha256);
+                file.at_server && !path.is_file()
+            };
             let files = inner.storage.message_files_of(id)?;
-            for file in files.into_iter().filter(|file| !file.held) {
+            for file in files.into_iter().filter(|file| !file.held || gone(file)) {
                 inner.storage.put_message_file(&MessageFile {
+                    held: false,
                     wanted: file.wanted.max(level),
                     failed: false,
                     ..file
@@ -510,10 +520,17 @@ pub(crate) fn kind_of(attachment_json: &str) -> String {
     kind.to_owned()
 }
 
-fn state_of(file: Option<&MessageFile>) -> AttachmentFile {
+/// `on_disk`: the contents in the folder of the account. A row may name a
+/// file that is gone from there: it is fetched when asked, and one that
+/// never reached the server can no longer be sent.
+fn state_of(file: Option<&MessageFile>, on_disk: &HashSet<[u8; 32]>) -> AttachmentFile {
     match file {
         Some(file) if file.failed => AttachmentFile::Failed,
-        Some(file) if file.held => AttachmentFile::Here,
+        Some(file) if file.held => match on_disk.contains(&file.sha256) {
+            true => AttachmentFile::Here,
+            false if file.at_server => AttachmentFile::NotFetched,
+            false => AttachmentFile::Failed,
+        },
         Some(file) if file.at_server => match file.wanted {
             0 => AttachmentFile::NotFetched,
             _ => AttachmentFile::Loading,
@@ -546,82 +563,120 @@ fn taken(
     Ok(None)
 }
 
-/// What `message` carries, as the conversation shows it.
-pub(crate) fn view(
-    storage: &Storage,
-    message: &MessageRow,
-) -> Result<Option<AttachmentView>, StorageError> {
-    let Some(json) = message.attachment_json.as_deref() else {
-        return Ok(None);
-    };
-    let Ok(attachment) = serde_json::from_str::<Attachment>(json) else {
-        return Ok(Some(AttachmentView::Unknown));
-    };
-    let files = match attachment.role() {
-        Some(_) => storage.message_files_of(message.id)?,
-        None => Vec::new(),
-    };
-    let file_of = |item: Uuid| files.iter().find(|file| file.item == item);
-    let file = state_of(file_of(message.id));
-    Ok(Some(match attachment {
-        Attachment::Image { width, height, .. } => AttachmentView::Image {
-            width,
-            height,
-            file,
-        },
-        Attachment::Point {
-            lat,
-            lon,
-            name,
-            address,
-        } => AttachmentView::Point {
-            lat,
-            lon,
-            name,
-            address,
-        },
-        Attachment::Route {
-            name,
-            profile,
-            distance_m,
-            ascent_m,
-        } => AttachmentView::Route {
-            name,
-            profile,
-            distance_m,
-            ascent_m,
-            file,
-            taken: taken(storage, message, Storage::route_presence)?,
-        },
-        Attachment::Tour {
-            name,
-            activity,
-            started_at_ms,
-            stats,
-            parts,
-            ..
-        } => {
-            let (mut photos, mut notes, mut parts_here) = (0, 0, 0);
-            for part in storage.message_parts(message.id)? {
-                match serde_json::from_str::<MediaData>(&part.data_json) {
-                    Ok(data) if data.kind == "photo" => photos += 1,
-                    _ => notes += 1,
-                }
-                let here = file_of(part.id).is_none_or(|file| file.held && !file.failed);
-                parts_here += u32::from(here);
+/// What a message carries, as its rows say it: read under the lock of the
+/// app, shown ([`Carried::view`]) without it.
+pub(crate) struct Carried {
+    /// `None` for one of a newer version.
+    attachment: Option<Attachment>,
+    message: Uuid,
+    files: Vec<MessageFile>,
+    parts: Vec<PartRow>,
+    taken: Option<Uuid>,
+}
+
+impl Carried {
+    /// `None` for a message of text alone.
+    pub(crate) fn read(
+        storage: &Storage,
+        message: &MessageRow,
+    ) -> Result<Option<Carried>, StorageError> {
+        let Some(json) = message.attachment_json.as_deref() else {
+            return Ok(None);
+        };
+        let mut carried = Carried {
+            attachment: serde_json::from_str(json).ok(),
+            message: message.id,
+            files: Vec::new(),
+            parts: Vec::new(),
+            taken: None,
+        };
+        let Some(attachment) = &carried.attachment else {
+            return Ok(Some(carried));
+        };
+        if attachment.role().is_some() {
+            carried.files = storage.message_files_of(message.id)?;
+        }
+        match attachment {
+            Attachment::Route { .. } => {
+                carried.taken = taken(storage, message, Storage::route_presence)?;
             }
-            AttachmentView::Tour {
+            Attachment::Tour { .. } => {
+                carried.parts = storage.message_parts(message.id)?;
+                carried.taken = taken(storage, message, Storage::track_presence)?;
+            }
+            Attachment::Image { .. } | Attachment::Point { .. } => {}
+        }
+        Ok(Some(carried))
+    }
+
+    /// As the conversation shows it; `on_disk` as for [`state_of`].
+    pub(crate) fn view(self, on_disk: &HashSet<[u8; 32]>) -> AttachmentView {
+        let files: HashMap<Uuid, &MessageFile> =
+            self.files.iter().map(|file| (file.item, file)).collect();
+        let file = state_of(files.get(&self.message).copied(), on_disk);
+        match self.attachment {
+            None => AttachmentView::Unknown,
+            Some(Attachment::Image { width, height, .. }) => AttachmentView::Image {
+                width,
+                height,
+                file,
+            },
+            Some(Attachment::Point {
+                lat,
+                lon,
+                name,
+                address,
+            }) => AttachmentView::Point {
+                lat,
+                lon,
+                name,
+                address,
+            },
+            Some(Attachment::Route {
+                name,
+                profile,
+                distance_m,
+                ascent_m,
+            }) => AttachmentView::Route {
+                name,
+                profile,
+                distance_m,
+                ascent_m,
+                file,
+                taken: self.taken,
+            },
+            Some(Attachment::Tour {
                 name,
                 activity,
                 started_at_ms,
                 stats,
-                photos,
-                notes,
                 parts,
-                parts_here,
-                file,
-                taken: taken(storage, message, Storage::track_presence)?,
+                ..
+            }) => {
+                let (mut photos, mut notes, mut parts_here) = (0, 0, 0);
+                for part in &self.parts {
+                    match serde_json::from_str::<MediaData>(&part.data_json) {
+                        Ok(data) if data.kind == "photo" => photos += 1,
+                        _ => notes += 1,
+                    }
+                    let here = files
+                        .get(&part.id)
+                        .is_none_or(|file| state_of(Some(file), on_disk) == AttachmentFile::Here);
+                    parts_here += u32::from(here);
+                }
+                AttachmentView::Tour {
+                    name,
+                    activity,
+                    started_at_ms,
+                    stats,
+                    photos,
+                    notes,
+                    parts,
+                    parts_here,
+                    file,
+                    taken: self.taken,
+                }
             }
         }
-    }))
+    }
 }

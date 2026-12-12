@@ -47,9 +47,9 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 }
 
 /// The entry of a changed track, medium, route, recording, flight, piece of
-/// gear, packing module, packing list, message, part of one or read mark as it goes to
-/// the server; `data_dir` is the folder of the database. Whoever drafts a
-/// recording holds `Shared::flight_files`.
+/// gear, packing module, packing list, message, part of one or read mark as
+/// it goes to the server; `data_dir` is the folder of the database. Whoever
+/// drafts a recording holds `Shared::flight_files`.
 pub(super) fn draft(
     storage: &mut Storage,
     data_dir: &Path,

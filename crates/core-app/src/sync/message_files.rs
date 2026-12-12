@@ -10,6 +10,7 @@
 //! but under that lock ([`remove_unnamed`]). So whoever removes sees either
 //! neither the file nor its row, or both.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,17 @@ pub(crate) fn path(data_dir: &Path, user: Uuid, sha256: &[u8; 32]) -> PathBuf {
     folder(data_dir, user).join(sha_hex(sha256))
 }
 
+/// The contents in the folder of `user`; none if it cannot be read.
+pub(crate) fn on_disk(data_dir: &Path, user: Uuid) -> HashSet<[u8; 32]> {
+    let Ok(entries) = fs::read_dir(folder(data_dir, user)) else {
+        return HashSet::new();
+    };
+    let names = entries.flatten().map(|entry| entry.file_name());
+    names
+        .filter_map(|name| name.to_str().and_then(sha_from_hex))
+        .collect()
+}
+
 /// A file on its way into the folder of an account. Without
 /// [`Staged::place`] it goes when dropped.
 pub(crate) struct Staged {
@@ -55,7 +67,8 @@ impl Staged {
     }
 
     /// From a file of the app that never changes: a hard link, or a copy
-    /// where there can be none.
+    /// where there can be none. The bytes of a source just written need
+    /// [`Staged::last`].
     pub(crate) fn link(data_dir: &Path, user: Uuid, source: &Path) -> io::Result<Staged> {
         let staged = Staged::new(data_dir, user)?;
         if fs::hard_link(source, &staged.path).is_err() {
@@ -85,7 +98,7 @@ impl Staged {
     }
 
     /// Its bytes last through a power failure before a row names them.
-    fn last(&self) -> io::Result<()> {
+    pub(super) fn last(&self) -> io::Result<()> {
         File::options().write(true).open(&self.path)?.sync_all()
     }
 
@@ -116,16 +129,17 @@ pub(crate) fn last(data_dir: &Path, user: Uuid) {
 
 /// Removes the files of `user` no row names any more. `storage` is the one
 /// of the app under its lock and sees the entries of `user`; else nothing
-/// is removed.
-pub(crate) fn remove_unnamed(storage: &Storage, data_dir: &Path, user: Uuid) {
+/// is removed. Returns whether the folder was looked through, or is not there.
+pub(crate) fn remove_unnamed(storage: &Storage, data_dir: &Path, user: Uuid) -> bool {
     if storage.scope() != Scope::Owner(user) {
-        return;
+        return false;
     }
-    let Ok(entries) = fs::read_dir(folder(data_dir, user)) else {
-        return;
+    let entries = match fs::read_dir(folder(data_dir, user)) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() == io::ErrorKind::NotFound,
     };
     let Ok(named) = storage.message_file_shas() else {
-        return;
+        return false;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -134,16 +148,20 @@ pub(crate) fn remove_unnamed(storage: &Storage, data_dir: &Path, user: Uuid) {
             let _ = fs::remove_file(entry.path());
         }
     }
+    true
 }
 
 /// What a crash left in the folder of `user`: the files nothing names, and
 /// those on their way in for more than an hour. Their age is that of their
-/// name: a linked file is as old as its source. `storage` as for
-/// [`remove_unnamed`].
-pub(super) fn sweep(storage: &Storage, data_dir: &Path, user: Uuid) {
-    remove_unnamed(storage, data_dir, user);
-    let Ok(entries) = fs::read_dir(folder(data_dir, user)) else {
-        return;
+/// name: a linked file is as old as its source. `storage` and what it
+/// returns as for [`remove_unnamed`].
+pub(super) fn sweep(storage: &Storage, data_dir: &Path, user: Uuid) -> bool {
+    if !remove_unnamed(storage, data_dir, user) {
+        return false;
+    }
+    let entries = match fs::read_dir(folder(data_dir, user)) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() == io::ErrorKind::NotFound,
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -159,6 +177,7 @@ pub(super) fn sweep(storage: &Storage, data_dir: &Path, user: Uuid) {
             let _ = fs::remove_file(entry.path());
         }
     }
+    true
 }
 
 /// Removes every file of `user`, with the folder.

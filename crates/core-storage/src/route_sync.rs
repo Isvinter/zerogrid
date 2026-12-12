@@ -330,8 +330,9 @@ impl Storage {
         Ok(true)
     }
 
-    /// Sets the level and, in the same transaction, the cursor to 0 and every deleted route that was
-    /// never at the server (`server_rev = 0`) to synchronised. Nothing if the level is reached.
+    /// Sets the level and, in the same transaction, the cursor to 0 and every
+    /// deleted route that was never at the server (`server_rev = 0`) to
+    /// synchronised. Nothing if the level is reached.
     ///
     /// On reaching level 3, deleted flights (`synced_rev = 0`) and deleted
     /// recordings (`server_rev = 0`) that were never at the server count as
@@ -339,9 +340,9 @@ impl Storage {
     /// routes are deleted as a local change, and deleted gear, packing
     /// modules and packing lists never at the server count as synchronised;
     /// lists whose route is not here stay. Level 5 (messages and read marks)
-    /// and level 6 (their attachments) have nothing to clean up. Like the other calls on accounts, whatever the
-    /// scope: only the entries of `user` count. [`StorageError::NotFound`]
-    /// if there is no such account.
+    /// and level 6 (their attachments) have nothing to clean up. Like the
+    /// other calls on accounts, whatever the scope: only the entries of
+    /// `user` count. [`StorageError::NotFound`] if there is no such account.
     pub fn raise_sync_level(&mut self, user: Uuid, level: u32) -> Result<bool, StorageError> {
         let tx = atomic(&mut self.conn)?;
         let current: Option<u32> = tx

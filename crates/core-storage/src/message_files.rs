@@ -225,11 +225,7 @@ impl Storage {
     /// The files of a message of the scope's owner and of its parts, also
     /// what is still kept of a deleted one.
     pub fn message_files_of(&self, message: Uuid) -> Result<Vec<MessageFile>, StorageError> {
-        self.message_files_where(
-            "(item = ?1 OR item IN (SELECT p.id FROM message_parts p
-                 WHERE p.owner = message_files.owner AND p.message = ?1))",
-            params![message],
-        )
+        self.message_files_where(&self.files_of(), params![message])
     }
 
     /// The contents of all files the messages of the scope's owner and their
@@ -250,19 +246,33 @@ impl Storage {
         self.message_files_where(DOWNLOADS, [])
     }
 
+    /// Condition for the files of the message `?1` and of its parts. The
+    /// inner query does not look at the outer row, so it runs once and the
+    /// files are found by the primary key, not by a look at every one.
+    fn files_of(&self) -> String {
+        format!(
+            "item IN (SELECT ?1 UNION ALL
+                 SELECT id FROM message_parts WHERE message = ?1 AND {})",
+            self.scope.syncs("owner")
+        )
+    }
+
     fn message_files_where(
         &self,
         condition: &str,
         params: impl rusqlite::Params,
     ) -> Result<Vec<MessageFile>, StorageError> {
-        let sql = format!(
+        let mut stmt = self.conn.prepare(&self.select_files(condition))?;
+        let rows = stmt.query_map(params, read_file)?;
+        rows.map(|raw| file_of(raw?)).collect()
+    }
+
+    fn select_files(&self, condition: &str) -> String {
+        format!(
             "SELECT {COLUMNS} FROM message_files WHERE {condition} AND {}
              ORDER BY item, role",
             self.scope.syncs("owner")
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(params, read_file)?;
-        rows.map(|raw| file_of(raw?)).collect()
+        )
     }
 
     /// Whether a message or part of any account names a file with this
@@ -289,5 +299,37 @@ impl Storage {
         let dropped = drop_attachments(&tx, owner)?;
         tx.commit()?;
         Ok(dropped)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_files_of_a_message_are_found_without_a_scan() {
+        let path = std::env::temp_dir().join(format!("{}.sqlite", Uuid::now_v7()));
+        let mut db = Storage::open(&path).unwrap();
+        db.set_scope(Scope::Owner(Uuid::from_u128(1)));
+        let sql = format!("EXPLAIN QUERY PLAN {}", db.select_files(&db.files_of()));
+        let mut stmt = db.conn.prepare(&sql).unwrap();
+        let steps = stmt.query_map(params![Uuid::from_u128(2)], |row| row.get("detail"));
+        let steps: Vec<String> = steps.unwrap().map(Result::unwrap).collect();
+        drop(stmt);
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+        let plan = steps.join("\n");
+        let searches = |of: &str| {
+            steps
+                .iter()
+                .any(|s| s.starts_with("SEARCH") && s.contains(of))
+        };
+        assert!(searches("message_files USING"), "{plan}");
+        assert!(searches("message_parts USING"), "{plan}");
+        assert!(searches("(owner=? AND item=?)"), "{plan}");
+        assert!(searches("(owner=? AND message=?)"), "{plan}");
+        assert!(!plan.contains("SCAN message"), "{plan}");
+        assert!(!plan.contains("CORRELATED"), "{plan}");
     }
 }

@@ -8,7 +8,7 @@
 //! writing fails. The order and "unread" follow the server's time; the time
 //! shown is the time of writing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use core_storage::{MessageRow, NewMessage, Scope, Storage};
 use core_sync::chat::{chat_id, chat_state_id, text_ok};
@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
-use crate::attachments::{AttachmentView, kind_of, view};
-use crate::sync::message_files::remove_unnamed;
+use crate::attachments::{AttachmentView, Carried, kind_of};
+use crate::sync::message_files::{on_disk, remove_unnamed};
 
 /// Someone of the server the account can write to, or could once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -160,23 +160,33 @@ impl App {
 
     /// The messages of the conversation with `peer`, in its order.
     pub fn chat_messages(&self, peer: Uuid) -> Result<Vec<MessageView>, AppError> {
-        let inner = self.shared.inner();
-        let Some(me) = owner(&inner.storage) else {
-            return Ok(Vec::new());
+        let (me, rows) = {
+            let inner = self.shared.inner();
+            let Some(me) = owner(&inner.storage) else {
+                return Ok(Vec::new());
+            };
+            let rows = inner.storage.chat_messages(chat_id(me, peer))?;
+            let rows = rows.into_iter().map(|row| {
+                let carried = Carried::read(&inner.storage, &row)?;
+                Ok((row, carried))
+            });
+            (me, rows.collect::<Result<Vec<_>, AppError>>()?)
         };
-        let rows = inner.storage.chat_messages(chat_id(me, peer))?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(MessageView {
-                    id: row.id,
-                    from_me: row.sender == me,
-                    state: state_of(me, &row),
-                    attachment: view(&inner.storage, &row)?,
-                    text: row.text,
-                    sent_at_ms: row.sent_at_ms,
-                })
-            })
-            .collect()
+        // After the rows: a file has its place before a row names it. One
+        // look at the folder, not one for every file.
+        let on_disk = match rows.iter().any(|(_, carried)| carried.is_some()) {
+            true => on_disk(&self.shared.data_dir, me),
+            false => HashSet::new(),
+        };
+        let views = rows.into_iter().map(|(row, carried)| MessageView {
+            id: row.id,
+            from_me: row.sender == me,
+            state: state_of(me, &row),
+            attachment: carried.map(|carried| carried.view(&on_disk)),
+            text: row.text,
+            sent_at_ms: row.sent_at_ms,
+        });
+        Ok(views.collect())
     }
 
     /// Writes `text`, without spaces at both ends, to `peer`; a round to

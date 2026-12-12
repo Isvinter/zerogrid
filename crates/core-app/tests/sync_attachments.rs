@@ -7,16 +7,20 @@ mod common;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use common::position;
 use common::proxy::{Wire, wire};
 use common::sync::{Account, MOBILE, World, now_ms, quiet};
 use core_app::{
-    App, AppError, AttachmentFile, AttachmentView, LegSpec, MediaInput, MessageState, MessageView,
-    PlacePoint, PlanRequest,
+    App, AppError, AppListener, AttachmentFile, AttachmentView, LegSpec, MediaInput, MessageState,
+    MessageView, PlacePoint, PlanRequest, RecordingStatus, SyncPhase,
 };
+use core_location::{Fix, SourceStatus};
 use core_routing::{Profile, RouteOptions};
 use core_storage::{HandTime, MediaKind, MediaSource, SyncKind};
+use core_sync::chat::chat_id;
 use core_sync::content::{Attachment, MediaData};
 use core_sync::items::{KIND_MESSAGE_PART, sha_hex};
 use core_sync::plan_file::decode_plan;
@@ -743,7 +747,6 @@ fn one_picture_sent_twice() {
 fn a_photo_of_the_own_tour_that_is_sent_back() {
     // The same content as a photo of a tour and as a picture in a message.
     let (world, kim) = chat("att-both-ways");
-    let alex = world.user;
     let track = import(&kim.one);
     let photo = add_photo(&kim.one, track, b"same bytes");
     world.round_of(&kim.one, kim.user);
@@ -773,7 +776,112 @@ fn a_photo_of_the_own_tour_that_is_sent_back() {
     assert!(!of_message.exists());
     assert!(of_tour.is_file());
     assert_eq!(message(&world.b, kim.user, id).id, id);
-    let _ = alex;
+}
+
+#[test]
+fn a_file_gone_from_the_disk_is_fetched_again() {
+    let (world, kim) = chat("att-gone");
+    let alex = world.user;
+    let path = picture(&world, b"picture");
+    let image = world.b.send_picture(kim.user, &path, 4, 3, "").unwrap();
+    let track = full_tour(&world.b);
+    let tour = world.b.send_tour(kim.user, track, true, "").unwrap().id;
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    let before = chat_files(&kim_dir(&world, "one"), kim.user);
+    assert_eq!(before.len(), 5);
+    let state = |id| file_of(&attachment(&kim.one, alex, id));
+    assert_eq!(state(image), AttachmentFile::Here);
+
+    let folder = kim_dir(&world, "one")
+        .join("chat")
+        .join(kim.user.to_string());
+    std::fs::remove_dir_all(&folder).unwrap();
+    for id in [image, tour] {
+        assert_eq!(state(id), AttachmentFile::NotFetched);
+    }
+    // The text note has no file.
+    assert_eq!(parts_of(&attachment(&kim.one, alex, tour)), (4, 1));
+    assert_eq!(kim.one.message_file(image), None);
+
+    for id in [image, tour] {
+        kim.one.fetch_message_files(id, false).unwrap();
+        assert_eq!(state(id), AttachmentFile::Loading);
+    }
+    world.round_of(&kim.one, kim.user);
+    for id in [image, tour] {
+        assert_eq!(state(id), AttachmentFile::Here);
+    }
+    assert_eq!(parts_of(&attachment(&kim.one, alex, tour)), (4, 4));
+    assert_eq!(chat_files(&kim_dir(&world, "one"), kim.user), before);
+    let picture = kim.one.message_file(image).unwrap();
+    assert_eq!(std::fs::read(picture).unwrap(), b"picture");
+
+    // An own one that never reached the server is gone for good.
+    let path = world.dir.join("lost.jpg");
+    std::fs::write(&path, b"lost").unwrap();
+    let lost = world.b.send_picture(kim.user, &path, 4, 3, "").unwrap();
+    std::fs::remove_file(world.b.message_file(lost).unwrap()).unwrap();
+    let lost = file_of(&attachment(&world.b, kim.user, lost));
+    assert_eq!(lost, AttachmentFile::Failed);
+}
+
+#[derive(Default)]
+struct Heard(Mutex<Vec<Vec<Uuid>>>);
+
+impl AppListener for Heard {
+    fn on_position(&self, _: &Fix) {}
+    fn on_recording(&self, _: &RecordingStatus) {}
+    fn on_source_status(&self, _: &SourceStatus) {}
+    fn on_error(&self, _: &str) {}
+
+    fn on_sync_messages(&self, chats: &[Uuid]) {
+        self.0.lock().unwrap().push(chats.to_vec());
+    }
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        let waited = start.elapsed();
+        assert!(waited < Duration::from_secs(10), "in vain for: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_listener_hears_of_a_file_alone() {
+    let (world, kim) = chat("att-listener");
+    let alex = world.user;
+    let path = picture(&world, b"picture");
+    let id = world.b.send_picture(kim.user, &path, 4, 3, "").unwrap();
+    world.round(&world.b);
+    let heard = Arc::new(Heard::default());
+    let dir = world.dir.join("kim/three");
+    std::fs::create_dir_all(&dir).unwrap();
+    let three = common::open_with(&dir, heard.clone());
+    three.set_account_server(&world.server.url).unwrap();
+    let way = core_app::SignIn::Password {
+        login: "kim".into(),
+        password: common::sync::PASSWORD.into(),
+    };
+    three.sign_in(way, "Base 3", true).unwrap();
+    let idle = || {
+        let status = three.sync_status().unwrap();
+        status.phase == SyncPhase::Idle && status.problem.is_none()
+    };
+    wait_until("the picture", || three.message_file(id).is_some() && idle());
+    let chat = chat_id(alex, kim.user);
+    let told = || heard.0.lock().unwrap().clone();
+    wait_until("told of the message", || told().concat().contains(&chat));
+
+    // Now only the file comes: no entry is new to this device.
+    std::fs::remove_file(three.message_file(id).unwrap()).unwrap();
+    let before = told().len();
+    three.fetch_message_files(id, false).unwrap();
+    wait_until("told of the file", || told().len() > before);
+    assert_eq!(told()[before..], [vec![chat]]);
+    assert!(three.message_file(id).is_some());
 }
 
 #[test]
