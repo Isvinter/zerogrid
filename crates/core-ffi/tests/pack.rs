@@ -26,6 +26,7 @@ impl CoreListener for PackWatch {
     fn on_pack_changed(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
+    fn on_messages_changed(&self) {}
 }
 
 fn base(name: &str) -> PathBuf {

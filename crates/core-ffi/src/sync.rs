@@ -50,6 +50,9 @@ pub struct UnsyncedInfo {
     pub gear: u64,
     pub modules: u64,
     pub lists: u64,
+    /// Messages changed since the server last had them; deleted ones do
+    /// not count.
+    pub messages: u64,
 }
 
 /// The snake_case serde name of a unit variant of the core; the one place
@@ -105,6 +108,7 @@ impl From<Unsynced> for UnsyncedInfo {
             gear: unsynced.gear,
             modules: unsynced.modules,
             lists: unsynced.lists,
+            messages: unsynced.messages,
         }
     }
 }
