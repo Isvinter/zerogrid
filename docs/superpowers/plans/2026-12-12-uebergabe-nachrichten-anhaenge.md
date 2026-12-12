@@ -39,7 +39,17 @@ Testserver.
 
 ## (a) Ausprobieren ohne den echten Server
 
-Mit einem Testserver auf diesem Rechner, in Wegwerf-Ordnern:
+Zuerst nachsehen, ob noch ein früherer Testserver läuft:
+
+```sh
+pgrep -ax zerogrid-server
+```
+
+Kommt eine Zeile, den Prozess mit `kill <Nummer>` beenden. Sonst startet der neue Server nicht
+(„Address already in use“), Base redet mit dem alten, und der kennt die neuen Codes nicht („Den Code
+gibt es nicht“).
+
+Dann mit einem Testserver auf diesem Rechner, in Wegwerf-Ordnern:
 
 ```sh
 cargo build -p zerogrid-base -p zerogrid-server
@@ -55,6 +65,9 @@ In Base unter **Einstellungen → Verbindungen → Server** die Adresse `127.0.0
 „Verbindung prüfen“, „Einladung einlösen“ mit dem ersten Code. Für ein zweites Fenster als Kim
 denselben letzten Befehl in einem zweiten Terminal noch einmal starten (er legt einen eigenen
 Ordner an) und den zweiten Code einlösen.
+
+Wer den Block noch einmal ausführt, beendet vorher den laufenden Testserver. Einen neuen Code für
+den laufenden gibt `target/debug/zerogrid-server --config "$D/server.toml" user invite alex`.
 
 Danach beide Fenster schließen, `kill %1`, die Ordner löschen.
 
