@@ -49,6 +49,17 @@ pub struct MessageInfo {
     pub reason: String,
 }
 
+/// What stands for the text of a message with an attachment and no text,
+/// until these apps show attachments themselves.
+const ATTACHMENT_TEXT: &str = "Anhang (in Base ansehen)";
+
+fn shown_text(text: String, has_attachment: bool) -> String {
+    match has_attachment && text.is_empty() {
+        true => ATTACHMENT_TEXT.into(),
+        false => text,
+    }
+}
+
 impl From<Contact> for MessageContact {
     fn from(contact: Contact) -> Self {
         MessageContact {
@@ -64,7 +75,7 @@ impl From<ChatSummary> for ChatInfo {
         ChatInfo {
             peer: chat.peer.to_string(),
             name: chat.name,
-            last_text: chat.last_text,
+            last_text: shown_text(chat.last_text, chat.last_attachment.is_some()),
             last_at_ms: chat.last_at_ms,
             last_from_me: chat.last_from_me,
             unread: chat.unread,
@@ -82,7 +93,7 @@ impl From<MessageView> for MessageInfo {
         MessageInfo {
             id: view.id.to_string(),
             from_me: view.from_me,
-            text: view.text,
+            text: shown_text(view.text, view.attachment.is_some()),
             sent_at_ms: view.sent_at_ms,
             state: state.into(),
             reason,
@@ -393,6 +404,25 @@ mod tests {
         assert_eq!(chats[0].name, "Kim");
         assert!(chats[0].last_from_me);
         assert_eq!(chats[0].unread, 0);
+    }
+
+    #[test]
+    fn an_attachment_without_text_is_named() {
+        let p = pair("msg-attachment");
+        let point = core_app::PlacePoint {
+            lat: 47.0,
+            lon: 11.0,
+            name: "Hütte".into(),
+            address: None,
+        };
+        let kim = p.kim_id.parse().unwrap();
+        p.alex.app.send_point(kim, &point, "").unwrap();
+        arrives(&p.kim, &p.alex_id, "Anhang (in Base ansehen)");
+        let chats = p.kim.message_chats().unwrap();
+        assert_eq!(chats[0].last_text, "Anhang (in Base ansehen)");
+        p.alex.app.send_point(kim, &point, "Hier").unwrap();
+        arrives(&p.kim, &p.alex_id, "Hier");
+        assert_eq!(p.kim.message_chats().unwrap()[0].last_text, "Hier");
     }
 
     #[test]

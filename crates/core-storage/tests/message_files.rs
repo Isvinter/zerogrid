@@ -906,3 +906,54 @@ fn removing_an_account_removes_its_files_only() {
     assert!(db.message_file(id(1), "points").unwrap().is_some());
     remove(path);
 }
+
+#[test]
+fn a_part_not_sent_yet_keeps_naming_its_file() {
+    let (mut db, path) = file_db("unsent-part-file");
+    // A photo the server has already, and one only it has.
+    let synced = MessageFile {
+        at_server: true,
+        ..held(id(11), "file", 11)
+    };
+    let part = |id, file| NewPart {
+        id,
+        data_json: "{}".into(),
+        file: Some(file),
+    };
+    let parts = [
+        part(id(11), synced),
+        part(id(12), awaited(id(12), "file", 12)),
+    ];
+    db.add_message_with(&new_message(id(1)), &[], &parts)
+        .unwrap();
+    accept(&mut db, SyncKind::Message, id(1));
+    db.delete_message(id(1), 200).unwrap();
+    assert!(!db.release_sent().unwrap());
+    // Sent without it, the recipient would get a photo without a picture.
+    for part in [id(11), id(12)] {
+        assert!(db.message_file(part, "file").unwrap().is_some());
+    }
+    accept(&mut db, SyncKind::MessagePart, id(11));
+    accept(&mut db, SyncKind::MessagePart, id(12));
+    assert!(db.release_sent().unwrap());
+    assert_eq!(rows(&path), (0, 0));
+    assert!(!db.release_sent().unwrap());
+    remove(path);
+}
+
+#[test]
+fn the_files_of_a_message_and_of_its_parts() {
+    let (mut db, path) = file_db("files-of");
+    send_tour(&mut db, id(1), &[id(11), id(12)]);
+    send_tour(&mut db, id(2), &[id(21)]);
+    let files = db.message_files_of(id(1)).unwrap();
+    let items: Vec<Uuid> = files.iter().map(|f| f.item).collect();
+    assert_eq!(items, [id(1), id(11), id(12)]);
+    let named = |db: &Storage| db.message_file_shas().unwrap();
+    let all = [1, 11, 12, 21].map(|sha| [sha; 32]);
+    assert_eq!(named(&db), HashSet::from(all));
+    db.set_scope(Scope::Owner(kim()));
+    assert!(db.message_files_of(id(1)).unwrap().is_empty());
+    assert!(named(&db).is_empty());
+    remove(path);
+}

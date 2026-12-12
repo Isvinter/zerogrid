@@ -64,9 +64,20 @@ pub trait Store {
     fn state(&mut self, kind: &str, id: Uuid) -> Result<Option<LocalState>, StoreError>;
     /// Takes the server's state as synchronised if the entry's `rev` is still `seen` (`None`: absent).
     fn take(&mut self, item: &ServerItem, seen: Option<i64>) -> Result<Took, StoreError>;
+    /// Everything the server has was taken, and nothing of this round was
+    /// sent yet. Called once in each round, never after a pull that failed.
+    fn pulled(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
     /// Entries with local changes, parents before children, without those in `skip`.
     fn changed(&mut self, limit: usize, skip: &HashSet<Uuid>)
     -> Result<Vec<LocalItem>, StoreError>;
+    /// `item`, read by `changed`, is about to go into a request; from here
+    /// on the server may have it although no answer says so. `false`: it must
+    /// not go any more and is left out.
+    fn offer(&mut self, _item: &Item) -> Result<bool, StoreError> {
+        Ok(true)
+    }
     /// The server has `rev` of this entry; `files` tell which of its files it holds.
     fn accepted(
         &mut self,

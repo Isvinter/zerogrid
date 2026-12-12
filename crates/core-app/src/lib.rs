@@ -4,6 +4,7 @@
 
 mod accounts;
 mod app;
+mod attachments;
 mod error;
 mod flights;
 mod guide;
@@ -33,6 +34,8 @@ pub use app::{
     App, AppListener, LinePoint, RecordingPhase, RecordingStatus, Retagged, SectionDetail,
     TrackDetail,
 };
+// `SentTour` is the one of `transfer` (sent to a Base at home).
+pub use attachments::{AttachmentFile, AttachmentView, PlacePoint, SentTour as SentTourMessage};
 pub use core_storage::{OwnedCounts, SyncBacklog, SyncState, Unsynced};
 pub use core_sync::error::SyncError;
 pub use core_sync::wire::{AppKind, DeviceInfo as AccountDevice};
@@ -103,6 +106,14 @@ pub mod testing {
         max_file_bytes: u64,
     ) -> Result<Report, RoundError> {
         crate::sync::round_by_hand(app, user, policy, max_file_bytes, None)
+    }
+
+    /// Like [`sync_round`], with a server that delivers messages but says it
+    /// takes none with attachments.
+    pub fn sync_round_without_attachments(app: &App, user: Uuid) -> Result<Report, RoundError> {
+        let policy = Policy { large_files: true };
+        let max = core_sync::store::MAX_FILE_BYTES;
+        crate::sync::round_by_hand_to(app, user, policy, max, None, Some(false))
     }
 
     /// Opens an account of this device without its password, for tests and

@@ -298,8 +298,10 @@ pub enum Attachment {
     },
 }
 
-const NAME_MAX: usize = 200;
-const ADDRESS_MAX: usize = 300;
+/// Characters of the name of a place, route or tour in a message at most.
+pub const ATTACHMENT_NAME_MAX: usize = 200;
+/// Characters of the address of a place in a message at most.
+pub const ATTACHMENT_ADDRESS_MAX: usize = 300;
 const EXT_MAX: usize = 8;
 
 impl Attachment {
@@ -344,10 +346,10 @@ impl Attachment {
                     && lon.is_finite()
                     && lat.abs() <= 90.0
                     && lon.abs() <= 180.0
-                    && name.chars().count() <= NAME_MAX
+                    && name.chars().count() <= ATTACHMENT_NAME_MAX
                     && address
                         .as_ref()
-                        .is_none_or(|a| a.chars().count() <= ADDRESS_MAX)
+                        .is_none_or(|a| a.chars().count() <= ATTACHMENT_ADDRESS_MAX)
             }
             Attachment::Route {
                 name,
@@ -357,11 +359,13 @@ impl Attachment {
             } => {
                 distance_m.is_finite()
                     && ascent_m.is_none_or(f64::is_finite)
-                    && name.chars().count() <= NAME_MAX
+                    && name.chars().count() <= ATTACHMENT_NAME_MAX
             }
             Attachment::Tour { name, activity, .. } => {
                 *activity != Activity::Flight
-                    && name.as_ref().is_none_or(|n| n.chars().count() <= NAME_MAX)
+                    && name
+                        .as_ref()
+                        .is_none_or(|n| n.chars().count() <= ATTACHMENT_NAME_MAX)
             }
         }
     }

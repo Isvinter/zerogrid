@@ -1,0 +1,627 @@
+//! What messages carry along: pictures, places, saved routes and tours. How
+//! they are sent, how a conversation shows them, and their files. The rounds
+//! carry them (`sync/message.rs`); where the files lie and when they go says
+//! `sync/message_files.rs`.
+//!
+//! A message holds a copy of what it was sent with: the original may change
+//! or go, here as at the recipient, and neither touches the other.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use core_storage::{
+    MediaRecord, MessageFile, MessageRow, NewMessage, NewPart, Presence, Scope, Storage,
+    StorageError, SyncFile, SyncTrack, TrackState,
+};
+use core_sync::chat::{chat_id, message_text_ok, taken_id};
+use core_sync::content::{
+    ATTACHMENT_ADDRESS_MAX, ATTACHMENT_NAME_MAX, Attachment, MediaData, SectionData, TrackValues,
+};
+use core_sync::items::{ROLE_FILE, ROLE_PLAN, ROLE_POINTS};
+use core_sync::store::MAX_FILE_BYTES;
+use core_sync::wire::AppKind;
+use core_track::{Activity, TrackStats};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::AppError;
+use crate::app::{App, now_ms};
+use crate::media::is_media_path;
+use crate::messages::{owner, recipient};
+use crate::sync::message_files::{self, Staged, message_of};
+use crate::sync::{media_data, points_not_here, route_plan_file, safe_ext, track_points};
+
+/// A place to send.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacePoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub name: String,
+    pub address: Option<String>,
+}
+
+/// A tour on its way to a contact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SentTour {
+    /// The message.
+    pub id: Uuid,
+    /// How many photos and notes could not go along: their file is nowhere
+    /// to be had, or too large.
+    pub left_out: u32,
+}
+
+/// Where the file of an attachment is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentFile {
+    Here,
+    /// Not at the server yet.
+    Waiting,
+    /// Will come by itself.
+    Loading,
+    /// At the server; fetched when asked.
+    NotFetched,
+    /// It could not be fetched; or, of an own message, not be sent.
+    Failed,
+}
+
+/// What a message carries, as the conversation shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttachmentView {
+    Image {
+        width: u32,
+        height: u32,
+        file: AttachmentFile,
+    },
+    Point {
+        lat: f64,
+        lon: f64,
+        name: String,
+        address: Option<String>,
+    },
+    Route {
+        name: String,
+        profile: String,
+        distance_m: f64,
+        ascent_m: Option<f64>,
+        file: AttachmentFile,
+        /// The own route made from it, if it lives here.
+        taken: Option<Uuid>,
+    },
+    Tour {
+        name: Option<String>,
+        activity: Activity,
+        started_at_ms: Option<i64>,
+        stats: Option<TrackStats>,
+        /// Photos and notes known here so far.
+        photos: u32,
+        notes: u32,
+        /// How many photos and notes were sent.
+        parts: u32,
+        /// How many of them are here with their file.
+        parts_here: u32,
+        file: AttachmentFile,
+        /// The own tour made from it, if it lives here.
+        taken: Option<Uuid>,
+    },
+    /// Of a newer version.
+    Unknown,
+}
+
+/// A file that goes with a message or a part.
+struct OutFile {
+    role: &'static str,
+    sha256: [u8; 32],
+    size: u64,
+    /// `None` where the server has the file, or gets it from another device.
+    staged: Option<Staged>,
+    at_server: bool,
+}
+
+/// What is sent, its files on their way in.
+struct Outgoing {
+    attachment: Attachment,
+    file: Option<OutFile>,
+    parts: Vec<(MediaData, Option<OutFile>)>,
+}
+
+/// A medium of a tour to send, read under the lock.
+struct OutMedium {
+    record: MediaRecord,
+    synced: Option<SyncFile>,
+}
+
+/// What became of the file of a medium.
+enum Found {
+    /// It goes, if it has one.
+    Goes(Option<OutFile>),
+    LeftOut,
+}
+
+fn file_error(e: io::Error) -> AppError {
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            AppError::MediaNoSpace(e.to_string())
+        }
+        _ => AppError::MediaFile(e.to_string()),
+    }
+}
+
+fn to_json(value: &impl Serialize) -> Result<String, AppError> {
+    serde_json::to_string(value).map_err(|e| StorageError::Corrupt(e.to_string()).into())
+}
+
+/// At most `max` characters of `text`, as the server takes them.
+fn cut(text: &str, max: usize) -> String {
+    text.trim().chars().take(max).collect()
+}
+
+/// The text of a message with an attachment as it is stored.
+fn checked_text(text: &str) -> Result<&str, AppError> {
+    let text = text.trim();
+    match message_text_ok(text, true) {
+        true => Ok(text),
+        false => Err(AppError::MessageText),
+    }
+}
+
+impl App {
+    /// Sends the prepared picture `file` of `width` × `height` to `peer`
+    /// with `text`, which may be empty; a copy of it is kept, so `file` may go
+    /// afterwards. [`AppError::AttachmentTooLarge`] above what a server
+    /// takes. Like all that send here: the checks of [`App::send_message`],
+    /// nothing is stored on an error, and a round is asked for at once.
+    pub fn send_picture(
+        &self,
+        peer: Uuid,
+        file: &Path,
+        width: u32,
+        height: u32,
+        text: &str,
+    ) -> Result<Uuid, AppError> {
+        let text = checked_text(text)?;
+        let me = recipient(&self.shared.inner().storage, peer)?;
+        if std::fs::metadata(file).map_err(file_error)?.len() > MAX_FILE_BYTES {
+            return Err(AppError::AttachmentTooLarge);
+        }
+        let staged = Staged::copy(&self.shared.data_dir, me, file).map_err(file_error)?;
+        let (sha256, size) = staged.hash().map_err(file_error)?;
+        if size > MAX_FILE_BYTES {
+            return Err(AppError::AttachmentTooLarge);
+        }
+        let ext = file.to_str().and_then(safe_ext);
+        let attachment = Attachment::Image {
+            width,
+            height,
+            ext: ext.unwrap_or_else(|| "jpg".into()),
+        };
+        let out = Outgoing {
+            attachment,
+            file: Some(OutFile {
+                role: ROLE_FILE,
+                sha256,
+                size,
+                staged: Some(staged),
+                at_server: false,
+            }),
+            parts: Vec::new(),
+        };
+        self.send(me, peer, text, out)
+    }
+
+    /// Sends a place to `peer`, see [`App::send_picture`]. Name and address
+    /// are cut to what a server takes.
+    pub fn send_point(&self, peer: Uuid, point: &PlacePoint, text: &str) -> Result<Uuid, AppError> {
+        let text = checked_text(text)?;
+        let me = recipient(&self.shared.inner().storage, peer)?;
+        let address = point.address.as_deref();
+        let out = Outgoing {
+            attachment: Attachment::Point {
+                lat: point.lat,
+                lon: point.lon,
+                name: cut(&point.name, ATTACHMENT_NAME_MAX),
+                address: address.map(|address| cut(address, ATTACHMENT_ADDRESS_MAX)),
+            },
+            file: None,
+            parts: Vec::new(),
+        };
+        self.send(me, peer, text, out)
+    }
+
+    /// Sends the saved route `route` with its plan to `peer`, see
+    /// [`App::send_picture`]. [`AppError::AttachmentNotHere`] while its plan
+    /// is not on this device.
+    pub fn send_route(&self, peer: Uuid, route: Uuid, text: &str) -> Result<Uuid, AppError> {
+        let text = checked_text(text)?;
+        let (me, route, plan) = {
+            let inner = self.shared.inner();
+            let me = recipient(&inner.storage, peer)?;
+            let found = inner.storage.sync_route(route)?;
+            if found.deleted {
+                return Err(StorageError::NotFound(route).into());
+            }
+            let plan = route_plan_file(&inner.storage, route)?;
+            (me, found, plan.ok_or(AppError::AttachmentNotHere)?)
+        };
+        let out = Outgoing {
+            attachment: Attachment::Route {
+                name: cut(&route.name, ATTACHMENT_NAME_MAX),
+                profile: route.profile,
+                distance_m: route.distance_m,
+                ascent_m: route.ascent_m,
+            },
+            file: Some(self.bytes_file(me, ROLE_PLAN, &plan)?),
+            parts: Vec::new(),
+        };
+        self.send(me, peer, text, out)
+    }
+
+    /// Sends the tour `track` to `peer`, `with_media` with its photos and
+    /// notes, see [`App::send_picture`]. Only a finished tour, no flight.
+    /// [`AppError::AttachmentNotHere`] while its points are not on this
+    /// device. A photo whose file is not here goes all the same if the
+    /// server has it or gets it from another device of the account.
+    pub fn send_tour(
+        &self,
+        peer: Uuid,
+        track: Uuid,
+        with_media: bool,
+        text: &str,
+    ) -> Result<SentTour, AppError> {
+        let text = checked_text(text)?;
+        let (me, tour, started_at_ms, points, media) = {
+            let inner = self.shared.inner();
+            let storage = &inner.storage;
+            let me = recipient(storage, peer)?;
+            let record = storage.track(track)?;
+            if record.activity == Activity::Flight {
+                return Err(AppError::FlightActivity);
+            }
+            if record.state != TrackState::Finished {
+                return Err(AppError::RecordingActive);
+            }
+            if points_not_here(storage, track)? {
+                return Err(AppError::AttachmentNotHere);
+            }
+            let mut media = Vec::new();
+            if with_media {
+                for record in storage.list_media(track)? {
+                    let synced = storage.sync_file(record.id, ROLE_FILE)?;
+                    media.push(OutMedium { record, synced });
+                }
+            }
+            let tour = storage.sync_track(track)?;
+            let points = track_points(storage, track)?;
+            (me, tour, record.started_at_ms, points, media)
+        };
+        // Without the lock: photos are hashed.
+        let file = self.bytes_file(me, ROLE_POINTS, &points)?;
+        let mut parts = Vec::new();
+        let mut left_out = 0;
+        for medium in media {
+            match self.medium_file(me, &medium)? {
+                Found::Goes(file) => {
+                    let section = medium.record.segment_id;
+                    parts.push((media_data(&medium.record, section), file));
+                }
+                Found::LeftOut => left_out += 1,
+            }
+        }
+        let count = u32::try_from(parts.len())
+            .map_err(|_| StorageError::Invalid("too many photos and notes".into()))?;
+        let out = Outgoing {
+            attachment: tour_attachment(tour, started_at_ms, count),
+            file: Some(file),
+            parts,
+        };
+        let id = self.send(me, peer, text, out)?;
+        Ok(SentTour { id, left_out })
+    }
+
+    fn bytes_file(&self, me: Uuid, role: &'static str, bytes: &[u8]) -> Result<OutFile, AppError> {
+        let staged = message_files::stage_bytes(&self.shared.data_dir, me, bytes);
+        let (staged, sha256, size) = staged.map_err(file_error)?;
+        Ok(OutFile {
+            role,
+            sha256,
+            size,
+            staged: Some(staged),
+            at_server: false,
+        })
+    }
+
+    /// The file of a medium to send. One that lies here is hashed and linked;
+    /// one that does not is named as its row does, if the server has it or
+    /// gets it from the device that does.
+    fn medium_file(&self, me: Uuid, medium: &OutMedium) -> Result<Found, AppError> {
+        let Some(path) = &medium.record.file else {
+            return Ok(Found::Goes(None));
+        };
+        let synced = medium.synced.as_ref();
+        // What lies here while its row says it is not held is an older file.
+        if synced.is_none_or(|row| row.held) && is_media_path(path) {
+            let source = self.shared.data_dir.join(path);
+            match self.linked_file(me, &source, synced) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                found => return found.map_err(file_error),
+            }
+        }
+        // Held by its row, but gone from this disk: only the server has it, if at all.
+        let named = synced.filter(|row| (row.at_server || !row.held) && row.size <= MAX_FILE_BYTES);
+        Ok(match named {
+            Some(row) => Found::Goes(Some(OutFile {
+                role: ROLE_FILE,
+                sha256: row.sha256,
+                size: row.size,
+                staged: None,
+                at_server: row.at_server,
+            })),
+            None => Found::LeftOut,
+        })
+    }
+
+    fn linked_file(&self, me: Uuid, source: &Path, synced: Option<&SyncFile>) -> io::Result<Found> {
+        if std::fs::metadata(source)?.len() > MAX_FILE_BYTES {
+            return Ok(Found::LeftOut);
+        }
+        let staged = Staged::link(&self.shared.data_dir, me, source)?;
+        let (sha256, size) = staged.hash()?;
+        Ok(Found::Goes(Some(OutFile {
+            role: ROLE_FILE,
+            sha256,
+            size,
+            staged: Some(staged),
+            at_server: synced.is_some_and(|row| row.sha256 == sha256 && row.at_server),
+        })))
+    }
+
+    /// Stores the message with its parts and files for the account `me`, all
+    /// or nothing, and asks for a round.
+    fn send(&self, me: Uuid, peer: Uuid, text: &str, out: Outgoing) -> Result<Uuid, AppError> {
+        if !out.attachment.valid() {
+            return Err(StorageError::Invalid("an attachment out of range".into()).into());
+        }
+        let id = Uuid::now_v7();
+        let data_dir = &self.shared.data_dir;
+        let message = NewMessage {
+            id,
+            chat: chat_id(me, peer),
+            peer,
+            sent_at_ms: now_ms(),
+            text: text.to_owned(),
+            attachment_json: Some(to_json(&out.attachment)?),
+        };
+        {
+            let mut inner = self.shared.inner();
+            // Signed out, or the contact gone, while the files were read.
+            if recipient(&inner.storage, peer)? != me {
+                return Err(AppError::NotSignedIn);
+            }
+            let fetch_all = inner.account_state.kind() == AppKind::Base;
+            let row = |item: Uuid, file: &OutFile, large: bool| MessageFile {
+                item,
+                role: file.role.to_owned(),
+                sha256: file.sha256,
+                size: file.size,
+                held: file.staged.is_some(),
+                at_server: file.at_server,
+                wanted: message_files::wanted(file.role, fetch_all),
+                failed: false,
+                large,
+            };
+            let files: Vec<MessageFile> = out.file.iter().map(|f| row(id, f, false)).collect();
+            let mut parts = Vec::with_capacity(out.parts.len());
+            for (data, file) in &out.parts {
+                let id = Uuid::now_v7();
+                parts.push(NewPart {
+                    id,
+                    data_json: to_json(data)?,
+                    file: file.as_ref().map(|file| row(id, file, true)),
+                });
+            }
+            let of_parts = out.parts.iter().filter_map(|(_, file)| file.as_ref());
+            let placed = out.file.iter().chain(of_parts).try_for_each(|file| {
+                let staged = file.staged.as_ref();
+                staged.map_or(Ok(()), |staged| staged.place(&file.sha256))
+            });
+            let stored = placed.map_err(file_error).and_then(|()| {
+                let stored = inner.storage.add_message_with(&message, &files, &parts);
+                stored.map_err(AppError::from)
+            });
+            if let Err(e) = stored {
+                message_files::remove_unnamed(&inner.storage, data_dir, me);
+                return Err(e);
+            }
+        }
+        if out.file.is_some() {
+            message_files::last(data_dir, me);
+        }
+        self.shared.message_waiting();
+        Ok(id)
+    }
+
+    /// The file of a picture in a message, or of a photo or voice note of a
+    /// tour in one (`id` is the part), of the open account; `None` unless it
+    /// is here.
+    pub fn message_file(&self, id: Uuid) -> Option<PathBuf> {
+        let path = {
+            let inner = self.shared.inner();
+            let me = owner(&inner.storage)?;
+            if message_of(&inner.storage, id).ok()?.deleted {
+                return None;
+            }
+            let file = inner.storage.message_file(id, ROLE_FILE).ok()??;
+            let held = file.held.then_some(file.sha256)?;
+            message_files::path(&self.shared.data_dir, me, &held)
+        };
+        path.is_file().then_some(path)
+    }
+
+    /// Wants the files of a message and of its parts, `force` also over
+    /// mobile data, and tries those that failed again; a round to fetch them
+    /// is asked for.
+    pub fn fetch_message_files(&self, id: Uuid, force: bool) -> Result<(), AppError> {
+        {
+            let mut inner = self.shared.inner();
+            if inner.storage.sync_message(id)?.deleted {
+                return Err(StorageError::NotFound(id).into());
+            }
+            let level = if force { 2 } else { 1 };
+            let files = inner.storage.message_files_of(id)?;
+            for file in files.into_iter().filter(|file| !file.held) {
+                inner.storage.put_message_file(&MessageFile {
+                    wanted: file.wanted.max(level),
+                    failed: false,
+                    ..file
+                })?;
+            }
+        }
+        self.shared.sync.ask_now();
+        Ok(())
+    }
+}
+
+/// The tour as it travels.
+fn tour_attachment(tour: SyncTrack, started_at_ms: Option<i64>, parts: u32) -> Attachment {
+    let sections = tour.sections.into_iter();
+    Attachment::Tour {
+        name: tour.name.map(|name| cut(&name, ATTACHMENT_NAME_MAX)),
+        activity: tour.activity,
+        started_at_ms,
+        ended_at_ms: tour.ended_at_ms,
+        stats: tour.stats,
+        sections: sections
+            .map(|(id, activity, reason)| SectionData {
+                id,
+                activity,
+                reason,
+            })
+            .collect(),
+        values: tour.values.as_deref().and_then(TrackValues::from_json),
+        parts,
+    }
+}
+
+/// The type of a stored attachment; `unknown` for one of a newer version.
+pub(crate) fn kind_of(attachment_json: &str) -> String {
+    let attachment = serde_json::from_str::<Attachment>(attachment_json);
+    let kind = attachment.as_ref().map_or("unknown", Attachment::kind);
+    kind.to_owned()
+}
+
+fn state_of(file: Option<&MessageFile>) -> AttachmentFile {
+    match file {
+        Some(file) if file.failed => AttachmentFile::Failed,
+        Some(file) if file.held => AttachmentFile::Here,
+        Some(file) if file.at_server => match file.wanted {
+            0 => AttachmentFile::NotFetched,
+            _ => AttachmentFile::Loading,
+        },
+        _ => AttachmentFile::Waiting,
+    }
+}
+
+/// The own entry made from what `message` of another carries, if it lives
+/// here: the first of its ids that was not deleted.
+fn taken(
+    storage: &Storage,
+    message: &MessageRow,
+    presence: impl Fn(&Storage, Uuid) -> Result<Presence, StorageError>,
+) -> Result<Option<Uuid>, StorageError> {
+    let Scope::Owner(me) = storage.scope() else {
+        return Ok(None);
+    };
+    if message.sender == me {
+        return Ok(None);
+    }
+    for attempt in 0.. {
+        let id = taken_id(me, message.id, message.id, attempt);
+        match presence(storage, id)? {
+            Presence::Live => return Ok(Some(id)),
+            Presence::Absent => return Ok(None),
+            Presence::Deleted => {}
+        }
+    }
+    Ok(None)
+}
+
+/// What `message` carries, as the conversation shows it.
+pub(crate) fn view(
+    storage: &Storage,
+    message: &MessageRow,
+) -> Result<Option<AttachmentView>, StorageError> {
+    let Some(json) = message.attachment_json.as_deref() else {
+        return Ok(None);
+    };
+    let Ok(attachment) = serde_json::from_str::<Attachment>(json) else {
+        return Ok(Some(AttachmentView::Unknown));
+    };
+    let files = match attachment.role() {
+        Some(_) => storage.message_files_of(message.id)?,
+        None => Vec::new(),
+    };
+    let file_of = |item: Uuid| files.iter().find(|file| file.item == item);
+    let file = state_of(file_of(message.id));
+    Ok(Some(match attachment {
+        Attachment::Image { width, height, .. } => AttachmentView::Image {
+            width,
+            height,
+            file,
+        },
+        Attachment::Point {
+            lat,
+            lon,
+            name,
+            address,
+        } => AttachmentView::Point {
+            lat,
+            lon,
+            name,
+            address,
+        },
+        Attachment::Route {
+            name,
+            profile,
+            distance_m,
+            ascent_m,
+        } => AttachmentView::Route {
+            name,
+            profile,
+            distance_m,
+            ascent_m,
+            file,
+            taken: taken(storage, message, Storage::route_presence)?,
+        },
+        Attachment::Tour {
+            name,
+            activity,
+            started_at_ms,
+            stats,
+            parts,
+            ..
+        } => {
+            let (mut photos, mut notes, mut parts_here) = (0, 0, 0);
+            for part in storage.message_parts(message.id)? {
+                match serde_json::from_str::<MediaData>(&part.data_json) {
+                    Ok(data) if data.kind == "photo" => photos += 1,
+                    _ => notes += 1,
+                }
+                let here = file_of(part.id).is_none_or(|file| file.held && !file.failed);
+                parts_here += u32::from(here);
+            }
+            AttachmentView::Tour {
+                name,
+                activity,
+                started_at_ms,
+                stats,
+                photos,
+                notes,
+                parts,
+                parts_here,
+                file,
+                taken: taken(storage, message, Storage::track_presence)?,
+            }
+        }
+    }))
+}

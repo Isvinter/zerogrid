@@ -10,7 +10,7 @@ use core_storage::{
     SyncMark, SyncMedia, SyncTrack, TrackState,
 };
 use core_sync::content::{
-    MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TrackData, TrackValues,
+    MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TakenData, TrackData, TrackValues,
 };
 use core_sync::items::{
     FileRef, Item, KIND_MEDIA, KIND_TRACK, ROLE_FILE, ROLE_POINTS, sha_from_hex,
@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::files::{file_ref, media_name, place, safe_ext, sha_of, track_points};
 use super::flight::{draft_flight, flight_section};
-use super::message::{draft_chat_state, draft_message};
+use super::message::{draft_chat_state, draft_message, draft_message_part};
 use super::pack::{draft_gear, draft_pack_list, draft_pack_module};
 use super::recording::draft_recording;
 use super::route::draft_route;
@@ -47,7 +47,7 @@ fn corrupt(e: serde_json::Error) -> StorageError {
 }
 
 /// The entry of a changed track, medium, route, recording, flight, piece of
-/// gear, packing module, packing list, message or read mark as it goes to
+/// gear, packing module, packing list, message, part of one or read mark as it goes to
 /// the server; `data_dir` is the folder of the database. Whoever drafts a
 /// recording holds `Shared::flight_files`.
 pub(super) fn draft(
@@ -69,8 +69,7 @@ pub(super) fn draft(
         SyncKind::PackModule => draft_pack_module(storage, id, mark),
         SyncKind::PackList => draft_pack_list(storage, id, mark),
         SyncKind::Message => draft_message(storage, id, mark),
-        // Not sent yet: left out of the round.
-        SyncKind::MessagePart => Err(StorageError::NotFound(id)),
+        SyncKind::MessagePart => draft_message_part(storage, id, mark),
         SyncKind::ChatState => draft_chat_state(storage, id, mark),
     }
 }
@@ -88,6 +87,7 @@ fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
         files: Vec::new(),
     };
     if !track.deleted {
+        let counts = track.counts;
         let data = TrackData {
             name: track.name,
             activity: track.activity,
@@ -105,7 +105,7 @@ fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
                 .collect(),
             // Unreadable stored values are not sent; those of newer rules as stored.
             values: track.values.as_deref().and_then(TrackValues::from_json),
-            taken: None,
+            taken: track.taken_from.map(|from| TakenData { from, counts }),
         };
         item.data = serde_json::to_value(data).map_err(corrupt)?;
         item.files.push(points_ref(storage, id)?);
@@ -178,19 +178,7 @@ fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
         }
         section => section,
     };
-    let data = MediaData {
-        kind: record.kind.as_str().into(),
-        source: record.source.as_str().into(),
-        time_ms: record.time_ms,
-        lat: record.lat,
-        lon: record.lon,
-        section_id,
-        text: record.text.clone(),
-        transcribed: record.transcribed,
-        original_name: record.original_name.clone(),
-        created_at_ms: record.created_at_ms,
-        ext: record.file.as_deref().and_then(safe_ext),
-    };
+    let data = media_data(&record, section_id);
     item.data = serde_json::to_value(data).map_err(corrupt)?;
     let prev = storage.sync_file(id, ROLE_FILE)?;
     // `None` is a file removed here.
@@ -216,6 +204,23 @@ fn draft_media(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
             Ok(Draft::Ready(LocalItem { item, rev }))
         }
         (None, None) => Ok(Draft::Ready(LocalItem { item, rev })),
+    }
+}
+
+/// A medium as it travels, in the section `section_id`; its file goes apart.
+pub(crate) fn media_data(record: &MediaRecord, section_id: Option<Uuid>) -> MediaData {
+    MediaData {
+        kind: record.kind.as_str().into(),
+        source: record.source.as_str().into(),
+        time_ms: record.time_ms,
+        lat: record.lat,
+        lon: record.lon,
+        section_id,
+        text: record.text.clone(),
+        transcribed: record.transcribed,
+        original_name: record.original_name.clone(),
+        created_at_ms: record.created_at_ms,
+        ext: record.file.as_deref().and_then(safe_ext),
     }
 }
 
@@ -434,9 +439,8 @@ pub(super) fn take_track(
                 .map(TrackValues::to_json)
                 .transpose()
                 .map_err(corrupt)?,
-            // Not read yet: the origin here stays.
-            taken_from: None,
-            counts: true,
+            counts: data.taken.as_ref().is_none_or(|taken| taken.counts),
+            taken_from: data.taken.map(|taken| taken.from),
         }
     };
 

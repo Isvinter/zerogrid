@@ -15,16 +15,16 @@ use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
-use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
+use core_storage::{MessageFile, Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
-    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_PART_FORMAT,
-    MESSAGE_TEXT_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT,
+    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_FORMAT,
+    MESSAGE_PART_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT,
     TRACK_FORMAT,
 };
 use core_sync::items::{
-    FileRef, KIND_CHAT_STATE, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_MESSAGE, KIND_PACK_LIST,
-    KIND_PACK_MODULE, KIND_RECORDING, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC, ROLE_PLAN,
-    ROLE_POINTS, ServerItem, reason, sha_hex,
+    FileRef, Item, KIND_CHAT_STATE, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_MESSAGE,
+    KIND_MESSAGE_PART, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_RECORDING, KIND_ROUTE, KIND_TRACK,
+    ROLE_FILE, ROLE_IGC, ROLE_PLAN, ROLE_POINTS, ServerItem, reason, sha_hex,
 };
 use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
@@ -37,6 +37,7 @@ use uuid::Uuid;
 use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
+use super::message_files::{self, Staged};
 use super::route::{self, route_plan_file};
 use super::{flight, message, pack, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
@@ -81,7 +82,10 @@ pub(crate) struct AppStore {
     /// The server of this round delivers messages: messages and read marks
     /// are sent. Taken from the server are they always.
     messages: bool,
-    /// The conversations whose messages or read marks this round took.
+    /// It also takes messages with attachments, and their parts.
+    attachments: bool,
+    /// The conversations whose messages or read marks this round took, or
+    /// whose files it fetched.
     chats: Vec<Uuid>,
     /// Whether this round took a message of someone not among the contacts.
     unknown_sender: bool,
@@ -115,6 +119,30 @@ fn kind_of_role(role: &str) -> SyncKind {
     }
 }
 
+/// The files to move, each content once.
+#[derive(Default)]
+struct Jobs {
+    list: Vec<FileJob>,
+    index: HashMap<[u8; 32], usize>,
+}
+
+impl Jobs {
+    /// What one entry needs at once is not held back for another.
+    fn add(&mut self, job: FileJob) {
+        match self.index.get(&job.sha256) {
+            Some(&at) => {
+                let known = &mut self.list[at];
+                known.force |= job.force;
+                known.large &= job.large;
+            }
+            None => {
+                self.index.insert(job.sha256, self.list.len());
+                self.list.push(job);
+            }
+        }
+    }
+}
+
 impl AppStore {
     pub(crate) fn new(shared: Arc<Shared>, user: Uuid, fetch_all: bool) -> AppStore {
         AppStore {
@@ -129,6 +157,7 @@ impl AppStore {
             released: false,
             left_out: HashSet::new(),
             messages: false,
+            attachments: false,
             chats: Vec::new(),
             unknown_sender: false,
         }
@@ -156,6 +185,7 @@ impl AppStore {
             KIND_PACK_MODULE => Some(SyncKind::PackModule),
             KIND_PACK_LIST => Some(SyncKind::PackList),
             KIND_MESSAGE => Some(SyncKind::Message),
+            KIND_MESSAGE_PART => Some(SyncKind::MessagePart),
             KIND_CHAT_STATE => Some(SyncKind::ChatState),
             _ => None,
         }
@@ -171,16 +201,126 @@ impl AppStore {
             | SyncKind::PackModule
             | SyncKind::PackList => true,
             SyncKind::Recording | SyncKind::Flight => self.flights,
-            // Only to a server that delivers them.
+            // Only to a server that delivers them; one with an attachment
+            // waits besides, see `drafts`.
             SyncKind::Message | SyncKind::ChatState => self.messages,
-            // Not sent yet.
-            SyncKind::MessagePart => false,
+            SyncKind::MessagePart => self.messages && self.attachments,
         }
     }
 
-    /// Whether the server of this round delivers messages, see [`message::before_round`].
-    pub(crate) fn set_messages(&mut self, messages: bool) {
+    /// Whether the server of this round delivers messages, and those with
+    /// attachments, see [`message::before_round`].
+    pub(crate) fn set_messages(&mut self, messages: bool, attachments: bool) {
         self.messages = messages;
+        self.attachments = attachments;
+    }
+
+    /// Removes what a crash left of the files of the account's messages.
+    pub(crate) fn sweep_message_files(&self) {
+        if let Ok(inner) = self.inner() {
+            message_files::sweep(&inner.storage, self.data_dir(), self.user);
+        }
+    }
+
+    /// Drops what is kept of messages deleted here and has been sent, or can
+    /// no longer be; `gone`: so is something else already. The files that
+    /// nothing names any more go too.
+    fn release_sent(&self, storage: &mut Storage, gone: bool) -> Result<(), StoreError> {
+        if storage.release_sent().map_err(err)? || gone {
+            message_files::remove_unnamed(storage, self.data_dir(), self.user);
+        }
+        Ok(())
+    }
+
+    /// Marks the files `rows` of messages as failed and tells their conversations.
+    fn message_files_failed(&mut self, rows: Vec<MessageFile>) -> Result<(), StoreError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut chats = Vec::new();
+        {
+            let mut inner = self.inner()?;
+            for row in rows {
+                // Before: a deleted message keeps nothing that failed.
+                if let Ok(message) = message_files::message_of(&inner.storage, row.item) {
+                    chats.push(message.chat);
+                }
+                let failed = MessageFile {
+                    failed: true,
+                    ..row
+                };
+                message_files::put(&mut inner.storage, &failed).map_err(err)?;
+            }
+            self.release_sent(&mut inner.storage, true)?;
+        }
+        self.chats.extend(chats);
+        Ok(())
+    }
+
+    /// An own file of messages with the content `sha256` could not be sent
+    /// as it is here: it failed if it is gone or has another content. If it
+    /// only could not be read now, the next round tries again.
+    fn check_message_files(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
+        let held = |store: &AppStore| -> Result<Vec<MessageFile>, StoreError> {
+            let rows = store.inner()?.storage.message_files_by_sha(sha256);
+            let rows = rows.map_err(err)?.into_iter();
+            Ok(rows.filter(|row| row.held && !row.failed).collect())
+        };
+        if held(self)?.is_empty() {
+            return Ok(());
+        }
+        // Without the lock: a file may be large.
+        let path = message_files::path(self.data_dir(), self.user, sha256);
+        if message_files::is_whole(&path, sha256) != Some(false) {
+            return Ok(());
+        }
+        let rows = held(self)?;
+        self.message_files_failed(rows)
+    }
+
+    /// The file of messages arrived: it gets its place in their folder, and
+    /// their conversations are told. `part` stays where it is.
+    fn message_file_arrived(&mut self, sha256: &[u8; 32], part: &Path) -> Result<(), StoreError> {
+        let awaited = |storage: &Storage| -> Result<Vec<MessageFile>, StoreError> {
+            let rows = storage.message_files_by_sha(sha256).map_err(err)?;
+            Ok(rows.into_iter().filter(|row| !row.held).collect())
+        };
+        if awaited(&self.inner()?.storage)?.is_empty() {
+            return Ok(());
+        }
+        let shared = Arc::clone(&self.shared);
+        let data_dir = shared.data_dir.as_path();
+        // Without the lock, as it may have to be copied.
+        let staged = Staged::link(data_dir, self.user, part).map_err(err)?;
+        let mut chats = Vec::new();
+        {
+            let mut inner = self.inner()?;
+            let rows = awaited(&inner.storage)?;
+            // Deleted meanwhile.
+            if rows.is_empty() {
+                return Ok(());
+            }
+            staged.place(sha256).map_err(err)?;
+            let stored = inner.storage.transaction(|storage| {
+                for row in rows {
+                    chats.push(message_files::message_of(storage, row.item)?.chat);
+                    let here = MessageFile {
+                        held: true,
+                        failed: false,
+                        ..row
+                    };
+                    message_files::put(storage, &here)?;
+                }
+                Ok::<(), StorageError>(())
+            });
+            if let Err(aborted) = stored {
+                message_files::remove_unnamed(&inner.storage, data_dir, self.user);
+                return Err(err(aborted.error));
+            }
+        }
+        message_files::last(data_dir, self.user);
+        self.chats.extend(chats);
+        Ok(())
     }
 
     /// Whether the account has no contacts yet.
@@ -328,6 +468,15 @@ impl AppStore {
                 }
             };
             let (mut local, path, prev) = match draft {
+                // Waits for a server that takes attachments.
+                Ok(Draft::Ready(local))
+                    if *kind == SyncKind::Message
+                        && local.item.format == MESSAGE_FORMAT
+                        && !self.attachments =>
+                {
+                    dropped.push(*id);
+                    continue;
+                }
                 Ok(Draft::Ready(local)) => {
                     out.push(local);
                     continue;
@@ -702,6 +851,8 @@ impl Store for AppStore {
             rev: mark.rev,
             changed: match kind {
                 SyncKind::Message => message::changed_message(mark),
+                // It never changes: the server's state is the same part.
+                SyncKind::MessagePart => false,
                 _ => {
                     mark.rev > mark.synced_rev && !(packing && mark.deleted && mark.synced_rev == 0)
                 }
@@ -725,7 +876,7 @@ impl Store for AppStore {
             SyncKind::Gear => GEAR_FORMAT,
             SyncKind::PackModule => PACK_MODULE_FORMAT,
             SyncKind::PackList => PACK_LIST_FORMAT,
-            SyncKind::Message => MESSAGE_TEXT_FORMAT,
+            SyncKind::Message => MESSAGE_FORMAT,
             SyncKind::MessagePart => MESSAGE_PART_FORMAT,
             SyncKind::ChatState => CHAT_STATE_FORMAT,
         };
@@ -764,6 +915,14 @@ impl Store for AppStore {
             (SyncKind::Recording, true) => inner.storage.recording(remote.id).map_err(err)?,
             _ => None,
         };
+        // A live message with an attachment that the server's state deletes.
+        let attachment_gone = kind == SyncKind::Message
+            && remote.deleted
+            && mark.is_some_and(|mark| !mark.deleted)
+            && {
+                let message = inner.storage.sync_message(remote.id).map_err(err)?;
+                message.attachment_json.is_some()
+            };
         let cx = Context {
             fetch_all: self.fetch_all,
             flights: self.flights,
@@ -782,8 +941,9 @@ impl Store for AppStore {
             SyncKind::PackModule => pack::take_pack_module(&mut inner.storage, &cx, remote, mark),
             SyncKind::PackList => pack::take_pack_list(&mut inner.storage, &cx, remote, mark),
             SyncKind::Message => message::take_message(&mut inner.storage, &cx, remote, mark),
-            // Not taken yet.
-            SyncKind::MessagePart => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
+            SyncKind::MessagePart => {
+                message::take_message_part(&mut inner.storage, &cx, remote, mark)
+            }
             SyncKind::ChatState => message::take_chat_state(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
@@ -804,6 +964,10 @@ impl Store for AppStore {
         if let Some(track) = package {
             shared.delete_package(track);
         }
+        // A part the server has, of a message deleted here, is done with too.
+        if attachment_gone || kind == SyncKind::MessagePart {
+            self.release_sent(&mut inner.storage, attachment_gone)?;
+        }
         // The conversation, for the listener, and whether its sender is unknown.
         let chat = match (kind, took) {
             (SyncKind::Message, Took::Done | Took::Revived) => {
@@ -813,6 +977,10 @@ impl Store for AppStore {
                     contacts.iter().all(|contact| contact.id != message.sender)
                 };
                 Some((message.chat, unknown))
+            }
+            (SyncKind::MessagePart, Took::Done) => {
+                let message = message_files::message_of(&inner.storage, remote.id);
+                Some((message.map_err(err)?.chat, false))
             }
             (SyncKind::ChatState, Took::Done | Took::Revived) => {
                 let state = inner.storage.sync_chat_state(remote.id).map_err(err)?;
@@ -852,6 +1020,16 @@ impl Store for AppStore {
         Ok(took)
     }
 
+    /// Now it is known which messages deleted here while they were sent the
+    /// server never had: nothing of them is owed to anybody.
+    fn pulled(&mut self) -> Result<(), StoreError> {
+        let mut inner = self.inner()?;
+        if inner.storage.settle_offers().map_err(err)? {
+            message_files::remove_unnamed(&inner.storage, self.data_dir(), self.user);
+        }
+        Ok(())
+    }
+
     fn changed(
         &mut self,
         limit: usize,
@@ -878,6 +1056,14 @@ impl Store for AppStore {
         }
     }
 
+    fn offer(&mut self, item: &Item) -> Result<bool, StoreError> {
+        if item.kind != KIND_MESSAGE || item.deleted {
+            return Ok(true);
+        }
+        let mut inner = self.inner()?;
+        inner.storage.note_message_offered(item.id).map_err(err)
+    }
+
     fn accepted(
         &mut self,
         kind: &str,
@@ -893,6 +1079,10 @@ impl Store for AppStore {
             Ok(()) => {}
             Err(StorageError::NotFound(_)) => return Ok(()),
             Err(e) => return Err(err(e)),
+        }
+        if matches!(kind, SyncKind::Message | SyncKind::MessagePart) {
+            message_files::note_present(&mut inner.storage, id, files).map_err(err)?;
+            return self.release_sent(&mut inner.storage, false);
         }
         for file in files {
             let Some(sha256) = core_sync::items::sha_from_hex(&file.sha256) else {
@@ -925,14 +1115,17 @@ impl Store for AppStore {
         let mut refused_in = None;
         let stored = match kind {
             // In its own row, shown at the message.
-            SyncKind::Message => {
-                let stored = inner.storage.set_message_problem(id, rev, why);
-                if stored.is_ok() {
-                    refused_in = inner.storage.sync_message(id).ok().map(|m| m.chat);
-                }
+            SyncKind::Message | SyncKind::MessagePart => {
+                // Before: a part of a deleted message goes with its refusal.
+                let message = message_files::message_of(&inner.storage, id).ok();
+                refused_in = message.map(|message| message.chat);
+                let stored = match kind {
+                    SyncKind::Message => inner.storage.set_message_problem(id, rev, why),
+                    _ => inner.storage.set_message_part_problem(id, rev, why),
+                };
+                self.release_sent(&mut inner.storage, true)?;
                 stored
             }
-            SyncKind::MessagePart => inner.storage.set_message_part_problem(id, rev, why),
             // Goes up again with the next round, once the clock is right.
             SyncKind::ChatState if why == reason::CLOCK_AHEAD => {
                 inner.storage.restamp_chat_state(id, rev, now_ms())
@@ -952,8 +1145,7 @@ impl Store for AppStore {
     fn uploads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
         let mut inner = self.inner()?;
         let rows = inner.storage.sync_uploads().map_err(err)?;
-        let mut seen = HashSet::new();
-        let mut jobs = Vec::new();
+        let mut jobs = Jobs::default();
         for row in rows {
             if skip.contains(&row.sha256) {
                 continue;
@@ -974,19 +1166,37 @@ impl Store for AppStore {
                 }
                 continue;
             }
-            if seen.insert(row.sha256) {
-                jobs.push(FileJob {
+            jobs.add(FileJob {
+                sha256: row.sha256,
+                size: row.size,
+                large: row.role == ROLE_FILE,
+                force: false,
+            });
+        }
+        for row in inner.storage.message_uploads().map_err(err)? {
+            // None is stored that is larger than any server takes.
+            if !skip.contains(&row.sha256) && row.size <= self.max_file_bytes {
+                jobs.add(FileJob {
                     sha256: row.sha256,
                     size: row.size,
-                    large: row.role == ROLE_FILE,
+                    large: row.large,
                     force: false,
                 });
             }
         }
-        Ok(jobs)
+        Ok(jobs.list)
     }
 
     fn open_file(&mut self, sha256: &[u8; 32]) -> Result<Box<dyn ReadSeek>, StoreError> {
+        // First that of a message, which never changes.
+        let of_messages = self.inner()?.storage.message_files_by_sha(sha256);
+        let mut of_messages = of_messages.map_err(err)?.into_iter();
+        if of_messages.any(|row| row.held && !row.failed) {
+            let path = message_files::path(self.data_dir(), self.user, sha256);
+            if let Ok(file) = File::open(path) {
+                return Ok(Box::new(file));
+            }
+        }
         for row in self.rows(sha256, true)? {
             if row.role == ROLE_POINTS {
                 // Encoded anew; if the points changed, the round finds the
@@ -1043,10 +1253,20 @@ impl Store for AppStore {
                     .map_err(err)?;
             }
         }
-        Ok(())
+        for row in inner.storage.message_files_by_sha(sha256).map_err(err)? {
+            if !row.at_server {
+                let there = MessageFile {
+                    at_server: true,
+                    ..row
+                };
+                message_files::put(&mut inner.storage, &there).map_err(err)?;
+            }
+        }
+        self.release_sent(&mut inner.storage, false)
     }
 
     fn upload_failed(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
+        self.check_message_files(sha256)?;
         let mut inner = self.inner()?;
         let rows = inner.storage.sync_files_by_sha(sha256).map_err(err)?;
         // Both or neither: a row gone without a change would never be hashed again.
@@ -1066,8 +1286,7 @@ impl Store for AppStore {
 
     fn downloads(&mut self, skip: &HashSet<[u8; 32]>) -> Result<Vec<FileJob>, StoreError> {
         let mut inner = self.inner()?;
-        let mut jobs: Vec<FileJob> = Vec::new();
-        let mut index: HashMap<[u8; 32], usize> = HashMap::new();
+        let mut jobs = Jobs::default();
         for row in inner.storage.sync_downloads().map_err(err)? {
             // Files of deleted entries come back with their entry.
             if skip.contains(&row.sha256) || !Self::alive(&inner.storage, &row).map_err(err)? {
@@ -1083,20 +1302,33 @@ impl Store for AppStore {
                 inner.storage.put_sync_file(&failed).map_err(err)?;
                 continue;
             }
-            match index.get(&row.sha256) {
-                Some(&at) => jobs[at].force |= row.wanted >= 2,
-                None => {
-                    index.insert(row.sha256, jobs.len());
-                    jobs.push(FileJob {
-                        sha256: row.sha256,
-                        size: row.size,
-                        large: row.role == ROLE_FILE,
-                        force: row.wanted >= 2,
-                    });
-                }
-            }
+            jobs.add(FileJob {
+                sha256: row.sha256,
+                size: row.size,
+                large: row.role == ROLE_FILE,
+                force: row.wanted >= 2,
+            });
         }
-        Ok(jobs)
+        for row in inner.storage.message_downloads().map_err(err)? {
+            if skip.contains(&row.sha256) {
+                continue;
+            }
+            if row.role == ROLE_PLAN && row.size > route::MAX_PLAN_FILE_BYTES {
+                let failed = MessageFile {
+                    failed: true,
+                    ..row
+                };
+                message_files::put(&mut inner.storage, &failed).map_err(err)?;
+                continue;
+            }
+            jobs.add(FileJob {
+                sha256: row.sha256,
+                size: row.size,
+                large: row.large,
+                force: row.wanted >= 2,
+            });
+        }
+        Ok(jobs.list)
     }
 
     fn part_path(&mut self, sha256: &[u8; 32]) -> Result<PathBuf, StoreError> {
@@ -1107,6 +1339,8 @@ impl Store for AppStore {
 
     fn downloaded(&mut self, sha256: &[u8; 32]) -> Result<(), StoreError> {
         let part = self.part_path(sha256)?;
+        // First, as a medium takes the part itself.
+        self.message_file_arrived(sha256, &part)?;
         let rows = self.rows(sha256, false)?;
         let (igc, rows): (Vec<SyncFile>, Vec<SyncFile>) =
             rows.into_iter().partition(|row| row.role == ROLE_IGC);
@@ -1151,6 +1385,9 @@ impl Store for AppStore {
                 }
             }
         }
+        let rows = self.inner()?.storage.message_files_by_sha(sha256);
+        let rows = rows.map_err(err)?.into_iter();
+        self.message_files_failed(rows.filter(|row| !row.held && !row.failed).collect())?;
         let part = self.part_path(sha256)?;
         let _ = std::fs::remove_file(part);
         Ok(())

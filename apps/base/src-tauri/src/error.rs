@@ -94,7 +94,9 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PackListUnreadable
         | AppError::NotFetchedYet
         | AppError::MessageText
-        | AppError::NoSuchContact => e.code(),
+        | AppError::NoSuchContact
+        | AppError::AttachmentTooLarge
+        | AppError::AttachmentNotHere => e.code(),
     }
 }
 

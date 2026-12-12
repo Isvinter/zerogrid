@@ -3,7 +3,8 @@
 //! with the server of the account: the store a round of `core_sync` works on
 //! (`store.rs`; routes in `route.rs`, recordings in `recording.rs`, the
 //! flight log in `flight.rs`, gear, modules and lists in `pack.rs`, messages,
-//! read marks and contacts in `message.rs`), the
+//! their parts, read marks and contacts in `message.rs`, the files of messages
+//! in `message_files.rs`), the
 //! thread that runs the rounds by itself (`runner.rs`), the thread that keeps
 //! a request open at the server and asks for a round when something new
 //! arrives there (`watch.rs`), what the app tells of it (`status.rs`), and
@@ -13,6 +14,7 @@ mod entry;
 mod files;
 mod flight;
 mod message;
+pub(crate) mod message_files;
 mod pack;
 mod recording;
 mod remove;
@@ -41,7 +43,10 @@ use core_sync::sync_client::SyncClient;
 use core_sync::wire::AppKind;
 use uuid::Uuid;
 
+pub(crate) use entry::media_data;
+pub(crate) use files::{safe_ext, track_points};
 pub(crate) use message::ChatMemo;
+pub(crate) use route::route_plan_file;
 pub(crate) use runner::Runner;
 pub use runner::SyncTiming;
 use runner::{Outcome, Then};
@@ -54,8 +59,9 @@ use crate::app::{Shared, now_ms};
 use crate::{App, AppError};
 
 /// What this version synchronises: 1 tours, 2 also routes, 3 also flights,
-/// 4 also gear, packing modules and lists, 5 also messages.
-pub(crate) const SYNC_LEVEL: u32 = 5;
+/// 4 also gear, packing modules and lists, 5 also messages, 6 also their
+/// attachments.
+pub(crate) const SYNC_LEVEL: u32 = 6;
 
 /// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
 const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
@@ -279,7 +285,7 @@ fn round_once(shared: &Arc<Shared>, cancel: &AtomicBool, unmetered: bool) -> Out
     let result = SyncClient::new(&ready.server, &ready.token)
         .map_err(RoundError::from)
         .and_then(|client| {
-            contacts = message::before_round(shared, user, &client, &mut store, None);
+            contacts = message::before_round(shared, user, &client, &mut store, None, None);
             run_round(&client, &mut store, policy, cancel, &mut progress)
         });
     // Also after a round that failed later on.
@@ -432,6 +438,19 @@ pub(crate) fn round_by_hand(
     max_file_bytes: u64,
     delivers: Option<bool>,
 ) -> Result<Report, RoundError> {
+    round_by_hand_to(app, user, policy, max_file_bytes, delivers, None)
+}
+
+/// Like [`round_by_hand`]; `attachments`, if given, says whether the server
+/// takes messages with attachments instead of asking it.
+pub(crate) fn round_by_hand_to(
+    app: &App,
+    user: Uuid,
+    policy: Policy,
+    max_file_bytes: u64,
+    delivers: Option<bool>,
+    attachments: Option<bool>,
+) -> Result<Report, RoundError> {
     let (row, kind) = {
         let inner = app.shared.inner();
         (inner.storage.account(user), inner.account_state.kind())
@@ -448,7 +467,14 @@ pub(crate) fn round_by_hand(
         store = store.with_flights();
     }
     store.before_round()?;
-    message::before_round(&app.shared, user, &client, &mut store, delivers);
+    message::before_round(
+        &app.shared,
+        user,
+        &client,
+        &mut store,
+        delivers,
+        attachments,
+    );
     let cancel = AtomicBool::new(false);
     let report = run_round(&client, &mut store, policy, &cancel, &mut |_| {});
     // Settled as by the runner, also after a round that failed later on.

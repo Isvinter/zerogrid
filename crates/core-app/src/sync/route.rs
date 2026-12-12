@@ -21,7 +21,7 @@ use super::store::MISSING_FILE;
 use crate::routes::check_plan;
 
 /// The plan file of a route as it is stored; `None` while its plan is not here.
-pub(super) fn route_plan_file(
+pub(crate) fn route_plan_file(
     storage: &Storage,
     route: Uuid,
 ) -> Result<Option<Vec<u8>>, StorageError> {
@@ -60,7 +60,7 @@ pub(super) fn draft_route(
             distance_m: route.distance_m,
             ascent_m: route.ascent_m,
             created_at_ms: route.created_at_ms,
-            taken_from: None,
+            taken_from: route.taken_from,
         };
         item.data = serde_json::to_value(data).map_err(|e| StorageError::Corrupt(e.to_string()))?;
         item.files.push(plan);
@@ -127,8 +127,7 @@ pub(super) fn take_route(
             updated_at_ms: remote.updated_at_ms,
             deleted: false,
             has_plan: false,
-            // Not read yet: the origin here stays.
-            taken_from: None,
+            taken_from: data.taken_from,
         };
         (route, Some(plan))
     };

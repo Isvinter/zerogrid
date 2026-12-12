@@ -430,8 +430,8 @@ impl Storage {
     /// the server, where it turned out not to have them. Only after a complete
     /// pull and before anything is offered again: a message the server has
     /// came with that pull, and [`Storage::note_message_at_server`] raised
-    /// its `server_rev` above 0.
-    pub fn settle_offers(&mut self) -> Result<(), StorageError> {
+    /// its `server_rev` above 0. Returns whether a file row went.
+    pub fn settle_offers(&mut self) -> Result<bool, StorageError> {
         let owner = self.scope.sync_owner()?;
         let tx = atomic(&mut self.conn)?;
         tx.execute(
@@ -440,9 +440,9 @@ impl Storage {
              AND offered <> 0 AND server_rev = 0",
             [owner],
         )?;
-        drop_attachments(&tx, owner)?;
+        let dropped = drop_attachments(&tx, owner)?;
         tx.commit()?;
-        Ok(())
+        Ok(dropped)
     }
 
     /// Remembers that the server refused the scope's owner's copy of a

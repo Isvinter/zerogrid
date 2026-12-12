@@ -1,4 +1,4 @@
-//! Messages and read marks between the storage and the server: the entry of
+//! Messages, their parts and read marks between the storage and the server: the entry of
 //! a changed one (`Store::changed`) and the server's state written into its
 //! row (`Store::take`); and what a round of an account does for them before
 //! it starts: whether its server delivers messages, and its contacts.
@@ -9,23 +9,34 @@
 //! comes (it brings the server's time), but never over a deletion here that
 //! is not at the server yet. A read mark is an entry like any other: the
 //! later change wins, and the storage never lowers it.
+//!
+//! The photos and notes of a tour in a message are its parts, entries of
+//! their own that go up once the message is at the server, and never change
+//! either. For the files of both see `message_files.rs`.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use core_storage::{
     PutSynced, Scope, Storage, StorageError, SyncChatState, SyncKind, SyncMark, SyncMessage,
+    SyncMessagePart,
 };
 use core_sync::chat::chat_state_id;
-use core_sync::content::{CHAT_STATE_FORMAT, ChatStateData, MESSAGE_TEXT_FORMAT, MessageData};
-use core_sync::items::{Item, KIND_CHAT_STATE, KIND_MESSAGE, reason};
+use core_sync::content::{
+    CHAT_STATE_FORMAT, ChatStateData, MESSAGE_FORMAT, MESSAGE_PART_FORMAT, MESSAGE_TEXT_FORMAT,
+    MediaData, MessageData,
+};
+use core_sync::items::{Item, KIND_CHAT_STATE, KIND_MESSAGE, KIND_MESSAGE_PART, ROLE_FILE, reason};
 use core_sync::store::{LocalItem, Took};
 use core_sync::sync_client::SyncClient;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::entry::{Context, Draft, Taken, not_taken, skipped_if_refused, took};
+use super::entry::{Context, Draft, Taken, atomically, not_taken, skipped_if_refused, took};
+use super::files::file_ref;
+use super::message_files::{note_present, take as take_file, take_of_message};
 use super::store::AppStore;
 use crate::app::Shared;
 
@@ -52,7 +63,8 @@ fn item(kind: &str, id: Uuid, updated_at_ms: i64, deleted: bool, format: u32) ->
 
 /// The entry of a changed message as it goes to the server. A live one
 /// carries its time of writing as its time, without the server's time; a
-/// deleted one only the time of its deletion. Stored text of an attachment
+/// deleted one only the time of its deletion. With an attachment it has the
+/// newer format and names its file. Stored text of an attachment
 /// that is no JSON cannot be sent: the message gets a problem at its `rev`
 /// and is left out until it changes again ([`StorageError::NotFound`]).
 pub(super) fn draft_message(
@@ -78,6 +90,15 @@ pub(super) fn draft_message(
             }
         };
         item.updated_at_ms = message.sent_at_ms;
+        if attachment.is_some() {
+            item.format = MESSAGE_FORMAT;
+            // Its own; those of its parts go with them.
+            let files = storage.message_files_of(id)?.into_iter();
+            item.files = files
+                .filter(|file| file.item == id)
+                .map(|file| file_ref(&file.role, &file.sha256, file.size))
+                .collect();
+        }
         let data = MessageData {
             chat: message.chat,
             from: message.sender,
@@ -89,6 +110,40 @@ pub(super) fn draft_message(
         };
         item.data = serde_json::to_value(data).map_err(corrupt)?;
     }
+    Ok(Draft::Ready(LocalItem {
+        item,
+        rev: mark.rev,
+    }))
+}
+
+/// The entry of a part of a message as it goes to the server, also of one
+/// deleted here since. What cannot be read is left out as a message is.
+pub(super) fn draft_message_part(
+    storage: &mut Storage,
+    id: Uuid,
+    mark: SyncMark,
+) -> Result<Draft, StorageError> {
+    let part = storage.sync_message_part(id)?;
+    let Ok(data) = serde_json::from_str(&part.data_json) else {
+        storage.set_message_part_problem(id, mark.rev, reason::INVALID)?;
+        return Err(StorageError::NotFound(id));
+    };
+    let file = storage.message_file(id, ROLE_FILE)?;
+    let item = Item {
+        parent: Some(part.message),
+        data,
+        files: file
+            .iter()
+            .map(|file| file_ref(&file.role, &file.sha256, file.size))
+            .collect(),
+        ..item(
+            KIND_MESSAGE_PART,
+            id,
+            part.updated_at_ms,
+            false,
+            MESSAGE_PART_FORMAT,
+        )
+    };
     Ok(Draft::Ready(LocalItem {
         item,
         rev: mark.rev,
@@ -175,7 +230,7 @@ fn message_of(remote: &Item) -> Option<SyncMessage> {
 /// ([`keeps_deletion`]).
 pub(super) fn take_message(
     storage: &mut Storage,
-    _cx: &Context<'_>,
+    cx: &Context<'_>,
     remote: &Item,
     mark: Option<SyncMark>,
 ) -> Result<Taken, StorageError> {
@@ -196,8 +251,48 @@ pub(super) fn take_message(
             None => return not_taken(storage, SyncKind::Message, remote.id, mark),
         }
     };
-    let put = storage.put_server_message(&message, mark.map(|m| m.rev));
+    let put = atomically(storage, |storage| {
+        let put = storage.put_server_message(&message, mark.map(|m| m.rev))?;
+        if put != PutSynced::Changed && !remote.deleted {
+            let json = message.attachment_json.as_deref();
+            take_of_message(storage, message.id, json, &remote.files, cx.fetch_all)?;
+        }
+        Ok(put)
+    });
     taken(storage, SyncKind::Message, remote, mark, put)
+}
+
+/// Takes the server's state of a part of a message whose `rev` here is
+/// `seen`, checked by the caller. Of a message deleted here nothing is taken;
+/// but an own part on its way counts as sent then, as the server has it.
+pub(super) fn take_message_part(
+    storage: &mut Storage,
+    cx: &Context<'_>,
+    remote: &Item,
+    mark: Option<SyncMark>,
+) -> Result<Taken, StorageError> {
+    let data = serde_json::from_value::<MediaData>(remote.data.clone());
+    let (Some(message), Ok(_), false) = (remote.parent, data, remote.deleted) else {
+        return not_taken(storage, SyncKind::MessagePart, remote.id, mark);
+    };
+    let part = SyncMessagePart {
+        id: remote.id,
+        message,
+        data_json: serde_json::to_string(&remote.data).map_err(corrupt)?,
+        updated_at_ms: remote.updated_at_ms,
+    };
+    let put = atomically(storage, |storage| {
+        let put = storage.put_server_message_part(&part, mark.map(|m| m.rev))?;
+        if put != PutSynced::Changed {
+            let files = &remote.files;
+            take_file(storage, part.id, ROLE_FILE, files, cx.fetch_all, true)?;
+        }
+        Ok(put)
+    });
+    if matches!(put, Err(StorageError::NotFound(_))) && mark.is_some() {
+        note_present(storage, part.id, &remote.files)?;
+    }
+    taken(storage, SyncKind::MessagePart, remote, mark, put)
 }
 
 /// Takes the server's state of a read mark whose `rev` here is `seen`,
@@ -240,6 +335,10 @@ pub(crate) struct ChatMemo {
 struct Learnt {
     /// Its server said it delivers messages.
     delivers: bool,
+    /// Its server said it takes messages with attachments.
+    attachments: bool,
+    /// What a crash left of the files of its messages was removed.
+    swept: bool,
     /// When its contacts were last fetched.
     contacts_at: Option<Instant>,
     /// A round took a message of someone not among its contacts since.
@@ -263,6 +362,24 @@ impl ChatMemo {
             self.with(user, |learnt| learnt.delivers = true);
         }
         delivers
+    }
+
+    /// Like [`ChatMemo::server_delivers`], for messages with attachments.
+    fn server_takes_attachments(&self, user: Uuid, ask: impl FnOnce() -> bool) -> bool {
+        if self.with(user, |learnt| learnt.attachments) {
+            return true;
+        }
+        let takes = ask();
+        if takes {
+            self.with(user, |learnt| learnt.attachments = true);
+        }
+        takes
+    }
+
+    /// Whether the files of the messages of `user` were looked through in
+    /// this program run; from now on they were.
+    fn swept(&self, user: Uuid) -> bool {
+        self.with(user, |learnt| std::mem::replace(&mut learnt.swept, true))
     }
 
     /// Whether the contacts of `user` are to be fetched before a round at
@@ -290,9 +407,10 @@ impl ChatMemo {
     }
 }
 
-/// Before a round of `user` with `client`: tells `store` whether messages
-/// go to this server (`delivers`, if given, instead of asking it), and
-/// fetches the contacts of the account if they are due. Nothing here stops
+/// Before a round of `user` with `client`: removes what a crash left of the
+/// files of messages (once in a program run), tells `store` whether messages
+/// go to this server, and whether those with attachments do (`delivers` and
+/// `attachments`, if given, instead of asking it), and fetches the contacts of the account if they are due. Nothing here stops
 /// the round. Returns whether the contacts changed.
 pub(super) fn before_round(
     shared: &Shared,
@@ -300,13 +418,24 @@ pub(super) fn before_round(
     client: &SyncClient,
     store: &mut AppStore,
     delivers: Option<bool>,
+    attachments: Option<bool>,
 ) -> bool {
+    if !shared.chats.swept(user) {
+        store.sweep_message_files();
+    }
+    // Asked at most once, and only for what it has not said yet.
+    let status = OnceCell::new();
+    let status = || status.get_or_init(|| client.status().ok()).as_ref();
     let delivers = delivers.unwrap_or_else(|| {
-        shared
-            .chats
-            .server_delivers(user, || client.status().is_ok_and(|status| status.messages))
+        let ask = || status().is_some_and(|status| status.messages);
+        shared.chats.server_delivers(user, ask)
     });
-    store.set_messages(delivers);
+    let attachments = delivers
+        && attachments.unwrap_or_else(|| {
+            let ask = || status().is_some_and(|status| status.attachments);
+            shared.chats.server_takes_attachments(user, ask)
+        });
+    store.set_messages(delivers, attachments);
     if !delivers {
         return false;
     }

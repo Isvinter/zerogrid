@@ -146,6 +146,13 @@ pub enum AppError {
     /// Messages go only to a contact the server lists; nothing was stored.
     #[error("no such contact")]
     NoSuchContact,
+    /// Larger than any server takes; nothing was stored.
+    #[error("the file is too large to be sent")]
+    AttachmentTooLarge,
+    /// The points of a tour or the plan of a route, its own or one in a
+    /// message, are not on this device yet.
+    #[error("what is to be sent or shown is not on this device yet")]
+    AttachmentNotHere,
 }
 
 impl AppError {
@@ -218,6 +225,8 @@ impl AppError {
             AppError::PackListUnreadable => "pack_list_unreadable",
             AppError::MessageText => "message_text",
             AppError::NoSuchContact => "no_such_contact",
+            AppError::AttachmentTooLarge => "attachment_too_large",
+            AppError::AttachmentNotHere => "attachment_not_here",
         }
     }
 }

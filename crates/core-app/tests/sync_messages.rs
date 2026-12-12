@@ -109,6 +109,7 @@ fn a_message_arrives() {
             peer: alex,
             name: "Alex".into(),
             last_text: "Hallo Kim".into(),
+            last_attachment: None,
             last_at_ms: mine[0].sent_at_ms,
             last_from_me: false,
             unread: 1,
@@ -600,7 +601,7 @@ fn what_existed_before_level_five() {
     assert_eq!(ids(&world.b, kim.user), [hello]);
     assert_eq!(unread(&world.b), 1);
     let account = world.b_storage().account(alex).unwrap().unwrap();
-    assert_eq!(account.sync_level, 5);
+    assert_eq!(account.sync_level, 6);
     assert_eq!(world.b.list_tracks().unwrap().len(), 1);
     assert_eq!(world.round(&world.b), quiet());
 }

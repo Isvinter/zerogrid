@@ -102,6 +102,7 @@ pub fn run_round(
     if pull(client, store, since, cancel, &mut report)? {
         pull_all_again(client, store, cancel, &mut report)?;
     }
+    store.pulled()?;
 
     check(cancel)?;
     progress(Progress::Pushing);
@@ -238,9 +239,18 @@ fn push(
         }
         for part in by_size(&batch) {
             check(cancel)?;
-            let items: Vec<Item> = part.iter().map(|local| local.item.clone()).collect();
+            let mut sent = Vec::with_capacity(part.len());
+            for local in part {
+                if store.offer(&local.item)? {
+                    sent.push(local);
+                }
+            }
+            if sent.is_empty() {
+                continue;
+            }
+            let items: Vec<Item> = sent.iter().map(|local| local.item.clone()).collect();
             let outcomes = client.push(&items)?;
-            for (local, outcome) in part.iter().zip(outcomes) {
+            for (local, outcome) in sent.into_iter().zip(outcomes) {
                 revived |= settle(store, local, outcome, report)? == Some(Took::Revived);
             }
         }

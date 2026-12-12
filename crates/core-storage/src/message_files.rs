@@ -13,6 +13,8 @@
 //! recipient is owed it, until [`Storage::release_sent`] finds it sent or
 //! [`Storage::settle_offers`] finds that the server never had the message.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
@@ -139,13 +141,15 @@ pub(crate) fn file_counts(scope: Scope) -> FileCounts {
 /// Removes the parts and file rows of the deleted messages of `owner`, but
 /// not what the recipient is still owed: of a message `owner` sent and the
 /// server accepted or may have accepted, the files here that are not at the server, and the parts
-/// not sent yet or with such a file. What the server refused and what failed
-/// cannot be sent any more and goes too.
-pub(crate) fn drop_attachments(conn: &Connection, owner: Uuid) -> Result<(), StorageError> {
+/// not sent yet or with such a file. A part not sent yet keeps its file row
+/// wherever the file is, as it goes up naming it. What the server refused and
+/// what failed cannot be sent any more and goes too. Returns whether a file
+/// row went: its file may be named by nothing any more.
+pub(crate) fn drop_attachments(conn: &Connection, owner: Uuid) -> Result<bool, StorageError> {
     let deleted = "SELECT id FROM messages WHERE owner = ?1 AND deleted_at IS NOT NULL";
     let owed = format!("{deleted} AND sender = ?1 AND (server_rev > 0 OR offered <> 0)");
     // The files first: a part stays as long as one of its files does.
-    conn.execute(
+    let files = conn.execute(
         &format!(
             "DELETE FROM message_files WHERE owner = ?1
              AND (item IN ({deleted}) OR item IN
@@ -153,7 +157,10 @@ pub(crate) fn drop_attachments(conn: &Connection, owner: Uuid) -> Result<(), Sto
              AND NOT (held <> 0 AND at_server = 0 AND failed = 0
                  AND (item IN ({owed}) OR item IN
                      (SELECT id FROM message_parts WHERE owner = ?1 AND message IN ({owed})
-                      AND (server_rev > 0 OR problem_rev IS NOT rev))))"
+                      AND (server_rev > 0 OR problem_rev IS NOT rev))))
+             AND item NOT IN
+                 (SELECT id FROM message_parts WHERE owner = ?1 AND message IN ({owed})
+                  AND rev > server_rev AND problem_rev IS NOT rev)"
         ),
         [owner],
     )?;
@@ -166,7 +173,7 @@ pub(crate) fn drop_attachments(conn: &Connection, owner: Uuid) -> Result<(), Sto
         ),
         [owner],
     )?;
-    Ok(())
+    Ok(files > 0)
 }
 
 impl Storage {
@@ -215,6 +222,23 @@ impl Storage {
         self.message_files_where("sha256 = ?1", params![sha256.as_slice()])
     }
 
+    /// The files of a message of the scope's owner and of its parts, also
+    /// what is still kept of a deleted one.
+    pub fn message_files_of(&self, message: Uuid) -> Result<Vec<MessageFile>, StorageError> {
+        self.message_files_where(
+            "(item = ?1 OR item IN (SELECT p.id FROM message_parts p
+                 WHERE p.owner = message_files.owner AND p.message = ?1))",
+            params![message],
+        )
+    }
+
+    /// The contents of all files the messages of the scope's owner and their
+    /// parts name.
+    pub fn message_file_shas(&self) -> Result<HashSet<[u8; 32]>, StorageError> {
+        let files = self.message_files_where("1", [])?;
+        Ok(files.into_iter().map(|file| file.sha256).collect())
+    }
+
     /// Files this device holds and the server lacks that did not fail, of
     /// messages and parts the server has; also of those deleted here that are still owed.
     pub fn message_uploads(&self) -> Result<Vec<MessageFile>, StorageError> {
@@ -258,11 +282,12 @@ impl Storage {
 
     /// Removes what a deletion of the scope's owner left of messages it sent
     /// (see the module) and what has been sent since, or can no longer be.
-    pub fn release_sent(&mut self) -> Result<(), StorageError> {
+    /// Returns whether a file row went.
+    pub fn release_sent(&mut self) -> Result<bool, StorageError> {
         let owner = self.scope.sync_owner()?;
         let tx = atomic(&mut self.conn)?;
-        drop_attachments(&tx, owner)?;
+        let dropped = drop_attachments(&tx, owner)?;
         tx.commit()?;
-        Ok(())
+        Ok(dropped)
     }
 }
