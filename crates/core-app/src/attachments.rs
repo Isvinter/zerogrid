@@ -560,7 +560,9 @@ const LOOK_AHEAD: u32 = 8;
 
 /// The id the account `me` has or would have what `message` carries under,
 /// and whether it lives here: the copy that lives here, else the first id
-/// after the last one known here as deleted. A copy deleted on another
+/// after the last one known here as deleted that no message or part has. The
+/// server keeps an id for one entry only, and a sender can work these ids
+/// out: a copy under the id of a message would never get there. A copy deleted on another
 /// device before this one ever had it is not known here, so some unknown ids
 /// are looked past for one that is.
 pub(crate) fn own_copy(
@@ -574,12 +576,24 @@ pub(crate) fn own_copy(
     while attempt < free + LOOK_AHEAD {
         match presence(storage, id(attempt))? {
             Presence::Live => return Ok((id(attempt), true)),
+            Presence::Absent if attempt == free && is_of_message(storage, id(attempt))? => {
+                free = attempt + 1;
+            }
             Presence::Absent => {}
             Presence::Deleted => free = attempt + 1,
         }
         attempt += 1;
     }
     Ok((id(free), false))
+}
+
+/// Whether a message here, also a deleted one, or a part has this id.
+fn is_of_message(storage: &Storage, id: Uuid) -> Result<bool, StorageError> {
+    match message_files::message_of(storage, id) {
+        Ok(_) => Ok(true),
+        Err(StorageError::NotFound(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// The own entry made from what `message` of another carries, if it lives here.

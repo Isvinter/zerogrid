@@ -15,7 +15,7 @@ use core_app::{App, AppError, AttachmentFile, AttachmentView, MediaInput, TakenK
 use core_stats::{Metric, Query};
 use core_storage::{MediaKind, MediaRecord, MediaSource, Storage};
 use core_sync::chat::taken_id;
-use core_sync::items::{sha_from_hex, sha_hex};
+use core_sync::items::{PushOutcome, sha_from_hex, sha_hex};
 use core_sync::points::{decode_points, encode_points};
 use core_track::{Activity, SegmentReason, TrackPoint};
 use uuid::Uuid;
@@ -446,6 +446,54 @@ fn a_deleted_copy_can_be_taken_again() {
         assert_eq!(taken(&kim.one, alex, with_route), None);
         assert!(tracks(&kim.one).is_empty());
     }
+}
+
+/// A sender can work out the id of the copy. The server keeps each id for one
+/// entry only: a copy under the id of a message would never get there.
+#[test]
+fn a_copy_never_has_the_id_of_a_message() {
+    let (world, kim) = chat("take-used-id");
+    let alex = world.user;
+    let track = tour(&world.b);
+    add_note(&world.b, track, "Pause");
+    let message = sent(&world, &kim, track);
+    let route = save_route(&world.b, "Zum See");
+    let with_route = world.b.send_route(kim.user, route, "").unwrap();
+    world.round(&world.b);
+    let text = world.b.send_message(kim.user, "Hallo").unwrap();
+    world.round(&world.b);
+    let resend = |of: Uuid, id: Uuid| {
+        let mut item = world.server_item(of).unwrap();
+        item.id = id;
+        if let Some(data) = item.data.as_object_mut() {
+            data.remove("server_at_ms");
+        }
+        let outcomes = world.client().push(&[item]).unwrap();
+        assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+    };
+    // Those of the tour: a message, a part, and a message kim deletes.
+    let tour_id = |n| taken_id(kim.user, message, message, n);
+    let items = world.server_items();
+    let part = items.iter().find(|i| i.item.parent == Some(message));
+    resend(text, tour_id(0));
+    resend(part.unwrap().item.id, tour_id(1));
+    resend(text, tour_id(2));
+    resend(text, taken_id(kim.user, with_route, with_route, 0));
+    settle(&world, &kim);
+    kim.one.delete_message(tour_id(2)).unwrap();
+    assert_eq!(taken(&kim.one, alex, message), None);
+
+    let over = kim.one.take_over(message).unwrap();
+    assert_eq!(over.item, tour_id(3));
+    let mine = kim.one.take_over(with_route).unwrap();
+    assert_eq!(mine.item, taken_id(kim.user, with_route, with_route, 1));
+    settle(&world, &kim);
+    for app in [&kim.one, &kim.two] {
+        assert_eq!(tracks(app), [over.item]);
+        assert_eq!(taken(app, alex, message), Some(over.item));
+        assert_eq!(taken(app, alex, with_route), Some(mine.item));
+    }
+    assert!(kim.one.take_over(message).unwrap().existed);
 }
 
 /// The other device hears of everything at once: a copy deleted, which it
