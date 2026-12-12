@@ -78,7 +78,8 @@ final class MessagesUITests: XCTestCase {
         let clear = app.buttons["messages-clear"]
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
         clear.tap()
-        let confirm = app.buttons["messages-clear-confirm"]
+        // iOS 27 nests the button of a confirmation dialog in a second one with the same identifier.
+        let confirm = app.buttons["messages-clear-confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "asked first")
         confirm.tap()
         XCTAssertTrue(app.staticTexts["messages-empty"].waitForExistence(timeout: 5))
