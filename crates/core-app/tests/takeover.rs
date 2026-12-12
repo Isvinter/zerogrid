@@ -525,7 +525,7 @@ fn a_damaged_tour_does_not_stop_the_rounds() {
 }
 
 /// The profile follows the plan, not what the message says of it; without a
-/// name the route gets the one the planner proposes.
+/// name the route is called "Route".
 #[test]
 fn a_route_is_stored_as_saving_does() {
     let (world, kim) = chat("take-route-label");
@@ -534,16 +534,12 @@ fn a_route_is_stored_as_saving_does() {
     world.round(&world.b);
     world.round_of(&kim.one, kim.user);
     let conn = raw(&kim_dir(&world, "one"));
-    for (name, distance_m, stored) in [
-        ("Zum See", 3000.0, "Zum See"),
-        (" ", 12_345.0, "Skitour (manuell) 12,35 km"),
-        ("", 850.4, "Skitour (manuell) 850 m"),
-    ] {
+    for (name, stored) in [("Zum See", "Zum See"), (" ", "Route"), ("", "Route")] {
         conn.execute(
             "UPDATE messages SET attachment_json = json_set(attachment_json,
-                 '$.profile', 'rocket', '$.name', ?1, '$.distance_m', ?2)
+                 '$.profile', 'rocket', '$.name', ?1)
              WHERE attachment_json IS NOT NULL",
-            rusqlite::params![name, distance_m],
+            [name],
         )
         .unwrap();
         let over = kim.one.take_over(message).unwrap();
