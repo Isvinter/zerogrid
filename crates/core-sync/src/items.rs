@@ -14,6 +14,8 @@ pub const KIND_PACK_MODULE: &str = "pack_module";
 pub const KIND_PACK_LIST: &str = "pack_list";
 /// A message between two users; its parent is none.
 pub const KIND_MESSAGE: &str = "message";
+/// One part of a message with an attachment: a photo of a tour sent along.
+pub const KIND_MESSAGE_PART: &str = "message_part";
 /// What one user has read in one chat.
 pub const KIND_CHAT_STATE: &str = "chat_state";
 pub const ROLE_POINTS: &str = "points";

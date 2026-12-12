@@ -60,6 +60,7 @@ pub(super) fn draft_route(
             distance_m: route.distance_m,
             ascent_m: route.ascent_m,
             created_at_ms: route.created_at_ms,
+            taken_from: None,
         };
         item.data = serde_json::to_value(data).map_err(|e| StorageError::Corrupt(e.to_string()))?;
         item.files.push(plan);

@@ -19,7 +19,7 @@ use core_app::{
 use core_location::{Fix, SourceStatus};
 use core_storage::{SyncKind, Unsynced};
 use core_sync::chat::{chat_id, chat_state_id};
-use core_sync::content::{GearData, MESSAGE_FORMAT, MessageData};
+use core_sync::content::{GearData, MESSAGE_TEXT_FORMAT, MessageData};
 use core_sync::items::{Item, KIND_CHAT_STATE, KIND_GEAR, KIND_MESSAGE, PushOutcome};
 use core_sync::sync_client::SyncClient;
 use uuid::Uuid;
@@ -208,7 +208,7 @@ fn a_lost_answer_does_not_double() {
         parent: None,
         updated_at_ms: mine.sent_at_ms,
         deleted: false,
-        format: MESSAGE_FORMAT,
+        format: MESSAGE_TEXT_FORMAT,
         data: serde_json::to_value(data).unwrap(),
         files: Vec::new(),
     };
@@ -851,7 +851,7 @@ fn a_deletion_after_a_lost_answer_reaches_the_other_devices() {
         parent: None,
         updated_at_ms: mine.sent_at_ms,
         deleted: false,
-        format: MESSAGE_FORMAT,
+        format: MESSAGE_TEXT_FORMAT,
         data: serde_json::to_value(data).unwrap(),
         files: Vec::new(),
     };

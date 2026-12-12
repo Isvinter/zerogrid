@@ -125,6 +125,7 @@ fn new_route_at_the_server(world: &World, name: &str, bytes: &[u8]) -> Uuid {
         distance_m: 1234.0,
         ascent_m: None,
         created_at_ms: now_ms(),
+        taken_from: None,
     };
     push(
         world,

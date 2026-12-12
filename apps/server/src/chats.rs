@@ -4,7 +4,7 @@
 //! only delete their own copy.
 
 use core_sync::chat::{chat_id, same_message, text_ok};
-use core_sync::content::{MESSAGE_FORMAT, MessageData};
+use core_sync::content::{MESSAGE_TEXT_FORMAT, MessageData};
 use core_sync::items::{Item, PushOutcome, reason};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -48,7 +48,7 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
         Ok(current) => current,
         Err(refusal) => return Ok((refusal, Vec::new())),
     };
-    if item.parent.is_some() || !item.files.is_empty() || item.format != MESSAGE_FORMAT {
+    if item.parent.is_some() || !item.files.is_empty() || item.format != MESSAGE_TEXT_FORMAT {
         return refused(reason::INVALID);
     }
     if item.deleted {

@@ -103,6 +103,7 @@ fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
                 .collect(),
             // Unreadable stored values are not sent; those of newer rules as stored.
             values: track.values.as_deref().and_then(TrackValues::from_json),
+            taken: None,
         };
         item.data = serde_json::to_value(data).map_err(corrupt)?;
         item.files.push(points_ref(storage, id)?);

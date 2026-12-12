@@ -18,7 +18,7 @@ use core_storage::{
     PutSynced, Scope, Storage, StorageError, SyncChatState, SyncKind, SyncMark, SyncMessage,
 };
 use core_sync::chat::chat_state_id;
-use core_sync::content::{CHAT_STATE_FORMAT, ChatStateData, MESSAGE_FORMAT, MessageData};
+use core_sync::content::{CHAT_STATE_FORMAT, ChatStateData, MESSAGE_TEXT_FORMAT, MessageData};
 use core_sync::items::{Item, KIND_CHAT_STATE, KIND_MESSAGE, reason};
 use core_sync::store::{LocalItem, Took};
 use core_sync::sync_client::SyncClient;
@@ -66,7 +66,7 @@ pub(super) fn draft_message(
         id,
         message.updated_at_ms,
         message.deleted,
-        MESSAGE_FORMAT,
+        MESSAGE_TEXT_FORMAT,
     );
     if !message.deleted {
         let attachment = match message.attachment_json.as_deref().map(serde_json::from_str) {

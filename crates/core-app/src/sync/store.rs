@@ -17,8 +17,8 @@ use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
-    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_FORMAT, PACK_LIST_FORMAT,
-    PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
+    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_TEXT_FORMAT,
+    PACK_LIST_FORMAT, PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
 };
 use core_sync::items::{
     FileRef, KIND_CHAT_STATE, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_MESSAGE, KIND_PACK_LIST,
@@ -722,7 +722,7 @@ impl Store for AppStore {
             SyncKind::Gear => GEAR_FORMAT,
             SyncKind::PackModule => PACK_MODULE_FORMAT,
             SyncKind::PackList => PACK_LIST_FORMAT,
-            SyncKind::Message => MESSAGE_FORMAT,
+            SyncKind::Message => MESSAGE_TEXT_FORMAT,
             SyncKind::ChatState => CHAT_STATE_FORMAT,
         };
         let shared = Arc::clone(&self.shared);

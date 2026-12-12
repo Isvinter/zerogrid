@@ -5,6 +5,8 @@ use core_track::{Activity, RulesVersion, SegmentReason, TourSections, TrackStats
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
+use crate::items::{ROLE_FILE, ROLE_PLAN, ROLE_POINTS};
+
 pub const TRACK_FORMAT: u32 = 1;
 pub const MEDIA_FORMAT: u32 = 1;
 pub const ROUTE_FORMAT: u32 = 1;
@@ -13,7 +15,11 @@ pub const LOGBOOK_FORMAT: u32 = 1;
 pub const GEAR_FORMAT: u32 = 1;
 pub const PACK_MODULE_FORMAT: u32 = 1;
 pub const PACK_LIST_FORMAT: u32 = 1;
-pub const MESSAGE_FORMAT: u32 = 1;
+/// A message without an attachment, which older apps read.
+pub const MESSAGE_TEXT_FORMAT: u32 = 1;
+/// A message that may carry an attachment.
+pub const MESSAGE_FORMAT: u32 = 2;
+pub const MESSAGE_PART_FORMAT: u32 = 1;
 pub const CHAT_STATE_FORMAT: u32 = 1;
 /// Longest message text, in Unicode scalars after `trim`.
 pub const MESSAGE_TEXT_MAX: usize = 4000;
@@ -37,6 +43,18 @@ pub struct TrackData {
     /// cannot be read, which leaves the rest of the tour readable.
     #[serde(default, deserialize_with = "lenient")]
     pub values: Option<TrackValues>,
+    /// Where a tour taken from a message came from; `None` for own tours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<TakenData>,
+}
+
+/// The origin of a tour taken from a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenData {
+    /// Name of the sender, as text.
+    pub from: String,
+    /// Whether the tour counts in statistics and records.
+    pub counts: bool,
 }
 
 /// The values of the sections of a tour as they travel.
@@ -120,6 +138,9 @@ pub struct RouteData {
     pub distance_m: f64,
     pub ascent_m: Option<f64>,
     pub created_at_ms: i64,
+    /// Name of the sender of a route taken from a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,9 +248,123 @@ pub struct MessageData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_at_ms: Option<i64>,
     pub text: String,
-    /// Room for later attachments, kept as stored.
+    /// The attachment as stored, so that types of newer apps stay readable;
+    /// see [`MessageData::known_attachment`].
     #[serde(default)]
     pub attachment: Option<serde_json::Value>,
+}
+
+impl MessageData {
+    /// The attachment, if this build knows its type and it can be read.
+    pub fn known_attachment(&self) -> Option<Attachment> {
+        serde_json::from_value(self.attachment.clone()?).ok()
+    }
+}
+
+/// What a message carries along.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Attachment {
+    /// A picture; its size is the one after rotation, `ext` lower case
+    /// without the dot.
+    Image {
+        width: u32,
+        height: u32,
+        ext: String,
+    },
+    Point {
+        lat: f64,
+        lon: f64,
+        name: String,
+        address: Option<String>,
+    },
+    Route {
+        name: String,
+        profile: String,
+        distance_m: f64,
+        ascent_m: Option<f64>,
+    },
+    Tour {
+        name: Option<String>,
+        activity: Activity,
+        started_at_ms: Option<i64>,
+        ended_at_ms: Option<i64>,
+        stats: Option<TrackStats>,
+        sections: Vec<SectionData>,
+        #[serde(default, deserialize_with = "lenient")]
+        values: Option<TrackValues>,
+        /// Number of `message_part` items (photos) that belong to it.
+        parts: u32,
+    },
+}
+
+const NAME_MAX: usize = 200;
+const ADDRESS_MAX: usize = 300;
+const EXT_MAX: usize = 8;
+
+impl Attachment {
+    /// The `type` as it travels.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Attachment::Image { .. } => "image",
+            Attachment::Point { .. } => "point",
+            Attachment::Route { .. } => "route",
+            Attachment::Tour { .. } => "tour",
+        }
+    }
+
+    /// The role of the file of the message, `None` if it has none.
+    pub fn role(&self) -> Option<&'static str> {
+        match self {
+            Attachment::Image { .. } => Some(ROLE_FILE),
+            Attachment::Route { .. } => Some(ROLE_PLAN),
+            Attachment::Tour { .. } => Some(ROLE_POINTS),
+            Attachment::Point { .. } => None,
+        }
+    }
+
+    /// Whether the values are in range; the server refuses what is not.
+    pub fn valid(&self) -> bool {
+        match self {
+            Attachment::Image { width, height, ext } => {
+                *width > 0
+                    && *height > 0
+                    && (1..=EXT_MAX).contains(&ext.len())
+                    && ext
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            }
+            Attachment::Point {
+                lat,
+                lon,
+                name,
+                address,
+            } => {
+                lat.is_finite()
+                    && lon.is_finite()
+                    && lat.abs() <= 90.0
+                    && lon.abs() <= 180.0
+                    && name.chars().count() <= NAME_MAX
+                    && address
+                        .as_ref()
+                        .is_none_or(|a| a.chars().count() <= ADDRESS_MAX)
+            }
+            Attachment::Route {
+                name,
+                distance_m,
+                ascent_m,
+                ..
+            } => {
+                distance_m.is_finite()
+                    && ascent_m.is_none_or(f64::is_finite)
+                    && name.chars().count() <= NAME_MAX
+            }
+            Attachment::Tour { name, activity, .. } => {
+                *activity != Activity::Flight
+                    && name.as_ref().is_none_or(|n| n.chars().count() <= NAME_MAX)
+            }
+        }
+    }
 }
 
 /// How far a user has read one chat; kind `chat_state`.
@@ -285,6 +420,7 @@ mod tests {
                     max_ele_m: Some(512.0),
                 }],
             })),
+            taken: None,
         }
     }
 
@@ -311,6 +447,7 @@ mod tests {
             distance_m: 0.1 + 0.2,
             ascent_m: None,
             created_at_ms: 1_700_000_000_000,
+            taken_from: None,
         }
     }
 
@@ -602,5 +739,151 @@ mod tests {
         value["server_at_ms"] = serde_json::json!(5);
         let back: MessageData = serde_json::from_value(value).unwrap();
         assert_eq!(back.server_at_ms, Some(5));
+    }
+
+    fn attachments() -> Vec<Attachment> {
+        vec![
+            Attachment::Image {
+                width: 1536,
+                height: 2048,
+                ext: "jpg".into(),
+            },
+            Attachment::Point {
+                lat: 51.05,
+                lon: 13.74,
+                name: "Hut".into(),
+                address: Some("Bergweg 1".into()),
+            },
+            Attachment::Route {
+                name: "Lake loop".into(),
+                profile: "bike".into(),
+                distance_m: 1234.5,
+                ascent_m: None,
+            },
+            Attachment::Tour {
+                name: None,
+                activity: Activity::Hike,
+                started_at_ms: Some(1_000),
+                ended_at_ms: None,
+                stats: track().stats,
+                sections: track().sections,
+                values: track().values,
+                parts: 3,
+            },
+        ]
+    }
+
+    #[test]
+    fn attachments_round_trip() {
+        for attachment in attachments() {
+            let value = serde_json::to_value(&attachment).unwrap();
+            assert_eq!(value["type"], attachment.kind());
+            assert_eq!(
+                serde_json::from_value::<Attachment>(value).unwrap(),
+                attachment
+            );
+        }
+        let point = serde_json::to_string(&attachments()[1]).unwrap();
+        assert_eq!(
+            point,
+            r#"{"type":"point","lat":51.05,"lon":13.74,"name":"Hut","address":"Bergweg 1"}"#
+        );
+    }
+
+    #[test]
+    fn attachment_roles() {
+        let roles: Vec<_> = attachments().iter().map(Attachment::role).collect();
+        assert_eq!(roles, [Some("file"), None, Some("plan"), Some("points")]);
+    }
+
+    #[test]
+    fn an_unknown_attachment_stays_readable() {
+        let json = serde_json::json!({
+            "chat": Uuid::from_u128(1), "from": Uuid::from_u128(2), "sent_at_ms": 5,
+            "text": "", "attachment": {"type": "live", "until_ms": 9},
+        });
+        let data: MessageData = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(data.known_attachment(), None);
+        assert_eq!(
+            serde_json::to_value(&data).unwrap()["attachment"],
+            json["attachment"]
+        );
+        let known = MessageData {
+            attachment: Some(serde_json::to_value(&attachments()[0]).unwrap()),
+            ..data
+        };
+        assert_eq!(known.known_attachment(), Some(attachments()[0].clone()));
+    }
+
+    #[test]
+    fn what_is_not_valid() {
+        assert!(attachments().iter().all(Attachment::valid));
+        let point = |lat: f64, lon: f64, name: String, address: Option<String>| Attachment::Point {
+            lat,
+            lon,
+            name,
+            address,
+        };
+        assert!(!point(91.0, 0.0, "a".into(), None).valid());
+        assert!(!point(0.0, -180.5, "a".into(), None).valid());
+        assert!(!point(f64::NAN, 0.0, "a".into(), None).valid());
+        assert!(!point(0.0, f64::INFINITY, "a".into(), None).valid());
+        assert!(point(0.0, 0.0, "ä".repeat(200), None).valid());
+        assert!(!point(0.0, 0.0, "ä".repeat(201), None).valid());
+        assert!(!point(0.0, 0.0, "a".into(), Some("x".repeat(301))).valid());
+        let image = |width: u32, height: u32, ext: &str| Attachment::Image {
+            width,
+            height,
+            ext: ext.into(),
+        };
+        assert!(!image(0, 5, "jpg").valid());
+        assert!(!image(5, 0, "jpg").valid());
+        assert!(!image(5, 5, "../x").valid());
+        assert!(!image(5, 5, "").valid());
+        assert!(!image(5, 5, "JPG").valid());
+        assert!(!image(5, 5, "abcdefghi").valid());
+        let route = |distance_m: f64, name: String| Attachment::Route {
+            name,
+            profile: "bike".into(),
+            distance_m,
+            ascent_m: None,
+        };
+        assert!(!route(f64::NAN, "a".into()).valid());
+        assert!(!route(1.0, "a".repeat(201)).valid());
+        let mut tour = attachments().remove(3);
+        if let Attachment::Tour { activity, .. } = &mut tour {
+            *activity = Activity::Flight;
+        }
+        assert!(!tour.valid());
+    }
+
+    #[test]
+    fn old_tracks_and_routes_read_without_origin() {
+        let mut value = serde_json::to_value(track()).unwrap();
+        assert!(value.get("taken").is_none());
+        value.as_object_mut().unwrap().remove("taken");
+        assert_eq!(
+            serde_json::from_value::<TrackData>(value).unwrap().taken,
+            None
+        );
+        let mut value = serde_json::to_value(route()).unwrap();
+        assert!(value.get("taken_from").is_none());
+        value.as_object_mut().unwrap().remove("taken_from");
+        assert_eq!(
+            serde_json::from_value::<RouteData>(value)
+                .unwrap()
+                .taken_from,
+            None
+        );
+        let taken = TrackData {
+            taken: Some(TakenData {
+                from: "Kim".into(),
+                counts: false,
+            }),
+            ..track()
+        };
+        let back: TrackData =
+            serde_json::from_value(serde_json::to_value(&taken).unwrap()).unwrap();
+        assert_eq!(back, taken);
     }
 }
