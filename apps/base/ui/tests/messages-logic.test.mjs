@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify } = await import("../src/messages-logic.ts");
 
 const words = { today: "Heute", yesterday: "Gestern", you: "Du: ", locale: "de" };
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -90,4 +90,38 @@ test("pickable lists listed contacts without a conversation, by name", () => {
   const chats = [{ ...chat("x"), peer: "4" }];
   assert.deepEqual(pickable(contacts, chats).map((x) => x.name), ["Alex", "Bea", "Zoe"]);
   assert.deepEqual(pickable([], chats), []);
+});
+
+const summary = (peer, unread, last_from_me = false) => ({
+  peer,
+  name: peer,
+  last_text: "Hallo",
+  last_at_ms: 0,
+  last_from_me,
+  unread,
+});
+const peers = (chats) => chats.map((c) => c.peer);
+
+test("toNotify names the conversations whose unread count rose, last message not mine", () => {
+  const before = [summary("ben", 1), summary("carla", 0)];
+  const after = [summary("ben", 2), summary("carla", 0), summary("dana", 1)];
+  assert.deepEqual(peers(toNotify(before, after, false)), ["ben", "dana"]);
+});
+
+test("toNotify is silent when the count did not rise or the last message is mine", () => {
+  const before = [summary("ben", 2), summary("carla", 1)];
+  const after = [summary("ben", 2), summary("carla", 3, true), summary("dana", 0)];
+  assert.deepEqual(toNotify(before, after, false), []);
+});
+
+test("toNotify is silent while the window is in front, also for the open conversation", () => {
+  const before = [summary("ben", 0)];
+  const after = [summary("ben", 1)];
+  assert.deepEqual(toNotify(before, after, true), []);
+  // Behind other windows, the open conversation is not in sight: it is told.
+  assert.deepEqual(peers(toNotify(before, after, false)), ["ben"]);
+});
+
+test("toNotify is silent on the first load after sign-in or a change of account", () => {
+  assert.deepEqual(toNotify(null, [summary("ben", 5)], false), []);
 });

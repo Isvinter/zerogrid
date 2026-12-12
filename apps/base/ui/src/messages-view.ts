@@ -8,7 +8,7 @@
 import { isCommandError, messages, type ChatSummary, type Contact, type MessageView } from "./api";
 import { currentLocale, t } from "./i18n";
 import { MESSAGE_ICONS } from "./icons";
-import { badge, canSend, groupByDay, pickable, preview, dayLabel, type Words } from "./messages-logic";
+import { badge, canSend, groupByDay, pickable, preview, dayLabel, toNotify, type Words } from "./messages-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -46,6 +46,8 @@ export class MessagesView {
   /** The open conversation (the other's id); `null` shows the hint. */
   private peer: string | null = null;
   private chats: ChatSummary[] = [];
+  /** Whether `chats` holds a load of this account: before it, nothing is told. */
+  private loaded = false;
   private contacts: Contact[] = [];
   private thread: MessageView[] = [];
   /** What was typed per conversation; goes with the account. */
@@ -102,6 +104,7 @@ export class MessagesView {
     this.signedIn = signedIn;
     this.peer = null;
     this.chats = [];
+    this.loaded = false;
     this.contacts = [];
     this.thread = [];
     this.drafts.clear();
@@ -128,11 +131,15 @@ export class MessagesView {
         peer === null ? Promise.resolve([]) : messages.list(peer),
       ]);
       if (number !== this.loads) return;
+      // Compared in the load that lands: a newer one may have overtaken an older.
+      const due = toNotify(this.loaded ? this.chats : null, chats, document.hasFocus());
       this.contacts = contacts;
       this.chats = chats;
+      this.loaded = true;
       if (peer === this.peer) this.thread = thread;
       this.deps.setCount(badge(unread));
       this.render(toEnd);
+      for (const chat of due) this.deps.notify(this.nameOf(chat.peer), preview(chat, words()));
       void this.markRead();
     } catch (e) {
       if (number !== this.loads) return;
@@ -146,25 +153,13 @@ export class MessagesView {
     }
   }
 
-  /** A round took messages of these conversations: tells of new ones out of sight, then reads again. */
-  async synced(chats: string[]): Promise<void> {
-    const before = new Map(this.chats.map((c) => [c.peer, c.unread]));
+  /**
+   * A round took messages or read marks (of the conversations whose ids the
+   * event names) or changed the contacts: reads again. New messages out of
+   * sight are told by the load that lands (see `toNotify`), whatever started it.
+   */
+  async synced(): Promise<void> {
     await this.refresh();
-    if (document.hasFocus()) return;
-    for (const chat of this.chats) {
-      if (!chats.includes(chat.peer) || chat.last_from_me) continue;
-      if (chat.unread > (before.get(chat.peer) ?? 0)) this.deps.notify(this.nameOf(chat.peer), preview(chat, words()));
-    }
-  }
-
-  /** Reads only the counter, e.g. at start while another area is open. */
-  async refreshCount(): Promise<void> {
-    if (!this.signedIn) return;
-    try {
-      this.deps.setCount(badge(await messages.unread()));
-    } catch (e) {
-      if (!(isCommandError(e) && e.code === "not_signed_in")) this.deps.showError(e);
-    }
   }
 
   // --- drawing ----------------------------------------------------------------

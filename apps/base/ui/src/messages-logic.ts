@@ -74,3 +74,17 @@ export function pickable(contacts: Contact[], chats: ChatSummary[]): Contact[] {
     .filter((c) => c.listed && !talking.has(c.id))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/**
+ * The conversations a notice of the system is due for after a load: those
+ * whose unread count rose since the last load and whose last message is not
+ * one's own. `before` is the list of the last load of the same account,
+ * `null` before its first one (start, sign-in, change of account): nothing
+ * is told then. While the window is in front (`inFront`) nothing is told
+ * either: the counters show it.
+ */
+export function toNotify(before: ChatSummary[] | null, after: ChatSummary[], inFront: boolean): ChatSummary[] {
+  if (before === null || inFront) return [];
+  const was = new Map(before.map((c) => [c.peer, c.unread]));
+  return after.filter((c) => !c.last_from_me && c.unread > (was.get(c.peer) ?? 0));
+}

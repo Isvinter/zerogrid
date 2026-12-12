@@ -635,11 +635,15 @@ const gear = new GearView({
   showMessage: (text) => showMessage(text),
   confirm: (text) => ask(text, { kind: "warning" }),
 });
+/** Whether the system refused notices in this session: then it is not asked again. */
+let noticesRefused = false;
 /** A notice of the system; if the system refuses, nothing happens. */
 async function notify(title: string, body: string): Promise<void> {
+  if (noticesRefused) return;
   try {
     const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
     if (granted) sendNotification({ title, body });
+    else noticesRefused = true;
   } catch (e) {
     void api.log("info", `notification: ${String(e)}`);
   }
@@ -1004,7 +1008,7 @@ async function start(): Promise<void> {
     packPage.synced();
   });
   // Also out of sight: the counter on the rail and the notice of the system.
-  await events.onSyncMessages((chats) => void messagesView.synced(chats));
+  await events.onSyncMessages(() => void messagesView.synced());
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
   await events.onStatsChanged(() => void stats.refresh());
 
