@@ -366,13 +366,206 @@ fn a_deletion_from_the_server_keeps_what_is_to_be_sent() {
     // What can never be sent is not waited for.
     db.set_message_part_problem(id(11), 1, "invalid").unwrap();
     let points = db.message_file(id(1), "points").unwrap().unwrap();
+    assert_eq!(rows(&path), (0, 1));
+    assert_eq!(db.sync_backlog().unwrap().problems, 0);
     db.put_message_file(&MessageFile {
         failed: true,
         ..points
     })
     .unwrap();
-    db.release_sent().unwrap();
     assert_eq!(rows(&path), (0, 0));
+    assert_eq!(db.sync_backlog().unwrap().problems, 0);
+    assert_eq!(db.unsynced().unwrap().messages, 0);
+    remove(path);
+}
+
+/// Deletes message 1 while it is under way: its push has no answer yet.
+fn deleted_while_offered(name: &str) -> (Storage, PathBuf) {
+    let (mut db, path) = file_db(name);
+    send_tour(&mut db, id(1), &[id(11)]);
+    assert!(db.note_message_offered(id(1)).unwrap());
+    db.delete_message(id(1), 200).unwrap();
+    assert_eq!(rows(&path), (1, 2));
+    // Nothing goes up before the server is known to have the message.
+    assert!(changed(&db).is_empty());
+    assert!(db.message_uploads().unwrap().is_empty());
+    assert_eq!(db.unsynced().unwrap().messages, 1);
+    (db, path)
+}
+
+/// The deletion, the part and the points of message 1 are still to be sent.
+fn still_owed(db: &mut Storage, path: &PathBuf) {
+    // Neither takes what the server's recipient waits for.
+    db.settle_offers().unwrap();
+    db.release_sent().unwrap();
+    assert_eq!(rows(path), (1, 2));
+    assert_eq!(
+        changed(db),
+        [(SyncKind::Message, id(1)), (SyncKind::MessagePart, id(11))]
+    );
+    assert_eq!(db.message_uploads().unwrap().len(), 1);
+    // Also once the deletion is at the server.
+    accept(db, SyncKind::Message, id(1));
+    db.settle_offers().unwrap();
+    assert_eq!(changed(db), [(SyncKind::MessagePart, id(11))]);
+}
+
+#[test]
+fn deleted_while_offered_then_accepted() {
+    let (mut db, path) = deleted_while_offered("offered-accepted");
+    // The answer names the `rev` that was sent.
+    db.set_synced(SyncKind::Message, id(1), 1).unwrap();
+    still_owed(&mut db, &path);
+    remove(path);
+}
+
+#[test]
+fn deleted_while_offered_then_pulled() {
+    let (mut db, path) = deleted_while_offered("offered-pulled");
+    // The answer was lost; the pull shows the live copy of the server.
+    assert!(db.note_message_at_server(id(1)).unwrap());
+    still_owed(&mut db, &path);
+    remove(path);
+}
+
+#[test]
+fn deleted_while_offered_but_never_at_the_server() {
+    let (mut db, path) = deleted_while_offered("offered-settled");
+    // A live one under way is left alone.
+    send_tour(&mut db, id(2), &[id(21)]);
+    assert!(db.note_message_offered(id(2)).unwrap());
+    db.settle_offers().unwrap();
+    assert_eq!(rows(&path), (1, 2));
+    assert!(db.sync_message_part(id(21)).is_ok());
+    assert_eq!(changed(&db), [(SyncKind::Message, id(2))]);
+    db.delete_message(id(2), 300).unwrap();
+    assert_eq!(rows(&path), (1, 2), "still offered");
+    remove(path);
+}
+
+#[test]
+fn deleted_while_offered_then_refused() {
+    let (mut db, path) = deleted_while_offered("offered-refused");
+    db.set_message_problem(id(1), 1, "no_recipient").unwrap();
+    assert_eq!(rows(&path), (0, 0));
+    assert_eq!(db.unsynced().unwrap().messages, 0);
+
+    // Refused first, deleted then.
+    send_tour(&mut db, id(2), &[id(21)]);
+    assert!(db.note_message_offered(id(2)).unwrap());
+    db.set_message_problem(id(2), 1, "no_recipient").unwrap();
+    assert_eq!(rows(&path), (1, 2));
+    db.delete_message(id(2), 300).unwrap();
+    assert_eq!(rows(&path), (0, 0));
+    remove(path);
+}
+
+#[test]
+fn clearing_a_chat_keeps_what_is_owed() {
+    let (mut db, path) = file_db("clear-owed");
+    for n in [1, 2, 3] {
+        send_tour(&mut db, id(n), &[id(10 * n + 1)]);
+    }
+    receive_tour(&mut db, id(4), id(41));
+    accept(&mut db, SyncKind::Message, id(1));
+    assert!(db.note_message_offered(id(2)).unwrap());
+    assert_eq!(db.clear_chat(chat(), 200).unwrap(), 4);
+    // Of the accepted and the offered one.
+    assert_eq!(rows(&path), (2, 4));
+    assert!(db.sync_message_part(id(11)).is_ok());
+    assert!(db.sync_message_part(id(21)).is_ok());
+    db.settle_offers().unwrap();
+    assert_eq!(rows(&path), (1, 2));
+    assert!(db.sync_message_part(id(11)).is_ok());
+    remove(path);
+}
+
+#[test]
+fn only_a_live_own_message_is_offered() {
+    let (mut db, path) = file_db("offer-own");
+    receive_tour(&mut db, id(1), id(11));
+    send_tour(&mut db, id(2), &[]);
+    db.delete_message(id(2), 200).unwrap();
+    for n in [1, 2, 3] {
+        assert!(!db.note_message_offered(id(n)).unwrap(), "{n}");
+    }
+    db.set_scope(Scope::Nobody);
+    let noted = db.note_message_offered(id(1));
+    assert!(matches!(noted, Err(StorageError::NoOwner)));
+    assert!(matches!(db.settle_offers(), Err(StorageError::NoOwner)));
+    remove(path);
+}
+
+#[test]
+fn a_failed_upload_waits_to_be_cleared() {
+    let (mut db, path) = file_db("failed-upload");
+    send_tour(&mut db, id(1), &[]);
+    accept(&mut db, SyncKind::Message, id(1));
+    let failed = MessageFile {
+        failed: true,
+        ..held(id(1), "points", 1)
+    };
+    db.put_message_file(&failed).unwrap();
+    assert!(db.message_uploads().unwrap().is_empty());
+    let backlog = db.sync_backlog().unwrap();
+    assert_eq!((backlog.uploads, backlog.problems), (0, 1));
+    assert_eq!(db.unsynced().unwrap().messages, 1);
+    db.clear_failed_files().unwrap();
+    assert_eq!(db.message_uploads().unwrap().len(), 1);
+    remove(path);
+}
+
+#[test]
+fn another_account_keeps_its_rows() {
+    let (mut db, path) = file_db("other-rows");
+    send_tour(&mut db, id(1), &[id(11), id(12)]);
+    // The same ids under kim, with everything a wrong condition would hit:
+    // sent, deleted, accepted, and one part refused at its `rev`.
+    db.with_scope(Scope::Owner(kim()), |db| {
+        send_tour(db, id(1), &[id(11), id(12)]);
+        accept(db, SyncKind::Message, id(1));
+        db.set_message_part_problem(id(11), 1, "invalid").unwrap();
+    });
+    let dump = || -> Vec<String> {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let mut out = Vec::new();
+        for table in ["messages", "message_parts", "message_files"] {
+            let sql = format!("SELECT * FROM {table} WHERE owner = ?1 ORDER BY 2, 3");
+            let mut stmt = conn.prepare(&sql).unwrap();
+            let columns = stmt.column_count();
+            let rows = stmt
+                .query_map([kim()], |row| {
+                    (0..columns)
+                        .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .unwrap();
+            out.extend(rows.map(|row| format!("{table} {:?}", row.unwrap())));
+        }
+        out
+    };
+    let before = dump();
+    assert_eq!(before.len(), 6);
+
+    db.set_message_part_problem(id(11), 1, "no_recipient")
+        .unwrap();
+    db.retry_message(id(1)).unwrap();
+    assert!(db.note_message_offered(id(1)).unwrap());
+    db.set_message_problem(id(1), 1, "no_recipient").unwrap();
+    db.retry_message(id(1)).unwrap();
+    db.delete_message(id(1), 200).unwrap();
+    db.settle_offers().unwrap();
+    db.release_sent().unwrap();
+    assert_eq!(dump(), before);
+
+    // And what kim is still to send stays while alex cleans up.
+    db.with_scope(Scope::Owner(kim()), |db| db.delete_message(id(1), 200))
+        .unwrap();
+    let before = dump();
+    assert_eq!(before.len(), 4);
+    db.release_sent().unwrap();
+    db.settle_offers().unwrap();
+    assert_eq!(dump(), before);
     remove(path);
 }
 

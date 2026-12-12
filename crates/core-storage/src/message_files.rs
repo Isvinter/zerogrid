@@ -8,8 +8,10 @@
 //! needed by any account says [`Storage::message_file_named`].
 //!
 //! A deleted message takes its parts and file rows with it. Only the sender
-//! of one the server accepted keeps what is still to be sent, as the
-//! recipient is owed it, until [`Storage::release_sent`] finds it sent.
+//! of one the server accepted, or may have accepted (`offered`, see
+//! [`Storage::note_message_offered`]), keeps what is still to be sent, as the
+//! recipient is owed it, until [`Storage::release_sent`] finds it sent or
+//! [`Storage::settle_offers`] finds that the server never had the message.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -98,9 +100,9 @@ pub(crate) fn write_file(
     Ok(())
 }
 
-/// SQL condition of files held here, not at the server, of a message or a
-/// part the server has.
-const UPLOADS: &str = "held <> 0 AND at_server = 0 AND (
+/// SQL condition of files held here, not at the server, that did not fail,
+/// of a message or a part the server has.
+const UPLOADS: &str = "held <> 0 AND at_server = 0 AND failed = 0 AND (
     EXISTS (SELECT 1 FROM messages m WHERE m.owner = message_files.owner
         AND m.id = message_files.item AND m.server_rev > 0)
     OR EXISTS (SELECT 1 FROM message_parts p WHERE p.owner = message_files.owner
@@ -136,12 +138,12 @@ pub(crate) fn file_counts(scope: Scope) -> FileCounts {
 
 /// Removes the parts and file rows of the deleted messages of `owner`, but
 /// not what the recipient is still owed: of a message `owner` sent and the
-/// server accepted, the files here that are not at the server, and the parts
+/// server accepted or may have accepted, the files here that are not at the server, and the parts
 /// not sent yet or with such a file. What the server refused and what failed
 /// cannot be sent any more and goes too.
 pub(crate) fn drop_attachments(conn: &Connection, owner: Uuid) -> Result<(), StorageError> {
     let deleted = "SELECT id FROM messages WHERE owner = ?1 AND deleted_at IS NOT NULL";
-    let owed = format!("{deleted} AND sender = ?1 AND server_rev > 0");
+    let owed = format!("{deleted} AND sender = ?1 AND (server_rev > 0 OR offered <> 0)");
     // The files first: a part stays as long as one of its files does.
     conn.execute(
         &format!(
@@ -180,7 +182,8 @@ impl Storage {
 
     /// Stores a file of a live message of the scope's owner or of a part of
     /// one, replacing the one of the same role; of a deleted one only where
-    /// its row is still kept. [`StorageError::NotFound`] if there is no such item.
+    /// its row is still kept, and one that failed is then no longer kept.
+    /// [`StorageError::NotFound`] if there is no such item.
     pub fn put_message_file(&mut self, file: &MessageFile) -> Result<(), StorageError> {
         let owner = self.scope.sync_owner()?;
         let tx = atomic(&mut self.conn)?;
@@ -197,6 +200,9 @@ impl Storage {
             return Err(StorageError::NotFound(file.item));
         }
         write_file(&tx, owner, file)?;
+        if file.failed {
+            drop_attachments(&tx, owner)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -209,8 +215,8 @@ impl Storage {
         self.message_files_where("sha256 = ?1", params![sha256.as_slice()])
     }
 
-    /// Files this device holds and the server lacks, of messages and parts
-    /// the server has; also of those deleted here that are still owed.
+    /// Files this device holds and the server lacks that did not fail, of
+    /// messages and parts the server has; also of those deleted here that are still owed.
     pub fn message_uploads(&self) -> Result<Vec<MessageFile>, StorageError> {
         self.message_files_where(UPLOADS, [])
     }

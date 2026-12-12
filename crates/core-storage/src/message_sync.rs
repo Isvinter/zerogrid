@@ -411,8 +411,44 @@ impl Storage {
         Ok(())
     }
 
+    /// A live message the scope's owner sent is about to go into a request to
+    /// the server. From here on the server may have it although no answer
+    /// says so: deleted now, it keeps what its recipient is owed (see
+    /// `message_files`). Returns whether there is such a message; if not (it
+    /// was deleted meanwhile), it must not be sent as a live one.
+    pub fn note_message_offered(&mut self, id: Uuid) -> Result<bool, StorageError> {
+        let owner = self.scope.sync_owner()?;
+        let noted = self.conn.execute(
+            "UPDATE messages SET offered = 1
+             WHERE owner = ?1 AND id = ?2 AND sender = ?1 AND deleted_at IS NULL",
+            params![owner, id],
+        )?;
+        Ok(noted > 0)
+    }
+
+    /// Drops what is kept of messages deleted here while they were offered to
+    /// the server, where it turned out not to have them. Only after a complete
+    /// pull and before anything is offered again: a message the server has
+    /// came with that pull, and [`Storage::note_message_at_server`] raised
+    /// its `server_rev` above 0.
+    pub fn settle_offers(&mut self) -> Result<(), StorageError> {
+        let owner = self.scope.sync_owner()?;
+        let tx = atomic(&mut self.conn)?;
+        tx.execute(
+            "UPDATE messages SET offered = 0
+             WHERE owner = ?1 AND sender = ?1 AND deleted_at IS NOT NULL
+             AND offered <> 0 AND server_rev = 0",
+            [owner],
+        )?;
+        drop_attachments(&tx, owner)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Remembers that the server refused the scope's owner's copy of a
     /// message at `rev`, and why; it is not sent again until its `rev` rises.
+    /// It no longer counts as offered: deleted meanwhile, it loses its parts
+    /// and files, unless the server had accepted it before.
     /// [`StorageError::NotFound`] if there is no such message.
     pub fn set_message_problem(
         &mut self,
@@ -420,36 +456,42 @@ impl Storage {
         rev: i64,
         reason: &str,
     ) -> Result<(), StorageError> {
-        self.set_problem_in("messages", id, rev, reason)
+        self.refuse(
+            "UPDATE messages SET problem = ?3, problem_rev = ?4, offered = 0
+             WHERE owner = ?1 AND id = ?2",
+            id,
+            rev,
+            reason,
+        )
     }
 
-    /// Like [`Storage::set_message_problem`], for a part of a message.
+    /// Like [`Storage::set_message_problem`], for a part of a message; one
+    /// of a deleted message goes, as it can no longer be sent.
     pub fn set_message_part_problem(
         &mut self,
         id: Uuid,
         rev: i64,
         reason: &str,
     ) -> Result<(), StorageError> {
-        self.set_problem_in("message_parts", id, rev, reason)
+        self.refuse(
+            "UPDATE message_parts SET problem = ?3, problem_rev = ?4
+             WHERE owner = ?1 AND id = ?2",
+            id,
+            rev,
+            reason,
+        )
     }
 
-    fn set_problem_in(
-        &mut self,
-        table: &str,
-        id: Uuid,
-        rev: i64,
-        reason: &str,
-    ) -> Result<(), StorageError> {
+    /// Runs `sql`, which writes a problem, and drops what nobody is owed any
+    /// more because of it.
+    fn refuse(&mut self, sql: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StorageError> {
         let owner = self.scope.sync_owner()?;
-        let stored = self.conn.execute(
-            &format!(
-                "UPDATE {table} SET problem = ?3, problem_rev = ?4 WHERE owner = ?1 AND id = ?2"
-            ),
-            params![owner, id, reason, rev],
-        )?;
-        match stored {
-            0 => Err(StorageError::NotFound(id)),
-            _ => Ok(()),
+        let tx = atomic(&mut self.conn)?;
+        if tx.execute(sql, params![owner, id, reason, rev])? == 0 {
+            return Err(StorageError::NotFound(id));
         }
+        drop_attachments(&tx, owner)?;
+        tx.commit()?;
+        Ok(())
     }
 }

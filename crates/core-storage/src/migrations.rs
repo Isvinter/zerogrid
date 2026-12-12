@@ -347,6 +347,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE tracks ADD COLUMN taken_from TEXT;
     ALTER TABLE tracks ADD COLUMN counts INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE routes ADD COLUMN taken_from TEXT;
+    -- The message went into a request to the server whose answer is not known: it may be there
+    -- although `server_rev` is 0.
+    ALTER TABLE messages ADD COLUMN offered INTEGER NOT NULL DEFAULT 0;
     ",
 ];
 
@@ -846,12 +849,18 @@ mod tests {
         assert_eq!(schema_version(&conn).unwrap(), 16);
         let after = snapshot(&conn);
         for row in &before {
-            // Old tours count and have no origin, old routes have none.
+            // Old tours count and have no origin, old routes have none, and
+            // no old message is under way.
             let expected = if row.starts_with("tracks: ") {
                 format!("{row},Null,Integer(1)")
             } else if row.starts_with("routes: ") {
                 format!("{row},Null")
-            } else if row.starts_with("table|tracks|") || row.starts_with("table|routes|") {
+            } else if row.starts_with("messages: ") {
+                format!("{row},Integer(0)")
+            } else if ["tracks", "routes", "messages"]
+                .iter()
+                .any(|table| row.starts_with(&format!("table|{table}|")))
+            {
                 continue;
             } else {
                 row.clone()
