@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, afterTakeOver, textGivenBack, found, excerpt } = await import("../src/messages-logic.ts");
 
 const words = {
   today: "Heute",
@@ -180,4 +180,70 @@ test("toNotify is silent while the window is in front, also for the open convers
 
 test("toNotify is silent on the first load after sign-in or a change of account", () => {
   assert.deepEqual(toNotify(null, [summary("ben", 5)], false), []);
+});
+
+const sentRoute = (distance_m, ascent_m) => ({
+  kind: "route", name: "R", profile: "hike", distance_m, ascent_m, file: "here", taken: null,
+});
+
+test("routeFacts has distance and ascent, what is not known or zero left out", () => {
+  assert.deepEqual(routeFacts(sentRoute(14_210, 860.4), words), ["14,2 km", "860 hm"]);
+  assert.deepEqual(routeFacts(sentRoute(14_210, null), words), ["14,2 km"]);
+  assert.deepEqual(routeFacts(sentRoute(0, 0), words), []);
+});
+
+test("coordinates have five digits in the notation of the language", () => {
+  assert.equal(coordinates(47.612344, 11.834561, "de"), "47,61234, 11,83456");
+  assert.equal(coordinates(-0.5, 0, "en"), "-0.50000, 0.00000");
+});
+
+const sentTour = (parts, parts_here) => ({
+  kind: "tour", name: "T", activity: "hike", started_at_ms: null, stats: null,
+  photos: parts_here, notes: 0, parts, parts_here, file: "here", taken: "x",
+});
+
+test("what was taken over in full leaves nothing to remember", () => {
+  assert.equal(afterTakeOver(sentTour(3, 3), { missing: 0 }), null);
+  assert.deepEqual(takenState(sentTour(3, 3), undefined), { missing: 0, more: false });
+});
+
+test("missing parts are offered only once more of them are here", () => {
+  const kept = afterTakeOver(sentTour(5, 3), { missing: 2 });
+  assert.deepEqual(takenState(sentTour(5, 3), kept), { missing: 2, more: false });
+  assert.deepEqual(takenState(sentTour(5, 4), kept), { missing: 2, more: true });
+});
+
+test("a part that arrives while taking over is not offered again", () => {
+  // Three were shown as here, the core already took four.
+  const kept = afterTakeOver(sentTour(5, 3), { missing: 1 });
+  assert.deepEqual(takenState(sentTour(5, 4), kept), { missing: 1, more: false });
+  assert.deepEqual(takenState(sentTour(5, 5), kept), { missing: 1, more: true });
+});
+
+test("parts that can never be used are offered once, then no more", () => {
+  const kept = afterTakeOver(sentTour(5, 5), { missing: 2 });
+  assert.deepEqual(takenState(sentTour(5, 5), kept), { missing: 2, more: false });
+});
+
+test("a text not sent stands before what was typed since", () => {
+  assert.equal(textGivenBack("Schau mal", ""), "Schau mal");
+  assert.equal(textGivenBack("Schau mal", "  "), "Schau mal");
+  assert.equal(textGivenBack("", "neu"), "neu");
+  assert.equal(textGivenBack("Schau mal", "neu"), "Schau mal\nneu");
+});
+
+test("found looks for every word, whatever the case", () => {
+  assert.equal(found("Talbacher Höhe 05.12.2026", ""), true);
+  assert.equal(found("Talbacher Höhe 05.12.2026", " höhe  TAL "), true);
+  assert.equal(found("Talbacher Höhe 05.12.2026", "höhe see"), false);
+});
+
+test("excerpt cuts by characters and takes line breaks out", () => {
+  assert.equal(excerpt("a\n\n b", 10), "a b");
+  assert.equal(excerpt("🏔🏔🏔", 2), "🏔🏔…");
+});
+
+test("a picture without a size still gets a box to click", () => {
+  assert.deepEqual(imageBox(0, 0), { width: 320, height: 240 });
+  assert.deepEqual(imageBox(800, 0), { width: 320, height: 240 });
 });

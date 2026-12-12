@@ -37,11 +37,14 @@ import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
-import { day, ToursPanel } from "./tours";
+import { day, PHOTO_EXTENSIONS, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
+import { MessagePreview } from "./message-preview";
+import { PointPick } from "./point-pick";
+import { routeChoices, tourChoices } from "./message-choices";
 import { PackListPage } from "./pack-list";
 import { SyncStatusLine } from "./sync";
 import { MapsOverview, SettingsOverview } from "./settings";
@@ -80,6 +83,8 @@ function dropSelection(): void {
 const shell = new Shell(
   (section) => {
     const area = parentOf(section);
+    // First of all: the map is as it was before for the area that comes.
+    leaveMessageMap();
     dropSelection();
     // Not on the subpage "Packliste": nothing on the map may change the route there.
     route.setActive(section === "plan");
@@ -95,9 +100,7 @@ const shell = new Shell(
     flightPane.setActive(area === "tours");
     stats.setActive(area === "stats");
     gear.setActive(area === "gear");
-    // The conversation takes the place of the map.
-    $("map-wrap").hidden = area === "messages";
-    messagesView.setActive(area === "messages");
+    arrangeMain();
     packPage.setActive(section === "plan-pack");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
@@ -112,6 +115,26 @@ const shell = new Shell(
     void accountPanel.refresh();
   },
 );
+
+/**
+ * In "Nachrichten" the conversation takes the place of the map, unless a
+ * message is looked at on it or a place to send is chosen. What goes is
+ * hidden first, so that the other never has only part of the height.
+ */
+function arrangeMain(): void {
+  const open = parentOf(shell.current()) === "messages";
+  const onMap = messagePreview.shown() || pointPick.shown();
+  airspacePopup.hide();
+  if (open && !onMap) $("map-wrap").hidden = true;
+  messagesView.setActive(open, onMap);
+  if (!open || onMap) $("map-wrap").hidden = false;
+}
+
+/** Ends what shows the map in place of the conversation. */
+function leaveMessageMap(): void {
+  messagePreview.close();
+  pointPick.close();
+}
 
 // --- messages ---------------------------------------------------------------
 
@@ -193,10 +216,30 @@ function describeError(e: unknown): string {
 }
 
 /** Errors whose text is shown without the core's message. */
-const PLAIN_ERRORS = new Set(["not_fetched_yet"]);
+const PLAIN_ERRORS = new Set([
+  "not_fetched_yet",
+  "not_a_picture",
+  "picture_tool",
+  "media_file",
+  "attachment_too_large",
+  "attachment_not_here",
+  "attachment_damaged",
+  "not_a_takeover",
+  "message_text",
+  "no_such_contact",
+]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.not_fetched_yet": true,
+  "error.not_a_picture": true,
+  "error.picture_tool": true,
+  "error.media_file": true,
+  "error.attachment_too_large": true,
+  "error.attachment_not_here": true,
+  "error.attachment_damaged": true,
+  "error.not_a_takeover": true,
+  "error.message_text": true,
+  "error.no_such_contact": true,
   "error.busy": true,
   "error.bad_address": true,
   "error.other_account_entry": true,
@@ -648,12 +691,56 @@ async function notify(title: string, body: string): Promise<void> {
     void api.log("info", `notification: ${String(e)}`);
   }
 }
+/** "Route hierher" to a place someone sent. */
+function routeToPoint(at: LatLon): void {
+  shell.show("plan");
+  route.routeHere(at).catch(showError);
+}
+
+/** "Öffnen": an own tour or route made from a message, where it lives. */
+async function revealTaken(kind: "tour" | "route", id: string): Promise<void> {
+  if (kind === "route") {
+    shell.show("plan");
+    await route.reveal(id);
+    return;
+  }
+  const click = ++recordClicks;
+  if (!tours.knows(id)) await tours.refresh();
+  await incoming.open(id, () => click === recordClicks && shell.current() === "messages");
+}
+
 const messagesView = new MessagesView({
   showError,
+  showMessage: (text) => showMessage(text),
+  clearMessage,
   confirm: (text) => ask(text, { kind: "warning" }),
   setCount: (text) => shell.setCount("messages", text),
   notify: (title, body) => void notify(title, body),
+  look: (message, name) => void messagePreview.open(message, name),
+  pickPoint: (send, cancelled) => pointPick.open(send, cancelled),
+  leaveMap: leaveMessageMap,
+  threadRead: (thread) => messagePreview.follow(thread),
+  routeHere: routeToPoint,
+  reveal: (kind, id) => void revealTaken(kind, id).catch(showError),
+  // The lists read it like something a round brought.
+  takenOver: (kind, id) => {
+    if (kind === "route") void route.synced([id]);
+    else syncedTours = syncedTours.then(() => tours.synced([id])).catch(showError);
+  },
+  pickPicture: async () => {
+    const path = await open({ multiple: false, filters: [{ name: t("dialog.images"), extensions: PHOTO_EXTENSIONS }] });
+    return typeof path === "string" ? path : null;
+  },
+  choices: (kind) => (kind === "route" ? routeChoices() : tourChoices((item) => tours.titleOfItem(item))),
 });
+const messagePreview = new MessagePreview(view, {
+  arrange: arrangeMain,
+  takeOver: (message) => messagesView.takeOver(message),
+  routeHere: routeToPoint,
+  closed: (message) => messagesView.focusLook(message),
+  showError,
+});
+const pointPick = new PointPick(view, { arrange: arrangeMain });
 const packPage = new PackListPage({
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),

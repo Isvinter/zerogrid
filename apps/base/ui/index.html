@@ -703,6 +703,21 @@
     </aside>
     <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <div id="main-column">
+      <!-- Above the map while it stands in place of the conversation in "Nachrichten". -->
+      <header id="message-preview-bar" class="map-bar" hidden>
+        <button id="message-preview-back" class="zg-back" type="button"></button>
+        <span class="map-bar-text">
+          <span id="message-preview-title" class="map-bar-title"></span>
+          <span id="message-preview-facts" class="map-bar-facts"></span>
+        </span>
+        <span id="message-preview-taken" class="messages-attach-state done" role="status" hidden></span>
+        <button id="message-preview-take" class="primary" type="button" data-i18n="messages.take" hidden></button>
+        <button id="message-preview-route" type="button" data-i18n="messages.routeHere" hidden></button>
+      </header>
+      <header id="point-pick-bar" class="map-bar" hidden>
+        <span class="map-bar-text"><span class="map-bar-title" role="status" data-i18n="messages.point.pick"></span></span>
+        <button id="point-pick-cancel" type="button" data-i18n="messages.cancel"></button>
+      </header>
       <div id="map-wrap">
         <main id="map"></main>
         <div id="photo-viewer" class="floating" role="dialog" hidden>
@@ -768,6 +783,7 @@
           <div id="messages-thread" tabindex="0" aria-live="polite"></div>
           <footer class="messages-compose">
             <div class="messages-compose-inner">
+              <button id="messages-plus" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
               <textarea id="messages-input" rows="1" spellcheck="true"></textarea>
               <button id="messages-send" class="primary" type="button" data-i18n="messages.send"></button>
             </div>
@@ -893,6 +909,26 @@
       <div class="row dialog-buttons">
         <button id="account-remove-cancel" type="button" data-i18n="account.cancel"></button>
         <button id="account-remove-confirm" type="button" class="primary" data-i18n="account.remove.yes"></button>
+      </div>
+    </dialog>
+    <dialog id="messages-viewer" class="messages-viewer">
+      <header>
+        <span id="messages-viewer-title"></span>
+        <button id="messages-viewer-close" class="icon" type="button"></button>
+      </header>
+      <img id="messages-viewer-image" alt="" />
+      <p id="messages-viewer-failed" data-i18n="messages.image.failed" hidden></p>
+    </dialog>
+    <dialog id="messages-choose" class="zg-dialog" aria-labelledby="messages-choose-title">
+      <h2 id="messages-choose-title"></h2>
+      <input id="messages-choose-search" type="text" role="searchbox" autocomplete="off" spellcheck="false" />
+      <ul id="messages-choose-list" class="zg-list zg-dialog-list" role="listbox" aria-labelledby="messages-choose-title"></ul>
+      <p id="messages-choose-empty" class="zg-dialog-note" role="status" hidden></p>
+      <label id="messages-choose-media" class="check"><input id="send-with-media" type="checkbox" /> <span data-i18n="messages.withMedia"></span></label>
+      <p id="messages-choose-note" class="zg-dialog-note" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="messages-choose-cancel" type="button" data-i18n="messages.cancel"></button>
+        <button id="messages-choose-go" type="button" class="primary" data-i18n="messages.send"></button>
       </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

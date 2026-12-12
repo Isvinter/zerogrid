@@ -5,33 +5,26 @@
  * that took messages it reads the core again and draws from that. What is
  * typed stays; message texts are only ever set as text.
  */
-import { isCommandError, messages, type ChatSummary, type Contact, type MessageView } from "./api";
+import { closeMenu, openMenu } from "./action-bar";
+import {
+  isCommandError,
+  messages,
+  type ChatSummary,
+  type Contact,
+  type LatLon,
+  type MessageView,
+  type PlacePoint,
+} from "./api";
 import { currentLocale, t } from "./i18n";
-import { MESSAGE_ICONS } from "./icons";
-import { badge, canSend, groupByDay, pickable, preview, dayLabel, toNotify, type Words } from "./messages-logic";
+import { ATTACHMENT_ICONS, MESSAGE_ICONS } from "./icons";
+import { el, imageLabel, renderAttachment, words, type AttachmentActions } from "./message-attachment";
+import { ChooseDialog, type Choice } from "./message-choose";
+import { MessageViewer } from "./message-viewer";
+import { MessagesThread } from "./messages-thread";
+import { afterTakeOver, badge, canSend, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
+import { keepPartlyTaken, partlyTaken } from "./takeovers";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-
-/** Closer to the end than this counts as standing at the end. */
-const END_SLACK_PX = 24;
-
-function words(): Words {
-  return {
-    today: t("messages.today"),
-    yesterday: t("messages.yesterday"),
-    you: t("messages.you"),
-    locale: currentLocale(),
-    attachments: {
-      image: t("messages.attachment.image"),
-      point: t("messages.attachment.point"),
-      route: t("messages.attachment.route"),
-      tour: t("messages.attachment.tour"),
-      unknown: t("messages.attachment.unknown"),
-    },
-    photos: { one: t("messages.photo"), other: t("messages.photos") },
-    notes: { one: t("messages.note"), other: t("messages.notes") },
-  };
-}
 
 function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
@@ -47,15 +40,42 @@ function initial(name: string): string {
   return Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "?";
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+/** What the area needs of the rest of Base. */
+export interface MessagesHost {
+  showError(error: unknown): void;
+  showMessage(text: string): void;
+  /** What was said about an earlier try goes. */
+  clearMessage(): void;
+  confirm(text: string): Promise<boolean>;
+  /** The counter on the rail button; "" hides it. */
+  setCount(text: string): void;
+  /** A notice of the system while the window is not in front. */
+  notify(title: string, body: string): void;
+  /** Shows a point, route or tour on the map in place of the conversation with `name`. */
+  look(message: MessageView, name: string): void;
+  /** Lets the user choose a place on the map in place of the conversation. */
+  pickPoint(send: (point: PlacePoint) => void, cancelled: () => void): void;
+  /** The conversation is to be seen: whatever shows the map in its place ends. */
+  leaveMap(): void;
+  /** The open conversation as it was just read. */
+  threadRead(thread: MessageView[]): void;
+  routeHere(point: LatLon): void;
+  /** Opens the own tour or route where it lives. */
+  reveal(kind: "tour" | "route", id: string): void;
+  /** An own tour or route was made from a message, or got more photos. */
+  takenOver(kind: "tour" | "route", id: string): void;
+  /** Asks for a picture; `null`: none. */
+  pickPicture(): Promise<string | null>;
+  /** The own tours (no flights) or saved routes, to choose one to send. */
+  choices(kind: "tour" | "route"): Promise<Choice[]>;
 }
 
 export class MessagesView {
   private active = false;
+  /** The area is open, but the map stands in place of the conversation. */
+  private covered = false;
+  /** Counts the changes of whose messages are shown: what an older one began says nothing here any more. */
+  private epoch = 0;
   private signedIn = false;
   /** The open conversation (the other's id); `null` shows the hint. */
   private peer: string | null = null;
@@ -69,19 +89,39 @@ export class MessagesView {
   /** Counts the loads: only the answer of the newest one is drawn. */
   private loads = 0;
   private sending = false;
+  /** Something larger than text is on its way; the hint says so. */
+  private attaching = false;
+  /** The messages being taken over: a second click does nothing. */
+  private readonly taking = new Set<string>();
+  private readonly conversation: MessagesThread;
+  private readonly viewer: MessageViewer;
+  private readonly chooser = new ChooseDialog();
   /** Answers the questions before deleting in place of the dialog (self-tests). */
   autoConfirm: ((question: string) => boolean) | null = null;
+  /** The picture "Bild …" takes in place of the dialog for files (self-tests). */
+  autoPicture: string | null = null;
 
-  constructor(
-    private readonly deps: {
-      showError(error: unknown): void;
-      confirm(text: string): Promise<boolean>;
-      /** The counter on the rail button; "" hides it. */
-      setCount(text: string): void;
-      /** A notice of the system while the window is not in front. */
-      notify(title: string, body: string): void;
-    },
-  ) {
+  constructor(private readonly deps: MessagesHost) {
+    const actions: AttachmentActions = {
+      openImage: (message) => this.openImage(message),
+      look: (message) => this.deps.look(message, this.openName()),
+      routeHere: ({ lat, lon }) => this.deps.routeHere({ lat, lon }),
+      takeOver: (message) => void this.takeOver(message),
+      reveal: (kind, id) => this.deps.reveal(kind, id),
+      fetch: (message) => void this.fetch(message.id),
+      taken: (message) => this.takenState(message),
+    };
+    this.conversation = new MessagesThread($("messages-thread"), {
+      item: (message, attachment) => this.item(message, attachment),
+      attachment: (message) => renderAttachment(message, this.openName(), actions),
+      about: (message) => (message.attachment === null ? null : [this.openName(), this.takenState(message)]),
+    });
+    this.viewer = new MessageViewer((id) => this.conversation.focus(id, "open-image"));
+    const plus = $("messages-plus");
+    plus.innerHTML = ATTACHMENT_ICONS.plus;
+    plus.title = t("messages.plus");
+    plus.setAttribute("aria-label", t("messages.plus"));
+    plus.addEventListener("click", () => this.togglePlus());
     const input = $<HTMLTextAreaElement>("messages-input");
     input.placeholder = t("messages.placeholder");
     input.setAttribute("aria-label", t("messages.placeholder"));
@@ -104,16 +144,33 @@ export class MessagesView {
     document.addEventListener("visibilitychange", () => void this.markRead());
   }
 
-  /** Loads when it comes into sight; out of sight, the picker closes. */
-  setActive(active: boolean): void {
+  /**
+   * Whether the area is open, and whether the map stands in place of the
+   * conversation (`covered`). Loads when the conversation comes into sight;
+   * with the area closed, the picker closes.
+   */
+  setActive(active: boolean, covered = false): void {
+    this.conversation.leave();
     this.active = active;
-    $("messages-pane").hidden = !active;
-    if (active) void this.refresh();
-    else this.closePick();
+    this.covered = covered;
+    $("messages-pane").hidden = !active || covered;
+    if (!active) {
+      this.closePick();
+      this.closeOpen();
+    } else if (!covered) {
+      this.conversation.comeBack();
+      void this.refresh();
+    }
   }
 
   /** Whose messages are shown changed: selection, drafts and lists go. Call `refresh` after it. */
   reset(signedIn: boolean): void {
+    this.epoch++;
+    this.deps.leaveMap();
+    this.closeOpen();
+    this.sending = false;
+    this.attaching = false;
+    this.taking.clear();
     this.loads++;
     this.signedIn = signedIn;
     this.peer = null;
@@ -126,6 +183,18 @@ export class MessagesView {
     this.closePick();
     this.render(true);
     this.deps.setCount("");
+  }
+
+  /** What stands above the conversation: the menu, the choice, the large picture. */
+  private closeOpen(): void {
+    closeMenu($("messages-plus"));
+    this.chooser.close();
+    this.viewer.close();
+  }
+
+  /** Back from the map: the focus on the button that led there. */
+  focusLook(id: string): void {
+    this.conversation.focus(id, "look", "show-point");
   }
 
   /** Reads list, open conversation and counter again; draws the area if it is in sight. */
@@ -153,12 +222,15 @@ export class MessagesView {
       if (peer === this.peer) this.thread = thread;
       this.deps.setCount(badge(unread));
       this.render(toEnd);
+      this.followThread();
       for (const chat of due) this.deps.notify(this.nameOf(chat.peer), preview(chat, words()));
       void this.markRead();
     } catch (e) {
       if (number !== this.loads) return;
       if (isCommandError(e) && e.code === "not_signed_in") {
         this.signedIn = false;
+        this.deps.leaveMap();
+        this.closeOpen();
         this.render(toEnd);
         this.deps.setCount("");
         return;
@@ -181,6 +253,17 @@ export class MessagesView {
   private render(toEnd: boolean): void {
     this.renderList();
     this.renderPane(toEnd);
+  }
+
+  /** What shows something of a message follows it, or closes if it is gone. */
+  private followThread(): void {
+    this.viewer.follow(this.thread);
+    this.deps.threadRead(this.thread);
+  }
+
+  /** The name of the other of the open conversation. */
+  private openName(): string {
+    return this.peer === null ? "" : this.nameOf(this.peer);
   }
 
   private nameOf(peer: string): string {
@@ -259,41 +342,41 @@ export class MessagesView {
     const open = this.signedIn && this.peer !== null;
     $("messages-none").hidden = open || !this.signedIn;
     $("messages-open").hidden = !open;
-    if (!open || this.peer === null) return;
+    if (!open || this.peer === null) {
+      this.conversation.draw([], true);
+      return;
+    }
     const peer = this.peer;
     const name = this.nameOf(peer);
     $("messages-initial").textContent = initial(name);
     $("messages-name").textContent = name;
     $<HTMLButtonElement>("messages-clear").disabled = this.thread.length === 0;
 
-    const box = $("messages-thread");
-    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < END_SLACK_PX;
-    const kept = box.scrollTop;
-    const inner = el("div", "messages-thread-inner");
-    for (const group of groupByDay(this.thread, Date.now(), words())) {
-      inner.append(el("div", "messages-day", group.label));
-      for (const message of group.messages) inner.append(this.item(message));
-    }
-    box.replaceChildren(inner);
-    box.scrollTop = toEnd || atEnd ? box.scrollHeight : kept;
+    this.conversation.draw(this.thread, toEnd);
 
     const input = $<HTMLTextAreaElement>("messages-input");
     const writable = this.writable(peer);
     input.disabled = !writable;
     const hint = $("messages-hint");
-    hint.textContent = writable ? t("messages.keys") : t("messages.gone");
+    hint.textContent = t(!writable ? "messages.gone" : this.attaching ? "messages.sending" : "messages.keys");
     if (writable) delete hint.dataset.locked;
     else hint.dataset.locked = "";
     this.showSendState();
   }
 
-  private item(message: MessageView): HTMLElement {
+  private item(message: MessageView, attachment: HTMLElement | null): HTMLElement {
     const item = el("div", `messages-item ${message.from_me ? "mine" : "theirs"}`);
     item.dataset.message = message.id;
     item.dataset.state = message.state.kind;
     item.tabIndex = -1;
     const line = el("div", "messages-line");
-    line.append(el("div", "messages-bubble", message.text));
+    const bubble = el("div", "messages-bubble", attachment === null ? message.text : undefined);
+    if (attachment !== null) {
+      bubble.classList.toggle("has-image", message.attachment?.kind === "image");
+      bubble.append(attachment);
+      if (message.text !== "") bubble.append(el("div", "messages-text", message.text));
+    }
+    line.append(bubble);
     // A message not sent offers "Löschen" below it instead.
     if (message.state.kind !== "failed") {
       const remove = el("button", "messages-delete", t("messages.delete"));
@@ -336,6 +419,9 @@ export class MessagesView {
     const input = $<HTMLTextAreaElement>("messages-input");
     $<HTMLButtonElement>("messages-send").disabled =
       this.sending || input.disabled || this.peer === null || !canSend(input.value);
+    const plus = $<HTMLButtonElement>("messages-plus");
+    plus.disabled = this.sending || input.disabled || this.peer === null;
+    if (plus.disabled) closeMenu(plus);
   }
 
   /** The field grows with its text; CSS caps it at six lines. */
@@ -348,7 +434,9 @@ export class MessagesView {
   // --- choosing ---------------------------------------------------------------
 
   private open(peer: string): void {
+    this.deps.leaveMap();
     if (this.peer === peer) return;
+    this.closeOpen();
     this.peer = peer;
     this.thread = [];
     this.closePick();
@@ -399,7 +487,7 @@ export class MessagesView {
   /** The open conversation counts as read while it is in sight and the window in front. */
   private async markRead(): Promise<void> {
     const peer = this.peer;
-    if (!this.active || peer === null || !document.hasFocus() || document.visibilityState !== "visible") return;
+    if (!this.active || this.covered || peer === null || !document.hasFocus() || document.visibilityState !== "visible") return;
     const chat = this.chats.find((c) => c.peer === peer);
     if (chat === undefined || chat.unread === 0) return;
     // Not again until the list says otherwise.
@@ -417,10 +505,12 @@ export class MessagesView {
     const input = $<HTMLTextAreaElement>("messages-input");
     const text = input.value;
     if (peer === null || this.sending || input.disabled || !canSend(text)) return;
+    const epoch = this.epoch;
     this.sending = true;
     this.showSendState();
     try {
       await messages.send(peer, text);
+      if (epoch !== this.epoch) return;
       if (this.peer === peer) {
         input.value = "";
         this.fitInput();
@@ -430,9 +520,177 @@ export class MessagesView {
     } catch (e) {
       this.deps.showError(e);
     } finally {
-      this.sending = false;
-      this.showSendState();
+      if (epoch === this.epoch) {
+        this.sending = false;
+        this.showSendState();
+      }
     }
+  }
+
+  // --- attachments ------------------------------------------------------------
+
+  private togglePlus(): void {
+    const plus = $("messages-plus");
+    if (plus.getAttribute("aria-expanded") === "true") {
+      closeMenu(plus);
+      return;
+    }
+    const { peer } = this;
+    if (peer === null) return;
+    openMenu(
+      plus,
+      [
+        { id: "image", label: t("messages.plus.image"), icon: ATTACHMENT_ICONS.image, run: () => void this.sendPicture(peer) },
+        { id: "point", label: t("messages.plus.point"), icon: ATTACHMENT_ICONS.point, run: () => this.sendPoint(peer) },
+        { id: "tour", label: t("messages.plus.tour"), icon: ATTACHMENT_ICONS.tour, run: () => void this.choose("tour", peer) },
+        { id: "route", label: t("messages.plus.route"), icon: ATTACHMENT_ICONS.route, run: () => void this.choose("route", peer) },
+      ],
+      undefined,
+      { id: "messages-plus-menu", fromStart: true },
+    );
+  }
+
+  /** What stands in the field of `peer`, open or not. */
+  private textOf(peer: string): string {
+    return this.peer === peer ? $<HTMLTextAreaElement>("messages-input").value : (this.drafts.get(peer) ?? "");
+  }
+
+  private setText(peer: string, text: string): void {
+    if (text === "") this.drafts.delete(peer);
+    else this.drafts.set(peer, text);
+    if (this.peer !== peer) return;
+    $<HTMLTextAreaElement>("messages-input").value = text;
+    this.fitInput();
+    this.showSendState();
+  }
+
+  /** Sends something to `peer` with what stands in the field; if that fails, the text stands there again. */
+  private async sendWith(peer: string, run: (text: string) => Promise<unknown>): Promise<void> {
+    if (this.sending) return;
+    const epoch = this.epoch;
+    const text = this.textOf(peer);
+    this.deps.clearMessage();
+    this.sending = true;
+    this.attaching = true;
+    this.setText(peer, "");
+    this.render(false);
+    let sent = false;
+    try {
+      await run(text);
+      sent = true;
+    } catch (e) {
+      if (epoch === this.epoch) {
+        this.setText(peer, textGivenBack(text, this.textOf(peer)));
+        this.deps.showError(e);
+      }
+    }
+    // Another account has its own field and its own sending.
+    if (epoch !== this.epoch) return;
+    this.sending = false;
+    this.attaching = false;
+    this.render(false);
+    this.focusInput(peer);
+    if (sent) await this.refresh(this.peer === peer);
+  }
+
+  /** The focus in the field, unless the user is somewhere else by now. */
+  private focusInput(peer: string): void {
+    const active = document.activeElement;
+    const free = active === null || active === document.body || active === $("messages-plus");
+    const input = $<HTMLTextAreaElement>("messages-input");
+    if (this.peer === peer && this.active && !this.covered && free && !input.disabled) input.focus();
+  }
+
+  private async sendPicture(peer: string): Promise<void> {
+    const { epoch } = this;
+    let path: string | null;
+    try {
+      path = this.autoPicture ?? (await this.deps.pickPicture());
+    } catch (e) {
+      this.deps.showError(e);
+      return;
+    }
+    if (path === null || epoch !== this.epoch) return;
+    const picked = path;
+    await this.sendWith(peer, (text) => messages.sendPicture(peer, picked, text));
+  }
+
+  private sendPoint(peer: string): void {
+    this.deps.pickPoint(
+      (point) => void this.sendWith(peer, (text) => messages.sendPoint(peer, point, text)),
+      () => $("messages-plus").focus(),
+    );
+  }
+
+  private async choose(kind: "tour" | "route", peer: string): Promise<void> {
+    const { epoch } = this;
+    let choices: Choice[];
+    try {
+      choices = await this.deps.choices(kind);
+    } catch (e) {
+      this.deps.showError(e);
+      return;
+    }
+    // Another account, conversation or area meanwhile.
+    if (epoch !== this.epoch || this.peer !== peer || !this.active || this.covered) return;
+    this.chooser.open({
+      kind,
+      name: this.nameOf(peer),
+      choices,
+      text: this.textOf(peer),
+      send: (id, withMedia) =>
+        void this.sendWith(peer, async (text) => {
+          if (kind === "route") return messages.sendRoute(peer, id, text);
+          const { left_out } = await messages.sendTour(peer, id, withMedia, text);
+          if (left_out === 0 || epoch !== this.epoch) return;
+          this.deps.showMessage(left_out === 1 ? t("messages.leftOut.one") : t("messages.leftOut.other", { count: left_out }));
+        }),
+      cancelled: () => $("messages-plus").focus(),
+    });
+  }
+
+  private openImage(message: MessageView): void {
+    const name = this.openName();
+    const who = message.from_me ? t("messages.me") : name;
+    const at = `${dayLabel(message.sent_at_ms, Date.now(), words())}, ${clock(message.sent_at_ms)}`;
+    this.viewer.open(message, `${who} · ${at}`, imageLabel(message, name));
+  }
+
+  private async fetch(id: string): Promise<void> {
+    try {
+      await messages.fetch(id);
+    } catch (e) {
+      this.deps.showError(e);
+    }
+    await this.refresh();
+  }
+
+  private takenState(message: MessageView): { missing: number; more: boolean } {
+    const view = message.attachment;
+    if (view?.kind !== "tour" || view.taken === null) return { missing: 0, more: false };
+    return takenState(view, partlyTaken(view.taken));
+  }
+
+  /** "Übernehmen" and "Ergänzen", also from the preview. */
+  async takeOver(message: MessageView): Promise<void> {
+    if (this.taking.has(message.id)) return;
+    const { epoch } = this;
+    this.taking.add(message.id);
+    this.deps.clearMessage();
+    try {
+      const taken = await messages.takeOver(message.id);
+      if (message.attachment?.kind === "tour") keepPartlyTaken(taken.item, afterTakeOver(message.attachment, taken));
+      if (epoch !== this.epoch) return;
+      this.deps.takenOver(taken.kind, taken.item);
+      // Asked for more, and there was none: said once, and not offered again until more is here.
+      const more = message.attachment?.kind === "tour" && message.attachment.taken !== null;
+      if (more && taken.added === 0) this.deps.showMessage(t("messages.takeMore.nothing"));
+    } catch (e) {
+      if (epoch === this.epoch) this.deps.showError(e);
+    } finally {
+      if (epoch === this.epoch) this.taking.delete(message.id);
+    }
+    if (epoch === this.epoch) await this.refresh();
   }
 
   private async ask(text: string): Promise<boolean> {

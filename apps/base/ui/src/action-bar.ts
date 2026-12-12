@@ -13,6 +13,8 @@ export interface BarAction {
   /** Why the action cannot be used now, shown as its `title`; set: greyed out. */
   disabled?: string;
   danger?: boolean;
+  /** A sign (an SVG of `icons.ts`) before the label; only in a menu. */
+  icon?: string;
 }
 
 export interface BarContent {
@@ -42,6 +44,8 @@ interface OpenMenu {
   items: BarAction[];
   /** Where the focus goes when it leaves the menu and the anchor is gone. */
   fallback?: () => HTMLElement | null;
+  /** The menu begins where the anchor begins, instead of ending where it ends. */
+  fromStart: boolean;
   /** Where the anchor was when the menu was placed. */
   at?: { top: number; left: number };
 }
@@ -56,7 +60,8 @@ function placeMenu(open: OpenMenu): void {
   open.at = { top: anchor.top, left: anchor.left };
   const above = anchor.top - box.height - 4;
   open.element.style.top = `${above >= 0 ? above : anchor.bottom + 4}px`;
-  open.element.style.left = `${Math.max(4, Math.min(anchor.right - box.width, innerWidth - box.width - 4))}px`;
+  const left = open.fromStart ? anchor.left : anchor.right - box.width;
+  open.element.style.left = `${Math.max(4, Math.min(left, innerWidth - box.width - 4))}px`;
 }
 
 /** Whether `el` is in the page and drawn (not in a hidden part of it). */
@@ -108,14 +113,21 @@ function menuKey(open: OpenMenu, e: KeyboardEvent): void {
  * Opens a menu of `items` at `anchor` with the focus on its first entry that
  * can be chosen; it closes on a click beside it, `Escape`, `Tab`, a choice, a
  * scroll of what holds the anchor or a resized window. `fallback` takes the
- * focus when the menu closes and the anchor has gone meanwhile.
+ * focus when the menu closes and the anchor has gone meanwhile. `look.id` is
+ * the id of the menu, `look.fromStart` aligns it with the left edge of the anchor.
  */
-export function openMenu(anchor: HTMLElement, items: BarAction[], fallback?: () => HTMLElement | null): void {
+export function openMenu(
+  anchor: HTMLElement,
+  items: BarAction[],
+  fallback?: () => HTMLElement | null,
+  look: { id?: string; fromStart?: boolean } = {},
+): void {
   closeMenu();
   const element = document.createElement("div");
   element.className = "zg-menu";
+  if (look.id !== undefined) element.id = look.id;
   element.setAttribute("role", "menu");
-  const open: OpenMenu = { element, anchor, items, fallback };
+  const open: OpenMenu = { element, anchor, items, fallback, fromStart: look.fromStart ?? false };
   items.forEach((item, index) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -125,7 +137,8 @@ export function openMenu(anchor: HTMLElement, items: BarAction[], fallback?: () 
     button.tabIndex = -1;
     button.dataset.action = item.id;
     button.dataset.index = String(index);
-    button.textContent = item.label;
+    if (item.icon !== undefined) button.innerHTML = item.icon;
+    button.append(item.label);
     button.disabled = item.disabled !== undefined;
     if (item.disabled !== undefined) button.title = item.disabled;
     button.addEventListener("click", () => choose(open, index));

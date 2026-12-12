@@ -10,6 +10,7 @@ import {
   Popup,
   ScaleControl,
   setWorkerUrl,
+  type CameraOptions,
   type GeoJSONSource,
   type MapMouseEvent,
   type PointLike,
@@ -18,8 +19,9 @@ import {
 import mlcontour from "maplibre-contour";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { AIRSPACE_ATTRIBUTION, AIRSPACE_LAYER_IDS, AIRSPACE_SOURCE, airspaceLayers } from "./airspace";
-import { NOTE_PATHS, type NoteIcon } from "./icons";
-import type { AirspaceCollection, Bbox, Fix, LatLon, Line, RegionsOverview } from "./api";
+import { NOTE_PATHS, PHOTO_PATHS, type NoteIcon } from "./icons";
+import type { AirspaceCollection, Bbox, Fix, LatLon, Line, MediaKind, RegionsOverview } from "./api";
+import { SELECTED_TOUR_COLOR } from "./tour-colors";
 
 // The worker files are copied next to the bundle by vite.config.ts.
 setWorkerUrl(new URL("maplibre/maplibre-gl-worker.mjs", document.baseURI).href);
@@ -82,6 +84,63 @@ function areaData(area: Bbox | null) {
 const SEARCH_HITS = "search-hits";
 /** How far from a search hit, in pixels, a click still counts as on it. */
 const SEARCH_HIT_TOLERANCE_PX = 4;
+
+/** What a message carries, looked at on the map (see `showPreview`). */
+const PREVIEW = "preview";
+const PREVIEW_LAYERS = [`${PREVIEW}-casing`, PREVIEW, `${PREVIEW}-ends`, `${PREVIEW}-media`];
+const PREVIEW_PIN_COLOR = "#1f7a52";
+
+/** A place of a preview: a pin, or with `media` a small round marker with the sign of a photo or note. */
+export interface PreviewPoint extends LatLon {
+  media?: MediaKind;
+}
+
+interface Preview {
+  lines: Line;
+  points: PreviewPoint[];
+  color: string;
+}
+
+const previewImage = (media: MediaKind) => `${PREVIEW}-${media}`;
+
+function previewData(preview: Preview | null) {
+  const lines = preview?.lines.filter((segment) => segment.length > 1) ?? [];
+  const first = lines[0]?.[0];
+  const last = lines[lines.length - 1]?.slice(-1)[0];
+  const point = (coordinates: [number, number], properties: object) => ({
+    type: "Feature" as const,
+    properties,
+    geometry: { type: "Point" as const, coordinates },
+  });
+  return {
+    type: "FeatureCollection" as const,
+    features: [
+      { ...multiLine(lines), properties: { color: preview?.color ?? "" } },
+      ...(first && last ? [first, last].map((at) => point(at, { end: true, color: preview?.color ?? "" })) : []),
+      ...(preview?.points ?? []).flatMap((at) =>
+        at.media === undefined ? [] : [point([at.lon, at.lat], { image: previewImage(at.media) })],
+      ),
+    ],
+  };
+}
+
+/** The marker of a photo or note in a preview: a white circle with its sign, in the colour of a tour. */
+function previewMarkerImage(media: MediaKind): ImageData {
+  const size = 28;
+  const box = 14;
+  const context = pinCanvas(size, size);
+  context.beginPath();
+  context.arc(size / 2, size / 2, 13, 0, 2 * Math.PI);
+  context.fillStyle = "#ffffff";
+  context.fill();
+  context.strokeStyle = SELECTED_TOUR_COLOR;
+  context.lineWidth = 2;
+  context.stroke();
+  context.translate((size - box) / 2, (size - box) / 2);
+  context.scale(box / 24, box / 24);
+  for (const path of media === "photo" ? PHOTO_PATHS : NOTE_PATHS[media]) context.stroke(new Path2D(path));
+  return context.getImageData(0, 0, size * NOTE_PIN_SCALE, size * NOTE_PIN_SCALE);
+}
 
 /** Where the map looks. */
 export interface MapCamera {
@@ -257,6 +316,8 @@ const TOUR_LAYERS = [
   `${PHOTO_PINS}-count`,
   NOTE_PINS,
 ];
+
+const ROUTE_LAYERS = [`${ROUTE}-casing`, ROUTE, `${ROUTE}-failed`];
 
 /** Lines drawn above the tours, in this order. */
 const OVERLAYS = [
@@ -500,6 +561,11 @@ export class MapView {
   private searchPinAt: LatLon | null = null;
   /** Which section-owned layers are shown; kept across style changes. */
   private readonly visible = { search: true, track: true };
+  /** What a message carries, while it is looked at; what belongs to the areas is hidden meanwhile. */
+  private preview: Preview | null = null;
+  private previewPins: Marker[] = [];
+  /** Where the map looked before the preview. */
+  private beforePreview: CameraOptions | null = null;
   /** Clicks set waypoints. */
   private picking = false;
   /** Waypoints can be dragged and have a menu only in the "plan" section. */
@@ -643,6 +709,52 @@ export class MapView {
         },
       });
     }
+    if (!this.map.getSource(PREVIEW)) this.addPreviewLayers();
+  }
+
+  /** The preview above everything else. */
+  private addPreviewLayers(): void {
+    for (const media of ["photo", "voice", "text"] as const) {
+      const id = previewImage(media);
+      if (!this.map.hasImage(id)) this.map.addImage(id, previewMarkerImage(media), { pixelRatio: NOTE_PIN_SCALE });
+    }
+    this.map.addSource(PREVIEW, { type: "geojson", data: previewData(this.preview) });
+    const layout = { "line-join": "round", "line-cap": "round" } as const;
+    this.map.addLayer({
+      id: `${PREVIEW}-casing`,
+      type: "line",
+      source: PREVIEW,
+      filter: ["==", ["geometry-type"], "LineString"],
+      layout,
+      paint: { "line-color": "#ffffff", "line-width": 8 },
+    });
+    this.map.addLayer({
+      id: PREVIEW,
+      type: "line",
+      source: PREVIEW,
+      filter: ["==", ["geometry-type"], "LineString"],
+      layout,
+      paint: { "line-color": ["get", "color"], "line-width": 4.5 },
+    });
+    this.map.addLayer({
+      id: `${PREVIEW}-ends`,
+      type: "circle",
+      source: PREVIEW,
+      filter: ["has", "end"],
+      paint: {
+        "circle-radius": 5,
+        "circle-color": "#ffffff",
+        "circle-stroke-color": ["get", "color"],
+        "circle-stroke-width": 4,
+      },
+    });
+    this.map.addLayer({
+      id: `${PREVIEW}-media`,
+      type: "symbol",
+      source: PREVIEW,
+      filter: ["has", "image"],
+      layout: { "icon-image": ["get", "image"], "icon-allow-overlap": true, "icon-ignore-placement": true },
+    });
   }
 
   /** The tours in their colours and, above them, the highlighted section. */
@@ -789,11 +901,13 @@ export class MapView {
 
   showPosition(fix: Fix): void {
     this.marker.setLngLat([fix.lon, fix.lat]);
+    // A preview is not taken out of sight.
+    const follow = this.followPosition && this.preview === null;
     if (!this.markerShown) {
       this.marker.addTo(this.map);
       this.markerShown = true;
-      if (this.followPosition) this.map.jumpTo({ center: [fix.lon, fix.lat], zoom: Math.max(this.map.getZoom(), 14) });
-    } else if (this.followPosition) {
+      if (follow) this.map.jumpTo({ center: [fix.lon, fix.lat], zoom: Math.max(this.map.getZoom(), 14) });
+    } else if (follow) {
       // An animation redraws the map for its whole duration, every second while
       // recording. Small steps are not visible as jumps; only glide over large ones.
       const centre = this.map.project(this.map.getCenter());
@@ -873,7 +987,7 @@ export class MapView {
     // Answers that arrive after the pointer moved on are dropped.
     let request = 0;
     this.map.on("click", (e) => {
-      if (!this.visible.track || this.areaListener !== null || this.notePinAt(e.point) !== null) return;
+      if (!this.trackShown() || this.areaListener !== null || this.notePinAt(e.point) !== null) return;
       const feature = this.photoPinAt(e.point);
       if (!feature) return;
       const at = this.map.project(feature.at);
@@ -883,7 +997,7 @@ export class MapView {
       });
     });
     this.map.on("mousemove", (e) => {
-      const feature = this.visible.track ? this.photoPinAt(e.point) : null;
+      const feature = this.trackShown() ? this.photoPinAt(e.point) : null;
       const key = feature ? String(feature.properties.cluster_id ?? feature.properties.ids) : null;
       if (key !== null) this.map.getCanvas().style.cursor = "pointer";
       else if (over !== null && !this.picking) this.map.getCanvas().style.cursor = "";
@@ -919,12 +1033,12 @@ export class MapView {
   onNotePin(open: (id: string) => void): void {
     let over = false;
     this.map.on("click", (e) => {
-      if (!this.visible.track || this.areaListener !== null) return;
+      if (!this.trackShown() || this.areaListener !== null) return;
       const id = this.notePinAt(e.point);
       if (id !== null) open(id);
     });
     this.map.on("mousemove", (e) => {
-      const now = this.visible.track && this.notePinAt(e.point) !== null;
+      const now = this.trackShown() && this.notePinAt(e.point) !== null;
       if (now) this.map.getCanvas().style.cursor = "pointer";
       else if (over && !this.picking && !this.photoPinAt(e.point)) this.map.getCanvas().style.cursor = "";
       over = now;
@@ -1082,8 +1196,8 @@ export class MapView {
     this.map.on("click", (e) => {
       if (this.picking || this.areaListener !== null) return;
       if ((e.originalEvent.target as Element | null)?.closest(".maplibregl-marker")) return;
-      if (this.visible.track && (this.photoPinAt(e.point) || this.notePinAt(e.point) !== null)) return;
-      if (this.visible.search && this.searchHitAt(e.point) !== null) return;
+      if (this.trackShown() && (this.photoPinAt(e.point) || this.notePinAt(e.point) !== null)) return;
+      if (this.searchShown() && this.searchHitAt(e.point) !== null) return;
       handler({ lat: e.lngLat.lat, lon: e.lngLat.lng }, { x: e.point.x, y: e.point.y });
     });
   }
@@ -1120,7 +1234,7 @@ export class MapView {
     });
     this.map.on("mousemove", (e) => {
       // The hits are shown only in "plan"; elsewhere the cursor belongs to that section.
-      if (clicksAreFree() && this.visible.search) {
+      if (clicksAreFree() && this.searchShown()) {
         this.map.getCanvas().style.cursor = this.searchHitAt(e.point) === null ? "" : "pointer";
       }
     });
@@ -1176,7 +1290,7 @@ export class MapView {
   showSearchPin(at: LatLon | null): void {
     this.searchPinAt = at;
     if (at) this.searchPin.setLngLat([at.lon, at.lat]);
-    if (at && this.visible.search) this.searchPin.addTo(this.map);
+    if (at && this.searchShown()) this.searchPin.addTo(this.map);
     else this.searchPin.remove();
   }
 
@@ -1193,19 +1307,91 @@ export class MapView {
     this.applyVisibility();
   }
 
+  /** Whether the planned route may be seen, as it is except during a preview; for the self-tests. */
+  isRouteVisible(): boolean {
+    return this.map.getLayoutProperty(ROUTE, "visibility") !== "none";
+  }
+
   /** Whether a section-owned layer is shown; for the self-tests. */
   isLayerVisible(id: "search" | "track"): boolean {
     const layer = id === "search" ? SEARCH_HITS : TOURS;
     return this.visible[id] && this.map.getLayoutProperty(layer, "visibility") !== "none";
   }
 
+  private trackShown(): boolean {
+    return this.visible.track && this.preview === null;
+  }
+
+  private searchShown(): boolean {
+    return this.visible.search && this.preview === null;
+  }
+
   private applyVisibility(): void {
+    const previewing = this.preview !== null;
     for (const [layer, on] of [
-      [SEARCH_HITS, this.visible.search],
-      ...TOUR_LAYERS.map((id) => [id, this.visible.track] as const),
+      [SEARCH_HITS, this.searchShown()],
+      ...TOUR_LAYERS.map((id) => [id, this.trackShown()] as const),
+      ...ROUTE_LAYERS.map((id) => [id, !previewing] as const),
+      ...PREVIEW_LAYERS.map((id) => [id, previewing] as const),
     ] as const) {
       if (this.map.getLayer(layer)) this.map.setLayoutProperty(layer, "visibility", on ? "visible" : "none");
     }
+  }
+
+  /**
+   * Shows what a message carries: its lines in `color` and its places, with
+   * `fit` in full. The tours, the planned route and the search hits stay
+   * loaded but are hidden until `clearPreview`; following the position waits.
+   * Stays across style changes; another call replaces what is shown.
+   */
+  showPreview(lines: Line, points: PreviewPoint[], fit = true, color = SELECTED_TOUR_COLOR): void {
+    if (this.preview === null) {
+      this.beforePreview = {
+        center: this.map.getCenter(),
+        zoom: this.map.getZoom(),
+        bearing: this.map.getBearing(),
+        pitch: this.map.getPitch(),
+      };
+    }
+    this.drawPreview({ lines, points, color });
+    const all = [...lines.flat(), ...points.map((p): [number, number] => [p.lon, p.lat])];
+    const [first] = all;
+    if (!fit || first === undefined) return;
+    if (all.length === 1) {
+      this.map.jumpTo({ center: first, zoom: Math.max(this.map.getZoom(), 15) }, { searchMove: true });
+      return;
+    }
+    const bounds = all.reduce((b, p) => b.extend(p), new LngLatBounds(first, first));
+    // No glide: the map was not in sight before.
+    this.map.fitBounds(bounds, { padding: 60, maxZoom: 16, animate: false }, { searchMove: true });
+  }
+
+  /** Ends the preview: everything is shown as before it, and the map looks where it looked. */
+  clearPreview(): void {
+    if (this.preview === null) return;
+    this.drawPreview(null);
+    if (this.beforePreview) this.map.jumpTo(this.beforePreview, { searchMove: true });
+    this.beforePreview = null;
+  }
+
+  private drawPreview(preview: Preview | null): void {
+    this.preview = preview;
+    this.map.getSource<GeoJSONSource>(PREVIEW)?.setData(previewData(preview));
+    for (const pin of this.previewPins) pin.remove();
+    this.previewPins = (preview?.points ?? [])
+      .filter((point) => point.media === undefined)
+      .map((point) => new Marker({ color: PREVIEW_PIN_COLOR }).setLngLat([point.lon, point.lat]).addTo(this.map));
+    // The waypoints and the mark of the elevation profile, see style.css.
+    this.map.getContainer().classList.toggle("previewing", preview !== null);
+    if (preview !== null) this.closeWaypointMenu();
+    this.applyVisibility();
+    this.showSearchPin(this.searchPinAt);
+  }
+
+  /** What the preview shows; `null` without one. For the self-tests. */
+  previewShown(): { linePoints: number; places: number } | null {
+    if (this.preview === null) return null;
+    return { linePoints: this.preview.lines.flat().length, places: this.preview.points.length };
   }
 
   /** Lets the waypoints be dragged and opened, or locks them where they are. */

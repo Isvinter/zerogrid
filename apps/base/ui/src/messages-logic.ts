@@ -91,25 +91,31 @@ export function canSend(text: string, hasAttachment = false): boolean {
   return (length >= 1 || hasAttachment) && length <= TEXT_MAX;
 }
 
-/** What to say about a tour in a message, e.g. "12,4 km", "980 hm", "6 Fotos", "1 Notiz"; what is zero is left out. */
-export function tourFacts(view: Extract<AttachmentView, { kind: "tour" }>, words: Words): string[] {
-  const facts: string[] = [];
-  const add = (value: number, digits: number, unit: string) => {
-    const rounded = Number(value.toFixed(digits));
-    if (!(rounded > 0)) return;
-    const options = { minimumFractionDigits: digits, maximumFractionDigits: digits };
-    facts.push(`${rounded.toLocaleString(words.locale, options)} ${unit}`);
-  };
-  const count = (value: number, of: Counted) => add(value, 0, value === 1 ? of.one : of.other);
-  add((view.stats?.distance_m ?? 0) / 1000, 1, "km");
-  add(view.stats?.ascent_m ?? 0, 0, "hm");
-  count(view.photos, words.photos);
-  count(view.notes, words.notes);
-  return facts;
+/** A number with its unit, e.g. "12,4 km"; empty if it rounds to zero. */
+function amount(value: number, digits: number, unit: string, words: Words): string {
+  const rounded = Number(value.toFixed(digits));
+  if (!(rounded > 0)) return "";
+  const options = { minimumFractionDigits: digits, maximumFractionDigits: digits };
+  return `${rounded.toLocaleString(words.locale, options)} ${unit}`;
 }
 
-/** The size a picture is shown at: within 320 × 320, not enlarged, at least 48 px wide. */
+/** What to say about a tour in a message, e.g. "12,4 km", "980 hm", "6 Fotos", "1 Notiz"; what is zero is left out. */
+export function tourFacts(view: Extract<AttachmentView, { kind: "tour" }>, words: Words): string[] {
+  const count = (value: number, of: Counted) => amount(value, 0, value === 1 ? of.one : of.other, words);
+  return [
+    amount((view.stats?.distance_m ?? 0) / 1000, 1, "km", words),
+    amount(view.stats?.ascent_m ?? 0, 0, "hm", words),
+    count(view.photos, words.photos),
+    count(view.notes, words.notes),
+  ].filter((fact) => fact !== "");
+}
+
+/**
+ * The size a picture is shown at: within 320 × 320, not enlarged, at least
+ * 48 px wide. One that comes without a size gets the usual shape.
+ */
 export function imageBox(width: number, height: number): { width: number; height: number } {
+  if (!(width > 0 && height > 0)) return { width: IMAGE_MAX_PX, height: (IMAGE_MAX_PX * 3) / 4 };
   const scale = Math.min(1, IMAGE_MAX_PX / width, IMAGE_MAX_PX / height);
   return {
     width: Math.max(IMAGE_MIN_WIDTH_PX, Math.round(width * scale)),
@@ -137,4 +143,63 @@ export function toNotify(before: ChatSummary[] | null, after: ChatSummary[], inF
   if (before === null || inFront) return [];
   const was = new Map(before.map((c) => [c.peer, c.unread]));
   return after.filter((c) => !c.last_from_me && c.unread > (was.get(c.peer) ?? 0));
+}
+
+/** What to say about a route in a message, e.g. "14,2 km", "860 hm"; what is zero or not known is left out. */
+export function routeFacts(view: Extract<AttachmentView, { kind: "route" }>, words: Words): string[] {
+  return [amount(view.distance_m / 1000, 1, "km", words), amount(view.ascent_m ?? 0, 0, "hm", words)].filter((fact) => fact !== "");
+}
+
+/** A place without an address, e.g. "47,61234, 11,83456" (about a metre). */
+export function coordinates(lat: number, lon: number, locale: string): string {
+  const options = { minimumFractionDigits: 5, maximumFractionDigits: 5 };
+  return [lat, lon].map((value) => value.toLocaleString(locale, options)).join(", ");
+}
+
+/** What is remembered of a tour taken over in part. */
+export interface PartlyTaken {
+  /** How many of its photos and notes were here then. */
+  here: number;
+  /** How many the own tour lacks. */
+  missing: number;
+}
+
+type SentTour = Extract<AttachmentView, { kind: "tour" }>;
+
+/**
+ * What to remember after taking over: `before` is the message as it was shown
+ * then. Parts may have arrived since, which the core took too: those count as
+ * here. `null`: nothing is missing.
+ */
+export function afterTakeOver(before: SentTour, taken: { missing: number }): PartlyTaken | null {
+  if (taken.missing === 0) return null;
+  return { here: Math.max(before.parts_here, before.parts - taken.missing), missing: taken.missing };
+}
+
+/**
+ * What the own tour made from a message lacks, and whether taking over again
+ * could add something: only once more parts are here than the last time, as
+ * some may never be usable.
+ */
+export function takenState(view: SentTour, kept: PartlyTaken | undefined | null): { missing: number; more: boolean } {
+  if (!kept) return { missing: 0, more: false };
+  return { missing: kept.missing, more: view.parts_here > kept.here };
+}
+
+/** What stands in the field after `text` could not be sent: before what was typed since. */
+export function textGivenBack(text: string, typed: string): string {
+  if (text === "" || typed.trim() === "") return text || typed;
+  return `${text}\n${typed}`;
+}
+
+/** Whether every word of `query` is in `text`, whatever the case. */
+export function found(text: string, query: string): boolean {
+  const hay = text.toLocaleLowerCase();
+  return query.toLocaleLowerCase().split(/\s+/).every((word) => hay.includes(word));
+}
+
+/** `text` in one line, cut after `max` characters. */
+export function excerpt(text: string, max: number): string {
+  const line = Array.from(text.trim().replace(/\s+/g, " "));
+  return line.length > max ? `${line.slice(0, max).join("")}…` : line.join("");
 }
