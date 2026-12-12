@@ -84,6 +84,8 @@ function areaData(area: Bbox | null) {
 const SEARCH_HITS = "search-hits";
 /** How far from a search hit, in pixels, a click still counts as on it. */
 const SEARCH_HIT_TOLERANCE_PX = 4;
+/** Moved by this much with a button down, the pointer drags; as MapLibre has it. */
+const CLICK_TOLERANCE_PX = 3;
 
 /** What a message carries, looked at on the map (see `showPreview`). */
 const PREVIEW = "preview";
@@ -1199,6 +1201,38 @@ export class MapView {
       if (this.trackShown() && (this.photoPinAt(e.point) || this.notePinAt(e.point) !== null)) return;
       if (this.searchShown() && this.searchHitAt(e.point) !== null) return;
       handler({ lat: e.lngLat.lat, lon: e.lngLat.lng }, { x: e.point.x, y: e.point.y });
+    });
+  }
+
+  /**
+   * Calls `handler` for a click with the right button, anywhere on the map:
+   * not after a drag, which turns the map, and not while clicks or the map
+   * mean something else (waypoints or a point are picked, an area is chosen,
+   * a message is looked at). `point` is in pixels of the window.
+   */
+  onContextMenu(handler: (at: LatLon, point: { x: number; y: number }) => void): void {
+    let from: { x: number; y: number } | null = null;
+    let dragged = false;
+    this.map.getContainer().addEventListener(
+      "mousedown",
+      (e) => {
+        from = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
+        dragged = false;
+      },
+      true,
+    );
+    window.addEventListener(
+      "mousemove",
+      (e) => {
+        if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= CLICK_TOLERANCE_PX) dragged = true;
+      },
+      true,
+    );
+    // MapLibre tells it when the button is released, whenever the system does.
+    this.map.on("contextmenu", (e) => {
+      from = null;
+      if (dragged || this.picking || this.areaListener !== null || this.preview !== null) return;
+      handler({ lat: e.lngLat.lat, lon: e.lngLat.lng }, { x: e.originalEvent.clientX, y: e.originalEvent.clientY });
     });
   }
 

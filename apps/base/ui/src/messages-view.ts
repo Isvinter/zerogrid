@@ -17,11 +17,11 @@ import {
 } from "./api";
 import { currentLocale, t } from "./i18n";
 import { ATTACHMENT_ICONS, MESSAGE_ICONS } from "./icons";
-import { el, imageLabel, renderAttachment, words, type AttachmentActions } from "./message-attachment";
+import { el, imageLabel, leftOutText, renderAttachment, words, type AttachmentActions } from "./message-attachment";
 import { ChooseDialog, type Choice } from "./message-choose";
 import { MessageViewer } from "./message-viewer";
 import { MessagesThread } from "./messages-thread";
-import { afterTakeOver, badge, canSend, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
+import { afterTakeOver, badge, canSend, initial, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
 import { keepPartlyTaken, partlyTaken } from "./takeovers";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -34,10 +34,6 @@ function clock(ms: number): string {
 function when(ms: number, now: number): string {
   const label = dayLabel(ms, now, words());
   return label === t("messages.today") ? clock(ms) : label;
-}
-
-function initial(name: string): string {
-  return Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "?";
 }
 
 /** What the area needs of the rest of Base. */
@@ -646,7 +642,7 @@ export class MessagesView {
           if (kind === "route") return messages.sendRoute(peer, id, text);
           const { left_out } = await messages.sendTour(peer, id, withMedia, text);
           if (left_out === 0 || epoch !== this.epoch) return;
-          this.deps.showMessage(left_out === 1 ? t("messages.leftOut.one") : t("messages.leftOut.other", { count: left_out }));
+          this.deps.showMessage(leftOutText(left_out));
         }),
       cancelled: () => $("messages-plus").focus(),
     });

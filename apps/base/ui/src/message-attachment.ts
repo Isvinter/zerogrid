@@ -70,7 +70,7 @@ export function attachmentFacts(view: Exclude<AttachmentView, { kind: "image" | 
 }
 
 /** The sign, the name and the facts of something sent or to be sent; also for the dialog "Senden an …". */
-export function attachmentHead(kind: "point" | "route" | "tour" | "unknown", title: string, facts: string): HTMLElement {
+export function attachmentHead(kind: "image" | "point" | "route" | "tour" | "unknown", title: string, facts: string): HTMLElement {
   const head = el("div", "messages-attach-head");
   const sign = el("span", "messages-attach-icon");
   sign.innerHTML = ATTACHMENT_ICONS[kind];
@@ -78,6 +78,11 @@ export function attachmentHead(kind: "point" | "route" | "tour" | "unknown", tit
   text.append(el("span", "messages-attach-title", title), el("span", "messages-attach-facts", facts));
   head.append(sign, text);
   return head;
+}
+
+/** What to say if photos and notes of a tour could not go along. */
+export function leftOutText(count: number): string {
+  return count === 1 ? t("messages.leftOut.one") : t("messages.leftOut.other", { count });
 }
 
 function button(action: string, label: MessageKey, run: () => void, disabled = false): HTMLButtonElement {

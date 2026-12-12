@@ -29,7 +29,7 @@ import {
   type SourceStatus,
   type SyncStates,
 } from "./api";
-import { distance, elevation, hours, renderRows } from "./format";
+import { distance, elevation, hours, originText, renderRows } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { MapView } from "./map";
 import { DISTANCE_AXIS, renderProfileChart } from "./profile-chart";
@@ -61,6 +61,8 @@ export interface RoutePanelHost {
   confirm(text: string): Promise<boolean>;
   /** Opens the packing list of the saved route `route`, named `name`. */
   openPackList(route: string, name: string): void;
+  /** "Senden an …" for the saved route `route`. */
+  send(route: string): void;
 }
 
 /** The owner of the bar while a saved route is selected. */
@@ -981,8 +983,12 @@ export class RoutePanel {
       owner: OWNER,
       key: record.id,
       title: record.name,
+      note: originText(record.taken_from) ?? undefined,
       primary: { id: "load", label: t("route.load"), run: () => void this.load(record) },
-      actions: [{ id: "pack", label: t("route.pack"), run: () => this.host.openPackList(record.id, record.name) }],
+      actions: [
+        { id: "pack", label: t("route.pack"), run: () => this.host.openPackList(record.id, record.name) },
+        { id: "send", label: t("sendTo.title"), run: () => void this.send(record.id) },
+      ],
       menu: [{ id: "delete", label: t("route.delete"), danger: true, run: () => void this.remove(record) }],
     });
     this.markMainAction();
@@ -1012,6 +1018,28 @@ export class RoutePanel {
       button.classList.toggle("primary", main);
       taken ||= main;
     }
+  }
+
+  /** The saved route `id`, if the list has it. */
+  saved(id: string): RouteRecord | null {
+    return this.records.find((record) => record.id === id) ?? null;
+  }
+
+  /** What is sent is the route as it is saved: with changes that are not, it is to be saved first. */
+  private async send(id: string): Promise<void> {
+    this.host.showMessage("");
+    const epoch = this.accountEpoch;
+    try {
+      if (this.loaded?.id === id && (await this.isUnsaved())) {
+        if (epoch === this.accountEpoch) this.host.showMessage(t("route.send.unsaved"));
+        return;
+      }
+    } catch (e) {
+      this.host.showError(e);
+      return;
+    }
+    // Another account, area or route was chosen meanwhile.
+    if (epoch === this.accountEpoch && this.active && this.selected === id) this.host.send(id);
   }
 
   /** Deletes a saved route; with an account it asks first, as it goes on all devices. */

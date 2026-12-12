@@ -5,7 +5,8 @@
  */
 import { listRow, setSelected } from "./action-bar";
 import { t } from "./i18n";
-import { excerpt, found } from "./messages-logic";
+import { ATTACHMENT_ICONS } from "./icons";
+import { excerpt, found, initial } from "./messages-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -33,6 +34,25 @@ export interface Choice {
   id: string;
   title: string;
   facts: string;
+  /** A person, shown with the first letter of the name. */
+  person?: boolean;
+}
+
+/** The first letter in front of a person. */
+function letterOf(name: string): HTMLElement {
+  const letter = document.createElement("span");
+  letter.className = "messages-initial";
+  letter.setAttribute("aria-hidden", "true");
+  letter.textContent = initial(name);
+  return letter;
+}
+
+/** The tick of a person, in sight while selected. */
+function tick(): HTMLElement {
+  const sign = document.createElement("span");
+  sign.className = "zg-list-tick";
+  sign.innerHTML = ATTACHMENT_ICONS.chosen;
+  return sign;
 }
 
 /** Rows of which one can be selected, with the mouse or with the arrows and Enter. */
@@ -69,9 +89,11 @@ export class ChoiceList {
           title: choice.title,
           facts: choice.facts,
           selected: false,
+          ...(choice.person ? { lead: letterOf(choice.title), sign: tick() } : {}),
           onClick: () => this.select(choice.id),
         });
         row.dataset[this.mark] = choice.id;
+        row.classList.toggle("messages-chat", choice.person === true);
         return row;
       }),
     );

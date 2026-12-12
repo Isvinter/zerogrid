@@ -126,9 +126,16 @@ export function imageBox(width: number, height: number): { width: number; height
 /** Listed contacts one has no conversation with yet, by name. */
 export function pickable(contacts: Contact[], chats: ChatSummary[]): Contact[] {
   const talking = new Set(chats.map((c) => c.peer));
-  return contacts
-    .filter((c) => c.listed && !talking.has(c.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return byName(contacts.filter((c) => c.listed && !talking.has(c.id)));
+}
+
+export function byName(contacts: Contact[]): Contact[] {
+  return [...contacts].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The letter that stands for a person. */
+export function initial(name: string): string {
+  return Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "?";
 }
 
 /**

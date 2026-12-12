@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, afterTakeOver, textGivenBack, found, excerpt } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, afterTakeOver, textGivenBack, found, excerpt, byName, initial } = await import("../src/messages-logic.ts");
 
 const words = {
   today: "Heute",
@@ -246,4 +246,15 @@ test("excerpt cuts by characters and takes line breaks out", () => {
 test("a picture without a size still gets a box to click", () => {
   assert.deepEqual(imageBox(0, 0), { width: 320, height: 240 });
   assert.deepEqual(imageBox(800, 0), { width: 320, height: 240 });
+});
+
+test("people stand by name, and the list given stays as it is", () => {
+  const people = [{ id: "1", name: "Carla", listed: true }, { id: "2", name: "Änne", listed: true }, { id: "3", name: "Ben", listed: true }];
+  assert.deepEqual(byName(people).map((one) => one.name), ["Änne", "Ben", "Carla"]);
+  assert.equal(people[0].name, "Carla");
+});
+
+test("a person is shown by the first letter, also without a name", () => {
+  assert.equal(initial(" änne"), "Ä");
+  assert.equal(initial("  "), "?");
 });

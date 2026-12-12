@@ -89,6 +89,9 @@ export const ATTACHMENT_ICONS = {
   tour: icon("tour", 18),
   unknown: icon("file", 18),
   taken: svg('<path d="M20 6 9 17l-5-5"/>', 14),
+  chosen: svg('<path d="M20 6 9 17l-5-5"/>', 18),
+  /** Where a tour was taken over from. */
+  origin: icon("messages", 14),
   boxImage: icon("photo", 24),
   boxWaiting: svg('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', 24),
   boxFailed: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 24),

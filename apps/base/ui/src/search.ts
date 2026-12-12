@@ -3,7 +3,7 @@
  * their dots on the map, a card for the chosen one. What is found and in which
  * order comes from the core.
  */
-import { api, type LatLon, type SearchCategory, type SearchHit, type SearchResults } from "./api";
+import { api, type LatLon, type PlacePoint, type SearchCategory, type SearchHit, type SearchResults } from "./api";
 import { distance } from "./format";
 import { t } from "./i18n";
 import type { MapCamera, MapView } from "./map";
@@ -20,6 +20,8 @@ const CATEGORIES: SearchCategory[] = ["lodging", "food", "groceries", "pharmacy"
 
 export interface SearchPanelHost {
   routeHere(hit: SearchHit): void;
+  /** "Senden an …" for the chosen hit. */
+  send(point: PlacePoint): void;
   /** The chosen hit is gone: a route to it is no longer being set up. */
   selectionCleared(): void;
   /** The card of the chosen hit was opened or closed. */
@@ -76,6 +78,10 @@ export class SearchPanel {
     );
     $("search-route").addEventListener("click", () => {
       if (this.selected) this.host.routeHere(this.selected);
+    });
+    $("search-send").addEventListener("click", () => {
+      const hit = this.selected;
+      if (hit) this.host.send({ lat: hit.lat, lon: hit.lon, name: hitTitle(hit), address: hit.town === hit.name ? null : hit.town });
     });
     $("search-back").addEventListener("click", () => this.back());
     this.view.onSearchHitClick((index) => {

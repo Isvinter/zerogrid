@@ -1312,3 +1312,71 @@ button.messages-image:focus-visible {
   justify-content: flex-end;
   margin: 0;
 }
+
+.zg-dialog-note.error {
+  color: var(--zg-danger);
+}
+
+.zg-dialog textarea {
+  min-height: 58px;
+  resize: vertical;
+}
+
+.zg-dialog .messages-attach {
+  width: auto;
+}
+
+/* A person to choose: no line below the name, a tick once chosen. */
+.zg-dialog-list .zg-list-facts:empty {
+  display: none;
+}
+
+.zg-list-tick {
+  display: flex;
+  color: var(--zg-accent);
+}
+
+.zg-list-row:not([data-selected]) .zg-list-tick {
+  visibility: hidden;
+}
+
+/* Where a tour came from, and whether it counts. */
+.taken-from {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zg-space-2);
+  padding: var(--zg-space-2) var(--zg-space-3);
+  border-radius: var(--zg-radius-tile);
+  background: var(--zg-tile);
+}
+
+.taken-from[hidden] {
+  display: none;
+}
+
+.taken-from p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--zg-muted);
+  overflow-wrap: anywhere;
+}
+
+.taken-from p > :first-child {
+  display: flex;
+}
+
+.taken-from .check,
+.settings-switch .check {
+  gap: var(--zg-space-2);
+}
+
+.settings-switch .zg-card-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.settings-switch .zg-card-text {
+  margin: var(--zg-space-2) 0 0;
+}

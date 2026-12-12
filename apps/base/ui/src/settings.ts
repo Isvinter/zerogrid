@@ -2,9 +2,11 @@
  * The overviews of "Einstellungen" and "Karten": rows only, each showing its
  * state and opening its own page. "Einstellungen": "Konto" and "Verbindungen"
  * at the top, in the same place as in Trail and Sky, then "Spracherkennung",
- * "Erweitert" and "Über ZeroGrid". "Karten": "Meine Karten", "Neue Karte
+ * "Erweitert" and "Über ZeroGrid"; between them the one switch that stands
+ * here by itself, for the pictures of messages. "Karten": "Meine Karten", "Neue Karte
  * bauen" and "Lufträume".
  */
+import { messages } from "./api";
 import { MAPS_ICONS, SETTINGS_ICONS } from "./icons";
 import { t } from "./i18n";
 
@@ -54,6 +56,42 @@ export class SettingsOverview {
   /** What "Erweitert" holds, or the recording that runs there. */
   setAdvanced(text: string): void {
     $("settings-advanced-value").textContent = text;
+  }
+}
+
+/**
+ * "Bilder in voller Auflösung senden", a setting of this computer: read when
+ * "Einstellungen" comes into sight, stored at once.
+ */
+export class PictureSetting {
+  private readonly box = $<HTMLInputElement>("messages-full-images");
+  /** Counts reads and changes: an older read does not undo a newer change. */
+  private run = 0;
+
+  constructor(private readonly showError: (error: unknown) => void) {
+    this.box.addEventListener("change", () => void this.store());
+  }
+
+  async refresh(): Promise<void> {
+    const run = ++this.run;
+    try {
+      const on = await messages.fullPictures();
+      if (run === this.run) this.box.checked = on;
+    } catch (e) {
+      if (run === this.run) this.showError(e);
+    }
+  }
+
+  private async store(): Promise<void> {
+    const run = ++this.run;
+    const on = this.box.checked;
+    try {
+      await messages.setFullPictures(on);
+    } catch (e) {
+      this.showError(e);
+      // What is stored counts, not what was clicked.
+      if (run === this.run) await this.refresh();
+    }
   }
 }
 
