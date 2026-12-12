@@ -1,9 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox } = await import("../src/messages-logic.ts");
 
-const words = { today: "Heute", yesterday: "Gestern", you: "Du: ", locale: "de" };
+const words = {
+  today: "Heute",
+  yesterday: "Gestern",
+  you: "Du: ",
+  locale: "de",
+  attachments: { image: "📷 Bild", point: "📍 Kartenpunkt", route: "Route", tour: "Tour", unknown: "Anhang" },
+  photos: { one: "Foto", other: "Fotos" },
+  notes: { one: "Notiz", other: "Notizen" },
+};
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 
 test("dayLabel says today and yesterday by calendar day, across midnight", () => {
@@ -67,6 +75,19 @@ test("preview never cuts an emoji in half", () => {
   assert.equal(preview(chat(edge), words), "a".repeat(59) + "😀…");
 });
 
+test("preview names the attachment of a message without text", () => {
+  const with_ = (kind, text = "", mine = false) => ({ ...chat(text, mine), last_attachment: kind });
+  assert.equal(preview(with_("image"), words), "📷 Bild");
+  assert.equal(preview(with_("point"), words), "📍 Kartenpunkt");
+  assert.equal(preview(with_("route"), words), "Route");
+  assert.equal(preview(with_("tour", "", true), words), "Du: Tour");
+  assert.equal(preview(with_("unknown"), words), "Anhang");
+  // A type this version does not know, also one named like a member of every object.
+  assert.equal(preview(with_("constructor"), words), "Anhang");
+  assert.equal(preview(with_("image", "Schau mal"), words), "Schau mal");
+  assert.equal(preview(with_(null), words), "");
+});
+
 test("badge shows nothing, the number, or 99+", () => {
   assert.equal(badge(0), "");
   assert.equal(badge(1), "1");
@@ -82,6 +103,41 @@ test("canSend counts Unicode scalars of the trimmed text", () => {
   assert.equal(canSend("😀".repeat(4001)), false);
   assert.equal(canSend("  " + "a".repeat(4000) + "  "), true);
   assert.equal(canSend("a".repeat(4001)), false);
+});
+
+test("canSend takes no text with an attachment, but never too much", () => {
+  assert.equal(canSend("", true), true);
+  assert.equal(canSend("  ", true), true);
+  assert.equal(canSend("a".repeat(4000), true), true);
+  assert.equal(canSend("a".repeat(4001), true), false);
+});
+
+const tour = (distance_m, ascent_m, photos, notes) => ({
+  kind: "tour", stats: distance_m === null ? null : { distance_m, ascent_m }, photos, notes,
+});
+
+test("tourFacts tells what there is, in singular and plural", () => {
+  assert.deepEqual(tourFacts(tour(12_400, 980, 6, 1), words), ["12,4 km", "980 hm", "6 Fotos", "1 Notiz"]);
+  assert.deepEqual(tourFacts(tour(112_000, 1240.4, 1, 2), words), ["112,0 km", "1.240 hm", "1 Foto", "2 Notizen"]);
+});
+
+test("tourFacts leaves out what is nothing", () => {
+  assert.deepEqual(tourFacts(tour(5000, 0, 0, 0), words), ["5,0 km"]);
+  assert.deepEqual(tourFacts(tour(40, 0.4, 0, 3), words), ["3 Notizen"]);
+  assert.deepEqual(tourFacts(tour(null, null, 0, 0), words), []);
+});
+
+test("imageBox fits into 320 x 320 and never enlarges", () => {
+  assert.deepEqual(imageBox(2048, 1536), { width: 320, height: 240 });
+  assert.deepEqual(imageBox(1536, 2048), { width: 240, height: 320 });
+  assert.deepEqual(imageBox(200, 100), { width: 200, height: 100 });
+  assert.deepEqual(imageBox(320, 320), { width: 320, height: 320 });
+});
+
+test("imageBox stays wide enough to be hit, and is never empty", () => {
+  assert.deepEqual(imageBox(100, 4000), { width: 48, height: 320 });
+  assert.deepEqual(imageBox(10, 10), { width: 48, height: 10 });
+  assert.deepEqual(imageBox(10_000, 2), { width: 320, height: 1 });
 });
 
 test("pickable lists listed contacts without a conversation, by name", () => {

@@ -365,7 +365,9 @@ fn remove_account(app: &App, password: &str) -> Result<(), AppError> {
         .ok_or(AppError::NotSignedIn)?
         .user_id;
     app.unlock(user, password)?;
-    app.remove_account_from_device()
+    app.remove_account_from_device()?;
+    crate::media::forget_messages(app);
+    Ok(())
 }
 
 /// Removes the open account from this device, after `account-changed` goes

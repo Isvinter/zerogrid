@@ -77,6 +77,8 @@ function trackOf(id: string, activity: Activity, started_at_ms: number | null): 
     stats: null,
     created_at_ms: new Date(2026, 5, 15, 12).getTime(),
     updated_at_ms: 0,
+    taken_from: null,
+    counts: true,
   };
 }
 

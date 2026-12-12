@@ -13,6 +13,7 @@ mod heif;
 mod media;
 mod messages;
 mod pack;
+mod pictures;
 mod publish;
 mod selftest;
 mod share;
@@ -86,6 +87,7 @@ fn main() -> ExitCode {
                 viewer.clone(),
             ));
             let dir = data_dir(app)?;
+            pictures::clear_work(&dir);
             commands::selftest_flightmap_region(&dir)?;
             commands::selftest_publish_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
@@ -173,6 +175,7 @@ fn main() -> ExitCode {
             stats::flight_statistics,
             stats::statistics_extent,
             stats::refresh_tour_values,
+            stats::track_set_counts,
             messages::message_contacts,
             messages::message_chats,
             messages::message_list,
@@ -182,6 +185,17 @@ fn main() -> ExitCode {
             messages::message_clear,
             messages::message_retry,
             messages::message_unread,
+            messages::message_send_picture,
+            messages::message_send_photo,
+            messages::message_send_point,
+            messages::message_send_route,
+            messages::message_send_tour,
+            messages::message_fetch,
+            messages::message_tour,
+            messages::message_route,
+            messages::message_take_over,
+            messages::message_full_pictures,
+            messages::message_set_full_pictures,
             pack::pack_overview,
             pack::add_gear,
             pack::update_gear,

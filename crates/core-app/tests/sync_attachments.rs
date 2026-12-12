@@ -1190,3 +1190,17 @@ fn parts_stay_off_the_tours() {
     world.round(&world.a);
     assert_eq!(world.a.track_detail(track).unwrap().media.len(), 1);
 }
+
+/// The switch is one of the device: it stays without an account.
+#[test]
+fn pictures_are_made_smaller_unless_switched_off() {
+    let (world, _kim) = chat("full-pictures");
+    assert!(!world.b.full_pictures().unwrap());
+    world.b.set_full_pictures(true).unwrap();
+    assert!(world.b.full_pictures().unwrap());
+    assert!(!world.a.full_pictures().unwrap());
+    world.b.lock().unwrap();
+    assert!(world.b.full_pictures().unwrap());
+    world.b.set_full_pictures(false).unwrap();
+    assert!(!world.b.full_pictures().unwrap());
+}

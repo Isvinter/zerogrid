@@ -14,6 +14,8 @@ use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
+use crate::pictures::{Format, read_from};
+
 /// The description of the pictures is a few kilobytes; more is not believed.
 const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -398,9 +400,10 @@ pub fn tile_filters(path: &Path, ffprobe: &str) -> Result<Option<String>, String
         Some(_) => return Ok(None),
         None => return Err("the main picture is missing".to_owned()),
     }
-    let output = Command::new(ffprobe)
-        .args(["-v", "error", "-show_stream_groups", "-of", "json"])
-        .arg(path)
+    let mut command = Command::new(ffprobe);
+    command.args(["-v", "error", "-show_stream_groups", "-of", "json"]);
+    read_from(&mut command, path, Format::Heif);
+    let output = command
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("ffprobe could not be started ({e}); is it installed?"))?;

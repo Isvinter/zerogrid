@@ -98,7 +98,9 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::AttachmentTooLarge
         | AppError::AttachmentNotHere
         | AppError::AttachmentDamaged
-        | AppError::NotATakeover => e.code(),
+        | AppError::NotATakeover
+        | AppError::NotAPicture(_)
+        | AppError::PictureTool(_) => e.code(),
     }
 }
 
@@ -200,6 +202,13 @@ mod tests {
         assert_eq!(code(PackError::Count), "pack_count");
         assert_eq!(code(PackError::Elevation), "pack_elevation");
         assert_eq!(code(PackError::TooManyItems), "pack_too_many");
+    }
+
+    #[test]
+    fn pictures_that_cannot_be_sent_have_codes() {
+        let code = |e: AppError| CommandError::from(e).code;
+        assert_eq!(code(AppError::NotAPicture(String::new())), "not_a_picture");
+        assert_eq!(code(AppError::PictureTool(String::new())), "picture_tool");
     }
 
     #[test]

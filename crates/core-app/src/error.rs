@@ -160,6 +160,13 @@ pub enum AppError {
     /// and only such a tour can be left out of the statistics.
     #[error("this is no tour or route taken from somebody else")]
     NotATakeover,
+    /// What was chosen to be sent as a picture is none, or cannot be read as
+    /// one; nothing was stored.
+    #[error("this is not a picture: {0}")]
+    NotAPicture(String),
+    /// The program that converts pictures (ffmpeg) does not run here.
+    #[error("the pictures cannot be converted: {0}")]
+    PictureTool(String),
 }
 
 impl AppError {
@@ -236,6 +243,8 @@ impl AppError {
             AppError::AttachmentNotHere => "attachment_not_here",
             AppError::AttachmentDamaged => "attachment_damaged",
             AppError::NotATakeover => "not_a_takeover",
+            AppError::NotAPicture(_) => "not_a_picture",
+            AppError::PictureTool(_) => "picture_tool",
         }
     }
 }

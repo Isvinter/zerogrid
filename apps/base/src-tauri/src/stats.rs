@@ -12,9 +12,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use core_app::{App, StatisticsExtent, TourStatisticsView};
 use core_stats::{FlightStatistics, Query};
 use tauri::{AppHandle, Emitter, Manager};
+use uuid::Uuid;
 
 use crate::account::run_read;
-use crate::commands::blocking;
+use crate::commands::{blocking, blocking_job};
 use crate::error::CommandResult;
 
 /// Sent when stored tour values were computed anew or got terrain elevation.
@@ -33,6 +34,18 @@ pub async fn flight_statistics(handle: AppHandle, query: Query) -> CommandResult
 #[tauri::command]
 pub async fn statistics_extent(handle: AppHandle) -> CommandResult<StatisticsExtent> {
     blocking(handle, |app| app.statistics_extent()).await
+}
+
+/// Whether a tour taken over from a message counts in statistics and records.
+#[tauri::command]
+pub async fn track_set_counts(handle: AppHandle, track: Uuid, counts: bool) -> CommandResult<()> {
+    blocking_job(handle.clone(), move |app| {
+        app.set_track_counts(track, counts)
+    })
+    .await?;
+    // One that did not count has not been looked at by the refresh yet.
+    refresh_in_background(&handle);
+    Ok(())
 }
 
 /// Starts a refresh in the background and returns at once.

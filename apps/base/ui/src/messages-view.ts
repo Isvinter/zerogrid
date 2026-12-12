@@ -16,7 +16,21 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const END_SLACK_PX = 24;
 
 function words(): Words {
-  return { today: t("messages.today"), yesterday: t("messages.yesterday"), you: t("messages.you"), locale: currentLocale() };
+  return {
+    today: t("messages.today"),
+    yesterday: t("messages.yesterday"),
+    you: t("messages.you"),
+    locale: currentLocale(),
+    attachments: {
+      image: t("messages.attachment.image"),
+      point: t("messages.attachment.point"),
+      route: t("messages.attachment.route"),
+      tour: t("messages.attachment.tour"),
+      unknown: t("messages.attachment.unknown"),
+    },
+    photos: { one: t("messages.photo"), other: t("messages.photos") },
+    notes: { one: t("messages.note"), other: t("messages.notes") },
+  };
 }
 
 function clock(ms: number): string {

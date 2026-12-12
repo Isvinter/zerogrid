@@ -32,6 +32,9 @@ use crate::messages::{owner, recipient};
 use crate::sync::message_files::{self, Staged, message_of};
 use crate::sync::{media_data, points_not_here, route_plan_file, safe_ext, track_points};
 
+/// "1" if pictures are sent as they are, see [`App::full_pictures`].
+const FULL_PICTURES_KEY: &str = "chat.full_pictures";
+
 /// A place to send.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlacePoint {
@@ -168,6 +171,19 @@ fn checked_text(text: &str) -> Result<&str, AppError> {
 }
 
 impl App {
+    /// Whether this device sends pictures as they are instead of made
+    /// smaller, whoever is signed in; off unless set.
+    pub fn full_pictures(&self) -> Result<bool, AppError> {
+        let value = self.shared.inner().storage.setting(FULL_PICTURES_KEY)?;
+        Ok(value.is_some_and(|value| value == "1"))
+    }
+
+    pub fn set_full_pictures(&self, on: bool) -> Result<(), AppError> {
+        let value = if on { "1" } else { "0" };
+        let storage = &mut self.shared.inner().storage;
+        Ok(storage.set_setting(FULL_PICTURES_KEY, value, now_ms())?)
+    }
+
     /// Sends the prepared picture `file` of `width` × `height` to `peer`
     /// with `text`, which may be empty; a copy of it is kept, so `file` may go
     /// afterwards. [`AppError::AttachmentTooLarge`] above what a server

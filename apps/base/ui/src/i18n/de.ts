@@ -857,6 +857,8 @@ export const de = {
   "dialog.images": "Fotos",
 
   "error.storage": "Datenbankfehler",
+  "error.not_a_picture": "Die Datei ist kein Bild, das Base lesen kann (JPEG, PNG, WebP oder HEIC)",
+  "error.picture_tool": "Zum Vorbereiten von Bildern fehlt das Programm „ffmpeg“",
   "error.pack_name_empty": "Bitte einen Namen eingeben.",
   "error.pack_name_long": "Der Name ist zu lang (höchstens 80 Zeichen).",
   "error.pack_weight": "Das Gewicht muss zwischen 1 g und 100 kg liegen.",
@@ -1058,4 +1060,13 @@ export const de = {
   "messages.today": "Heute",
   "messages.yesterday": "Gestern",
   "messages.you": "Du: ",
+  "messages.attachment.image": "📷 Bild",
+  "messages.attachment.point": "📍 Kartenpunkt",
+  "messages.attachment.route": "Route",
+  "messages.attachment.tour": "Tour",
+  "messages.attachment.unknown": "Anhang",
+  "messages.photo": "Foto",
+  "messages.photos": "Fotos",
+  "messages.note": "Notiz",
+  "messages.notes": "Notizen",
 } as const;

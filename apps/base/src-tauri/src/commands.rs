@@ -175,7 +175,7 @@ pub async fn route_plan(handle: AppHandle, request: PlanRequest) -> CommandResul
 
 /// Elevation samples sent to the page for a route: plenty for the chart, and
 /// small enough to send on every click for routes of a thousand kilometres.
-const DISPLAY_SAMPLES: usize = 2000;
+pub(crate) const DISPLAY_SAMPLES: usize = 2000;
 
 #[tauri::command]
 pub async fn route_clear(app: State<'_, App>) -> CommandResult<()> {

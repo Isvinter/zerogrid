@@ -7048,6 +7048,7 @@ dependencies = [
  "core-transfer",
  "dirs",
  "flight-core",
+ "kamadak-exif",
  "region-builder",
  "serde",
  "serde_json",
