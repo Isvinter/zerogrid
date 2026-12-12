@@ -148,8 +148,8 @@ impl App {
             .collect())
     }
 
-    /// Writes `text`, without spaces at both ends, to `peer`; it goes with
-    /// the next round. [`AppError::MessageText`] unless it has 1 to 4000
+    /// Writes `text`, without spaces at both ends, to `peer`; a round to
+    /// send it is asked for at once. [`AppError::MessageText`] unless it has 1 to 4000
     /// characters, [`AppError::NoSuchContact`] unless `peer` is a contact
     /// the server lists; then nothing is stored. Returns its id.
     pub fn send_message(&self, peer: Uuid, text: &str) -> Result<Uuid, AppError> {
@@ -174,7 +174,7 @@ impl App {
             })?;
             id
         };
-        self.shared.changed_locally();
+        self.shared.message_waiting();
         Ok(id)
     }
 
@@ -245,7 +245,7 @@ impl App {
             failed
         };
         if retried {
-            self.shared.changed_locally();
+            self.shared.message_waiting();
         }
         Ok(())
     }

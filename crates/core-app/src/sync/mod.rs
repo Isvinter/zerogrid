@@ -77,6 +77,13 @@ impl Shared {
     pub(crate) fn changed_locally(&self) {
         self.sync.local_change();
     }
+
+    /// A message of the open account waits to be sent: a round as soon as
+    /// one may run, not after the pause other changes wait for. Held or
+    /// paused, it waits like any other round.
+    pub(crate) fn message_waiting(&self) {
+        self.sync.ask_now();
+    }
 }
 
 impl App {

@@ -767,3 +767,63 @@ fn a_round_that_fails_after_the_pull_still_tells_of_its_messages() {
         heard.messages().iter().any(|chats| chats.contains(&chat))
     });
 }
+
+#[test]
+fn a_message_leaves_at_once() {
+    let (world, kim) = chat("msg-at-once");
+    let alex = world.user;
+    know_each_other(&world, &kim);
+    let heard = Arc::new(Heard::default());
+    let dir = world.dir.join("kim/three");
+    std::fs::create_dir_all(&dir).unwrap();
+    let three = open_with(&dir, heard.clone());
+    // Other changes wait long here; a message must not.
+    core_app::testing::set_sync_timing(
+        &three,
+        SyncTiming {
+            after_change: Duration::from_secs(60),
+            retry_first: Duration::from_secs(60),
+            watch_wait: Duration::ZERO,
+            ..SyncTiming::default()
+        },
+    );
+    three.set_account_server(&world.server.url).unwrap();
+    let way = SignIn::Password {
+        login: "kim".into(),
+        password: PASSWORD.into(),
+    };
+    three.sign_in(way, "Base 3", true).unwrap();
+    wait_until("the first round", || {
+        heard.told() > 0 && idle(&three) && !three.contacts().unwrap().is_empty()
+    });
+
+    let start = Instant::now();
+    let id = three.send_message(alex, "Gleich").unwrap();
+    wait_until("the message at the server", || {
+        world.server_item(id).is_some()
+    });
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+
+    // A refused one, retried, leaves at once as well.
+    let accounts = world.server.accounts().unwrap();
+    accounts.set_disabled("alex", true).unwrap();
+    let refused = three.send_message(alex, "Später").unwrap();
+    wait_until("the refusal", || {
+        matches!(state_of(&three, alex, refused), MessageState::Failed { .. })
+    });
+    accounts.set_disabled("alex", false).unwrap();
+    let start = Instant::now();
+    three.retry_message(refused).unwrap();
+    wait_until("the retried message at the server", || {
+        world.server_item(refused).is_some()
+    });
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+}
