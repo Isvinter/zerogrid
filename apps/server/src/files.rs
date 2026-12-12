@@ -422,7 +422,10 @@ impl Files {
     /// days ago. A file that is still owed to somebody stays until it is
     /// delivered; what nobody needs any more is not owed any longer.
     pub fn cleanup(&self, now_ms: i64) -> Result<(), FilesError> {
-        settle_unneeded(&self.db.lock())?;
+        // Debts left over only keep files longer: the rest goes on.
+        if let Err(e) = settle_unneeded(&self.db.lock()) {
+            eprintln!("zerogrid-server: settling of deliveries failed: {e}");
+        }
         let unused_before = now_ms.saturating_sub(KEEP_UNUSED_MS);
         let unused: Vec<(Uuid, String)> = self
             .db

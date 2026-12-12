@@ -356,6 +356,37 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_goes_on_after_a_debt_that_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, hex) = owing(dir.path(), b"picture", b"picture");
+        let conn = files.db.lock();
+        conn.execute("UPDATE files SET unneeded_since = 0", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO deliveries (sender, sha256, recipient)
+             VALUES (?1, CAST(x'ff' AS TEXT), ?1)",
+            [RECIPIENT],
+        )
+        .unwrap();
+        // Nobody waits for this one.
+        let unused = "0".repeat(64);
+        conn.execute(
+            "INSERT INTO files (user_id, sha256, size, complete_at, unneeded_since)
+             VALUES (?1, ?2, 1, 0, 0)",
+            params![SENDER, unused],
+        )
+        .unwrap();
+        drop(conn);
+
+        files.cleanup(crate::files::KEEP_UNUSED_MS).unwrap();
+
+        let conn = files.db.lock();
+        assert!(complete_size(&conn, SENDER, &unused).unwrap().is_none());
+        // Still owed.
+        assert!(complete_size(&conn, SENDER, &hex).unwrap().is_some());
+    }
+
+    #[test]
     fn cleanup_removes_the_copy_of_a_crash() {
         let dir = tempfile::tempdir().unwrap();
         let (files, hex) = owing(dir.path(), b"picture", b"picture");
