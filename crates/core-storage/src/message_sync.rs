@@ -7,7 +7,8 @@
 //! row and never "another owner's". Its problem lives in its own row
 //! (`problem` at `problem_rev`), not in `sync_problems`, which is keyed by
 //! the id alone. A deleted message that was never at the server is never
-//! sent. The rules of scopes are those of `sync`.
+//! sent, unless the server shows it after all (the answer to its sending was
+//! lost, see `note_message_at_server`). The rules of scopes are those of `sync`.
 
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
@@ -109,6 +110,19 @@ impl Storage {
             })
             .optional()?
             .ok_or(StorageError::NotFound(id))
+    }
+
+    /// The server has a message deleted here that counts as never sent (the
+    /// answer to its sending was lost): its deletion becomes a change the
+    /// server has not got, so it goes up. Only for a deleted copy of the
+    /// scope's owner whose `server_rev` is still 0; returns whether it was one.
+    pub fn note_message_at_server(&mut self, id: Uuid) -> Result<bool, StorageError> {
+        let sql = format!(
+            "UPDATE messages SET server_rev = rev - 1
+             WHERE id = ?1 AND deleted_at IS NOT NULL AND server_rev = 0 AND rev > 1 AND {}",
+            self.scope.syncs("owner")
+        );
+        Ok(self.conn.execute(&sql, [id])? > 0)
     }
 
     /// A read mark of the scope's owner as it is sent;

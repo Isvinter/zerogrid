@@ -676,7 +676,17 @@ impl Store for AppStore {
         let Some(kind) = self.kind_of(kind) else {
             return Ok(None);
         };
-        let mark = self.inner()?.storage.sync_mark(kind, id).map_err(err)?;
+        let mut inner = self.inner()?;
+        let mark = inner.storage.sync_mark(kind, id).map_err(err)?;
+        // Asked only for an entry the server has. A message deleted here
+        // that counts as never sent (the answer to its sending was lost) is
+        // at the server after all: its deletion must go up.
+        if kind == SyncKind::Message
+            && mark.is_some_and(|mark| mark.deleted && mark.synced_rev == 0)
+        {
+            inner.storage.note_message_at_server(id).map_err(err)?;
+        }
+        drop(inner);
         // A packing entry deleted before the server ever had it is never
         // sent; one the server shows under its id (a list's id is derived
         // from its route, so another device may have sent one) is taken

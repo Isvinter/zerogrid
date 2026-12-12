@@ -827,3 +827,50 @@ fn a_message_leaves_at_once() {
         start.elapsed()
     );
 }
+
+#[test]
+fn a_deletion_after_a_lost_answer_reaches_the_other_devices() {
+    let (world, kim) = chat("msg-lost-deleted");
+    let alex = world.user;
+    know_each_other(&world, &kim);
+    let id = world.b.send_message(kim.user, "Hallo").unwrap();
+    let mine = &world.b.chat_messages(kim.user).unwrap()[0];
+    // Taken by the server, but the answer never reached `b`.
+    let data = MessageData {
+        chat: chat_id(alex, kim.user),
+        from: alex,
+        peer: Some(kim.user),
+        sent_at_ms: mine.sent_at_ms,
+        server_at_ms: None,
+        text: "Hallo".into(),
+        attachment: None,
+    };
+    let item = Item {
+        kind: KIND_MESSAGE.into(),
+        id,
+        parent: None,
+        updated_at_ms: mine.sent_at_ms,
+        deleted: false,
+        format: MESSAGE_FORMAT,
+        data: serde_json::to_value(data).unwrap(),
+        files: Vec::new(),
+    };
+    let outcomes = world.client().push(&[item]).unwrap();
+    assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+    world.round(&world.a);
+    assert_eq!(ids(&world.a, kim.user), [id]);
+    later();
+
+    // Deleted here before `b` heard that the server has it.
+    world.b.delete_message(id).unwrap();
+    world.round(&world.b);
+    assert!(ids(&world.b, kim.user).is_empty());
+    assert!(world.server_item(id).unwrap().deleted);
+    // It takes back its deletion once.
+    assert_eq!(world.round(&world.b).pushed, 0);
+    assert_eq!(world.round(&world.b), quiet());
+    world.round(&world.a);
+    assert!(ids(&world.a, kim.user).is_empty());
+    world.round_of(&kim.one, kim.user);
+    assert_eq!(ids(&kim.one, alex), [id]);
+}
