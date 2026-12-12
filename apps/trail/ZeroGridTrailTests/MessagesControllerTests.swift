@@ -221,6 +221,19 @@ final class MessagesControllerTests: XCTestCase {
         XCTAssertTrue(controller.messages.isEmpty)
     }
 
+    func testAnOpenChatShowsAgainAfterAFailedAccountRead() async {
+        let core = core()
+        let controller = await opened(core, shown: false)
+        core.signedIn = false
+        controller.refresh()
+        await wait("signed out") { !controller.signedIn }
+        XCTAssertTrue(controller.messages(of: "kim").isEmpty)
+        core.signedIn = true
+        controller.refresh()
+        await wait("shown again") { !controller.messages(of: "kim").isEmpty }
+        XCTAssertEqual(controller.openPeer, "kim")
+    }
+
     // MARK: Read marks
 
     func testAnOpenVisibleChatIsMarkedRead() async {

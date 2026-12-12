@@ -331,6 +331,8 @@ final class MessagesController: ObservableObject {
         switch list {
         case .success(let value):
             messages = value
+            // Also after a read of the account failed in between, which dropped them.
+            messagesPeer = peer
             if visible && value.contains(where: { !$0.fromMe }) { markRead(peer) }
         case .failure(let error):
             message = MessageTexts.error(error)

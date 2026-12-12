@@ -108,7 +108,7 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   `Messages/MessagesController.swift`, `Messages/MessageFakes.swift`): mit Swift 6.4.2 im
   Sprachmodus Swift 5 gegen die echte Anbindung übersetzt und gegen die echte Linux-Bibliothek des
   Kerns gelinkt; die echten Testdateien `MessageTextsTests` (14 Fälle) und
-  `MessagesControllerTests` (25) liefen mit XCTest von Linux, 39 von 39, ohne Warnungen, nach der
+  `MessagesControllerTests` (26) liefen mit XCTest von Linux, 40 von 40, ohne Warnungen, nach der
   Nachbesserung fünfmal hintereinander.
   `MessageTextsTests` lief auch mit den Zeitzonen UTC, New York und Kiritimati grün. Für beide
   Dateien gab es vor der Nachbesserung eine Probe, in der jede Regel einzeln verändert wurde und
@@ -222,7 +222,7 @@ Branch und sind später nicht mehr da; hier steht, was dort lief.
   Kontakten Kim und Sam und einem Gespräch mit Kim (vier Nachrichten, die dritte nicht gesendet,
   die letzte ungelesen).
 - **Neue Testdateien:** `ZeroGridTrailTests/MessageTextsTests.swift` (14 Fälle),
-  `MessagesControllerTests.swift` (25), in `SheetLayoutTests.swift` der Fall `testChromeMessages`;
+  `MessagesControllerTests.swift` (26), in `SheetLayoutTests.swift` der Fall `testChromeMessages`;
   `ZeroGridTrailUITests/MessagesUITests.swift` (`testSignedOutLeadsToTheAccount`,
   `testAConversation`, `testANewConversation`).
 
