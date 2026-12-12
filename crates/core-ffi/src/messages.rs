@@ -105,8 +105,8 @@ fn message_id(id: &str) -> Result<Uuid, CoreError> {
 }
 
 /// Whether `text` can be sent: 1 to 4000 characters without the spaces at
-/// both ends, the rule `message_send` applies. Like every call here, not
-/// meant for the main thread.
+/// both ends, the rule `message_send` applies. Unlike the other calls here it
+/// is pure (no store, no lock, no network), so it may run on the main thread.
 #[uniffi::export]
 pub fn message_text_ok(text: String) -> bool {
     core_sync::chat::text_ok(text.trim())

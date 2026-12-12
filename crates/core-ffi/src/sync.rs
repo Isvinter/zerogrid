@@ -258,8 +258,10 @@ mod tests {
         let (_server, app) = with_tour(&dir);
         assert_eq!(app.list_tracks().unwrap()[0].sync, "waiting");
         app.sync_resume(true);
-        wait_until("the tour synced", || {
+        // The tour is synced before the round ends and records its time.
+        wait_until("the tour synced and the round ended", || {
             app.list_tracks().unwrap()[0].sync == "synced"
+                && app.sync_status().unwrap().last_ok_ms.is_some()
         });
         let status = app.sync_status().unwrap();
         assert!(status.last_ok_ms.is_some());
