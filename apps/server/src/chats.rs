@@ -95,11 +95,17 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
             if !members.iter().any(|&(member, _)| member == user) {
                 return refused(reason::INVALID);
             }
-            members
+            let others: Vec<Uuid> = members
                 .into_iter()
                 .filter(|&(member, disabled)| member != user && !disabled)
                 .map(|(member, _)| member)
-                .collect()
+                .collect();
+            // Nobody left who could read it: refused like a first message,
+            // so the sender can send it again once the account is back.
+            if others.is_empty() {
+                return refused(reason::NO_RECIPIENT);
+            }
+            others
         }
     };
     for &other in &others {

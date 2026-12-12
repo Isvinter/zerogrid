@@ -363,6 +363,35 @@ fn a_refused_message_can_be_retried_or_deleted() {
     assert_eq!(world.b.sync_status().unwrap().backlog.problems, 0);
 }
 
+#[test]
+fn a_message_to_a_disabled_member_of_a_conversation_is_refused() {
+    let (world, kim) = chat("msg-refused-known");
+    let alex = world.user;
+    know_each_other(&world, &kim);
+    let first = world.b.send_message(kim.user, "eins").unwrap();
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    assert_eq!(ids(&kim.one, alex), [first]);
+    let accounts = world.server.accounts().unwrap();
+    accounts.set_disabled("kim", true).unwrap();
+
+    let second = world.b.send_message(kim.user, "zwei").unwrap();
+    world.round(&world.b);
+    let failed = MessageState::Failed {
+        reason: "no_recipient".into(),
+    };
+    assert_eq!(state_of(&world.b, kim.user, second), failed);
+    assert_eq!(world.server_item(second), None);
+
+    accounts.set_disabled("kim", false).unwrap();
+    world.b.retry_message(second).unwrap();
+    assert_eq!(world.round(&world.b).pushed, 1);
+    world.round_of(&kim.one, kim.user);
+    assert_eq!(ids(&kim.one, alex), [first, second]);
+    world.round(&world.b);
+    assert_eq!(state_of(&world.b, kim.user, second), MessageState::Sent);
+}
+
 /// kim's read mark in the conversation with alex, as `one` holds it: its
 /// time, and whether it waits to be sent.
 fn kims_mark(world: &World, kim: &Account) -> (i64, bool) {

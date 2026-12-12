@@ -153,10 +153,10 @@ Prüfliste zum Abhaken:
 - [ ] **Base schließen und öffnen:** Gespräche, Zähler und Entwürfe? Gespräche und Zähler sind
       wieder da; ein angefangener, nicht gesendeter Text ist nach dem Neustart weg (Entwürfe
       bleiben nur, solange Base läuft).
-- [ ] **Gesperrtes Konto** (wenn du magst): `user disable <name>` auf `<server>`, dann eine erste
-      Nachricht an dieses Konto → „Nicht gesendet · Empfänger nicht erreichbar“; `user enable
-      <name>`, „Erneut versuchen“ → gesendet. In einem schon bestehenden Gespräch lehnt der
-      Server nicht ab; das gesperrte Konto bekommt die Nachricht dann einfach nicht.
+- [ ] **Gesperrtes Konto** (wenn du magst): `user disable <name>` auf `<server>`, dann eine
+      Nachricht an dieses Konto → „Nicht gesendet · Empfänger nicht erreichbar“, auch in einem
+      schon bestehenden Gespräch; `user enable <name>`, „Erneut versuchen“ → gesendet, und das
+      Konto bekommt sie.
 
 Was dabei auffällt, bitte mit Schritt und Uhrzeit notieren; die Nachrichten selbst nicht
 weitergeben.

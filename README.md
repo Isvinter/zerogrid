@@ -896,9 +896,9 @@ spielt innerhalb dieser 30 Tage eine Sicherung von `data` zurück.
 „Nachrichten“, siehe [Abgleich](#abgleich)). Der Server nimmt eine Nachricht nur von ihrem
 Absender, stempelt sie mit seiner Uhr und legt sie in einem Zug bei allen nicht gesperrten
 Mitgliedern des Gesprächs ab; danach ändert sie sich nie mehr, jeder kann nur seine eigene Kopie
-löschen. Die erste Nachricht an ein gesperrtes Konto lehnt er ab (`no_recipient`, in Base
-„Empfänger nicht erreichbar“); in einem schon bestehenden Gespräch bekommt ein gesperrtes Konto
-einfach keine Kopie. Bisher geht nur Text (1 bis 4000 Zeichen); Anhänge lehnt der Server noch ab.
+löschen. Bleibt außer dem Absender kein nicht gesperrtes Mitglied, lehnt er sie ab
+(`no_recipient`, in Base „Empfänger nicht erreichbar“), bei der ersten Nachricht wie in einem
+schon bestehenden Gespräch; nach dem Entsperren geht sie mit „Erneut versuchen“ durch. Bisher geht nur Text (1 bis 4000 Zeichen); Anhänge lehnt der Server noch ab.
 
 - `GET /api/v1/users` (mit dem Zugang eines Geräts): die anderen, nicht gesperrten Konten als
   `[{"id","display"}]`, nach Namen. Das sind die Kontakte in den Apps.

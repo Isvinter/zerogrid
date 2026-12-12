@@ -428,13 +428,26 @@ fn a_disabled_member_gets_nothing() {
     let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
     accepted_seq(&setup.push(&alex, &message(1, &alex, &kim, "eins", T)));
     setup.accounts.set_disabled("kim", true).unwrap();
+    let second = message(2, &alex, &kim, "zwei", T + 1);
 
-    let (outcome, pushed) = setup.push_at(&alex, &message(2, &alex, &kim, "zwei", T), T);
+    // Nobody left to read it: refused, and nothing is stored for anyone.
+    let (outcome, pushed) = setup.push_at(&alex, &second, T + 1);
+
+    assert_eq!(outcome, rejected(reason::NO_RECIPIENT));
+    assert!(pushed.touched.is_empty());
+    assert_eq!(setup.all(&kim).len(), 1);
+    assert_eq!(setup.all(&alex).len(), 1);
+    assert_eq!(setup.count("items"), 2);
+
+    // Enabled again, the same message goes through to both.
+    setup.accounts.set_disabled("kim", false).unwrap();
+    let (outcome, pushed) = setup.push_at(&alex, &second, T + 2);
 
     accepted_seq(&outcome);
-    assert_eq!(pushed.touched, ids(&[&alex]));
-    assert_eq!(setup.all(&kim).len(), 1);
+    assert_eq!(pushed.touched, ids(&[&alex, &kim]));
+    assert_eq!(setup.all(&kim).len(), 2);
     assert_eq!(setup.all(&alex).len(), 2);
+    assert_eq!(setup.all(&kim)[1].data["text"], "zwei");
 }
 
 #[test]

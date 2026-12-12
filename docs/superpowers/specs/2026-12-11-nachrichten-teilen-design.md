@@ -392,9 +392,11 @@ Was beim Bauen anders oder genauer entschieden wurde als oben:
    Bereich „Nachr.“.
 9. Eine abgelehnte Nachricht meldet die Runde wie eine geholte (`sync:messages`); sonst stünde sie
    in Base als „wartend“ da, bis etwas anderes ankommt (im Selbsttest gefunden).
-10. Der Server lehnt nur die erste Nachricht an ein gesperrtes Konto ab (`no_recipient`); in einem
-    bestehenden Gespräch bekommt ein gesperrtes Konto bloß keine Kopie, und die Nachricht gilt als
-    gesendet. Der Selbsttest prüft „Empfänger nicht erreichbar“ deshalb mit einem dritten Konto.
+10. Der Server lehnt eine Nachricht ab (`no_recipient`), wenn außer dem Absender kein nicht
+    gesperrtes Mitglied bleibt – bei der ersten Nachricht wie in einem bestehenden Gespräch, und
+    bevor er etwas speichert. Nach dem Entsperren geht dieselbe Nachricht mit „Erneut versuchen“
+    durch. (Zuerst nahm der Server sie im bestehenden Gespräch an und legte sie nur beim Absender
+    ab; sie ging dem Empfänger verloren.)
 11. „Unterhaltung leeren“ nimmt das Gespräch auch aus der Liste, weil keine Nachricht mehr darin
     ist; schreibt der andere wieder, steht es neu da.
 12. Der Selbsttest `OUTDOOR_SELFTEST_MESSAGES` startet seinen Testserver selbst (das
@@ -402,6 +404,10 @@ Was beim Bauen anders oder genauer entschieden wurde als oben:
     `127.0.0.1`). Dass der Lesestand beim zweiten Gerät desselben Kontos ankommt, prüft er nicht
     (sein zweites Gerät gehört zu einem anderen Konto); das deckt der Test
     `read_marks_travel_between_own_devices` im Kern ab.
+13. Base von Meilenstein 1 speichert eine Nachricht im Format 1 auch mit gesetztem `attachment`
+    und zeigt nur ihren Text. Meilenstein 3 muss deshalb für Nachrichten mit Anhang
+    `MESSAGE_FORMAT` (oder die Stufe des Abgleichs) erhöhen, damit ein Base von Meilenstein 1 sie
+    überspringt, statt eine leere Nachricht zu zeigen.
 
 ## Offene Punkte für später
 
