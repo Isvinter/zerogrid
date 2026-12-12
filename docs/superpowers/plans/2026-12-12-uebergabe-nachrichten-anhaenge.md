@@ -151,7 +151,17 @@ systemctl status zerogrid-server --no-pager
 curl http://<adresse>/api/v1/status
 ```
 
-Nach der zweiten Zeile muss `ok` dastehen. Am Ende läuft der Dienst (`active (running)`), und die
+Nach der zweiten Zeile muss `ok` dastehen. Scheitert das Entpacken (vierte Zeile), die Daten des neuen
+Servers zurückholen und ihn wieder starten; das alte Programm ist dann noch nicht eingesetzt:
+
+```sh
+sudo mv -T /var/lib/zerogrid/data /var/lib/zerogrid/data.halb
+sudo mv -T /var/lib/zerogrid/data.neu /var/lib/zerogrid/data
+sudo systemctl start zerogrid-server
+```
+
+`data.halb` ist nur der halb entpackte Rest; gibt es noch kein `data`, scheitert die erste Zeile, das
+macht nichts. Hat alles geklappt: Am Ende läuft der Dienst (`active (running)`), und die
 Antwort enthält `"messages":true`, aber kein `attachments`. `data.neu` aufheben: Darin steht alles,
 was seit dem Ausrollen dazukam. Die neue Base kann bleiben; einmal beenden und neu starten, damit sie
 merkt, dass der Server keine Anhänge mehr nimmt.
@@ -184,6 +194,8 @@ Mit zwei Rechnern oder zwei Konten im selben Base (dann zum Nachsehen jeweils um
 - [ ] Eine **große Tour** mit vielen Fotos. Schon „Übernehmen“, bevor alle Fotos da sind: Base sagt,
       wie viele fehlen. Später „Ergänzen“: Die fehlenden kommen dazu, keines ist doppelt. („Ergänzen“
       gibt es nur auf dem Rechner, auf dem übernommen wurde.)
+- [ ] Solange die Fotos dieser Tour noch unterwegs sind, schreibt ihr euch: Text kommt in beide
+      Richtungen an, ohne auf die Fotos zu warten (spätestens nach der Datei, die gerade läuft).
 - [ ] Ein Foto in der übernommenen Tour löschen, danach „Ergänzen“, falls angeboten: Das gelöschte
       kommt nicht wieder.
 - [ ] An der übernommenen Tour **„Zählt in meiner Statistik“** ein- und ausschalten: Die Zahlen unter
@@ -201,10 +213,6 @@ Mit zwei Rechnern oder zwei Konten im selben Base (dann zum Nachsehen jeweils um
       Gespräch steht kurz darauf „Nicht gesendet · Empfänger nicht erreichbar“. Dasselbe mit
       `user enable kim`, dann „Erneut versuchen“: Es kommt an. (Base liest die Kontakte etwa alle
       zehn Minuten neu; danach steht ein gesperrtes Konto nicht mehr zur Auswahl.)
-- [ ] **Hinweis auf fehlende Fotos**, nur mit dem Testserver aus (a): als Alex angemeldet den
-      Testserver mit `kill %1` beenden, das Tourpaket `fixtures/tours/zugspitze-mini.zip` in „Touren“
-      importieren, in `$T/media/` genau eine `.jpg`-Datei löschen und die Tour mit Fotos an Kim senden. Base sagt „An Kim gesendet.
-      1 Foto oder Notiz konnte nicht mitgeschickt werden.“ Nie im echten Datenordner machen.
 
 **Löschen**
 
@@ -228,5 +236,15 @@ Mit zwei Rechnern oder zwei Konten im selben Base (dann zum Nachsehen jeweils um
 - [ ] Server kurz stoppen, ein Bild senden: Es bleibt „wartend“ und geht nach dem Start von allein
       hinaus.
 - [ ] Trail: Eine Nachricht mit Bild erscheint dort nicht, Text danach schon.
+
+**Ganz zuletzt** (beendet den Testserver)
+
+- [ ] **Hinweis auf fehlende Fotos**, nur mit dem Testserver aus (a), nie im echten Datenordner: als
+      Alex angemeldet den Testserver mit `kill %1` beenden (im Terminal, in dem er gestartet wurde),
+      das Tourpaket `fixtures/tours/zugspitze-mini.zip` in „Touren“ importieren, in `$T/media/` genau
+      eine `.jpg`-Datei löschen und die Tour mit Fotos an Kim senden. Base sagt „An Kim gesendet.
+      1 Foto oder Notiz konnte nicht mitgeschickt werden.“ Wer danach weiter ausprobieren will,
+      startet den Testserver im selben Terminal wieder:
+      `target/debug/zerogrid-server --config "$D/server.toml" &`
 
 Was auffällt, bitte mit Schritt und Uhrzeit notieren; die Nachrichten selbst nicht weitergeben.

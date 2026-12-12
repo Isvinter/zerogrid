@@ -804,7 +804,10 @@ das Heimnetz.
    nach `/etc/systemd/system/`, `sudo systemctl enable --now zerogrid-backup.timer`. Täglich um
    03:30 steht der Server kurz, `data` wird nach `/var/backups/zerogrid/data-<Datum>.tar`
    kopiert, sieben Tage bleiben liegen. Zurückspielen: Server stoppen, `data` durch den Inhalt
-   des Archivs ersetzen (Besitzer `zerogrid`), Server starten.
+   des Archivs ersetzen (Besitzer `zerogrid`), Server starten. **Gefahrlos ist das nur, solange
+   seit der Sicherung noch kein Gerät abgeglichen hat.** Sonst zählt der Server Änderungen neu ab
+   einem älteren Stand: Neue kommen auf Geräten, die schon weiter waren, nicht an, ohne
+   Fehlermeldung, und was seit der Sicherung abgeglichen wurde, schicken sie nicht noch einmal.
 
 **Geräte zulassen und sperren** (`zerogrid-vpn-peer` nach `/usr/local/sbin/`, als root):
 
@@ -890,8 +893,10 @@ stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht.
 **Aufräumen:** Einmal in der Stunde löscht der Server Dateien, die seit 30 Tagen keine Tour und
 kein Foto mehr braucht (etwa die Fotos einer gelöschten Tour) und auf die kein Empfänger einer
 Nachricht mehr wartet, und Uploads, die vor 7 Tagen
-begonnen und nicht abgeschlossen wurden. Wer eine gelöschte Tour samt Fotos wiederhaben will,
-spielt innerhalb dieser 30 Tage eine Sicherung von `data` zurück.
+begonnen und nicht abgeschlossen wurden. Eine gelöschte Tour samt Fotos gibt es danach nur noch in
+einer älteren Sicherung von `data`. Eine Sicherung zurückzuspielen ist aber nur gefahrlos, solange
+seit ihr noch kein Gerät abgeglichen hat (warum, steht unter „Dauerbetrieb zu Hause mit VPN“,
+Punkt 8).
 
 **Nachrichten:** Konten desselben Servers können sich schreiben (in Base der Bereich
 „Nachrichten“, siehe [Abgleich](#abgleich)). Der Server nimmt eine Nachricht nur von ihrem
@@ -985,6 +990,7 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   desselben Servers; Enter sendet, Umschalt+Enter beginnt eine neue Zeile, eine Nachricht kommt
   über die offen gehaltene Anfrage in etwa einer Sekunde an, und die Zahl am Knopf zählt die
   ungelesenen (ist das Fenster nicht vorn, meldet Base sie auch als Systembenachrichtigung).
+  Werden gerade viele Dateien übertragen, geht sie zwischen zwei Dateien durch.
   Eine gesendete Nachricht ändert sich nie mehr: „Bei mir löschen“ und „Unterhaltung leeren“
   löschen nur im eigenen Konto (auch auf dessen anderen Geräten), beim anderen bleibt alles, und
   eine abgelehnte („Nicht gesendet“) lässt sich erneut versuchen oder ohne Rückfrage löschen.
