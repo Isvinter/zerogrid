@@ -11,6 +11,7 @@ mod events;
 mod flights;
 mod heif;
 mod media;
+mod messages;
 mod pack;
 mod publish;
 mod selftest;
@@ -62,6 +63,7 @@ fn main() -> ExitCode {
     }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(tiles::SCHEME, |context, request, responder| {
             // Tiles are read from disk; keep that off the UI thread.
             let handle = context.app_handle().clone();
@@ -102,6 +104,7 @@ fn main() -> ExitCode {
             app.manage(close::Closing::default());
             app.manage(stats::Refresher::default());
             app.manage(selftest::Peer::new(dir.join("peer")));
+            app.manage(selftest::TestServer::default());
             // Created here, not from the config: with a data directory override the
             // webview's files must stay out of the user's real data directory too.
             let config = app
@@ -170,6 +173,15 @@ fn main() -> ExitCode {
             stats::flight_statistics,
             stats::statistics_extent,
             stats::refresh_tour_values,
+            messages::message_contacts,
+            messages::message_chats,
+            messages::message_list,
+            messages::message_send,
+            messages::message_mark_read,
+            messages::message_delete,
+            messages::message_clear,
+            messages::message_retry,
+            messages::message_unread,
             pack::pack_overview,
             pack::add_gear,
             pack::update_gear,
@@ -276,6 +288,9 @@ fn main() -> ExitCode {
             selftest::selftest_peer,
             selftest::selftest_hold_routes,
             selftest::selftest_pack_damage,
+            selftest::selftest_messages,
+            selftest::selftest_server_user,
+            selftest::selftest_focus,
             commands::search_text,
             commands::search_category,
             commands::route_start_check,
@@ -316,6 +331,9 @@ fn main() -> ExitCode {
                     }
                     if let Some(peer) = handle.try_state::<selftest::Peer>() {
                         peer.shutdown();
+                    }
+                    if let Some(server) = handle.try_state::<selftest::TestServer>() {
+                        server.shutdown();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

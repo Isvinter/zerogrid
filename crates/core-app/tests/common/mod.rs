@@ -76,9 +76,16 @@ pub fn open(dir: &Path) -> App {
     open_with(dir, Arc::new(Listener))
 }
 
-/// Like [`open`], telling `listener` what happens.
+/// Like [`open`], telling `listener` what happens. The app keeps no
+/// request open at the server (`watch_wait` 0); only `sync_watch.rs` does.
 pub fn open_with(dir: &Path, listener: Arc<dyn AppListener>) -> App {
-    App::open(&dir.join("app.sqlite"), listener).unwrap()
+    let app = App::open(&dir.join("app.sqlite"), listener).unwrap();
+    let timing = core_app::testing::SyncTiming {
+        watch_wait: std::time::Duration::ZERO,
+        ..core_app::testing::SyncTiming::default()
+    };
+    core_app::testing::set_sync_timing(&app, timing);
+    app
 }
 
 /// An app whose only region covers tile X/Y with the elevation ramp.

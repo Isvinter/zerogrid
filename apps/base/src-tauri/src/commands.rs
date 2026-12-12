@@ -590,6 +590,11 @@ const SELFTEST_ACCOUNTS_CODES_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_CODES";
 /// `signin` or `account`: which page the picture of `OUTDOOR_SNAPSHOT` shows.
 const SELFTEST_ACCOUNTS_SHOT_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_SHOT";
 
+/// Set to `1` to run the self-test of "Nachrichten" on start, report and exit:
+/// Base starts a test server of its own (the `zerogrid-server` built next to
+/// it) in the data folder on a free local port, see `selftest.rs` and README.
+pub(crate) const SELFTEST_MESSAGES_ENV: &str = "OUTDOOR_SELFTEST_MESSAGES";
+
 /// What the accounts self-test types in and imports. Address and codes are
 /// never part of its report.
 #[derive(Serialize)]

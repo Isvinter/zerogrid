@@ -17,17 +17,19 @@ use std::sync::{Arc, PoisonError};
 
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
-    GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT,
-    RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
+    CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_FORMAT, PACK_LIST_FORMAT,
+    PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT, TRACK_FORMAT,
 };
 use core_sync::items::{
-    FileRef, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_RECORDING,
-    KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC, ROLE_PLAN, ROLE_POINTS, ServerItem, sha_hex,
+    FileRef, KIND_CHAT_STATE, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_MESSAGE, KIND_PACK_LIST,
+    KIND_PACK_MODULE, KIND_RECORDING, KIND_ROUTE, KIND_TRACK, ROLE_FILE, ROLE_IGC, ROLE_PLAN,
+    ROLE_POINTS, ServerItem, reason, sha_hex,
 };
 use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
     FileJob, LocalItem, LocalState, MAX_FILE_BYTES, ReadSeek, Store, StoreError, Took,
 };
+use core_sync::wire::Contact;
 use core_track::TrackPoint;
 use uuid::Uuid;
 
@@ -35,7 +37,7 @@ use super::SYNC_LEVEL;
 use super::entry::{self, Context, Draft, Hashed, Taken};
 use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track_points};
 use super::route::{self, route_plan_file};
-use super::{flight, pack, recording, richer};
+use super::{flight, message, pack, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::flights::files as originals;
 use crate::media::{is_media_path, remove_media_files_named};
@@ -75,6 +77,13 @@ pub(crate) struct AppStore {
     /// Changed entries of kinds this store does not send: left out of every
     /// call of `changed` once found, so that no pass is spent on them again.
     left_out: HashSet<Uuid>,
+    /// The server of this round delivers messages: messages and read marks
+    /// are sent. Taken from the server are they always.
+    messages: bool,
+    /// The conversations whose messages or read marks this round took.
+    chats: Vec<Uuid>,
+    /// Whether this round took a message of someone not among the contacts.
+    unknown_sender: bool,
 }
 
 /// A store error for a full disk says only that, so that the runner can tell it.
@@ -118,6 +127,9 @@ impl AppStore {
             arrived_recordings: Vec::new(),
             released: false,
             left_out: HashSet::new(),
+            messages: false,
+            chats: Vec::new(),
+            unknown_sender: false,
         }
     }
 
@@ -130,7 +142,8 @@ impl AppStore {
     }
 
     /// The kind of entry this store synchronises; `None` for one it does not
-    /// know, which no entry here has.
+    /// know, which no entry here has. Base and Trail know messages and read
+    /// marks (Sky has a store of its own, which skips them).
     fn kind_of(&self, kind: &str) -> Option<SyncKind> {
         match kind {
             KIND_TRACK => Some(SyncKind::Track),
@@ -141,6 +154,8 @@ impl AppStore {
             KIND_GEAR => Some(SyncKind::Gear),
             KIND_PACK_MODULE => Some(SyncKind::PackModule),
             KIND_PACK_LIST => Some(SyncKind::PackList),
+            KIND_MESSAGE => Some(SyncKind::Message),
+            KIND_CHAT_STATE => Some(SyncKind::ChatState),
             _ => None,
         }
     }
@@ -155,7 +170,43 @@ impl AppStore {
             | SyncKind::PackModule
             | SyncKind::PackList => true,
             SyncKind::Recording | SyncKind::Flight => self.flights,
+            // Only to a server that delivers them.
+            SyncKind::Message | SyncKind::ChatState => self.messages,
         }
+    }
+
+    /// Whether the server of this round delivers messages, see [`message::before_round`].
+    pub(crate) fn set_messages(&mut self, messages: bool) {
+        self.messages = messages;
+    }
+
+    /// Whether the account has no contacts yet.
+    pub(crate) fn has_no_contacts(&self) -> Result<bool, StoreError> {
+        Ok(self.inner()?.storage.contacts().map_err(err)?.is_empty())
+    }
+
+    /// The list of the server becomes the contacts of the account; `true` if they changed.
+    pub(crate) fn set_contacts(&self, listed: &[Contact]) -> Result<bool, StoreError> {
+        let listed: Vec<(Uuid, String)> = listed
+            .iter()
+            .map(|contact| (contact.id, contact.display.clone()))
+            .collect();
+        self.inner()?.storage.set_contacts(&listed).map_err(err)
+    }
+
+    /// The conversations whose messages or read marks this round took, each
+    /// once; emptied by the call.
+    pub(crate) fn take_chats(&mut self) -> Vec<Uuid> {
+        let mut chats = std::mem::take(&mut self.chats);
+        chats.sort_unstable();
+        chats.dedup();
+        chats
+    }
+
+    /// Whether a message of someone not among the contacts was taken since
+    /// the last call; forgets it.
+    pub(crate) fn take_unknown_sender(&mut self) -> bool {
+        std::mem::take(&mut self.unknown_sender)
     }
 
     /// Whether taking a flight set recordings waiting since the last call; forgets it.
@@ -625,7 +676,17 @@ impl Store for AppStore {
         let Some(kind) = self.kind_of(kind) else {
             return Ok(None);
         };
-        let mark = self.inner()?.storage.sync_mark(kind, id).map_err(err)?;
+        let mut inner = self.inner()?;
+        let mark = inner.storage.sync_mark(kind, id).map_err(err)?;
+        // Asked only for an entry the server has. A message deleted here
+        // that counts as never sent (the answer to its sending was lost) is
+        // at the server after all: its deletion must go up.
+        if kind == SyncKind::Message
+            && mark.is_some_and(|mark| mark.deleted && mark.synced_rev == 0)
+        {
+            inner.storage.note_message_at_server(id).map_err(err)?;
+        }
+        drop(inner);
         // A packing entry deleted before the server ever had it is never
         // sent; one the server shows under its id (a list's id is derived
         // from its route, so another device may have sent one) is taken
@@ -636,8 +697,12 @@ impl Store for AppStore {
         );
         Ok(mark.map(|mark| LocalState {
             rev: mark.rev,
-            changed: mark.rev > mark.synced_rev
-                && !(packing && mark.deleted && mark.synced_rev == 0),
+            changed: match kind {
+                SyncKind::Message => message::changed_message(mark),
+                _ => {
+                    mark.rev > mark.synced_rev && !(packing && mark.deleted && mark.synced_rev == 0)
+                }
+            },
             updated_at_ms: mark.updated_at_ms,
         }))
     }
@@ -657,6 +722,8 @@ impl Store for AppStore {
             SyncKind::Gear => GEAR_FORMAT,
             SyncKind::PackModule => PACK_MODULE_FORMAT,
             SyncKind::PackList => PACK_LIST_FORMAT,
+            SyncKind::Message => MESSAGE_FORMAT,
+            SyncKind::ChatState => CHAT_STATE_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -677,6 +744,9 @@ impl Store for AppStore {
         let mark = inner.storage.sync_mark(kind, remote.id).map_err(err)?;
         if mark.map(|mark| mark.rev) != seen {
             return Ok(Took::Changed);
+        }
+        if kind == SyncKind::Message && message::keeps_deletion(mark, remote) {
+            return Ok(Took::Skipped);
         }
         let readable =
             remote.format <= known && (remote.deleted || entry::well_formed_files(remote));
@@ -707,6 +777,8 @@ impl Store for AppStore {
             SyncKind::Gear => pack::take_gear(&mut inner.storage, &cx, remote, mark),
             SyncKind::PackModule => pack::take_pack_module(&mut inner.storage, &cx, remote, mark),
             SyncKind::PackList => pack::take_pack_list(&mut inner.storage, &cx, remote, mark),
+            SyncKind::Message => message::take_message(&mut inner.storage, &cx, remote, mark),
+            SyncKind::ChatState => message::take_chat_state(&mut inner.storage, &cx, remote, mark),
         };
         let Taken {
             took,
@@ -726,6 +798,22 @@ impl Store for AppStore {
         if let Some(track) = package {
             shared.delete_package(track);
         }
+        // The conversation, for the listener, and whether its sender is unknown.
+        let chat = match (kind, took) {
+            (SyncKind::Message, Took::Done | Took::Revived) => {
+                let message = inner.storage.sync_message(remote.id).map_err(err)?;
+                let unknown = !message.deleted && message.sender != self.user && {
+                    let contacts = inner.storage.contacts().map_err(err)?;
+                    contacts.iter().all(|contact| contact.id != message.sender)
+                };
+                Some((message.chat, unknown))
+            }
+            (SyncKind::ChatState, Took::Done | Took::Revived) => {
+                let state = inner.storage.sync_chat_state(remote.id).map_err(err)?;
+                Some((state.chat, false))
+            }
+            _ => None,
+        };
         let mut released = false;
         if kind == SyncKind::Flight && matches!(took, Took::Done | Took::Revived) {
             for member in &members {
@@ -743,6 +831,10 @@ impl Store for AppStore {
         }
         drop(inner);
         self.released |= released;
+        if let Some((chat, unknown)) = chat {
+            self.chats.push(chat);
+            self.unknown_sender |= unknown;
+        }
         if kind == SyncKind::Route && matches!(took, Took::Done | Took::Revived) {
             self.arrived_routes.push(remote.id);
         }
@@ -817,12 +909,34 @@ impl Store for AppStore {
         Ok(())
     }
 
-    fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StoreError> {
-        if self.kind_of(kind).is_none() {
+    fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, why: &str) -> Result<(), StoreError> {
+        let Some(kind) = self.kind_of(kind) else {
             return Ok(());
-        }
+        };
         let mut inner = self.inner()?;
-        match inner.storage.set_sync_problem(id, rev, reason) {
+        // The conversation of a refused message: the page hears of it as of a
+        // taken one, else the message would show as waiting until the next.
+        let mut refused_in = None;
+        let stored = match kind {
+            // In its own row, shown at the message.
+            SyncKind::Message => {
+                let stored = inner.storage.set_message_problem(id, rev, why);
+                if stored.is_ok() {
+                    refused_in = inner.storage.sync_message(id).ok().map(|m| m.chat);
+                }
+                stored
+            }
+            // Goes up again with the next round, once the clock is right.
+            SyncKind::ChatState if why == reason::CLOCK_AHEAD => {
+                inner.storage.restamp_chat_state(id, rev, now_ms())
+            }
+            // Left out until it changes again.
+            SyncKind::ChatState => inner.storage.set_synced(kind, id, rev),
+            _ => inner.storage.set_sync_problem(id, rev, why),
+        };
+        drop(inner);
+        self.chats.extend(refused_in);
+        match stored {
             Ok(()) | Err(StorageError::NotFound(_)) => Ok(()),
             Err(e) => Err(err(e)),
         }

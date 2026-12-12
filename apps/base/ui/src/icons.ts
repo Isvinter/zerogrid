@@ -21,6 +21,7 @@ export const ICONS: Record<ViewName, string> = {
   tours: icon("tour", 20),
   stats: icon("stats", 20),
   gear: icon("gear", 20),
+  messages: icon("messages", 20),
   maps: icon("map", 20),
   settings: icon("settings", 20),
 };
@@ -64,6 +65,12 @@ export const PHOTO_ICONS = {
     '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
     16,
   ),
+};
+
+/** The states of a message: waiting for the server, not sent. */
+export const MESSAGE_ICONS = {
+  pending: svg('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', 12),
+  failed: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 12),
 };
 
 /** The sign of a tour's sync state in the list, see `syncBadge`. */

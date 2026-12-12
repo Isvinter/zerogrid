@@ -52,6 +52,23 @@ pub fn routes_event(routes: &[Uuid]) -> RoutesTaken {
     }
 }
 
+/// Sent with [`MessagesTaken`] when a round took messages, read marks or
+/// contacts from the server.
+pub const MESSAGES_EVENT: &str = "sync:messages";
+
+/// The chats (ids as `chat_id` builds them) a round took messages or read
+/// marks for; empty if only the contacts changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MessagesTaken {
+    pub chats: Vec<Uuid>,
+}
+
+pub fn messages_event(chats: &[Uuid]) -> MessagesTaken {
+    MessagesTaken {
+        chats: chats.to_vec(),
+    }
+}
+
 /// Sent without content when a round took gear, packing modules or packing
 /// lists from the server: the pages that show them read them again.
 pub const PACK_EVENT: &str = "sync:pack";
@@ -145,6 +162,15 @@ mod tests {
         let id = Uuid::from_u128(8);
         assert_eq!(ROUTES_EVENT, "sync:routes");
         assert_eq!(PACK_EVENT, "sync:pack");
+        assert_eq!(MESSAGES_EVENT, "sync:messages");
+        assert_eq!(
+            serde_json::to_value(messages_event(&[id])).unwrap(),
+            serde_json::json!({ "chats": [id.to_string()] })
+        );
+        assert_eq!(
+            serde_json::to_value(messages_event(&[])).unwrap(),
+            serde_json::json!({ "chats": [] })
+        );
         assert_eq!(
             serde_json::to_value(routes_event(&[id])).unwrap(),
             serde_json::json!({ "routes": [id.to_string()] })

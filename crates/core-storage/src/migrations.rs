@@ -294,6 +294,33 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     ",
+    // 15: contacts, messages and read marks, per account
+    "
+    -- The accounts of the server as last listed to an account; one no longer listed keeps its name.
+    CREATE TABLE contacts (
+        owner BLOB NOT NULL, user_id BLOB NOT NULL, display TEXT NOT NULL, listed INTEGER NOT NULL,
+        PRIMARY KEY (owner, user_id)
+    ) STRICT;
+    -- Every account holds its own copy of a message under the same id. `server_at`: set by the
+    -- server when it accepts it, orders the conversation. `problem`: why the server refused it,
+    -- counts while `problem_rev` is `rev`.
+    CREATE TABLE messages (
+        owner BLOB NOT NULL, id BLOB NOT NULL, chat BLOB NOT NULL, sender BLOB NOT NULL,
+        peer BLOB, sent_at INTEGER NOT NULL, server_at INTEGER, text TEXT NOT NULL,
+        attachment_json TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0,
+        problem TEXT, problem_rev INTEGER,
+        PRIMARY KEY (owner, id)
+    ) STRICT;
+    CREATE INDEX messages_chat ON messages (owner, chat, server_at);
+    -- How far an account has read a conversation, in the server's time.
+    CREATE TABLE chat_states (
+        id BLOB PRIMARY KEY NOT NULL, owner BLOB NOT NULL, chat BLOB NOT NULL,
+        read_until INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (owner, chat)
+    ) STRICT;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -715,6 +742,58 @@ mod tests {
         assert_eq!(after.len(), expected.len(), "{after:?}");
         for row in &expected {
             assert!(after.contains(row), "changed or lost: {row}");
+        }
+    }
+
+    #[test]
+    fn migration_15_adds_the_three_tables() {
+        let mut conn = schema_11_with_flights();
+        migrate_to(&mut conn, 14).unwrap();
+        conn.execute_batch(
+            "INSERT INTO gear (id, owner, name, category, created_at, updated_at, rev, server_rev)
+                 VALUES (x'07', x'0a', 'Zelt', 'shelter', 5, 6, 2, 1);
+             INSERT INTO pack_modules (id, owner, name, data_json, created_at, updated_at)
+                 VALUES (x'08', x'0a', 'Regen', '{}', 5, 6);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+        for table in ["tracks", "flights", "accounts", "gear", "pack_modules"] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate_to(&mut conn, 15).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 15);
+        let after = snapshot(&conn);
+        for row in &before {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+        let added: Vec<&String> = after.iter().filter(|r| !before.contains(r)).collect();
+        let names: Vec<String> = added
+            .iter()
+            .map(|r| r.split('|').take(2).collect::<Vec<_>>().join("|"))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "table|chat_states",
+                "table|contacts",
+                "table|messages",
+                "index|messages_chat",
+            ]
+        );
+        // Empty, and keyed as the storage expects.
+        let sql = |name: &str| {
+            added
+                .iter()
+                .find(|r| r.starts_with(&format!("table|{name}|")))
+                .unwrap()
+                .to_string()
+        };
+        assert!(sql("contacts").contains("PRIMARY KEY (owner, user_id)"));
+        assert!(sql("messages").contains("PRIMARY KEY (owner, id)"));
+        assert!(sql("chat_states").contains("UNIQUE (owner, chat)"));
+        for name in ["contacts", "messages", "chat_states"] {
+            assert!(sql(name).ends_with("STRICT"), "{name}");
         }
     }
 

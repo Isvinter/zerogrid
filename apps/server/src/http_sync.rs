@@ -5,6 +5,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -25,7 +26,7 @@ use crate::http::{
     App, Offset, PutError, append, blocking, content_length, error, io_error, reply, send_file,
 };
 use crate::http_accounts::{
-    Refused, accounts_of, json_body, json_body_up_to, no_content, now_ms, ok_json,
+    Refused, accounts_of, authenticate, json_body, json_body_up_to, no_content, now_ms, ok_json,
 };
 use crate::items::{Items, ItemsError};
 
@@ -146,19 +147,44 @@ struct Since {
     since: i64,
     #[serde(default)]
     limit: usize,
+    /// Seconds to wait for something new if there is nothing; 0 answers at once.
+    #[serde(default)]
+    wait: u64,
 }
 
+/// The longest `wait`; more is taken as this.
+const MAX_WAIT_SECS: u64 = 30;
+
+/// With `wait`, an empty answer waits until a push or commit wakes the
+/// caller's account, the time is up or the server stops, then checks the
+/// caller again and looks once more. While it waits it holds neither the
+/// database nor a blocking thread.
 async fn changes(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
     query: Result<Query<Since>, QueryRejection>,
 ) -> Answer {
     let items = items_of(&app)?;
-    let Ok(Query(Since { since, limit })) = query else {
+    let Ok(Query(Since { since, limit, wait })) = query else {
         return Ok(bad_request());
     };
-    let changes =
-        blocking(move || items.changes(&caller, since, limit).map_err(Failed::from)).await?;
+    // Registered before looking, so nothing that arrives meanwhile is missed.
+    let changed = (wait > 0).then(|| app.waiters.changed(caller.user.id));
+    let read = move |caller: Caller| {
+        let items = items.clone();
+        blocking(move || items.changes(&caller, since, limit).map_err(Failed::from))
+    };
+    let mut changes = read(caller).await?;
+    if let Some(changed) = changed
+        && changes.items.is_empty()
+    {
+        let wait = Duration::from_secs(wait.min(MAX_WAIT_SECS));
+        let _ = tokio::time::timeout(wait, changed).await;
+        // Removed or disabled meanwhile: refused like a new request.
+        let caller = authenticate(&app, &headers).await?;
+        changes = read(caller).await?;
+    }
     Ok(ok_json(&changes)?)
 }
 
@@ -170,10 +196,13 @@ async fn push(
 ) -> Answer {
     let items = items_of(&app)?;
     let request: PushItems = json_body_up_to(&app, &headers, body, MAX_PUSH_BYTES).await?;
+    let waiters = app.waiters.clone();
+    // Woken on the blocking thread: a client gone meanwhile drops this
+    // handler, but not the push it began.
     let results = blocking(move || {
-        items
-            .push(&caller, &request.items, now_ms())
-            .map_err(Failed::from)
+        let pushed = items.push(&caller, &request.items, now_ms())?;
+        waiters.wake(pushed.touched);
+        Ok::<_, Failed>(pushed.outcomes)
     })
     .await?;
     Ok(ok_json(&PushResult { results })?)
@@ -242,7 +271,15 @@ async fn commit(
 ) -> Answer {
     let files = files_of(&app)?;
     let sha = sha_of(path)?;
-    blocking(move || files.commit(&caller, sha, now_ms())).await?;
+    let waiters = app.waiters.clone();
+    // Woken on the blocking thread, like in `push`.
+    blocking(move || {
+        if files.commit(&caller, sha, now_ms())? {
+            waiters.wake([caller.user.id]);
+        }
+        Ok::<_, Failed>(())
+    })
+    .await?;
     Ok(no_content()?)
 }
 

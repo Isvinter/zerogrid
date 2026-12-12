@@ -12,7 +12,7 @@ fn temp_db(name: &str) -> std::path::PathBuf {
     dir.join("test.sqlite")
 }
 
-/// What migrations 7 to 11 add, dropped when a test turns the database back.
+/// What migrations 7 to 15 add, dropped when a test turns the database back.
 /// The owner columns of the dropped tables go with them.
 const DROP_TRANSFER: &str =
     "DROP TABLE sync_files; DROP TABLE sync_problems; DROP TABLE sync_awaited;
@@ -22,7 +22,8 @@ const DROP_TRANSFER: &str =
     DROP INDEX tracks_owner; ALTER TABLE tracks DROP COLUMN owner;
     ALTER TABLE tracks DROP COLUMN sections_json; ALTER TABLE tracks DROP COLUMN sections_checked;
     ALTER TABLE routes DROP COLUMN owner; ALTER TABLE routes DROP COLUMN server_rev;
-    DROP TABLE accounts; DROP TABLE gear; DROP TABLE pack_modules; DROP TABLE pack_lists;";
+    DROP TABLE accounts; DROP TABLE gear; DROP TABLE pack_modules; DROP TABLE pack_lists;
+    DROP TABLE contacts; DROP TABLE messages; DROP TABLE chat_states;";
 
 fn track_with_segment(db: &mut Storage) -> (Uuid, Uuid) {
     let track = db

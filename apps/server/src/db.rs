@@ -94,6 +94,21 @@ CREATE TABLE incoming (
     PRIMARY KEY (user_id, sha256)
 ) STRICT;
 ",
+    // 3: conversations between users. `last_at` is the largest `server_at_ms`
+    // given to a message of the chat.
+    "
+CREATE TABLE chats (
+    id BLOB PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE chat_members (
+    chat_id BLOB NOT NULL REFERENCES chats(id),
+    user_id BLOB NOT NULL REFERENCES users(id),
+    PRIMARY KEY (chat_id, user_id)
+) STRICT;
+CREATE INDEX chat_members_by_user ON chat_members(user_id);
+",
 ];
 
 /// The schema version this program writes.
@@ -180,7 +195,15 @@ mod tests {
     }
 
     const OLD_TABLES: [&str; 4] = ["users", "invites", "device_codes", "devices"];
-    const NEW_TABLES: [&str; 5] = ["items", "sync_seq", "item_files", "files", "incoming"];
+    const NEW_TABLES: [&str; 7] = [
+        "items",
+        "sync_seq",
+        "item_files",
+        "files",
+        "incoming",
+        "chats",
+        "chat_members",
+    ];
 
     #[test]
     fn milestone_1_database_survives() {
@@ -213,7 +236,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         let after: Vec<Vec<String>> = OLD_TABLES.iter().map(|t| rows(&conn, t)).collect();
         assert_eq!(after, before);
         for table in NEW_TABLES {
@@ -228,12 +251,12 @@ mod tests {
         drop(Db::open(&data).unwrap());
         {
             let conn = Connection::open(data.join("zerogrid.sqlite")).unwrap();
-            conn.pragma_update(None, "user_version", 3).unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
         }
         match Db::open(&data) {
             Err(DbError::TooNew {
-                found: 3,
-                supported: 2,
+                found: 4,
+                supported: 3,
             }) => {}
             Err(other) => panic!("wrong error: {other}"),
             Ok(_) => panic!("opened a newer database"),

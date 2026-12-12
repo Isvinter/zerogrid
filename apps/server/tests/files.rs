@@ -281,7 +281,8 @@ fn commit_bumps_the_items_that_name_the_file() {
         setup
             .items
             .push(&alex, std::slice::from_ref(&item), T)
-            .unwrap()[0],
+            .unwrap()
+            .outcomes[0],
         PushOutcome::Accepted { seq: 1, .. }
     ));
     let changes = setup.items.changes(&alex, 0, 0).unwrap();

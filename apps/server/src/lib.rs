@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod accounts;
+mod chats;
 pub mod config;
 pub mod db;
 pub mod files;
@@ -12,6 +13,7 @@ pub mod items;
 pub mod library;
 mod limiter;
 pub mod ops;
+mod waiters;
 
 pub use config::{Config, ConfigError, KeyError, new_key};
 pub use http::serve;

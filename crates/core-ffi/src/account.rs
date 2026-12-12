@@ -223,8 +223,15 @@ pub(crate) mod tests {
         }
     }
 
+    /// Without the watcher: these tests keep no request open at the server.
     pub(crate) fn open(data: &Path) -> Arc<CoreApp> {
-        CoreApp::open(data.display().to_string(), Arc::new(Quiet)).unwrap()
+        let app = CoreApp::open(data.display().to_string(), Arc::new(Quiet)).unwrap();
+        let timing = core_app::testing::SyncTiming {
+            watch_wait: std::time::Duration::ZERO,
+            ..core_app::testing::SyncTiming::default()
+        };
+        core_app::testing::set_sync_timing(&app.app, timing);
+        app
     }
 
     pub(crate) fn server(dir: &Path) -> RunningServer {

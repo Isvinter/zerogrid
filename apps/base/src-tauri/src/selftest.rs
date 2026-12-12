@@ -7,16 +7,22 @@
 //! access of that app it sends and deletes flight recordings at the server as
 //! Sky does (Trail itself leaves flights alone). It also makes gear and a
 //! packing module and ticks the packing list of a route.
+//!
+//! And the test server of the messages self-test (`OUTDOOR_SELFTEST_MESSAGES`):
+//! the `zerogrid-server` built next to Base, in the data folder on a free
+//! local port, with three accounts. The same second device then signs in to
+//! another account than Base and writes to it.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_app::testing::{SyncTiming, set_sync_timing};
 use core_app::{
-    App, AppKind, AppListener, LegSpec, MediaInput, PlanRequest, RecordingStatus, SignIn,
-    flight_id_of, recording_id,
+    App, AppKind, AppListener, Contact, LegSpec, MediaInput, MessageView, PlanRequest,
+    RecordingStatus, SignIn, flight_id_of, recording_id,
 };
 use core_pack::{Category, Conditions, GearInput, ModuleInput, ModuleItem};
 use core_routing::{LatLon, Profile};
@@ -34,8 +40,8 @@ use uuid::Uuid;
 use crate::DATA_DIR_ENV;
 use crate::commands::{
     SELFTEST_ACCOUNTS_ENV, SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV, SELFTEST_FLIGHTS_ENV,
-    SELFTEST_GEAR_ENV, SELFTEST_PACK_ENV, SELFTEST_PUBLISH_ENV, SELFTEST_STATS_ENV,
-    SELFTEST_TOURS_ENV,
+    SELFTEST_GEAR_ENV, SELFTEST_MESSAGES_ENV, SELFTEST_PACK_ENV, SELFTEST_PUBLISH_ENV,
+    SELFTEST_STATS_ENV, SELFTEST_TOURS_ENV,
 };
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::error::{CommandError, CommandResult};
@@ -88,6 +94,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_PUBLISH_ENV,
         SELFTEST_ACCOUNTS_ENV,
         SELFTEST_SYNC_ENV,
+        SELFTEST_MESSAGES_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -309,6 +316,14 @@ fn sync_selftest_allowed() -> CommandResult<()> {
     check().map_err(|reason| CommandError::task(&reason))
 }
 
+/// The second device serves the sync and the messages self-test.
+fn peer_allowed() -> CommandResult<()> {
+    if std::env::var_os(SELFTEST_MESSAGES_ENV).is_some() {
+        return messages_selftest_allowed();
+    }
+    sync_selftest_allowed()
+}
+
 /// While the sync self-test holds them back: the routes of `sync:routes`
 /// not sent yet. `None`: the event goes out at once, as always outside it.
 static HELD_ROUTES: Mutex<Option<Vec<Uuid>>> = Mutex::new(None);
@@ -513,6 +528,23 @@ pub enum PeerRequest {
     PackTicks {
         route: Uuid,
     },
+    /// Redeems the invitation `code` at `address` with `password` (messages self-test).
+    Redeem {
+        address: String,
+        code: String,
+        password: String,
+    },
+    /// The people the peer can write to.
+    Contacts,
+    /// Sends `text` to `to`; answers the message's id.
+    SendMessage {
+        to: Uuid,
+        text: String,
+    },
+    /// The conversation with `with` as the peer has it.
+    Messages {
+        with: Uuid,
+    },
 }
 
 #[derive(Serialize)]
@@ -554,6 +586,12 @@ pub enum PeerAnswer {
     },
     Ticks {
         ticked: Vec<Uuid>,
+    },
+    Contacts {
+        contacts: Vec<Contact>,
+    },
+    Messages {
+        messages: Vec<MessageView>,
     },
 }
 
@@ -795,7 +833,7 @@ fn peer_state(peer: &App) -> CommandResult<Vec<PeerTour>> {
 /// The second device of the sync self-test does what the page asks.
 #[tauri::command]
 pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandResult<PeerAnswer> {
-    sync_selftest_allowed()?;
+    peer_allowed()?;
     blocking(handle, move |handle| {
         let peer = handle.state::<Peer>().app()?;
         match request {
@@ -908,7 +946,281 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
                     .map(|item| item.id)
                     .collect(),
             }),
+            PeerRequest::Redeem {
+                address,
+                code,
+                password,
+            } => {
+                peer.set_account_server(&address)?;
+                peer.sign_in(SignIn::Invite { code, password }, "Trail", false)?;
+                peer.sync_resume();
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::Contacts => Ok(PeerAnswer::Contacts {
+                contacts: peer.contacts()?,
+            }),
+            PeerRequest::SendMessage { to, text } => Ok(PeerAnswer::Made {
+                id: peer.send_message(to, &text)?,
+            }),
+            PeerRequest::Messages { with } => Ok(PeerAnswer::Messages {
+                messages: peer.chat_messages(with)?,
+            }),
         }
+    })
+    .await
+}
+
+// --- the messages self-test ------------------------------------------------------
+
+/// The accounts at the test server, login and display name: Base signs in as
+/// the first, the second device as the second; the third is locked out and
+/// let in again. Base also signs in as the second to switch.
+const MESSAGE_ACCOUNTS: [(&str, &str); 3] = [("anna", "Anna"), ("ben", "Ben"), ("carla", "Carla")];
+/// The server program, built next to Base: `cargo build -p zerogrid-server`.
+const SERVER_PROGRAM: &str = "zerogrid-server";
+/// The folder of the test server, in the data folder of the test.
+const SERVER_DIR: &str = "server";
+/// How long the test server may take to answer after its start.
+const SERVER_START: Duration = Duration::from_secs(20);
+/// `thread`: with `OUTDOOR_SNAPSHOT`, a picture of the whole window with a
+/// filled conversation (the only one there is).
+const SELFTEST_MESSAGES_SHOT_ENV: &str = "OUTDOOR_SELFTEST_MESSAGES_SHOT";
+
+fn messages_selftest_allowed() -> CommandResult<()> {
+    if std::env::var_os(SELFTEST_MESSAGES_ENV).is_none() {
+        let reason = format!("{SELFTEST_MESSAGES_ENV} is not set");
+        return Err(CommandError::task(&reason));
+    }
+    check().map_err(|reason| CommandError::task(&reason))
+}
+
+/// The running test server; it is stopped when Base closes.
+#[derive(Default)]
+pub struct TestServer(Mutex<Option<Running>>);
+
+struct Running {
+    child: Child,
+    program: PathBuf,
+    config: PathBuf,
+    setup: SelftestMessages,
+}
+
+impl TestServer {
+    pub fn shutdown(&self) {
+        let mut running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut server) = running.take() {
+            let _ = server.child.kill();
+            let _ = server.child.wait();
+        }
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// What the messages self-test needs. Address and codes are never part of its report.
+#[derive(Clone, Serialize)]
+pub struct SelftestMessages {
+    address: String,
+    /// Logins with display names and invitations, in the order of [`MESSAGE_ACCOUNTS`].
+    accounts: Vec<TestAccount>,
+    shot: String,
+}
+
+#[derive(Clone, Serialize)]
+struct TestAccount {
+    login: String,
+    name: String,
+    code: String,
+}
+
+fn task(reason: impl std::fmt::Display) -> CommandError {
+    CommandError::task(&reason)
+}
+
+/// Runs the server program with `args`; its output, or an error with what it said.
+fn run_server(program: &Path, args: &[&OsStr]) -> CommandResult<String> {
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| task(format!("{}: {e}", program.display())))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(task(format!("{SERVER_PROGRAM}: {}", said.trim())));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `path` as a literal string of TOML, which knows no escapes.
+fn toml_path(path: &Path) -> CommandResult<String> {
+    let path = path
+        .to_str()
+        .filter(|path| !path.contains(['\'', '\n', '\r']))
+        .ok_or_else(|| task("the data folder needs a plainer name for the test server"))?;
+    Ok(format!("'{path}'"))
+}
+
+/// A local port nothing listens on just now.
+fn free_port() -> CommandResult<u16> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(task)?;
+    Ok(listener.local_addr().map_err(task)?.port())
+}
+
+/// Makes the server's folder with its configuration and the accounts, starts
+/// it and waits until it answers.
+fn start_server() -> CommandResult<Running> {
+    let exe = std::env::current_exe().map_err(task)?;
+    let program = exe
+        .parent()
+        .map(|dir| dir.join(SERVER_PROGRAM))
+        .filter(|path| path.is_file())
+        .ok_or_else(|| {
+            task(format!(
+                "no {SERVER_PROGRAM} next to Base: cargo build -p {SERVER_PROGRAM}"
+            ))
+        })?;
+    let data = std::env::var_os(DATA_DIR_ENV).unwrap_or_default();
+    let dir = Path::new(&data).join(SERVER_DIR);
+    if dir.exists() {
+        return Err(task(
+            "the data folder has a test server already: use a fresh one",
+        ));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| CommandError::io("server", &e))?;
+    let key = run_server(&program, &[OsStr::new("new-key")])?;
+    let port = free_port()?;
+    let toml = format!(
+        "library = {}\ndata = {}\nupload_key = '{}'\nlisten = '127.0.0.1:{port}'\n",
+        toml_path(&dir.join("library"))?,
+        toml_path(&dir.join("data"))?,
+        key.trim(),
+    );
+    let config = dir.join("server.toml");
+    std::fs::write(&config, toml).map_err(|e| CommandError::io("server.toml", &e))?;
+    let mut accounts = Vec::new();
+    for (login, name) in MESSAGE_ACCOUNTS {
+        let said = run_server(
+            &program,
+            &[
+                OsStr::new("--config"),
+                config.as_os_str(),
+                OsStr::new("user"),
+                OsStr::new("add"),
+                OsStr::new(login),
+                OsStr::new("--display"),
+                OsStr::new(name),
+            ],
+        )?;
+        let code = said.lines().next().unwrap_or_default().trim().to_owned();
+        accounts.push(TestAccount {
+            login: login.to_owned(),
+            name: name.to_owned(),
+            code,
+        });
+    }
+    let log = std::fs::File::create(dir.join("server.log"))
+        .map_err(|e| CommandError::io("server.log", &e))?;
+    let child = Command::new(&program)
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .map_err(|e| task(format!("{}: {e}", program.display())))?;
+    let address = format!("127.0.0.1:{port}");
+    let mut running = Running {
+        child,
+        program,
+        config,
+        setup: SelftestMessages {
+            address: address.clone(),
+            accounts,
+            shot: std::env::var(SELFTEST_MESSAGES_SHOT_ENV).unwrap_or_else(|_| "thread".into()),
+        },
+    };
+    let status = format!("http://{address}/api/v1/status");
+    let start = Instant::now();
+    loop {
+        if ureq::get(&status).call().is_ok() {
+            return Ok(running);
+        }
+        if let Ok(Some(exit)) = running.child.try_wait() {
+            return Err(task(format!("{SERVER_PROGRAM} ended: {exit}")));
+        }
+        if start.elapsed() > SERVER_START {
+            let _ = running.child.kill();
+            let _ = running.child.wait();
+            return Err(task(format!("{SERVER_PROGRAM} does not answer")));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Starts the test server on the first call; `None` outside this self-test.
+#[tauri::command]
+pub async fn selftest_messages(handle: AppHandle) -> CommandResult<Option<SelftestMessages>> {
+    if std::env::var_os(SELFTEST_MESSAGES_ENV).is_none() {
+        return Ok(None);
+    }
+    messages_selftest_allowed()?;
+    blocking(handle, |handle| {
+        let server = handle.state::<TestServer>();
+        let mut running = server.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(running) = running.as_ref() {
+            return Ok(Some(running.setup.clone()));
+        }
+        let started = start_server()?;
+        let setup = started.setup.clone();
+        *running = Some(started);
+        Ok(Some(setup))
+    })
+    .await
+}
+
+/// Brings the window to the front: a conversation counts as read only while
+/// it is. The desktop may refuse; the page then sees no focus.
+#[tauri::command]
+pub fn selftest_focus(handle: AppHandle) -> CommandResult<()> {
+    messages_selftest_allowed()?;
+    for window in handle.webview_windows().values() {
+        window.set_focus().map_err(task)?;
+    }
+    Ok(())
+}
+
+/// Locks an account of the test server out (`enabled == false`) or lets it in again.
+#[tauri::command]
+pub async fn selftest_server_user(
+    handle: AppHandle,
+    login: String,
+    enabled: bool,
+) -> CommandResult<()> {
+    messages_selftest_allowed()?;
+    if !MESSAGE_ACCOUNTS.iter().any(|(one, _)| *one == login) {
+        return Err(task("not an account of the test server"));
+    }
+    blocking(handle, move |handle| {
+        let server = handle.state::<TestServer>();
+        let running = server.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let running = running
+            .as_ref()
+            .ok_or_else(|| task("the test server is not running"))?;
+        let what = if enabled { "enable" } else { "disable" };
+        run_server(
+            &running.program,
+            &[
+                OsStr::new("--config"),
+                running.config.as_os_str(),
+                OsStr::new("user"),
+                OsStr::new(what),
+                OsStr::new(&login),
+            ],
+        )?;
+        Ok(())
     })
     .await
 }
@@ -1032,6 +1344,42 @@ mod tests {
             s.check(Some("$S/home/share/app"), Some("$S/test/data"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn messages_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_MESSAGES_ENV, "OUTDOOR_SELFTEST_MESSAGES");
+        assert!(asks_for_folders(|name| name == SELFTEST_MESSAGES_ENV));
+        let s = Scratch::new();
+        assert!(s.check(None, None).is_err());
+        assert!(s.check(Some("$S/test"), None).is_err());
+        assert!(
+            s.check(Some("$S/home/share/app"), Some("$S/test/data"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn message_requests_of_the_peer_are_read_by_their_op() {
+        let id = Uuid::from_u128(7);
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "send_message", "to": id, "text": "Hallo"
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, PeerRequest::SendMessage { to, text } if to == id && text == "Hallo")
+        );
+        let request: PeerRequest =
+            serde_json::from_value(serde_json::json!({ "op": "messages", "with": id })).unwrap();
+        assert!(matches!(request, PeerRequest::Messages { with } if with == id));
+        let request: PeerRequest =
+            serde_json::from_value(serde_json::json!({ "op": "contacts" })).unwrap();
+        assert!(matches!(request, PeerRequest::Contacts));
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "redeem", "address": "a", "code": "c", "password": "p"
+        }))
+        .unwrap();
+        assert!(matches!(request, PeerRequest::Redeem { code, .. } if code == "c"));
     }
 
     #[test]

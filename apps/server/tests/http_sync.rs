@@ -8,12 +8,14 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::{Reply, eventually, parse_reply, sha256_hex};
-use core_sync::wire::{AppKind, NewDevice, RedeemInvite};
+use core_sync::chat::chat_id;
+use core_sync::items::KIND_MESSAGE;
+use core_sync::wire::{AppKind, Login, NewDevice, RedeemInvite};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 use zerogrid_server::Config;
-use zerogrid_server::testing::{self, RunningServer};
+use zerogrid_server::testing::{self, RunningServer, Timeouts};
 
 struct Server {
     url: String,
@@ -33,6 +35,10 @@ fn now_ms() -> i64 {
 }
 
 fn start(data: bool) -> Server {
+    start_with(data, Timeouts::default())
+}
+
+fn start_with(data: bool, timeouts: Timeouts) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let config = Config {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -43,13 +49,26 @@ fn start(data: bool) -> Server {
         data: data.then(|| dir.path().join("data")),
         public_url: None,
     };
-    let running = testing::spawn(config.clone()).unwrap();
+    let running = testing::spawn_with(config.clone(), timeouts).unwrap();
     Server {
         url: running.url.clone(),
         key: config.upload_key,
         _dir: dir,
         running,
     }
+}
+
+/// A message of `from` to `to`, as a device sends it.
+fn message(from: Uuid, to: Uuid, text: &str) -> Value {
+    let at = now_ms();
+    json!({
+        "kind": KIND_MESSAGE, "id": Uuid::now_v7(), "parent": null, "updated_at_ms": at,
+        "deleted": false, "format": 1, "files": [],
+        "data": {
+            "chat": chat_id(from, to), "from": from, "peer": to,
+            "sent_at_ms": at, "text": text, "attachment": null,
+        },
+    })
 }
 
 fn bytes(len: usize) -> Vec<u8> {
@@ -73,6 +92,11 @@ impl Server {
 
     /// A user `login` with one device; returns its token.
     fn device(&self, login: &str) -> String {
+        self.user(login).0
+    }
+
+    /// A user `login` with one device; returns its token and the user's id.
+    fn user(&self, login: &str) -> (String, Uuid) {
         let accounts = self.running.accounts().unwrap();
         let code = accounts.add_user(login, login, now_ms()).unwrap();
         let session = accounts
@@ -88,7 +112,21 @@ impl Server {
                 now_ms(),
             )
             .unwrap();
-        session.token
+        (session.token, session.user.id)
+    }
+
+    /// Another device of `login`, created by `user`; returns its token.
+    fn second_device(&self, login: &str) -> String {
+        let accounts = self.running.accounts().unwrap();
+        let request = Login {
+            login: login.into(),
+            password: "correct horse".into(),
+            device: NewDevice {
+                name: "Phone".into(),
+                app: AppKind::Trail,
+            },
+        };
+        accounts.login(&request, now_ms()).unwrap().token
     }
 
     fn send_with(
@@ -576,4 +614,397 @@ fn maps_answer_while_a_file_uploads() {
     assert_eq!(changes.status, 200);
     assert!(start.elapsed() < Duration::from_secs(1));
     drop(stream);
+}
+
+/// The texts of the messages in a `changes` answer.
+fn texts(changes: &Value) -> Vec<String> {
+    changes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == KIND_MESSAGE)
+        .map(|i| i["data"]["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The answer to `changes` with `query`, asked in a thread, and how long it
+/// took; `meanwhile` runs after `delay`.
+fn waiting(
+    server: &Server,
+    token: &str,
+    query: &str,
+    delay: Duration,
+    meanwhile: impl FnOnce(),
+) -> (Reply, Duration) {
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| {
+            let start = Instant::now();
+            let reply = server.changes(token, query);
+            (reply, start.elapsed())
+        });
+        std::thread::sleep(delay);
+        meanwhile();
+        asked.join().unwrap()
+    })
+}
+
+#[test]
+fn wait_answers_at_once_when_there_is_something() {
+    let server = start(true);
+    let alex = server.device("alex");
+    assert_eq!(
+        server.push(&alex, &[item(Uuid::now_v7(), "Runde")]).status,
+        200
+    );
+
+    let start = Instant::now();
+    let reply = server.changes(&alex, "since=0&wait=20");
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.json()["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn wait_returns_when_a_message_arrives() {
+    let server = start(true);
+    let (alex, alex_id) = server.user("alex");
+    let (kim, kim_id) = server.user("kim");
+
+    let (reply, took) = waiting(
+        &server,
+        &kim,
+        "since=0&wait=20",
+        Duration::from_millis(300),
+        || {
+            let sent = server.push(&alex, &[message(alex_id, kim_id, "Hallo Kim")]);
+            assert_eq!(sent.status, 200);
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    assert_eq!(texts(&reply.json()), ["Hallo Kim"]);
+}
+
+#[test]
+fn wait_ends_empty_after_the_time() {
+    let server = start(true);
+    let alex = server.device("alex");
+    assert_eq!(
+        server.push(&alex, &[item(Uuid::now_v7(), "Runde")]).status,
+        200
+    );
+    let since = server.changes(&alex, "since=0").json()["next"]
+        .as_i64()
+        .unwrap();
+
+    let start = Instant::now();
+    let reply = server.changes(&alex, &format!("since={since}&wait=1"));
+    let took = start.elapsed();
+    assert!(took >= Duration::from_secs(1), "took {took:?}");
+    assert!(took < Duration::from_secs(3), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    let changes = reply.json();
+    assert!(changes["items"].as_array().unwrap().is_empty());
+    assert_eq!(changes["next"], since);
+}
+
+#[test]
+fn wait_is_not_woken_by_others() {
+    let server = start(true);
+    let (_alex, alex_id) = server.user("alex");
+    let kim = server.device("kim");
+    let (sam, sam_id) = server.user("sam");
+
+    let (reply, took) = waiting(
+        &server,
+        &kim,
+        "since=0&wait=1",
+        Duration::from_millis(300),
+        || {
+            let sent = server.push(&sam, &[message(sam_id, alex_id, "Hallo Alex")]);
+            assert_eq!(sent.status, 200);
+        },
+    );
+    assert!(took >= Duration::from_secs(1), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    assert!(reply.json()["items"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn wait_is_clamped() {
+    let server = start(true);
+    let (alex, alex_id) = server.user("alex");
+    let (kim, kim_id) = server.user("kim");
+
+    let (reply, took) = waiting(
+        &server,
+        &kim,
+        "since=0&wait=100000",
+        Duration::from_millis(300),
+        || {
+            let sent = server.push(&alex, &[message(alex_id, kim_id, "Hallo Kim")]);
+            assert_eq!(sent.status, 200);
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    assert_eq!(texts(&reply.json()), ["Hallo Kim"]);
+}
+
+#[test]
+fn own_push_wakes_own_other_device() {
+    let server = start(true);
+    let laptop = server.device("alex");
+    let phone = server.second_device("alex");
+
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        "since=0&wait=20",
+        Duration::from_millis(300),
+        || {
+            assert_eq!(
+                server
+                    .push(&laptop, &[item(Uuid::now_v7(), "Runde")])
+                    .status,
+                200
+            )
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    let changes = reply.json();
+    let items = changes["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["data"]["name"], "Runde");
+}
+
+#[test]
+fn commit_wakes_the_waiting_device() {
+    let server = start(true);
+    let laptop = server.device("alex");
+    let phone = server.second_device("alex");
+    let data = bytes(1000);
+    let sha = sha256_hex(&data);
+    let mut track = item(Uuid::now_v7(), "Runde");
+    track["files"] = json!([{"role": "points", "sha256": sha, "size": data.len()}]);
+    assert_eq!(server.push(&laptop, &[track]).status, 200);
+    let since = server.changes(&phone, "since=0").json()["next"]
+        .as_i64()
+        .unwrap();
+
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        &format!("since={since}&wait=20"),
+        Duration::from_millis(300),
+        || {
+            server.upload(&laptop, &data);
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    let changes = reply.json();
+    let items = changes["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["files"][0]["present"], true);
+}
+
+#[test]
+fn wait_outlasts_the_short_timeouts() {
+    let short = Timeouts {
+        body_idle: Duration::from_millis(500),
+        write_idle: Duration::from_millis(500),
+    };
+    let server = start_with(true, short);
+    let alex = server.device("alex");
+
+    let start = Instant::now();
+    let reply = server.changes(&alex, "since=0&wait=2");
+    let took = start.elapsed();
+    assert!(took >= Duration::from_secs(2), "took {took:?}");
+    assert_eq!(reply.status, 200);
+    assert!(reply.json()["items"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_removed_device_is_refused_at_once_also_with_wait() {
+    let server = start(true);
+    let laptop = server.device("alex");
+    let phone = server.second_device("alex");
+    let accounts = server.running.accounts().unwrap();
+    let alex = accounts.authenticate(&laptop, now_ms()).unwrap();
+    let phone_id = accounts.authenticate(&phone, now_ms()).unwrap().device;
+    accounts.remove_device(&alex, phone_id).unwrap();
+
+    let start = Instant::now();
+    let reply = server.changes(&phone, "since=0&wait=20");
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(reply.status, 401);
+}
+
+#[test]
+fn a_device_removed_while_waiting_is_refused() {
+    let server = start(true);
+    let laptop = server.device("alex");
+    let phone = server.second_device("alex");
+    let accounts = server.running.accounts().unwrap();
+    let alex = accounts.authenticate(&laptop, now_ms()).unwrap();
+    let phone_id = accounts.authenticate(&phone, now_ms()).unwrap().device;
+
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        "since=0&wait=20",
+        Duration::from_millis(300),
+        || {
+            accounts.remove_device(&alex, phone_id).unwrap();
+            assert_eq!(
+                server
+                    .push(&laptop, &[item(Uuid::now_v7(), "Runde")])
+                    .status,
+                200
+            );
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let fresh = server.changes(&phone, "since=0");
+    assert_error(&reply, fresh.status, "unauthorized");
+    assert_eq!(reply.body, fresh.body);
+}
+
+#[test]
+fn an_account_disabled_while_waiting_is_refused() {
+    let server = start(true);
+    server.device("alex");
+    let phone = server.second_device("alex");
+    let accounts = server.running.accounts().unwrap();
+
+    // A disabled account gets no new entries, so nothing wakes it: the
+    // phone looks again when its time is up.
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        "since=0&wait=1",
+        Duration::from_millis(300),
+        || accounts.set_disabled("alex", true).unwrap(),
+    );
+    assert!(took >= Duration::from_secs(1), "took {took:?}");
+    let fresh = server.changes(&phone, "since=0");
+    assert_error(&reply, fresh.status, "disabled");
+    assert_eq!(reply.body, fresh.body);
+}
+
+#[test]
+fn stopping_answers_waiting_requests_at_once() {
+    let server = start(true);
+    let alex = server.device("alex");
+    let url = format!("{}api/v1/sync/changes?since=0&wait=20", server.url);
+    let asked = std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {alex}"))
+            .call()
+            .unwrap();
+        let status = response.status().as_u16();
+        let body: Value =
+            serde_json::from_slice(&response.body_mut().read_to_vec().unwrap()).unwrap();
+        (status, body)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    let start = Instant::now();
+    drop(server);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let (status, body) = asked.join().unwrap();
+    assert_eq!(status, 200);
+    assert!(body["items"].as_array().unwrap().is_empty());
+}
+
+impl Server {
+    /// Sends a request and closes the connection without reading the reply.
+    fn send_and_hang_up(&self, method: &str, path: &str, token: &str, body: &[u8]) {
+        let mut stream = TcpStream::connect(self.addr()).unwrap();
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            self.addr(),
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
+        stream.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    /// A write transaction on the server's database, open until dropped.
+    fn hold_database(&self) -> rusqlite::Connection {
+        let path = self._dir.path().join("data").join("zerogrid.sqlite");
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        db
+    }
+}
+
+#[test]
+fn a_push_wakes_even_if_its_client_hangs_up() {
+    let server = start(true);
+    let (alex, alex_id) = server.user("alex");
+    let (kim, kim_id) = server.user("kim");
+    let body = json!({"items": [message(alex_id, kim_id, "Hallo Kim")]}).to_string();
+
+    let (reply, took) = waiting(
+        &server,
+        &kim,
+        "since=0&wait=5",
+        Duration::from_millis(300),
+        || {
+            // Holding the database keeps the push waiting until its client is gone.
+            let held = server.hold_database();
+            server.send_and_hang_up("POST", "/api/v1/sync/items", &alex, body.as_bytes());
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        },
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    assert_eq!(texts(&reply.json()), ["Hallo Kim"]);
+}
+
+#[test]
+fn a_commit_wakes_even_if_its_client_hangs_up() {
+    let server = start(true);
+    let laptop = server.device("alex");
+    let phone = server.second_device("alex");
+    let data = bytes(1000);
+    let sha = sha256_hex(&data);
+    let mut track = item(Uuid::now_v7(), "Runde");
+    track["files"] = json!([{"role": "points", "sha256": sha, "size": data.len()}]);
+    assert_eq!(server.push(&laptop, &[track]).status, 200);
+    assert_eq!(server.begin(&laptop, &sha, data.len()).status, 200);
+    assert_eq!(server.put(&laptop, &sha, 0, &data).status, 200);
+    let since = server.changes(&phone, "since=0").json()["next"]
+        .as_i64()
+        .unwrap();
+    // The commit takes long enough for the client to be gone before it ends.
+    server
+        .running
+        .files()
+        .unwrap()
+        .after_commit_check(|_| std::thread::sleep(Duration::from_millis(500)));
+
+    let (reply, took) = waiting(
+        &server,
+        &phone,
+        &format!("since={since}&wait=5"),
+        Duration::from_millis(300),
+        || server.send_and_hang_up("POST", &format!("/api/v1/files/{sha}/commit"), &laptop, b""),
+    );
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let changes = reply.json();
+    assert_eq!(changes["items"][0]["files"][0]["present"], true);
 }

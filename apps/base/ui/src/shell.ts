@@ -2,8 +2,8 @@
 import { ICONS, icon } from "./icons";
 import { t } from "./i18n";
 
-export type ViewName = "plan" | "tours" | "stats" | "gear" | "maps" | "settings";
-export const VIEWS: ViewName[] = ["plan", "tours", "stats", "gear", "maps", "settings"];
+export type ViewName = "plan" | "tours" | "stats" | "gear" | "messages" | "maps" | "settings";
+export const VIEWS: ViewName[] = ["plan", "tours", "stats", "gear", "messages", "maps", "settings"];
 /** Base always opens with the tours (user's choice), whatever was open last. */
 export const START_VIEW: ViewName = "tours";
 
@@ -17,6 +17,7 @@ const PARENTS = {
   tours: "tours",
   stats: "stats",
   gear: "gear",
+  messages: "messages",
   maps: "maps",
   settings: "settings",
   account: "settings",
@@ -53,8 +54,8 @@ export class Shell {
       button.setAttribute("aria-label", t(`nav.${view}`));
       button.addEventListener("click", () => this.show(view));
     }
-    // "Einstellungen" and "Ausrüstung" in full where they fit under their icon, else shortened.
-    for (const view of ["settings", "gear"] as const) {
+    // "Einstellungen", "Ausrüstung" and "Nachrichten" in full where they fit under their icon, else shortened.
+    for (const view of ["settings", "gear", "messages"] as const) {
       const label = this.label(this.button(view));
       if (label.scrollWidth > label.clientWidth) label.textContent = t(`nav.${view}.short`);
     }
@@ -89,6 +90,25 @@ export class Shell {
   /** A dot on the section's button, e.g. while a recording runs out of sight. */
   setBadge(view: ViewName, on: boolean): void {
     this.button(view).classList.toggle("badge", on);
+  }
+
+  /**
+   * The number of unread messages on the button of "Nachrichten"; nothing
+   * for an empty `text`. The button's name says it too.
+   */
+  setCount(view: ViewName, text: string): void {
+    const button = this.button(view);
+    let badge = button.querySelector<HTMLElement>(".badge");
+    if (badge === null) {
+      badge = document.createElement("span");
+      badge.className = "badge";
+      badge.setAttribute("aria-hidden", "true");
+      button.append(badge);
+    }
+    badge.textContent = text;
+    badge.hidden = text === "";
+    const name = t(`nav.${view}`);
+    button.setAttribute("aria-label", text === "" ? name : `${name} (${text})`);
   }
 
   /** The account entry at the foot of the rail: who is signed in; `null` hides it. */

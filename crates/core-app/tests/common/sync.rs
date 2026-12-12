@@ -199,6 +199,51 @@ impl World {
     pub fn requests_since(&self, start: usize) -> Vec<String> {
         self.server.log_lines()[start..].to_vec()
     }
+
+    /// A round of the account `user` on `app`.
+    pub fn round_of(&self, app: &App, user: Uuid) -> Report {
+        core_app::testing::sync_round(app, user, WIFI, MAX_FILE_BYTES).unwrap()
+    }
+
+    /// A second account at the server, `login` named `display`, signed in
+    /// on a Base (`one`) and a Trail (`two`) in folders of their own.
+    pub fn second_account(&self, login: &str, display: &str) -> Account {
+        let code = self
+            .server
+            .accounts()
+            .unwrap()
+            .add_user(login, display, now_ms())
+            .unwrap();
+        let device = |name: &str, kind: AppKind| {
+            let dir = self.dir.join(login).join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let app = open(&dir);
+            core_app::testing::set_sync_manual(&app, true);
+            app.set_app_kind(kind);
+            app.set_account_server(&self.server.url).unwrap();
+            app
+        };
+        let one = device("one", AppKind::Base);
+        let two = device("two", AppKind::Trail);
+        let way = SignIn::Invite {
+            code,
+            password: PASSWORD.into(),
+        };
+        let user = one.sign_in(way, "Base", true).unwrap().user_id;
+        let way = SignIn::Password {
+            login: login.into(),
+            password: PASSWORD.into(),
+        };
+        two.sign_in(way, "Trail", true).unwrap();
+        Account { user, one, two }
+    }
+}
+
+/// Another account of the world: a Base (`one`) and a Trail (`two`).
+pub struct Account {
+    pub user: Uuid,
+    pub one: App,
+    pub two: App,
 }
 
 /// A round that did nothing.

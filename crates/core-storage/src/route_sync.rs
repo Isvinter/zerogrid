@@ -329,7 +329,8 @@ impl Storage {
     /// synchronised too. On reaching level 4, live packing lists of deleted
     /// routes are deleted as a local change, and deleted gear, packing
     /// modules and packing lists never at the server count as synchronised;
-    /// lists whose route is not here stay. Like the other calls on accounts, whatever the
+    /// lists whose route is not here stay. Level 5 (messages and read marks)
+    /// has nothing to clean up. Like the other calls on accounts, whatever the
     /// scope: only the entries of `user` count. [`StorageError::NotFound`]
     /// if there is no such account.
     pub fn raise_sync_level(&mut self, user: Uuid, level: u32) -> Result<bool, StorageError> {

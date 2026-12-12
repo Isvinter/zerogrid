@@ -197,6 +197,7 @@ mod tests {
             &app.app,
             SyncTiming {
                 after_change: Duration::from_millis(50),
+                watch_wait: Duration::ZERO,
                 ..SyncTiming::default()
             },
         );

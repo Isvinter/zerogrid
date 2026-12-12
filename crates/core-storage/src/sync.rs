@@ -3,11 +3,12 @@
 //! counting as a change, the files of entries, problems, and the state of each
 //! tour, route and flight. What only routes need is in `route_sync`, what only
 //! flights and their recordings need in `flight_sync`, what only gear,
-//! packing modules and packing lists need in `pack_sync`.
+//! packing modules and packing lists need in `pack_sync`, what only messages
+//! and read marks need in `message_sync`.
 //!
 //! Synchronised are finished tracks that are no flights, with their media,
 //! saved routes, flight recordings and flights of the log with their media,
-//! gear, packing modules and packing lists.
+//! gear, packing modules and packing lists, messages and read marks.
 //! Only an account's entries are synchronised: under
 //! `Scope::Unowned` and `Scope::Nobody` lists are empty, lookups find nothing
 //! and writes fail with `StorageError::NoOwner`. Files and problems belong to
@@ -27,6 +28,9 @@ use crate::flight_sync::{
     synced_flight, unsent_flights,
 };
 use crate::media::{MEDIA_COLUMNS, RawMedia};
+use crate::message_sync::{
+    changed_chat_states, changed_messages, refused_messages, unsent_messages,
+};
 use crate::pack_sync::{
     changed_entries, changed_lists, forget_unsent_pack_deletions, restamp_pack, unsent_lists,
 };
@@ -63,6 +67,11 @@ pub enum SyncKind {
     PackModule,
     /// The packing list of a route.
     PackList,
+    /// A message; the copy of the scope's owner (every account holds its own
+    /// under the same id).
+    Message,
+    /// How far an account has read a conversation.
+    ChatState,
 }
 
 /// Where an entry stands in the synchronisation.
@@ -168,6 +177,8 @@ pub struct Unsynced {
     pub gear: u64,
     pub modules: u64,
     pub lists: u64,
+    /// Live messages changed since the server last had them.
+    pub messages: u64,
 }
 
 /// The ids of the tracks that are synchronised in `scope`, deleted ones included.
@@ -274,9 +285,13 @@ fn entry_table(kind: SyncKind, scope: Scope) -> Entry {
         SyncKind::Gear => ("gear", "server_rev", scope.syncs("owner")),
         SyncKind::PackModule => ("pack_modules", "server_rev", scope.syncs("owner")),
         SyncKind::PackList => ("pack_lists", "server_rev", scope.syncs("owner")),
+        // The owner in the condition picks the scope's copy of a message.
+        SyncKind::Message => ("messages", "server_rev", scope.syncs("owner")),
+        SyncKind::ChatState => ("chat_states", "server_rev", scope.syncs("owner")),
     };
     let (time, deleted) = match kind {
         SyncKind::Recording => (recording_time(""), "deleted <> 0"),
+        SyncKind::ChatState => ("updated_at".into(), "0"),
         _ => ("updated_at".into(), "deleted_at IS NOT NULL"),
     };
     Entry {
@@ -330,9 +345,11 @@ impl Storage {
     /// parents before children: changed recordings first, then flights, then
     /// tracks, deleted ones of these included, then changed media of live
     /// tracks, then changed routes, deleted ones included, then changed gear,
-    /// packing modules and packing lists (see `pack_sync`), each by time.
+    /// packing modules and packing lists (see `pack_sync`), each by time,
+    /// then changed messages and read marks (see `message_sync`).
     /// An entry the server refused at its `rev` as invalid or for a missing
-    /// file is left out until it changes again.
+    /// file is left out until it changes again; a message refused for any
+    /// reason too.
     pub fn sync_changed(
         &self,
         limit: usize,
@@ -351,6 +368,8 @@ impl Storage {
                 changed_entries("pack_modules", self.scope),
             ),
             (SyncKind::PackList, changed_lists(self.scope)),
+            (SyncKind::Message, changed_messages(self.scope)),
+            (SyncKind::ChatState, changed_chat_states(self.scope)),
         ] {
             let mut stmt = self.conn.prepare(&sql)?;
             let mut rows = stmt.query([])?;
@@ -690,7 +709,7 @@ impl Storage {
 
     /// The server has `rev` of an entry: `synced_rev` becomes it, but never
     /// more than the entry's own `rev`, so a newer change stays. Its problem
-    /// is forgotten.
+    /// is forgotten; a message's is in its own row.
     pub fn set_synced(&mut self, kind: SyncKind, id: Uuid, rev: i64) -> Result<(), StorageError> {
         let Entry {
             table,
@@ -706,7 +725,21 @@ impl Storage {
         if changed == 0 {
             return Err(StorageError::NotFound(id));
         }
-        tx.execute("DELETE FROM sync_problems WHERE item_id = ?1", [id])?;
+        match kind {
+            SyncKind::Message => {
+                tx.execute(
+                    &format!(
+                        "UPDATE messages SET problem = NULL, problem_rev = NULL
+                         WHERE id = ?1 AND {synced}"
+                    ),
+                    [id],
+                )?;
+            }
+            SyncKind::ChatState => {}
+            _ => {
+                tx.execute("DELETE FROM sync_problems WHERE item_id = ?1", [id])?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -1159,7 +1192,9 @@ impl Storage {
                 + entries(changed_routes(scope))?
                 + entries(changed_entries("gear", scope))?
                 + entries(changed_entries("pack_modules", scope))?
-                + entries(changed_lists(scope))?,
+                + entries(changed_lists(scope))?
+                + entries(changed_messages(scope))?
+                + entries(changed_chat_states(scope))?,
             uploads: files(&uploads(scope))?,
             // Files of deleted entries come back with their entry, see `AppStore::downloads`.
             downloads: files(&format!("{DOWNLOADS} AND {}", live_item(scope, "item_id")))?,
@@ -1167,7 +1202,10 @@ impl Storage {
                 "held = 0 AND at_server = 0 AND {}",
                 live_item(scope, "item_id")
             ))?,
-            problems: problems + refused + files("failed <> 0")?,
+            problems: problems
+                + refused
+                + count(&self.conn, &refused_messages(scope))?
+                + files("failed <> 0")?,
         })
     }
 
@@ -1178,7 +1216,7 @@ impl Storage {
     /// changed, or one of its recordings is changed or has its file here and
     /// not at the server. Live gear, modules and packing lists count while
     /// changed since the server last had them, lists only while their route
-    /// lives here.
+    /// lives here; so do live messages.
     pub fn unsynced(&self) -> Result<Unsynced, StorageError> {
         let scope = self.scope;
         let owns = scope.syncs("owner");
@@ -1215,6 +1253,7 @@ impl Storage {
             gear: count(&self.conn, &unsent_entries("gear", scope))?,
             modules: count(&self.conn, &unsent_entries("pack_modules", scope))?,
             lists: count(&self.conn, &unsent_lists(scope))?,
+            messages: count(&self.conn, &unsent_messages(scope))?,
         })
     }
 
@@ -1274,6 +1313,9 @@ impl Storage {
             "DELETE FROM gear WHERE owner = ?1".into(),
             "DELETE FROM pack_modules WHERE owner = ?1".into(),
             "DELETE FROM pack_lists WHERE owner = ?1".into(),
+            "DELETE FROM contacts WHERE owner = ?1".into(),
+            "DELETE FROM messages WHERE owner = ?1".into(),
+            "DELETE FROM chat_states WHERE owner = ?1".into(),
             "DELETE FROM transfer_uploads WHERE owner = ?1".into(),
             "DELETE FROM transfer_devices WHERE owner = ?1".into(),
             "DELETE FROM accounts WHERE user_id = ?1".into(),

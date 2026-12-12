@@ -14,8 +14,8 @@ use core_sync::text::{
     CODE_ALPHABET, CODE_LEN, normalize_code, normalize_login, normalize_name, normalize_password,
 };
 use core_sync::wire::{
-    AppKind, ChangePassword, DeviceCode, DeviceInfo, Login, Me, NewDevice, RedeemDeviceCode,
-    RedeemInvite, Session, UserInfo,
+    AppKind, ChangePassword, Contact, DeviceCode, DeviceInfo, Login, Me, NewDevice,
+    RedeemDeviceCode, RedeemInvite, Session, UserInfo,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -594,6 +594,25 @@ impl Accounts {
         let session = create_session(&tx, user.info, &request.device, &name, now_ms)?;
         tx.commit()?;
         Ok(session)
+    }
+
+    /// Everyone the caller can write to: the accounts that are not disabled,
+    /// the caller not among them, by name.
+    pub fn contacts(&self, caller: &Caller) -> Result<Vec<Contact>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT id, display FROM users WHERE disabled = 0 AND id != ?1
+             ORDER BY display, login",
+        )?;
+        let contacts = statement
+            .query_map([caller.user.id], |r| {
+                Ok(Contact {
+                    id: r.get(0)?,
+                    display: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(contacts)
     }
 
     pub fn devices(&self, caller: &Caller) -> Result<Vec<DeviceInfo>> {

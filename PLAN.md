@@ -857,6 +857,24 @@ Konsequenzen schon jetzt:
 > Übersicht der Listen (`pack_lists`) und schließt zwei Lücken des Abgleichs (eine nie gesendete,
 > entfernte Liste nimmt die des anderen Geräts an; eine Liste geht erst, wenn ihre Route am
 > Server ist). Die Packlisten sind damit in Base und Trail fertig.
+>
+> **Stand (2026-12-12, Nachrichten):** Entwurf
+> `docs/superpowers/specs/2026-12-11-nachrichten-teilen-design.md`. Meilenstein 1 ist fertig
+> (Plan `docs/superpowers/plans/2026-12-11-nachrichten-meilenstein-1-server-base.md`): Der Server
+> verteilt Textnachrichten zwischen Konten (Art `message`, je Mitglied eine Kopie, mit der Uhr des
+> Servers gestempelt, nur die eigene Kopie löschbar; Art `chat_state` für den Lesestand), nennt
+> die Kontakte (`GET /api/v1/users`), meldet `messages` im Status und hält eine leere Anfrage nach
+> Änderungen mit `wait` bis 30 Sekunden offen, bis etwas für das Konto ankommt; seine Datenbank
+> geht auf Schema 3. In Base speichert `core-storage` Kontakte, Nachrichten und Lesestand je Konto
+> (Schema 15), `core-app` gleicht sie ab (`SYNC_LEVEL` 5, nur mit einem Server, der `messages`
+> meldet) und hält mit einem Wächter (25 s `wait`) eine Anfrage offen, sodass eine Nachricht in
+> etwa einer Sekunde ankommt; Base hat den Bereich „Nachrichten“ (Leiste: „Nachr.“) mit Liste,
+> Gespräch an Stelle der Karte, Zähler am Knopf, „Bei mir löschen“, „Unterhaltung leeren“,
+> „Erneut versuchen“ und Systembenachrichtigung (Ereignis `sync:messages`); Selbsttest
+> `OUTDOOR_SELFTEST_MESSAGES` mit eigenem Testserver. Noch nicht auf dem Server zu Hause
+> ausgerollt; die Übergabe dafür steht in
+> `docs/superpowers/plans/2026-12-11-uebergabe-nachrichten-server.md`. Als Nächstes: Meilenstein 2
+> (Nachrichten in Trail).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

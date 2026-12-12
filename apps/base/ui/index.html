@@ -11,6 +11,7 @@
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
       <button id="rail-stats" class="rail-button" data-view="stats" type="button"></button>
       <button id="rail-gear" class="rail-button" data-view="gear" type="button"></button>
+      <button id="rail-messages" class="rail-button" data-view="messages" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
       <button id="rail-settings" class="rail-button bottom" data-view="settings" type="button"></button>
       <button id="rail-account" class="rail-button" type="button" hidden></button>
@@ -374,6 +375,18 @@
           <div id="module-new"></div>
           <ul id="module-list" class="zg-list"></ul>
         </div>
+      </div>
+
+      <div class="view" id="view-messages" hidden>
+        <div class="messages-bar">
+          <button id="messages-new" type="button" aria-controls="messages-pick" aria-expanded="false" data-i18n="messages.new"></button>
+        </div>
+        <div id="messages-pick" class="messages-pick" hidden>
+          <h2 id="messages-pick-title" class="zg-group-title" data-i18n="messages.to"></h2>
+          <ul id="messages-contacts" class="zg-list" role="listbox" tabindex="-1" aria-labelledby="messages-pick-title"></ul>
+        </div>
+        <p id="messages-empty" class="messages-empty" hidden></p>
+        <ul id="messages-chats" class="zg-list" role="listbox" tabindex="-1" aria-labelledby="view-title"></ul>
       </div>
 
       <div class="view" id="view-maps" hidden>
@@ -743,6 +756,25 @@
           </details>
         </details>
       </div>
+      <!-- In place of the map while "Nachrichten" is open. -->
+      <section id="messages-pane" hidden>
+        <p id="messages-none" class="messages-none" data-i18n="messages.pick"></p>
+        <div id="messages-open" class="messages-open" hidden>
+          <header class="messages-head">
+            <span id="messages-initial" class="messages-initial" aria-hidden="true"></span>
+            <span id="messages-name" class="messages-head-name"></span>
+            <button id="messages-clear" class="messages-quiet" type="button" data-i18n="messages.clear"></button>
+          </header>
+          <div id="messages-thread" tabindex="0" aria-live="polite"></div>
+          <footer class="messages-compose">
+            <div class="messages-compose-inner">
+              <textarea id="messages-input" rows="1" spellcheck="true"></textarea>
+              <button id="messages-send" class="primary" type="button" data-i18n="messages.send"></button>
+            </div>
+            <p id="messages-hint" class="messages-compose-hint"></p>
+          </footer>
+        </div>
+      </section>
       <div id="flight-pane" role="region" hidden>
         <header>
           <span id="flight-pane-title" data-i18n="pane.title"></span>

@@ -8,6 +8,7 @@ mod error;
 mod flights;
 mod guide;
 mod media;
+mod messages;
 mod pack;
 mod pack_list;
 mod package;
@@ -47,6 +48,7 @@ pub use guide::{
     WayBackTarget,
 };
 pub use media::{FileState, MediaDetail, MediaInput};
+pub use messages::{ChatSummary, Contact, MessageState, MessageView};
 pub use pack::{GearView, ModuleView, PackOverview};
 pub use pack_list::{PackListSummary, PackListView};
 pub use package::{
@@ -100,7 +102,7 @@ pub mod testing {
         policy: Policy,
         max_file_bytes: u64,
     ) -> Result<Report, RoundError> {
-        crate::sync::round_by_hand(app, user, policy, max_file_bytes)
+        crate::sync::round_by_hand(app, user, policy, max_file_bytes, None)
     }
 
     /// Opens an account of this device without its password, for tests and

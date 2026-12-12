@@ -1,11 +1,13 @@
 //! The items a user synchronises. The server understands only the envelope of
-//! `core_sync::items`; `data` is JSON it keeps as it is.
+//! `core_sync::items`; `data` is JSON it keeps as it is, except for messages
+//! (`chats`).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use core_sync::items::{
-    Changes, FileRef, Item, PushOutcome, ServerItem, reason, same_content, sha_from_hex,
+    Changes, FileRef, Item, KIND_MESSAGE, PushOutcome, ServerItem, reason, same_content,
+    sha_from_hex,
 };
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -14,6 +16,7 @@ use uuid::Uuid;
 
 use crate::access::{Access, allowed};
 use crate::accounts::Caller;
+use crate::chats;
 use crate::db::Db;
 
 /// Items in a page of `changes` without a limit, and at most.
@@ -50,6 +53,15 @@ struct StoredFile {
     size: u64,
 }
 
+/// What a push did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pushed {
+    /// One per item, in the order sent.
+    pub outcomes: Vec<PushOutcome>,
+    /// The users that got a new entry, the caller included.
+    pub touched: BTreeSet<Uuid>,
+}
+
 /// The items of all users in the server's database.
 pub struct Items {
     db: Arc<Db>,
@@ -72,7 +84,7 @@ fn well_formed(item: &Item) -> bool {
 }
 
 /// The item as it is kept: a deleted one has no content and no files.
-fn kept(item: &Item) -> Item {
+pub(crate) fn kept(item: &Item) -> Item {
     let mut item = item.clone();
     if item.deleted {
         item.data = serde_json::Value::Null;
@@ -125,7 +137,11 @@ fn mark_present(conn: &Connection, user: Uuid, files: &mut [FileRef]) -> rusqlit
 }
 
 /// The stored item `id` of `user`, its files marked.
-fn stored(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<Option<ServerItem>> {
+pub(crate) fn stored(
+    conn: &Connection,
+    user: Uuid,
+    id: Uuid,
+) -> rusqlite::Result<Option<ServerItem>> {
     let found = conn
         .query_row(
             &format!("SELECT {COLUMNS} FROM items WHERE user_id = ?1 AND id = ?2"),
@@ -140,7 +156,7 @@ fn stored(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<Option<Se
     Ok(Some(found))
 }
 
-fn exists(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<bool> {
+pub(crate) fn exists(conn: &Connection, user: Uuid, id: Uuid) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT 1 FROM items WHERE user_id = ?1 AND id = ?2")?
         .exists(params![user, id])
 }
@@ -183,7 +199,7 @@ fn renumber_children(conn: &Connection, user: Uuid, parent: Uuid) -> rusqlite::R
 }
 
 /// Writes `item` (already `kept`) with the number `seq`, and which files it needs.
-fn store(conn: &Connection, user: Uuid, item: &Item, seq: i64) -> rusqlite::Result<()> {
+pub(crate) fn store(conn: &Connection, user: Uuid, item: &Item, seq: i64) -> rusqlite::Result<()> {
     let files: Vec<StoredFile> = item
         .files
         .iter()
@@ -253,45 +269,53 @@ pub(crate) fn update_need(
     Ok(())
 }
 
-fn rejected(reason: &str) -> PushOutcome {
+pub(crate) fn rejected(reason: &str) -> PushOutcome {
     PushOutcome::Rejected {
         reason: reason.into(),
     }
 }
 
-/// The rules of the spec for one item, in this order.
-fn push_one(
+/// Rule 1 and the clock: the stored item `id` of `user`, or why `item` is
+/// refused.
+pub(crate) fn envelope(
     conn: &Connection,
     user: Uuid,
     item: &Item,
     now_ms: i64,
-) -> rusqlite::Result<PushOutcome> {
+) -> rusqlite::Result<Result<Option<ServerItem>, PushOutcome>> {
     let current = stored(conn, user, item.id)?;
     let other_kind = current.as_ref().is_some_and(|c| c.item.kind != item.kind);
     if !well_formed(item) || other_kind {
-        return Ok(rejected(reason::INVALID));
+        return Ok(Err(rejected(reason::INVALID)));
     }
     if item.updated_at_ms > now_ms.saturating_add(CLOCK_AHEAD_MS) {
-        return Ok(rejected(reason::CLOCK_AHEAD));
+        return Ok(Err(rejected(reason::CLOCK_AHEAD)));
     }
-    if let Some(parent) = item.parent
-        && !exists(conn, user, parent)?
-    {
-        return Ok(rejected(reason::UNKNOWN_PARENT));
-    }
+    Ok(Ok(current))
+}
+
+/// The later change wins over `current`; with the users that got a new entry.
+pub(crate) fn later_wins(
+    conn: &Connection,
+    user: Uuid,
+    item: &Item,
+    current: Option<ServerItem>,
+    now_ms: i64,
+) -> rusqlite::Result<(PushOutcome, Vec<Uuid>)> {
     let mut item = kept(item);
     match current {
         Some(current) if item.updated_at_ms < current.item.updated_at_ms => {
-            Ok(PushOutcome::Stale { current })
+            Ok((PushOutcome::Stale { current }, Vec::new()))
         }
         Some(current) if item.updated_at_ms == current.item.updated_at_ms => {
             if same_content(&item, &current.item) {
-                Ok(PushOutcome::Accepted {
+                let outcome = PushOutcome::Accepted {
                     seq: current.seq,
                     files: current.item.files,
-                })
+                };
+                Ok((outcome, Vec::new()))
             } else {
-                Ok(PushOutcome::Stale { current })
+                Ok((PushOutcome::Stale { current }, Vec::new()))
             }
         }
         old => {
@@ -313,12 +337,36 @@ fn push_one(
                 update_need(conn, user, sha256, now_ms)?;
             }
             mark_present(conn, user, &mut item.files)?;
-            Ok(PushOutcome::Accepted {
+            let outcome = PushOutcome::Accepted {
                 seq,
                 files: item.files,
-            })
+            };
+            Ok((outcome, vec![user]))
         }
     }
+}
+
+/// The rules of the spec for one item, in this order; with the users that
+/// got a new entry.
+fn push_one(
+    conn: &Connection,
+    user: Uuid,
+    item: &Item,
+    now_ms: i64,
+) -> rusqlite::Result<(PushOutcome, Vec<Uuid>)> {
+    if item.kind == KIND_MESSAGE {
+        return chats::push_message(conn, user, item, now_ms);
+    }
+    let current = match envelope(conn, user, item, now_ms)? {
+        Ok(current) => current,
+        Err(refused) => return Ok((refused, Vec::new())),
+    };
+    if let Some(parent) = item.parent
+        && !exists(conn, user, parent)?
+    {
+        return Ok((rejected(reason::UNKNOWN_PARENT), Vec::new()));
+    }
+    later_wins(conn, user, item, current, now_ms)
 }
 
 impl Items {
@@ -366,13 +414,8 @@ impl Items {
     }
 
     /// Takes the caller's changes, one outcome per item in the order sent,
-    /// all in one transaction.
-    pub fn push(
-        &self,
-        caller: &Caller,
-        items: &[Item],
-        now_ms: i64,
-    ) -> Result<Vec<PushOutcome>, ItemsError> {
+    /// all in one transaction; messages reach the other members in it.
+    pub fn push(&self, caller: &Caller, items: &[Item], now_ms: i64) -> Result<Pushed, ItemsError> {
         let user = caller.user.id;
         if !allowed(caller, user, Access::Write) {
             return Err(ItemsError::Forbidden);
@@ -382,11 +425,16 @@ impl Items {
         }
         let mut conn = self.db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let outcomes = items
-            .iter()
-            .map(|item| push_one(&tx, user, item, now_ms))
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut pushed = Pushed {
+            outcomes: Vec::with_capacity(items.len()),
+            touched: BTreeSet::new(),
+        };
+        for item in items {
+            let (outcome, touched) = push_one(&tx, user, item, now_ms)?;
+            pushed.outcomes.push(outcome);
+            pushed.touched.extend(touched);
+        }
         tx.commit()?;
-        Ok(outcomes)
+        Ok(pushed)
     }
 }

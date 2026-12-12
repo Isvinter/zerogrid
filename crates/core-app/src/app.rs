@@ -143,6 +143,11 @@ pub trait AppListener: Send + Sync {
     /// (changed, new or deleted); told once after such a round, without any
     /// lock held. A list deleted with its route is told by `on_sync_routes`.
     fn on_sync_pack(&self) {}
+    /// A round took messages or read marks of these conversations (their
+    /// chat ids, see `core_sync::chat::chat_id`), or changed the contacts
+    /// (then the list may be empty); told once after such a round, without
+    /// any lock held.
+    fn on_sync_messages(&self, _chats: &[Uuid]) {}
 }
 
 /// The application. One instance per database.
@@ -187,6 +192,8 @@ pub(crate) struct Shared {
     flight_files: Mutex<()>,
     /// Runs the rounds of synchronisation; see `sync/runner.rs` for the locking.
     pub(crate) sync: crate::sync::Runner,
+    /// What the rounds learnt of each account's messages in this program run.
+    pub(crate) chats: crate::sync::ChatMemo,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
@@ -591,6 +598,7 @@ impl App {
                 media_parts: RwLock::default(),
                 flight_files: Mutex::default(),
                 sync: crate::sync::Runner::new(shared.clone()),
+                chats: crate::sync::ChatMemo::default(),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
                 #[cfg(test)]

@@ -172,6 +172,35 @@ export interface ToursOverview {
   start_value: StartValue;
 }
 
+// --- messages between users (mirrors core-app::messages) ---
+
+export interface Contact {
+  id: string;
+  name: string;
+  /** Whether the person may be written to (listed at the server). */
+  listed: boolean;
+}
+
+export interface ChatSummary {
+  peer: string;
+  /** Empty for someone who is not among the contacts. */
+  name: string;
+  last_text: string;
+  last_at_ms: number;
+  last_from_me: boolean;
+  unread: number;
+}
+
+export type MessageState = { kind: "sent" } | { kind: "pending" } | { kind: "failed"; reason: string };
+
+export interface MessageView {
+  id: string;
+  from_me: boolean;
+  text: string;
+  sent_at_ms: number;
+  state: MessageState;
+}
+
 // --- gear and modules (mirrors core-pack and core-app::pack) ---
 
 export type GearCategory =
@@ -1240,6 +1269,19 @@ export const api = {
   log: (level: "info" | "error", message: string) => void invoke("ui_log", { level, message }),
 };
 
+/** Messages: the core checks text and contact and refuses with `message_text` or `no_such_contact`. */
+export const messages = {
+  contacts: () => invoke<Contact[]>("message_contacts"),
+  chats: () => invoke<ChatSummary[]>("message_chats"),
+  list: (peer: string) => invoke<MessageView[]>("message_list", { peer }),
+  send: (peer: string, text: string) => invoke<string>("message_send", { peer, text }),
+  markRead: (peer: string) => invoke<void>("message_mark_read", { peer }),
+  delete: (id: string) => invoke<void>("message_delete", { id }),
+  clear: (peer: string) => invoke<void>("message_clear", { peer }),
+  retry: (id: string) => invoke<void>("message_retry", { id }),
+  unread: () => invoke<number>("message_unread"),
+};
+
 /** Gear and packing modules; the core checks the input and refuses with a `pack_*` code. */
 export const pack = {
   overview: () => invoke<PackOverview>("pack_overview"),
@@ -1313,6 +1355,9 @@ export const events = {
     listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
   /** A round took gear, packing modules or packing lists from the server: changed, new or deleted. */
   onSyncPack: (handler: () => void): Promise<UnlistenFn> => listen("sync:pack", () => handler()),
+  /** A round took messages or read marks of these chats (chat ids; empty if only the contacts changed). */
+  onSyncMessages: (handler: (chats: string[]) => void): Promise<UnlistenFn> =>
+    listen<{ chats: string[] }>("sync:messages", (e) => handler(e.payload.chats)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };

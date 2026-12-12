@@ -11,9 +11,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use core_sync::chat::{chat_id, chat_state_id};
 use core_sync::client::AccountClient;
-use core_sync::content::RecordingData;
-use core_sync::items::{FileRef, Item, KIND_RECORDING, PushOutcome, ROLE_IGC, ServerItem, sha_hex};
+use core_sync::content::{ChatStateData, MessageData, RecordingData};
+use core_sync::items::{
+    FileRef, Item, KIND_CHAT_STATE, KIND_MESSAGE, KIND_RECORDING, PushOutcome, ROLE_IGC,
+    ServerItem, sha_hex,
+};
 use core_sync::round::Report;
 use core_sync::sync_client::SyncClient;
 use core_sync::wire::{AppKind, NewDevice, RedeemInvite};
@@ -65,6 +69,7 @@ fn temp_dir(name: &str) -> PathBuf {
 struct World {
     dir: PathBuf,
     server: RunningServer,
+    alex: Uuid,
 }
 
 impl Drop for World {
@@ -86,15 +91,16 @@ fn server_in(dir: &Path) -> RunningServer {
     spawn(config).unwrap()
 }
 
-/// Adds `login` with the password [`PASSWORD`], through a device of its own.
-fn add_user(server: &RunningServer, login: &str) {
+/// Adds `login` with the password [`PASSWORD`], through a device of its
+/// own; its id and the access of that device.
+fn add_user(server: &RunningServer, login: &str) -> (Uuid, String) {
     let code = server
         .accounts()
         .unwrap()
         .add_user(login, login, now_ms())
         .unwrap();
     let client = AccountClient::new(&server.url).unwrap();
-    client
+    let session = client
         .redeem_invite(&RedeemInvite {
             code,
             password: PASSWORD.into(),
@@ -104,14 +110,15 @@ fn add_user(server: &RunningServer, login: &str) {
             },
         })
         .unwrap();
+    (session.user.id, session.token)
 }
 
 impl World {
     fn new(name: &str) -> World {
         let dir = temp_dir(name);
         let server = server_in(&dir.join("server"));
-        add_user(&server, "alex");
-        World { dir, server }
+        let (alex, _) = add_user(&server, "alex");
+        World { dir, server, alex }
     }
 
     /// A Sky that is not signed in, with `flights` in its folder.
@@ -619,6 +626,72 @@ fn unplaceable_name_is_a_problem_of_its_entry() {
     assert_eq!(info.problems, 1, "{info:?}");
     assert_eq!(a.files(), ["2026-11-14-flug.igc"]);
     assert_eq!(a.read("2026-11-14-flug.igc"), sky_igc());
+}
+
+#[test]
+fn sky_skips_messages() {
+    let world = World::new("messages");
+    let a = world.signed_in("a", &[]);
+    a.round();
+    // kim writes to alex, and alex's Base read it.
+    let (kim, token) = add_user(&world.server, "kim");
+    let chat = chat_id(kim, world.alex);
+    let message = MessageData {
+        chat,
+        from: kim,
+        peer: Some(world.alex),
+        sent_at_ms: now_ms(),
+        server_at_ms: None,
+        text: "Hallo".into(),
+        attachment: None,
+    };
+    let state = ChatStateData {
+        chat,
+        read_until_ms: now_ms(),
+    };
+    let item = |kind: &str, id: Uuid, data: serde_json::Value| Item {
+        kind: kind.into(),
+        id,
+        parent: None,
+        updated_at_ms: message.sent_at_ms,
+        deleted: false,
+        format: 1,
+        data,
+        files: Vec::new(),
+    };
+    let kims = SyncClient::new(&world.server.url, &token).unwrap();
+    let message = item(
+        KIND_MESSAGE,
+        Uuid::now_v7(),
+        serde_json::to_value(&message).unwrap(),
+    );
+    let state = item(
+        KIND_CHAT_STATE,
+        chat_state_id(world.alex, chat),
+        serde_json::to_value(&state).unwrap(),
+    );
+    for (client, item) in [(&kims, message), (&a.client(&world.server.url), state)] {
+        let outcomes = client.push(&[item]).unwrap();
+        assert!(matches!(outcomes[..], [PushOutcome::Accepted { .. }]));
+    }
+    let alexs = server_items(&a.client(&world.server.url));
+    assert_eq!(alexs.len(), 2);
+
+    assert_eq!(a.round(), quiet());
+    // The cursor moved past both.
+    let start = world.lines();
+    assert_eq!(a.round(), quiet());
+    let requests = world.requests_since(start);
+    let changes: Vec<&String> = requests
+        .iter()
+        .filter(|l| l.contains("/api/v1/sync/changes"))
+        .collect();
+    assert!(!changes.is_empty());
+    assert!(
+        changes.iter().all(|l| !l.contains("since=0")),
+        "{changes:?}"
+    );
+    assert!(a.files().is_empty());
 }
 
 #[test]

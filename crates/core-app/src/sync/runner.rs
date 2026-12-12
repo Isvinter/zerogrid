@@ -22,6 +22,10 @@
 //! but `state` while waiting on `changed`, never `inner`, waits at most
 //! `SyncTiming::cancel_wait`, and does not wait at all on the runner's own
 //! thread: a listener may call back into the app.
+//!
+//! The watcher (`watch.rs`) is a second thread, started with the first: it
+//! takes `inner` for short reads and `state` only to wait on `changed`, and
+//! holds neither, nor the app, across its request to the server.
 
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -51,6 +55,12 @@ pub struct SyncTiming {
     pub cancel_wait: Duration,
     /// The listener hears of a running round at most this often.
     pub progress_every: Duration,
+    /// How long the watcher asks the server to hold its request for
+    /// something new (see `watch.rs`); zero switches the watcher off.
+    pub watch_wait: Duration,
+    /// The watcher's first pause after an error; doubled after each further one.
+    pub watch_retry_first: Duration,
+    pub watch_retry_max: Duration,
 }
 
 impl Default for SyncTiming {
@@ -62,6 +72,9 @@ impl Default for SyncTiming {
             after_change: Duration::from_secs(3),
             cancel_wait: Duration::from_secs(5),
             progress_every: Duration::from_millis(500),
+            watch_wait: Duration::from_secs(25),
+            watch_retry_first: Duration::from_secs(5),
+            watch_retry_max: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -93,6 +106,9 @@ pub(super) struct Outcome {
     pub(super) routes: Vec<Uuid>,
     /// Whether it took gear, packing modules or packing lists, for the listener.
     pub(super) pack: bool,
+    /// The conversations whose messages or read marks it took, for the
+    /// listener; `Some` also with none, if it changed the contacts.
+    pub(super) messages: Option<Vec<Uuid>>,
 }
 
 /// What the listener is told after a round of `owner`.
@@ -101,6 +117,7 @@ struct Told {
     tours: Vec<Uuid>,
     routes: Vec<Uuid>,
     pack: bool,
+    messages: Option<Vec<Uuid>>,
 }
 
 impl Outcome {
@@ -113,6 +130,7 @@ impl Outcome {
             tours: Vec::new(),
             routes: Vec::new(),
             pack: false,
+            messages: None,
         }
     }
 }
@@ -124,6 +142,8 @@ struct Round {
     /// Who was signed in when it started, as `State::owner`.
     owner: Option<Uuid>,
     cancel: Arc<AtomicBool>,
+    /// Counted from 1, see `State::started`.
+    number: u64,
 }
 
 impl Round {
@@ -169,6 +189,15 @@ struct State {
     /// Server points files this device refused for a track, keeping its own,
     /// and asked a near round for: each pair asks once. In memory only.
     refused: HashSet<(Uuid, [u8; 32])>,
+    /// The watcher's thread was started.
+    watcher: bool,
+    /// Counts the changes that end what the watcher is waiting for: a
+    /// request open across one of them is discarded.
+    watch_epoch: u64,
+    /// The number of the last round begun.
+    started: u64,
+    /// The number of the last round that ended.
+    finished: u64,
 }
 
 impl State {
@@ -203,14 +232,114 @@ impl State {
         self.retry_delay = self.timing.retry_first;
         self.retry_at = None;
     }
+
+    /// The account the watcher may wait for now, if any.
+    fn watchable(&self) -> Option<Uuid> {
+        if self.closed
+            || self.manual
+            || self.holds > 0
+            || !self.foreground
+            || self.timing.watch_wait.is_zero()
+        {
+            return None;
+        }
+        self.owner
+    }
+
+    /// Whether what `turn` waits for still counts.
+    fn watch_holds(&self, turn: &Turn) -> bool {
+        self.watch_epoch == turn.epoch && self.watchable() == Some(turn.owner)
+    }
+}
+
+/// One wait of the watcher: for whom, and as of which change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Turn {
+    pub(super) owner: Uuid,
+    pub(super) epoch: u64,
+    /// The watcher's timing, as of this turn.
+    pub(super) timing: SyncTiming,
+}
+
+/// Until when the watcher does not wait again: unless one of the changes
+/// counted by `State::watch_epoch` comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct NotBefore {
+    pub(super) at: Instant,
+    pub(super) epoch: u64,
 }
 
 /// Runs the rounds of one app on a thread of its own, started at the first
 /// request and ended by `close`.
 pub(crate) struct Runner {
     shared: Weak<Shared>,
+    gate: Arc<Gate>,
+}
+
+/// The state of the runner and the news of its changes; the watcher holds
+/// it and nothing else of the app while it waits.
+pub(super) struct Gate {
     state: Mutex<State>,
     changed: Condvar,
+}
+
+impl Gate {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // --- the watcher's side --------------------------------------------------
+
+    /// Waits until the watcher may wait for an account, and not before
+    /// `not_before` unless something changed since; `None` once closed.
+    pub(super) fn next_watch(&self, not_before: Option<NotBefore>) -> Option<Turn> {
+        let mut state = self.state();
+        loop {
+            if state.closed {
+                return None;
+            }
+            let now = Instant::now();
+            let held = not_before.filter(|n| n.epoch == state.watch_epoch && n.at > now);
+            state = match (state.watchable(), held) {
+                (Some(owner), None) => {
+                    return Some(Turn {
+                        owner,
+                        epoch: state.watch_epoch,
+                        timing: state.timing,
+                    });
+                }
+                (Some(_), Some(held)) => {
+                    let waited = self.changed.wait_timeout(state, held.at - now);
+                    waited.unwrap_or_else(PoisonError::into_inner).0
+                }
+                (None, _) => {
+                    let waited = self.changed.wait(state);
+                    waited.unwrap_or_else(PoisonError::into_inner)
+                }
+            };
+        }
+    }
+
+    /// Whether the answer to `turn` still counts: no account was opened or
+    /// signed out, the app was not paused or closed meanwhile.
+    pub(super) fn watch_holds(&self, turn: &Turn) -> bool {
+        self.state().watch_holds(turn)
+    }
+
+    /// Asks for a round now and waits for the end of one begun after this
+    /// call, at most `max`, or until `turn` no longer holds. Call with no
+    /// lock held.
+    pub(super) fn ask_and_wait(&self, turn: &Turn, max: Duration) {
+        let mut state = self.state();
+        let begun = state.started;
+        // The runner's thread runs: it was started with the watcher's.
+        state.ask(Instant::now());
+        self.changed.notify_all();
+        let waited = self.changed.wait_timeout_while(state, max, |state| {
+            state.finished <= begun && state.watch_holds(turn)
+        });
+        drop(waited);
+    }
 }
 
 /// Keeps rounds from starting while it lives, see [`Runner::hold`].
@@ -231,8 +360,7 @@ impl Drop for Hold<'_> {
 impl Runner {
     pub(crate) fn new(shared: Weak<Shared>) -> Runner {
         let timing = SyncTiming::default();
-        Runner {
-            shared,
+        let gate = Gate {
             state: Mutex::new(State {
                 thread: None,
                 thread_id: None,
@@ -255,20 +383,28 @@ impl Runner {
                 told: None,
                 timing,
                 refused: HashSet::new(),
+                watcher: false,
+                watch_epoch: 0,
+                started: 0,
+                finished: 0,
             }),
             changed: Condvar::new(),
+        };
+        Runner {
+            shared,
+            gate: Arc::new(gate),
         }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.gate.state()
     }
 
     /// Starts the thread if need be and tells it that something changed.
     fn wake(&self, mut state: MutexGuard<'_, State>) {
         self.start(&mut state);
         drop(state);
-        self.changed.notify_all();
+        self.gate.changed.notify_all();
     }
 
     fn start(&self, state: &mut State) {
@@ -285,6 +421,16 @@ impl Runner {
         if let Ok(handle) = spawned {
             state.thread_id = Some(handle.thread().id());
             state.thread = Some(handle);
+        }
+        if !state.watcher {
+            // It holds the app only while it does not wait for the server;
+            // nobody waits for its end. Without it, the rounds still come.
+            let shared = self.shared.clone();
+            let gate = Arc::clone(&self.gate);
+            let spawned = thread::Builder::new()
+                .name("sync-watch".to_owned())
+                .spawn(move || super::watch::run(&shared, &gate));
+            state.watcher = spawned.is_ok();
         }
     }
 
@@ -343,6 +489,7 @@ impl Runner {
             state.told = None;
             state.refused.clear();
         }
+        state.watch_epoch += 1;
         state.reset_retry();
         state.ask(Instant::now());
         self.wake(state);
@@ -351,6 +498,7 @@ impl Runner {
     pub(crate) fn resume(&self) {
         let mut state = self.state();
         state.foreground = true;
+        state.watch_epoch += 1;
         state.ask(Instant::now());
         self.wake(state);
     }
@@ -358,14 +506,19 @@ impl Runner {
     pub(crate) fn pause(&self) {
         let mut state = self.state();
         state.foreground = false;
+        state.watch_epoch += 1;
         state.cancel_running();
         drop(state);
-        self.changed.notify_all();
+        self.gate.changed.notify_all();
     }
 
     /// Base syncs whenever it runs; the phones only in the foreground.
     pub(crate) fn set_always_foreground(&self, always: bool) {
-        self.state().foreground = always;
+        let mut state = self.state();
+        state.foreground = always;
+        state.watch_epoch += 1;
+        drop(state);
+        self.gate.changed.notify_all();
     }
 
     pub(crate) fn set_unmetered(&self, unmetered: bool) {
@@ -387,6 +540,9 @@ impl Runner {
     pub(crate) fn hold(&self) -> Hold<'_> {
         let mut state = self.state();
         state.holds += 1;
+        // The access may change meanwhile (sign-out, removal): what the
+        // watcher waits for no longer counts.
+        state.watch_epoch += 1;
         state.cancel_running();
         self.wait_while(state, |state| state.running.is_some());
         Hold { runner: self }
@@ -408,6 +564,7 @@ impl Runner {
         }
         let wait = state.timing.cancel_wait;
         let waited = self
+            .gate
             .changed
             .wait_timeout_while(state, wait, |state| busy(state));
         drop(waited);
@@ -420,12 +577,13 @@ impl Runner {
             let mut state = self.state();
             state.closed = true;
             state.cancel_running();
-            self.changed.notify_all();
+            self.gate.changed.notify_all();
             if state.on_runner_thread() {
                 return;
             }
             let wait = state.timing.cancel_wait;
             let waited = self
+                .gate
                 .changed
                 .wait_timeout_while(state, wait, |state| state.thread.is_some() && !state.exited);
             let (mut state, _) = waited.unwrap_or_else(PoisonError::into_inner);
@@ -447,18 +605,18 @@ impl Runner {
             if state.closed {
                 state.exited = true;
                 drop(state);
-                self.changed.notify_all();
+                self.gate.changed.notify_all();
                 return None;
             }
             let now = Instant::now();
             state = match state.next_at() {
                 Some(at) if at <= now => break,
                 Some(at) => {
-                    let waited = self.changed.wait_timeout(state, at - now);
+                    let waited = self.gate.changed.wait_timeout(state, at - now);
                     waited.unwrap_or_else(PoisonError::into_inner).0
                 }
                 None => {
-                    let waited = self.changed.wait(state);
+                    let waited = self.gate.changed.wait(state);
                     waited.unwrap_or_else(PoisonError::into_inner)
                 }
             };
@@ -467,10 +625,12 @@ impl Runner {
         state.retry_at = None;
         state.regular_at = None;
         let cancel = Arc::new(AtomicBool::new(false));
+        state.started += 1;
         state.running = Some(Round {
             user: None,
             owner: state.owner,
             cancel: Arc::clone(&cancel),
+            number: state.started,
         });
         Some((cancel, state.unmetered))
     }
@@ -499,16 +659,19 @@ impl Runner {
     }
 
     /// Takes in how the round ended; returns whose round it was, the tours
-    /// and routes it took and whether it took gear, packing modules or
-    /// lists. `None`: another account was signed in
+    /// and routes it took, whether it took gear, packing modules or lists,
+    /// and the conversations it took. `None`: another account was signed in
     /// meanwhile, and the outcome is dropped.
     fn finish(&self, outcome: Outcome) -> Option<Told> {
         let mut state = self.state();
         let round = state.running.take();
+        if let Some(round) = &round {
+            state.finished = round.number;
+        }
         let owner = round.and_then(|round| round.owner);
         if owner != state.owner {
             drop(state);
-            self.changed.notify_all();
+            self.gate.changed.notify_all();
             return None;
         }
         state.phase = outcome.phase;
@@ -534,12 +697,13 @@ impl Runner {
             }
         }
         drop(state);
-        self.changed.notify_all();
+        self.gate.changed.notify_all();
         Some(Told {
             owner,
             tours: outcome.tours,
             routes: outcome.routes,
             pack: outcome.pack,
+            messages: outcome.messages,
         })
     }
 
@@ -572,6 +736,7 @@ impl Runner {
     pub(super) fn set_manual(&self, manual: bool) {
         let mut state = self.state();
         state.manual = manual;
+        state.watch_epoch += 1;
         self.wake(state);
     }
 
@@ -597,7 +762,10 @@ impl Runner {
         let mut state = self.state();
         state.timing = timing;
         state.retry_delay = timing.retry_first;
-        self.wake(state);
+        state.watch_epoch += 1;
+        // Started only by what asks for a round, as before.
+        drop(state);
+        self.gate.changed.notify_all();
     }
 }
 
@@ -621,6 +789,7 @@ fn run(shared: Arc<Shared>) {
             tours,
             routes,
             pack,
+            messages,
         }) = runner.finish(outcome)
         else {
             continue;
@@ -638,6 +807,13 @@ fn run(shared: Arc<Shared>) {
         }
         if pack && runner.is_open(owner) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_pack()));
+            drop(told);
+        }
+        if let Some(chats) = messages
+            && runner.is_open(owner)
+        {
+            let listener = &shared.listener;
+            let told = catch_unwind(AssertUnwindSafe(|| listener.on_sync_messages(&chats)));
             drop(told);
         }
     }
