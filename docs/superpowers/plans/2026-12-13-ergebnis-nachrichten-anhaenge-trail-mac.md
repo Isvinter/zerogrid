@@ -100,7 +100,9 @@ korrigiert.
     „Ansehen“ zeigt die Linie frei zwischen den Feldern; zurück steht das Gespräch an derselben
     Stelle; „Übernehmen“ → „✓ Übernommen“, „Öffnen“; „Öffnen“ zeigt den Reiter „Routen“, die
     Zeile aufgeklappt und oben, mit „Übernommen von alex“. Die vorher vorhandene Route von `kim` ist
-    unverändert. Offen: `kim` → `alex`.
+    unverändert. Rückweg: `kim` sendet die übernommene Route über „Senden an …“ in ihrer Zeile an
+    `alex` (das Blatt zeigt Route, Kontakte und Textfeld; „An alex gesendet“, schließt von selbst).
+    Offen: Ankunft, Übernehmen und Öffnen auf dem iPhone.
 16. **Tour hin und zurück.** Teilweise. Erster Versuch mit einer Tour ohne Strecke (0 m, 1 min,
     ohne Fotos und Notizen; deshalb stehen unter dem Titel nur „Wandern“ und keine Länge): `kim`
     „Ansehen“ öffnet die Kartenseite mit „Tour von alex: …“ und „Übernehmen“. Sie bleibt leer, weil
@@ -117,7 +119,9 @@ korrigiert.
     beiden Fotos stammen aus einem früheren Test, aus der Mediathek). Korrigiert (Korrekturen, 3).
     Danach dieselbe Tour noch einmal mit Fotos: Die ganze Linie steht frei im Bild, die Punkte der
     Fotos liegen darauf. Ohne Fotos gesendet: „Wandern · 4,7 km · 842 hm“, übernommen und
-    geöffnet wie oben. Offen: die Richtung `kim` → `alex`, „Öffnen“ bei schon gewählter Tour.
+    geöffnet wie oben. Rückweg: `kim` sendet die übernommene Tour mit Fotos über „Senden an …“ an
+    `alex` (Schalter „mit Fotos und Notizen“ an; „An alex gesendet“, schließt von selbst). Offen:
+    Ankunft, Übernehmen und Öffnen auf dem iPhone, „Öffnen“ bei schon gewählter Tour.
 17. **Tour über Mobilfunk.** Offen.
 18. **Eine Tour mit vielen Fotos.** Offen.
 19. **Gleiche Herkunft überall.** Offen.
