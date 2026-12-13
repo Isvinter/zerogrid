@@ -96,14 +96,14 @@ korrigiert.
 
 ### Route, Tour, übernehmen
 
-15. **Route hin und zurück.** Hinweg bestanden (`alex` → `kim`, Route „MTB + Skitour …“, 37,7 km):
+15. **Route hin und zurück.** Bestanden. Hinweg (`alex` → `kim`, Route „MTB + Skitour …“, 37,7 km):
     „Ansehen“ zeigt die Linie frei zwischen den Feldern; zurück steht das Gespräch an derselben
     Stelle; „Übernehmen“ → „✓ Übernommen“, „Öffnen“; „Öffnen“ zeigt den Reiter „Routen“, die
     Zeile aufgeklappt und oben, mit „Übernommen von alex“. Die vorher vorhandene Route von `kim` ist
     unverändert. Rückweg: `kim` sendet die übernommene Route über „Senden an …“ in ihrer Zeile an
     `alex` (das Blatt zeigt Route, Kontakte und Textfeld; „An alex gesendet“, schließt von selbst).
-    Offen: Ankunft, Übernehmen und Öffnen auf dem iPhone.
-16. **Tour hin und zurück.** Teilweise. Erster Versuch mit einer Tour ohne Strecke (0 m, 1 min,
+    Auf dem iPhone angekommen, übernommen und geöffnet.
+16. **Tour hin und zurück.** Bestanden nach Korrektur 3. Erster Versuch mit einer Tour ohne Strecke (0 m, 1 min,
     ohne Fotos und Notizen; deshalb stehen unter dem Titel nur „Wandern“ und keine Länge): `kim`
     „Ansehen“ öffnet die Kartenseite mit „Tour von alex: …“ und „Übernehmen“. Sie bleibt leer, weil
     im Simulator keine Region liegt und die Tour keine Linie hat. „Übernehmen“: Unter der
@@ -120,8 +120,8 @@ korrigiert.
     Danach dieselbe Tour noch einmal mit Fotos: Die ganze Linie steht frei im Bild, die Punkte der
     Fotos liegen darauf. Ohne Fotos gesendet: „Wandern · 4,7 km · 842 hm“, übernommen und
     geöffnet wie oben. Rückweg: `kim` sendet die übernommene Tour mit Fotos über „Senden an …“ an
-    `alex` (Schalter „mit Fotos und Notizen“ an; „An alex gesendet“, schließt von selbst). Offen:
-    Ankunft, Übernehmen und Öffnen auf dem iPhone, „Öffnen“ bei schon gewählter Tour.
+    `alex` (Schalter „mit Fotos und Notizen“ an; „An alex gesendet“, schließt von selbst). Auf dem
+    iPhone angekommen, übernommen und geöffnet, auch „Öffnen“ bei schon gewählter Tour.
 17. **Tour über Mobilfunk.** Offen.
 18. **Eine Tour mit vielen Fotos.** Offen.
 19. **Gleiche Herkunft überall.** Offen.
