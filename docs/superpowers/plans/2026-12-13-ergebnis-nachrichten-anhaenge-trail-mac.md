@@ -134,11 +134,12 @@ korrigiert.
     geöffnet wie oben. Rückweg: `kim` sendet die übernommene Tour mit Fotos über „Senden an …“ an
     `alex` (Schalter „mit Fotos und Notizen“ an; „An alex gesendet“, schließt von selbst). Auf dem
     iPhone angekommen, übernommen und geöffnet, auch „Öffnen“ bei schon gewählter Tour.
-17. **Tour über Mobilfunk.** Erster Versuch nicht aussagekräftig: Die Tour von `kim` hatte die 15
+17. **Tour über Mobilfunk.** Bestanden (zweiter Versuch). Erster Versuch nicht aussagekräftig: Die Tour von `kim` hatte die 15
     Fotos, die das iPhone schon hatte (es war dieselbe Tour aus Schritt 16). Trail erkennt
     Dateien an ihrem Inhalt und lädt sie nicht noch einmal; es fehlte also nichts. Zweiter
     Versuch: `kim` fügt drei Beispielfotos des Simulators in die Tour ein und sendet sie (alle
-    Dateien bei `kim` hochgeladen).
+    Dateien bei `kim` hochgeladen). Auf dem iPhone (Mobilfunk, VPN, Schalter für Mobilfunk aus)
+    lief alles wie beschrieben.
 18. **Eine Tour mit vielen Fotos.** Teilweise: Während der Tour aus Schritt 17 schrieben sich
     `alex` und `kim` („Testtext“ 22:36, „Antwort von kim“ 22:38); beide kamen an. Weil die Fotos
     dabei nicht unterwegs waren (siehe 17), ist das nur ein Teil der Prüfung.
