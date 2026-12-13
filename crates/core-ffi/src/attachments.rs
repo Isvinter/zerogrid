@@ -342,7 +342,8 @@ impl CoreApp {
 
     /// The route in the message `id`, to be looked at, shortened as
     /// `load_route` does; the planned route stays as it is. Errors as of
-    /// `message_tour`. Call it off the main thread.
+    /// `message_tour`, except that a message with no route in it gives
+    /// `storage`. Call it off the main thread.
     pub fn message_route(&self, id: String) -> Result<PlanResult, CoreError> {
         Ok(result_to(&self.app.message_route(message_id(&id)?)?))
     }
@@ -413,10 +414,10 @@ mod tests {
         track.to_string()
     }
 
-    fn route_input() -> PlanInput {
+    fn route_input(end_lat: f64) -> PlanInput {
         let at = |lat, lon| LatLon { lat, lon };
         PlanInput {
-            waypoints: vec![at(47.0, 11.0), at(47.01, 11.0)],
+            waypoints: vec![at(47.0, 11.0), at(end_lat, 11.0)],
             legs: vec![LegInput {
                 profile: "manual".into(),
                 options: vec![],
@@ -426,11 +427,14 @@ mod tests {
     }
 
     fn saved_route(app: &CoreApp, name: &str) -> String {
+        saved_route_to(app, name, 47.01)
+    }
+
+    fn saved_route_to(app: &CoreApp, name: &str, end_lat: f64) -> String {
         app.start_new_route();
-        app.plan_route(route_input()).unwrap();
-        app.save_route_as_new(name.into(), route_input())
-            .unwrap()
-            .id
+        app.plan_route(route_input(end_lat)).unwrap();
+        let saved = app.save_route_as_new(name.into(), route_input(end_lat));
+        saved.unwrap().id
     }
 
     /// Waits until kim has the message `id` of alex and returns it.
@@ -448,7 +452,7 @@ mod tests {
     #[test]
     fn each_attachment_crosses_the_boundary() {
         let p = pair("att-cross");
-        let dir = std::env::temp_dir().join(format!("att-cross-{}.jpg", std::process::id()));
+        let dir = p._dir.sub("files").join("cross.jpg");
         std::fs::write(&dir, b"jpeg bytes").unwrap();
 
         let id = p
@@ -475,7 +479,6 @@ mod tests {
             p.kim.message_chats().unwrap()[0].last_attachment.as_deref(),
             Some("image")
         );
-        let _ = std::fs::remove_file(&dir);
 
         let point = PointInput {
             lat: 47.5,
@@ -604,6 +607,9 @@ mod tests {
         assert!(preview.media.is_empty());
 
         // Looking at a route leaves the planned one alone.
+        let planned = saved_route_to(&p.kim, "Eigene", 47.02);
+        let before = p.kim.planned_route().unwrap();
+        assert_eq!(p.kim.loaded_route_id(), Some(planned));
         let route = saved_route(&p.alex, "Zum See");
         let route_msg = p
             .alex
@@ -617,7 +623,8 @@ mod tests {
         });
         let shown = p.kim.message_route(route_msg).unwrap();
         assert_eq!(shown.legs.len(), 1);
-        assert!(p.kim.planned_route().is_none());
+        assert_eq!(p.kim.planned_route().unwrap(), before);
+        assert_ne!(shown.request, before.request);
     }
 
     #[test]
@@ -685,7 +692,7 @@ mod tests {
     #[test]
     fn a_picture_file_has_a_path() {
         let p = pair("att-picture");
-        let path = std::env::temp_dir().join(format!("att-pic-{}.jpg", std::process::id()));
+        let path = p._dir.sub("files").join("pic.jpg");
         std::fs::write(&path, b"jpeg bytes").unwrap();
         let id = p
             .alex
@@ -697,7 +704,6 @@ mod tests {
                 String::new(),
             )
             .unwrap();
-        let _ = std::fs::remove_file(&path);
         // Own side: the copy is there at once.
         let own = p.alex.message_file(id.clone()).unwrap();
         assert!(Path::new(&own).is_absolute());
@@ -722,7 +728,7 @@ mod tests {
         let kim = p.kim_id.clone();
         let code = |e: crate::CoreError| e.code().to_owned();
 
-        let missing = std::env::temp_dir().join("att-no-such-file.jpg");
+        let missing = p._dir.sub("files").join("no-such-file.jpg");
         let error = p
             .alex
             .message_send_picture(
@@ -734,14 +740,13 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(code(error), "media_file");
-        let big = std::env::temp_dir().join(format!("att-big-{}.jpg", std::process::id()));
+        let big = p._dir.sub("files").join("big.jpg");
         let file = std::fs::File::create(&big).unwrap();
         file.set_len(core_sync::store::MAX_FILE_BYTES + 1).unwrap();
         let error = p
             .alex
             .message_send_picture(kim.clone(), big.display().to_string(), 1, 1, String::new())
             .unwrap_err();
-        let _ = std::fs::remove_file(&big);
         assert_eq!(code(error), "attachment_too_large");
 
         // Taking over what is no takeover: a message of one's own.
@@ -776,6 +781,26 @@ mod tests {
         assert_eq!(
             code(p.kim.message_route(id.clone()).unwrap_err()),
             "storage"
+        );
+
+        // Its points are fetched but damaged.
+        p.kim.message_fetch(id.clone(), true).unwrap();
+        wait_until("the points", || {
+            round(&p.kim);
+            p.kim.message_tour(id.clone()).is_ok()
+        });
+        let files = p._dir.sub("kim").join("chat");
+        let mut damaged = 0;
+        for account in std::fs::read_dir(&files).unwrap() {
+            for file in std::fs::read_dir(account.unwrap().path()).unwrap() {
+                std::fs::write(file.unwrap().path(), b"not points").unwrap();
+                damaged += 1;
+            }
+        }
+        assert_eq!(damaged, 1);
+        assert_eq!(
+            code(p.kim.message_tour(id.clone()).unwrap_err()),
+            "attachment_damaged"
         );
 
         for bad in [
