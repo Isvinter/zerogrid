@@ -227,6 +227,8 @@ private struct MessagePicture: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
+                        // What hangs over the box, which is only cut off, takes no taps.
+                        .allowsHitTesting(false)
                 } else {
                     ProgressView()
                 }
@@ -244,7 +246,7 @@ private struct MessagePicture: View {
     /// Too small for words: only the sign, and all of the box is the button.
     @ViewBuilder private func sign(_ box: PictureBox) -> some View {
         if box.offers {
-            Button(action: load) {
+            Button(action: fetch) {
                 symbol(box)
                     .frame(width: box.size.width, height: box.size.height)
                     .contentShape(Rectangle())
@@ -268,7 +270,7 @@ private struct MessagePicture: View {
                 .foregroundStyle(ZG.Color.muted)
                 .multilineTextAlignment(.center)
             if box.offers {
-                Button(MessageTexts.fetch, action: load)
+                Button(MessageTexts.fetch, action: fetch)
                     .buttonStyle(ZGButtonStyle())
                     .accessibilityIdentifier("message-fetch-\(number)")
             }
@@ -294,13 +296,8 @@ private struct MessagePicture: View {
             .image(width: width, height: height, file: file), name: name, fromMe: message.fromMe)
     }
 
-    private func load() {
-        if unreadable {
-            // The picture stands there again and reads its file anew.
-            unreadable = false
-        } else {
-            actions.fetchImage(message.id)
-        }
+    private func fetch() {
+        actions.fetchImage(message.id)
     }
 
     private func read() async {

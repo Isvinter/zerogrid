@@ -10,10 +10,16 @@ final class AttachmentsUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// The conversation with Lea, open.
+    private let fakes = ["-messageAttachmentFakes", "-media-fakes"]
+
     private func lea() -> XCUIApplication {
-        let app = XCUIApplication.selftest(withMini: true, arguments: ["-messageAttachmentFakes", "-media-fakes"])
+        let app = XCUIApplication.selftest(withMini: true, arguments: fakes)
         app.waitForStatus("map rendered") { $0.rendered }
+        return openLea(app)
+    }
+
+    /// The conversation with Lea, open.
+    private func openLea(_ app: XCUIApplication) -> XCUIApplication {
         app.openMessages()
         let row = app.descendants(matching: .any)["messages-chat-2"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -88,6 +94,26 @@ final class AttachmentsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["messages-send"].isEnabled)
     }
 
+    /// Of three pictures the first is taken out by its "✕", over which the second must not
+    /// lie; the other two are sent.
+    func testTakesAPictureOut() {
+        let app = lea()
+        app.plus("images")
+        let choose = app.buttons["picker-choose-three"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        choose.tap()
+        let third = app.buttons["picture-remove-3"]
+        XCTAssertTrue(third.waitForExistence(timeout: 5))
+        app.buttons["picture-remove-1"].tap()
+        XCTAssertTrue(third.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["picture-remove-2"].exists)
+        let send = app.buttons["picture-send"]
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.message(6).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.message(7).exists)
+    }
+
     /// The camera closes after the first picture. The last picture taken out closes the
     /// page, and nothing is sent.
     func testSendsACameraPicture() {
@@ -132,6 +158,45 @@ final class AttachmentsUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Treffpunkt"].exists, card.debugDescription)
         XCTAssertTrue(app.buttons["message-route-here-5"].exists)
+    }
+
+    /// "Mein Standort" begins at the position of the GPS, here that of a replayed walk.
+    func testSendsTheOwnPosition() {
+        let app = XCUIApplication.replaying(arguments: fakes)
+        app.waitForStatus("map rendered") { $0.rendered }
+        _ = openLea(app)
+        app.plus("here")
+        let name = app.textFields["point-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        app.waitUntil("found", name, NSPredicate(format: "value == %@", "Mein Standort"), timeout: 15)
+        XCTAssertFalse(app.staticTexts["Dein Standort ist nicht bekannt."].exists)
+        let send = app.buttons["point-send"]
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        let card = app.descendants(matching: .any)["message-attachment-5"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.staticTexts["Mein Standort"].exists, card.debugDescription)
+    }
+
+    /// A recorded tour is chosen and sent. The stand-in does not know its name.
+    func testSendsATour() {
+        let app = XCUIApplication.replaying(arguments: fakes)
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.recordWalk()
+        _ = openLea(app)
+        app.plus("tour")
+        let row = app.buttons["choice-1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["choice-2"].exists)
+        let send = app.buttons["choice-send"]
+        XCTAssertFalse(send.isEnabled, "none is chosen yet")
+        row.tap()
+        XCTAssertTrue(row.isSelected)
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["message-look-5"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["message-take-5"].exists, "one's own is not taken over")
     }
 
     /// Without tours the page says so and offers nothing to send.

@@ -112,7 +112,8 @@ private struct PickerView: UIViewControllerRepresentable {
     }
 }
 
-/// For the simulator: "Bild wählen" hands over one JPEG without time and place.
+/// For the simulator: "Bild wählen" hands over one JPEG without time and place,
+/// "Drei Bilder wählen" three.
 struct FakeImagePicker: ImagePicking {
     func view(done: @escaping ([URL]) -> Void) -> AnyView {
         AnyView(
@@ -120,13 +121,12 @@ struct FakeImagePicker: ImagePicking {
                 VStack(spacing: 24) {
                     Image(systemName: "photo.on.rectangle")
                         .font(.system(size: 60))
-                    Button("Bild wählen") {
-                        let file = LibraryImport.scratchFolder().appendingPathComponent("bild.jpg")
-                        try? MediaFakes.jpeg(color: .systemPurple).write(to: file)
-                        done([file])
-                    }
-                    .buttonStyle(ZGButtonStyle(.primary))
-                    .accessibilityIdentifier("picker-choose")
+                    Button("Bild wählen") { done(Self.pictures(1)) }
+                        .buttonStyle(ZGButtonStyle(.primary))
+                        .accessibilityIdentifier("picker-choose")
+                    Button("Drei Bilder wählen") { done(Self.pictures(3)) }
+                        .buttonStyle(ZGButtonStyle())
+                        .accessibilityIdentifier("picker-choose-three")
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -135,5 +135,14 @@ struct FakeImagePicker: ImagePicking {
                     }
                 }
             })
+    }
+
+    private static func pictures(_ count: Int) -> [URL] {
+        let folder = LibraryImport.scratchFolder()
+        return (0..<count).map { index in
+            let file = folder.appendingPathComponent("\(index).jpg")
+            try? MediaFakes.jpeg(color: .systemPurple).write(to: file)
+            return file
+        }
     }
 }

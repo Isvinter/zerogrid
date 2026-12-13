@@ -182,8 +182,8 @@ struct PictureBox {
         let shown = unreadable ? "failed" : file
         words = MessageTexts.fileState(shown, image: true)
         mark = AttachmentCard.mark(shown)
-        // One's own that failed is gone; one that cannot be read may be tried again.
-        offers = unreadable || file == "not_fetched" || (file == "failed" && !fromMe)
+        // One's own that failed is gone, and one that cannot be read would come as it is.
+        offers = file == "not_fetched" || (file == "failed" && !fromMe)
         signOnly = offers ? size.width < 150 || size.height < 140 : size.width < 120 || size.height < 80
     }
 }
@@ -376,7 +376,8 @@ enum ChoiceKind {
 
 enum ChatOver: Identifiable {
     case camera
-    case picker
+    /// With its number, see `ChatOverlay.openPicker`.
+    case picker(Int)
     case pictures(PictureBatch)
     case point(PointChoice.Place)
     case choice(ChoiceKind, [MessageChoice])
@@ -411,6 +412,8 @@ struct ChatOverlay {
     private(set) var current: ChatOver?
     private var next: ChatOver?
     private var leaving = false
+    /// How many pickers were opened.
+    private var pickers = 0
 
     /// Nothing stands there or slides away.
     var idle: Bool { current == nil && !leaving }
@@ -422,6 +425,19 @@ struct ChatOverlay {
             close()
             next = page
         }
+    }
+
+    /// Every picker has a number, to tell its pictures from those of an earlier one,
+    /// which may still be copied while it is gone.
+    mutating func openPicker() {
+        pickers += 1
+        open(.picker(pickers))
+    }
+
+    /// The picker with this number is in front.
+    func shows(picker: Int) -> Bool {
+        guard case .picker(let number)? = current else { return false }
+        return number == picker
     }
 
     mutating func close() {
@@ -450,6 +466,12 @@ struct MapMargins {
     /// The width of the panels on a low screen (an iPhone on its side): there they stand at
     /// the left, so that the middle of the map with the pin stays free.
     static let lowPanelWidth: CGFloat = 320
+
+    /// Where in a view of `size` the middle of the map must go, so that what stands in
+    /// the middle comes to the middle of the free part.
+    func centre(of size: CGSize) -> CGPoint {
+        CGPoint(x: (size.width - left + right) / 2, y: (size.height - top + bottom) / 2)
+    }
 
     /// What is shown keeps clear of the panels; `safe`: the safe area.
     static func clear(of safe: MapMargins, low: Bool) -> MapMargins {

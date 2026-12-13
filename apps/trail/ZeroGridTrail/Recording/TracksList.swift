@@ -60,11 +60,20 @@ final class TracksController: ObservableObject {
 
     func refresh() {
         do {
-            tracks = try core.listTracks().sorted { $0.startedMs > $1.startedMs }
-            onChanged?()
+            try read()
         } catch {
-            message = "Die Tracks konnten nicht gelesen werden: \(describe(error))"
+            message = Self.unreadable(error)
         }
+    }
+
+    /// As `refresh()`, for a page that shows the failure itself.
+    func read() throws {
+        tracks = try core.listTracks().sorted { $0.startedMs > $1.startedMs }
+        onChanged?()
+    }
+
+    static func unreadable(_ error: Error) -> String {
+        "Die Tracks konnten nicht gelesen werden: \(describe(error))"
     }
 
     func open(_ track: TrackSummary) {

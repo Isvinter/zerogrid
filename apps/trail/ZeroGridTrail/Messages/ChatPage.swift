@@ -55,8 +55,8 @@ struct ChatPage: View {
     @State private var asked: Set<String> = []
     /// The camera is refused.
     @State private var blocked: MediaPermission?
-    /// There is no camera, or its picture was lost.
-    @State private var cameraNotice: String?
+    /// Why something of "+" does not work: no camera, its picture was lost, no list of tours.
+    @State private var notice: String?
 
     var body: some View {
         conversation
@@ -73,7 +73,7 @@ struct ChatPage: View {
         VStack(spacing: 0) {
             MessagesNotice(messages: messages)
                 .padding(.horizontal, ZG.Space.s4)
-            cameraHints
+            hints
             ChatThread(
                 messages: messages,
                 peer: peer,
@@ -193,16 +193,20 @@ struct ChatPage: View {
 
     private func add(_ kind: AttachmentMenu.Entry) {
         messages.clearMessage()
-        cameraNotice = nil
+        notice = nil
         blocked = nil
         switch kind {
         case .camera: openCamera()
-        case .images: pages.open(.picker)
+        case .images: pages.openPicker()
         case .here: pages.open(.point(.here))
         case .point: pages.open(.point(.map))
         case .tour:
-            tools.tracks.refresh()
-            pages.open(.choice(.tour, tools.tracks.tracks.map { MessageChoice($0) }))
+            do {
+                try tools.tracks.read()
+                pages.open(.choice(.tour, tools.tracks.tracks.map { MessageChoice($0) }))
+            } catch {
+                notice = TracksController.unreadable(error)
+            }
         case .route:
             let routes = tools.plan.routes.sorted { $0.updatedAtMs > $1.updatedAtMs }
             pages.open(.choice(.route, routes.map { MessageChoice($0) }))
@@ -211,7 +215,7 @@ struct ChatPage: View {
 
     private func openCamera() {
         guard tools.media.camera.available else {
-            cameraNotice = MessageTexts.noCamera
+            notice = MessageTexts.noCamera
             return
         }
         switch tools.media.permissions.state(.camera) {
@@ -238,30 +242,30 @@ struct ChatPage: View {
             pages.open(.pictures(PictureBatch([file])))
         } catch {
             LibraryImport.discard([file])
-            cameraNotice = MessageTexts.shotFailed
+            notice = MessageTexts.shotFailed
             closeOver()
         }
     }
 
-    private func picked(_ files: [URL]) {
+    private func picked(_ files: [URL], picker: Int) {
         // Drawn down while the pictures were still copied: nobody wants them any more.
-        guard case .picker? = pages.current else { return LibraryImport.discard(files) }
+        guard pages.shows(picker: picker) else { return LibraryImport.discard(files) }
         guard !files.isEmpty else { return closeOver() }
         let batch = PictureBatch(files)
         LibraryImport.discard(batch.surplus)
         pages.open(.pictures(batch))
     }
 
-    @ViewBuilder private var cameraHints: some View {
+    @ViewBuilder private var hints: some View {
         if let blocked {
             PermissionNotice(permission: blocked) { self.blocked = nil }
                 .padding(.horizontal, ZG.Space.s3)
                 .padding(.vertical, ZG.Space.s1)
         }
-        if let cameraNotice {
-            Notice(text: cameraNotice)
+        if let notice {
+            Notice(text: notice)
                 .padding(.vertical, ZG.Space.s1)
-                .onTapGesture { self.cameraNotice = nil }
+                .onTapGesture { self.notice = nil }
         }
     }
 
@@ -284,8 +288,8 @@ struct ChatPage: View {
         switch page {
         case .camera:
             tools.media.camera.view(capture: { jpeg, _ in took(jpeg) }, cancel: closeOver)
-        case .picker:
-            tools.media.picker.view(done: picked)
+        case .picker(let number):
+            tools.media.picker.view { files in picked(files, picker: number) }
         case .pictures(let batch):
             PictureConfirm(
                 messages: messages, name: name, text: text, batch: batch, send: sendAttachments, close: closeOver)
@@ -554,7 +558,8 @@ private struct ChatDayLabel: View {
 }
 
 /// One message: the bubble, and below it the time, that it waits, or that it was not
-/// sent with the ways out. An attachment stands over the text. The text is shown as it is: no Markdown, no links.
+/// sent with the ways out. An attachment stands over the text. The text is shown as it
+/// is: no Markdown, no links.
 private struct MessageBubble: View {
     let message: MessageInfo
     let number: Int

@@ -181,11 +181,14 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertEqual(box("loading").mark, .spinner)
         XCTAssertEqual(box("failed").mark, .alert)
         XCTAssertNil(box("not_fetched").mark)
-        // Here, but not to be read: tried again, also one's own.
-        let broken = box("here", fromMe: true, unreadable: true)
-        XCTAssertFalse(broken.shows)
-        XCTAssertTrue(broken.offers)
-        XCTAssertEqual(broken.words, "Bild konnte nicht geladen werden")
+        // Here, but not to be read: fetching it again would bring the same file.
+        for fromMe in [false, true] {
+            let broken = box("here", fromMe: fromMe, unreadable: true)
+            XCTAssertFalse(broken.shows)
+            XCTAssertFalse(broken.offers)
+            XCTAssertEqual(broken.words, "Bild konnte nicht geladen werden")
+            XCTAssertEqual(broken.mark, .alert)
+        }
     }
 
     /// Too small for the words and a button of 44 points: only the sign, and all of it is the button.
@@ -379,7 +382,7 @@ final class AttachmentRulesTests: XCTestCase {
 
     func testAPageFollowsOnceTheOtherIsGone() {
         var overlay = ChatOverlay()
-        overlay.open(.picker)
+        overlay.openPicker()
         XCTAssertEqual(overlay.current?.id, "picker")
         overlay.open(.pictures(PictureBatch(files(1))))
         XCTAssertNil(overlay.current, "the picker goes first")
@@ -391,6 +394,24 @@ final class AttachmentRulesTests: XCTestCase {
         overlay.dismissed()
         XCTAssertNil(overlay.current)
         XCTAssertTrue(overlay.idle)
+    }
+
+    /// Copying many pictures takes seconds: what an earlier picker hands over after it was
+    /// drawn down is none of the new one's.
+    func testOnlyThePickerInFrontHandsPicturesOver() {
+        var overlay = ChatOverlay()
+        overlay.openPicker()
+        guard case .picker(let first)? = overlay.current else { return XCTFail("no picker") }
+        XCTAssertTrue(overlay.shows(picker: first))
+        overlay.close()
+        XCTAssertFalse(overlay.shows(picker: first))
+        overlay.dismissed()
+        overlay.openPicker()
+        guard case .picker(let second)? = overlay.current else { return XCTFail("no second picker") }
+        XCTAssertFalse(overlay.shows(picker: first))
+        XCTAssertTrue(overlay.shows(picker: second))
+        overlay.open(.point(.map))
+        XCTAssertFalse(overlay.shows(picker: second))
     }
 
     func testOpeningWhileAPageSlidesAway() {
@@ -410,7 +431,7 @@ final class AttachmentRulesTests: XCTestCase {
     func testWhichPagesCoverTheScreen() {
         let look = MessageLook(message: message(point), content: .point)
         let covers: [ChatOver] = [.camera, .point(.here), .image(message(point)), .look(look)]
-        let sheets: [ChatOver] = [.picker, .pictures(PictureBatch(files(1))), .choice(.tour, [])]
+        let sheets: [ChatOver] = [.picker(1), .pictures(PictureBatch(files(1))), .choice(.tour, [])]
         XCTAssertTrue(covers.allSatisfy(\.coversScreen), "dragging a map must not close a sheet")
         XCTAssertFalse(sheets.contains(where: \.coversScreen))
         XCTAssertEqual(Set((covers + sheets).map(\.id)).count, 7)
@@ -428,6 +449,18 @@ final class AttachmentRulesTests: XCTestCase {
         let low = MapMargins.clear(of: MapMargins(top: 0, left: 59, bottom: 21, right: 59), low: true)
         XCTAssertGreaterThanOrEqual(low.left, 59 + MapMargins.lowPanelWidth)
         XCTAssertLessThan(low.top + low.bottom, 150)
+    }
+
+    /// Shown in the middle of the view, then under the middle of what the panels leave free.
+    func testWhatIsShownMovesToTheFreePart() {
+        let size = CGSize(width: 400, height: 800)
+        XCTAssertEqual(
+            MapMargins(top: 50, left: 40, bottom: 50, right: 40).centre(of: size), CGPoint(x: 200, y: 400))
+        // 70 more above than below: it moves 35 down, so the map's new middle lies 35 above the old one.
+        XCTAssertEqual(
+            MapMargins(top: 180, left: 40, bottom: 110, right: 40).centre(of: size), CGPoint(x: 200, y: 365))
+        XCTAssertEqual(
+            MapMargins(top: 0, left: 360, bottom: 0, right: 30).centre(of: size), CGPoint(x: 35, y: 400))
     }
 
     func testTheAreaAroundWhatIsShown() throws {

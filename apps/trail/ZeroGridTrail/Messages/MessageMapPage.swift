@@ -123,7 +123,11 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
             bounds,
             edgePadding: UIEdgeInsets(
                 top: margins.top, left: margins.left, bottom: margins.bottom, right: margins.right))
+        // The camera only leaves room for the margins; the middle has to move by itself.
+        // As edge padding of the camera they would stay on the map.
         mapView.setCamera(camera, animated: false)
+        let centre = mapView.convert(margins.centre(of: view.bounds.size), toCoordinateFrom: mapView)
+        mapView.setCenter(centre, zoomLevel: mapView.zoomLevel, animated: false)
     }
 
     // MARK: Choosing
@@ -272,6 +276,8 @@ final class MessageMapContainer: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         mapView.frame = bounds
+        // Only in its own layout the map learns its size, which fitting needs.
+        mapView.layoutIfNeeded()
         pin?.center = CGPoint(x: bounds.midX, y: bounds.midY + MapPinView.offset)
         onLayout?()
     }
@@ -390,6 +396,12 @@ struct MessageMapPage: View {
     /// An iPhone on its side.
     private var low: Bool { heightClass == .compact }
 
+    /// A point is being sent: the page stays until that ended.
+    private var locked: Bool {
+        guard case .choose = mode else { return false }
+        return messages.attaching
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             MessageMapView(map: map)
@@ -430,6 +442,8 @@ struct MessageMapPage: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(locked)
+            .opacity(locked ? 0.4 : 1)
             .accessibilityIdentifier("message-map-back")
             Text(verbatim: title)
                 .font(.headline)

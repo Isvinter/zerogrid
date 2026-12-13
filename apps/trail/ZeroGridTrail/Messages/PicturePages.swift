@@ -196,6 +196,8 @@ private struct ChosenPicture: View {
 
     var body: some View {
         picture
+            // What hangs over its cell is cut off, but would still cover the "✕" beside it.
+            .allowsHitTesting(false)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay {
                 if unreadable {
