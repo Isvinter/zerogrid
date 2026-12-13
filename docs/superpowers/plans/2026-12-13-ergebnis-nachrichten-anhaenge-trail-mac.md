@@ -145,10 +145,13 @@ korrigiert.
     Fotos hochgehen, kommen „Test“ (`alex` → `kim`) und „Antwort Schritt 18“ (`kim` → `alex`)
     sofort an. (Ein erster Versuch während Schritt 17 zählte nicht, weil keine Fotos unterwegs
     waren.)
-19. **Gleiche Herkunft überall.** Offen.
-20. **Statistik.** Offen.
-21. **Ein gelöschtes Foto bleibt weg.** Offen.
-22. **Der Absender löscht gleich.** Offen.
+19. **Gleiche Herkunft überall.** Bestanden.
+20. **Statistik.** Bestanden.
+21. **Ein gelöschtes Foto bleibt weg.** Bestanden.
+22. **Der Absender löscht gleich.** Bestanden. `alex` sendet eine Tour (1,7 km, 1 Notiz) und löscht
+    die Nachricht gleich danach „Bei mir löschen“ (beim ersten Versuch zu langsam, darum zweimal
+    gesendet). Bei `kim` kommen beide an; die gelöschte übernimmt `kim`: „✓ Übernommen“ ohne
+    „… fehlen noch“, die Notiz ist da, „Übernommen von alex“.
 23. **Direkt an ein Base ohne Konto.** Offen.
 
 ### Karte und Punkte
