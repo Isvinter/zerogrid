@@ -452,6 +452,10 @@ fn store_locked(
                 &values,
                 now,
             )?;
+            // Only for a tour made here now: one that is there keeps its own.
+            if let Some(taken) = &manifest.tour.taken {
+                storage.set_track_taken(id, &taken.from, taken.counts)?;
+            }
             None
         }
         Presence::Live => {

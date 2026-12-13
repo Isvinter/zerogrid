@@ -168,34 +168,11 @@ export function offersLoading(file: AttachmentFile, fromMe: boolean): boolean {
   return file === "not_fetched" || (file === "failed" && !fromMe);
 }
 
-/** What is remembered of a tour taken over in part. */
-export interface PartlyTaken {
-  /** How many of its photos and notes were here then. */
-  here: number;
-  /** How many the own tour lacks. */
-  missing: number;
-}
-
 type SentTour = Extract<AttachmentView, { kind: "tour" }>;
 
-/**
- * What to remember after taking over: `before` is the message as it was shown
- * then. Parts may have arrived since, which the core took too: those count as
- * here. `null`: nothing is missing.
- */
-export function afterTakeOver(before: SentTour, taken: { missing: number }): PartlyTaken | null {
-  if (taken.missing === 0) return null;
-  return { here: Math.max(before.parts_here, before.parts - taken.missing), missing: taken.missing };
-}
-
-/**
- * What the own tour made from a message lacks, and whether taking over again
- * could add something: only once more parts are here than the last time, as
- * some may never be usable.
- */
-export function takenState(view: SentTour, kept: PartlyTaken | undefined | null): { missing: number; more: boolean } {
-  if (!kept) return { missing: 0, more: false };
-  return { missing: kept.missing, more: view.parts_here > kept.here };
+/** What the own tour made from a message lacks, and whether taking over again could add something. */
+export function takenState(view: SentTour): { missing: number; more: boolean } {
+  return { missing: view.missing, more: view.can_add > 0 };
 }
 
 /** What stands in the field after `text` could not be sent: before what was typed since. */

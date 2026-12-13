@@ -430,6 +430,37 @@ fn part_of(path: &std::path::Path) -> PathBuf {
 }
 
 #[test]
+fn a_package_of_an_own_tour_is_unchanged() {
+    let app = open("own-unchanged");
+    let (track, _) = rich_track(&app);
+    let out = dest(&app, "own");
+    app.export_tour(track, &out, 60).unwrap();
+    let json = read_entry(&mut zip_of(&out), "tour.json");
+    let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert!(value["tour"].get("taken").is_none(), "{value}");
+    assert_eq!(manifest(&app, track).tour.taken, None);
+    // One without the field, as every package so far, reads as before.
+    let back: TourManifest = serde_json::from_slice(&json).unwrap();
+    assert_eq!(back.tour.taken, None);
+    assert_eq!(back.tour.id, track);
+}
+
+#[test]
+fn a_taken_tour_names_its_origin_in_the_package() {
+    let app = open("taken-origin");
+    let (track, _) = rich_track(&app);
+    let mut detail = app.track_detail(track).unwrap();
+    detail.record.taken_from = Some("Alex".into());
+    detail.record.counts = true;
+    let ids = app.section_ids(track).unwrap();
+    let manifest = tour_manifest(&detail, &ids, &all_present, T0 + 99_000_000, 60);
+    let taken = manifest.tour.taken.clone().unwrap();
+    assert_eq!((taken.from.as_str(), taken.counts), ("Alex", true));
+    let json = serde_json::to_value(&manifest).unwrap();
+    assert_eq!(json["tour"]["taken"]["from"], "Alex");
+}
+
+#[test]
 fn zip_has_expected_entries() {
     let app = open("zip-entries");
     let (track, [_, photo, voice, image]) = rich_track(&app);

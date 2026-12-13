@@ -375,6 +375,46 @@ fn import_into_empty_base_keeps_ids() {
     );
 }
 
+/// Marks the tour in Trail's database as taken from a message of Alex.
+fn taken_in_trail(p: &Pair, tour: &Tour, counts: bool) {
+    let db = rusqlite::Connection::open(p.dir.join("a/app.sqlite")).unwrap();
+    db.execute(
+        "UPDATE tracks SET taken_from = 'Alex', counts = ?2 WHERE id = ?1",
+        rusqlite::params![tour.id, counts],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_package_names_the_origin() {
+    let p = pair("origin");
+    let tour = build_tour(&p.a);
+    taken_in_trail(&p, &tour, false);
+    let zip = export(&p, &tour, "tour.zip");
+    let (track, _) = imported(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    assert_eq!(track.taken_from.as_deref(), Some("Alex"));
+    assert!(!track.counts);
+
+    // An origin and a "counts" that were set here stay.
+    p.b.set_track_counts(tour.id, true).unwrap();
+    merged(p.b.import_tour(&zip, ImportMode::Default).unwrap());
+    let kept = p.b.track_detail(tour.id).unwrap().record;
+    assert_eq!(kept.taken_from.as_deref(), Some("Alex"));
+    assert!(kept.counts);
+
+    // Over an own tour of Base, which has no origin, none comes.
+    let own = pair("origin-own");
+    let tour = build_tour(&own.a);
+    let zip = export(&own, &tour, "tour.zip");
+    own.b.import_tour(&zip, ImportMode::Default).unwrap();
+    taken_in_trail(&own, &tour, true);
+    let zip = export(&own, &tour, "again.zip");
+    merged(own.b.import_tour(&zip, ImportMode::Default).unwrap());
+    let record = own.b.track_detail(tour.id).unwrap().record;
+    assert_eq!(record.taken_from, None);
+    assert!(record.counts);
+}
+
 #[test]
 fn second_import_adds_nothing() {
     let p = pair("twice");

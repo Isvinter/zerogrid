@@ -71,6 +71,9 @@ pub struct MessageView {
     /// When it was written, as the time shown.
     pub sent_at_ms: i64,
     pub state: MessageState,
+    /// Of an own message: how many of its files (its own and those of its
+    /// parts) the server does not have yet; otherwise 0.
+    pub files_waiting: u32,
 }
 
 /// The account open in `storage`, if any.
@@ -182,6 +185,7 @@ impl App {
             id: row.id,
             from_me: row.sender == me,
             state: state_of(me, &row),
+            files_waiting: carried.as_ref().map_or(0, Carried::files_waiting),
             attachment: carried.map(|carried| carried.view(&on_disk)),
             text: row.text,
             sent_at_ms: row.sent_at_ms,

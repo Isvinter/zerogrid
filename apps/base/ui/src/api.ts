@@ -236,6 +236,9 @@ export type AttachmentView =
       parts_here: number;
       file: AttachmentFile;
       taken: string | null;
+      /** What taking over again still lacks (0 without an own tour), and how many of that could be added now. */
+      missing: number;
+      can_add: number;
     }
   | { kind: "unknown" };
 
@@ -295,6 +298,8 @@ export interface MessageView {
   attachment: AttachmentView | null;
   sent_at_ms: number;
   state: MessageState;
+  /** Of an own message: files the server does not have yet. */
+  files_waiting: number;
 }
 
 // --- gear and modules (mirrors core-pack and core-app::pack) ---

@@ -364,6 +364,99 @@ fn taking_over_twice_adds_what_was_missing() {
     }
 }
 
+/// `(missing, can_add)` of a tour in a message.
+fn lack_of(app: &App, peer: Uuid, message: Uuid) -> (u32, u32) {
+    match attachment(app, peer, message) {
+        AttachmentView::Tour {
+            missing, can_add, ..
+        } => (missing, can_add),
+        other => panic!("no tour: {other:?}"),
+    }
+}
+
+#[test]
+fn the_tour_says_what_it_lacks() {
+    let (world, kim) = chat("take-lacks");
+    let alex = world.user;
+    let (message, _) = half_arrived(&world, &kim);
+    let over = kim.one.take_over(message).unwrap();
+    assert_eq!((over.added, over.missing), (1, 1));
+    assert_eq!(lack_of(&kim.one, alex, message), (1, 0));
+
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    assert_eq!(lack_of(&kim.one, alex, message), (1, 1));
+
+    let more = kim.one.take_over(message).unwrap();
+    assert_eq!((more.added, more.missing), (1, 0));
+    assert_eq!(lack_of(&kim.one, alex, message), (0, 0));
+}
+
+#[test]
+fn nothing_is_missing_before_taking_over() {
+    let (world, kim) = chat("take-lacks-before");
+    let (message, _) = half_arrived(&world, &kim);
+    assert_eq!(lack_of(&kim.one, world.user, message), (0, 0));
+    // Not even with parts that have not arrived at all.
+    raw(&kim_dir(&world, "one"))
+        .execute("DELETE FROM message_parts", [])
+        .unwrap();
+    assert_eq!(lack_of(&kim.one, world.user, message), (0, 0));
+}
+
+#[test]
+fn parts_still_to_come_count_as_missing_in_the_view() {
+    let (world, kim) = chat("take-lacks-to-come");
+    let track = tour(&world.b);
+    add_note(&world.b, track, "Eins");
+    let message = sent(&world, &kim, track);
+    raw(&kim_dir(&world, "one"))
+        .execute("DELETE FROM message_parts", [])
+        .unwrap();
+    kim.one.take_over(message).unwrap();
+    assert_eq!(lack_of(&kim.one, world.user, message), (1, 0));
+}
+
+#[test]
+fn a_photo_deleted_from_the_copy_is_not_missing() {
+    let (world, kim) = chat("take-lacks-deleted");
+    let track = tour(&world.b);
+    add_photo(&world.b, track, b"one");
+    add_photo(&world.b, track, b"two");
+    let message = sent(&world, &kim, track);
+    let over = kim.one.take_over(message).unwrap();
+    assert_eq!(lack_of(&kim.one, world.user, message), (0, 0));
+    kim.one
+        .delete_media(media(&kim.one, over.item)[0].id)
+        .unwrap();
+    assert_eq!(lack_of(&kim.one, world.user, message), (0, 0));
+    // As what taking over again would do.
+    let again = kim.one.take_over(message).unwrap();
+    assert_eq!((again.added, again.missing), (0, 0));
+}
+
+#[test]
+fn the_second_device_says_the_same() {
+    let (world, kim) = chat("take-lacks-second");
+    let alex = world.user;
+    let (message, _) = half_arrived(&world, &kim);
+    kim.one.take_over(message).unwrap();
+    settle(&world, &kim);
+    assert_eq!(lack_of(&kim.one, alex, message), (1, 0));
+    assert_eq!(lack_of(&kim.two, alex, message), (1, 0));
+    // The file comes: both see that more can be added; only the first takes.
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    kim.two.fetch_message_files(message, true).unwrap();
+    settle(&world, &kim);
+    assert_eq!(lack_of(&kim.one, alex, message), (1, 1));
+    assert_eq!(lack_of(&kim.two, alex, message), (1, 1));
+    kim.one.take_over(message).unwrap();
+    settle(&world, &kim);
+    assert_eq!(lack_of(&kim.one, alex, message), (0, 0));
+    assert_eq!(lack_of(&kim.two, alex, message), (0, 0));
+}
+
 #[test]
 fn parts_still_to_come_are_missing() {
     let (world, kim) = chat("take-parts");
