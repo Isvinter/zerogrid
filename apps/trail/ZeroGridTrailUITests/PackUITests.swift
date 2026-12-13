@@ -289,13 +289,6 @@ private extension XCUIApplication {
         XCTAssertTrue(onScreen(), "\(element) on the screen", file: file, line: line)
     }
 
-    /// Flips a toggle by its switch, at the right end of the row: a tap on the
-    /// middle of a row in a list hits its label, which does nothing.
-    func flip(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "\(toggle)", file: file, line: line)
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-    }
-
     /// Ticks the piece `name` in the form of a module.
     func pickInModule(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let pick = buttons.matching(

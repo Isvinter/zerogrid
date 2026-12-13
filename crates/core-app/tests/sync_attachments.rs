@@ -220,6 +220,41 @@ fn a_point_and_a_route_arrive() {
     assert!(kim.one.saved_routes().unwrap().is_empty());
 }
 
+fn waiting(app: &App, peer: Uuid, id: Uuid) -> u32 {
+    message(app, peer, id).files_waiting
+}
+
+#[test]
+fn own_files_wait_until_the_server_has_them() {
+    let (world, kim) = chat("att-waiting");
+    let alex = world.user;
+    let path = picture(&world, b"a picture");
+    let id = world.b.send_picture(kim.user, &path, 640, 480, "").unwrap();
+    assert_eq!(waiting(&world.b, kim.user, id), 1);
+    world.round(&world.b);
+    assert_eq!(waiting(&world.b, kim.user, id), 0);
+    world.round_of(&kim.one, kim.user);
+    assert_eq!(waiting(&kim.one, alex, id), 0);
+
+    // The points go over mobile data, the photos wait for a better line.
+    let track = import(&world.b);
+    add_photo(&world.b, track, b"photo one");
+    add_photo(&world.b, track, b"photo two");
+    let tour = world.b.send_tour(kim.user, track, true, "").unwrap().id;
+    assert_eq!(waiting(&world.b, kim.user, tour), 3);
+    mobile_round(&world.b, alex);
+    assert_eq!(waiting(&world.b, kim.user, tour), 2);
+    world.round(&world.b);
+    assert_eq!(waiting(&world.b, kim.user, tour), 0);
+
+    // At the receiver, never.
+    world.round_of(&kim.one, kim.user);
+    assert_eq!(waiting(&kim.one, alex, tour), 0);
+    // A message without a file, too.
+    let text = world.b.send_message(kim.user, "Hallo").unwrap();
+    assert_eq!(waiting(&world.b, kim.user, text), 0);
+}
+
 #[test]
 fn a_tour_arrives_with_its_parts() {
     let (world, kim) = chat("att-tour");
@@ -245,6 +280,7 @@ fn a_tour_arrives_with_its_parts() {
         parts_here,
         file,
         taken,
+        ..
     } = view
     else {
         panic!("not a tour");

@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 /// The count of unread messages as a small capsule in the accent.
@@ -85,24 +86,32 @@ struct MessageHintRow: View {
 }
 
 /// Presents the message pages over the sheet. They tell the controller that they
-/// are in front, and close when the account changed. "Zum Konto" leads to the
-/// account page once the pages went.
+/// are in front, and close when the account changed. What leads out of them (the
+/// account, an own tour or route, a place on the map) is called once they went.
 struct MessagesPresenter: ViewModifier {
     @ObservedObject var messages: MessagesController
     @Binding var shown: Bool
+    let tools: MessageTools
     /// Opens the account page of the settings.
     let toAccount: () -> Void
-    /// "Zum Konto" was tapped: the account page follows once the pages went.
-    @State private var wantsAccount = false
+    /// Opens the own tour with this id.
+    let openTour: (String) -> Void
+    /// Opens the own route with this id.
+    let openRoute: (String) -> Void
+    /// Offers the way to a place.
+    let routeHere: (CLLocationCoordinate2D) -> Void
+    /// Where to go once the pages went.
+    @State private var wayOut: MessagesExit?
 
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $shown, onDismiss: dismissed) {
                 MessagesPages(
                     messages: messages,
+                    tools: tools,
                     done: { shown = false },
-                    toAccount: {
-                        wantsAccount = true
+                    leave: { way in
+                        wayOut = way
                         shown = false
                     })
             }
@@ -116,9 +125,16 @@ struct MessagesPresenter: ViewModifier {
     /// The pages went: the next time they open at the list.
     private func dismissed() {
         if messages.openPeer != nil { messages.closeChat() }
-        if wantsAccount {
-            wantsAccount = false
-            toAccount()
+        // The map page does so itself; the GPS must not go on if it went some other way.
+        tools.map.location.release(.place)
+        let way = wayOut
+        wayOut = nil
+        switch way {
+        case .account?: toAccount()
+        case .tour(let id)?: openTour(id)
+        case .route(let id)?: openRoute(id)
+        case .place(let at)?: routeHere(CLLocationCoordinate2D(latitude: at.lat, longitude: at.lon))
+        case nil: break
         }
     }
 }

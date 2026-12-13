@@ -118,7 +118,7 @@ private final class FakeBackground: BackgroundTime {
     var ended: [Int] = []
     var expire: (() -> Void)?
 
-    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int {
+    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int? {
         begun += 1
         expire = expired
         return begun
@@ -165,7 +165,7 @@ final class TransferControllerTests: XCTestCase {
     {
         TrackSummary(
             id: id, name: nil, activity: "hike", startedMs: started, distanceM: 1000, movingS: 600, ascentM: nil,
-            sync: "")
+            sync: "", takenFrom: nil, counts: true)
     }
 
     private func paired() -> FakeTransferCore {

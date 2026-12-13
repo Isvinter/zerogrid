@@ -33,7 +33,8 @@ struct SheetTabs: View {
                 switch sheet.tab {
                 case .routes:
                     RoutesTab(
-                        plan: plan, account: regions.account, fromDesktop: fromDesktop, openPackList: openPackList)
+                        plan: plan, sheet: sheet, account: regions.account, fromDesktop: fromDesktop,
+                        openPackList: openPackList)
                 case .tours:
                     ToursList(tracks: tracks, transfer: transfer, showStatistics: showStatistics)
                 case .maps:

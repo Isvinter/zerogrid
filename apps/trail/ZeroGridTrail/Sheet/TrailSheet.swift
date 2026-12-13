@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 extension SheetStep {
@@ -34,6 +35,8 @@ struct TrailSheet: View {
     let pack: PackController
     /// Not observed: the hint, `MessagesPresenter` and the message pages observe it.
     let messages: MessagesController
+    /// Shows a place of a message on the map and offers the way there.
+    let routeHere: (CLLocationCoordinate2D) -> Void
     @State private var showingRemoteRoutes = false
     @State private var showingStatistics = false
     /// The tour of a record tapped on the statistics page, opened once the page is gone.
@@ -69,7 +72,8 @@ struct TrailSheet: View {
         }
         .overlay(alignment: .top) { stepMarker }
         .modifier(WaypointMenu(plan: plan, guide: guide))
-        .modifier(MediaPresenter(media: media, tracks: tracks))
+        .modifier(MediaPresenter(media: media, tracks: tracks, messages: messages))
+        .modifier(SendToPresenter(messages: messages, what: $sheet.sendTo))
         // "An Base senden" without a pairing: the way there is "Verbindungen". The tour stays
         // chosen below it and is sent with the next tap.
         .onChange(of: transfer.wantsPairing) { wanted in
@@ -95,7 +99,16 @@ struct TrailSheet: View {
         .modifier(PackPresenter(pack: pack, page: $packPage))
         .modifier(
             MessagesPresenter(
-                messages: messages, shown: $sheet.messagesShown, toAccount: { sheet.openSettings(.account) }))
+                messages: messages, shown: $sheet.messagesShown,
+                tools: MessageTools(map: map, media: media, tracks: tracks, plan: plan, sync: sync),
+                toAccount: { sheet.openSettings(.account) },
+                openTour: openTour,
+                // The planned route stays as it is.
+                openRoute: { id in
+                    sheet.reveal(route: id)
+                    plan.refreshRoutes()
+                },
+                routeHere: routeHere))
         .onAppear {
             plan.onLoaded = {
                 sheet.collapse()
@@ -126,13 +139,26 @@ struct TrailSheet: View {
         }
     }
 
+    /// "Öffnen" in a conversation. A tour that does not open: its notice shows on the map,
+    /// which the full sheet would cover.
+    private func openTour(_ id: String) {
+        if tracks.open(id: id), tracks.selected?.summary.id == id {
+            // Chosen already, it does not change, and the sheet would stay where it is.
+            sheet.detent = sheet.halfDetent
+        } else {
+            sheet.collapse()
+        }
+    }
+
     /// What the half and the full step show below the summary.
     @ViewBuilder private var stepContent: some View {
         if SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour),
             let track = tracks.selected
         {
             List {
-                TrackDetailView(tracks: tracks, media: media, transfer: transfer, sync: sync, track: track)
+                TrackDetailView(
+                    tracks: tracks, media: media, transfer: transfer, sync: sync, track: track,
+                    sendTo: { what in sheet.sendTo = what })
                     .listRowSeparator(.hidden)
             }
             .listStyle(.plain)

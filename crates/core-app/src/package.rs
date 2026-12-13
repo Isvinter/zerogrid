@@ -8,6 +8,7 @@ use std::io::{self, BufWriter, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 use core_storage::{MediaKind, MediaRecord, MediaSource};
+use core_sync::content::TakenData;
 use core_track::{Activity, SegmentReason, TrackStats};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,6 +56,10 @@ pub struct TourInfo {
     pub stats: Option<TrackStats>,
     /// Where the elevations of `stats` and of the sections come from.
     pub elevation: Elevation,
+    /// Where a tour taken from a message came from; not there for an own
+    /// tour, whose package stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<TakenData>,
 }
 
 /// Source of the elevations in the statistics.
@@ -197,6 +202,10 @@ pub fn tour_manifest(
             } else {
                 Elevation::Receiver
             },
+            taken: record.taken_from.as_ref().map(|from| TakenData {
+                from: from.clone(),
+                counts: record.counts,
+            }),
         },
         sections,
         media,

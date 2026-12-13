@@ -9,6 +9,7 @@
 use core_app::{ChatSummary, Contact, MessageState, MessageView};
 use uuid::Uuid;
 
+use crate::attachments::AttachmentInfo;
 use crate::{CoreApp, CoreError};
 
 /// Someone of the server the account can write to, or could once.
@@ -27,7 +28,11 @@ pub struct ChatInfo {
     pub peer: String,
     /// Their name among the contacts; empty if they are none of them.
     pub name: String,
+    /// Empty if the last message has no text.
     pub last_text: String,
+    /// The type of what the last message carries: `image`, `point`, `route`,
+    /// `tour`, or `unknown` for one of a newer version.
+    pub last_attachment: Option<String>,
     /// When the last message was written, in milliseconds since the epoch.
     pub last_at_ms: i64,
     pub last_from_me: bool,
@@ -39,7 +44,9 @@ pub struct ChatInfo {
 pub struct MessageInfo {
     pub id: String,
     pub from_me: bool,
+    /// Empty if there is none; then there is an attachment.
     pub text: String,
+    pub attachment: Option<AttachmentInfo>,
     /// When it was written, in milliseconds since the epoch.
     pub sent_at_ms: i64,
     /// `sent` (the server has it), `pending` (one's own, not accepted yet)
@@ -47,17 +54,9 @@ pub struct MessageInfo {
     pub state: String,
     /// Why the server refused it, like `no_recipient`; empty unless `failed`.
     pub reason: String,
-}
-
-/// What stands for the text of a message with an attachment and no text,
-/// until these apps show attachments themselves.
-const ATTACHMENT_TEXT: &str = "Anhang (in Base ansehen)";
-
-fn shown_text(text: String, has_attachment: bool) -> String {
-    match has_attachment && text.is_empty() {
-        true => ATTACHMENT_TEXT.into(),
-        false => text,
-    }
+    /// Of an own message: how many of its files the server does not have
+    /// yet; otherwise 0.
+    pub files_waiting: u32,
 }
 
 impl From<Contact> for MessageContact {
@@ -75,7 +74,8 @@ impl From<ChatSummary> for ChatInfo {
         ChatInfo {
             peer: chat.peer.to_string(),
             name: chat.name,
-            last_text: shown_text(chat.last_text, chat.last_attachment.is_some()),
+            last_text: chat.last_text,
+            last_attachment: chat.last_attachment,
             last_at_ms: chat.last_at_ms,
             last_from_me: chat.last_from_me,
             unread: chat.unread,
@@ -93,22 +93,24 @@ impl From<MessageView> for MessageInfo {
         MessageInfo {
             id: view.id.to_string(),
             from_me: view.from_me,
-            text: shown_text(view.text, view.attachment.is_some()),
+            text: view.text,
+            attachment: view.attachment.map(AttachmentInfo::from),
             sent_at_ms: view.sent_at_ms,
             state: state.into(),
             reason,
+            files_waiting: view.files_waiting,
         }
     }
 }
 
-fn contact_id(id: &str) -> Result<Uuid, CoreError> {
+pub(crate) fn contact_id(id: &str) -> Result<Uuid, CoreError> {
     Uuid::parse_str(id).map_err(|_| CoreError::Failed {
         code: "contact_id".into(),
         message: format!("not a contact id: {id}"),
     })
 }
 
-fn message_id(id: &str) -> Result<Uuid, CoreError> {
+pub(crate) fn message_id(id: &str) -> Result<Uuid, CoreError> {
     Uuid::parse_str(id).map_err(|_| CoreError::Failed {
         code: "message_id".into(),
         message: format!("not a message id: {id}"),
@@ -116,11 +118,12 @@ fn message_id(id: &str) -> Result<Uuid, CoreError> {
 }
 
 /// Whether `text` can be sent: 1 to 4000 characters without the spaces at
-/// both ends, the rule `message_send` applies. Unlike the other calls here it
-/// is pure (no store, no lock, no network), so it may run on the main thread.
+/// both ends, the rule `message_send` applies; with an attachment it may also
+/// be empty. Unlike the other calls here it is pure (no store, no lock, no
+/// network), so it may run on the main thread.
 #[uniffi::export]
-pub fn message_text_ok(text: String) -> bool {
-    core_sync::chat::text_ok(text.trim())
+pub fn message_text_ok(text: String, has_attachment: bool) -> bool {
+    core_sync::chat::message_text_ok(text.trim(), has_attachment)
 }
 
 #[uniffi::export]
@@ -189,7 +192,7 @@ impl CoreApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -205,7 +208,7 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(10);
 
     /// Waits until `done` holds, at most `WAIT`.
-    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    pub(crate) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
         let start = Instant::now();
         while !done() {
             assert!(start.elapsed() < WAIT, "waited in vain for: {what}");
@@ -214,7 +217,7 @@ mod tests {
     }
 
     /// A round soon after a change, without the watcher.
-    fn quick(app: &CoreApp) {
+    pub(crate) fn quick(app: &CoreApp) {
         set_sync_timing(
             &app.app,
             SyncTiming {
@@ -226,7 +229,7 @@ mod tests {
     }
 
     /// A whole round of `app`, started now.
-    fn round(app: &CoreApp) {
+    pub(crate) fn round(app: &CoreApp) {
         let before = app.sync_status().unwrap().last_ok_ms;
         std::thread::sleep(Duration::from_millis(5));
         app.sync_now();
@@ -237,10 +240,10 @@ mod tests {
 
     /// Counts what the core tells of messages.
     #[derive(Default)]
-    struct Counting(AtomicUsize);
+    pub(crate) struct Counting(AtomicUsize);
 
     impl Counting {
-        fn heard(&self) -> usize {
+        pub(crate) fn heard(&self) -> usize {
             self.0.load(Ordering::SeqCst)
         }
     }
@@ -259,23 +262,23 @@ mod tests {
         }
     }
 
-    fn open_with(data: &Path, listener: Arc<dyn CoreListener>) -> Arc<CoreApp> {
+    pub(crate) fn open_with(data: &Path, listener: Arc<dyn CoreListener>) -> Arc<CoreApp> {
         CoreApp::open(data.display().to_string(), listener).unwrap()
     }
 
     /// alex and kim at the same server, each in the other's contacts.
-    struct Pair {
-        _dir: Dir,
-        server: RunningServer,
-        alex: Arc<CoreApp>,
-        kim: Arc<CoreApp>,
-        alex_id: String,
-        kim_id: String,
-        heard: Arc<Counting>,
+    pub(crate) struct Pair {
+        pub(crate) _dir: Dir,
+        pub(crate) server: RunningServer,
+        pub(crate) alex: Arc<CoreApp>,
+        pub(crate) kim: Arc<CoreApp>,
+        pub(crate) alex_id: String,
+        pub(crate) kim_id: String,
+        pub(crate) heard: Arc<Counting>,
     }
 
     /// Signed in, not in the foreground yet.
-    fn signed_in(server: &RunningServer, app: &CoreApp, login: &str) {
+    pub(crate) fn signed_in(server: &RunningServer, app: &CoreApp, login: &str) {
         app.set_server_source(server.url.clone()).unwrap();
         let invite = invite(server, login);
         app.account_redeem_invite(invite, PASSWORD.into(), "Phone".into(), false)
@@ -324,7 +327,7 @@ mod tests {
         }
     }
 
-    fn pair(name: &str) -> Pair {
+    pub(crate) fn pair(name: &str) -> Pair {
         pair_with(name, quick)
     }
 
@@ -342,7 +345,7 @@ mod tests {
 
     /// Waits for rounds of `app` until the server's time of each of its
     /// messages to `peer` is there: they are `sent`.
-    fn all_sent(app: &CoreApp, peer: &str) {
+    pub(crate) fn all_sent(app: &CoreApp, peer: &str) {
         wait_until("all sent", || {
             round(app);
             let messages = app.message_list(peer.into()).unwrap();
@@ -351,7 +354,7 @@ mod tests {
     }
 
     /// Waits for rounds of `app` until `text` is among the messages from `peer`.
-    fn arrives(app: &CoreApp, peer: &str, text: &str) {
+    pub(crate) fn arrives(app: &CoreApp, peer: &str, text: &str) {
         wait_until(&format!("{text} arrived"), || {
             round(app);
             app.message_list(peer.into())
@@ -404,25 +407,6 @@ mod tests {
         assert_eq!(chats[0].name, "Kim");
         assert!(chats[0].last_from_me);
         assert_eq!(chats[0].unread, 0);
-    }
-
-    #[test]
-    fn an_attachment_without_text_is_named() {
-        let p = pair("msg-attachment");
-        let point = core_app::PlacePoint {
-            lat: 47.0,
-            lon: 11.0,
-            name: "Hütte".into(),
-            address: None,
-        };
-        let kim = p.kim_id.parse().unwrap();
-        p.alex.app.send_point(kim, &point, "").unwrap();
-        arrives(&p.kim, &p.alex_id, "Anhang (in Base ansehen)");
-        let chats = p.kim.message_chats().unwrap();
-        assert_eq!(chats[0].last_text, "Anhang (in Base ansehen)");
-        p.alex.app.send_point(kim, &point, "Hier").unwrap();
-        arrives(&p.kim, &p.alex_id, "Hier");
-        assert_eq!(p.kim.message_chats().unwrap()[0].last_text, "Hier");
     }
 
     #[test]
@@ -548,11 +532,15 @@ mod tests {
 
     #[test]
     fn the_text_rule_is_the_cores() {
-        assert!(!message_text_ok(String::new()));
-        assert!(!message_text_ok("  \n".into()));
-        assert!(message_text_ok("  hi  ".into()));
-        assert!(message_text_ok("😀".repeat(4000)));
-        assert!(!message_text_ok("ä".repeat(4001)));
+        assert!(!message_text_ok(String::new(), false));
+        assert!(!message_text_ok("  \n".into(), false));
+        assert!(message_text_ok("  hi  ".into(), false));
+        assert!(message_text_ok("😀".repeat(4000), false));
+        assert!(!message_text_ok("ä".repeat(4001), false));
+        // An attachment may go without text, but not with too much.
+        assert!(message_text_ok(String::new(), true));
+        assert!(message_text_ok(" \n ".into(), true));
+        assert!(!message_text_ok("ä".repeat(4001), true));
     }
 
     #[test]

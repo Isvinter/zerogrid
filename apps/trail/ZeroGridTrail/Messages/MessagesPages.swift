@@ -14,14 +14,16 @@ enum MessagesRoute: Hashable {
 /// controller closed (emptied, other account) all go the same way.
 struct MessagesPages: View {
     @ObservedObject var messages: MessagesController
+    let tools: MessageTools
     let done: () -> Void
-    let toAccount: () -> Void
+    /// Closes the pages, then leads there.
+    let leave: (MessagesExit) -> Void
     /// "Neue Nachricht" shows the choice of a contact.
     @State private var picking = false
 
     var body: some View {
         NavigationStack(path: path) {
-            MessagesList(messages: messages, done: done, toAccount: toAccount, pick: { picking = true })
+            MessagesList(messages: messages, done: done, toAccount: { leave(.account) }, pick: { picking = true })
                 .navigationDestination(for: MessagesRoute.self) { route in
                     destination(route)
                 }
@@ -41,7 +43,7 @@ struct MessagesPages: View {
                 messages.open(peer: peer)
             }
         case .chat(let peer):
-            ChatPage(messages: messages, peer: peer)
+            ChatPage(messages: messages, peer: peer, tools: tools, sync: tools.sync, leave: leave)
         }
     }
 

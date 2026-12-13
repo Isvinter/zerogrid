@@ -21,8 +21,7 @@ import { el, imageLabel, leftOutText, renderAttachment, words, type AttachmentAc
 import { ChooseDialog, type Choice } from "./message-choose";
 import { MessageViewer } from "./message-viewer";
 import { MessagesThread } from "./messages-thread";
-import { afterTakeOver, badge, canSend, initial, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
-import { keepPartlyTaken, partlyTaken } from "./takeovers";
+import { badge, canSend, initial, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -668,7 +667,7 @@ export class MessagesView {
   private takenState(message: MessageView): { missing: number; more: boolean } {
     const view = message.attachment;
     if (view?.kind !== "tour" || view.taken === null) return { missing: 0, more: false };
-    return takenState(view, partlyTaken(view.taken));
+    return takenState(view);
   }
 
   /** "Übernehmen" and "Ergänzen", also from the preview. */
@@ -679,10 +678,9 @@ export class MessagesView {
     this.deps.clearMessage();
     try {
       const taken = await messages.takeOver(message.id);
-      if (message.attachment?.kind === "tour") keepPartlyTaken(taken.item, afterTakeOver(message.attachment, taken));
       if (epoch !== this.epoch) return;
       this.deps.takenOver(taken.kind, taken.item);
-      // Asked for more, and there was none: said once, and not offered again until more is here.
+      // "Ergänzen" is offered only while the core says parts can be added; if none was after all, say so.
       const more = message.attachment?.kind === "tour" && message.attachment.taken !== null;
       if (more && taken.added === 0) this.deps.showMessage(t("messages.takeMore.nothing"));
     } catch (e) {

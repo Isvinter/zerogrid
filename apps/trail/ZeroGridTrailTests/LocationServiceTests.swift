@@ -109,6 +109,27 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertFalse(manager.allowsBackgroundLocationUpdates)
     }
 
+    /// "Mein Standort" in a conversation: the GPS runs only as long, and never in the background.
+    func testAPlaceNeedsTheGPSOnlyWhileItIsChosen() {
+        service.require(.place)
+        XCTAssertTrue(manager.updating)
+        XCTAssertFalse(manager.allowsBackgroundLocationUpdates)
+        XCTAssertFalse(service.blocked)
+        service.release(.place)
+        XCTAssertFalse(manager.updating)
+        // During a rest it gets fresh positions, not only after some metres.
+        service.restProfile = .restStrong
+        service.require(.place)
+        XCTAssertEqual(manager.distanceFilter, kCLDistanceFilterNone)
+        service.release(.place)
+        XCTAssertEqual(manager.distanceFilter, 25)
+        // The map goes on without it.
+        service.require(.map)
+        service.require(.place)
+        service.release(.place)
+        XCTAssertTrue(manager.updating)
+    }
+
     func testStandardProfileValues() {
         XCTAssertEqual(LocationProfile.standard.accuracy, kCLLocationAccuracyBest)
         XCTAssertEqual(LocationProfile.standard.distanceFilter, kCLDistanceFilterNone)

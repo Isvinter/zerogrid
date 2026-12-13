@@ -71,6 +71,23 @@ final class RouteHereFlowTests: XCTestCase {
         XCTAssertNil(counts.marks.last ?? nil)
     }
 
+    /// The place under a long press gets its card; it is no waypoint, and nothing is planned.
+    func testALongPressOffersThePlace() {
+        let host = FakeHost()
+        host.hasRoute = true
+        let (flow, counts) = flow(host)
+        XCTAssertTrue(flow.offer(target), "the card shows")
+        XCTAssertEqual(flow.point?.placed, false)
+        XCTAssertEqual(counts.marks.last??.latitude, target.latitude)
+        XCTAssertTrue(host.begun.isEmpty && host.appended.isEmpty && host.started.isEmpty)
+        XCTAssertEqual(counts.done, 0)
+
+        flow.dismiss()
+        host.isReplacingRoute = true
+        XCTAssertFalse(flow.offer(target), "no card while another route is being loaded")
+        XCTAssertNil(flow.point)
+    }
+
     /// A placed point is a waypoint already: no mark of its own.
     func testPlacedPointIsNotMarked() {
         let (flow, counts) = flow(FakeHost())

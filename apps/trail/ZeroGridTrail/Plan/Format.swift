@@ -2,7 +2,8 @@ import Foundation
 
 /// Numbers as the desktop shows them (`apps/base/ui/src/format.ts`), in German.
 enum Format {
-    private static func number(_ value: Double, digits: Int) -> String {
+    /// A number with exactly `digits` decimals: "1.234,6".
+    static func number(_ value: Double, digits: Int) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "de_DE")
         formatter.numberStyle = .decimal

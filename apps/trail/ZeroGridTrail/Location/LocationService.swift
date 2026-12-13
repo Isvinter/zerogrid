@@ -5,6 +5,8 @@ import Foundation
 /// a recording or the guidance.
 enum LocationDemand: Hashable {
     case map, recording, guidance
+    /// "Mein Standort" in a conversation, until its map knows the position.
+    case place
 }
 
 /// How the GPS is set: "Standard", or coarser during a rest to save battery.
@@ -118,7 +120,7 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
         didSet { manager.activityType = Self.activityType(for: activity) }
     }
     let profile: LocationProfile
-    /// Set during a rest: holds instead of `profile`, but never while guiding.
+    /// Set during a rest: holds instead of `profile`, but never while guiding or looking for "Mein Standort".
     var restProfile: LocationProfile? {
         didSet { applyProfile() }
     }
@@ -173,9 +175,10 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
         update()
     }
 
-    /// The profile in force: the guidance needs the best fixes.
+    /// The profile in force: the guidance needs the best fixes, and "Mein Standort" a fresh
+    /// one, which the filter of a rest would keep back until one walks on.
     var currentProfile: LocationProfile {
-        guard let restProfile, !demands.contains(.guidance) else { return profile }
+        guard let restProfile, !demands.contains(.guidance), !demands.contains(.place) else { return profile }
         return restProfile
     }
 

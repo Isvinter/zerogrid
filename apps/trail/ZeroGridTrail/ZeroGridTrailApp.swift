@@ -60,7 +60,7 @@ private struct RootView: View {
                     case .background:
                         // A send that runs gets the time iOS grants in the background, then pauses.
                         transfer.enteredBackground()
-                        // The synchronisation runs in the foreground only.
+                        // The synchronisation runs in the foreground only, but own messages may still go up.
                         sync.enteredBackground()
                     default:
                         break
@@ -94,8 +94,14 @@ private struct RootView: View {
             let sync = SyncController(
                 core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges,
                 routes: start.host.routesChanges, pack: start.host.packChanges,
-                messages: start.host.messagesChanges)
-            let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
+                messages: start.host.messagesChanges, background: SystemBackgroundTime(name: "Nachrichten senden"))
+            let account = AccountController(
+                core: start.host.core, deviceName: UIDevice.current.name, sync: sync,
+                standIn: start.options.accountFake
+                    ? AccountStatus(
+                        state: "signed_in", login: "kim", display: "Kim", server: "https://server.invalid",
+                        unownedTours: 0, unownedRoutes: 0)
+                    : nil)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
                 installed: start.regions, attribution: start.attribution)
@@ -129,6 +135,13 @@ private struct RootView: View {
                 }
             }
             routeHere.onPoint = { [weak map] at in map?.route.showCursor(at) }
+            let haptics = SystemHaptics()
+            // A finger held on the map offers the place, in both modes; not while the search is in use.
+            map.route.onLongPress = { [weak search, weak routeHere] at in
+                guard search?.inUse != true, routeHere?.offer(at) == true else { return false }
+                haptics.turn()
+                return true
+            }
             let recording = RecordingController(
                 core: start.host.core, location: location, changes: start.host.recordingChanges, overlay: map.tracks)
             let tracks = TracksController(
@@ -138,8 +151,12 @@ private struct RootView: View {
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
             // The messages between the accounts of the server; for the UI tests a stand-in.
+            weak var faked: MessagesController?
             let messages = MessagesController(
-                calls: start.options.messageFakes ? MessageCalls.fake() : MessageCalls(core: start.host.core))
+                calls: start.options.messageFakes
+                    ? MessageCalls.fake(attachments: start.options.messageAttachmentFakes) { faked?.messagesChanged() }
+                    : MessageCalls(core: start.host.core))
+            faked = messages
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -182,7 +199,6 @@ private struct RootView: View {
                 tracks.transcriber = FakeTranscriber()
                 tracks.permissions = AllowingPermissions()
             }
-            let haptics = SystemHaptics()
             let alert = DeviationAlert(center: UNUserNotificationCenter.current(), haptics: haptics)
             guide.haptics = haptics
             guide.announcer = TurnAnnouncer(center: UNUserNotificationCenter.current(), speaker: SystemSpeaker())
@@ -198,7 +214,7 @@ private struct RootView: View {
             }
             let transfer = TransferController(
                 core: start.host.core, deviceName: UIDevice.current.name, screen: SystemScreen(),
-                background: SystemBackgroundTime(), network: LocalNetworkCheck(),
+                background: SystemBackgroundTime(name: "Tour an Base senden"), network: LocalNetworkCheck(),
                 slowProgress: start.options.slowSend)
             // What Base gets of the tracks is read anew when they change.
             tracks.onChanged = { [weak transfer] in transfer?.refresh() }
@@ -209,6 +225,26 @@ private struct RootView: View {
                     // As after a scan: the core stored the address of this Base.
                     regions.reloadSources()
                 }
+            }
+            // A tour taken over counts in the statistics, or no longer.
+            tracks.onCountsChanged = { [weak stats] in stats?.toursChanged() }
+            // A tour or route taken over from a message is an own one now.
+            messages.onTaken = { [weak tracks, weak plan, weak stats] taken in
+                guard taken.kind == "tour" else {
+                    plan?.refreshRoutes()
+                    return
+                }
+                // Also the one looked at: photos that were missing may have come.
+                tracks?.toursSynced([taken.item])
+                stats?.toursChanged()
+                stats?.valuesMayBeStale()
+            }
+            // Where the sheet stands and what it shows.
+            let sheet = SheetModel()
+            // The contacts of an account that went must not stay in view.
+            let closeSendTo = { [weak sheet, weak media] in
+                sheet?.sendTo = nil
+                media?.sendTo = nil
             }
             // What a round took from the server shows in the lists, in the tour looked at and
             // in the planner; the signs of the tours and routes follow each round.
@@ -224,8 +260,12 @@ private struct RootView: View {
                 pack?.routesChanged(ids)
             }
             sync.onPackChanged = { [weak pack] in pack?.packChanged() }
+            // Pictures still being prepared keep the synchronisation going in the background.
+            messages.onSending = { [weak sync] on in sync?.sending(on) }
             sync.onMessagesChanged = { [weak messages] in messages?.messagesChanged() }
-            sync.onSettled = { [weak tracks, weak plan, weak stats, weak pack, weak messages] in
+            sync.onSettled = { [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages] in
+                // The server ended the access; each later round says so again.
+                if sync?.status?.problem == "signed_out", messages?.accessEnded() == true { closeSendTo() }
                 tracks?.refresh()
                 plan?.refreshRoutes()
                 stats?.valuesMayBeStale()
@@ -240,13 +280,12 @@ private struct RootView: View {
                 pack?.reset()
                 // Nor on the message pages, which close.
                 messages?.reset()
+                closeSendTo()
                 stats?.valuesMayBeStale()
                 sync?.refresh()
                 tracks?.accountChanged()
                 plan?.accountChanged()
             }
-            // Where the sheet stands and what it shows; the figures of the trip for its tiles.
-            let sheet = SheetModel()
             // Opening a tour shows it, also the same one again below a tab a link drew up.
             tracks.onOpen = { [weak guide, weak sheet] in
                 guide?.following = false

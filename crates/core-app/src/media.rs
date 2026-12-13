@@ -191,6 +191,23 @@ fn needs_text(record: &MediaRecord) -> bool {
     }
 }
 
+/// Whether kind, source, whether there is a file, and text fit together.
+pub(crate) fn fits(
+    kind: MediaKind,
+    source: MediaSource,
+    has_file: bool,
+    text: Option<&str>,
+) -> bool {
+    match kind {
+        MediaKind::Photo => {
+            matches!(source, MediaSource::Camera | MediaSource::Library) && has_file
+        }
+        // A voice note keeps its text when its audio is gone.
+        MediaKind::Voice => source == MediaSource::Spoken && (has_file || !is_blank(text)),
+        MediaKind::Text => source == MediaSource::Typed && !has_file && !is_blank(text),
+    }
+}
+
 /// Checks that kind, source, file and text fit together, and the file.
 pub(crate) fn check(
     data_dir: &Path,
@@ -199,15 +216,7 @@ pub(crate) fn check(
     file: Option<&str>,
     text: Option<&str>,
 ) -> Result<(), AppError> {
-    let fits = match kind {
-        MediaKind::Photo => {
-            matches!(source, MediaSource::Camera | MediaSource::Library) && file.is_some()
-        }
-        // A voice note keeps its text when its audio is gone.
-        MediaKind::Voice => source == MediaSource::Spoken && (file.is_some() || !is_blank(text)),
-        MediaKind::Text => source == MediaSource::Typed && file.is_none() && !is_blank(text),
-    };
-    if !fits {
+    if !fits(kind, source, file.is_some(), text) {
         return Err(AppError::InvalidMedia);
     }
     file.map_or(Ok(()), |f| check_file(data_dir, f))

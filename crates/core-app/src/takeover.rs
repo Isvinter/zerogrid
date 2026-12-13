@@ -131,12 +131,17 @@ impl Source {
 
     /// How many parts were sent that this device has not heard of yet.
     fn parts_to_come(&self) -> u32 {
-        let here = u32::try_from(self.parts.len()).unwrap_or(u32::MAX);
         match self.attachment {
-            Some(Attachment::Tour { parts, .. }) => parts.saturating_sub(here),
+            Some(Attachment::Tour { parts, .. }) => parts_to_come(parts, self.parts.len()),
             _ => 0,
         }
     }
+}
+
+/// How many of the `sent` parts of a tour this device has not heard of yet,
+/// of which it knows `known`.
+pub(crate) fn parts_to_come(sent: u32, known: usize) -> u32 {
+    sent.saturating_sub(u32::try_from(known).unwrap_or(u32::MAX))
 }
 
 /// A tour read from a message and checked.
@@ -242,13 +247,13 @@ fn read_route(data_dir: &Path, source: &Source) -> Result<String, AppError> {
 
 /// A photo or note of a tour in a message. A place or a time that cannot be
 /// is left out; `None` for a kind this version does not know.
-struct SentMedium {
-    kind: MediaKind,
-    source: MediaSource,
-    data: MediaData,
+pub(crate) struct SentMedium {
+    pub(crate) kind: MediaKind,
+    pub(crate) source: MediaSource,
+    pub(crate) data: MediaData,
 }
 
-fn read_part(part: &PartRow) -> Option<SentMedium> {
+pub(crate) fn read_part(part: &PartRow) -> Option<SentMedium> {
     let mut data: MediaData = serde_json::from_str(&part.data_json).ok()?;
     if !matches!((data.lat, data.lon), (Some(lat), Some(lon)) if on_earth(lat, lon)) {
         (data.lat, data.lon) = (None, None);
@@ -501,7 +506,7 @@ impl App {
 }
 
 /// The id of the own medium made from `part` in the own tour `track`.
-fn medium_id(me: Uuid, track: Uuid, part: &PartRow) -> Uuid {
+pub(crate) fn medium_id(me: Uuid, track: Uuid, part: &PartRow) -> Uuid {
     taken_id(me, track, part.id, 0)
 }
 

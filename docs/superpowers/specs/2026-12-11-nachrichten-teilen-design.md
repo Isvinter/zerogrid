@@ -468,10 +468,10 @@ Was beim Bauen der Anhänge (Server, Kern, Base) anders oder genauer entschieden
    Fassung; ein Umbenennen auf dem einen kann dabei verloren gehen.
 7. Wird eine Kopie auf einem Gerät gelöscht und auf einem anderen, das davon noch nichts weiß, noch
    einmal übernommen, ist sie wieder da.
-8. Was einer unvollständig übernommenen Tour fehlt, merkt sich nur der Rechner, auf dem übernommen
-   wurde. Ein anderer zeigt „Übernommen“ ohne „Ergänzen“.
-9. Ein Tourpaket, das Trail mit Kopplung direkt an Base sendet, nennt keine Herkunft: Die Tour gilt
-   in Base als eigene und zählt.
+8. *(Überholt durch 3b, Punkt 9.)* Was einer unvollständig übernommenen Tour fehlt, merkt sich nur
+   der Rechner, auf dem übernommen wurde. Ein anderer zeigt „Übernommen“ ohne „Ergänzen“.
+9. *(Überholt durch 3b, Punkt 10.)* Ein Tourpaket, das Trail mit Kopplung direkt an Base sendet,
+   nennt keine Herkunft: Die Tour gilt in Base als eigene und zählt.
 10. Eine Route ohne Namen heißt nach dem Übernehmen „Route“.
 11. Eine Datei, die laut Lager hier ist, aber auf der Platte fehlt, erscheint als „Nicht auf diesem
     Rechner“ (`NotFetched`) und kommt nur auf „Laden“ wieder. An einer übernommenen Tour steht kein
@@ -489,9 +489,61 @@ Was beim Bauen der Anhänge (Server, Kern, Base) anders oder genauer entschieden
 16. **Falsche Größe:** Ist eine Datei anders groß, als die Nachricht sagt, scheitert nur sie. Der
     Server stellt so eine Datei nicht zu und lehnt Größen über 1 GB ab.
 
+## Beim Bauen von Meilenstein 3b ergänzt
+
+Was beim Bauen der Anhänge in Trail anders oder genauer entschieden wurde als oben (Plan
+`docs/superpowers/plans/2026-12-13-nachrichten-meilenstein-3b-anhaenge-trail.md`, Mockup
+`design/mockups/trail-attachments.html`). Am Gerät geprüft am 2026-12-13:
+
+1. „Ansehen“ und „Punkt wählen“ haben eine eigene Kartenseite. Hauptkarte, geplante Route,
+   Aufzeichnung und Führung bleiben unberührt.
+2. Bilder aus Kamera und Auswahl zeigt Trail vor dem Senden noch einmal, weil sich Gesendetes nicht
+   zurückholen lässt. Höchstens 10 auf einmal, jedes wird eine eigene Nachricht, der Text geht mit
+   dem ersten. Scheitert eines, bleiben es und die folgenden stehen.
+3. Bilder, die man im Gespräch aufnimmt, landen weder in „Fotos“ noch in einer laufenden
+   Aufzeichnung und tragen keinen Ort.
+4. „Mein Standort“ öffnet die Karte mit der Nadel am eigenen Ort; gesendet wird erst mit „Senden“.
+   Auch solange der Standort gesucht wird, lässt sich senden, dann als „Kartenpunkt“.
+5. „Route hierher“ im Gespräch zeigt den Punkt auf der Hauptkarte mit seiner Karte, statt sofort zu
+   planen.
+6. Langer Druck auf die Karte (0,5 s) ist in Trail neu und bietet neben „Punkt senden an …“ auch „Route
+   hierher“ und „Hierher führen“. Tut er nichts (etwa während der Suche), bleibt das Loslassen ein
+   gewöhnlicher Tipp.
+7. Punkte und Pläne lädt Trail erst bei „Ansehen“ oder „Übernehmen“ und macht danach von selbst
+   weiter, genau einmal. Schließt man das Gespräch oder wechselt das Konto, endet der Wunsch. Läuft
+   das Übernehmen schon, wird es fertig, auch wenn das Gespräch zu ist.
+8. **Nach dem Verlassen der App** sendet Trail in der Zeit weiter, die iOS gewährt. Der Abgleich macht
+   Pause, wenn nach einer Runde 2 Sekunden lang keine neue beginnt. Abgelehntes und Dateien, die auf
+   WLAN warten, halten ihn nicht wach, sonst kostete jedes Sperren Akku.
+9. **Was einer übernommenen Tour fehlt**, sagt der Kern, also jedes Gerät gleich, auch Base. „Ergänzen“
+   zählt nur, was ein erneutes Übernehmen wirklich hinzufügte. Ein Gerät, das von einem gelöschten Foto
+   nie erfahren hat, kann es dabei zurückholen.
+10. Das direkte Tourpaket von Trail an Base nennt die Herkunft. Hat Base die Tour schon, bleibt dort
+    alles, wie es ist.
+11. Ein verkleinertes Bild geht ganz ohne Metadaten hinaus; Trail entfernt auch die, die iOS selbst in
+    jedes JPEG schreibt. In voller Auflösung geht jede Art von Datei unverändert, auch ProRAW (DNG),
+    TIFF und GIF, die Base nicht zeigen kann.
+12. Ein Bild, dessen Datei hier, aber unlesbar ist, bietet kein „Laden“ an: Noch einmal laden macht es
+    nicht besser.
+13. **Entscheidungen des Nutzers am Mockup** (2026-12-13): ein ✕ an jedem Bild vor dem Senden; der Name
+    des Punkts fällt auf „Kartenpunkt“ zurück, wenn der Standort nicht bekannt ist oder die Karte von
+    ihm weg geschoben wurde (außer man hat einen Namen getippt); „Senden an …“ als zweite Zeile an der
+    Route; der Hinweis „Höchstens 10 auf einmal: hier sind die ersten 10.“ Dunkel bleibt, wie es ist.
+14. **Helles Aussehen** (Entscheidung des Nutzers, 2026-12-13): Ränder und Kacheln waren zu schwach. Das
+    helle Aussehen von Trail **und Sky** hat kräftigere Ränder, dunklere Kacheln und dunkleres Grau;
+    das Grün ist etwas dunkler, damit es auf allen Flächen lesbar ist.
+15. Das Zeichen von „Senden an …“ ist eine einfache Sprechblase (`bubble.left`) statt der mit Pfeil im
+    Mockup; Apples Zeichen mit Pfeil ist vermutlich seiner Nachrichten-App vorbehalten.
+16. Für die UI-Tests gibt es `-messageAttachmentFakes` und `-accountFake`.
+17. **Aus dem Gerätetest:** Beim Wählen eines Punkts wählt auch ein Tipp auf die Karte die Stelle. Der
+    Ausschnitt einer Tour richtet sich nach ihrer Linie; Fotos weit daneben zählen nur, wenn es keine
+    Linie gibt.
+
 ## Offene Punkte für später
 
 - Gruppen; „für alle löschen“; Weckruf für Android.
+- In der Liste „Tour …“ beim Senden zeigen, wie viele Fotos, Textnotizen und Sprachnotizen eine Tour
+  hat (Wunsch aus dem Gerätetest von 3b).
 - Packlisten-Module als Vorlage senden (Format ist in `2026-12-11-packlisten-design.md` vorgedacht).
 - Konten aus den Apps anlegen; ein einfacher Weg, einem neuen Nutzer VPN und Konto zu geben.
 - Vergleich von Statistiken zwischen Personen.

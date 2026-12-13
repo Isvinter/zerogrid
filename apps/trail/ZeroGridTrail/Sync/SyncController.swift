@@ -135,6 +135,8 @@ final class SyncController: ObservableObject {
     @Published private(set) var status: SyncInfo?
     /// "Fotos und Sprachnotizen auch über Mobilfunk übertragen".
     @Published private(set) var mobileData = false
+    /// "Bilder in voller Auflösung senden", as `readFullPictures` read it last.
+    @Published private(set) var fullPictures = false
     /// Whether the network is free of charge (Wi-Fi); nil until the monitor reported it once.
     @Published private(set) var unmetered: Bool?
     /// Whether there is a network at all; nil until the monitor reported it once.
@@ -156,19 +158,37 @@ final class SyncController: ObservableObject {
     var onMessagesChanged: (() -> Void)?
 
     private let core: CoreApp
+    /// For the calls that must not run on the main thread, in the order they were asked for.
+    private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.sync-settings", qos: .userInitiated)
+    /// Counts the calls about `fullPictures`: an answer older than the newest is dropped.
+    private var fullPicturesCalls = 0
     private let monitor = NWPathMonitor()
     private var watches: Set<AnyCancellable> = []
     /// The app is in the foreground.
     private var foreground = false
     /// `syncResume` was called since the app came to the foreground.
     private var resumed = false
+    /// Own messages and their files may still go up after the app left the foreground.
+    private let grace: SyncGrace
 
     init(
         core: CoreApp, changes: AnyPublisher<SyncInfo, Never>, tours: AnyPublisher<[String], Never>,
         routes: AnyPublisher<[String], Never>, pack: AnyPublisher<Void, Never>,
-        messages: AnyPublisher<Void, Never>
+        messages: AnyPublisher<Void, Never>, background: BackgroundTime
     ) {
         self.core = core
+        grace = SyncGrace(
+            background: background,
+            pending: { answer in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let messages = (try? core.accountUnsynced().messages) ?? 0
+                    let canGoUp = (try? core.syncStatus()).map { SyncGrace.canGoUp(messages: messages, $0) } ?? false
+                    DispatchQueue.main.async { answer(canGoUp) }
+                }
+            },
+            pause: { core.syncPause() },
+            // Longer than the core takes from the end of one round to the next that is due.
+            wait: { over in DispatchQueue.main.asyncAfter(deadline: .now() + 2) { over() } })
         status = try? core.syncStatus()
         mobileData = (try? core.syncMobileData()) ?? false
         // All come on the main thread, later than the listener's call.
@@ -196,6 +216,7 @@ final class SyncController: ObservableObject {
 
     private func told(_ status: SyncInfo) {
         self.status = status
+        grace.told(phase: status.phase)
         guard status.phase != "running" else { return }
         // The round ended: what was fetched is here now; one that failed may be tapped again.
         requested.removeAll()
@@ -207,14 +228,21 @@ final class SyncController: ObservableObject {
     /// The app came to the foreground: rounds may run, once the network is known.
     func enteredForeground() {
         foreground = true
+        grace.left()
         resumeIfReady()
     }
 
-    /// The app left the foreground: a running round stops at its next step.
+    /// Attachments are being sent, or no more: until they are stored the core knows nothing of them.
+    func sending(_ on: Bool) {
+        grace.sending(on)
+    }
+
+    /// The app left the foreground: a running round stops at its next step, unless own
+    /// messages can still go up; then at the latest when the time iOS grants is over.
     func enteredBackground() {
         foreground = false
         resumed = false
-        core.syncPause()
+        grace.entered()
     }
 
     private func networkChanged(unmetered free: Bool, connected online: Bool) {
@@ -251,12 +279,41 @@ final class SyncController: ObservableObject {
         }
     }
 
+    func readFullPictures() {
+        callFullPictures(set: nil)
+    }
+
+    /// The switch follows the finger at once, and the core's answer after that.
+    func setFullPictures(_ on: Bool) {
+        fullPictures = on
+        callFullPictures(set: on)
+    }
+
+    private func callFullPictures(set on: Bool?) {
+        fullPicturesCalls += 1
+        let call = fullPicturesCalls
+        let core = core
+        queue.async {
+            let stored = Result { try on.map { try core.messageSetFullPictures(on: $0) } }
+            let now = try? core.messageFullPictures()
+            DispatchQueue.main.async {
+                if case .failure(let error) = stored {
+                    self.error = "Die Einstellung konnte nicht gespeichert werden: \(describe(error))"
+                }
+                guard call == self.fullPicturesCalls, let now else { return }
+                self.fullPictures = now
+            }
+        }
+    }
+
+    /// Photos and voice notes wait for Wi-Fi: on mobile data with the switch off.
+    var waitsForWifi: Bool { connected == true && unmetered == false && !mobileData }
+
     /// Whether a photo or voice note at the server waits for "Jetzt laden":
     /// on mobile data with the switch off, until it was tapped. Without any
     /// network there is nothing to tap.
     func waitsForTap(_ item: MediaItem) -> Bool {
-        ["on_demand", "fetching"].contains(item.fileState) && connected == true && unmetered == false
-            && !mobileData && !requested.contains(item.id)
+        ["on_demand", "fetching"].contains(item.fileState) && waitsForWifi && !requested.contains(item.id)
     }
 
     /// "Jetzt laden": fetched also over mobile data. An item gone meanwhile is

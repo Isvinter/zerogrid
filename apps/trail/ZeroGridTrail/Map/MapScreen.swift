@@ -25,9 +25,7 @@ struct MapScreen: View {
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.
-    private var searchIsOpen: Bool {
-        search.open || search.results != nil || search.selected != nil
-    }
+    private var searchIsOpen: Bool { search.inUse }
 
     /// A recording or the guidance runs: the tiles of the trip count.
     private var tripRunning: Bool {
@@ -51,7 +49,9 @@ struct MapScreen: View {
             MapView(controller: controller)
                 .ignoresSafeArea()
             VStack(spacing: 8) {
-                SearchBar(search: search, flow: routeHere, location: controller.location)
+                SearchBar(
+                    search: search, flow: routeHere, location: controller.location,
+                    sendTo: { what in sheet.sendTo = what })
                     .background(GeometryReader { geometry in
                         let bottom = geometry.frame(in: .global).maxY
                         Color.clear
@@ -66,7 +66,9 @@ struct MapScreen: View {
                     MapModeSwitch(plan: plan)
                 }
                 if let point = routeHere.point {
-                    MapPointCard(flow: routeHere, location: controller.location, point: point)
+                    MapPointCard(
+                        flow: routeHere, location: controller.location, point: point,
+                        sendTo: { what in sheet.sendTo = what })
                 }
                 LocationBlockedNotice(location: controller.location)
                 if let turn = guide.info?.turn {
@@ -191,7 +193,7 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
-                pack: pack, messages: messages)
+                pack: pack, messages: messages, routeHere: offerWay)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead
@@ -202,6 +204,16 @@ struct MapScreen: View {
                 .preferredColorScheme(controller.dark ? .dark : .light)
         }
         .preferredColorScheme(controller.dark ? .dark : .light)
+    }
+
+    /// "Route hierher" in a conversation: the place on the map with its card.
+    private func offerWay(to at: CLLocationCoordinate2D) {
+        search.close()
+        sheet.collapse()
+        // Following would take the map away again.
+        guide.following = false
+        controller.mapView.setCenter(at, zoomLevel: max(controller.mapView.zoomLevel, 14), animated: false)
+        routeHere.offer(at)
     }
 
     /// A tapped hint: its conversation over the sheet.

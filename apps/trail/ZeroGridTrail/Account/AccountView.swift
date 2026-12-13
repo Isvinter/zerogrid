@@ -216,6 +216,7 @@ struct AccountView: View {
                     .accessibilityIdentifier("account-server")
             }
             SyncSection(sync: account.sync)
+            FullPicturesSection(sync: account.sync)
             signOutSection
         }
     }
@@ -334,5 +335,23 @@ private struct SyncSection: View {
             }
         }
         .onAppear { sync.refresh() }
+    }
+}
+
+/// "Bilder in voller Auflösung senden", for the messages sent from this iPhone.
+private struct FullPicturesSection: View {
+    @ObservedObject var sync: SyncController
+
+    var body: some View {
+        Section {
+            Toggle(
+                MessageTexts.fullPictures,
+                isOn: Binding(get: { sync.fullPictures }, set: { sync.setFullPictures($0) })
+            )
+            .accessibilityIdentifier("messages-full-pictures")
+        } footer: {
+            Text(MessageTexts.fullPicturesHint)
+        }
+        .onAppear { sync.readFullPictures() }
     }
 }

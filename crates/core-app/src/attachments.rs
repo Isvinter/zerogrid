@@ -27,10 +27,11 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
-use crate::media::is_media_path;
+use crate::media::{fits, is_media_path};
 use crate::messages::{owner, recipient};
 use crate::sync::message_files::{self, Staged, message_of};
 use crate::sync::{media_data, points_not_here, route_plan_file, safe_ext, track_points};
+use crate::takeover::{medium_id, parts_to_come, read_part};
 
 /// "1" if pictures are sent as they are, see [`App::full_pictures`].
 const FULL_PICTURES_KEY: &str = "chat.full_pictures";
@@ -108,6 +109,12 @@ pub enum AttachmentView {
         file: AttachmentFile,
         /// The own tour made from it, if it lives here.
         taken: Option<Uuid>,
+        /// What taking over again would still lack: photos and notes sent
+        /// that the own tour does not have, those the user deleted from it
+        /// not counted. 0 while there is no own tour.
+        missing: u32,
+        /// How many of those could be added now. 0 while there is no own tour.
+        can_add: u32,
     },
     /// Of a newer version.
     Unknown,
@@ -621,6 +628,11 @@ pub(crate) struct Carried {
     files: Vec<MessageFile>,
     parts: Vec<PartRow>,
     taken: Option<Uuid>,
+    /// Of a tour taken over: the parts whose photo or note the own tour
+    /// does not know, neither as there nor as deleted.
+    unknown: Vec<Uuid>,
+    /// Of an own message: how many of its files the server lacks.
+    waiting: u32,
 }
 
 impl Carried {
@@ -638,12 +650,18 @@ impl Carried {
             files: Vec::new(),
             parts: Vec::new(),
             taken: None,
+            unknown: Vec::new(),
+            waiting: 0,
         };
         let Some(attachment) = &carried.attachment else {
             return Ok(Some(carried));
         };
         if attachment.role().is_some() {
             carried.files = storage.message_files_of(message.id)?;
+            if owner(storage) == Some(message.sender) {
+                let waiting = carried.files.iter().filter(|file| !file.at_server);
+                carried.waiting = u32::try_from(waiting.count()).unwrap_or(u32::MAX);
+            }
         }
         match attachment {
             Attachment::Route { .. } => {
@@ -652,10 +670,23 @@ impl Carried {
             Attachment::Tour { .. } => {
                 carried.parts = storage.message_parts(message.id)?;
                 carried.taken = taken(storage, message, Storage::track_presence)?;
+                if let (Some(track), Some(me)) = (carried.taken, owner(storage)) {
+                    for part in &carried.parts {
+                        if !storage.media_known(medium_id(me, track, part))? {
+                            carried.unknown.push(part.id);
+                        }
+                    }
+                }
             }
             Attachment::Image { .. } | Attachment::Point { .. } => {}
         }
         Ok(Some(carried))
+    }
+
+    /// How many files of this message the server still lacks; only an own
+    /// message has any.
+    pub(crate) fn files_waiting(&self) -> u32 {
+        self.waiting
     }
 
     /// As the conversation shows it; `on_disk` as for [`state_of`].
@@ -702,6 +733,23 @@ impl Carried {
                 parts,
                 ..
             }) => {
+                // What `take_over` would add or report missing, as it decides.
+                let unknown = |part: &&PartRow| self.unknown.contains(&part.id);
+                let addable = |part: &PartRow| {
+                    let here = |file: &MessageFile| file.held && on_disk.contains(&file.sha256);
+                    let file = files.get(&part.id);
+                    let Some(sent) = read_part(part) else {
+                        return false;
+                    };
+                    let text = sent.data.text.as_deref();
+                    fits(sent.kind, sent.source, file.is_some(), text)
+                        && file.is_none_or(|f| here(f))
+                };
+                let can_add = self.parts.iter().filter(unknown).filter(|p| addable(p));
+                let can_add = u32::try_from(can_add.count()).unwrap_or(u32::MAX);
+                let unknown_parts = u32::try_from(self.unknown.len()).unwrap_or(u32::MAX);
+                let known = self.parts.len();
+                let missing = unknown_parts.saturating_add(parts_to_come(parts, known));
                 let (mut photos, mut notes, mut parts_here) = (0, 0, 0);
                 for part in &self.parts {
                     match serde_json::from_str::<MediaData>(&part.data_json) {
@@ -724,6 +772,8 @@ impl Carried {
                     parts_here,
                     file,
                     taken: self.taken,
+                    missing: self.taken.map_or(0, |_| missing),
+                    can_add,
                 }
             }
         }

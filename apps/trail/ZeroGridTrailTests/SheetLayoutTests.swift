@@ -127,6 +127,32 @@ final class SheetLayoutTests: XCTestCase {
         XCTAssertFalse(model.overTour)
     }
 
+    /// "Öffnen" in a conversation: the tab "Routen" over all else, and the row opens once.
+    func testRevealRouteIsUsedOnce() {
+        let model = SheetModel()
+        model.reveal(route: "r2")
+        XCTAssertEqual(model.tab, .routes)
+        XCTAssertEqual(model.step, .full)
+        XCTAssertTrue(model.overTour)
+        XCTAssertNil(model.takeRevealRoute(among: ["r1"]), "just taken over, the list does not have it yet")
+        XCTAssertEqual(model.takeRevealRoute(among: ["r1", "r2"]), "r2")
+        XCTAssertNil(model.takeRevealRoute(among: ["r1", "r2"]))
+    }
+
+    /// A route that never came to the list does not open its row later, out of the blue.
+    func testRevealRouteIsForgottenElsewhere() {
+        let model = SheetModel()
+        let ways: [(SheetModel) -> Void] = [
+            { $0.tab = .tours }, { $0.open(.routes) }, { $0.openSettings(nil) }, { $0.collapse() },
+            { $0.detent = $0.halfDetent },
+        ]
+        for (index, way) in ways.enumerated() {
+            model.reveal(route: "r1")
+            way(model)
+            XCTAssertNil(model.takeRevealRoute(among: ["r1"]), "way \(index)")
+        }
+    }
+
     func testTripStartedShowsTheTrip() {
         let model = SheetModel()
         model.tripStarted()

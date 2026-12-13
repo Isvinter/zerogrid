@@ -156,11 +156,15 @@ final class AccountController: ObservableObject {
     /// Counts what changed the status; an older reading than the newest is dropped.
     private var reads = 0
 
-    init(core: CoreApp, deviceName: String, sync: SyncController) {
+    /// For the UI tests: shown instead of what the core says.
+    private let standIn: AccountStatus?
+
+    init(core: CoreApp, deviceName: String, sync: SyncController, standIn: AccountStatus? = nil) {
         self.core = core
         self.deviceName = deviceName
         self.sync = sync
-        status = try? core.accountStatus()
+        self.standIn = standIn
+        status = standIn ?? (try? core.accountStatus())
     }
 
     /// The name of the account on this iPhone, for the texts.
@@ -194,6 +198,7 @@ final class AccountController: ObservableObject {
     private func read(
         _ call: @escaping @Sendable (CoreApp) throws -> AccountStatus, then: @escaping @MainActor () -> Void = {}
     ) {
+        guard standIn == nil else { return then() }
         reads += 1
         let number = reads
         let core = core

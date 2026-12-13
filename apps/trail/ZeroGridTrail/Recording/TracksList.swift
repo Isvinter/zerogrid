@@ -27,6 +27,8 @@ final class TracksController: ObservableObject {
     @Published var confirmDelete: MediaItem?
     /// The speech recognition was refused: the hint says where to allow it.
     @Published var blocked: MediaPermission?
+    /// "Zählt in meiner Statistik" as the finger set it, while the core stores it for this tour.
+    @Published private var wantedCounts: (track: String, on: Bool)?
     /// Turns voice notes into text, on the device only.
     var transcriber: Transcribing = SystemTranscriber()
     var permissions: PermissionAsking = SystemPermissions()
@@ -39,16 +41,29 @@ final class TracksController: ObservableObject {
     var onOpen: (() -> Void)?
     /// The tracks or what Base gets of them changed (recorded, renamed, sections, photos, notes, deleted).
     var onChanged: (() -> Void)?
+    /// A tour taken over counts in the statistics now, or no longer.
+    var onCountsChanged: (() -> Void)?
+    /// Stores whether a tour taken over counts in the statistics, and reads what the core
+    /// has then; not on the main thread.
+    var storeCounts: @Sendable (_ id: String, _ on: Bool) -> (stored: Result<Void, Error>, counts: Bool?)
     /// Builds the package of a tour at a path; slow for a long tour, so off the main thread.
     var buildTour: @Sendable (_ id: String, _ path: String, _ utcOffsetMin: Int32) throws -> Void
 
     private let core: CoreApp
     private let overlay: TrackOverlay?
     private var watch: AnyCancellable?
+    /// Keeps the taps on "Zählt in meiner Statistik" in their order.
+    private let countsQueue = DispatchQueue(label: "de.zeibig.zerogrid.trail.counts", qos: .userInitiated)
+    /// Counts those taps: only the answer to the last one ends the waiting.
+    private var countsCalls = 0
 
     init(core: CoreApp, overlay: TrackOverlay?, recordingChanges: AnyPublisher<RecordingInfo, Never>) {
         self.core = core
         self.overlay = overlay
+        storeCounts = { [core] id, on in
+            let stored = Result { try core.setTrackCounts(id: id, counts: on) }
+            return (stored, (try? core.trackDetail(id: id))?.summary.counts)
+        }
         buildTour = { [core] id, path, offset in try core.exportTour(id: id, path: path, utcOffsetMin: offset) }
         // A finished recording is a new track; its sections are no longer chosen.
         watch = recordingChanges.map(\.phase).removeDuplicates().filter { $0 == "idle" }.sink { [weak self] _ in
@@ -60,11 +75,20 @@ final class TracksController: ObservableObject {
 
     func refresh() {
         do {
-            tracks = try core.listTracks().sorted { $0.startedMs > $1.startedMs }
-            onChanged?()
+            try read()
         } catch {
-            message = "Die Tracks konnten nicht gelesen werden: \(describe(error))"
+            message = Self.unreadable(error)
         }
+    }
+
+    /// As `refresh()`, for a page that shows the failure itself.
+    func read() throws {
+        tracks = try core.listTracks().sorted { $0.startedMs > $1.startedMs }
+        onChanged?()
+    }
+
+    static func unreadable(_ error: Error) -> String {
+        "Die Tracks konnten nicht gelesen werden: \(describe(error))"
     }
 
     func open(_ track: TrackSummary) {
@@ -218,6 +242,34 @@ final class TracksController: ObservableObject {
             }
         } catch {
             message = "Der Track konnte nicht umbenannt werden: \(describe(error))"
+        }
+    }
+
+    /// Whether the tour looked at counts in the statistics; at once what the finger wants.
+    var countsInStats: Bool {
+        guard let track = selected?.summary else { return false }
+        if let wanted = wantedCounts, wanted.track == track.id { return wanted.on }
+        return track.counts
+    }
+
+    func setCountsInStats(_ on: Bool) {
+        guard let id = selected?.summary.id else { return }
+        wantedCounts = (id, on)
+        countsCalls += 1
+        let call = countsCalls
+        let store = storeCounts
+        countsQueue.async {
+            let (stored, counts) = store(id, on)
+            DispatchQueue.main.async {
+                if call == self.countsCalls { self.wantedCounts = nil }
+                // What the core says, also after a failure.
+                if let counts, self.selected?.summary.id == id { self.selected?.summary.counts = counts }
+                self.refresh()
+                if case .failure(let error) = stored {
+                    self.message = "Die Einstellung konnte nicht gespeichert werden: \(describe(error))"
+                }
+                self.onCountsChanged?()
+            }
         }
     }
 

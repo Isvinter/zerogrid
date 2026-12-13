@@ -61,15 +61,18 @@ final class RouteHereFlow: ObservableObject {
 
     var hasRoute: Bool { host.hasRoute }
 
-    /// A tap on the map away from search hits; `placed` if it set the first waypoint.
-    func offer(_ at: CLLocationCoordinate2D, placed: Bool = false) {
-        guard !host.isReplacingRoute else { return }
+    /// The card of a place: a tap on the map away from search hits (`placed` if it set the
+    /// first waypoint), a long press, or a place of a message. False: no card shows now.
+    @discardableResult
+    func offer(_ at: CLLocationCoordinate2D, placed: Bool = false) -> Bool {
+        guard !host.isReplacingRoute else { return false }
         run += 1
         busy = false
         message = nil
         point = MapPoint(lat: at.latitude, lon: at.longitude, placed: placed)
         // A placed point is a waypoint already and shows as one.
         onPoint?(placed ? nil : at)
+        return true
     }
 
     func dismiss() {

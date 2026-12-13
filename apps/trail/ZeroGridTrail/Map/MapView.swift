@@ -309,9 +309,25 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
         show(base)
     }
 
+    /// The style as this map shows it now, for another map.
+    func styleURL() throws -> URL {
+        try MapStyle.url(for: base, dark: dark, core: core)
+    }
+
+    /// Gives `style`, of this or another map, the slope and the relief as the sliders stand.
+    func applyLook(to style: MLNStyle) {
+        let slope = style.layer(withIdentifier: "slope") as? MLNRasterStyleLayer
+        slope?.rasterOpacity = NSExpression(forConstantValue: slopeOpacity)
+        applyRelief(to: style)
+    }
+
     /// Follows the slider live, without loading the style again.
     private func applyRelief() {
-        guard dark, let style = mapView.style else { return }
+        if let style = mapView.style { applyRelief(to: style) }
+    }
+
+    private func applyRelief(to style: MLNStyle) {
+        guard dark else { return }
         let visible = reliefStrength > 0
         for id in Self.reliefLayers {
             style.layer(withIdentifier: id)?.isVisible = visible
@@ -364,8 +380,7 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
 
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
         styleLoaded = true
-        applySlopeOpacity()
-        applyRelief()
+        applyLook(to: style)
         tracks.styleLoaded(style)
         route.styleLoaded(style)
         guide.styleLoaded(style)
@@ -374,11 +389,7 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
 
     func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
         searchOverlay.mapWillMove(reason: reason)
-        let gestures: MLNCameraChangeReason = [
-            .gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom,
-            .gestureTilt,
-        ]
-        if !reason.isDisjoint(with: gestures) { onUserMove?() }
+        if reason.isByHand { onUserMove?() }
     }
 
     /// Keeps the position in the middle while guiding.
@@ -416,6 +427,17 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
 
     func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: Error) {
         fail(error)
+    }
+}
+
+extension MLNCameraChangeReason {
+    /// The user moves the map, not the app.
+    var isByHand: Bool {
+        let gestures: MLNCameraChangeReason = [
+            .gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom,
+            .gestureTilt,
+        ]
+        return !isDisjoint(with: gestures)
     }
 }
 

@@ -44,6 +44,12 @@ enum AppStart {
         /// `-messageFakes`: the messages come from an in-memory stand-in (`MessageCalls.fake()`)
         /// with two contacts and one conversation, signed in, without a server.
         var messageFakes = false
+        /// `-messageAttachmentFakes`: as `-messageFakes`, with a second conversation with
+        /// pictures, places, routes and tours.
+        var messageAttachmentFakes = false
+
+        /// `-accountFake`: the page "Konto" shows an account as signed in, without a server.
+        var accountFake = false
 
         init(arguments: [String] = ProcessInfo.processInfo.arguments) {
             guard arguments.contains("-selftest") else { return }
@@ -53,7 +59,9 @@ enum AppStart {
             resetData = arguments.contains("-resetData")
             mediaFakes = arguments.contains("-media-fakes")
             largePhoto = arguments.contains("-largePhoto")
-            messageFakes = arguments.contains("-messageFakes")
+            accountFake = arguments.contains("-accountFake")
+            messageAttachmentFakes = arguments.contains("-messageAttachmentFakes")
+            messageFakes = messageAttachmentFakes || arguments.contains("-messageFakes")
             if let flag = arguments.firstIndex(of: "-pairCode"), flag + 1 < arguments.count {
                 pairCode = arguments[flag + 1]
             }

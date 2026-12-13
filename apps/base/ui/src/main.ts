@@ -779,7 +779,7 @@ function describeToSend(what: Sendable): { title: string; facts: string } | null
   const { name, activity, started_at_ms, stats } = detail.record;
   const parts = detail.media.length;
   const photoCount = detail.media.filter(({ record }) => record.kind === "photo").length;
-  const counts = { photos: photoCount, notes: parts - photoCount, parts, parts_here: parts };
+  const counts = { photos: photoCount, notes: parts - photoCount, parts, parts_here: parts, missing: 0, can_add: 0 };
   const tour = { kind: "tour" as const, name, activity, started_at_ms, stats, ...counts, ...rest };
   return { title: tours.titleOf(what.id) ?? attachmentTitle(tour), facts: attachmentFacts(tour) };
 }

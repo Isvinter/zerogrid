@@ -7,6 +7,8 @@ struct SearchBar: View {
     @ObservedObject var search: SearchController
     @ObservedObject var flow: RouteHereFlow
     @ObservedObject var location: LocationService
+    /// Opens "Senden an …" for the chosen hit.
+    let sendTo: (SendWhat) -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -27,7 +29,7 @@ struct SearchBar: View {
                 }
             }
             if let hit = search.selected {
-                ResultCard(hit: hit, search: search, flow: flow, location: location)
+                ResultCard(hit: hit, search: search, flow: flow, location: location, sendTo: sendTo)
             }
         }
         .padding(10)

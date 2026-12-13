@@ -60,7 +60,12 @@ enum MessageTexts {
            calendar.isDate(date, inSameDayAs: before) {
             return yesterday
         }
-        return format(date, "dd.MM.yyyy", calendar: calendar)
+        return self.date(ms, calendar: calendar)
+    }
+
+    /// "12.03.2026" in the time zone of `calendar`.
+    static func date(_ ms: Int64, calendar: Calendar) -> String {
+        format(date(ms), "dd.MM.yyyy", calendar: calendar)
     }
 
     /// "14:02" in the time zone of `calendar`.
@@ -86,9 +91,10 @@ enum MessageTexts {
     }
 
     /// The first line of the last text, cut after 60 characters (whole
-    /// characters, so an emoji is never split) with "…"; "Du: " before one's own.
+    /// characters, so an emoji is never split) with "…", without a text what the
+    /// message carries; "Du: " before one's own.
     static func preview(_ chat: ChatInfo) -> String {
-        chat.lastFromMe ? you + cut(chat.lastText) : cut(chat.lastText)
+        chat.lastFromMe ? you + last(chat) : last(chat)
     }
 
     /// The time of a conversation in the list: the clock today, else the day label.
@@ -134,7 +140,7 @@ enum MessageTexts {
 
     /// The text of a notice of a new message: "Anna: Bin am Parkplatz".
     static func hint(_ chat: ChatInfo) -> String {
-        "\(name(chat.name)): \(cut(chat.lastText))"
+        "\(name(chat.name)): \(last(chat))"
     }
 
     /// The text of an error of the messages; for any other code the core's own message.
@@ -144,8 +150,19 @@ enum MessageTexts {
         case "message_text": return textError
         case "no_such_contact": return gone
         case "not_signed_in": return signedOut
+        case "attachment_too_large": return tooLarge
+        case "attachment_not_here": return fileMissing
+        case "attachment_damaged": return damaged
+        case "not_a_takeover": return notATakeover
+        case "not_a_picture": return notAPicture
         default: return describe(error)
         }
+    }
+
+    /// What a conversation ends with: the last text or else the word for its attachment.
+    private static func last(_ chat: ChatInfo) -> String {
+        guard chat.lastText.isEmpty, let kind = chat.lastAttachment else { return cut(chat.lastText) }
+        return word(kind)
     }
 
     /// The first line of `text`, cut after `previewMax` characters with "…".

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, afterTakeOver, textGivenBack, offersLoading, found, excerpt, byName, initial } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, textGivenBack, offersLoading, found, excerpt, byName, initial } = await import("../src/messages-logic.ts");
 
 const words = {
   today: "Heute",
@@ -197,32 +197,19 @@ test("coordinates have five digits in the notation of the language", () => {
   assert.equal(coordinates(-0.5, 0, "en"), "-0.50000, 0.00000");
 });
 
-const sentTour = (parts, parts_here) => ({
+const sentTour = (missing, can_add, taken = "x") => ({
   kind: "tour", name: "T", activity: "hike", started_at_ms: null, stats: null,
-  photos: parts_here, notes: 0, parts, parts_here, file: "here", taken: "x",
+  photos: 0, notes: 0, parts: 5, parts_here: 5, file: "here", taken, missing, can_add,
 });
 
-test("what was taken over in full leaves nothing to remember", () => {
-  assert.equal(afterTakeOver(sentTour(3, 3), { missing: 0 }), null);
-  assert.deepEqual(takenState(sentTour(3, 3), undefined), { missing: 0, more: false });
+test("a tour taken over in full lacks nothing", () => {
+  assert.deepEqual(takenState(sentTour(0, 0)), { missing: 0, more: false });
 });
 
-test("missing parts are offered only once more of them are here", () => {
-  const kept = afterTakeOver(sentTour(5, 3), { missing: 2 });
-  assert.deepEqual(takenState(sentTour(5, 3), kept), { missing: 2, more: false });
-  assert.deepEqual(takenState(sentTour(5, 4), kept), { missing: 2, more: true });
-});
-
-test("a part that arrives while taking over is not offered again", () => {
-  // Three were shown as here, the core already took four.
-  const kept = afterTakeOver(sentTour(5, 3), { missing: 1 });
-  assert.deepEqual(takenState(sentTour(5, 4), kept), { missing: 1, more: false });
-  assert.deepEqual(takenState(sentTour(5, 5), kept), { missing: 1, more: true });
-});
-
-test("parts that can never be used are offered once, then no more", () => {
-  const kept = afterTakeOver(sentTour(5, 5), { missing: 2 });
-  assert.deepEqual(takenState(sentTour(5, 5), kept), { missing: 2, more: false });
+test("what is missing is offered only if something can be added", () => {
+  assert.deepEqual(takenState(sentTour(2, 0)), { missing: 2, more: false });
+  assert.deepEqual(takenState(sentTour(2, 1)), { missing: 2, more: true });
+  assert.deepEqual(takenState(sentTour(1, 1)), { missing: 1, more: true });
 });
 
 test("a text not sent stands before what was typed since", () => {
