@@ -995,9 +995,8 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   löschen nur im eigenen Konto (auch auf dessen anderen Geräten), beim anderen bleibt alles, und
   eine abgelehnte („Nicht gesendet“) lässt sich erneut versuchen oder ohne Rückfrage löschen.
   Gelesen ist ein Gespräch, sobald es offen und das Fenster vorn ist; der Lesestand geht an die
-  eigenen anderen Geräte, der Absender sieht ihn nicht. Trail kann dasselbe (siehe
-  [iOS](#ios), „Nachrichten“); seine Anhänge sind gebaut, aber noch nicht am Gerät geprüft. Sky
-  zeigt keine Nachrichten.
+  eigenen anderen Geräte, der Absender sieht ihn nicht. Trail kann dasselbe, auch
+  mit Anhängen (siehe [iOS](#ios), „Nachrichten“). Sky zeigt keine Nachrichten.
 - **Anhänge senden:** Das „+“ neben dem Textfeld sendet ein Bild, einen Punkt von der Karte, eine
   Tour oder eine gespeicherte Route; ein Text im Feld geht mit. **„Senden an …“** gibt es auch an
   der offenen Tour, am großen Foto einer Tour, an der gewählten Route und am Suchtreffer; ein Klick
@@ -1508,7 +1507,7 @@ zeigt nur an.
   hochgezogenem Blatt oben im Blatt), Antippen öffnet das Gespräch. Kein Ton und keine
   Systembenachrichtigung, solange die App geschlossen ist. Gelesen ist ein Gespräch nur, solange es
   offen und die App vorn ist; der Lesestand geht an die anderen Geräte des Kontos.
-- **Anhänge senden** (gebaut, noch nicht am Gerät geprüft): Das „+“ neben dem Feld bietet „Kamera“,
+- **Anhänge senden:** Das „+“ neben dem Feld bietet „Kamera“,
   „Bilder …“ (höchstens 10 auf einmal), „Mein Standort“, „Punkt von der Karte“, „Tour …“ und
   „Route …“. Bilder zeigt Trail vor dem Senden noch einmal; jedes wird eine eigene Nachricht, der
   Text im Feld geht mit dem ersten mit. Ein Bild aus der Kamera landet weder in „Fotos“ noch in einer

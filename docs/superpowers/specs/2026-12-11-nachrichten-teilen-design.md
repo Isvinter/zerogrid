@@ -493,7 +493,7 @@ Was beim Bauen der Anhänge (Server, Kern, Base) anders oder genauer entschieden
 
 Was beim Bauen der Anhänge in Trail anders oder genauer entschieden wurde als oben (Plan
 `docs/superpowers/plans/2026-12-13-nachrichten-meilenstein-3b-anhaenge-trail.md`, Mockup
-`design/mockups/trail-attachments.html`). Gebaut, aber noch nicht gemerged und nicht am Gerät geprüft:
+`design/mockups/trail-attachments.html`). Am Gerät geprüft am 2026-12-13:
 
 1. „Ansehen“ und „Punkt wählen“ haben eine eigene Kartenseite. Hauptkarte, geplante Route,
    Aufzeichnung und Führung bleiben unberührt.
@@ -535,10 +535,15 @@ Was beim Bauen der Anhänge in Trail anders oder genauer entschieden wurde als o
 15. Das Zeichen von „Senden an …“ ist eine einfache Sprechblase (`bubble.left`) statt der mit Pfeil im
     Mockup; Apples Zeichen mit Pfeil ist vermutlich seiner Nachrichten-App vorbehalten.
 16. Für die UI-Tests gibt es `-messageAttachmentFakes` und `-accountFake`.
+17. **Aus dem Gerätetest:** Beim Wählen eines Punkts wählt auch ein Tipp auf die Karte die Stelle. Der
+    Ausschnitt einer Tour richtet sich nach ihrer Linie; Fotos weit daneben zählen nur, wenn es keine
+    Linie gibt.
 
 ## Offene Punkte für später
 
 - Gruppen; „für alle löschen“; Weckruf für Android.
+- In der Liste „Tour …“ beim Senden zeigen, wie viele Fotos, Textnotizen und Sprachnotizen eine Tour
+  hat (Wunsch aus dem Gerätetest von 3b).
 - Packlisten-Module als Vorlage senden (Format ist in `2026-12-11-packlisten-design.md` vorgedacht).
 - Konten aus den Apps anlegen; ein einfacher Weg, einem neuen Nutzer VPN und Konto zu geben.
 - Vergleich von Statistiken zwischen Personen.
