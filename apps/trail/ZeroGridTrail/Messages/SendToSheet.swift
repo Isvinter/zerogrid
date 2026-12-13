@@ -7,7 +7,13 @@ struct SendToSheet: View {
     private let close: () -> Void
 
     /// How long "An Anna gesendet" stays before the sheet closes.
-    private static let sentShown: UInt64 = 1_200_000_000
+    private static var sentShown: UInt64 {
+        #if DEBUG
+        // The UI tests look only now and then.
+        if ProcessInfo.processInfo.arguments.contains("-selftest") { return 4_000_000_000 }
+        #endif
+        return 1_200_000_000
+    }
 
     init(controller: @autoclosure @escaping () -> SendToController, close: @escaping () -> Void) {
         _controller = StateObject(wrappedValue: controller())
@@ -30,7 +36,7 @@ struct SendToSheet: View {
             .accessibilityIdentifier("send-to")
             .navigationTitle(MessageTexts.sendTo)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar }
+            .toolbar { toolbarItems }
         }
         .interactiveDismissDisabled(sending)
         .task { controller.load() }
@@ -42,7 +48,7 @@ struct SendToSheet: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+    @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
         if case .sent(_, let leftOut) = controller.phase {
             if leftOut > 0 {
                 ToolbarItem(placement: .confirmationAction) {
@@ -194,31 +200,45 @@ private struct SentPage: View {
     let leftOut: UInt32
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: ZG.Space.s3) {
-                SendWhatRow(what: what)
-                    .padding(ZG.Space.s3)
-                    .background(ZG.Color.surface, in: RoundedRectangle(cornerRadius: 10))
-                    .padding(.bottom, ZG.Space.s4)
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 56))
-                    .foregroundStyle(ZG.Color.accent)
-                    .accessibilityHidden(true)
-                Text(verbatim: MessageTexts.sentTo(name))
-                    .font(.headline)
-                    .foregroundStyle(ZG.Color.text)
-                    .accessibilityIdentifier("send-to-sent")
-                if let note = MessageTexts.leftOut(leftOut) {
-                    Text(note)
-                        .font(.callout)
-                        .foregroundStyle(ZG.Color.muted)
-                        .accessibilityIdentifier("send-to-left-out")
+        // In the middle of the page; with large type it scrolls.
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: 0) {
+                    SendWhatRow(what: what)
+                        .padding(ZG.Space.s3)
+                        .background(ZG.Color.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(ZG.Color.line, lineWidth: 1))
+                    Spacer(minLength: ZG.Space.s4)
+                    message
+                    Spacer(minLength: ZG.Space.s4)
                 }
+                .padding(ZG.Space.s4)
+                .frame(maxWidth: .infinity, minHeight: page.size.height)
             }
-            .multilineTextAlignment(.center)
-            .padding(ZG.Space.s4)
-            .frame(maxWidth: .infinity)
         }
+    }
+
+    private var message: some View {
+        VStack(spacing: ZG.Space.s3) {
+            Image(systemName: "checkmark")
+                .font(.title2)
+                .foregroundStyle(ZG.Color.accent)
+                .frame(width: 56, height: 56)
+                .background(ZG.Color.selected, in: Circle())
+                .accessibilityHidden(true)
+            Text(verbatim: MessageTexts.sentTo(name))
+                .font(.headline)
+                .foregroundStyle(ZG.Color.text)
+                .accessibilityIdentifier("send-to-sent")
+            if let note = MessageTexts.leftOut(leftOut) {
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(ZG.Color.muted)
+                    .accessibilityIdentifier("send-to-left-out")
+            }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

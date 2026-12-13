@@ -138,8 +138,9 @@ private struct RootView: View {
             let haptics = SystemHaptics()
             // A finger held on the map offers the place, in both modes; not while the search is in use.
             map.route.onLongPress = { [weak search, weak routeHere] at in
-                guard search?.inUse != true, routeHere?.offer(at) == true else { return }
+                guard search?.inUse != true, routeHere?.offer(at) == true else { return false }
                 haptics.turn()
+                return true
             }
             let recording = RecordingController(
                 core: start.host.core, location: location, changes: start.host.recordingChanges, overlay: map.tracks)

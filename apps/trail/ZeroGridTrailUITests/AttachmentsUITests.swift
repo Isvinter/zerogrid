@@ -225,7 +225,7 @@ final class AttachmentsUITests: XCTestCase {
         send.tap()
         let sent = app.staticTexts["An Kim gesendet"]
         XCTAssertTrue(sent.waitForExistence(timeout: 5))
-        XCTAssertTrue(sent.waitForNonExistence(timeout: 5), "closes by itself")
+        XCTAssertTrue(sent.waitForNonExistence(timeout: 10), "closes by itself")
     }
 
     /// A finger held on the map offers the place and sets no waypoint, in both modes; the
@@ -238,7 +238,10 @@ final class AttachmentsUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["point-title"].label, "Punkt auf der Karte")
         XCTAssertEqual(sendTo.label, "Punkt senden an …")
         sendTo.tap()
-        XCTAssertTrue(app.staticTexts["Kartenpunkt"].waitForExistence(timeout: 5))
+        // One element for the sign, the name and the facts.
+        let what = app.descendants(matching: .any)["send-to-what"].firstMatch
+        XCTAssertTrue(what.waitForExistence(timeout: 5))
+        XCTAssertTrue(what.label.contains("Kartenpunkt"), what.label)
         XCTAssertFalse(app.switches["send-to-media"].exists, "only for tours")
         sendToKim(app)
         app.waitForStatus("no waypoint from the finger") { $0.int("waypoints") == 0 }
@@ -249,6 +252,24 @@ final class AttachmentsUITests: XCTestCase {
         app.waitForStatus("sections") { $0.values["mode"] == "sections" }
         app.place(0.5, 0.45).press(forDuration: 1)
         XCTAssertTrue(sendTo.waitForExistence(timeout: 5), "also in the other mode")
+    }
+
+    /// With the search open a held finger offers nothing and sets nothing.
+    func testHoldingTheMapDuringTheSearch() {
+        let app = XCUIApplication.planning(arguments: ["-messageFakes"])
+        app.textFields["search-field"].tap()
+        let close = app.buttons["search-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        // Between the choices below the field and the keyboard.
+        app.place(0.5, 0.5).press(forDuration: 1)
+        XCTAssertFalse(app.buttons["point-send-to"].waitForExistence(timeout: 2))
+        XCTAssertTrue(close.exists, "the search is still open")
+        app.waitForStatus("no waypoint") { $0.int("waypoints") == 0 }
+
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        app.place(0.5, 0.5).press(forDuration: 1)
+        XCTAssertTrue(app.buttons["point-send-to"].waitForExistence(timeout: 5), "offered again")
     }
 
     func testSendsARoute() {
@@ -307,11 +328,6 @@ private extension XCUIApplication {
         let entry = buttons["messages-plus-\(id)"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "messages-plus-\(id)", file: file, line: line)
         entry.tap()
-    }
-
-    /// Flips a toggle of a list at its right end: its label does nothing.
-    func flip(_ toggle: XCUIElement) {
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
     /// Scrolls towards the beginning of the conversation until `element` can be tapped.

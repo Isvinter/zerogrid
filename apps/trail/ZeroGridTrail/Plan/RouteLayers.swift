@@ -53,13 +53,13 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
 
     /// Holding a finger still on the map offers the place; off without `onLongPress`.
     private let press = UILongPressGestureRecognizer()
-    /// The finger on the map was held: lifting it is no tap.
-    private var pressed = false
+    private var finger = HeldFinger()
 
     /// A tap on the map, away from the waypoints.
     var onTap: ((CLLocationCoordinate2D) -> Void)?
-    /// A finger held on the map, away from the waypoints, whatever a tap does there.
-    var onLongPress: ((CLLocationCoordinate2D) -> Void)? {
+    /// A finger held on the map, away from the waypoints, whatever a tap does there. False
+    /// if nothing came of it: lifting the finger then still is a tap.
+    var onLongPress: ((CLLocationCoordinate2D) -> Bool)? {
         didSet { press.isEnabled = onLongPress != nil }
     }
     /// A tap on the line of a leg, with its index; only while `choosesLegs`.
@@ -285,13 +285,13 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
 
     /// Once, while the finger is still down.
     @objc private func held() {
-        guard press.state == .began else { return }
-        pressed = true
-        onLongPress?(mapView.convert(press.location(in: mapView), toCoordinateFrom: mapView))
+        guard press.state == .began, let onLongPress else { return }
+        let at = mapView.convert(press.location(in: mapView), toCoordinateFrom: mapView)
+        finger.held(taken: onLongPress(at))
     }
 
     @objc private func tapped() {
-        guard tap.state == .ended, !pressed else { return }
+        guard tap.state == .ended, finger.liftIsTap else { return }
         let point = tap.location(in: mapView)
         let at = mapView.convert(point, toCoordinateFrom: mapView)
         // Where the map is now: it may move before the tap counts.
@@ -388,7 +388,7 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
             if current is WaypointView { return false }
             view = current.superview
         }
-        if gestureRecognizer === tap { pressed = false }
+        if gestureRecognizer === tap { finger.down() }
         // Held right after a tap, the finger zooms the map (its quick zoom).
         if gestureRecognizer === press { return pendingTaps.isEmpty }
         return true

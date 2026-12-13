@@ -40,25 +40,29 @@ struct AttachmentContent: View {
     }
 }
 
-/// The SF Symbols of attachments.
+/// The SF Symbols of attachments, of messages and of what is about to be sent.
 enum AttachmentSymbol {
+    private static let image = "photo"
+    private static let point = "mappin.and.ellipse"
+    private static let route = "arrow.triangle.turn.up.right.diamond"
+    private static let tour = "figure.walk"
+
     static func name(_ attachment: AttachmentInfo?) -> String {
         switch attachment {
-        case .image: return "photo"
-        case .point: return "mappin.and.ellipse"
-        case .route: return "arrow.triangle.turn.up.right.diamond"
-        case .tour: return "figure.walk"
+        case .image: return image
+        case .point: return point
+        case .route: return route
+        case .tour: return tour
         case .unknown, nil: return "doc"
         }
     }
 
-    /// The same signs for what is about to be sent.
     static func name(_ attachment: MessageAttachment) -> String {
         switch attachment {
-        case .picture: return "photo"
-        case .point: return "mappin.and.ellipse"
-        case .route: return "arrow.triangle.turn.up.right.diamond"
-        case .tour: return "figure.walk"
+        case .picture: return image
+        case .point: return point
+        case .route: return route
+        case .tour: return tour
         }
     }
 }
