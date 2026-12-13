@@ -13,12 +13,14 @@ Testers; unten steht weiter `alex` dafür. `kim` lief im Simulator, gesteuert vo
 Wegwerf-UI-Test (anmelden, Befehlsliste abarbeiten, Bildschirm und Elementbaum ablegen), der nicht
 Teil des Branchs ist. Im Simulator liegt keine Region: Karten erscheinen dort ohne Hintergrund.
 
-**Zusammenfassung (vorläufig):** Der unter Linux geschriebene Swift-Code baute beim ersten
-Versuch ohne einen Übersetzungsfehler, auch `PictureFile.swift` gegen das echte ImageIO und alle
-nur auf Schreibweise geprüften Seiten. Keine Stelle aus „Worauf der erste Build am ehesten stößt“
-brauchte eine Änderung. Zwei UI-Tests fanden die Karte eines Punkts nicht (Kennung, nicht App);
-am Gerät fiel auf, dass ein Tipp auf die Karte beim Wählen eines Punkts nichts tat. Beides
-korrigiert.
+**Zusammenfassung:** Der unter Linux geschriebene Swift-Code baute beim ersten Versuch ohne
+einen Übersetzungsfehler, auch `PictureFile.swift` gegen das echte ImageIO und alle nur auf
+Schreibweise geprüften Seiten. Keine Stelle aus „Worauf der erste Build am ehesten stößt“
+brauchte eine Änderung. Vier Korrekturen: eine Kennung in zwei UI-Tests (nicht die App), ein Tipp
+auf die Karte wählt jetzt den Punkt, der Ausschnitt einer Tour richtet sich nach ihrer Linie, und
+ein groß geöffnetes Bild schaltet das helle Aussehen nicht mehr auf dunkel. Von der Prüfliste
+bestanden 1–3, 5–12, 14–30 und 33; 13 teilweise (ohne Haltepunkt); nicht geprüft 4, 31 und 32.
+Ein Wunsch für später: Fotos und Notizen in der Liste „Tour …“.
 
 ## Build und Tests am Mac
 
@@ -90,7 +92,7 @@ korrigiert.
 ### Bilder
 
 3. **Ein Bild quer, eines hoch, eines aus der Kamera.** Bestanden.
-4. **Zurück.** Offen.
+4. **Zurück.** Nicht geprüft (ein Bild von `kim` an `alex`; Bilder von `alex` an `kim` und aus Base liefen in Schritt 3).
 5. **Das Kamerabild bleibt im Gespräch.** Bestanden.
 6. **Mehrere Bilder.** Bestanden.
 7. **Kein Aufnahmeort im verkleinerten Bild.** Bestanden.
@@ -152,22 +154,25 @@ korrigiert.
     die Nachricht gleich danach „Bei mir löschen“ (beim ersten Versuch zu langsam, darum zweimal
     gesendet). Bei `kim` kommen beide an; die gelöschte übernimmt `kim`: „✓ Übernommen“ ohne
     „… fehlen noch“, die Notiz ist da, „Übernommen von alex“.
-23. **Direkt an ein Base ohne Konto.** Offen.
+23. **Direkt an ein Base ohne Konto.** Bestanden.
 
 ### Karte und Punkte
 
 24. **Punkt von der Karte.** Bestanden nach der Korrektur. Fund im ersten Durchgang: Ein Tipp auf die Karte setzte keinen Punkt; die Nadel blieb in
     der Mitte, und nur Verschieben wählte die Stelle. Funktioniert, ist aber ungewohnt. Korrigiert
     (Korrekturen, 2); danach am iPhone geprüft: Ein Tipp wählt die Stelle.
-25. **Mein Standort.** Offen.
-26. **Der Ausschnitt beim Ansehen.** Offen.
-27. **Langer Druck auf die Hauptkarte.** Offen.
-28. **Langer Druck während der Suche.** Offen.
-29. **„Senden an …“ überall.** Offen.
+25. **Mein Standort.** Bestanden.
+26. **Der Ausschnitt beim Ansehen.** Bestanden.
+27. **Langer Druck auf die Hauptkarte.** Bestanden.
+28. **Langer Druck während der Suche.** Bestanden.
+29. **„Senden an …“ überall.** Bestanden.
 
 ### Daneben
 
-30. **Während einer Aufzeichnung und einer Führung.** Offen.
-31. **Konto weg bei offener Kartenseite.** Offen.
-32. **Kleines iPhone.** Offen.
-33. **Hell und dunkel, in ganz Trail und in Sky.** Offen.
+30. **Während einer Aufzeichnung und einer Führung.** Bestanden.
+31. **Konto weg bei offener Kartenseite.** Nicht geprüft (braucht eine zweite Base mit `kim`). Die
+    Logik ist in `MessagesControllerTests` abgedeckt (`testAWishEndsWithTheAccount`,
+    `testSignedOutShowsNothing` und die Fälle aus `7bf03bc`); offen bleibt nur, ob SwiftUI die
+    offene Kartenseite dabei sauber schließt.
+32. **Kleines iPhone.** Nicht geprüft.
+33. **Hell und dunkel, in ganz Trail und in Sky.** Bestanden.
