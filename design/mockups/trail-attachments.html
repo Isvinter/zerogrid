@@ -1,0 +1,636 @@
+<!doctype html>
+<!--
+  Mockup of message attachments in ZeroGrid Trail (iPhone, messages milestone 3b). Static, offline,
+  no build step, built like trail-messages.html: every frame is drawn twice (light, dark = OLED)
+  from one description. "#a1" (the id of a frame) shows that frame alone.
+  Colours, radii and font sizes come from design/tokens.json and the Swift views of Trail
+  (ZGButtonStyle 44 pt, compact 36 pt; bubble radius 18; picture box within 260 x 260 pt).
+  Words: MessageTexts.swift and AttachmentTexts.swift. Pictures, places and names are invented.
+  The font here is not SF Pro (not available offline); widths differ by a few per cent.
+-->
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mockup: Anhänge – ZeroGrid Trail</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 32px 40px 48px; background: #cfd4cf; color: #1c2420;
+        font-family: -apple-system, "SF Pro Text", "Helvetica Neue", "Liberation Sans", Arial, sans-serif;
+      }
+      header.intro { max-width: 1700px; margin-bottom: 16px; }
+      header.intro h1 { margin: 0 0 4px; font-size: 26px; }
+      header.intro p { margin: 0; font-size: 14px; color: #4a554f; max-width: 1100px; line-height: 1.4; }
+      main { display: flex; flex-wrap: wrap; gap: 28px 56px; }
+      section.row { display: flex; flex-direction: column; gap: 10px; }
+      section.row > h2 { margin: 0; font-size: 20px; font-weight: 700; }
+      section.row > p.why { margin: -6px 0 2px; font-size: 13px; color: #4a554f; max-width: 820px; }
+      .pair { display: flex; gap: 36px; }
+      figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+      figcaption { font-size: 13px; color: #4a554f; }
+      .measure { font-size: 12px; color: #4a554f; max-width: 820px; font-family: monospace; }
+
+      /* ---- the phone ---- */
+      .phone {
+        position: relative; width: 390px; height: 844px; border-radius: 54px; overflow: hidden;
+        box-shadow: 0 0 0 10px #101312, 0 0 0 11px #3b403d, 0 18px 40px rgba(0,0,0,.35);
+        font-size: 17px; color: var(--text); background: var(--ground);
+      }
+      .phone.light {
+        --ground:#e3e8e4; --surface:#ffffff; --tile:#dde4df; --tileBorder:#94a299; --text:#1c2420;
+        --muted:#4f5b54; --line:#94a299; --accent:#1c7049; --onAccent:#ffffff; --selected:#dff1e8;
+        --danger:#b3261e; --panel:rgba(249,250,249,.84); --panelEdge:#94a299; --ink:#000;
+        --kbd:#d1d4d9; --kbdKey:#ffffff; --dim:rgba(0,0,0,.28); --rec:#d91c61;
+        --m-bg:#e7ecdc; --m-forest:#cadcb8; --m-water:#b4d3e4; --m-contour:rgba(120,105,70,.20);
+        --m-road:#ffffff; --m-case:#c9cdc1; --m-path:#a8735c; --m-label:#5d665e;
+      }
+      .phone.light { --hike:#c62828; }
+      .phone.dark { --hike:#cf4747; }
+      .phone.dark {
+        --ground:#000000; --surface:#000000; --tile:#000000; --tileBorder:#2c3a38; --text:#ffffff;
+        --muted:#c8c8c8; --line:#3a3a3a; --accent:#7fd1a6; --onAccent:#0b1113; --selected:#0f2a22;
+        --danger:#ff7a70; --panel:#000000; --panelEdge:#3a3a3a; --ink:#fff;
+        --kbd:#1c1c1e; --kbdKey:#3a3a3c; --dim:rgba(0,0,0,.55); --rec:#d91c61;
+        --m-bg:#111513; --m-forest:#16211a; --m-water:#12222b; --m-contour:rgba(255,255,255,.06);
+        --m-road:#30363a; --m-case:#1b1f1d; --m-path:#7a5a4c; --m-label:#8a948d;
+      }
+      .abs { position: absolute; }
+      .map { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .island { position: absolute; top: 11px; left: 132px; width: 126px; height: 37px; border-radius: 20px; background: #000; z-index: 50; }
+      .status {
+        position: absolute; top: 0; left: 0; right: 0; height: 54px; z-index: 40; color: var(--ink);
+        display: flex; align-items: center; justify-content: space-between; padding: 6px 34px 0 52px;
+        font-size: 17px; font-weight: 600;
+      }
+      .status .icons { display: flex; gap: 6px; align-items: center; }
+      .home { position: absolute; bottom: 8px; left: 128px; width: 134px; height: 5px; border-radius: 3px; background: var(--ink); z-index: 60; }
+      .panel { background: var(--panel); border: 1px solid var(--panelEdge); }
+      .light .panel { -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); box-shadow: 0 1px 4px rgba(0,0,0,.10); }
+      svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+      /* search bar: .padding() 16, inner padding 10, radius 12 */
+      .search {
+        position: absolute; top: 54px; left: 16px; right: 16px; z-index: 10; border-radius: 12px;
+        padding: 10px; display: flex; gap: 8px; align-items: center; min-height: 44px;
+      }
+      .search svg { color: var(--muted); width: 20px; height: 20px; }
+      .search span { color: var(--muted); }
+      /* Notice under the search bar (VStack spacing 8) */
+      .notice {
+        position: absolute; top: 116px; left: 16px; right: 16px; z-index: 10; border-radius: 12px;
+        padding: 12px; font-size: 16px; line-height: 21px; color: var(--text);
+      }
+
+      /* right column: 48 pt circles, spacing 12, 12 from the edge, collapsed sheet + 10 */
+      .side { position: absolute; right: 12px; bottom: 176px; display: flex; flex-direction: column; gap: 12px; z-index: 10; }
+      .round { position: relative; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--text); }
+      .round svg { width: 25px; height: 25px; }
+      .badge {
+        position: absolute; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+        background: var(--accent); color: var(--onAccent); font-size: 12px; font-weight: 700;
+        line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+      }
+      .round .badge { top: -4px; right: -5px; box-shadow: 0 0 0 2px var(--ground); }
+      .light .round .badge { box-shadow: 0 0 0 2px #fff; }
+
+      /* the sheet */
+      .sheet {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface);
+        border-radius: 20px 20px 0 0; padding: 22px 12px 0; display: flex; flex-direction: column; gap: 10px;
+      }
+      .light .sheet { box-shadow: 0 -2px 14px rgba(0,0,0,.12); }
+      .dark .sheet { border: 1px solid var(--line); border-bottom: 0; }
+      .grabber { position: absolute; top: 6px; left: 177px; width: 36px; height: 5px; border-radius: 3px; background: var(--line); }
+      .dark .grabber { background: #5a5a5a; }
+      .summary { display: flex; flex-direction: column; gap: 8px; }
+      .totals { min-height: 44px; display: flex; align-items: center; font-size: 16px; white-space: nowrap; }
+      .planbar { display: flex; gap: 8px; align-items: center; }
+      .tilebtn {
+        display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 12px;
+        border-radius: 10px; background: var(--tile); border: 1px solid var(--tileBorder); font-size: 17px; color: var(--text);
+      }
+      .tilebtn .dot { width: 10px; height: 10px; border-radius: 50%; background: #c0392b; }
+      .tilebtn svg { width: 13px; height: 13px; }
+      .rec { color: var(--rec); font-weight: 600; }
+
+      /* SegmentedBar: padding 2, spacing 2, segments min 32 high, 13 pt */
+      .seg { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--tile); border: 1px solid var(--tileBorder); }
+      .seg > div { position: relative; flex: 1 1 0; min-width: 0; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+      .seg > div > span {
+        display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+        font-size: 13px; color: var(--muted); text-align: center;
+      }
+      .seg > div.on { background: var(--selected); }
+      .seg > div.on > span { color: var(--accent); font-weight: 600; }
+      .seg .badge { top: -6px; right: -3px; min-width: 18px; height: 18px; line-height: 18px; font-size: 11px; padding: 0 5px; box-shadow: 0 0 0 2px var(--surface); z-index: 2; }
+      .rows { margin: 0 -12px; }
+      .rowitem { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+      .rowitem b { font-weight: 600; font-size: 17px; }
+      .rowitem small { color: var(--muted); font-size: 13px; }
+
+      /* a page over the sheet (iOS .sheet, large) */
+      .dimmer { position: absolute; inset: 0; background: var(--dim); z-index: 30; }
+      .page {
+        position: absolute; top: 64px; left: 0; right: 0; bottom: 0; z-index: 35; background: var(--surface);
+        border-radius: 12px 12px 0 0; display: flex; flex-direction: column; overflow: hidden;
+      }
+      .dark .page { border: 1px solid var(--line); border-bottom: 0; }
+      .page .grabber { top: 5px; }
+      .navbar { position: relative; height: 52px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 0; color: var(--accent); }
+      .navbar .t { position: absolute; left: 0; right: 0; top: 8px; bottom: 0; display: flex; align-items: center; justify-content: center; font-weight: 600; color: var(--text); pointer-events: none; }
+      .navbar .act { display: flex; align-items: center; gap: 5px; }
+      .navbar .act svg { width: 22px; height: 22px; }
+      .navbar .done { font-weight: 600; }
+      .largetitle { font-size: 34px; font-weight: 700; padding: 2px 16px 8px; letter-spacing: .2px; }
+      .conv { display: flex; gap: 12px; align-items: center; padding: 10px 16px; }
+      .conv + .conv .convtext, .conv .convtext { border-bottom: 1px solid var(--line); }
+      .avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--selected); color: var(--accent); font-weight: 700; font-size: 18px; }
+      .convtext { flex: 1; min-width: 0; padding: 4px 0 12px; display: flex; flex-direction: column; gap: 3px; }
+      .line1, .line2 { display: flex; align-items: center; gap: 8px; }
+      .line1 .name { flex: 1; font-size: 17px; font-weight: 600; }
+      .line1 .time { font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .line2 .prev { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .line2 .badge { position: static; }
+      .conv.unread .name { font-weight: 800; }
+      .conv.unread .prev { color: var(--text); }
+      .conv.unread .time { color: var(--accent); font-weight: 600; }
+
+      /* the conversation */
+      .thread { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 12px 8px; gap: 3px; }
+      .day { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; font-weight: 600; margin: 8px 0 4px; }
+      .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+      .msg { max-width: 76%; padding: 7px 12px; border-radius: 18px; font-size: 16px; line-height: 21px; }
+      .msg.them { align-self: flex-start; background: var(--tile); border: 1px solid var(--tileBorder); color: var(--text); border-bottom-left-radius: 6px; }
+      .msg.me { align-self: flex-end; background: var(--accent); color: var(--onAccent); border-bottom-right-radius: 6px; }
+      .meta { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 4px; margin: 0 4px 5px; font-variant-numeric: tabular-nums; }
+      .meta.r { align-self: flex-end; }
+      .meta.l { align-self: flex-start; }
+      .meta svg { width: 12px; height: 12px; stroke-width: 2.2; }
+      .msg.failed { background: var(--selected); color: var(--text); border: 1px dashed var(--danger); }
+      .failrow { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin: 0 2px 5px; }
+      .failrow .why { font-size: 12px; color: var(--danger); font-weight: 600; display: flex; gap: 4px; align-items: center; }
+      .failrow .why svg { width: 14px; height: 14px; }
+      .btns { display: flex; gap: 6px; }
+      .zgbtn {
+        display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 12px;
+        font-size: 13px; font-weight: 600; background: var(--tile); border: 1px solid var(--line); color: var(--text);
+      }
+      .zgbtn.danger { color: var(--danger); }
+      .zgbtn.primary { background: var(--accent); border-color: var(--accent); color: var(--onAccent); font-size: 15px; min-height: 36px; }
+      .composer { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+      .field { flex: 1; min-height: 36px; border-radius: 18px; padding: 0 14px; display: flex; align-items: center; background: var(--tile); border: 1px solid var(--line); color: var(--muted); font-size: 16px; }
+      .kbd { flex: none; height: 291px; background: var(--kbd); display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+      .kbd div { display: grid; grid-template-columns: repeat(10, 31px); gap: 6px 6px; }
+      .kbd i { display: block; height: 40px; border-radius: 5px; background: var(--kbdKey); opacity: .9; }
+      .kbd p { margin: 10px 0 0; text-align: center; }
+      /* ---- attachments (milestone 3b) ---- */
+      .phone.light { --cell:#ffffff; --menu:rgba(250,250,250,.97); --toggleOff:#94a299; }
+      .phone.dark { --cell:#141615; --menu:#242625; --toggleOff:#39393d; }
+      .thread { padding-bottom: 6px; }
+      .msg { font-size: 17px; line-height: 22px; border-radius: 18px !important; max-width: 310px; }
+      .msg.att { padding: 4px; }
+      .msg.att .txt { padding: 6px 8px 4px; }
+      .img { display: block; border-radius: 14px; overflow: hidden; background: var(--surface); }
+      .img svg.scene { display: block; width: 100%; height: 100%; }
+      .img.wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 15px; line-height: 20px; text-align: center; padding: 6px; }
+      .img.wait .btn { margin-top: 4px; }
+      /* point, route, tour: a card of its own in the bubble, so it reads the same on both sides */
+      .card { width: 296px; border-radius: 14px; background: var(--surface); color: var(--text); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .card .head { display: flex; gap: 10px; align-items: center; }
+      .sign { flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--selected); color: var(--accent); }
+      .sign svg { width: 22px; height: 22px; }
+      .ttl { font-size: 17px; line-height: 21px; font-weight: 600; }
+      .fct { font-size: 13px; line-height: 17px; color: var(--muted); margin-top: 2px; }
+      .state { font-size: 13px; line-height: 17px; color: var(--muted); display: flex; gap: 5px; align-items: flex-start; }
+      .state svg { width: 15px; height: 15px; margin-top: 1px; }
+      .state.ok { color: var(--accent); font-weight: 600; }
+      .state.bad { color: var(--danger); font-weight: 600; }
+      .flow { display: flex; flex-wrap: wrap; gap: 8px; }
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 16px; border-radius: 12px;
+        font-size: 15px; font-weight: 600; background: var(--tile); border: 1px solid var(--line); color: var(--text); white-space: nowrap;
+      }
+      .btn svg { width: 19px; height: 19px; }
+      .btn.p { background: var(--accent); border-color: var(--accent); color: var(--onAccent); }
+      .btn.d { color: var(--danger); }
+      .btn.w { width: 100%; }
+      .btn.big { min-height: 56px; }
+      .btn.c { min-height: 36px; padding: 0 12px; font-size: 13px; }
+      .btn.off { opacity: .4; }
+      .meta { font-size: 11px; line-height: 14px; max-width: 310px; }
+      .composer { align-items: flex-end; padding-bottom: 8px; }
+      .composer.end { padding-bottom: 34px; }
+      .composer .field { min-height: 44px; font-size: 17px; }
+      .composer .field.full { color: var(--text); padding: 8px 14px; line-height: 22px; }
+      .plus { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); background: var(--tile); border: 1px solid var(--line); }
+      .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; opacity: .7; flex: none; }
+      .menu { position: absolute; left: 12px; z-index: 45; width: 252px; border-radius: 13px; overflow: hidden; background: var(--menu); color: var(--text); box-shadow: 0 8px 40px rgba(0,0,0,.28), 0 0 0 .5px var(--line); }
+      .menu div { height: 46px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+      .menu div:last-child { border: 0; }
+      .menu svg { width: 21px; height: 21px; }
+      /* pages */
+      .page.g { background: var(--ground); }
+      .body { flex: 1; min-height: 0; overflow: hidden; padding: 8px 16px; display: flex; flex-direction: column; gap: 14px; }
+      .grp { background: var(--cell); border-radius: 12px; overflow: hidden; flex: none; }
+      .grp { box-shadow: inset 0 0 0 1px var(--line); }
+      .grp > .r { min-height: 44px; padding: 8px 16px; display: flex; align-items: center; gap: 12px; position: relative; }
+      .grp > .r + .r::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); }
+      .r .grow { flex: 1; min-width: 0; }
+      .r .tick { color: var(--accent); width: 22px; height: 22px; stroke-width: 2.6; }
+      .foot { font-size: 13px; line-height: 18px; color: var(--muted); padding: 0 16px; margin-top: -8px; }
+      .toggle { flex: none; width: 51px; height: 31px; border-radius: 16px; background: var(--toggleOff); position: relative; }
+      .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,.2); }
+      .toggle.on { background: var(--accent); }
+      .toggle.on::after { left: 22px; }
+      .bar { flex: none; padding: 10px 16px 34px; border-top: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+      .note { font-size: 15px; line-height: 20px; color: var(--muted); }
+      .note.bad { color: var(--danger); display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+      .note.bad svg { width: 15px; height: 15px; color: var(--muted); margin-top: 3px; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      .grid > * { aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--tile); display: grid; place-items: center; color: var(--muted); }
+      .grid > .bad { border: 1px solid var(--line); background: var(--cell); }
+      .meta.up { margin-top: -5px; }
+      .grid svg.scene { width: 100%; height: 100%; }
+      .sfield { min-height: 44px; border-radius: 10px; background: var(--cell); border: 1px solid var(--line); color: var(--muted); display: flex; gap: 8px; align-items: center; padding: 0 12px; flex: none; }
+      .sfield svg { width: 19px; height: 19px; }
+      .center { flex: 1; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 0 24px; }
+      /* over the map */
+      .over { position: absolute; left: 16px; right: 16px; z-index: 10; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+      .over.top { top: 58px; padding-top: 4px; gap: 2px; }
+      .over.bottom { bottom: 34px; }
+      .back { color: var(--accent); min-height: 44px; display: inline-flex; align-items: center; gap: 4px; font-size: 17px; }
+      .back svg { width: 22px; height: 22px; margin-left: -6px; }
+      .sub { font-size: 13px; line-height: 18px; color: var(--muted); }
+      .in { min-height: 44px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); display: flex; align-items: center; padding: 0 12px; }
+      .pinmark { position: absolute; z-index: 9; width: 40px; height: 52px; margin: -51px 0 0 -20px; color: var(--accent); filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+      .mode { position: absolute; top: 126px; left: 31px; right: 31px; height: 40px; z-index: 10; border-radius: 10px; display: flex; overflow: hidden; }
+      .mode span { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; font-size: 16px; border-radius: 10px; }
+      .mode svg { width: 18px; height: 18px; }
+      .mode .on { background: var(--accent); color: var(--onAccent); font-weight: 600; }
+      .kv { display: flex; justify-content: space-between; font-size: 16px; line-height: 21px; font-variant-numeric: tabular-nums; }
+      .kv span:first-child { color: var(--muted); }
+      .col { display: flex; flex-direction: column; gap: 4px; }
+      .headline { font-size: 17px; line-height: 22px; font-weight: 600; }
+      .exp { margin: 4px 8px; padding: 8px; border-radius: 10px; background: var(--selected); display: flex; flex-direction: column; gap: 8px; }
+      .exp .acts { display: flex; gap: 6px; }
+      .rowitem .meta2, .exp .meta2 { font-size: 13px; line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .withbadge { display: flex; align-items: center; gap: 8px; }
+      .withbadge > div { flex: 1; min-width: 0; }
+      .withbadge > svg { width: 17px; height: 17px; color: var(--muted); }
+      .black { position: absolute; inset: 0; background: #000; color: #fff; z-index: 20; }
+      .black .nb { position: absolute; top: 54px; left: 0; right: 0; height: 44px; display: flex; align-items: center; padding: 0 16px; color: #7fd1a6; }
+      .black .pic { position: absolute; left: 0; right: 0; top: 244px; height: 293px; }
+      .black .bb { position: absolute; left: 16px; right: 16px; bottom: 40px; }
+      .phone.onblack { --ink: #fff; }
+      .pair { padding: 12px 0; }
+      figcaption { margin-top: 12px; }
+      .segs { margin-bottom: 2px; }
+      body.single { padding: 24px 30px; }
+      body.single header.intro, body.single section.row { display: none; }
+      body.single section.row.show { display: flex; }
+    </style>
+  </head>
+  <body>
+    <header class="intro">
+      <h1>Anhänge in Trail – Mockup</h1>
+      <p>Statischer Entwurf, kein App-Code. Jeder Rahmen einmal hell und einmal dunkel (OLED-Schwarz). Die Karte ist
+        nur ein angedeuteter Hintergrund. Namen, Orte und Bilder sind erfunden. Schrift: nicht SF Pro, sondern eine Ersatzschrift –
+        Breiten weichen um einige Prozent ab.</p>
+    </header>
+    <main id="frames"></main>
+
+    <script>
+      // ---------- icons (Lucide shapes, stroke 2, 24 × 24) ----------
+      const I = {
+        bubble: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+        camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+        location: '<polygon points="3 11 22 2 13 21 11 13 3 11"/>',
+        search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+        chevronDown: '<path d="m6 9 6 6 6-6"/>',
+        chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+        pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 1 1 3 3L12 15l-4 1 1-4Z"/>',
+        more: '<circle cx="12" cy="12" r="10"/><circle cx="7.5" cy="12" r=".6"/><circle cx="12" cy="12" r=".6"/><circle cx="16.5" cy="12" r=".6"/>',
+        clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+        alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+      };
+      const icon = (n, extra = '') => `<svg class="i" viewBox="0 0 24 24" ${extra}>${I[n]}</svg>`;
+
+      // ---------- shared pieces ----------
+      const statusBar = () => `
+        <div class="island"></div>
+        <div class="status"><span>18:30</span><span class="icons">
+          <svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+          <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.3-1.4A10.6 10.6 0 0 0 8 .2 10.6 10.6 0 0 0 .5 3.3l1.3 1.4A8.7 8.7 0 0 1 8 2.2Zm0 3.6c1.4 0 2.7.5 3.7 1.4l1.3-1.4A7.3 7.3 0 0 0 8 3.8c-1.9 0-3.7.7-5 2l1.3 1.4c1-.9 2.3-1.4 3.7-1.4ZM8 9.2l2.2-2.3a3.2 3.2 0 0 0-4.4 0Z"/></svg>
+          <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2" fill="currentColor"/><rect x="24.5" y="4.5" width="1.8" height="4" rx="1" fill="currentColor" opacity=".4"/></svg>
+        </span></div>`;
+      const home = () => '<div class="home"></div>';
+
+      const map = () => `
+        <svg class="map" viewBox="0 0 390 844" preserveAspectRatio="none">
+          <rect width="390" height="844" fill="var(--m-bg)"/>
+          <path d="M-10 120 C60 90 140 140 170 210 S120 330 40 340 S-20 260 -10 120Z" fill="var(--m-forest)"/>
+          <path d="M240 380 C300 340 400 360 400 430 L400 610 C340 640 260 600 250 540 S200 420 240 380Z" fill="var(--m-forest)"/>
+          <path d="M20 600 C80 570 150 610 140 680 S60 760 10 740Z" fill="var(--m-forest)"/>
+          <path d="M260 80 C320 60 400 90 400 150 L400 250 C350 260 300 230 280 190 S220 100 260 80Z" fill="var(--m-forest)"/>
+          <ellipse cx="300" cy="300" rx="46" ry="26" fill="var(--m-water)"/>
+          <path d="M300 326 C290 400 200 430 190 520 S230 700 170 860" fill="none" stroke="var(--m-water)" stroke-width="6"/>
+          <g fill="none" stroke="var(--m-contour)" stroke-width="1.2">
+            <path d="M-10 420 C60 400 110 450 170 430 S280 470 400 440"/>
+            <path d="M-10 450 C60 430 110 480 170 460 S280 500 400 470"/>
+            <path d="M-10 480 C70 465 120 510 180 492 S290 530 400 500"/>
+            <path d="M-10 230 C80 250 160 200 240 240 S350 220 400 230"/>
+            <path d="M-10 260 C80 280 160 230 240 270 S350 250 400 260"/>
+            <path d="M-10 700 C90 690 170 720 260 700 S360 720 400 710"/>
+            <path d="M-10 730 C90 720 170 750 260 730 S360 750 400 740"/>
+          </g>
+          <g fill="none" stroke-linecap="round">
+            <path d="M-10 560 C80 540 150 500 210 470 S330 430 400 360" stroke="var(--m-case)" stroke-width="9"/>
+            <path d="M-10 560 C80 540 150 500 210 470 S330 430 400 360" stroke="var(--m-road)" stroke-width="6"/>
+            <path d="M120 -10 C130 120 90 240 150 360 S180 560 120 860" stroke="var(--m-case)" stroke-width="7"/>
+            <path d="M120 -10 C130 120 90 240 150 360 S180 560 120 860" stroke="var(--m-road)" stroke-width="4.5"/>
+            <path d="M210 470 C240 520 300 560 330 640 S360 780 380 860" stroke="var(--m-path)" stroke-width="2" stroke-dasharray="5 4"/>
+            <path d="M150 360 C190 330 230 260 280 190 S330 120 360 60" stroke="var(--m-path)" stroke-width="2" stroke-dasharray="5 4"/>
+          </g>
+          <text x="40" y="200" font-size="12" fill="var(--m-label)" font-style="italic">Eichwald</text>
+          <text x="278" y="304" font-size="11" fill="var(--m-label)" font-style="italic">Weiher</text>
+          <circle cx="205" cy="470" r="9" fill="#fff"/><circle cx="205" cy="470" r="6.5" fill="#2f7de1"/>
+        </svg>`;
+
+      const search = () => `<div class="search panel">${icon('search')}<span>Ort, Straße, PLZ oder Name</span></div>`;
+
+      const collapsedSheet = () => `
+        <div class="sheet" style="top: 678px">
+          <div class="grabber"></div>
+          <div class="summary">
+            <div class="totals">Tippen auf die Karte setzt einen Wegpunkt.</div>
+            <div class="planbar">
+              <span class="tilebtn"><span class="dot"></span>Wandern ${icon('chevronDown')}</span>
+              <span style="flex:1"></span>
+              <span class="tilebtn rec">● Aufzeichnen</span>
+            </div>
+          </div>
+        </div>`;
+
+      const side = (withMessages) => `
+        <div class="side">
+          ${withMessages ? `<div class="round panel">${icon('bubble')}<span class="badge">2</span></div>` : ''}
+          <div class="round panel">${icon('camera')}</div>
+          <div class="round panel">${icon('location')}</div>
+        </div>`;
+
+      const mapScreen = (inner) => `${map()}${statusBar()}${search()}${inner}${collapsedSheet()}${home()}`;
+
+      // ---------- more icons ----------
+      Object.assign(I, {
+        plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+        photo: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+        photos: '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/>',
+        pin: '<path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+        route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+        tour: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>',
+        file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+        check: '<path d="M20 6 9 17l-5-5"/>',
+        x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        xc: '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="m15 9-6 6M9 9l6 6" stroke="var(--surface)"/>',
+        up: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>',
+        share: '<path d="M12 15V3"/><path d="m8 7 4-4 4 4"/><path d="M7 10H5v11h14V10h-2"/>',
+        box: '<path d="M21 8 12 3 3 8v8l9 5 9-5Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+        cloud: '<path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A7 7 0 1 0 4 15.2"/><path d="m8 17 3 3 5-5"/>',
+        scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M14.8 14.8 20 4M8.1 15.9 12 12"/>',
+        bubbleSend: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M12 16V8"/><path d="m9 11 3-3 3 3"/>',
+      });
+
+      // ---------- drawn pictures ----------
+      const scene = (n) => {
+        const s = {
+          lake: ['0 0 320 213', '<rect width="320" height="213" fill="#bfe0ee"/><circle cx="248" cy="42" r="16" fill="#fff3c4"/><path d="M0 118 58 62l34 30 48-58 52 62 36-26 92 60v30H0Z" fill="#7f97a3"/><path d="m140 34 20 24-12 8-10-6-12 4Z" fill="#fff"/><path d="M0 130c50-22 92-10 130-4s120-24 190-6v24H0Z" fill="#4b7a58"/><path d="M0 138h320v75H0Z" fill="#4f9bb5"/><path d="M0 138h320c-60 22-110 16-160 14S50 160 0 138Z" fill="#3b7286"/><path d="M30 176h70M150 166h90M190 192h84M70 200h50" stroke="#a5d3e2" stroke-width="2" stroke-linecap="round"/><path d="M0 213v-20c30-8 60 2 78 20Z" fill="#2f4d38"/>'],
+          cross: ['0 0 240 320', '<rect width="240" height="320" fill="#f2cfa4"/><rect width="240" height="120" fill="#e9b48b"/><circle cx="66" cy="132" r="20" fill="#fff0cf"/><path d="M0 214 70 150l44 40 54-62 72 82v110H0Z" fill="#8a6f7f"/><path d="M0 252c60-30 130-26 240-8v76H0Z" fill="#4d5a4a"/><path d="M154 250V132M134 162h40M138 178h32" fill="none" stroke="#4a3327" stroke-width="10" stroke-linecap="round"/><path d="M60 320c20-40 60-50 88-70l14 4c-16 24-26 40-24 66Z" fill="#c9b28c"/>'],
+          wood: ['0 0 240 240', '<rect width="240" height="240" fill="#d8e6d2"/><path d="M0 150c60-30 160-30 240 0v90H0Z" fill="#6d8f5f"/><g fill="#33573c"><path d="m40 40 34 110H6Z"/><path d="m104 20 40 130H64Z"/><path d="m190 44 36 112h-72Z"/></g><path d="M100 240c10-40 30-60 40-90h14c0 30 10 60 30 90Z" fill="#cdb894"/>'],
+          hut: ['0 0 240 240', '<rect width="240" height="240" fill="#a9cbe0"/><path d="m0 130 70-70 60 50 50-40 60 60v110H0Z" fill="#8fa2ab"/><path d="M0 170c70-24 160-20 240 0v70H0Z" fill="#7a9a5d"/><path d="M76 130h92v62H76Z" fill="#8a5a3a"/><path d="m64 132 58-42 58 42Z" fill="#5a3a28"/><path d="M110 156h24v36h-24Z" fill="#3b261b"/>'],
+        }[n];
+        return `<svg class="scene" viewBox="${s[0]}" preserveAspectRatio="xMidYMid slice">${s[1]}</svg>`;
+      };
+
+      // ---------- the map with something on it ----------
+      const onMap = (extra, position = true) => {
+        let m = map();
+        if (!position) m = m.replace(/<circle cx="205"[^>]*\/><circle cx="205"[^>]*\/>/, '');
+        return m.replace('</svg>', extra + '</svg>');
+      };
+      const line = (d, colour, w = 4) => `<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${d}" stroke="var(--surface)" stroke-width="${w + 3}"/><path d="${d}" stroke="${colour}" stroke-width="${w}"/></g>`;
+      const spot = (x, y) => `<circle cx="${x}" cy="${y}" r="6" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
+      const pinAt = (x, y) => `<svg class="pinmark" style="left:${x}px;top:${y}px" viewBox="0 0 40 52"><path d="M20 51C17 41 3 34 3 19a17 17 0 0 1 34 0c0 15-14 22-17 32Z" fill="currentColor" stroke="var(--surface)" stroke-width="2"/><circle cx="20" cy="19" r="6" fill="var(--surface)"/></svg>`;
+
+      // ---------- the conversation ----------
+      const btn = (t, c = '', i = '') => `<span class="btn ${c}">${i ? icon(i) : ''}${t}</span>`;
+      const say = (side, inner, meta, upload = '') => `<div class="msg ${side} att">${inner}</div><div class="meta ${side === 'me' ? 'r' : 'l'}"><span>${meta}</span></div>${upload ? `<div class="meta r up">${icon('up')}<span>${upload}</span></div>` : ''}`;
+      const txt = (t) => `<div class="txt">${t}</div>`;
+      const picture = (n, w, h) => `<div class="img" style="width:${w}px;height:${h}px">${scene(n)}</div>`;
+      const noPicture = (w, h, i, words, fetch) => `<div class="img wait" style="width:${w}px;height:${h}px">${i === 'spin' ? '<span class="spin"></span>' : icon(i)}<span>${words}</span>${fetch ? btn('Laden') : ''}</div>`;
+      const head = (i, title, facts) => `<div class="head"><span class="sign">${icon(i)}</span><div><div class="ttl">${title}</div><div class="fct">${facts}</div></div></div>`;
+      const card = (i, title, facts, states, buttons) => `<div class="card">${head(i, title, facts)}${states}${buttons.length ? `<div class="flow">${buttons.map((b) => btn(b)).join('')}</div>` : ''}</div>`;
+      const st = (t, c = '', i = '') => `<div class="state ${c}">${i ? icon(i) : ''}<span>${t}</span></div>`;
+      const day = (t = 'Heute') => `<div class="day">${t}</div>`;
+      const composer = (text) => `<div class="composer end"><span class="plus">${icon('plus')}</span><div class="field ${text ? 'full' : ''}">${text || 'Nachricht …'}</div><span class="btn p ${text ? '' : 'off'}">Senden</span></div>`;
+      const behind = () => `${map()}${statusBar()}${search()}${collapsedSheet()}<div class="dimmer"></div>`;
+      const chat = (thread, text = '', extra = '') => `${behind()}<div class="page"><div class="grabber"></div>
+          <div class="navbar"><span class="act">${icon('chevronLeft', 'style="width:24px;height:24px;margin-left:-8px"')}Nachrichten</span><span class="t">Anna</span><span class="act">${icon('more', 'style="width:26px;height:26px"')}</span></div>
+          <div class="thread">${thread}</div>${composer(text)}</div>${extra}${home()}`;
+
+      // ---------- pages ----------
+      const page = (left, title, body, bar = '', right = '') => `${behind()}<div class="page g"><div class="grabber"></div>
+          <div class="navbar"><span class="act">${left}</span><span class="t">${title}</span><span class="act done">${right}</span></div>
+          <div class="body">${body}</div>${bar ? `<div class="bar">${bar}</div>` : ''}</div>${home()}`;
+      const grp = (...rows) => `<div class="grp">${rows.map((r) => `<div class="r">${r}</div>`).join('')}</div>`;
+      const toggle = (on) => `<span class="toggle ${on ? 'on' : ''}"></span>`;
+      const media = () => grp(`<span class="grow">mit Fotos und Notizen</span>${toggle(true)}`);
+      const person = (n, on) => `<span class="avatar">${n[0]}</span><span class="grow">${n}</span>${on ? icon('check').replace('class="i"', 'class="i tick"') : ''}`;
+      const tourRow = (n, f, on) => `<div class="grow"><div style="font-size:17px;line-height:22px">${n}</div><div class="fct">${f}</div></div>${on ? icon('check').replace('class="i"', 'class="i tick"') : ''}`;
+      const along = (t) => `<div class="note">Dein Text geht mit: „${t}“</div>`;
+      const error = (t) => `<div class="note bad"><span>${t}</span>${icon('x')}</div>`;
+
+      // ---------- map pages ----------
+      const mapPage = (mapSvg, title, facts, bottom, extra = '') => `${mapSvg}${extra}${statusBar()}
+          <div class="over top panel"><span class="back">${icon('chevronLeft')}Anna</span><div class="headline">${title}</div>${facts ? `<div class="sub">${facts}</div>` : ''}</div>
+          ${bottom ? `<div class="over bottom panel">${bottom}</div>` : ''}${home()}`;
+      const choose = (name) => `<div class="sub">Name des Punkts</div><div class="in">${name}</div>`;
+
+      // ---------- the sheet of the app ----------
+      const summary = () => `<div class="summary"><div class="totals">Tippen auf die Karte setzt einen Wegpunkt.</div><div class="planbar"><span class="tilebtn"><span class="dot" style="background:#c62828"></span>Wandern ${icon('chevronDown')}</span><span style="flex:1"></span><span class="tilebtn rec">● Aufzeichnen</span></div></div>`;
+      const full = (inner) => `${map()}${statusBar()}<div class="sheet" style="top:64px"><div class="grabber"></div>${summary()}${inner}</div>${home()}`;
+      const tabs = (on) => `<div class="seg segs">${['Routen', 'Touren', 'Karten', 'Packen', 'Einstellungen'].map((t) => `<div class="${t === on ? 'on' : ''}"><span ${t === 'Einstellungen' ? `style="font-size:${t === on ? 10.2 : 10.6}px"` : ''}>${t}</span></div>`).join('')}</div>`;
+      const kv = (rows) => `<div class="col">${rows.map(([k, v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join('')}</div>`;
+      const tourPage = (title, origin, rows, sections = '') => full(`<div class="col" style="gap:12px;padding:6px 4px 0">
+            <span class="back" style="min-height:24px">${icon('chevronLeft')}Touren</span>
+            <div class="headline">${title}</div>${origin}${kv(rows)}${sections}
+            <div class="col" style="gap:12px">
+              ${btn('Direkt an Base senden', 'w big')}
+              ${btn('Senden an …', 'w big', 'bubbleSend')}
+              ${btn('Tour exportieren', 'w big', 'box')}
+              ${btn('Als GPX teilen', 'w', 'share')}
+              <div style="display:flex;justify-content:space-between">${btn('Umbenennen')}${btn('Löschen', 'd')}</div>
+            </div></div>`);
+      const routeRow = (n, f) => `<div class="rowitem"><div class="withbadge"><div>${n}<div class="meta2">${f}</div></div>${icon('cloud')}</div></div>`;
+      const routesTab = (facts) => full(`${tabs('Routen')}<div class="rows">
+            ${routeRow('Feierabendrunde', 'Longboard · 9,61 km · ↑ 70 m')}
+            <div class="exp"><div class="withbadge"><div>Moosalm über den Höhenweg<div class="meta2">${facts}</div></div>${icon('cloud')}</div>
+              <div class="acts">${btn('Laden', 'c p')}${btn('Packliste', 'c')}${btn('Umbenennen', 'c')}${btn('Löschen', 'c d')}</div>
+              ${btn('Senden an …', 'w')}</div>
+            ${routeRow('Talbach – Seeufer', 'MTB · 23,84 km · ↑ 410 m')}</div>`);
+
+      const TOUR = 'Wandern · 12,4 km · 980 hm · 4 Fotos · 2 Notizen';
+      const tourLine = 'M70 650 C110 600 100 540 170 520 S290 450 262 380 S180 320 205 270 S290 230 318 212';
+      const WHAT = (i, t, f) => grp(`<span class="sign">${icon(i)}</span><div class="grow"><div class="ttl">${t}</div><div class="fct">${f}</div></div>`);
+
+      // ---------- the frames ----------
+      const screens = {
+        a1: () => chat(day()
+          + say('them', picture('lake', 260, 173) + txt('So klar war der See heute früh.'), '08:41')
+          + say('me', picture('cross', 195, 260), '08:47', 'Wird übertragen …')),
+        a2: () => chat(day()
+          + say('them', noPicture(260, 173, 'photo', 'Nicht auf diesem iPhone', true), '08:52')
+          + say('them', noPicture(260, 173, 'alert', 'Bild konnte nicht geladen werden', true), '08:53')
+          + say('them', noPicture(195, 90, 'spin', 'Bild wird geladen …'), '08:55').replace('195px', '260px').replace('height:90px', 'height:98px')),
+        a3: () => chat(day()
+          + say('them', card('pin', 'Parkplatz Auwiesen', 'Auweg 3, Talbach', '', ['Auf Karte', 'Route hierher']) + txt('Hier ist morgens immer Platz.'), '10:05')
+          + say('them', card('route', 'Moosalm über den Höhenweg', 'Wandern · 14,2 km · 860 hm', '', ['Ansehen', 'Übernehmen']), '10:12')
+          + say('them', card('tour', 'Falkenkogel', TOUR, '', ['Ansehen', 'Übernehmen']), '18:04')),
+        a4: () => chat(
+          say('them', card('tour', 'Falkenkogel', TOUR, st('3 von 6 Fotos und Notizen sind da – der Rest kommt im WLAN'), ['Ansehen', 'Übernehmen', 'Jetzt laden']), '18:04')
+          + say('them', card('tour', 'Grauer Stein', 'Skitour · 8,7 km · 1.120 hm · 9 Fotos', st('Übernommen – 2 Fotos oder Notizen fehlen noch', 'ok', 'check'), ['Öffnen', 'Ergänzen']), '18:12')
+          + say('them', card('tour', 'Seerunde', 'Rad · 31,0 km · 280 hm · 3 Fotos', st('Übernommen', 'ok', 'check'), ['Öffnen']), '18:15')),
+        a5: () => chat(
+          say('them', card('tour', 'Tour', 'Wandern · 5,1 km · 240 hm', st('Noch nicht angekommen', '', 'clock'), ['Ansehen', 'Übernehmen']), '18:16')
+          + say('them', card('file', 'Anhang', 'Diese Version von Trail kann ihn nicht zeigen.', '', []), '18:17')
+          + say('me', card('pin', 'Kartenpunkt', '47,61234, 11,83456', '', ['Auf Karte', 'Route hierher']), '18:19')
+          + say('me', card('tour', 'Talbacher Höhe', 'MTB · 18,3 km · 640 hm · 12 Fotos', '', ['Ansehen']) + txt('Die hier könnte dir auch gefallen.'), '18:21', 'Noch 9 Dateien zu übertragen – geht im WLAN weiter')),
+
+        b: () => chat(day()
+          + say('them', card('tour', 'Falkenkogel', TOUR, '', ['Ansehen', 'Übernehmen']) + txt('War richtig schön heute!'), '18:04')
+          + '<div class="msg me">Da wäre ich gern dabei gewesen.</div><div class="meta r">18:09</div><div style="height:266px;flex:none"></div>',
+          'Nächstes Mal dann hier lang?',
+          `<div class="menu" style="bottom:110px">${[['Kamera', 'camera'], ['Bilder …', 'photos'], ['Mein Standort', 'location'], ['Punkt von der Karte', 'pin'], ['Tour …', 'tour'], ['Route …', 'route']].map(([t, i]) => `<div>${t}${icon(i)}</div>`).join('')}</div>`),
+
+        c1: () => page('Abbrechen', 'Anna',
+          `<div class="grid">${['lake', 'cross', 'wood', 'hut', 'lake', 'wood', 'cross', 'hut', 'wood', 'lake'].map((s) => `<div>${scene(s)}</div>`).join('')}</div>`,
+          `<div class="note">Höchstens 10 auf einmal: hier sind die ersten 10.</div>${along('So war es heute oben!')}${btn('Senden', 'p w')}`),
+        c2: () => page('<span style="opacity:.4">Abbrechen</span>', 'Anna',
+          `<div style="flex:1;display:grid;place-items:center"><div class="img" style="width:320px;height:427px">${scene('cross')}</div></div>`,
+          btn('<span class="spin"></span>Wird gesendet …', 'p w off')),
+        c3: () => page('Abbrechen', 'Anna',
+          `${error('Das ist kein Bild, das Trail lesen kann.')}<div class="grid"><div class="bad">${icon('photo')}</div><div>${scene('hut')}</div><div>${scene('wood')}</div></div>`,
+          btn('Senden', 'p w')),
+
+        d1: () => mapPage(onMap(line(tourLine, '#733bd9') + spot(109, 574) + spot(170, 520) + spot(253, 469) + spot(262, 380) + spot(214, 318) + spot(260, 229), false),
+          'Tour von Anna: Falkenkogel', TOUR, btn('Übernehmen', 'p w')),
+        d2: () => mapPage(onMap(line('M70 650 C110 600 100 540 170 520 S290 450 262 380', 'var(--hike)', 4.5) + line('M262 380 C240 330 180 320 205 270 S290 230 318 212', '#e07b00', 4.5), false),
+          'Route von Anna: Moosalm über den Höhenweg', 'Wandern + MTB · 14,2 km · 860 hm', btn('Öffnen', 'p w')),
+        d3: () => mapPage(map(), 'Punkt von Anna: Parkplatz Auwiesen', 'Auweg 3, Talbach', btn('Route hierher', 'p w'), pinAt(195, 422)),
+
+        e1: () => mapPage(map(), 'Punkt von der Karte', '', choose('Kartenpunkt') + along('Treffen wir uns hier?') + btn('Senden', 'p w'), pinAt(195, 422)),
+        e2: () => mapPage(map().replaceAll('cx="205" cy="470"', 'cx="195" cy="422"'), 'Mein Standort', '', choose('Mein Standort') + btn('Senden', 'p w'), pinAt(195, 422)),
+        e3: () => mapPage(onMap('', false), 'Mein Standort', '', choose('Kartenpunkt') + btn('Senden', 'p w'), pinAt(195, 422)
+          + '<div class="over panel" style="top:154px;font-size:16px;line-height:21px">Dein Standort ist nicht bekannt.</div>'),
+
+        f1: () => page('Abbrechen', 'Tour an Anna senden',
+          `<div class="sfield">${icon('search')}Tour suchen</div>${grp(
+            tourRow('Talbacher Höhe', '05.12.2026 · MTB · 18,3 km · 12 Fotos', true),
+            tourRow('Moosalm', '29.11.2026 · Wandern · 11,8 km · 4 Fotos'),
+            tourRow('Feierabendrunde', '25.11.2026 · Longboard · 9,6 km'),
+            tourRow('Tour', '21.11.2026 · Wandern · 6,2 km'),
+            tourRow('Am Grauen Stein', '15.11.2026 · Wandern · 8,9 km · 2 Fotos'))}${media()}`,
+          along('Nächstes Mal dann hier lang?') + btn('Senden', 'p w')),
+        f2: () => page('Abbrechen', 'Tour an Anna senden',
+          `${error('Dazu fehlt noch eine Datei auf diesem iPhone.')}<div class="sfield" style="color:var(--text)">${icon('search')}Moos</div>${grp(
+            tourRow('Moosalm', '29.11.2026 · Wandern · 11,8 km · 4 Fotos', true))}${media()}`,
+          btn('Senden', 'p w')),
+        f3: () => page('Abbrechen', 'Tour an Anna senden', '<div class="note" style="padding:8px 4px">Du hast noch keine Touren.</div>'),
+
+        g1: () => page('Abbrechen', 'Senden an …',
+          `${WHAT('tour', 'Talbacher Höhe', 'MTB · 18,3 km · 640 hm · 12 Fotos')}${grp(person('Anna', true), person('Ben'), person('Kim'))}<div class="in" style="color:var(--muted);background:var(--cell);flex:none">Nachricht dazu (freiwillig)</div>${media()}`,
+          btn('Senden', 'p w')),
+        g2: () => page('', 'Senden an …',
+          `${WHAT('tour', 'Talbacher Höhe', 'MTB · 18,3 km · 640 hm · 12 Fotos')}<div class="center"><span class="sign" style="width:56px;height:56px;border-radius:50%">${icon('check', 'style="width:30px;height:30px"')}</span><div class="headline">An Anna gesendet</div><div class="note">2 Fotos oder Notizen konnten nicht mitgeschickt werden.</div></div>`, '', 'Fertig'),
+        g3: () => page('Abbrechen', 'Senden an …',
+          `${WHAT('pin', 'Kartenpunkt', '47,61234, 11,83456')}<div class="note" style="color:var(--text);padding:0 4px">Melde dich an einem Server an, um Nachrichten zu schreiben.</div>`),
+
+        h1: () => tourPage('Feierabendrunde', '', [['Aktivität', 'Longboard'], ['Start', '25.11.2026, 17:05'], ['Distanz', '9,61 km'], ['In Bewegung', '0:48 h'], ['Gesamtzeit', '0:55 h'], ['Aufstieg', '70 m'], ['Abstieg', '71 m'], ['Höchster Punkt', '712 m']]),
+        h2: () => routesTab('Wandern · 14,20 km · ↑ 860 m'),
+        h3: () => `${onMap('<circle cx="205" cy="520" r="11" fill="#b3261e" stroke="#fff" stroke-width="3"/>', false)}${statusBar()}
+          <div class="over panel" style="top:54px;padding:10px;gap:6px"><div style="display:flex;align-items:center;gap:8px;min-height:44px"><span style="color:var(--muted);display:flex">${icon('search', 'style="width:20px;height:20px"')}</span><span style="flex:1">Moosalm</span><span class="seg" style="border-radius:20px;font-size:12px;align-items:center"><span style="padding:6px 8px;border-radius:16px;background:var(--accent);color:var(--onAccent);font-weight:600">Luftl.</span><span style="padding:6px 8px;color:var(--muted)">Weg</span></span><span style="color:var(--muted);display:flex">${icon('xc')}</span></div>
+            <span class="back" style="min-height:32px">${icon('chevronLeft')}Zurück</span><div class="headline">Moosalm</div><div class="sub">Essen · Talbach · 3,42 km</div>
+            <div class="col" style="gap:8px;align-items:flex-start"><div class="flow">${btn('Route hierher')}${btn('Hierher führen', 'p')}</div>${btn('Senden an …', '', 'bubbleSend')}</div></div>${collapsedSheet()}${home()}`,
+        h4: () => `${onMap('<circle cx="150" cy="470" r="11" fill="none" stroke="var(--surface)" stroke-width="7"/><circle cx="150" cy="470" r="11" fill="none" stroke="#0b63ce" stroke-width="4"/>').replaceAll('cx="205" cy="470"', 'cx="290" cy="560"')}${statusBar()}${search()}
+          <div class="mode panel"><span class="on">${icon('pin')}Wegpunkte</span><span>${icon('scissors')}Abschnitte</span></div>
+          <div class="over panel" style="top:174px"><div style="display:flex;justify-content:space-between;align-items:center"><span class="headline">Punkt auf der Karte</span><span style="color:var(--muted);display:flex">${icon('xc')}</span></div><div class="sub">1,24 km Luftlinie</div>
+            <div class="col" style="gap:8px;align-items:flex-start"><div class="flow">${btn('Route hierher')}${btn('Hierher führen', 'p')}</div>${btn('Punkt senden an …', '', 'bubbleSend')}</div></div>${side(true)}${collapsedSheet()}${home()}`,
+        h5: () => `<div class="black"><div class="nb">Schließen</div><div class="pic">${scene('lake')}</div><div class="bb"><span class="btn w" style="background:#000;border-color:#3a3a3a;color:#fff">${icon('bubbleSend')}Senden an …</span></div></div>${statusBar()}<div class="home" style="background:#fff"></div>`,
+
+        i1: () => tourPage('Falkenkogel', `<div class="col" style="gap:2px"><div class="sub" style="font-size:15px">Übernommen von Anna</div><div style="display:flex;align-items:center;justify-content:space-between;min-height:44px">Zählt in meiner Statistik${toggle(false)}</div></div>`,
+          [['Aktivität', 'Wandern'], ['Start', '13.12.2026, 09:20'], ['Distanz', '12,40 km'], ['In Bewegung', '4:11 h'], ['Gesamtzeit', '5:06 h'], ['Aufstieg', '980 m'], ['Abstieg', '978 m'], ['Höchster Punkt', '1.846 m']],
+          `<div class="col" style="gap:6px"><div style="font-size:15px;font-weight:600">Abschnitte</div>
+            <div style="display:flex;gap:8px;font-size:14px;padding:4px 6px;white-space:nowrap"><b style="font-weight:600">Wandern</b><span style="color:var(--muted)">09:20–14:26</span><span style="flex:1"></span><span>12,40 km · 4:11 h · ↑ 980 m</span></div>
+            <div style="display:flex;gap:6px;padding-left:6px">${['lake', 'cross', 'wood', 'hut'].map((n) => `<div class="img" style="width:64px;height:64px;border-radius:8px">${scene(n)}</div>`).join('')}</div>
+            ${['Quelle neben der Hütte', 'Oben sehr windig'].map((t) => `<div style="display:flex;gap:8px;align-items:center;min-height:44px;padding-left:6px;font-size:16px"><span style="width:44px;display:grid;place-items:center;color:var(--muted)">${icon('file')}</span>${t}</div>`).join('')}</div>`),
+        i2: () => routesTab('Wandern · 14,20 km · ↑ 860 m · Übernommen von Anna'),
+        i3: () => full(`${tabs('Einstellungen')}<div class="col" style="margin:0 -12px;flex:1;background:var(--ground);gap:0">
+          <div class="navbar" style="padding-top:0;height:44px"><span class="act">${icon('chevronLeft', 'style="width:24px;height:24px;margin-left:-8px"')}Einstellungen</span><span class="t" style="top:0">Konto</span></div>
+          <div class="body">${grp('Angemeldet als Lena', '<span style="font:15px monospace;color:var(--muted)">https://server.example</span>')}
+            ${grp('✓ abgeglichen vor 2 Minuten', '<span style="color:var(--accent)">Jetzt abgleichen</span>', `<span class="grow">Fotos und Sprachnotizen auch über Mobilfunk übertragen</span>${toggle(false)}`)}
+            ${grp(`<span class="grow">Bilder in voller Auflösung senden</span>${toggle(false)}`)}
+            <div class="foot">Braucht mehr Datenvolumen. Die Datei geht unverändert hinaus, auch mit dem Aufnahmeort, wenn er darin steht.</div>
+            ${grp('<span style="color:var(--danger)">Abmelden</span>')}</div></div>`),
+      };
+
+      const rows = [
+        ['a1', 'a1 · Gespräch: Bilder', 'Quer mit Text darunter, hoch als eigenes Bild, das noch übertragen wird. Antippen öffnet groß.'],
+        ['a2', 'a2 · Gespräch: Bild nicht da', 'Noch nicht geladen, gescheitert (beide mit „Laden“) und gerade beim Laden. Der Platz steht schon vorher fest.'],
+        ['a3', 'a3 · Gespräch: Punkt, Route, neue Tour', 'Zeichen, Name, Angaben, darunter die Knöpfe (44 pt).'],
+        ['a4', 'a4 · Gespräch: Tour halb geladen und übernommen', 'Halb da (wartet auf WLAN); übernommen mit Lücken, die sich ergänzen lassen; übernommen.'],
+        ['a5', 'a5 · Gespräch: wartend, unbekannt, eigene', 'Noch nicht angekommen; Anhang einer neueren Version; eigener Punkt; eigene Tour, deren Dateien auf WLAN warten.'],
+        ['b', 'b · Das „+“-Menü', 'Der Text im Feld geht mit dem Anhang mit.'],
+        ['c1', 'c1 · Bilder bestätigen', 'Mehr als 10 gewählt: die ersten 10 und ein Hinweis (dessen Wortlaut ist ein Vorschlag).'],
+        ['c2', 'c2 · Bild der Kamera, beim Senden', 'Die Seite schließt erst, wenn alles gesendet ist.'],
+        ['c3', 'c3 · Ein Bild scheitert', 'Gesendete sind weg, das gescheiterte und die folgenden stehen noch da. Der Text ging mit dem ersten mit.'],
+        ['d1', 'd1 · Ansehen: Tour', 'Linie der Tour, Fotos und Notizen als kleine Punkte.'],
+        ['d2', 'd2 · Ansehen: Route, gleich nach dem Übernehmen', 'Zwei Beine in den Farben ihrer Sportarten. Vorher steht unten „Übernehmen“ wie bei der Tour.'],
+        ['d3', 'd3 · Ansehen: Punkt', 'Nadel beim Punkt.'],
+        ['e1', 'e1 · Punkt von der Karte wählen', 'Die Nadel steht fest in der Mitte, die Karte wird darunter verschoben.'],
+        ['e2', 'e2 · Mein Standort', 'Beginnt beim eigenen Standort; gesendet wird, was unter der Nadel steht.'],
+        ['e3', 'e3 · Standort nicht bekannt', 'Nach bis zu 15 s. Vorschlag: der Name ist dann „Kartenpunkt“, nicht „Mein Standort“.'],
+        ['f1', 'f1 · Tour wählen', 'Bei „Route …“ dasselbe ohne „mit Fotos und Notizen“.'],
+        ['f2', 'f2 · Tour wählen: Punkte fehlen noch', 'Gesucht und gewählt; die Punkte dieser Tour liegen noch am Server.'],
+        ['f3', 'f3 · Tour wählen: noch keine Touren', 'Leerer Stand.'],
+        ['g1', 'g1 · Blatt „Senden an …“', 'Was, an wen, Text dazu, bei Touren der Schalter.'],
+        ['g2', 'g2 · Nach dem Senden, mit ausgelassenen Fotos', 'Bleibt bis „Fertig“ stehen. Ohne Auslassung steht nur „An Anna gesendet“ da und das Blatt schließt nach 1,2 s.'],
+        ['g3', 'g3 · Ohne Anmeldung', 'Derselbe Satz wie in „Nachrichten“.'],
+        ['h1', 'h1 · Einstieg: Tour', 'Unter dem Senden an Base.'],
+        ['h2', 'h2 · Einstieg: Route', 'Eigene Zeile unter den vier vorhandenen Knöpfen: daneben ist kein Platz mehr.'],
+        ['h3', 'h3 · Einstieg: Suchtreffer', 'Unter „Route hierher“ und „Hierher führen“.'],
+        ['h4', 'h4 · Einstieg: langer Druck auf die Karte', 'Die vorhandene Karte „Punkt auf der Karte“ mit einem Knopf mehr.'],
+        ['h5', 'h5 · Einstieg: großes Foto einer Tour', 'Die Ansicht ist in hell und dunkel schwarz. Ein großes Bild aus dem Gespräch sieht gleich aus, ohne „Senden an …“.'],
+        ['i1', 'i1 · Übernommene Tour', 'Herkunft und Schalter unter dem Namen; der Schalter ist aus, bis man ihn einschaltet. Weiter unten folgen die Knöpfe wie in h1.'],
+        ['i2', 'i2 · Übernommene Route', 'Herkunft in der Zeile mit Profil und Strecke.'],
+        ['i3', 'i3 · Konto: volle Auflösung', 'Neuer Schalter mit Hinweis darunter.'],
+      ];
+
+      const main = document.getElementById('frames');
+      for (const [id, title, why] of rows) {
+        const sec = document.createElement('section');
+        sec.className = 'row';
+        sec.id = 'row-' + id;
+        const black = id === 'h5' ? ' onblack' : '';
+        sec.innerHTML = `<h2>${title}</h2><p class="why">${why}</p><div class="pair">
+          <figure><div class="phone light${black}" id="${id}-light">${screens[id]()}</div><figcaption>Hell</figcaption></figure>
+          <figure><div class="phone dark${black}" id="${id}-dark">${screens[id]()}</div><figcaption>Dunkel</figcaption></figure>
+        </div>`;
+        main.appendChild(sec);
+      }
+
+      // For the pictures: "trail-attachments.html#a1" shows this frame only.
+      const only = document.getElementById('row-' + location.hash.slice(1));
+      if (only) { document.body.classList.add('single'); only.classList.add('show'); }
+    </script>
+  </body>
+</html>

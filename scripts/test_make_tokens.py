@@ -79,6 +79,16 @@ class RenderTest(unittest.TestCase):
                 self.assertGreaterEqual(make_tokens.contrast(theme["muted"], theme[back]), 4.5, name)
             self.assertGreaterEqual(make_tokens.contrast(theme["onAccent"], theme["accent"]), 4.5, name)
 
+    def test_light_edges_are_seen(self):
+        # The light look is read in the sun: edges and tiles must stand out from white.
+        light = TOKENS["themes"]["light"]
+        self.assertEqual(light["tileBorder"], light["line"])
+        self.assertGreaterEqual(make_tokens.contrast(light["line"], light["surface"]), 2.5)
+        self.assertGreaterEqual(make_tokens.contrast(light["line"], light["tile"]), 2.0)
+        self.assertGreaterEqual(make_tokens.contrast(light["tile"], light["surface"]), 1.25)
+        for back in ("ground", "surface", "tile", "selected"):
+            self.assertGreaterEqual(make_tokens.contrast(light["accent"], light[back]), 4.5, back)
+
     def test_contrast_of_black_on_white(self):
         self.assertAlmostEqual(make_tokens.contrast("#000000", "#ffffff"), 21.0, places=1)
 
