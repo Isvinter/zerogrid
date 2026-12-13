@@ -273,12 +273,14 @@ final class SyncController: ObservableObject {
         }
     }
 
+    /// Photos and voice notes wait for Wi-Fi: on mobile data with the switch off.
+    var waitsForWifi: Bool { connected == true && unmetered == false && !mobileData }
+
     /// Whether a photo or voice note at the server waits for "Jetzt laden":
     /// on mobile data with the switch off, until it was tapped. Without any
     /// network there is nothing to tap.
     func waitsForTap(_ item: MediaItem) -> Bool {
-        ["on_demand", "fetching"].contains(item.fileState) && connected == true && unmetered == false
-            && !mobileData && !requested.contains(item.id)
+        ["on_demand", "fetching"].contains(item.fileState) && waitsForWifi && !requested.contains(item.id)
     }
 
     /// "Jetzt laden": fetched also over mobile data. An item gone meanwhile is

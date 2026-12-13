@@ -33,23 +33,53 @@ struct NumberedDay: Identifiable {
 /// the other's at the left on a tile, and below the input. Every state comes from
 /// the controller, asked for this page's own `peer`: while the page slides away
 /// after the conversation closed, it still shows its name and messages. The input
-/// is the conversation's draft, kept in the controller.
+/// is the conversation's draft, kept in the controller. What attachments need (the
+/// camera, the pictures, the map, a choice) stands over it, one page at a time.
 struct ChatPage: View {
     @ObservedObject var messages: MessagesController
     let peer: String
+    let tools: MessageTools
+    @ObservedObject var sync: SyncController
+    /// Closes the message pages, then leads there.
+    let leave: (MessagesExit) -> Void
     /// The draft as typed; the controller keeps it per conversation.
     @State private var text = ""
     /// The id of the message "Bei mir löschen" asks about.
     @State private var deleting: String?
     @State private var askingClear = false
+    @State private var pages = ChatOverlay()
+    /// Where to go once the page over the conversation is gone.
+    @State private var wayOut: MessagesExit?
+    /// The messages whose photos and notes were asked for with "Jetzt laden"; until a
+    /// round of the synchronisation ends.
+    @State private var asked: Set<String> = []
+    /// The camera is refused.
+    @State private var blocked: MediaPermission?
+    /// There is no camera, or its picture was lost.
+    @State private var cameraNotice: String?
 
     var body: some View {
+        conversation
+            .sheet(item: page(covering: false), onDismiss: overDismissed) { page in over(page) }
+            .fullScreenCover(item: page(covering: true), onDismiss: overDismissed) { page in over(page) }
+            .onChange(of: messages.showing?.id) { _ in showLook() }
+            .onChange(of: sync.status?.phase) { phase in
+                // One that failed may be asked for again.
+                if phase != "running" { asked = [] }
+            }
+    }
+
+    private var conversation: some View {
         VStack(spacing: 0) {
             MessagesNotice(messages: messages)
                 .padding(.horizontal, ZG.Space.s4)
+            cameraHints
             ChatThread(
                 messages: messages,
                 peer: peer,
+                asked: asked,
+                waitsForWifi: sync.waitsForWifi,
+                actions: actions,
                 retry: { messages.retry($0) },
                 remove: { messages.delete($0) },
                 askDelete: { deleting = $0 })
@@ -100,7 +130,8 @@ struct ChatPage: View {
     /// The input, or why there is none.
     @ViewBuilder private var bottom: some View {
         if messages.canWrite(to: peer) {
-            ChatComposer(text: $text, canSend: messages.canSend(text), send: send)
+            ChatComposer(
+                text: $text, canSend: messages.canSend(text), attaching: messages.attaching, add: add, send: send)
         } else {
             Text(MessageTexts.gone)
                 .font(.callout)
@@ -119,10 +150,210 @@ struct ChatPage: View {
         // Empty once the send began; a text the controller refused stays.
         text = messages.draft(for: peer)
     }
+
+    /// Sends attachments; the draft goes with the first and leaves the field at once.
+    private func sendAttachments(_ list: [MessageAttachment], done: @escaping ([MessageAttachment]) -> Void) {
+        messages.clearMessage()
+        messages.setDraft(text, for: peer)
+        messages.attach(list, done: done)
+        text = messages.draft(for: peer)
+    }
+
+    // MARK: - Attachments in the conversation
+
+    private var actions: AttachmentActions {
+        AttachmentActions(
+            file: { id in await messages.file(id) },
+            fetchImage: { messages.fetchImage($0) },
+            openImage: { pages.open(.image($0)) },
+            perform: perform)
+    }
+
+    private func perform(_ action: AttachmentCard.Action, _ message: MessageInfo) {
+        switch action {
+        case .look:
+            messages.look(message.id)
+        case .take:
+            messages.take(message.id)
+        case .load:
+            asked.insert(message.id)
+            messages.loadNow(message.id)
+        case .routeHere, .reveal:
+            guard let exit = MessagesExit(action, of: message) else { return }
+            if pages.idle {
+                leave(exit)
+            } else {
+                wayOut = exit
+                closeOver()
+            }
+        }
+    }
+
+    // MARK: - "+"
+
+    private func add(_ kind: AttachmentMenu.Entry) {
+        messages.clearMessage()
+        cameraNotice = nil
+        blocked = nil
+        switch kind {
+        case .camera: openCamera()
+        case .images: pages.open(.picker)
+        case .here: pages.open(.point(.here))
+        case .point: pages.open(.point(.map))
+        case .tour:
+            tools.tracks.refresh()
+            pages.open(.choice(.tour, tools.tracks.tracks.map { MessageChoice($0) }))
+        case .route:
+            let routes = tools.plan.routes.sorted { $0.updatedAtMs > $1.updatedAtMs }
+            pages.open(.choice(.route, routes.map { MessageChoice($0) }))
+        }
+    }
+
+    private func openCamera() {
+        guard tools.media.camera.available else {
+            cameraNotice = MessageTexts.noCamera
+            return
+        }
+        switch tools.media.permissions.state(.camera) {
+        case .allowed: pages.open(.camera)
+        case .denied: blocked = .camera
+        case .undetermined:
+            Task {
+                if await tools.media.permissions.request(.camera) {
+                    pages.open(.camera)
+                } else {
+                    blocked = .camera
+                }
+            }
+        }
+    }
+
+    /// The first picture of the camera closes it. It goes into this message only: not to
+    /// "Fotos", not to a recording that runs, and without a place.
+    private func took(_ jpeg: Data) {
+        guard case .camera? = pages.current else { return }
+        let file = LibraryImport.scratchFolder().appendingPathComponent("kamera.jpg")
+        do {
+            try jpeg.write(to: file)
+            pages.open(.pictures(PictureBatch([file])))
+        } catch {
+            LibraryImport.discard([file])
+            cameraNotice = MessageTexts.shotFailed
+            closeOver()
+        }
+    }
+
+    private func picked(_ files: [URL]) {
+        // Drawn down while the pictures were still copied: nobody wants them any more.
+        guard case .picker? = pages.current else { return LibraryImport.discard(files) }
+        guard !files.isEmpty else { return closeOver() }
+        let batch = PictureBatch(files)
+        LibraryImport.discard(batch.surplus)
+        pages.open(.pictures(batch))
+    }
+
+    @ViewBuilder private var cameraHints: some View {
+        if let blocked {
+            PermissionNotice(permission: blocked) { self.blocked = nil }
+                .padding(.horizontal, ZG.Space.s3)
+                .padding(.vertical, ZG.Space.s1)
+        }
+        if let cameraNotice {
+            Notice(text: cameraNotice)
+                .padding(.vertical, ZG.Space.s1)
+                .onTapGesture { self.cameraNotice = nil }
+        }
+    }
+
+    // MARK: - The page over the conversation
+
+    /// The page as a sheet, or as a cover over the whole screen.
+    private func page(covering: Bool) -> Binding<ChatOver?> {
+        Binding(
+            get: {
+                guard let page = pages.current, page.coversScreen == covering else { return nil }
+                return page
+            },
+            set: { page in
+                if page == nil, pages.current?.coversScreen == covering { closeOver() }
+            })
+    }
+
+    @ViewBuilder private func over(_ page: ChatOver) -> some View {
+        let name = messages.name(of: peer)
+        switch page {
+        case .camera:
+            tools.media.camera.view(capture: { jpeg, _ in took(jpeg) }, cancel: closeOver)
+        case .picker:
+            tools.media.picker.view(done: picked)
+        case .pictures(let batch):
+            PictureConfirm(
+                messages: messages, name: name, text: text, batch: batch, send: sendAttachments, close: closeOver)
+        case .point(let place):
+            mapPage(.choose(place), name: name)
+        case .look(let look):
+            mapPage(.look(look), name: name)
+        case .choice(let kind, let all):
+            ChoicePage(
+                messages: messages, kind: kind, all: all, name: name, text: text, send: sendAttachments,
+                close: closeOver)
+        case .image(let message):
+            MessageImagePage(
+                title: message.attachment.map {
+                    MessageTexts.previewTitle($0, name: name, fromMe: message.fromMe)
+                } ?? "",
+                file: { await messages.file(message.id) }, close: closeOver)
+        }
+    }
+
+    private func mapPage(_ mode: MessageMapMode, name: String) -> some View {
+        MessageMapPage(
+            messages: messages, main: tools.map, name: name, mode: mode, text: text, perform: perform,
+            send: sendAttachments, close: closeOver)
+    }
+
+    /// What was asked for is here: it opens, or waits until the page in front is gone.
+    private func showLook() {
+        guard let look = messages.showing else {
+            if case .look? = pages.current { pages.close() }
+            return
+        }
+        guard deleting == nil, !askingClear else {
+            // A question stands there, over which nothing can open: a tap asks again.
+            messages.showing = nil
+            return
+        }
+        if pages.idle { pages.open(.look(look)) }
+    }
+
+    private func closeOver() {
+        if case .look? = pages.current { messages.showing = nil }
+        pages.close()
+    }
+
+    private func overDismissed() {
+        pages.dismissed()
+        if let way = wayOut {
+            wayOut = nil
+            leave(way)
+        } else {
+            showLook()
+        }
+    }
+}
+
+/// The controllers of the app that attachments need. Not observed here: the pages
+/// observe what they show.
+struct MessageTools {
+    let map: MapController
+    let media: MediaController
+    let tracks: TracksController
+    let plan: PlanController
+    let sync: SyncController
 }
 
 /// A thin line between the messages and what is below them.
-private struct ChatLine: View {
+struct ChatLine: View {
     var body: some View {
         Rectangle()
             .fill(ZG.Color.line)
@@ -135,10 +366,14 @@ private struct ChatLine: View {
 private struct ChatComposer: View {
     @Binding var text: String
     let canSend: Bool
+    /// Attachments are being sent.
+    let attaching: Bool
+    let add: (AttachmentMenu.Entry) -> Void
     let send: () -> Void
 
     var body: some View {
         HStack(alignment: .bottom, spacing: ZG.Space.s2) {
+            AttachmentMenu(locked: attaching, add: add)
             TextField(MessageTexts.placeholder, text: $text, axis: .vertical)
                 .lineLimit(1...5)
                 .padding(.horizontal, 14)
@@ -159,11 +394,74 @@ private struct ChatComposer: View {
     }
 }
 
+/// "+" beside the field: what can go with a message.
+struct AttachmentMenu: View {
+    enum Entry: String, CaseIterable {
+        case camera, images, here, point, tour, route
+
+        var title: String {
+            switch self {
+            case .camera: return MessageTexts.plusCamera
+            case .images: return MessageTexts.plusImages
+            case .here: return MessageTexts.plusHere
+            case .point: return MessageTexts.plusPoint
+            case .tour: return MessageTexts.plusTour
+            case .route: return MessageTexts.plusRoute
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .camera: return "camera"
+            case .images: return "photo"
+            case .here: return "location"
+            case .point: return "mappin.and.ellipse"
+            case .tour: return "figure.walk"
+            case .route: return "arrow.triangle.turn.up.right.diamond"
+            }
+        }
+    }
+
+    let locked: Bool
+    let add: (Entry) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(Entry.allCases, id: \.self) { entry in
+                Button {
+                    add(entry)
+                } label: {
+                    Label(entry.title, systemImage: entry.symbol)
+                }
+                .accessibilityIdentifier("messages-plus-\(entry.rawValue)")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(ZG.Color.accent)
+                .frame(width: 44, height: 44)
+                .background(ZG.Color.tile, in: Circle())
+                .overlay(Circle().stroke(ZG.Color.line, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        // It opens upwards; the camera still stands on top.
+        .menuOrder(.fixed)
+        .disabled(locked)
+        .opacity(locked ? 0.4 : 1)
+        .accessibilityLabel(MessageTexts.plus)
+        .accessibilityIdentifier("messages-plus")
+    }
+}
+
 /// The messages of the open conversation by day. It opens at the end and follows
 /// new content as `MessageTexts.follows` says; dragging it lets the keyboard go.
 private struct ChatThread: View {
     @ObservedObject var messages: MessagesController
     let peer: String
+    /// Whose photos and notes were asked for also over mobile data.
+    let asked: Set<String>
+    let waitsForWifi: Bool
+    let actions: AttachmentActions
     let retry: (String) -> Void
     let remove: (String) -> Void
     let askDelete: (String) -> Void
@@ -171,6 +469,8 @@ private struct ChatThread: View {
     @State private var atEnd = true
     /// The id of the last message as last seen, to tell new content from other changes.
     @State private var lastId: String?
+    /// It went to the end once: coming back from a page over it, the place stays.
+    @State private var opened = false
 
     private static let end = "chat-end"
 
@@ -192,6 +492,8 @@ private struct ChatThread: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
+                guard !opened else { return }
+                opened = true
                 lastId = messages.messages(of: peer).last?.id
                 proxy.scrollTo(Self.end, anchor: .bottom)
             }
@@ -222,6 +524,10 @@ private struct ChatThread: View {
                 message: entry.message,
                 number: entry.number,
                 time: MessageTexts.time(entry.message.sentAtMs, calendar: .current),
+                name: messages.name(of: peer),
+                wished: messages.wishes[entry.message.id] != nil,
+                waitsForWifi: waitsForWifi && !asked.contains(entry.message.id),
+                actions: actions,
                 retry: { retry(entry.message.id) },
                 remove: { remove(entry.message.id) },
                 askDelete: { askDelete(entry.message.id) })
@@ -248,11 +554,16 @@ private struct ChatDayLabel: View {
 }
 
 /// One message: the bubble, and below it the time, that it waits, or that it was not
-/// sent with the ways out. The text is shown as it is: no Markdown, no links.
+/// sent with the ways out. An attachment stands over the text. The text is shown as it is: no Markdown, no links.
 private struct MessageBubble: View {
     let message: MessageInfo
     let number: Int
     let time: String
+    /// The other's name.
+    let name: String
+    let wished: Bool
+    let waitsForWifi: Bool
+    let actions: AttachmentActions
     let retry: () -> Void
     let remove: () -> Void
     let askDelete: () -> Void
@@ -265,6 +576,8 @@ private struct MessageBubble: View {
             HStack(spacing: 0) {
                 if message.fromMe { Spacer(minLength: 56) }
                 bubble
+                    // Before the space beside it, or a card gets only half of the width.
+                    .layoutPriority(1)
                 if !message.fromMe { Spacer(minLength: 56) }
             }
             below
@@ -273,23 +586,59 @@ private struct MessageBubble: View {
         .padding(.bottom, ZG.Space.s1)
     }
 
-    private var bubble: some View {
-        let shape = RoundedRectangle(cornerRadius: 18)
-        return Text(verbatim: message.text)
+    @ViewBuilder private var bubble: some View {
+        if message.attachment == nil {
+            framed(words.padding(.horizontal, 12).padding(.vertical, 7))
+                .accessibilityValue(message.state)
+                .accessibilityIdentifier("message-\(number)")
+        } else {
+            framed(carrying.padding(4))
+                // What is in it stays apart: the buttons, the picture, the text.
+                .accessibilityElement(children: .contain)
+                .accessibilityValue(message.state)
+                .accessibilityIdentifier("message-\(number)")
+        }
+    }
+
+    private var words: some View {
+        Text(verbatim: message.text)
             .font(.body)
             .foregroundStyle(message.fromMe && !failed ? ZG.Color.onAccent : ZG.Color.text)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+    }
+
+    /// The attachment and, if there is one, the text below it.
+    private var carrying: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AttachmentContent(
+                message: message, number: number, name: name, wished: wished, waitsForWifi: waitsForWifi,
+                actions: actions, askDelete: askDelete)
+            if !message.text.isEmpty {
+                words
+                    .padding(.horizontal, ZG.Space.s2)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: textWidth, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The text is as wide as a card, or as the picture over it where words fit there.
+    private var textWidth: CGFloat {
+        guard case .image(let width, let height, _)? = message.attachment else { return AttachmentContent.cardWidth }
+        return max(200, MessageTexts.imageBox(width: width, height: height).width)
+    }
+
+    /// The bubble around its content; a long press offers to delete it.
+    private func framed<Content: View>(_ content: Content) -> some View {
+        content
             .modifier(BubbleBackground(fromMe: message.fromMe, failed: failed))
-            .contentShape(shape)
+            .contentShape(RoundedRectangle(cornerRadius: 18))
             .contextMenu {
                 Button(role: .destructive, action: askDelete) {
                     Label(MessageTexts.delete, systemImage: "trash")
                 }
             }
-            .accessibilityValue(message.state)
-            .accessibilityIdentifier("message-\(number)")
     }
 
     @ViewBuilder private var below: some View {
@@ -326,6 +675,12 @@ private struct MessageBubble: View {
                 .monospacedDigit()
                 .foregroundStyle(ZG.Color.muted)
                 .padding(.horizontal, ZG.Space.s1)
+            if message.fromMe, let uploading = MessageTexts.uploading(message, waitsForWifi: waitsForWifi) {
+                Text(uploading)
+                    .font(.caption2)
+                    .foregroundStyle(ZG.Color.muted)
+                    .padding(.horizontal, ZG.Space.s1)
+            }
         }
     }
 }

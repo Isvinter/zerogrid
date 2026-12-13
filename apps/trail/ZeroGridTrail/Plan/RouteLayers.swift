@@ -12,6 +12,21 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
         let line: [CLLocationCoordinate2D]
         let color: String
         let failed: Bool
+
+        /// The legs of `plan` in their colours; one that failed joins its waypoints.
+        static func all(of plan: PlanResult) -> [Leg] {
+            let points = plan.request.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            let failedColor = failedLegColor()
+            return plan.legs.enumerated().map { index, leg in
+                if leg.errorCode != nil {
+                    let ends = index + 1 < points.count ? [points[index], points[index + 1]] : []
+                    return Leg(line: ends, color: failedColor, failed: true)
+                }
+                return Leg(
+                    line: leg.line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) },
+                    color: leg.color, failed: false)
+            }
+        }
     }
 
     private static let source = "route"

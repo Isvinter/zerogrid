@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 extension SheetStep {
@@ -34,6 +35,8 @@ struct TrailSheet: View {
     let pack: PackController
     /// Not observed: the hint, `MessagesPresenter` and the message pages observe it.
     let messages: MessagesController
+    /// Shows a place of a message on the map and offers the way there.
+    let routeHere: (CLLocationCoordinate2D) -> Void
     @State private var showingRemoteRoutes = false
     @State private var showingStatistics = false
     /// The tour of a record tapped on the statistics page, opened once the page is gone.
@@ -95,7 +98,15 @@ struct TrailSheet: View {
         .modifier(PackPresenter(pack: pack, page: $packPage))
         .modifier(
             MessagesPresenter(
-                messages: messages, shown: $sheet.messagesShown, toAccount: { sheet.openSettings(.account) }))
+                messages: messages, shown: $sheet.messagesShown,
+                tools: MessageTools(map: map, media: media, tracks: tracks, plan: plan, sync: sync),
+                toAccount: { sheet.openSettings(.account) },
+                // A tour that is gone: its notice shows on the map, which the full sheet would cover.
+                openTour: { id in
+                    if !tracks.open(id: id) { sheet.collapse() }
+                },
+                openRoute: { _ in sheet.open(.routes) },
+                routeHere: routeHere))
         .onAppear {
             plan.onLoaded = {
                 sheet.collapse()

@@ -118,7 +118,8 @@ final class MessagesUITests: XCTestCase {
     }
 }
 
-private extension XCUIApplication {
+/// Also for `AttachmentsUITests`.
+extension XCUIApplication {
     /// Taps the way in over the map and waits for the page.
     func openMessages(file: StaticString = #filePath, line: UInt = #line) {
         let open = buttons["messages-open"]

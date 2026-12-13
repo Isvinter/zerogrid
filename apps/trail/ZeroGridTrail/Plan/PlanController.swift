@@ -993,20 +993,10 @@ final class PlanController: ObservableObject {
             onRouteDrawn?([], 0)
             return overlay.show([])
         }
-        let points = plan.request.waypoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-        let failedColor = failedLegColor()
-        let drawn = plan.legs.enumerated().map { index, leg in
-            if leg.errorCode != nil {
-                let ends = index + 1 < points.count ? [points[index], points[index + 1]] : []
-                return RouteOverlay.Leg(line: ends, color: failedColor, failed: true)
-            }
-            return RouteOverlay.Leg(
-                line: leg.line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) },
-                color: leg.color, failed: false)
-        }
+        let drawn = RouteOverlay.Leg.all(of: plan)
         overlay.select(leg: selectedLeg)
         overlay.show(drawn)
-        onRouteDrawn?(drawn.map(\.line), points.count)
+        onRouteDrawn?(drawn.map(\.line), plan.request.waypoints.count)
     }
 
     // MARK: Self-test

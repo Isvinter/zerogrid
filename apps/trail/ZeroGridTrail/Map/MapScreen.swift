@@ -191,7 +191,7 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
-                pack: pack, messages: messages)
+                pack: pack, messages: messages, routeHere: offerWay)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead
@@ -202,6 +202,16 @@ struct MapScreen: View {
                 .preferredColorScheme(controller.dark ? .dark : .light)
         }
         .preferredColorScheme(controller.dark ? .dark : .light)
+    }
+
+    /// "Route hierher" in a conversation: the place on the map with its card.
+    private func offerWay(to at: CLLocationCoordinate2D) {
+        search.close()
+        sheet.collapse()
+        // Following would take the map away again.
+        guide.following = false
+        controller.mapView.setCenter(at, zoomLevel: max(controller.mapView.zoomLevel, 14), animated: false)
+        routeHere.offer(at)
     }
 
     /// A tapped hint: its conversation over the sheet.

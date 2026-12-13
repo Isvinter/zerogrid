@@ -31,6 +31,18 @@ enum LibraryImport {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
+
+    /// Deletes copies that are no longer needed, and the folder of their choice with the last one.
+    static func discard(_ copies: [URL]) {
+        let files = FileManager.default
+        for copy in copies {
+            try? files.removeItem(at: copy)
+            let folder = copy.deletingLastPathComponent()
+            if (try? files.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
+                try? files.removeItem(at: folder)
+            }
+        }
+    }
 }
 
 struct SystemImagePicker: ImagePicking {

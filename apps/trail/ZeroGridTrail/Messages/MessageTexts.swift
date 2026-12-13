@@ -60,7 +60,12 @@ enum MessageTexts {
            calendar.isDate(date, inSameDayAs: before) {
             return yesterday
         }
-        return format(date, "dd.MM.yyyy", calendar: calendar)
+        return self.date(ms, calendar: calendar)
+    }
+
+    /// "12.03.2026" in the time zone of `calendar`.
+    static func date(_ ms: Int64, calendar: Calendar) -> String {
+        format(date(ms), "dd.MM.yyyy", calendar: calendar)
     }
 
     /// "14:02" in the time zone of `calendar`.

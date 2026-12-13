@@ -20,14 +20,28 @@ extension MessageTexts {
     static let unnamedPoint = "Kartenpunkt"
 
     static let plus = "Anhang hinzufügen"
+    static let plusCamera = "Kamera"
+    static let plusImages = "Bilder …"
+    /// Also the name of a point sent from there.
+    static let plusHere = "Mein Standort"
     static let plusPoint = "Punkt von der Karte"
     static let plusTour = "Tour …"
     static let plusRoute = "Route …"
     static let sending = "Wird gesendet …"
     static let close = "Schließen"
+    /// More pictures were chosen than can go at once (`PictureBatch.most`).
+    static let firstTen = "Höchstens 10 auf einmal: hier sind die ersten 10."
+    static let noCamera = "Dieses Gerät hat keine Kamera."
+    static let shotFailed = "Das Foto ist nicht gelungen."
+    static let locating = "Standort wird gesucht …"
+    static let notLocated = "Dein Standort ist nicht bekannt."
+    /// The pin over the map, for VoiceOver.
+    static let pin = "Nadel in der Mitte der Karte"
 
     /// Fetches a file that is not here.
     static let fetch = "Laden"
+    /// Fetches photos and notes also over mobile data.
+    static let loadNow = SyncTexts.loadNow
     static let pointName = "Name des Punkts"
     static let showPoint = "Auf Karte"
     static let routeHere = "Route hierher"
@@ -209,6 +223,16 @@ extension MessageTexts {
     /// The draft goes with what is chosen.
     static func textGoesAlong(_ text: String) -> String {
         "Dein Text geht mit: „\(text)“"
+    }
+
+    /// Takes the `number`-th picture out before sending, for VoiceOver.
+    static func removePicture(_ number: Int) -> String {
+        "Bild \(number) entfernen"
+    }
+
+    /// The `number`-th picture before sending, for VoiceOver.
+    static func picture(_ number: Int) -> String {
+        "Bild \(number)"
     }
 
     // MARK: - Sizes

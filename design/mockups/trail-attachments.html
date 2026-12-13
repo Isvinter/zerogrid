@@ -250,6 +250,10 @@
       .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
       .grid > * { aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--tile); display: grid; place-items: center; color: var(--muted); }
       .grid > .bad { border: 1px solid var(--line); background: var(--cell); }
+      /* "✕" at a chosen picture: 28 pt to see, 44 pt to hit */
+      .grid > *, .chosen { position: relative; }
+      .rm { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line); color: var(--text); }
+      .rm svg { width: 13px; height: 13px; stroke-width: 3; }
       .meta.up { margin-top: -5px; }
       .grid svg.scene { width: 100%; height: 100%; }
       .sfield { min-height: 44px; border-radius: 10px; background: var(--cell); border: 1px solid var(--line); color: var(--muted); display: flex; gap: 8px; align-items: center; padding: 0 12px; flex: none; }
@@ -447,6 +451,7 @@
       const media = () => grp(`<span class="grow">mit Fotos und Notizen</span>${toggle(true)}`);
       const person = (n, on) => `<span class="avatar">${n[0]}</span><span class="grow">${n}</span>${on ? icon('check').replace('class="i"', 'class="i tick"') : ''}`;
       const tourRow = (n, f, on) => `<div class="grow"><div style="font-size:17px;line-height:22px">${n}</div><div class="fct">${f}</div></div>${on ? icon('check').replace('class="i"', 'class="i tick"') : ''}`;
+      const rm = () => `<span class="rm">${icon('x')}</span>`;
       const along = (t) => `<div class="note">Dein Text geht mit: „${t}“</div>`;
       const error = (t) => `<div class="note bad"><span>${t}</span>${icon('x')}</div>`;
 
@@ -513,13 +518,13 @@
           `<div class="menu" style="bottom:110px">${[['Kamera', 'camera'], ['Bilder …', 'photos'], ['Mein Standort', 'location'], ['Punkt von der Karte', 'pin'], ['Tour …', 'tour'], ['Route …', 'route']].map(([t, i]) => `<div>${t}${icon(i)}</div>`).join('')}</div>`),
 
         c1: () => page('Abbrechen', 'Anna',
-          `<div class="grid">${['lake', 'cross', 'wood', 'hut', 'lake', 'wood', 'cross', 'hut', 'wood', 'lake'].map((s) => `<div>${scene(s)}</div>`).join('')}</div>`,
+          `<div class="grid">${['lake', 'cross', 'wood', 'hut', 'lake', 'wood', 'cross', 'hut', 'wood', 'lake'].map((s) => `<div>${scene(s)}${rm()}</div>`).join('')}</div>`,
           `<div class="note">Höchstens 10 auf einmal: hier sind die ersten 10.</div>${along('So war es heute oben!')}${btn('Senden', 'p w')}`),
         c2: () => page('<span style="opacity:.4">Abbrechen</span>', 'Anna',
-          `<div style="flex:1;display:grid;place-items:center"><div class="img" style="width:320px;height:427px">${scene('cross')}</div></div>`,
+          `<div style="flex:1;display:grid;place-items:center"><div class="chosen"><div class="img" style="width:320px;height:427px">${scene('cross')}</div><span style="opacity:.4">${rm()}</span></div></div>`,
           btn('<span class="spin"></span>Wird gesendet …', 'p w off')),
         c3: () => page('Abbrechen', 'Anna',
-          `${error('Das ist kein Bild, das Trail lesen kann.')}<div class="grid"><div class="bad">${icon('photo')}</div><div>${scene('hut')}</div><div>${scene('wood')}</div></div>`,
+          `${error('Das ist kein Bild, das Trail lesen kann.')}<div class="grid"><div class="bad">${icon('photo')}${rm()}</div><div>${scene('hut')}${rm()}</div><div>${scene('wood')}${rm()}</div></div>`,
           btn('Senden', 'p w')),
 
         d1: () => mapPage(onMap(line(tourLine, '#733bd9') + spot(109, 574) + spot(170, 520) + spot(253, 469) + spot(262, 380) + spot(214, 318) + spot(260, 229), false),
@@ -535,15 +540,15 @@
 
         f1: () => page('Abbrechen', 'Tour an Anna senden',
           `<div class="sfield">${icon('search')}Tour suchen</div>${grp(
-            tourRow('Talbacher Höhe', '05.12.2026 · MTB · 18,3 km · 12 Fotos', true),
-            tourRow('Moosalm', '29.11.2026 · Wandern · 11,8 km · 4 Fotos'),
+            tourRow('Talbacher Höhe', '05.12.2026 · MTB · 18,3 km', true),
+            tourRow('Moosalm', '29.11.2026 · Wandern · 11,8 km'),
             tourRow('Feierabendrunde', '25.11.2026 · Longboard · 9,6 km'),
             tourRow('Tour', '21.11.2026 · Wandern · 6,2 km'),
-            tourRow('Am Grauen Stein', '15.11.2026 · Wandern · 8,9 km · 2 Fotos'))}${media()}`,
+            tourRow('Am Grauen Stein', '15.11.2026 · Wandern · 8,9 km'))}${media()}`,
           along('Nächstes Mal dann hier lang?') + btn('Senden', 'p w')),
         f2: () => page('Abbrechen', 'Tour an Anna senden',
           `${error('Dazu fehlt noch eine Datei auf diesem iPhone.')}<div class="sfield" style="color:var(--text)">${icon('search')}Moos</div>${grp(
-            tourRow('Moosalm', '29.11.2026 · Wandern · 11,8 km · 4 Fotos', true))}${media()}`,
+            tourRow('Moosalm', '29.11.2026 · Wandern · 11,8 km', true))}${media()}`,
           btn('Senden', 'p w')),
         f3: () => page('Abbrechen', 'Tour an Anna senden', '<div class="note" style="padding:8px 4px">Du hast noch keine Touren.</div>'),
 
@@ -590,15 +595,15 @@
         ['a4', 'a4 · Gespräch: Tour halb geladen und übernommen', 'Halb da (wartet auf WLAN); übernommen mit Lücken, die sich ergänzen lassen; übernommen.'],
         ['a5', 'a5 · Gespräch: wartend, unbekannt, eigene', 'Noch nicht angekommen; Anhang einer neueren Version; eigener Punkt; eigene Tour, deren Dateien auf WLAN warten.'],
         ['b', 'b · Das „+“-Menü', 'Der Text im Feld geht mit dem Anhang mit.'],
-        ['c1', 'c1 · Bilder bestätigen', 'Mehr als 10 gewählt: die ersten 10 und ein Hinweis (dessen Wortlaut ist ein Vorschlag).'],
+        ['c1', 'c1 · Bilder bestätigen', 'Mehr als 10 gewählt: die ersten 10 und ein Hinweis. „✕“ nimmt ein Bild heraus; mit dem letzten schließt die Seite.'],
         ['c2', 'c2 · Bild der Kamera, beim Senden', 'Die Seite schließt erst, wenn alles gesendet ist.'],
-        ['c3', 'c3 · Ein Bild scheitert', 'Gesendete sind weg, das gescheiterte und die folgenden stehen noch da. Der Text ging mit dem ersten mit.'],
+        ['c3', 'c3 · Ein Bild scheitert', 'Gesendete sind weg, das gescheiterte und die folgenden stehen noch da. Der Text ging mit dem ersten mit. „✕“ nimmt das gescheiterte heraus, der Rest geht weiter.'],
         ['d1', 'd1 · Ansehen: Tour', 'Linie der Tour, Fotos und Notizen als kleine Punkte.'],
         ['d2', 'd2 · Ansehen: Route, gleich nach dem Übernehmen', 'Zwei Beine in den Farben ihrer Sportarten. Vorher steht unten „Übernehmen“ wie bei der Tour.'],
         ['d3', 'd3 · Ansehen: Punkt', 'Nadel beim Punkt.'],
         ['e1', 'e1 · Punkt von der Karte wählen', 'Die Nadel steht fest in der Mitte, die Karte wird darunter verschoben.'],
         ['e2', 'e2 · Mein Standort', 'Beginnt beim eigenen Standort; gesendet wird, was unter der Nadel steht.'],
-        ['e3', 'e3 · Standort nicht bekannt', 'Nach bis zu 15 s. Vorschlag: der Name ist dann „Kartenpunkt“, nicht „Mein Standort“.'],
+        ['e3', 'e3 · Standort nicht bekannt', 'Nach bis zu 15 s; bis dahin steht dort „Standort wird gesucht …“. Der Name ist dann, und wenn man die Karte vom eigenen Standort wegschiebt, „Kartenpunkt“, nicht „Mein Standort“.'],
         ['f1', 'f1 · Tour wählen', 'Bei „Route …“ dasselbe ohne „mit Fotos und Notizen“.'],
         ['f2', 'f2 · Tour wählen: Punkte fehlen noch', 'Gesucht und gewählt; die Punkte dieser Tour liegen noch am Server.'],
         ['f3', 'f3 · Tour wählen: noch keine Touren', 'Leerer Stand.'],
