@@ -882,14 +882,25 @@ Konsequenzen schon jetzt:
 > den Server“, „Erneut versuchen“, „Bei mir löschen“ und „Unterhaltung leeren“, einen Hinweis
 > „Kim: …“ für 8 Sekunden bei offener App, Lesestand nur bei sichtbarem Gespräch und Entwürfe je
 > Gespräch; Startschalter `-messageFakes` für die UI-Tests. Meilenstein 3 ist geteilt; 3a (Plan
-> `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-3a-anhaenge-base.md`) ist gebaut und
-> unter Linux geprüft: Nachrichten tragen Bild, Kartenpunkt, Route oder Tour (Format 2, Art
+> `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-3a-anhaenge-base.md`) ist fertig, am
+> Server zu Hause ausgerollt und geprüft (Übergabe mit Ergebnis
+> `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-anhaenge.md`): Nachrichten tragen Bild, Kartenpunkt, Route oder Tour (Format 2, Art
 > `message_part` für Fotos und Notizen einer Tour), der Server (Schema 4, `attachments` im Status)
 > stellt die Dateien als Hardlink zu (`deliveries`), `core-storage` geht auf Schema 16 und
 > `SYNC_LEVEL` auf 6; Base kann senden („+“, „Senden an …“, rechte Maustaste), ansehen und
-> übernehmen („Übernommen von …“, „Zählt in meiner Statistik“). Als Nächstes: Ausrollen und
-> Prüfliste nach `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-anhaenge.md`, dann 3b
-> (Anhänge in Trail).
+> übernehmen („Übernommen von …“, „Zählt in meiner Statistik“). 3b, die Anhänge in Trail (Stand
+> 2026-12-13, Plan
+> `docs/superpowers/plans/2026-12-13-nachrichten-meilenstein-3b-anhaenge-trail.md`), ist gebaut,
+> aber **noch nicht gemerged, nie für iOS übersetzt und nicht am Gerät geprüft**; unter Linux liefen
+> Kern, Base und die reinen Swift-Teile. `core-ffi` reicht die Anhänge an Swift; Trail sendet über
+> „+“, „Senden an …“ und langen Druck auf die Karte, zeigt Punkt, Route und Tour auf einer eigenen
+> Kartenseite, übernimmt, zeigt Herkunft und „Zählt in meiner Statistik“, verkleinert Bilder ohne
+> Metadaten und sendet nach dem Verlassen der App in der Zeit weiter, die iOS gewährt. Was einer
+> übernommenen Tour fehlt, rechnet jetzt der Kern (auch für Base), und das Tourpaket nennt die
+> Herkunft. Das helle Aussehen von Trail und Sky hat kräftigere Ränder und dunklere Kacheln
+> (`design/tokens.json`). Als Nächstes: Build und Prüfliste am Mac nach
+> `docs/superpowers/plans/2026-12-13-uebergabe-nachrichten-anhaenge-trail-mac.md`, dann
+> Meilenstein 4 (Live-Standort).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

@@ -996,7 +996,8 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   eine abgelehnte („Nicht gesendet“) lässt sich erneut versuchen oder ohne Rückfrage löschen.
   Gelesen ist ein Gespräch, sobald es offen und das Fenster vorn ist; der Lesestand geht an die
   eigenen anderen Geräte, der Absender sieht ihn nicht. Trail kann dasselbe (siehe
-  [iOS](#ios), „Nachrichten“), bis auf die Anhänge; Sky zeigt keine Nachrichten.
+  [iOS](#ios), „Nachrichten“); seine Anhänge sind gebaut, aber noch nicht am Gerät geprüft. Sky
+  zeigt keine Nachrichten.
 - **Anhänge senden:** Das „+“ neben dem Textfeld sendet ein Bild, einen Punkt von der Karte, eine
   Tour oder eine gespeicherte Route; ein Text im Feld geht mit. **„Senden an …“** gibt es auch an
   der offenen Tour, am großen Foto einer Tour, an der gewählten Route und am Suchtreffer; ein Klick
@@ -1008,9 +1009,9 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
 - **Anhänge bekommen:** Ein Bild öffnet ein Klick groß. Punkt, Route und Tour zeigt Base auf der
   Karte, ohne die geplante Route zu ändern. **„Übernehmen“** macht aus Route oder Tour eine eigene
   mit dem Vermerk „Übernommen von …“; fehlte dabei noch ein Foto, bietet **„Ergänzen“** es an,
-  sobald es da ist (das merkt sich nur der Rechner, auf dem übernommen wurde). Wer ein Foto selbst
-  gelöscht hat, bekommt es dabei nicht wieder. Eine übernommene Tour zählt erst in Statistik und
-  Rekorden, wenn an ihr **„Zählt in meiner Statistik“** eingeschaltet ist. Ist eine Datei nicht auf
+  sobald es da ist. Was fehlt, rechnet der Kern, auf jedem Gerät des Kontos gleich. Wer ein Foto
+  selbst gelöscht hat, bekommt es dabei nicht wieder (außer auf einem Gerät, das vom Löschen nie
+  erfahren hat). Eine übernommene Tour zählt erst in Statistik und Rekorden, wenn an ihr **„Zählt in meiner Statistik“** eingeschaltet ist. Ist eine Datei nicht auf
   diesem Rechner, holt „Laden“ sie vom Server.
 - **Was nicht:** das Startguthaben des Flugbuchs („Ändern“ bei der Summe) ist eine Einstellung
   dieses Rechners; auf einer neuen Base ist es neu einzutragen. Trail sieht keine Flüge.
@@ -1110,6 +1111,8 @@ Version (Schema 12).
   mit Datenbank, `media/` und `flights/`. Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
   Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16; auch
   danach öffnet eine ältere Base sie nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
+  Für Trail gilt dasselbe: Mit den Anhängen geht seine Datenbank auf Schema 16, ein älteres Trail
+  öffnet sie danach nicht mehr.
 - **Sky:** Die Flüge bleiben IGC-Dateien im Ordner `flights` (Dokumente der App, in der App
   „Dateien“ sichtbar) und sind im Backup des iPhones. Der Ordner `sync` mit Konto und Stand des
   Abgleichs ist wie `transfer` absichtlich **nicht** im Backup, weil dort der Zugang des Geräts
@@ -1443,9 +1446,9 @@ nicht gespiegelt) und zählt die Fotos. Sie nimmt in der größten Auflösung de
 Live Photos gibt es dort nicht; dafür die Kamera-App.
 
 **Statistik:** Im Reiter „Touren“ öffnet der Knopf **„Statistik“** ganz oben in der Liste eine
-Seite mit den Zahlen aller Touren (mit Konto die des Kontos), wie in Base
-(siehe [Statistik](#statistik)); gerechnet wird aus den gespeicherten Werten der Touren, ohne
-Netz. Trail zeigt nur Touren, keine Flüge.
+Seite mit den Zahlen aller Touren (mit Konto die des Kontos; übernommene nur, wenn sie mitzählen
+sollen), wie in Base (siehe [Statistik](#statistik)); gerechnet wird aus den gespeicherten Werten
+der Touren, ohne Netz. Trail zeigt nur Touren, keine Flüge.
 
 - **Zeitraum:** „4 Wochen“ (Balken je Tag), das Jahr (Balken je Monat, mit „‹ ›“ zwischen dem
   ersten Jahr mit Touren und diesem Jahr) oder „Gesamt“ (Balken je Jahr). In den Kacheln steht
@@ -1503,6 +1506,23 @@ zeigt nur an.
   hochgezogenem Blatt oben im Blatt), Antippen öffnet das Gespräch. Kein Ton und keine
   Systembenachrichtigung, solange die App geschlossen ist. Gelesen ist ein Gespräch nur, solange es
   offen und die App vorn ist; der Lesestand geht an die anderen Geräte des Kontos.
+- **Anhänge senden** (gebaut, noch nicht am Gerät geprüft): Das „+“ neben dem Feld bietet „Kamera“,
+  „Bilder …“ (höchstens 10 auf einmal), „Mein Standort“, „Punkt von der Karte“, „Tour …“ und
+  „Route …“. Bilder zeigt Trail vor dem Senden noch einmal; jedes wird eine eigene Nachricht, der
+  Text im Feld geht mit dem ersten mit. Ein Bild aus der Kamera landet weder in „Fotos“ noch in einer
+  laufenden Aufzeichnung. Ein Bild geht verkleinert (höchstens 2048 Pixel an der langen Kante, als
+  JPEG) und ohne Aufnahmeort hinaus; mit **Einstellungen → Konto → „Bilder in voller Auflösung
+  senden“** geht die Datei, wie sie ist, samt Aufnahmeort. Rohbilder (ProRAW/DNG) kann Base dann
+  nicht zeigen.
+- **„Senden an …“** gibt es auch an der Tour, in der aufgeklappten Zeile einer Route, am Suchtreffer,
+  am Punkt der Karte und am großen Foto einer Tour.
+- **Anhänge bekommen:** Ein Tipp öffnet ein Bild groß. „Auf Karte“ und „Ansehen“ zeigen Punkt, Route
+  oder Tour auf einer eigenen Kartenseite; geplante Route, Aufzeichnung und Führung bleiben, wie sie
+  sind. „Übernehmen“, „Öffnen“ und „Ergänzen“ wie in Base. Fotos einer Tour warten unterwegs auf
+  WLAN, „Jetzt laden“ holt sie trotzdem. Eine übernommene Tour zeigt „Übernommen von …“ und zählt erst
+  mit „Zählt in meiner Statistik“.
+- **App verlassen:** Eigene Nachrichten und ihre Dateien gehen in der Zeit weiter hinaus, die iOS
+  gewährt (etwa eine halbe Minute); der Rest beim nächsten Öffnen.
 - **Konto:** Nach einem Kontowechsel schließen die Seiten, und nichts vom alten Konto bleibt
   sichtbar, auch kein Entwurf. Die Rückfrage beim Abmelden nennt Nachrichten, die noch nicht am
   Server sind.
@@ -1536,7 +1556,9 @@ eigenen Daten nicht: dort nur gezielt mit `-only-testing:` laufen lassen.
 Die UI-Tests der Nachrichten (`MessagesUITests`) starten die App mit `-messageFakes` (nur mit
 `-selftest` im Debug-Build): Die Nachrichten kommen dann ohne Server aus einem Ersatz im
 Arbeitsspeicher, angemeldet, mit den Kontakten Kim und Sam und einem Gespräch mit Kim. Ankunft,
-Lesestand und gesperrte Konten prüft man von Hand gegen einen echten Server.
+Lesestand und gesperrte Konten prüft man von Hand gegen einen echten Server. Die Tests der Anhänge
+(`AttachmentsUITests`) nehmen `-messageAttachmentFakes`, dazu ein Gespräch mit Lea mit Bild, Punkt,
+Route und Tour; `-accountFake` zeigt die Seite „Konto“ angemeldet, ohne Server.
 
 Signiert wird mit dem „Personal Team“ aus `project.yml` (Profil gilt 7 Tage). Auf dem iPhone
 muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut
@@ -1603,8 +1625,9 @@ Sendens) beendet das Senden; Adresse, Karten und Routen bleiben.
   „Neues seit dem Senden“), zählt nicht für „Neue an Base senden“ (der Knopf erscheint nur,
   solange es Touren ohne Abgleich gibt) und hat in der Liste kein „An Base senden“. In der Tour
   selbst bleibt, wenn Trail gekoppelt ist, der Nebenweg **„Direkt an Base senden“** für den
-  Betrieb ohne Server. Trail weiß, dass eine Tour am Server liegt, nicht, ob Base sie schon
-  geholt hat.
+  Betrieb ohne Server. Das Paket einer übernommenen Tour nennt ihre Herkunft; kennt Base die Tour
+  schon, bleiben dort Herkunft und Schalter, wie sie sind. Trail weiß, dass eine Tour am Server
+  liegt, nicht, ob Base sie schon geholt hat.
 - **Während des Sendens** zeigt Trail die Phase („Wird mit Base abgeglichen …“, „Paket wird
   gebaut …“, „Wird gesendet … 42 %“, „Base importiert …“) und „Abbrechen“. Der Bildschirm bleibt
   an. Im Hintergrund nutzt Trail die Zeit, die iOS gewährt, und pausiert dann. Eine
@@ -1639,6 +1662,9 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
   „Route hierher“ und „Hierher führen“ an.
 - **„Abschnitte“:** Ein Tipp auf die Route wählt ein Teilstück (eigene Sportart, „In der Mitte
   teilen“), ein Tipp auf einen Track einen Abschnitt; Tippen daneben hebt die Wahl auf.
+- **Langer Druck** auf eine freie Stelle öffnet in beiden Modi „Punkt auf der Karte“ mit „Punkt
+  senden an …“ und, mit bekannter Position, „Route hierher“ und „Hierher führen“. Er setzt keinen
+  Wegpunkt. Solange die Suche benutzt wird, gibt es ihn nicht.
 - Einen Wegpunkt **ziehen** verschiebt ihn, in beiden Modi. **Tippen** auf einen Wegpunkt öffnet
   ein Menü mit „Etappenende hier“ (nur innere Punkte) und „Entfernen“.
 - Das **Sportart-Menü** und die Regler gelten für das letzte und alle neuen Teilstücke.
@@ -1650,8 +1676,8 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
   die Route ändert.
 - **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
   speichern“** legt eine neue an. Ganz hochgezogen steht der Reiter „Routen“: Tippen klappt eine
-  Route auf („Laden“, „Packliste“, „Umbenennen“, „Löschen“), Wischen nach links bietet
-  „Umbenennen“ und „Löschen“ wie bisher. Mit Konto zeigt jede Zeile
+  Route auf („Laden“, „Packliste“, „Umbenennen“, „Löschen“, darunter „Senden an …“),
+  Wischen nach links bietet „Umbenennen“ und „Löschen“ wie bisher. Mit Konto zeigt jede Zeile
   das Zeichen ihres [Abgleichs](#abgleich).
 
 **Touren aufzeichnen:** „Aufzeichnen“ in der unteren Stufe des Blatts fragt nach der Sportart und
