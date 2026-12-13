@@ -14,6 +14,18 @@ In dieser Datei stehen absichtlich keine echten Adressen, Namen oder Schlüssel.
 Rechner zu Hause (SSH), `<adresse>` die Adresse aus „Verbindungen → Server“ (z. B.
 `192.0.2.45:8770`). Die beiden Konten heißen hier `alex` (du, in Base) und `kim`.
 
+## Ergebnis am Gerät (2026-12-13)
+
+Der Server zu Hause ist ausgerollt, die Prüfliste (c) ist durchgegangen: **alles in Ordnung**, mit dem
+echten Konto und einem Testkonto gegen den echten Server.
+
+- Beide Konten liefen in **einer** Base, mit schnellem Ab- und Anmelden, auch bei den Schritten
+  während einer laufenden Übertragung. Zwei Rechner gleichzeitig sind nicht geprüft.
+- Ausgelassen: „Server kurz stoppen“ (freiwillig) und „Hinweis auf fehlende Fotos“ (nur mit dem
+  Testserver).
+
+Der Abschnitt darunter und die Liste (c) zeigen den Stand vor dieser Prüfung.
+
 ## Was geprüft ist und was nicht
 
 **Geprüft** unter Linux: alle Tests von Kern, Server und Oberfläche und die Selbsttests für
