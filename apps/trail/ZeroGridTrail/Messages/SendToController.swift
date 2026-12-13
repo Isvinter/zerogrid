@@ -88,6 +88,19 @@ final class SendToController: ObservableObject {
         return contacts.contains { $0.id == peer } && calls.textOk(text, true)
     }
 
+    /// Why there is nobody to choose: nobody is signed in, or the server has no other
+    /// account. Nil before it is known, and while an error says it.
+    var nobody: String? {
+        guard loaded, contacts.isEmpty, !loadFailed else { return nil }
+        return signedIn ? MessageTexts.noContacts : MessageTexts.signedOut
+    }
+
+    /// It was sent as it is: the sheet closes by itself. What was left out is to be read first.
+    var closesItself: Bool {
+        if case .sent(_, 0) = phase { return true }
+        return false
+    }
+
     /// Sends it to `peer`; after a failure the person and the text are still there.
     func send() {
         guard canSend, let contact = contacts.first(where: { $0.id == peer }) else { return }

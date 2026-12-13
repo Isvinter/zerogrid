@@ -48,6 +48,9 @@ enum AppStart {
         /// pictures, places, routes and tours.
         var messageAttachmentFakes = false
 
+        /// `-accountFake`: the page "Konto" shows an account as signed in, without a server.
+        var accountFake = false
+
         init(arguments: [String] = ProcessInfo.processInfo.arguments) {
             guard arguments.contains("-selftest") else { return }
             selftest = true
@@ -56,6 +59,7 @@ enum AppStart {
             resetData = arguments.contains("-resetData")
             mediaFakes = arguments.contains("-media-fakes")
             largePhoto = arguments.contains("-largePhoto")
+            accountFake = arguments.contains("-accountFake")
             messageAttachmentFakes = arguments.contains("-messageAttachmentFakes")
             messageFakes = messageAttachmentFakes || arguments.contains("-messageFakes")
             if let flag = arguments.firstIndex(of: "-pairCode"), flag + 1 < arguments.count {

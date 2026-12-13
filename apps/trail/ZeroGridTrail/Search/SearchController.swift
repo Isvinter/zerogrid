@@ -241,6 +241,8 @@ final class SearchController: ObservableObject {
         }
     }
 
+    /// The field, the hits or a chosen hit show.
+    var inUse: Bool { open || results != nil || selected != nil }
     /// While the field or the list is open, a tap on the map sets nothing; only the dots answer.
     var holdsMapTaps: Bool { open && selected == nil }
 

@@ -51,9 +51,12 @@ struct SaveButtons: View {
 }
 
 /// "Routen": the saved routes. A tap opens a row with "Laden", "Packliste",
-/// "Umbenennen" and "Löschen"; swiping and the context menu offer the last two as well.
+/// "Umbenennen", "Löschen" and "Senden an …"; swiping and the context menu offer
+/// renaming and deleting as well.
 struct RoutesTab: View {
     @ObservedObject var plan: PlanController
+    /// Tells which row to open (`revealRoute`), and shows "Senden an …".
+    @ObservedObject var sheet: SheetModel
     /// Whether an account is on this iPhone, also signed out with its entries kept.
     @ObservedObject var account: AccountController
     /// Opens the list of Base's routes.
@@ -66,6 +69,30 @@ struct RoutesTab: View {
     @State private var name = ""
 
     var body: some View {
+        ScrollViewReader { scroll in
+            list
+                .onAppear { reveal(scroll) }
+                .onChange(of: sheet.revealRoute) { _ in reveal(scroll) }
+                // A route just taken over may come to the list only now.
+                .onChange(of: plan.routes.map(\.id)) { ids in
+                    // A route that went (deleted here or elsewhere) leaves no row open.
+                    if let open = expanded, !ids.contains(open) { expanded = nil }
+                    reveal(scroll)
+                }
+        }
+    }
+
+    /// Opens the row asked for, if its route is in the list, and scrolls to it.
+    private func reveal(_ scroll: ScrollViewProxy) {
+        guard let id = sheet.takeRevealRoute(among: plan.routes.map(\.id)) else { return }
+        expanded = id
+        // One turn later: the list has the row and its height then.
+        DispatchQueue.main.async {
+            withAnimation { scroll.scrollTo(id, anchor: .center) }
+        }
+    }
+
+    private var list: some View {
         List {
             if plan.routes.isEmpty {
                 Text("Noch keine gespeicherten Routen")
@@ -97,10 +124,6 @@ struct RoutesTab: View {
             }
         }
         .listStyle(.plain)
-        // A route that went (deleted here or elsewhere) leaves no row open.
-        .onChange(of: plan.routes.map(\.id)) { ids in
-            if let open = expanded, !ids.contains(open) { expanded = nil }
-        }
         .alert(
             "Route umbenennen",
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
@@ -151,12 +174,21 @@ struct RoutesTab: View {
             Button("Löschen") { plan.delete(route) }
                 .buttonStyle(ZGButtonStyle(.danger, compact: true))
                 .accessibilityIdentifier("route-delete-\(number)")
+        } below: {
+            // The route as it is saved, also while the planner holds changes to it.
+            Button { sheet.sendTo = SendWhat(route) } label: {
+                Text(MessageTexts.sendTo)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(ZGButtonStyle())
+            .accessibilityIdentifier("route-send-to-\(number)")
         }
     }
 
     private func meta(_ route: SavedRoute) -> String {
         var parts = [profileNames(route.profile.split(separator: "+").map(String.init)), Format.distance(route.distanceM)]
         if let ascent = route.ascentM { parts.append("↑ \(Format.elevation(ascent))") }
+        if let from = route.takenFrom { parts.append(MessageTexts.takenFrom(from)) }
         return parts.joined(separator: " · ")
     }
 }

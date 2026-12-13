@@ -7,6 +7,8 @@ struct ResultCard: View {
     @ObservedObject var search: SearchController
     @ObservedObject var flow: RouteHereFlow
     @ObservedObject var location: LocationService
+    /// Opens "Senden an …".
+    let sendTo: (SendWhat) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -26,6 +28,9 @@ struct ResultCard: View {
             TargetActions(
                 flow: flow, location: location, at: CLLocationCoordinate2D(latitude: hit.lat, longitude: hit.lon),
                 placed: false)
+            SendPlaceButton(title: MessageTexts.sendTo, identifier: "search-send-to") {
+                sendTo(SendWhat(lat: hit.lat, lon: hit.lon, name: SearchTexts.title(hit), town: hit.town))
+            }
         }
     }
 }
@@ -35,6 +40,8 @@ struct MapPointCard: View {
     @ObservedObject var flow: RouteHereFlow
     @ObservedObject var location: LocationService
     let point: MapPoint
+    /// Opens "Senden an …".
+    let sendTo: (SendWhat) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -60,12 +67,28 @@ struct MapPointCard: View {
                     .foregroundStyle(.secondary)
             }
             TargetActions(flow: flow, location: location, at: point.coordinate, placed: point.placed)
+            SendPlaceButton(title: MessageTexts.sendPointTo, identifier: "point-send-to") {
+                sendTo(SendWhat(lat: point.lat, lon: point.lon))
+            }
         }
         .padding(12)
         .frame(maxWidth: 480)
         .panelBackground(in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("map-point")
+    }
+}
+
+/// Sends the place of a card, below what else may become of it.
+private struct SendPlaceButton: View {
+    let title: String
+    let identifier: String
+    let send: () -> Void
+
+    var body: some View {
+        Button(action: send) { SendToLabel(title: title) }
+            .buttonStyle(ZGButtonStyle())
+            .accessibilityIdentifier(identifier)
     }
 }
 

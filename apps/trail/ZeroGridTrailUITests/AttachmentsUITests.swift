@@ -210,6 +210,92 @@ final class AttachmentsUITests: XCTestCase {
         app.buttons["choice-cancel"].tap()
         XCTAssertTrue(app.buttons["messages-plus"].waitForExistence(timeout: 5))
     }
+
+    // MARK: - "Senden an …"
+
+    /// Chooses Kim in the open sheet, sends, and waits until the sheet closed by itself.
+    private func sendToKim(_ app: XCUIApplication) {
+        let kim = app.buttons["send-to-contact-1"]
+        XCTAssertTrue(kim.waitForExistence(timeout: 5))
+        XCTAssertTrue(kim.label.contains("Kim"), kim.label)
+        let send = app.buttons["send-to-go"]
+        XCTAssertFalse(send.isEnabled, "nobody is chosen yet")
+        kim.tap()
+        XCTAssertTrue(kim.isSelected)
+        send.tap()
+        let sent = app.staticTexts["An Kim gesendet"]
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        XCTAssertTrue(sent.waitForNonExistence(timeout: 5), "closes by itself")
+    }
+
+    /// A finger held on the map offers the place and sets no waypoint, in both modes; the
+    /// place goes to Kim.
+    func testSendsAPlaceFromTheMap() {
+        let app = XCUIApplication.planning(arguments: ["-messageFakes"])
+        app.place(0.5, 0.45).press(forDuration: 1)
+        let sendTo = app.buttons["point-send-to"]
+        XCTAssertTrue(sendTo.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["point-title"].label, "Punkt auf der Karte")
+        XCTAssertEqual(sendTo.label, "Punkt senden an …")
+        sendTo.tap()
+        XCTAssertTrue(app.staticTexts["Kartenpunkt"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["send-to-media"].exists, "only for tours")
+        sendToKim(app)
+        app.waitForStatus("no waypoint from the finger") { $0.int("waypoints") == 0 }
+
+        app.buttons["point-close"].tap()
+        XCTAssertTrue(sendTo.waitForNonExistence(timeout: 5))
+        app.buttons["mode-sections"].tap()
+        app.waitForStatus("sections") { $0.values["mode"] == "sections" }
+        app.place(0.5, 0.45).press(forDuration: 1)
+        XCTAssertTrue(sendTo.waitForExistence(timeout: 5), "also in the other mode")
+    }
+
+    func testSendsARoute() {
+        let app = XCUIApplication.planning(arguments: ["-messageFakes"])
+        app.setWaypoints([(0.3, 0.38), (0.7, 0.45)])
+        app.waitForPlan(waypoints: 2)
+        app.pullSheet(by: -250)
+        app.saveRoute()
+        app.waitForStatus("route saved") { $0.int("routes") == 1 }
+        app.showSavedRoutes()
+        app.buttons["route-row-1"].tap()
+        let sendTo = app.buttons["route-send-to-1"]
+        XCTAssertTrue(sendTo.waitForExistence(timeout: 5))
+        sendTo.tap()
+        sendToKim(app)
+        XCTAssertTrue(sendTo.waitForExistence(timeout: 5), "the row is still open")
+    }
+
+    /// The switch on the page "Konto" stays after a restart.
+    func testFullPicturesSwitchIsKept() {
+        let app = XCUIApplication.selftest(withMini: true, arguments: ["-accountFake"])
+        app.waitForStatus("map rendered") { $0.rendered }
+        func openSwitch(_ app: XCUIApplication) -> XCUIElement {
+            app.openTab("settings")
+            let entry = app.descendants(matching: .any)["account-entry"].firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+            let full = app.switches["messages-full-pictures"]
+            app.revealInSheet(full)
+            return full
+        }
+        let before = openSwitch(app)
+        XCTAssertEqual(before.value as? String, "0")
+        app.flip(before)
+        XCTAssertEqual(before.value as? String, "1")
+        app.settingsBack()
+        XCTAssertEqual(openSwitch(app).value as? String, "1", "read again")
+        app.terminate()
+
+        let again = XCUIApplication()
+        again.launchArguments = ["-selftest", "-accountFake"]
+        again.launch()
+        again.waitForStatus("map rendered again") { $0.rendered }
+        let after = openSwitch(again)
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: after)
+        waitForExpectations(timeout: 5)
+    }
 }
 
 private extension XCUIApplication {
@@ -221,6 +307,11 @@ private extension XCUIApplication {
         let entry = buttons["messages-plus-\(id)"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "messages-plus-\(id)", file: file, line: line)
         entry.tap()
+    }
+
+    /// Flips a toggle of a list at its right end: its label does nothing.
+    func flip(_ toggle: XCUIElement) {
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
     /// Scrolls towards the beginning of the conversation until `element` can be tapped.

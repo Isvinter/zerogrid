@@ -62,6 +62,7 @@ extension MessageTexts {
     static let withMedia = "mit Fotos und Notizen"
 
     static let sendTo = "Senden an …"
+    static let sendPointTo = "Punkt senden an …"
     static let sendToText = "Nachricht dazu (freiwillig)"
 
     static let countsInStats = "Zählt in meiner Statistik"

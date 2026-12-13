@@ -98,13 +98,23 @@ enum SheetLayout {
 final class SheetModel: ObservableObject {
     @Published var detent: PresentationDetent {
         // Below the top step the chosen tour shows again.
-        didSet { if detent != .large { overTour = false } }
+        didSet {
+            guard detent != .large else { return }
+            overTour = false
+            revealRoute = nil
+        }
     }
-    @Published var tab: SheetTab = .routes
+    @Published var tab: SheetTab = .routes {
+        didSet { if tab != .routes { revealRoute = nil } }
+    }
     @Published var half: HalfPage = .route
     @Published var settingsPath: [SettingsPage] = []
     /// The message pages are presented over the sheet.
     @Published var messagesShown = false
+    /// What "Senden an …" is open for; its sheet stands over this one.
+    @Published var sendTo: SendWhat?
+    /// The route whose row the tab "Routen" is to open, until it did (`takeRevealRoute`).
+    @Published private(set) var revealRoute: String?
     /// A link drew the tabs up over the chosen tour, which stays chosen.
     @Published private(set) var overTour = false
 
@@ -136,8 +146,23 @@ final class SheetModel: ObservableObject {
     func open(_ tab: SheetTab) {
         self.tab = tab
         if tab == .settings { settingsPath = [] }
+        revealRoute = nil
         overTour = true
         detent = .large
+    }
+
+    /// Draws the sheet up to the row of the saved route `id`.
+    func reveal(route id: String) {
+        open(.routes)
+        revealRoute = id
+    }
+
+    /// The route whose row is to open, once, and only if it is in the list: one just taken
+    /// over may come there a moment later.
+    func takeRevealRoute(among ids: [String]) -> String? {
+        guard let id = revealRoute, ids.contains(id) else { return nil }
+        revealRoute = nil
+        return id
     }
 
     /// Draws the sheet up to the settings, at `page` or at the overview.

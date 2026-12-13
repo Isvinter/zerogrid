@@ -220,23 +220,25 @@ struct SegmentedBar<Value: Hashable>: View {
 }
 
 /// A row of a list that opens in place: the whole head is one button; opened,
-/// the row is tinted and the actions stand under it in one line.
-struct ExpandableRow<Label: View, Actions: View>: View {
+/// the row is tinted and the actions stand under it in one line, with `below` under them.
+struct ExpandableRow<Label: View, Actions: View, Below: View>: View {
     let expanded: Bool
     let toggle: () -> Void
     let identifier: String
     let label: Label
     let actions: Actions
+    let below: Below
 
     init(
         expanded: Bool, toggle: @escaping () -> Void, identifier: String,
-        @ViewBuilder label: () -> Label, @ViewBuilder actions: () -> Actions
+        @ViewBuilder label: () -> Label, @ViewBuilder actions: () -> Actions, @ViewBuilder below: () -> Below
     ) {
         self.expanded = expanded
         self.toggle = toggle
         self.identifier = identifier
         self.label = label()
         self.actions = actions()
+        self.below = below()
     }
 
     var body: some View {
@@ -254,11 +256,24 @@ struct ExpandableRow<Label: View, Actions: View>: View {
                     actions
                         .buttonStyle(ZGButtonStyle(compact: true))
                 }
+                below
             }
         }
         .padding(expanded ? ZG.Space.s2 : 0)
         .background(
             expanded ? ZG.Color.selected : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+extension ExpandableRow where Below == EmptyView {
+    /// With nothing below the actions.
+    init(
+        expanded: Bool, toggle: @escaping () -> Void, identifier: String,
+        @ViewBuilder label: () -> Label, @ViewBuilder actions: () -> Actions
+    ) {
+        self.init(
+            expanded: expanded, toggle: toggle, identifier: identifier, label: label, actions: actions,
+            below: { EmptyView() })
     }
 }
 

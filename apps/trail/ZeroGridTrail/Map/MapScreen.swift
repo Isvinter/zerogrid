@@ -25,9 +25,7 @@ struct MapScreen: View {
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.
-    private var searchIsOpen: Bool {
-        search.open || search.results != nil || search.selected != nil
-    }
+    private var searchIsOpen: Bool { search.inUse }
 
     /// A recording or the guidance runs: the tiles of the trip count.
     private var tripRunning: Bool {
@@ -51,7 +49,9 @@ struct MapScreen: View {
             MapView(controller: controller)
                 .ignoresSafeArea()
             VStack(spacing: 8) {
-                SearchBar(search: search, flow: routeHere, location: controller.location)
+                SearchBar(
+                    search: search, flow: routeHere, location: controller.location,
+                    sendTo: { what in sheet.sendTo = what })
                     .background(GeometryReader { geometry in
                         let bottom = geometry.frame(in: .global).maxY
                         Color.clear
@@ -66,7 +66,9 @@ struct MapScreen: View {
                     MapModeSwitch(plan: plan)
                 }
                 if let point = routeHere.point {
-                    MapPointCard(flow: routeHere, location: controller.location, point: point)
+                    MapPointCard(
+                        flow: routeHere, location: controller.location, point: point,
+                        sendTo: { what in sheet.sendTo = what })
                 }
                 LocationBlockedNotice(location: controller.location)
                 if let turn = guide.info?.turn {

@@ -135,6 +135,8 @@ final class SyncController: ObservableObject {
     @Published private(set) var status: SyncInfo?
     /// "Fotos und Sprachnotizen auch über Mobilfunk übertragen".
     @Published private(set) var mobileData = false
+    /// "Bilder in voller Auflösung senden", as `readFullPictures` read it last.
+    @Published private(set) var fullPictures = false
     /// Whether the network is free of charge (Wi-Fi); nil until the monitor reported it once.
     @Published private(set) var unmetered: Bool?
     /// Whether there is a network at all; nil until the monitor reported it once.
@@ -156,6 +158,10 @@ final class SyncController: ObservableObject {
     var onMessagesChanged: (() -> Void)?
 
     private let core: CoreApp
+    /// For the calls that must not run on the main thread, in the order they were asked for.
+    private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.sync-settings", qos: .userInitiated)
+    /// Counts the calls about `fullPictures`: an answer older than the newest is dropped.
+    private var fullPicturesCalls = 0
     private let monitor = NWPathMonitor()
     private var watches: Set<AnyCancellable> = []
     /// The app is in the foreground.
@@ -270,6 +276,33 @@ final class SyncController: ObservableObject {
             mobileData = on
         } catch {
             self.error = "Die Einstellung konnte nicht gespeichert werden: \(describe(error))"
+        }
+    }
+
+    func readFullPictures() {
+        callFullPictures(set: nil)
+    }
+
+    /// The switch follows the finger at once, and the core's answer after that.
+    func setFullPictures(_ on: Bool) {
+        fullPictures = on
+        callFullPictures(set: on)
+    }
+
+    private func callFullPictures(set on: Bool?) {
+        fullPicturesCalls += 1
+        let call = fullPicturesCalls
+        let core = core
+        queue.async {
+            let stored = Result { try on.map { try core.messageSetFullPictures(on: $0) } }
+            let now = try? core.messageFullPictures()
+            DispatchQueue.main.async {
+                if case .failure(let error) = stored {
+                    self.error = "Die Einstellung konnte nicht gespeichert werden: \(describe(error))"
+                }
+                guard call == self.fullPicturesCalls, let now else { return }
+                self.fullPictures = now
+            }
         }
     }
 

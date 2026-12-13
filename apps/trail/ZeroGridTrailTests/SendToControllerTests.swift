@@ -9,6 +9,7 @@ final class SendToControllerTests: XCTestCase {
         private var _sent: [String] = []
         private var _failure: Error?
         private var _loadFailure: Error?
+        private var _leftOut: UInt32 = 2
         private let signedIn: Bool
         private let contacts: [MessageContact]
         /// A sending waits for it, if there is one.
@@ -24,6 +25,12 @@ final class SendToControllerTests: XCTestCase {
         var failure: Error? {
             get { lock.withLock { _failure } }
             set { lock.withLock { _failure = newValue } }
+        }
+
+        /// How many photos and notes of a tour do not go along.
+        var leftOut: UInt32 {
+            get { lock.withLock { _leftOut } }
+            set { lock.withLock { _leftOut = newValue } }
         }
 
         var loadFailure: Error? {
@@ -43,7 +50,7 @@ final class SendToControllerTests: XCTestCase {
                 self.lock.withLock { self._sent.append("\(peer) \(attachment) \(text)") }
                 self.gate?.wait()
                 if let failure = self.failure { throw failure }
-                return 2
+                return self.leftOut
             }
             calls.textOk = { text, hasAttachment in hasAttachment && text.count <= 4000 }
             return calls
@@ -180,6 +187,36 @@ final class SendToControllerTests: XCTestCase {
         XCTAssertEqual(second.phase, .sending, "the reading came meanwhile")
         gate.signal()
         await wait("sent") { second.phase == .sent(name: "Kim", leftOut: 2) }
+    }
+
+    /// Why there is nobody to choose; nothing is said before it is known, nor beside an error.
+    func testSaysWhyThereIsNobody() async {
+        let core = FakeCore([lea])
+        XCTAssertNil(SendToController(what: SendWhat(attachment: tour, title: "", facts: ""), calls: core.calls).nobody)
+        let alone = await loaded(core)
+        XCTAssertEqual(alone.nobody, MessageTexts.noContacts)
+        let signedOut = await loaded(FakeCore([kim], signedIn: false))
+        XCTAssertEqual(signedOut.nobody, MessageTexts.signedOut)
+        let someone = await loaded(FakeCore([kim]))
+        XCTAssertNil(someone.nobody)
+        let broken = FakeCore([kim])
+        broken.loadFailure = CoreError.Failed(code: "storage", message: "kaputt")
+        let failed = await loaded(broken)
+        XCTAssertNil(failed.nobody)
+    }
+
+    /// The sheet closes by itself once all was sent; what was left out is to be read first.
+    func testClosesItselfOnlyIfNothingWasLeftOut() async {
+        for leftOut in [UInt32(0), 2] {
+            let core = FakeCore([kim])
+            core.leftOut = leftOut
+            let controller = await loaded(core)
+            XCTAssertFalse(controller.closesItself)
+            controller.send()
+            XCTAssertFalse(controller.closesItself)
+            await wait("sent") { controller.phase == .sent(name: "Kim", leftOut: leftOut) }
+            XCTAssertEqual(controller.closesItself, leftOut == 0)
+        }
     }
 
     func testTooLongATextLocksSending() async {

@@ -1,4 +1,3 @@
-import ImageIO
 import SwiftUI
 
 /// A photo of a track being looked at; with `editing`, it can be deleted.
@@ -16,6 +15,8 @@ struct PhotoViewer: View {
     let photo: ViewedPhoto
     let close: () -> Void
     let delete: () -> Void
+    /// Opens "Senden an …", over this cover.
+    let sendTo: () -> Void
     @State private var image: UIImage?
     /// The file could not be read (gone from this iPhone meanwhile).
     @State private var unreadable = false
@@ -37,6 +38,19 @@ struct PhotoViewer: View {
                         .accessibilityIdentifier("photo-missing")
                 } else {
                     ProgressView()
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if image != nil {
+                    Button(action: sendTo) {
+                        SendToLabel()
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ZGButtonStyle())
+                    .accessibilityIdentifier("photo-send-to")
+                    .padding(.horizontal, ZG.Space.s4)
+                    .padding(.vertical, ZG.Space.s2)
+                    .background(Color.black)
                 }
             }
             .toolbar {
@@ -89,17 +103,7 @@ struct MediaThumbnail: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .tileBackground(in: RoundedRectangle(cornerRadius: 8))
         .task(id: url) {
-            image = await Task.detached { [url] in Self.thumbnail(url) }.value
+            image = await Task.detached { [url] in PictureFile.image(at: url, maxPixel: 240) }.value
         }
-    }
-
-    nonisolated static func thumbnail(_ url: URL) -> UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 240,
-        ] as CFDictionary
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options).map { UIImage(cgImage: $0) }
     }
 }

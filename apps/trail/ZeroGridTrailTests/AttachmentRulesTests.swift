@@ -476,4 +476,60 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertEqual(one.east - one.west, 0.004, accuracy: 1e-9)
         XCTAssertEqual((one.north + one.south) / 2, 47.5, accuracy: 1e-9)
     }
+
+    // MARK: - "Senden an …"
+
+    func testWhatATourSends() {
+        let media = ["photo", "photo", "voice", "text"].enumerated().map { index, kind in
+            MediaItem(
+                id: "\(index)", section: nil, kind: kind, source: "camera", timeMs: nil, lat: nil, lon: nil, file: nil,
+                text: nil, transcribed: false, updatedMs: 0, fileState: "here")
+        }
+        let summary = TrackSummary(
+            id: "t1", name: nil, activity: "hike", startedMs: 0, distanceM: 12_400, movingS: 0, ascentM: 980, sync: "",
+            takenFrom: nil, counts: true)
+        let view = TrackView(
+            summary: summary, segments: [], descentM: nil, maxEleM: nil, elapsedS: 0, sections: [], media: media,
+            pointsHere: true)
+        let what = SendWhat(view, title: "25.11.2026, 17:05")
+        XCTAssertEqual(what.attachment, .tour("t1", withMedia: true))
+        XCTAssertEqual(what.title, "25.11.2026, 17:05")
+        XCTAssertEqual(what.facts, "Wandern · 12,4 km · 980 hm · 2 Fotos · 2 Notizen")
+    }
+
+    func testWhatARouteSends() {
+        let route = SavedRoute(
+            id: "r1", name: "Moosalm", profile: "hike+mtb", distanceM: 14_200, ascentM: 860, updatedAtMs: 0, rev: 1,
+            takenFrom: "Anna", sync: "")
+        let what = SendWhat(route)
+        XCTAssertEqual(what.attachment, .route("r1"))
+        XCTAssertEqual(what.title, "Moosalm")
+        XCTAssertEqual(what.facts, "Wandern + MTB · 14,2 km · 860 hm")
+    }
+
+    func testWhatAPlaceSends() {
+        let hit = SendWhat(lat: 47.61234, lon: 11.83456, name: "Moosalm", town: "Talbach")
+        XCTAssertEqual(
+            hit.attachment, .point(PointInput(lat: 47.61234, lon: 11.83456, name: "Moosalm", address: "Talbach")))
+        XCTAssertEqual(hit.title, "Moosalm")
+        XCTAssertEqual(hit.facts, "Talbach")
+        // A town is not its own address.
+        let town = SendWhat(lat: 47.61234, lon: 11.83456, name: "Talbach", town: "Talbach")
+        XCTAssertEqual(town.facts, "47,61234, 11,83456")
+        // Any place on the map.
+        let place = SendWhat(lat: 47.61234, lon: 11.83456)
+        XCTAssertEqual(
+            place.attachment, .point(PointInput(lat: 47.61234, lon: 11.83456, name: "Kartenpunkt", address: nil)))
+        XCTAssertEqual(place.title, "Kartenpunkt")
+        XCTAssertEqual(place.facts, "47,61234, 11,83456")
+    }
+
+    func testWhatAPhotoSends() {
+        let file = URL(fileURLWithPath: "/media/a.jpg")
+        let what = SendWhat(photo: file, timeMs: 1_796_040_000_000, calendar: berlin)
+        XCTAssertEqual(what.attachment, .picture(file))
+        XCTAssertEqual(what.title, "📷 Bild")
+        XCTAssertEqual(what.facts, "30.11.2026")
+        XCTAssertEqual(SendWhat(photo: file, timeMs: nil).facts, "")
+    }
 }

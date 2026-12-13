@@ -72,7 +72,8 @@ struct TrailSheet: View {
         }
         .overlay(alignment: .top) { stepMarker }
         .modifier(WaypointMenu(plan: plan, guide: guide))
-        .modifier(MediaPresenter(media: media, tracks: tracks))
+        .modifier(MediaPresenter(media: media, tracks: tracks, messages: messages))
+        .modifier(SendToPresenter(messages: messages, what: $sheet.sendTo))
         // "An Base senden" without a pairing: the way there is "Verbindungen". The tour stays
         // chosen below it and is sent with the next tap.
         .onChange(of: transfer.wantsPairing) { wanted in
@@ -101,11 +102,12 @@ struct TrailSheet: View {
                 messages: messages, shown: $sheet.messagesShown,
                 tools: MessageTools(map: map, media: media, tracks: tracks, plan: plan, sync: sync),
                 toAccount: { sheet.openSettings(.account) },
-                // A tour that is gone: its notice shows on the map, which the full sheet would cover.
-                openTour: { id in
-                    if !tracks.open(id: id) { sheet.collapse() }
+                openTour: openTour,
+                // The planned route stays as it is.
+                openRoute: { id in
+                    sheet.reveal(route: id)
+                    plan.refreshRoutes()
                 },
-                openRoute: { _ in sheet.open(.routes) },
                 routeHere: routeHere))
         .onAppear {
             plan.onLoaded = {
@@ -137,13 +139,26 @@ struct TrailSheet: View {
         }
     }
 
+    /// "Öffnen" in a conversation. A tour that does not open: its notice shows on the map,
+    /// which the full sheet would cover.
+    private func openTour(_ id: String) {
+        if tracks.open(id: id), tracks.selected?.summary.id == id {
+            // Chosen already, it does not change, and the sheet would stay where it is.
+            sheet.detent = sheet.halfDetent
+        } else {
+            sheet.collapse()
+        }
+    }
+
     /// What the half and the full step show below the summary.
     @ViewBuilder private var stepContent: some View {
         if SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour),
             let track = tracks.selected
         {
             List {
-                TrackDetailView(tracks: tracks, media: media, transfer: transfer, sync: sync, track: track)
+                TrackDetailView(
+                    tracks: tracks, media: media, transfer: transfer, sync: sync, track: track,
+                    sendTo: { what in sheet.sendTo = what })
                     .listRowSeparator(.hidden)
             }
             .listStyle(.plain)

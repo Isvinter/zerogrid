@@ -51,8 +51,17 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
     /// only after that, too late to be cancelled.
     private var lastDoubleTap: CFTimeInterval = -.infinity
 
+    /// Holding a finger still on the map offers the place; off without `onLongPress`.
+    private let press = UILongPressGestureRecognizer()
+    /// The finger on the map was held: lifting it is no tap.
+    private var pressed = false
+
     /// A tap on the map, away from the waypoints.
     var onTap: ((CLLocationCoordinate2D) -> Void)?
+    /// A finger held on the map, away from the waypoints, whatever a tap does there.
+    var onLongPress: ((CLLocationCoordinate2D) -> Void)? {
+        didSet { press.isEnabled = onLongPress != nil }
+    }
     /// A tap on the line of a leg, with its index; only while `choosesLegs`.
     var onLegTap: ((Int) -> Void)?
     /// Whether a tap on a line chooses its leg or section ("Abschnitte bearbeiten");
@@ -79,6 +88,11 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
             }
         }
         mapView.addGestureRecognizer(tap)
+        press.addTarget(self, action: #selector(held))
+        press.delegate = self
+        press.minimumPressDuration = 0.5
+        press.isEnabled = false
+        mapView.addGestureRecognizer(press)
     }
 
     // MARK: Legs
@@ -269,8 +283,15 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: Taps on the map
 
+    /// Once, while the finger is still down.
+    @objc private func held() {
+        guard press.state == .began else { return }
+        pressed = true
+        onLongPress?(mapView.convert(press.location(in: mapView), toCoordinateFrom: mapView))
+    }
+
     @objc private func tapped() {
-        guard tap.state == .ended else { return }
+        guard tap.state == .ended, !pressed else { return }
         let point = tap.location(in: mapView)
         let at = mapView.convert(point, toCoordinateFrom: mapView)
         // Where the map is now: it may move before the tap counts.
@@ -367,7 +388,18 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
             if current is WaypointView { return false }
             view = current.superview
         }
+        if gestureRecognizer === tap { pressed = false }
+        // Held right after a tap, the finger zooms the map (its quick zoom).
+        if gestureRecognizer === press { return pendingTaps.isEmpty }
         return true
+    }
+
+    /// A finger that moves or turns the map by now is not held still.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === press else { return true }
+        return !(mapView.gestureRecognizers ?? []).contains { other in
+            other !== press && (other.state == .began || other.state == .changed)
+        }
     }
 
     /// The map has a tap recognizer of its own.

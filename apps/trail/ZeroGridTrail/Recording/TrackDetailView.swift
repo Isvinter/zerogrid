@@ -9,6 +9,8 @@ struct TrackDetailView: View {
     @ObservedObject var transfer: TransferController
     @ObservedObject var sync: SyncController
     let track: TrackView
+    /// Opens "Senden an …".
+    let sendTo: (SendWhat) -> Void
     @StateObject private var player = VoicePlayer()
     @State private var renaming = false
     @State private var deleting: TrackSummary?
@@ -28,6 +30,7 @@ struct TrackDetailView: View {
             Text(TracksController.title(track.summary))
                 .font(.headline)
                 .accessibilityIdentifier("track-title")
+            if let from = track.summary.takenFrom { origin(from) }
             // A tour of the account whose points are still at the server: no line on the map yet.
             if pointsMissing {
                 HStack(spacing: 8) {
@@ -71,6 +74,15 @@ struct TrackDetailView: View {
             }
             // Sending and exporting do not lock each other.
             SendTourButton(transfer: transfer, track: track.summary, blocked: pointsMissing)
+            Button {
+                sendTo(SendWhat(track, title: TracksController.title(track.summary)))
+            } label: {
+                SendToLabel()
+                    .frame(maxWidth: .infinity, minHeight: 56)
+            }
+            .buttonStyle(ZGButtonStyle())
+            .disabled(pointsMissing)
+            .accessibilityIdentifier("track-send-to")
             Button {
                 Task { await tracks.exportTour() }
             } label: {
@@ -126,6 +138,21 @@ struct TrackDetailView: View {
             Button("Abbrechen", role: .cancel) {}
         }
         .modifier(DeleteTourAlert(tracks: tracks, track: $deleting))
+    }
+
+    /// A tour taken over from a message: whose it was, and whether it counts as an own one.
+    @ViewBuilder private func origin(_ name: String) -> some View {
+        Text(verbatim: MessageTexts.takenFrom(name))
+            .font(.callout)
+            .foregroundStyle(ZG.Color.muted)
+            .accessibilityIdentifier("track-origin")
+        Toggle(
+            MessageTexts.countsInStats,
+            isOn: Binding(get: { tracks.countsInStats }, set: { tracks.setCountsInStats($0) })
+        )
+        .tint(ZG.Color.accent)
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("track-counts")
     }
 
     /// "Ganze Tour": photos and notes that belong to no section.

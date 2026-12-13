@@ -84,6 +84,8 @@ final class MediaController: ObservableObject {
     @Published var note: NoteTarget?
     /// A photo of a track shows full screen.
     @Published var viewing: ViewedPhoto?
+    /// The photo "Senden an …" is open for, over `viewing`.
+    @Published var sendTo: SendWhat?
     /// "Bild einfügen" shows the photo library.
     @Published var picking: PickTarget?
     @Published private(set) var voiceRecording = false
@@ -386,6 +388,8 @@ enum MediaFakes {
 struct MediaPresenter: ViewModifier {
     @ObservedObject var media: MediaController
     @ObservedObject var tracks: TracksController
+    /// Not observed: it only makes the controller of "Senden an …".
+    let messages: MessagesController
 
     func body(content: Content) -> some View {
         content
@@ -416,7 +420,11 @@ struct MediaPresenter: ViewModifier {
                 } delete: {
                     media.viewing = nil
                     tracks.delete(id: photo.item.id)
+                } sendTo: {
+                    media.sendTo = SendWhat(photo: photo.url, timeMs: photo.item.timeMs)
                 }
+                // Over the cover: the sheet below it cannot present anything now.
+                .modifier(SendToPresenter(messages: messages, what: $media.sendTo))
             }
             .sheet(item: $media.picking) { target in
                 media.picker.view { files in

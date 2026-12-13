@@ -372,6 +372,43 @@ enum ChoiceKind {
     }
 }
 
+// MARK: - "Senden an …"
+
+/// What is sent from where it stands in the app, named as its message will show it.
+extension SendWhat {
+    /// `title`: what the tour is called here, also without a name.
+    init(_ track: TrackView, title: String) {
+        let summary = track.summary
+        let photos = track.media.filter { $0.kind == "photo" }.count
+        let sent = AttachmentInfo.tour(
+            name: summary.name, activity: summary.activity, startedMs: summary.startedMs,
+            distanceM: summary.distanceM, ascentM: summary.ascentM, photos: UInt32(photos),
+            notes: UInt32(track.media.count - photos), parts: 0, partsHere: 0, missing: 0, canAdd: 0, file: "here",
+            taken: nil)
+        self.init(
+            attachment: .tour(summary.id, withMedia: true), title: title, facts: MessageTexts.facts(sent))
+    }
+
+    /// The route as it is saved, not as it is planned at the moment.
+    init(_ route: SavedRoute) {
+        let choice = MessageChoice(route)
+        self.init(attachment: .route(route.id), title: choice.title, facts: choice.facts)
+    }
+
+    /// A search hit with its name and town, or any place on the map.
+    init(lat: Double, lon: Double, name: String = MessageTexts.unnamedPoint, town: String? = nil) {
+        let point = PointInput(lat: lat, lon: lon, name: name, address: town == name ? nil : town)
+        let sent = AttachmentInfo.point(lat: lat, lon: lon, name: point.name, address: point.address)
+        self.init(attachment: .point(point), title: MessageTexts.title(sent), facts: MessageTexts.facts(sent))
+    }
+
+    init(photo: URL, timeMs: Int64?, calendar: Calendar = .current) {
+        self.init(
+            attachment: .picture(photo), title: MessageTexts.image,
+            facts: timeMs.map { MessageTexts.date($0, calendar: calendar) } ?? "")
+    }
+}
+
 // MARK: - The pages over a conversation
 
 enum ChatOver: Identifiable {

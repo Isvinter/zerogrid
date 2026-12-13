@@ -51,6 +51,16 @@ enum AttachmentSymbol {
         case .unknown, nil: return "doc"
         }
     }
+
+    /// The same signs for what is about to be sent.
+    static func name(_ attachment: MessageAttachment) -> String {
+        switch attachment {
+        case .picture: return "photo"
+        case .point: return "mappin.and.ellipse"
+        case .route: return "arrow.triangle.turn.up.right.diamond"
+        case .tour: return "figure.walk"
+        }
+    }
 }
 
 // MARK: - A card
