@@ -90,8 +90,15 @@ protocol BackgroundTime: AnyObject {
 
 @MainActor
 final class SystemBackgroundTime: BackgroundTime {
+    /// Names the task in Xcode and in the logs.
+    private let name: String
+
+    init(name: String) {
+        self.name = name
+    }
+
     func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int {
-        UIApplication.shared.beginBackgroundTask(withName: "Tour an Base senden") {
+        UIApplication.shared.beginBackgroundTask(withName: name) {
             MainActor.assumeIsolated { expired() }
         }.rawValue
     }

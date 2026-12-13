@@ -165,7 +165,7 @@ final class TransferControllerTests: XCTestCase {
     {
         TrackSummary(
             id: id, name: nil, activity: "hike", startedMs: started, distanceM: 1000, movingS: 600, ascentM: nil,
-            sync: "")
+            sync: "", takenFrom: nil, counts: true)
     }
 
     private func paired() -> FakeTransferCore {

@@ -162,13 +162,20 @@ final class SyncController: ObservableObject {
     private var foreground = false
     /// `syncResume` was called since the app came to the foreground.
     private var resumed = false
+    /// Own messages and their files may still go up after the app left the foreground.
+    private let grace: SyncGrace
 
     init(
         core: CoreApp, changes: AnyPublisher<SyncInfo, Never>, tours: AnyPublisher<[String], Never>,
         routes: AnyPublisher<[String], Never>, pack: AnyPublisher<Void, Never>,
-        messages: AnyPublisher<Void, Never>
+        messages: AnyPublisher<Void, Never>, background: BackgroundTime
     ) {
         self.core = core
+        grace = SyncGrace(
+            background: background,
+            // A short read of the database, and only when the app leaves or a round ends after that.
+            pending: { ((try? core.accountUnsynced().messages) ?? 0) > 0 },
+            pause: { core.syncPause() })
         status = try? core.syncStatus()
         mobileData = (try? core.syncMobileData()) ?? false
         // All come on the main thread, later than the listener's call.
@@ -199,6 +206,7 @@ final class SyncController: ObservableObject {
         guard status.phase != "running" else { return }
         // The round ended: what was fetched is here now; one that failed may be tapped again.
         requested.removeAll()
+        grace.settled()
         onSettled?()
     }
 
@@ -207,14 +215,16 @@ final class SyncController: ObservableObject {
     /// The app came to the foreground: rounds may run, once the network is known.
     func enteredForeground() {
         foreground = true
+        grace.left()
         resumeIfReady()
     }
 
-    /// The app left the foreground: a running round stops at its next step.
+    /// The app left the foreground: a running round stops at its next step, unless own
+    /// messages wait; then at the latest when the time iOS grants is over.
     func enteredBackground() {
         foreground = false
         resumed = false
-        core.syncPause()
+        grace.entered()
     }
 
     private func networkChanged(unmetered free: Bool, connected online: Bool) {

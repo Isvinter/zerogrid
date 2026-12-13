@@ -60,7 +60,7 @@ private struct RootView: View {
                     case .background:
                         // A send that runs gets the time iOS grants in the background, then pauses.
                         transfer.enteredBackground()
-                        // The synchronisation runs in the foreground only.
+                        // The synchronisation runs in the foreground only, but own messages may still go up.
                         sync.enteredBackground()
                     default:
                         break
@@ -94,7 +94,7 @@ private struct RootView: View {
             let sync = SyncController(
                 core: start.host.core, changes: start.host.syncChanges, tours: start.host.toursChanges,
                 routes: start.host.routesChanges, pack: start.host.packChanges,
-                messages: start.host.messagesChanges)
+                messages: start.host.messagesChanges, background: SystemBackgroundTime(name: "Nachrichten senden"))
             let account = AccountController(core: start.host.core, deviceName: UIDevice.current.name, sync: sync)
             let regions = RegionsController(
                 host: start.host, engine: start.engine, map: map, plan: plan, account: account,
@@ -138,8 +138,12 @@ private struct RootView: View {
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
             // The messages between the accounts of the server; for the UI tests a stand-in.
+            weak var faked: MessagesController?
             let messages = MessagesController(
-                calls: start.options.messageFakes ? MessageCalls.fake() : MessageCalls(core: start.host.core))
+                calls: start.options.messageFakes
+                    ? MessageCalls.fake(attachments: start.options.messageAttachmentFakes) { faked?.messagesChanged() }
+                    : MessageCalls(core: start.host.core))
+            faked = messages
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -198,7 +202,7 @@ private struct RootView: View {
             }
             let transfer = TransferController(
                 core: start.host.core, deviceName: UIDevice.current.name, screen: SystemScreen(),
-                background: SystemBackgroundTime(), network: LocalNetworkCheck(),
+                background: SystemBackgroundTime(name: "Tour an Base senden"), network: LocalNetworkCheck(),
                 slowProgress: start.options.slowSend)
             // What Base gets of the tracks is read anew when they change.
             tracks.onChanged = { [weak transfer] in transfer?.refresh() }
