@@ -22,12 +22,18 @@ final class MessageTextsTests: XCTestCase {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 
-    private func chat(name: String = "Anna", text: String, fromMe: Bool = false) -> ChatInfo {
-        ChatInfo(peer: "p", name: name, lastText: text, lastAtMs: 0, lastFromMe: fromMe, unread: 0)
+    private func chat(
+        name: String = "Anna", text: String, attachment: String? = nil, fromMe: Bool = false
+    ) -> ChatInfo {
+        ChatInfo(
+            peer: "p", name: name, lastText: text, lastAttachment: attachment, lastAtMs: 0, lastFromMe: fromMe,
+            unread: 0)
     }
 
     private func message(_ id: String, _ date: Date) -> MessageInfo {
-        MessageInfo(id: id, fromMe: false, text: id, sentAtMs: ms(date), state: "sent", reason: "")
+        MessageInfo(
+            id: id, fromMe: false, text: id, attachment: nil, sentAtMs: ms(date), state: "sent", reason: "",
+            filesWaiting: 0)
     }
 
     func testDayLabelOverMidnightInBerlin() {
@@ -95,6 +101,17 @@ final class MessageTextsTests: XCTestCase {
         XCTAssertEqual(MessageTexts.preview(chat(text: fiftyNine + family + "b")), fiftyNine + family + "…")
     }
 
+    func testPreviewWithoutTextNamesTheAttachment() {
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "image")), "📷 Bild")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "point")), "📍 Kartenpunkt")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "route")), "Route")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "tour", fromMe: true)), "Du: Tour")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "unknown")), "Anhang")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "hologram")), "Anhang")
+        // The text goes before what comes with it.
+        XCTAssertEqual(MessageTexts.preview(chat(text: "Schau mal", attachment: "image")), "Schau mal")
+    }
+
     func testBadge() {
         XCTAssertEqual(MessageTexts.badge(0), "")
         XCTAssertEqual(MessageTexts.badge(1), "1")
@@ -114,7 +131,10 @@ final class MessageTextsTests: XCTestCase {
             MessageContact(id: "g", name: "Gone", listed: false),
             MessageContact(id: "b", name: "Ben", listed: true),
         ]
-        let chats = [ChatInfo(peer: "a", name: "Anna", lastText: "x", lastAtMs: 0, lastFromMe: false, unread: 0)]
+        let chats = [
+            ChatInfo(
+                peer: "a", name: "Anna", lastText: "x", lastAttachment: nil, lastAtMs: 0, lastFromMe: false, unread: 0),
+        ]
         // Unlisted and talked-to left out; the order of the core stays (not by name).
         XCTAssertEqual(MessageTexts.pickable(contacts: contacts, chats: chats).map(\.id), ["z", "b"])
         XCTAssertEqual(MessageTexts.pickable(contacts: contacts, chats: []).map(\.id), ["z", "a", "b"])
@@ -152,6 +172,7 @@ final class MessageTextsTests: XCTestCase {
         XCTAssertEqual(MessageTexts.hint(chat(text: "Bin am Parkplatz\nBis gleich")), "Anna: Bin am Parkplatz")
         XCTAssertEqual(MessageTexts.hint(chat(text: "Bin da", fromMe: true)), "Anna: Bin da")
         XCTAssertEqual(MessageTexts.hint(chat(name: "", text: "Hallo")), "Unbekannt: Hallo")
+        XCTAssertEqual(MessageTexts.hint(chat(text: "", attachment: "image")), "Anna: 📷 Bild")
     }
 
     func testError() {
@@ -161,6 +182,16 @@ final class MessageTextsTests: XCTestCase {
                        "Dieses Konto gibt es am Server nicht mehr.")
         XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "not_signed_in", message: "signed out")),
                        "Melde dich an einem Server an, um Nachrichten zu schreiben.")
+        XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "attachment_too_large", message: "large")),
+                       "Das ist zu groß für eine Nachricht.")
+        XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "attachment_not_here", message: "not here")),
+                       "Dazu fehlt noch eine Datei auf diesem iPhone.")
+        XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "attachment_damaged", message: "damaged")),
+                       "Dieser Anhang ist beschädigt und lässt sich nicht öffnen.")
+        XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "not_a_takeover", message: "no")),
+                       "Das lässt sich nicht übernehmen.")
+        XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "not_a_picture", message: "no picture")),
+                       "Das ist kein Bild, das Trail lesen kann.")
         XCTAssertEqual(MessageTexts.error(CoreError.Failed(code: "contact_id", message: "invalid contact id")),
                        "invalid contact id")
     }
