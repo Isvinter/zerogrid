@@ -154,7 +154,7 @@ final class AttachmentsUITests: XCTestCase {
         let send = app.buttons["point-send"]
         send.tap()
         XCTAssertTrue(send.waitForNonExistence(timeout: 5))
-        let card = app.descendants(matching: .any)["message-attachment-5"].firstMatch
+        let card = app.otherElements["message-5"]  // the card merges into its bubble on iOS 27
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Treffpunkt"].exists, card.debugDescription)
         XCTAssertTrue(app.buttons["message-route-here-5"].exists)
@@ -173,7 +173,7 @@ final class AttachmentsUITests: XCTestCase {
         let send = app.buttons["point-send"]
         send.tap()
         XCTAssertTrue(send.waitForNonExistence(timeout: 5))
-        let card = app.descendants(matching: .any)["message-attachment-5"].firstMatch
+        let card = app.otherElements["message-5"]  // the card merges into its bubble on iOS 27
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(card.staticTexts["Mein Standort"].exists, card.debugDescription)
     }
