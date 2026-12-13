@@ -74,7 +74,8 @@ korrigiert.
    für die Präsentation darunter und wird nach dem Schließen nicht zurückgenommen. Ebenso am
    großen Foto einer Tour (`Media/PhotoViewer.swift`). Beide setzen jetzt
    `.environment(\.colorScheme, .dark)` und `.toolbarColorScheme(.dark, for: .navigationBar)`.
-   Im Simulator geprüft (Foto einer Tour groß öffnen und schließen: das Blatt bleibt hell).
+   Im Simulator geprüft (Foto einer Tour groß öffnen und schließen: das Blatt bleibt hell), am
+   iPhone vom Tester bestätigt.
    `testLooksAtWhatCame`, `MediaUITests` und `MediaEditUITests` grün;
    `MediaEditUITests.testDeletePhotoAsks` scheiterte einmal im Aufbau (Zeile 12, wie am
    2026-12-11 `testInsertImageFromLibrary`) und war einzeln grün.
@@ -140,9 +141,10 @@ korrigiert.
     Versuch: `kim` fügt drei Beispielfotos des Simulators in die Tour ein und sendet sie (alle
     Dateien bei `kim` hochgeladen). Auf dem iPhone (Mobilfunk, VPN, Schalter für Mobilfunk aus)
     lief alles wie beschrieben.
-18. **Eine Tour mit vielen Fotos.** Teilweise: Während der Tour aus Schritt 17 schrieben sich
-    `alex` und `kim` („Testtext“ 22:36, „Antwort von kim“ 22:38); beide kamen an. Weil die Fotos
-    dabei nicht unterwegs waren (siehe 17), ist das nur ein Teil der Prüfung.
+18. **Eine Tour mit vielen Fotos.** Bestanden. `alex` sendet eine Tour mit 34 Fotos; während die
+    Fotos hochgehen, kommen „Test“ (`alex` → `kim`) und „Antwort Schritt 18“ (`kim` → `alex`)
+    sofort an. (Ein erster Versuch während Schritt 17 zählte nicht, weil keine Fotos unterwegs
+    waren.)
 19. **Gleiche Herkunft überall.** Offen.
 20. **Statistik.** Offen.
 21. **Ein gelöschtes Foto bleibt weg.** Offen.
