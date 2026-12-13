@@ -21,6 +21,8 @@ für die Adresse des Servers über das VPN (wie in Trail unter „Verbindungen �
 
 ## Vorbereitung
 
+- **Zuerst muss der Branch auf GitHub sein.** Er wird vom Linux-Rechner aus gepusht; vorher findet
+  `git fetch` ihn weder am Mac noch an einem anderen Rechner.
 - **Schema 16.** Beim ersten Start hebt Trail die Datenbank des iPhones von Schema 15 auf 16 (neue
   Tabellen für Anhänge; Meilenstein 3a hat es in Base eingeführt). **Ein älteres Trail kann sie
   danach nicht mehr öffnen.** Ein Zurück auf einen Build von vor diesem Branch geht also nicht.
@@ -67,6 +69,7 @@ für die Adresse des Servers über das VPN (wie in Trail unter „Verbindungen �
     einer **zweiten Base** mit eigenem Datenordner laufen. Am Rechner mit Base:
 
     ```sh
+    cd ~/Coding/zerogrid
     OUTDOOR_DATA_DIR="$HOME/zerogrid-kim" target/release/zerogrid-base
     ```
 
@@ -92,11 +95,11 @@ nicht zum Branch und sind später nicht mehr da; hier steht, was dort lief.
   ohne Fehler. Bases Selbsttests für Nachrichten, Abgleich und Statistik: alle `"ok":true`. Die
   Farben: `make-tokens.py --check` ohne Befund, 20 Tests (darunter die Kontraste).
 - **Reine Swift-Dateien und Controller**, mit Swift 6.4.2 im Sprachmodus Swift 5 gegen die echte
-  erzeugte Anbindung übersetzt und gegen die echte Linux-Bibliothek des Kerns gelinkt: 172 von 172
+  erzeugte Anbindung übersetzt und gegen die echte Linux-Bibliothek des Kerns gelinkt: 175 von 175
   Fällen mit XCTest von Linux.
   - `AttachmentRulesTests` (36), `AttachmentTextsTests` (13), `MessageTextsTests` (15),
     `JPEGMetadataTests` (3), `HeldFingerTests` (2), `SyncGraceTests` (13): reine Regeln.
-  - `MessagesControllerTests` (53), `SendToControllerTests` (10), `RouteHereFlowTests` (11),
+  - `MessagesControllerTests` (56), `SendToControllerTests` (10), `RouteHereFlowTests` (11),
     `SheetLayoutTests` (14), `FullPicturesTests` (2, mit dem echten Kern).
   - **Ersatz dabei:** `Combine`, `Network`, `SwiftUI`, `CoreGraphics` und `CoreLocation` sind
     kleine Attrappen. Ob SwiftUI neu zeichnet, ist damit nicht geprüft. `PictureFile` ist dort eine
@@ -107,7 +110,7 @@ nicht zum Branch und sind später nicht mehr da; hier steht, was dort lief.
 
 - `Messages/PictureFile.swift` und `PictureFileTests.swift`: gegen von Hand geschriebene Signaturen
   von ImageIO, CoreGraphics und UIKit. Das zeigt, dass der Swift-Code in sich stimmt, nicht, dass
-  Apples Signaturen so sind. **Die 8 Fälle liefen nie.**
+  Apples Signaturen so sind. **Die 10 Fälle liefen nie.**
 - `Sync/SyncController.swift`: übersetzt; seine Verbindung zu `SyncGrace` und die Wartezeit von
   2 Sekunden haben keinen Test.
 
@@ -179,6 +182,8 @@ Verlassen der App gewährt; das Zusammenspiel mit dem echten Server.
   Karte und allen Möglichkeiten.
 - Wer länger als 0,5 s auf die Karte drückt, setzt keinen Wegpunkt mehr, sondern bekommt die Karte
   des Punkts.
+- Auch eine exportierte Tourdatei nennt die Herkunft einer übernommenen Tour, wie das Paket direkt an
+  Base: Wer sie bekommt, sieht, von wem du die Tour hast.
 - „mit Fotos und Notizen“ steht bei „Tour …“ fest unter der Liste, nicht an ihrem Ende. Die Liste
   nennt keine Zahl der Fotos.
 
@@ -208,7 +213,8 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
 
 ## Schritte auf dem Mac
 
-1. **Branch holen.** `git fetch`, `git checkout feature/messages-attachments-trail`.
+1. **Branch holen.** `git fetch`, `git checkout feature/messages-attachments-trail`. Kennt Git den
+   Branch nicht, fehlt er noch auf GitHub (siehe „Vorbereitung“).
 2. **Den Kern bauen:** `apps/trail/scripts/build-core.sh`. Ohne diesen Schritt passt nichts zusammen.
    Danach stehen in `apps/trail/Generated/outdoor_core.swift` unter anderem `AttachmentInfo`,
    `PointInput`, `SentMessageTourInfo`, `TourPreviewInfo`, `TakenOverInfo`, die Methoden
@@ -238,6 +244,10 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
    ```
 
    Der letzte Befehl fährt alles; die übrigen Tests sollen grün bleiben.
+
+   **Das Ergebnis von `testATruncatedJPEG` aufschreiben.** Der Test ist in beiden Fällen grün. In der
+   Ausgabe (sonst im Testbericht von Xcode) steht `testATruncatedJPEG: refused, …` (das halbe Bild
+   wird abgelehnt) oder `testATruncatedJPEG: read, …` (iOS liest einen Teil, und der ginge hinaus).
 5. **Als Update auf das iPhone installieren,** über die vorhandene App (nicht vorher löschen).
 6. **`kim` im Simulator anmelden,** erst nach den Tests.
 7. **Sky bauen** (nur für die Farben), über die vorhandene App:
@@ -340,7 +350,9 @@ nicht bestanden / nicht geprüft und was zu sehen war), in
    - Ergebnis:
 7. **Kein Aufnahmeort im verkleinerten Bild.** **Einstellungen → Konto → „Bilder in voller Auflösung
    senden“** ist aus. Ein Foto senden, in dem ein Ort steht (in „Fotos“ nach oben wischen zeigt die
-   Karte). Dann am Rechner mit Base, im Terminal:
+   Karte). Der Befehl unten nimmt die neueste Datei. Deshalb gleich nach dem Senden, sobald das Bild
+   in Base steht, und dazwischen nichts anderes senden oder empfangen. Am Rechner mit Base, im
+   Terminal (die erste Zeile schon vor dem Senden):
 
    ```sh
    sudo apt install libimage-exiftool-perl
@@ -349,7 +361,9 @@ nicht bestanden / nicht geprüft und was zu sehen war), in
 
    Der zweite Befehl liest die zuletzt angekommene Datei. Er gibt nur zwei Zeilen aus: `File Type`
    mit `JPEG` und die Größe, höchstens 2048 an der langen Kante. **Keine Zeile mit `GPS`, `IFD0`,
-   `ExifIFD` oder `XMP`.**
+   `ExifIFD` oder `XMP`.** Steht bei `File Type` etwas anderes als `JPEG`, war es vermutlich eine
+   andere Datei: den Typ notieren, das Foto noch einmal senden und den Befehl gleich wiederholen.
+   Bleibt es dabei, als nicht bestanden notieren.
    - Ergebnis:
 8. **In voller Auflösung.** Den Schalter einschalten, dasselbe Foto senden, warten, bis es in Base
    steht, und den zweiten Befehl noch einmal ausführen: Jetzt stehen dort Zeilen mit `GPS`. `kim` und
@@ -384,7 +398,8 @@ nicht bestanden / nicht geprüft und was zu sehen war), in
     Vom iPhone einen Punkt an `kim` senden → „Nicht gesendet – Empfänger nicht erreichbar“. Trail
     dabei aus Xcode starten, mit einem Haltepunkt in `end(pausing:)` in `Sync/SyncGrace.swift`. Die
     App verlassen: Der Haltepunkt kommt sofort oder nach wenigen Sekunden, nicht erst nach einer
-    halben Minute. Dann den Haltepunkt wegnehmen, weiterlaufen lassen und
+    halben Minute. Geht das mit dem Haltepunkt nicht, dafür „nicht geprüft“ notieren und
+    weitermachen. Dann den Haltepunkt wegnehmen, weiterlaufen lassen und
 
     ```sh
     sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user enable kim
@@ -436,6 +451,7 @@ nicht bestanden / nicht geprüft und was zu sehen war), in
 23. **Direkt an ein Base ohne Konto.** Dein Base beenden und am selben Rechner ein leeres starten:
 
     ```sh
+    cd ~/Coding/zerogrid
     OUTDOOR_DATA_DIR="$(mktemp -d)" target/release/zerogrid-base
     ```
 
@@ -453,8 +469,10 @@ nicht bestanden / nicht geprüft und was zu sehen war), in
 25. **Mein Standort.** Die Karte springt zu dir, das Feld sagt „Mein Standort“. Die Karte ein Stück
     verschieben: Das Feld sagt „Kartenpunkt“. Einen eigenen Namen tippen und wieder verschieben: Der
     Name bleibt. Einmal die Ortung für Trail in iOS verbieten: „Dein Standort ist nicht bekannt.“,
-    senden geht weiter. Nach dem Schließen der Seite verschwindet das Zeichen der Ortung in der
-    Statusleiste (außer bei laufender Aufzeichnung oder Führung).
+    senden geht weiter. Das Zeichen der Ortung in der Statusleiste verschwindet, kurz nachdem der
+    Standort gefunden ist, spätestens nach dem Schließen der Seite (außer bei laufender Aufzeichnung
+    oder Führung oder wenn die Hauptkarte den Standort zeigt). Der Punkt am eigenen Ort bleibt auf
+    der Karte stehen.
     - Ergebnis:
 26. **Der Ausschnitt beim Ansehen.** Eine lange Tour und eine Route ansehen, hochkant und quer: Die
     ganze Linie steht frei zwischen den Feldern, nichts liegt darunter, auch nicht unter der Insel
@@ -482,13 +500,15 @@ nicht bestanden / nicht geprüft und was zu sehen war), in
     geplante Route bleibt, die Hauptkarte steht danach da wie vorher. Das gespeicherte Stück hat keine
     Lücke.
     - Ergebnis:
-31. **Konto weg bei offener Kartenseite** (Simulator, nur `kim`). In `kim` einen Anhang auf der Karte
-    ansehen und die Seite offen lassen. In einer zweiten Base als `kim` unter **Einstellungen →
-    Konto** das Gerät des Simulators abmelden. Nach der nächsten Runde im Simulator: Nichts stürzt ab,
-    und ein offenes Blatt „Senden an …“ hat sich geschlossen. Notieren, was mit der Kartenseite
-    geschieht. Die Seite schließen: Die Nachrichten zeigen „Melde dich an einem Server an, …“.
-    Danach in **Einstellungen → Konto** abmelden und wieder als `kim` anmelden: Kein Entwurf, kein
-    Bild und keine Seite von vorher ist zu sehen, auch nicht kurz.
+31. **Konto weg bei offener Kartenseite** (Simulator, nur `kim`). In `kim` einen Anhang auf der
+    Karte ansehen und die Seite offen lassen. In einer zweiten Base als `kim` unter **Einstellungen
+    → Konto** das Gerät des Simulators abmelden. Nach der nächsten Runde im Simulator: Nichts stürzt
+    ab, und alles schließt sich von selbst, die Kartenseite, das Gespräch und die Liste.
+    „Nachrichten“ noch einmal öffnen: Dort steht „Melde dich an einem Server an, …“, und die Seite
+    bleibt offen. Danach in **Einstellungen → Konto** abmelden und wieder als `kim` anmelden: Kein
+    Entwurf, kein Bild und keine Seite von vorher ist zu sehen, auch nicht kurz. Dann dasselbe noch
+    einmal mit einem offenen Blatt „Senden an …“: Auch das schließt sich. Danach `kim` wieder
+    anmelden.
     - Ergebnis:
 32. **Kleines iPhone** (sonst ein iPhone SE im Simulator): Im Feld des Gesprächs passen „+“, Text und
     „Senden“ nebeneinander; die Knöpfe der Karten sind lesbar; beim Wählen eines Punkts ist die Nadel

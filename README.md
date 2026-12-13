@@ -1003,16 +1003,18 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   der offenen Tour, am großen Foto einer Tour, an der gewählten Route und am Suchtreffer; ein Klick
   mit der rechten Maustaste auf die Karte bietet „Punkt senden an …“ und „Route hierher“. Bei
   Touren lassen sich Fotos und Notizen weglassen. Flüge lassen sich nicht senden. Ein Bild geht
-  verkleinert (höchstens 2048 Pixel an der langen Kante, als JPEG) und ohne Aufnahmeort hinaus; mit **Einstellungen → „Bilder in voller
-  Auflösung senden“** geht die Datei, wie sie ist, samt Aufnahmeort, falls er darin steht. Fotos
-  einer Tour gehen immer, wie sie sind. Was von einer Tour nicht mitkonnte, sagt Base.
+  verkleinert (höchstens 2048 Pixel an der langen Kante, als JPEG) und ohne Aufnahmeort hinaus; mit
+  **Einstellungen → „Bilder in voller Auflösung senden“** geht die Datei, wie sie ist, samt
+  Aufnahmeort, falls er darin steht. Fotos einer Tour gehen immer, wie sie sind. Was von einer Tour
+  nicht mitkonnte, sagt Base.
 - **Anhänge bekommen:** Ein Bild öffnet ein Klick groß. Punkt, Route und Tour zeigt Base auf der
   Karte, ohne die geplante Route zu ändern. **„Übernehmen“** macht aus Route oder Tour eine eigene
   mit dem Vermerk „Übernommen von …“; fehlte dabei noch ein Foto, bietet **„Ergänzen“** es an,
   sobald es da ist. Was fehlt, rechnet der Kern, auf jedem Gerät des Kontos gleich. Wer ein Foto
   selbst gelöscht hat, bekommt es dabei nicht wieder (außer auf einem Gerät, das vom Löschen nie
-  erfahren hat). Eine übernommene Tour zählt erst in Statistik und Rekorden, wenn an ihr **„Zählt in meiner Statistik“** eingeschaltet ist. Ist eine Datei nicht auf
-  diesem Rechner, holt „Laden“ sie vom Server.
+  erfahren hat). Eine übernommene Tour zählt erst in Statistik und Rekorden, wenn an ihr
+  **„Zählt in meiner Statistik“** eingeschaltet ist. Ist eine Datei nicht auf diesem Rechner, holt
+  „Laden“ sie vom Server.
 - **Was nicht:** das Startguthaben des Flugbuchs („Ändern“ bei der Summe) ist eine Einstellung
   dieses Rechners; auf einer neuen Base ist es neu einzutragen. Trail sieht keine Flüge.
 - **Routen:** Dafür braucht es kein neues Serverprogramm, aber Base und Trail müssen beide in der

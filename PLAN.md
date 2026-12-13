@@ -884,12 +884,12 @@ Konsequenzen schon jetzt:
 > Gespräch; Startschalter `-messageFakes` für die UI-Tests. Meilenstein 3 ist geteilt; 3a (Plan
 > `docs/superpowers/plans/2026-12-12-nachrichten-meilenstein-3a-anhaenge-base.md`) ist fertig, am
 > Server zu Hause ausgerollt und geprüft (Übergabe mit Ergebnis
-> `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-anhaenge.md`): Nachrichten tragen Bild, Kartenpunkt, Route oder Tour (Format 2, Art
-> `message_part` für Fotos und Notizen einer Tour), der Server (Schema 4, `attachments` im Status)
-> stellt die Dateien als Hardlink zu (`deliveries`), `core-storage` geht auf Schema 16 und
-> `SYNC_LEVEL` auf 6; Base kann senden („+“, „Senden an …“, rechte Maustaste), ansehen und
-> übernehmen („Übernommen von …“, „Zählt in meiner Statistik“). 3b, die Anhänge in Trail (Stand
-> 2026-12-13, Plan
+> `docs/superpowers/plans/2026-12-12-uebergabe-nachrichten-anhaenge.md`): Nachrichten tragen Bild,
+> Kartenpunkt, Route oder Tour (Format 2, Art `message_part` für Fotos und Notizen einer Tour), der
+> Server (Schema 4, `attachments` im Status) stellt die Dateien als Hardlink zu (`deliveries`),
+> `core-storage` geht auf Schema 16 und `SYNC_LEVEL` auf 6; Base kann senden („+“,
+> „Senden an …“, rechte Maustaste), ansehen und übernehmen („Übernommen von …“, „Zählt in
+> meiner Statistik“). 3b, die Anhänge in Trail (Stand 2026-12-13, Plan
 > `docs/superpowers/plans/2026-12-13-nachrichten-meilenstein-3b-anhaenge-trail.md`), ist gebaut,
 > aber **noch nicht gemerged, nie für iOS übersetzt und nicht am Gerät geprüft**; unter Linux liefen
 > Kern, Base und die reinen Swift-Teile. `core-ffi` reicht die Anhänge an Swift; Trail sendet über
