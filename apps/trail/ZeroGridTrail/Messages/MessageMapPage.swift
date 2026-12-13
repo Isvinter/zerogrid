@@ -114,7 +114,8 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
                 guard let lat = media.lat, let lon = media.lon else { return nil }
                 return LatLon(lat: lat, lon: lon)
             }
-            places = tour.segments.flatMap { $0 } + dots
+            area = MapArea(line: tour.segments.flatMap { $0 }, dots: dots)
+            return
         }
         area = MapArea(around: places)
     }

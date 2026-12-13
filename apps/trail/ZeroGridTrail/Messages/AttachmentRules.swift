@@ -548,4 +548,10 @@ struct MapArea: Equatable {
         self.west = west - widen
         self.east = east + widen
     }
+
+    /// A tour: its line decides what is seen, so that a photo taken far away does not shrink
+    /// it to a speck. Only without a line do its photos and notes decide.
+    init?(line: [LatLon], dots: [LatLon]) {
+        self.init(around: line.isEmpty ? dots : line)
+    }
 }

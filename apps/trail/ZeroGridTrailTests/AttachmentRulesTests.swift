@@ -477,6 +477,14 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertEqual((one.north + one.south) / 2, 47.5, accuracy: 1e-9)
     }
 
+    func testTheLineOfATourDecidesTheArea() throws {
+        let line = [LatLon(lat: 47.60, lon: 11.50), LatLon(lat: 47.62, lon: 11.53)]
+        let far = [LatLon(lat: 47.60, lon: 11.51), LatLon(lat: 48.0, lon: 11.9)]
+        XCTAssertEqual(MapArea(line: line, dots: far), MapArea(around: line), "a photo far away does not count")
+        XCTAssertEqual(MapArea(line: [], dots: far), MapArea(around: far), "without a line the photos decide")
+        XCTAssertNil(MapArea(line: [], dots: []))
+    }
+
     // MARK: - "Senden an …"
 
     func testWhatATourSends() {

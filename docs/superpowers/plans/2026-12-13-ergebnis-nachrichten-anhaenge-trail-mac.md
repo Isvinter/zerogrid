@@ -9,7 +9,9 @@ Der Server meldet `"messages":true` und `"attachments":true`. Base auf dem Linux
 gebaut aus diesem Branch.
 
 **Abweichend von der Prüfliste:** Statt `alex` lief auf iPhone und in Base das eigene Konto des
-Testers; unten steht weiter `alex` dafür.
+Testers; unten steht weiter `alex` dafür. `kim` lief im Simulator, gesteuert von einem
+Wegwerf-UI-Test (anmelden, Befehlsliste abarbeiten, Bildschirm und Elementbaum ablegen), der nicht
+Teil des Branchs ist. Im Simulator liegt keine Region: Karten erscheinen dort ohne Hintergrund.
 
 **Zusammenfassung (vorläufig):** Der unter Linux geschriebene Swift-Code baute beim ersten
 Versuch ohne einen Übersetzungsfehler, auch `PictureFile.swift` gegen das echte ImageIO und alle
@@ -50,6 +52,21 @@ korrigiert.
    abwartet. `testSendsAPoint` tippt jetzt neben die Nadel und prüft, dass der gesendete Punkt
    nicht mehr in der Mitte liegt; ohne die Korrektur scheitert er dort.
 
+## Wünsche
+
+- **Fotos und Notizen in der Liste „Tour …“** (beim Senden): Neben Datum, Sportart und Länge
+  sollte jede Tour zeigen, ob und wie viele Fotos, Textnotizen und Sprachnotizen sie hat. Bisher
+  sieht man das erst nach dem Senden, an der Karte im Gespräch. Ist der Platz knapp: je ein
+  Zeichen (Bild, Text, Mikrofon) mit der Zahl. (Die Übergabe sagt dazu: „Die Liste nennt keine
+  Zahl der Fotos.“)
+
+3. **Der Ausschnitt einer Tour richtet sich nach ihrer Linie** (Fund in Schritt 16).
+   `Messages/AttachmentRules.swift`: neu `MapArea(line:dots:)`, das nur die Linie nimmt und die
+   Fotos und Notizen nur, wenn es keine Linie gibt. `Messages/MessageMapPage.swift`, `draw(_:)`,
+   nimmt es für Touren. Fotos weit daneben erreicht man durch Verschieben. Die Punkte der Fotos
+   bleiben über der Linie (Wunsch des Testers). Test: `AttachmentRulesTests`,
+   `testTheLineOfATourDecidesTheArea`.
+
 ## Prüfliste am Gerät
 
 ### Update
@@ -60,7 +77,7 @@ korrigiert.
 ### Bilder
 
 3. **Ein Bild quer, eines hoch, eines aus der Kamera.** Bestanden.
-4. **Zurück.** Noch offen (braucht `kim` im Simulator).
+4. **Zurück.** Offen.
 5. **Das Kamerabild bleibt im Gespräch.** Bestanden.
 6. **Mehrere Bilder.** Bestanden.
 7. **Kein Aufnahmeort im verkleinerten Bild.** Bestanden.
@@ -79,8 +96,28 @@ korrigiert.
 
 ### Route, Tour, übernehmen
 
-15. **Route hin und zurück.** Offen.
-16. **Tour hin und zurück.** Offen.
+15. **Route hin und zurück.** Hinweg bestanden (`alex` → `kim`, Route „MTB + Skitour …“, 37,7 km):
+    „Ansehen“ zeigt die Linie frei zwischen den Feldern; zurück steht das Gespräch an derselben
+    Stelle; „Übernehmen“ → „✓ Übernommen“, „Öffnen“; „Öffnen“ zeigt den Reiter „Routen“, die
+    Zeile aufgeklappt und oben, mit „Übernommen von alex“. Die vorher vorhandene Route von `kim` ist
+    unverändert. Offen: `kim` → `alex`.
+16. **Tour hin und zurück.** Teilweise. Erster Versuch mit einer Tour ohne Strecke (0 m, 1 min,
+    ohne Fotos und Notizen; deshalb stehen unter dem Titel nur „Wandern“ und keine Länge): `kim`
+    „Ansehen“ öffnet die Kartenseite mit „Tour von alex: …“ und „Übernehmen“. Sie bleibt leer, weil
+    im Simulator keine Region liegt und die Tour keine Linie hat. „Übernehmen“: Unter der
+    Nachricht steht „✓ Übernommen“ und „Öffnen“. „Öffnen“ zeigt die Tour im Reiter „Touren“ mit
+    „Übernommen von alex“, „Zählt in meiner Statistik“ aus, Distanz 0 m.
+    Zweiter Versuch mit einer echten Tour (4,7 km, 842 hm, 15 Fotos, 2 Notizen, mit Fotos und
+    Notizen gesendet): „Übernehmen“ → „✓ Übernommen“; „Öffnen“ zeigt die Tour auf der Hauptkarte
+    (Linie vollständig) und im Blatt mit „Übernommen von alex“, Statistik aus, 4,69 km.
+    **Fund beim „Ansehen“:** Die Kartenseite zeigt die Punkte der Fotos, aber die Linie ist nicht
+    zu sehen. Zwei Fotos haben ihren Ort weit weg von der Tour (eines etwa 40 km nördlich, eines
+    etwa 25 km östlich); der Ausschnitt nimmt alle Fotos mit und ist darum so weit, dass die
+    Tour nur noch etwa 20 Punkte groß ist und unter dem Haufen der übrigen Fotos liegt (die
+    beiden Fotos stammen aus einem früheren Test, aus der Mediathek). Korrigiert (Korrekturen, 3).
+    Danach dieselbe Tour noch einmal mit Fotos: Die ganze Linie steht frei im Bild, die Punkte der
+    Fotos liegen darauf. Ohne Fotos gesendet: „Wandern · 4,7 km · 842 hm“, übernommen und
+    geöffnet wie oben. Offen: die Richtung `kim` → `alex`, „Öffnen“ bei schon gewählter Tour.
 17. **Tour über Mobilfunk.** Offen.
 18. **Eine Tour mit vielen Fotos.** Offen.
 19. **Gleiche Herkunft überall.** Offen.
@@ -91,9 +128,9 @@ korrigiert.
 
 ### Karte und Punkte
 
-24. **Punkt von der Karte.** Fund: Ein Tipp auf die Karte setzte keinen Punkt; die Nadel blieb in
+24. **Punkt von der Karte.** Bestanden nach der Korrektur. Fund im ersten Durchgang: Ein Tipp auf die Karte setzte keinen Punkt; die Nadel blieb in
     der Mitte, und nur Verschieben wählte die Stelle. Funktioniert, ist aber ungewohnt. Korrigiert
-    (Korrekturen, 2); am Gerät noch einmal zu prüfen.
+    (Korrekturen, 2); danach am iPhone geprüft: Ein Tipp wählt die Stelle.
 25. **Mein Standort.** Offen.
 26. **Der Ausschnitt beim Ansehen.** Offen.
 27. **Langer Druck auf die Hauptkarte.** Offen.
