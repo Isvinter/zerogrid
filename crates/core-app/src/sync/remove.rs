@@ -14,6 +14,7 @@ use core_storage::Scope;
 use core_sync::client::AccountClient;
 
 use super::files::SYNC_DIR;
+use super::message_files;
 use crate::accounts::address_in;
 use crate::flights::files;
 use crate::media::remove_media_files_named;
@@ -70,6 +71,7 @@ impl App {
             // Only once no row names them.
             remove_media_files_named(data_dir, &media);
             files::remove_unused(data_dir, &mut inner.storage, &recordings);
+            message_files::remove_all(data_dir, user);
             for track in &tracks {
                 self.shared.delete_package(track.id);
             }

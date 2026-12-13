@@ -179,7 +179,7 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 | `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` | mit `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code alex>,<code kim>` (zwei Einladungen eines Servers mit Konten): importiert zwei Touren ohne Besitzer und bedient mit echten Maus- und Tastatureingaben **Einstellungen → Verbindungen → Server** (Adresse, „Verbindung prüfen“), „Einladung einlösen“ mit der Frage zur Übernahme („Übernehmen“), den Namen unten in der Leiste, der **Einstellungen → Konto** öffnet, (ein Gerät „(dieser Rechner)“, „Gerät hinzufügen“), „Abmelden“ direkt nach dem Tippen in eine Notiz (der Text ist danach gespeichert), die gesperrte Liste hinter der Anmeldeseite, ein falsches Passwort, die zweite Einladung ohne Frage, den Wechsel zurück, die Anmeldung, während die Adresse auf Port 1 zeigt (Hinweis „anderer Server“), und zuletzt eine Sperre ohne Wechsel des Bereichs bei offener Tour mit offenem „⋯“ (dahinter bleibt nichts offen). Die Passwörter denkt er sich selbst aus; das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`. Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto**, zusätzlich mit `OUTDOOR_SELFTEST_ACCOUNTS_SHOT=signin` eines der Anmeldeseite |
 | `OUTDOOR_SELFTEST_SYNC=<adresse>` | mit `OUTDOOR_SELFTEST_SYNC_CODE=<einladung für alex>` (ein Server mit Konten und Abgleich): prüft den [Abgleich](#abgleich) mit einem zweiten Gerät, einer zweiten App der Art Trail im Unterordner `peer` des Datenordners, die sich mit dem im Test getippten Passwort am selben Konto anmeldet. Mit echten Maus- und Tastatureingaben: Adresse eintragen und Einladung einlösen, **Konto** zeigt „Noch nicht abgeglichen“ oder „✓ abgeglichen …“; eine Tour mit Foto vom zweiten Gerät erscheint ohne Neuladen mit dem Zeichen „Am Server“, das Foto ist kurz danach zu sehen; Umbenennen und eine neue Notiz in Base kommen beim zweiten Gerät an; benennt das zweite Gerät die Tour um, während in Base in ihre Notiz getippt wird, ändert sich der Name, und der getippte Text bleibt mit Cursor und Fokus (und kommt danach beim zweiten Gerät an); löscht es die Tour, verschwindet sie mit dem Hinweis „Diese Tour wurde auf einem anderen Gerät gelöscht.“; legt das zweite Gerät drei Gegenstände, ein Modul und an einer abgeglichenen Route eine Packliste mit einem Haken an, erscheinen sie in **Ausrüstung**, während dort in ein neues Formular getippt wird (Text, Cursor und Fokus bleiben), das Modul unter „Module“; löscht es einen Gegenstand, dessen Formular in Base mit getipptem Text offen ist, schließt sich das Formular mit „Dieser Gegenstand wurde auf einem anderen Gerät gelöscht.“ und der Fokus steht auf „Gegenstand hinzufügen“; die Liste zeigt den Haken; ein zweiter Haken in Base kommt beim zweiten Gerät an; löscht es einen Gegenstand, während in Base „Gegenstand hinzufügen“ ihn anbietet, verschwindet er dort ohne Meldung und die Liste bleibt offen; „Jetzt abgleichen“ (danach „✓ abgeglichen gerade eben“); zuletzt eine Tour in Base anlegen, bis sie am Server ist, und „Dieses Konto von diesem Rechner entfernen“, erst mit falschem Passwort („Passwort falsch“), dann mit dem richtigen: Base ist ohne Konto, die Liste leer, und das zweite Gerät hat die Tour. In diesem Test gleichen beide jede Sekunde ab statt alle 5 Minuten. Das Ergebnis (JSON) enthält weder Adresse noch Code noch Passwort; die App heißt am Server „Base“. Für die Ordner gilt dasselbe wie bei `OUTDOOR_SELFTEST_TOURS`, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_SYNC=127.0.0.1:18773 OUTDOOR_SELFTEST_SYNC_CODE="$C" …` (siehe [Abgleich](#abgleich)). Mit `OUTDOOR_SNAPSHOT` ein Bild von **Konto** mit dem Stand, mit zusätzlich `OUTDOOR_SELFTEST_SYNC_SHOT=tours` eines der Tourliste mit den Zeichen |
 | `OUTDOOR_PAIR_CODE_COPY=1` | genau `1`: „Gerät verbinden“ zeigt zusätzlich „Code kopieren“. Der Kopplungsschlüssel steht sonst nur im QR-Code, nie als Text auf der Seite |
-| `OUTDOOR_SELFTEST_MESSAGES=1` | prüft den Bereich **Nachrichten** gegen einen Testserver, den Base selbst startet: das `zerogrid-server` aus demselben Zielordner wie Base (vorher `cargo build -p zerogrid-base -p zerogrid-server`), im Unterordner `server` des Datenordners auf einem freien Port von `127.0.0.1`, mit den Konten Anna, Ben und Carla; beim Beenden stoppt Base ihn. Base löst Annas Einladung ein, ein zweites Gerät (eine App der Art Trail im Unterordner `peer`) Bens. Mit echten Maus- und Tastatureingaben: leere Liste, „Neue Nachricht“ bietet Ben und Carla; Ben wählen öffnet ein leeres Gespräch ohne Fehler, „Hallo“ und Enter ist erst „wartend“, dann gesendet, und kommt beim zweiten Gerät an; in **Planen** ist die Karte wieder ganz da, Bens Antwort zeigt binnen 5 Sekunden „1“ am Knopf (ohne verkürzte Abgleichzeiten: das macht die offen gehaltene Anfrage), im Gespräch ist sie zu sehen und der Zähler weg; Umschalt+Enter macht eine neue Zeile und sendet nicht, `<b>x</b>` erscheint als Text; leeres Feld: „Senden“ gesperrt; kommt eine Nachricht, während weiter oben gelesen wird, bleibt die Stelle; „Bei mir löschen“ (mit Rückfrage) nimmt sie nur hier weg; an die gesperrte Carla: „Nicht gesendet · Empfänger nicht erreichbar“, nach dem Entsperren „Erneut versuchen“ → gesendet; „Unterhaltung leeren“ leert nur hier; zuletzt als Ben in Base anmelden (Bens Gespräch mit seinem eigenen Zähler) und zurück zu Anna (ihre Liste wie vorher). Den Datenordner wie bei `OUTDOOR_SELFTEST_TOURS`, frisch, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_MESSAGES=1 target/debug/zerogrid-base`. Das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Mit `OUTDOOR_SNAPSHOT` ein Bild des ganzen Fensters mit Bens gefülltem Gespräch. Nicht von ihm gefahren, im Bericht unter `not_driven`: ob der Lesestand beim zweiten Gerät desselben Kontos ankommt (das prüft der Kerntest `read_marks_travel_between_own_devices`) und ob die Systembenachrichtigung erscheint (das Fenster ist im Test immer vorn; von Hand, siehe Übergabe) |
+| `OUTDOOR_SELFTEST_MESSAGES=1` | prüft den Bereich **Nachrichten** gegen einen Testserver, den Base selbst startet: das `zerogrid-server` aus demselben Zielordner wie Base (vorher `cargo build -p zerogrid-base -p zerogrid-server`), im Unterordner `server` des Datenordners auf einem freien Port von `127.0.0.1`, mit den Konten Anna, Ben und Carla; beim Beenden stoppt Base ihn. Base löst Annas Einladung ein, ein zweites Gerät (eine App der Art Trail im Unterordner `peer`) Bens. Mit echten Maus- und Tastatureingaben: leere Liste, „Neue Nachricht“ bietet Ben und Carla; Ben wählen öffnet ein leeres Gespräch ohne Fehler, „Hallo“ und Enter ist erst „wartend“, dann gesendet, und kommt beim zweiten Gerät an; in **Planen** ist die Karte wieder ganz da, Bens Antwort zeigt binnen 5 Sekunden „1“ am Knopf (ohne verkürzte Abgleichzeiten: das macht die offen gehaltene Anfrage), im Gespräch ist sie zu sehen und der Zähler weg; Umschalt+Enter macht eine neue Zeile und sendet nicht, `<b>x</b>` erscheint als Text; leeres Feld: „Senden“ gesperrt; kommt eine Nachricht, während weiter oben gelesen wird, bleibt die Stelle; „Bei mir löschen“ (mit Rückfrage) nimmt sie nur hier weg; an die gesperrte Carla: „Nicht gesendet · Empfänger nicht erreichbar“, nach dem Entsperren „Erneut versuchen“ → gesendet; „Unterhaltung leeren“ leert nur hier; als Ben in Base anmelden (Bens Gespräch mit seinem eigenen Zähler) und zurück zu Anna (ihre Liste wie vorher). Danach die Anhänge (die Bilder brauchen `ffmpeg`): ein HEIC-Bild über „+“ kommt bei Ben als Bild an, Bens Bild erscheint, öffnet sich groß und schließt mit Esc; ist seine Datei von der Platte verschwunden, holt „Laden“ sie wieder; ein Punkt von der Karte hin, einer mit dem Namen `<b>x</b>` zurück (als Text), mit „Auf Karte“ und „Route hierher“; Bens Route „Ansehen“ und „Übernehmen“, die geplante Route bleibt; Bens Tour mit Foto „Übernehmen“, in der Statistik erst mit „Zählt in meiner Statistik“; eine Tour mit fehlendem Foto übernehmen und „Ergänzen“; „Senden an …“ ohne Fotos, wobei ein zu langer Text und ein Wechsel des Bereichs Text und Person stehen lassen; rechte Maustaste auf der Karte (Ziehen öffnet kein Menü, ein Klick schon) und „Punkt senden an …“; Getipptes, während etwas gesendet wird; der Schalter für volle Auflösung; zuletzt ein Kontowechsel bei offener Vorschau (nichts vom alten Konto bleibt). Den Datenordner wie bei `OUTDOOR_SELFTEST_TOURS`, frisch, z. B. `T=$(mktemp -d); OUTDOOR_DATA_DIR="$T" OUTDOOR_DATA="$T/data" OUTDOOR_SELFTEST_MESSAGES=1 target/debug/zerogrid-base`. Das Ergebnis (JSON) enthält weder Adresse noch Codes noch Passwörter. Mit `OUTDOOR_SNAPSHOT` ein Bild des ganzen Fensters mit Bens gefülltem Gespräch. Ist ein anderes Fenster vorn, blendet der Test seines kurz aus und wieder ein, denn gelesen ist ein Gespräch nur im vorderen Fenster. Nicht von ihm gefahren, im Bericht unter `not_driven`: der Dialog zur Dateiauswahl (ein fester Pfad ersetzt ihn), eine echte Maus, ob der Lesestand beim zweiten Gerät desselben Kontos ankommt (das prüft der Kerntest `read_marks_travel_between_own_devices`) und ob die Systembenachrichtigung erscheint (das Fenster ist im Test immer vorn; von Hand, siehe Übergabe) |
 | `OUTDOOR_SNAPSHOT=<datei.png>` | speichert ein Bild der Karte und beendet die App; mit `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` für einen bestimmten Ausschnitt und `OUTDOOR_SNAPSHOT_STYLE=topo\|winter\|online` für einen Stil. Mit `OUTDOOR_SNAPSHOT_STYLE=window:<was>` ist es ein Bild des ganzen Fensters (Leiste, Seitenleiste, Karte), nachdem `<was>` mit echten Klicks geöffnet wurde: ein Bereich oder eine Unterseite (`plan`, `tours`, `stats`, `gear`, `maps`, `maps-regions`, `maps-build`, `maps-airspace`, `settings`, `connections`, `speech`, `advanced`, `about`), `tour` bzw. `flight` (die erste Tour bzw. der erste Flug der Liste, geöffnet; `tour-sections` mit dem Reiter „Abschnitte“), `region` (die erste Zeile von „Meine Karten“ gewählt), `region-menu` (dazu „⋯“ offen), `route` (die erste gespeicherte Route gewählt), `pair` (der Dialog „Gerät verbinden“; schaltet die Freigabe auf Port 38765 ein), `stats-flights` (die Statistik auf dem Reiter „Flüge“; `stats` ist die auf „Touren“; beide gehen mit „‹“ zurück bis zum letzten Jahr mit Balken), `messages` (der Bereich „Nachrichten“ ohne gewähltes Gespräch), `gear` bzw. `gear-modules` (die Ausrüstung auf dem Reiter „Gegenstände“ bzw. „Module“) oder `gear-module-form` (dort das erste Modul geöffnet, ohne Module das Formular für ein neues). Mit `/light`, `/base` oder `/oled` dahinter (z. B. `window:stats/light`) zeigt das Bild die Seite im hellen, dunklen oder OLED-Farbschema; Base selbst nutzt immer das dunkle. Die Daten dafür kommen aus dem Datenordner, z. B. aus einem vorher darin gelaufenen Selbsttest. Fotos aus dem Datenordner erscheinen im Bild nur als ihr Text |
 
 ## Touren
@@ -804,7 +804,10 @@ das Heimnetz.
    nach `/etc/systemd/system/`, `sudo systemctl enable --now zerogrid-backup.timer`. Täglich um
    03:30 steht der Server kurz, `data` wird nach `/var/backups/zerogrid/data-<Datum>.tar`
    kopiert, sieben Tage bleiben liegen. Zurückspielen: Server stoppen, `data` durch den Inhalt
-   des Archivs ersetzen (Besitzer `zerogrid`), Server starten.
+   des Archivs ersetzen (Besitzer `zerogrid`), Server starten. **Gefahrlos ist das nur, solange
+   seit der Sicherung noch kein Gerät abgeglichen hat.** Sonst zählt der Server Änderungen neu ab
+   einem älteren Stand: Neue kommen auf Geräten, die schon weiter waren, nicht an, ohne
+   Fehlermeldung, und was seit der Sicherung abgeglichen wurde, schicken sie nicht noch einmal.
 
 **Geräte zulassen und sperren** (`zerogrid-vpn-peer` nach `/usr/local/sbin/`, als root):
 
@@ -888,9 +891,12 @@ Fehler (unbekannter Name, Name vergeben, ungültiger Name, kein `data`) stehen a
 stderr, Exit-Code 2. Die Befehle nehmen die Sperre auf die Bibliothek nicht.
 
 **Aufräumen:** Einmal in der Stunde löscht der Server Dateien, die seit 30 Tagen keine Tour und
-kein Foto mehr braucht (etwa die Fotos einer gelöschten Tour), und Uploads, die vor 7 Tagen
-begonnen und nicht abgeschlossen wurden. Wer eine gelöschte Tour samt Fotos wiederhaben will,
-spielt innerhalb dieser 30 Tage eine Sicherung von `data` zurück.
+kein Foto mehr braucht (etwa die Fotos einer gelöschten Tour) und auf die kein Empfänger einer
+Nachricht mehr wartet, und Uploads, die vor 7 Tagen
+begonnen und nicht abgeschlossen wurden. Eine gelöschte Tour samt Fotos gibt es danach nur noch in
+einer älteren Sicherung von `data`. Eine Sicherung zurückzuspielen ist aber nur gefahrlos, solange
+seit ihr noch kein Gerät abgeglichen hat (warum, steht unter „Dauerbetrieb zu Hause mit VPN“,
+Punkt 8).
 
 **Nachrichten:** Konten desselben Servers können sich schreiben (in Base der Bereich
 „Nachrichten“, siehe [Abgleich](#abgleich)). Der Server nimmt eine Nachricht nur von ihrem
@@ -898,7 +904,16 @@ Absender, stempelt sie mit seiner Uhr und legt sie in einem Zug bei allen nicht 
 Mitgliedern des Gesprächs ab; danach ändert sie sich nie mehr, jeder kann nur seine eigene Kopie
 löschen. Bleibt außer dem Absender kein nicht gesperrtes Mitglied, lehnt er sie ab
 (`no_recipient`, in Base „Empfänger nicht erreichbar“), bei der ersten Nachricht wie in einem
-schon bestehenden Gespräch; nach dem Entsperren geht sie mit „Erneut versuchen“ durch. Bisher geht nur Text (1 bis 4000 Zeichen); Anhänge lehnt der Server noch ab.
+schon bestehenden Gespräch; nach dem Entsperren geht sie mit „Erneut versuchen“ durch. Ein Text hat
+1 bis 4000 Zeichen.
+
+**Anhänge:** Eine Nachricht kann ein Bild, einen Kartenpunkt, eine Route oder eine Tour tragen, mit
+oder ohne Text. Was gesendet wurde, ist eine Kopie: Ändern oder Löschen des Originals ändert beim
+Empfänger nichts, und umgekehrt. Eine Datei bekommt der Empfänger nur, wenn ihr Besitzer sie ihm in
+einer angenommenen Nachricht geschickt hat; ihre Prüfsumme zu nennen gibt niemandem Zugriff. Sobald
+sie beim Absender vollständig ist, legt der Server sie auch beim Empfänger ab, als Hardlink, also
+ohne doppelten Platz (auf einem Dateisystem ohne Hardlinks als Kopie). Löscht der Absender seine
+Nachricht vorher, kommt die Datei trotzdem an.
 
 - `GET /api/v1/users` (mit dem Zugang eines Geräts): die anderen, nicht gesperrten Konten als
   `[{"id","display"}]`, nach Namen. Das sind die Kontakte in den Apps.
@@ -908,11 +923,12 @@ schon bestehenden Gespräch; nach dem Entsperren geht sie mit „Erneut versuche
   25 Sekunden und hat neue Nachrichten in etwa einer Sekunde. Ohne `wait` antwortet er wie bisher
   sofort.
 - `GET /api/v1/status` meldet mit `"messages": true`, dass der Server Nachrichten verteilt. Nur an
-  einen solchen Server sendet Base Nachrichten; an einen älteren bleiben sie „wartend“.
+  einen solchen Server sendet Base Nachrichten; an einen älteren bleiben sie „wartend“. Ebenso
+  steht `"attachments": true` für Anhänge: Ohne sie bleibt nur eine Nachricht mit Anhang „wartend“.
 
 **Vor dem Ausrollen dieser Version `data` sichern:** Beim ersten Start hebt der Server die
-Datenbank auf Schema 3 (nur neue Tabellen für Gespräche). Eine ältere Version des Servers startet
-danach mit diesem `data` nicht mehr („database schema 3 is newer than this program knows“);
+Datenbank auf Schema 4 (nur neue Tabellen). Eine ältere Version des Servers startet
+danach mit diesem `data` nicht mehr („database schema 4 is newer than this program knows“);
 zurück geht es nur mit der Sicherung.
 
 ### Konten in Base
@@ -974,12 +990,28 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   desselben Servers; Enter sendet, Umschalt+Enter beginnt eine neue Zeile, eine Nachricht kommt
   über die offen gehaltene Anfrage in etwa einer Sekunde an, und die Zahl am Knopf zählt die
   ungelesenen (ist das Fenster nicht vorn, meldet Base sie auch als Systembenachrichtigung).
+  Werden gerade viele Dateien übertragen, geht sie zwischen zwei Dateien durch.
   Eine gesendete Nachricht ändert sich nie mehr: „Bei mir löschen“ und „Unterhaltung leeren“
   löschen nur im eigenen Konto (auch auf dessen anderen Geräten), beim anderen bleibt alles, und
   eine abgelehnte („Nicht gesendet“) lässt sich erneut versuchen oder ohne Rückfrage löschen.
   Gelesen ist ein Gespräch, sobald es offen und das Fenster vorn ist; der Lesestand geht an die
   eigenen anderen Geräte, der Absender sieht ihn nicht. Trail kann dasselbe (siehe
-  [iOS](#ios), „Nachrichten“); Sky zeigt keine Nachrichten.
+  [iOS](#ios), „Nachrichten“), bis auf die Anhänge; Sky zeigt keine Nachrichten.
+- **Anhänge senden:** Das „+“ neben dem Textfeld sendet ein Bild, einen Punkt von der Karte, eine
+  Tour oder eine gespeicherte Route; ein Text im Feld geht mit. **„Senden an …“** gibt es auch an
+  der offenen Tour, am großen Foto einer Tour, an der gewählten Route und am Suchtreffer; ein Klick
+  mit der rechten Maustaste auf die Karte bietet „Punkt senden an …“ und „Route hierher“. Bei
+  Touren lassen sich Fotos und Notizen weglassen. Flüge lassen sich nicht senden. Ein Bild geht
+  verkleinert (höchstens 2048 Pixel an der langen Kante, als JPEG) und ohne Aufnahmeort hinaus; mit **Einstellungen → „Bilder in voller
+  Auflösung senden“** geht die Datei, wie sie ist, samt Aufnahmeort, falls er darin steht. Fotos
+  einer Tour gehen immer, wie sie sind. Was von einer Tour nicht mitkonnte, sagt Base.
+- **Anhänge bekommen:** Ein Bild öffnet ein Klick groß. Punkt, Route und Tour zeigt Base auf der
+  Karte, ohne die geplante Route zu ändern. **„Übernehmen“** macht aus Route oder Tour eine eigene
+  mit dem Vermerk „Übernommen von …“; fehlte dabei noch ein Foto, bietet **„Ergänzen“** es an,
+  sobald es da ist (das merkt sich nur der Rechner, auf dem übernommen wurde). Wer ein Foto selbst
+  gelöscht hat, bekommt es dabei nicht wieder. Eine übernommene Tour zählt erst in Statistik und
+  Rekorden, wenn an ihr **„Zählt in meiner Statistik“** eingeschaltet ist. Ist eine Datei nicht auf
+  diesem Rechner, holt „Laden“ sie vom Server.
 - **Was nicht:** das Startguthaben des Flugbuchs („Ändern“ bei der Summe) ist eine Einstellung
   dieses Rechners; auf einer neuen Base ist es neu einzutragen. Trail sieht keine Flüge.
 - **Routen:** Dafür braucht es kein neues Serverprogramm, aber Base und Trail müssen beide in der
@@ -1076,8 +1108,8 @@ Version (Schema 12).
   IGC-Dateien, das Flugbuch und die Nachrichten.
 - **Base:** der ganze Datenordner (siehe „Backup“ unter [Bauen und starten](#bauen-und-starten)),
   mit Datenbank, `media/` und `flights/`. Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
-  Mit den Nachrichten geht die Datenbank auf Schema 15 (nur neue Tabellen); auch danach öffnet eine
-  ältere Base sie nicht mehr.
+  Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16; auch
+  danach öffnet eine ältere Base sie nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
 - **Sky:** Die Flüge bleiben IGC-Dateien im Ordner `flights` (Dokumente der App, in der App
   „Dateien“ sichtbar) und sind im Backup des iPhones. Der Ordner `sync` mit Konto und Stand des
   Abgleichs ist wie `transfer` absichtlich **nicht** im Backup, weil dort der Zugang des Geräts
@@ -1154,7 +1186,7 @@ Mit `U=http://127.0.0.1:8770` und `KEY=<der Schlüssel aus der Konfiguration>`.
 Lesen, ohne Schlüssel:
 
 ```bash
-curl $U/api/v1/status        # {"accounts":true,"api":1,"free_bytes":…,"messages":true,"server":"0.1.0","sync":true}
+curl $U/api/v1/status        # {"accounts":true,"api":1,"attachments":true,"free_bytes":…,"messages":true,"server":"0.1.0","sync":true}
 curl $U/catalog.json
 curl -O $U/packages/<id>/<version>/<datei>
 curl -r 100- -o rest.bin $U/packages/<id>/<version>/<datei>   # ab Byte 100

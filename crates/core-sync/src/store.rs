@@ -64,9 +64,20 @@ pub trait Store {
     fn state(&mut self, kind: &str, id: Uuid) -> Result<Option<LocalState>, StoreError>;
     /// Takes the server's state as synchronised if the entry's `rev` is still `seen` (`None`: absent).
     fn take(&mut self, item: &ServerItem, seen: Option<i64>) -> Result<Took, StoreError>;
+    /// Everything the server has was taken, and nothing of this round was
+    /// sent yet. Called once in each round, never after a pull that failed.
+    fn pulled(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
     /// Entries with local changes, parents before children, without those in `skip`.
     fn changed(&mut self, limit: usize, skip: &HashSet<Uuid>)
     -> Result<Vec<LocalItem>, StoreError>;
+    /// `item`, read by `changed`, is about to go into a request; from here
+    /// on the server may have it although no answer says so. `false`: it must
+    /// not go any more and is left out.
+    fn offer(&mut self, _item: &Item) -> Result<bool, StoreError> {
+        Ok(true)
+    }
     /// The server has `rev` of this entry; `files` tell which of its files it holds.
     fn accepted(
         &mut self,
@@ -76,6 +87,14 @@ pub trait Store {
         files: &[FileRef],
     ) -> Result<(), StoreError>;
     fn rejected(&mut self, kind: &str, id: Uuid, rev: i64, reason: &str) -> Result<(), StoreError>;
+    /// The entries of this round went both ways; its files follow.
+    fn entries_done(&mut self) {}
+    /// Asked between two files, once one of this round is done with: whether
+    /// another round is wanted at once. Then this one ends well with the
+    /// files that are left, and the next goes on with them.
+    fn round_wanted(&mut self) -> bool {
+        false
+    }
     /// Files this device holds and the server lacks, without those in `skip`.
     /// Never a file above `MAX_FILE_BYTES`: the store marks such a file as a
     /// problem itself.

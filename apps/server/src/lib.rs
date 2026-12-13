@@ -5,6 +5,7 @@ pub mod accounts;
 mod chats;
 pub mod config;
 pub mod db;
+mod deliveries;
 pub mod files;
 mod http;
 mod http_accounts;

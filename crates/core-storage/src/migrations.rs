@@ -321,6 +321,36 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         UNIQUE (owner, chat)
     ) STRICT;
     ",
+    // 16: parts and files of messages, per account; origin of what was taken over
+    "
+    -- A photo or note of a tour sent in a message (`message`), in the order of `seq`.
+    -- `data_json`: what a medium of a tour carries. `problem`: as for messages.
+    CREATE TABLE message_parts (
+        owner BLOB NOT NULL, id BLOB NOT NULL, message BLOB NOT NULL, seq INTEGER NOT NULL,
+        data_json TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0,
+        problem TEXT, problem_rev INTEGER,
+        PRIMARY KEY (owner, id)
+    ) STRICT;
+    CREATE INDEX message_parts_message ON message_parts (owner, message);
+    -- The files of messages and parts (`item`), as `sync_files` has them for other entries.
+    CREATE TABLE message_files (
+        owner BLOB NOT NULL, item BLOB NOT NULL, role TEXT NOT NULL,
+        sha256 BLOB NOT NULL, size INTEGER NOT NULL,
+        held INTEGER NOT NULL, at_server INTEGER NOT NULL, wanted INTEGER NOT NULL,
+        failed INTEGER NOT NULL DEFAULT 0, large INTEGER NOT NULL,
+        PRIMARY KEY (owner, item, role)
+    ) STRICT;
+    CREATE INDEX message_files_sha ON message_files (owner, sha256);
+    -- The name of the sender of a tour or route taken from a message, and whether the tour
+    -- counts in statistics and records.
+    ALTER TABLE tracks ADD COLUMN taken_from TEXT;
+    ALTER TABLE tracks ADD COLUMN counts INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE routes ADD COLUMN taken_from TEXT;
+    -- The message went into a request to the server whose answer is not known: it may be there
+    -- although `server_rev` is 0.
+    ALTER TABLE messages ADD COLUMN offered INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -794,6 +824,64 @@ mod tests {
         assert!(sql("chat_states").contains("UNIQUE (owner, chat)"));
         for name in ["contacts", "messages", "chat_states"] {
             assert!(sql(name).ends_with("STRICT"), "{name}");
+        }
+    }
+
+    #[test]
+    fn migration_16_keeps_everything() {
+        let mut conn = schema_11_with_flights();
+        migrate_to(&mut conn, 15).unwrap();
+        conn.execute_batch(
+            "INSERT INTO routes (id, name, profile, distance_m, plan_json, created_at, updated_at,
+                     owner)
+                 VALUES (x'07', 'Saved', 'hike', 1.5, '{}', 5, 6, x'0a');
+             INSERT INTO messages (owner, id, chat, sender, peer, sent_at, server_at, text,
+                     updated_at, rev, server_rev)
+                 VALUES (x'0a', x'08', x'0c', x'0a', x'0b', 5, 6, 'Hallo', 5, 2, 2);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+        for table in ["tracks", "routes", "messages"] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate_to(&mut conn, 16).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 16);
+        let after = snapshot(&conn);
+        for row in &before {
+            // Old tours count and have no origin, old routes have none, and
+            // no old message is under way.
+            let expected = if row.starts_with("tracks: ") {
+                format!("{row},Null,Integer(1)")
+            } else if row.starts_with("routes: ") {
+                format!("{row},Null")
+            } else if row.starts_with("messages: ") {
+                format!("{row},Integer(0)")
+            } else if ["tracks", "routes", "messages"]
+                .iter()
+                .any(|table| row.starts_with(&format!("table|{table}|")))
+            {
+                continue;
+            } else {
+                row.clone()
+            };
+            assert!(after.contains(&expected), "changed or lost: {row}");
+        }
+        let sql = |name: &str| {
+            after
+                .iter()
+                .find(|r| r.starts_with(&format!("table|{name}|")))
+                .unwrap()
+        };
+        assert!(sql("message_parts").contains("PRIMARY KEY (owner, id)"));
+        assert!(sql("message_files").contains("PRIMARY KEY (owner, item, role)"));
+        for name in ["message_parts", "message_files"] {
+            assert!(sql(name).ends_with("STRICT"), "{name}");
+            assert!(!after.iter().any(|r| r.starts_with(&format!("{name}: "))));
+        }
+        for index in ["message_parts_message", "message_files_sha"] {
+            let index = format!("index|{index}|");
+            assert!(after.iter().any(|r| r.starts_with(&index)), "{index}");
         }
     }
 

@@ -417,7 +417,12 @@ fn migration_4_keeps_old_segments() {
          DROP TABLE pack_lists;
          DROP TABLE contacts;
          DROP TABLE messages;
-         DROP TABLE chat_states;",
+         DROP TABLE chat_states;
+         DROP TABLE message_parts;
+         DROP TABLE message_files;
+         ALTER TABLE tracks DROP COLUMN taken_from;
+         ALTER TABLE tracks DROP COLUMN counts;
+         ALTER TABLE routes DROP COLUMN taken_from;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 3).unwrap();
@@ -655,14 +660,19 @@ fn migration_13_adds_the_columns_and_keeps_tours() {
          DROP TABLE pack_lists;
          DROP TABLE contacts;
          DROP TABLE messages;
-         DROP TABLE chat_states;",
+         DROP TABLE chat_states;
+         DROP TABLE message_parts;
+         DROP TABLE message_files;
+         ALTER TABLE tracks DROP COLUMN taken_from;
+         ALTER TABLE tracks DROP COLUMN counts;
+         ALTER TABLE routes DROP COLUMN taken_from;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 12).unwrap();
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 15);
+    assert_eq!(db.schema_version().unwrap(), 16);
     let rec = db.track(id).unwrap();
     assert_eq!(rec.stats, Some(stats));
     assert_eq!(rec.sections, None);

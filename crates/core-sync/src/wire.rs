@@ -101,6 +101,9 @@ pub struct Status {
     /// The server delivers messages between users.
     #[serde(default)]
     pub messages: bool,
+    /// The server takes messages with attachments.
+    #[serde(default)]
+    pub attachments: bool,
 }
 
 /// A user other than oneself, as the contact list shows them.
@@ -182,6 +185,15 @@ mod tests {
         let status: Status =
             serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0}"#).unwrap();
         assert!(!status.messages);
+    }
+
+    #[test]
+    fn an_old_status_has_no_attachments() {
+        let status: Status =
+            serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0,"messages":true}"#)
+                .unwrap();
+        assert!(status.messages);
+        assert!(!status.attachments);
     }
 
     #[test]

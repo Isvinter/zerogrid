@@ -146,6 +146,7 @@ fn server_route(id: Uuid, updated: i64, deleted: bool) -> SyncRoute {
         updated_at_ms: updated,
         deleted,
         has_plan: false,
+        taken_from: None,
     }
 }
 

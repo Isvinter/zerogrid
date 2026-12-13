@@ -51,7 +51,7 @@ pub(super) fn file_ref(role: &str, sha256: &[u8; 32], size: u64) -> FileRef {
 }
 
 /// The points file of a live track as it is stored, its sections in order.
-pub(super) fn track_points(storage: &Storage, track: Uuid) -> Result<Vec<u8>, StorageError> {
+pub(crate) fn track_points(storage: &Storage, track: Uuid) -> Result<Vec<u8>, StorageError> {
     let loaded = storage.load_track(track)?;
     let sections: Vec<&[TrackPoint]> = loaded
         .segments
@@ -63,7 +63,7 @@ pub(super) fn track_points(storage: &Storage, track: Uuid) -> Result<Vec<u8>, St
 
 /// The lower-case extension of a medium's file name, if it is a plain one:
 /// at most eight letters and digits.
-pub(super) fn safe_ext(file: &str) -> Option<String> {
+pub(crate) fn safe_ext(file: &str) -> Option<String> {
     let name = Path::new(file).file_name()?.to_str()?;
     let (_, ext) = name.rsplit_once('.')?;
     let plain = !ext.is_empty() && ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric());
@@ -81,7 +81,7 @@ pub(super) fn media_name(id: Uuid, ext: Option<&str>) -> String {
 /// Moves `source` to `media/<id>.<ext>`, or to `media/<id>-<unique>.<ext>`
 /// if that is taken, as an import does: a file that is there already is
 /// never replaced. Returns the name relative to `data_dir`.
-pub(super) fn place(
+pub(crate) fn place(
     data_dir: &Path,
     source: &Path,
     id: Uuid,

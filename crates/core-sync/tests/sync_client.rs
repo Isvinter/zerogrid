@@ -599,3 +599,86 @@ fn unsatisfiable_resume_starts_the_file_over() {
     assert_eq!(err, SyncError::ChecksumMismatch);
     assert!(!part.exists());
 }
+
+/// A server that answers each request with `answer` as it is and closes the connection.
+fn raw(answer: &'static [u8]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) > 0 {
+                head.push(byte[0]);
+            }
+            let _ = stream.write_all(answer);
+        }
+    });
+    url
+}
+
+#[test]
+fn a_file_of_another_size_than_named_is_damaged() {
+    let server = Server::start(true);
+    let session = server.user("alex");
+    let client = server.client(&session);
+    let data = bytes(13);
+    let sha = sha(&data);
+    client
+        .upload(
+            &sha,
+            13,
+            &mut Cursor::new(&data),
+            &no_cancel(),
+            &mut |_, _| {},
+        )
+        .unwrap();
+    let part = server.dir.path().join("named.part");
+    for size in [0, 5, 5000] {
+        // From the start, and going on after a part of it.
+        for have in [0, 4, 13] {
+            fs::write(&part, &data[..have]).unwrap();
+            let err = client
+                .download(&sha, size, &part, &no_cancel(), &mut |_, _| {})
+                .unwrap_err();
+            assert_eq!(err, SyncError::ChecksumMismatch, "{size} {have}");
+            assert!(!part.exists(), "{size} {have}");
+        }
+    }
+}
+
+#[test]
+fn only_a_whole_answer_tells_that_a_file_is_too_short() {
+    let cases: [(&[u8], SyncError); 5] = [
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd",
+            SyncError::ChecksumMismatch,
+        ),
+        (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n",
+            SyncError::ChecksumMismatch,
+        ),
+        // Broken off.
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabcd",
+            SyncError::Unreachable,
+        ),
+        (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n",
+            SyncError::Unreachable,
+        ),
+        // Nobody can tell.
+        (b"HTTP/1.1 200 OK\r\n\r\nabcd", SyncError::Unreachable),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (n, (answer, expected)) in cases.into_iter().enumerate() {
+        let client = SyncClient::new(&raw(answer), "t").unwrap();
+        let part = dir.path().join(format!("{n}.part"));
+        let err = client
+            .download(&[1; 32], 20, &part, &no_cancel(), &mut |_, _| {})
+            .unwrap_err();
+        assert_eq!(err, expected, "{n}");
+        // What came before the connection broke is kept.
+        assert_eq!(part.exists(), expected == SyncError::Unreachable, "{n}");
+    }
+}

@@ -146,6 +146,27 @@ pub enum AppError {
     /// Messages go only to a contact the server lists; nothing was stored.
     #[error("no such contact")]
     NoSuchContact,
+    /// Larger than any server takes; nothing was stored.
+    #[error("the file is too large to be sent")]
+    AttachmentTooLarge,
+    /// The points of a tour or the plan of a route, its own or one in a
+    /// message, are not on this device yet.
+    #[error("what is to be sent or shown is not on this device yet")]
+    AttachmentNotHere,
+    /// The tour or route in a message cannot be read; nothing was stored.
+    #[error("what the message carries is damaged")]
+    AttachmentDamaged,
+    /// Only a tour or route in a message of another account is taken over,
+    /// and only such a tour can be left out of the statistics.
+    #[error("this is no tour or route taken from somebody else")]
+    NotATakeover,
+    /// What was chosen to be sent as a picture is none, or cannot be read as
+    /// one; nothing was stored.
+    #[error("this is not a picture: {0}")]
+    NotAPicture(String),
+    /// The program that converts pictures (ffmpeg) does not run here.
+    #[error("the pictures cannot be converted: {0}")]
+    PictureTool(String),
 }
 
 impl AppError {
@@ -218,6 +239,12 @@ impl AppError {
             AppError::PackListUnreadable => "pack_list_unreadable",
             AppError::MessageText => "message_text",
             AppError::NoSuchContact => "no_such_contact",
+            AppError::AttachmentTooLarge => "attachment_too_large",
+            AppError::AttachmentNotHere => "attachment_not_here",
+            AppError::AttachmentDamaged => "attachment_damaged",
+            AppError::NotATakeover => "not_a_takeover",
+            AppError::NotAPicture(_) => "not_a_picture",
+            AppError::PictureTool(_) => "picture_tool",
         }
     }
 }

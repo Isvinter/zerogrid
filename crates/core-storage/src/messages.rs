@@ -15,8 +15,9 @@ use std::collections::HashMap;
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
+use crate::message_files::{drop_attachments, write_file};
 use crate::transaction::atomic;
-use crate::{Storage, StorageError};
+use crate::{MessageFile, Storage, StorageError};
 
 /// An account of the server as last listed to the scope's owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,8 +40,12 @@ pub struct MessageRow {
     /// When the server accepted it; `None` until then.
     pub server_at_ms: Option<i64>,
     pub text: String,
+    /// What it carries, as it is stored.
+    pub attachment_json: Option<String>,
     /// Why the server refused it, if it did at its present state.
     pub problem: Option<String>,
+    /// Why the server refused a part of it, the first one it did.
+    pub part_problem: Option<String>,
 }
 
 /// A message the scope's owner writes.
@@ -51,6 +56,24 @@ pub struct NewMessage {
     pub peer: Uuid,
     pub sent_at_ms: i64,
     pub text: String,
+    pub attachment_json: Option<String>,
+}
+
+/// A part of a message the scope's owner writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPart {
+    pub id: Uuid,
+    /// What a medium of a tour carries, as JSON.
+    pub data_json: String,
+    pub file: Option<MessageFile>,
+}
+
+/// A part of a live message: a photo or note of the tour it carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartRow {
+    pub id: Uuid,
+    pub message: Uuid,
+    pub data_json: String,
 }
 
 /// A conversation with at least one live message.
@@ -66,7 +89,10 @@ pub struct ChatRow {
 
 /// The columns of a [`MessageRow`], read by [`read_message`].
 const MESSAGE_COLUMNS: &str = "id, chat, sender, peer, sent_at, server_at, text,
-     CASE WHEN problem_rev = rev THEN problem END";
+     attachment_json, CASE WHEN problem_rev = rev THEN problem END,
+     (SELECT p.problem FROM message_parts p
+      WHERE p.owner = messages.owner AND p.message = messages.id AND p.problem_rev = p.rev
+      ORDER BY p.seq LIMIT 1)";
 
 /// The order of a conversation: by the server's time, those it has not
 /// accepted at the end, then by the time of writing and the id.
@@ -81,7 +107,9 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
         sent_at_ms: row.get(4)?,
         server_at_ms: row.get(5)?,
         text: row.get(6)?,
-        problem: row.get(7)?,
+        attachment_json: row.get(7)?,
+        problem: row.get(8)?,
+        part_problem: row.get(9)?,
     })
 }
 
@@ -156,14 +184,84 @@ impl Storage {
     /// Stores a message the scope's owner writes, its sender, at `rev` 1,
     /// never at the server; its time is the time of writing.
     pub fn add_message(&mut self, row: &NewMessage) -> Result<(), StorageError> {
+        self.add_message_with(row, &[], &[])
+    }
+
+    /// Like [`Storage::add_message`], with the files of the message itself
+    /// and its parts in their order, all or nothing. [`StorageError::Invalid`]
+    /// if a file names another item than the message or its part.
+    pub fn add_message_with(
+        &mut self,
+        row: &NewMessage,
+        files: &[MessageFile],
+        parts: &[NewPart],
+    ) -> Result<(), StorageError> {
         let owner = self.scope.sync_owner()?;
-        self.conn.execute(
-            "INSERT INTO messages (owner, id, chat, sender, peer, sent_at, text, updated_at,
-                 rev, server_rev)
-             VALUES (?1, ?2, ?3, ?1, ?4, ?5, ?6, ?5, 1, 0)",
-            params![owner, row.id, row.chat, row.peer, row.sent_at_ms, row.text],
+        let tx = atomic(&mut self.conn)?;
+        tx.execute(
+            "INSERT INTO messages (owner, id, chat, sender, peer, sent_at, text, attachment_json,
+                 updated_at, rev, server_rev)
+             VALUES (?1, ?2, ?3, ?1, ?4, ?5, ?6, ?7, ?5, 1, 0)",
+            params![
+                owner,
+                row.id,
+                row.chat,
+                row.peer,
+                row.sent_at_ms,
+                row.text,
+                row.attachment_json
+            ],
         )?;
+        let add_file = |item: Uuid, file: &MessageFile| match file.item == item {
+            true => write_file(&tx, owner, file),
+            false => Err(StorageError::Invalid(format!(
+                "a file of {} given for {item}",
+                file.item
+            ))),
+        };
+        for file in files {
+            add_file(row.id, file)?;
+        }
+        for (seq, part) in parts.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO message_parts (owner, id, message, seq, data_json, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    owner,
+                    part.id,
+                    row.id,
+                    seq as i64,
+                    part.data_json,
+                    row.sent_at_ms
+                ],
+            )?;
+            if let Some(file) = &part.file {
+                add_file(part.id, file)?;
+            }
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    /// The parts of a live message of the scope's owner, in their order;
+    /// none of a deleted one, also while some are still to be sent.
+    pub fn message_parts(&self, message: Uuid) -> Result<Vec<PartRow>, StorageError> {
+        let sql = format!(
+            "SELECT p.id, p.message, p.data_json FROM message_parts p
+             JOIN messages m ON m.owner = p.owner AND m.id = p.message
+             WHERE p.message = ?1 AND m.deleted_at IS NULL AND {}
+             ORDER BY p.seq, p.id",
+            self.scope.syncs("p.owner")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([message], |row| {
+            Ok(PartRow {
+                id: row.get(0)?,
+                message: row.get(1)?,
+                data_json: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The live messages of a conversation, in its order.
@@ -304,55 +402,72 @@ impl Storage {
     }
 
     /// Deletes the scope's owner's copy of a message, a local change: its
-    /// text is emptied, and its time becomes `now_ms`, but always after the
-    /// one before, so the deletion is later than the message also where this
-    /// device's clock is behind the sender's. Deleting a deleted one changes
-    /// nothing; [`StorageError::NotFound`] if there is none.
+    /// text and attachment are emptied, and its time becomes `now_ms`, but
+    /// always after the one before, so the deletion is later than the message
+    /// also where this device's clock is behind the sender's. Its parts and
+    /// file rows go with it, except what its recipient is still owed (see
+    /// `message_files`). Deleting a deleted one changes nothing;
+    /// [`StorageError::NotFound`] if there is none.
     pub fn delete_message(&mut self, id: Uuid, now_ms: i64) -> Result<(), StorageError> {
         let owner = self.scope.sync_owner()?;
-        let deleted = self
-            .conn
-            .execute(&format!("{DELETE} AND id = ?3"), params![owner, now_ms, id])?;
+        let tx = atomic(&mut self.conn)?;
+        let deleted = tx.execute(&format!("{DELETE} AND id = ?3"), params![owner, now_ms, id])?;
         let exists = deleted > 0
-            || self.conn.query_row(
+            || tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM messages WHERE owner = ?1 AND id = ?2)",
                 params![owner, id],
                 |row| row.get(0),
             )?;
-        match exists {
-            true => Ok(()),
-            false => Err(StorageError::NotFound(id)),
+        if !exists {
+            return Err(StorageError::NotFound(id));
         }
+        drop_attachments(&tx, owner)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Deletes the scope's owner's copies of all live messages of a
     /// conversation, as [`Storage::delete_message`] does; returns how many.
     pub fn clear_chat(&mut self, chat: Uuid, now_ms: i64) -> Result<u32, StorageError> {
         let owner = self.scope.sync_owner()?;
-        let deleted = self.conn.execute(
+        let tx = atomic(&mut self.conn)?;
+        let deleted = tx.execute(
             &format!("{DELETE} AND chat = ?3"),
             params![owner, now_ms, chat],
         )?;
+        drop_attachments(&tx, owner)?;
+        tx.commit()?;
         u32::try_from(deleted).map_err(|_| StorageError::Corrupt("count of messages".into()))
     }
 
-    /// Sends a message again that the server refused: `rev + 1`, so its
-    /// problem no longer counts. [`StorageError::NotFound`] if there is none.
+    /// Sends a message again that the server refused, and the parts of it
+    /// that it refused: `rev + 1`, so their problem no longer counts. Where
+    /// only parts were refused, the message itself is not sent again.
+    /// [`StorageError::NotFound`] if there is none.
     pub fn retry_message(&mut self, id: Uuid) -> Result<(), StorageError> {
         let owner = self.scope.sync_owner()?;
-        let changed = self.conn.execute(
-            "UPDATE messages SET rev = rev + 1 WHERE owner = ?1 AND id = ?2",
+        let tx = atomic(&mut self.conn)?;
+        let parts = tx.execute(
+            "UPDATE message_parts SET rev = rev + 1
+             WHERE owner = ?1 AND message = ?2 AND problem_rev = rev",
             params![owner, id],
         )?;
-        match changed {
-            0 => Err(StorageError::NotFound(id)),
-            _ => Ok(()),
+        let changed = tx.execute(
+            "UPDATE messages SET rev = rev + 1
+             WHERE owner = ?1 AND id = ?2 AND (?3 = 0 OR problem_rev = rev)",
+            params![owner, id, parts as i64],
+        )?;
+        if parts + changed == 0 {
+            return Err(StorageError::NotFound(id));
         }
+        tx.commit()?;
+        Ok(())
     }
 }
 
 /// Deletes live messages of owner `?1` at time `?2`; the caller adds the
 /// condition that picks them, with `?3`.
 const DELETE: &str = "UPDATE messages SET deleted_at = MAX(?2, updated_at + 1),
-         updated_at = MAX(?2, updated_at + 1), text = '', rev = rev + 1
+         updated_at = MAX(?2, updated_at + 1), text = '', attachment_json = NULL,
+         rev = rev + 1
      WHERE owner = ?1 AND deleted_at IS NULL";

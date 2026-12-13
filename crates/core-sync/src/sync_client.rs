@@ -218,7 +218,8 @@ impl SyncClient {
     }
 
     /// Continues `part` (its length is where to go on), checks the SHA-256 of the whole file.
-    /// A part that is too long is dropped. The finished, checked file stays at `part`.
+    /// A part that is too long is dropped, as is what the server sent of a
+    /// file that is shorter than `size` (`ChecksumMismatch`). The finished, checked file stays at `part`.
     pub fn download(
         &self,
         sha: &[u8; 32],
@@ -288,6 +289,10 @@ impl SyncClient {
                 return Err(refusal(status, &bytes));
             }
         };
+        // Such an answer tells where it ends: one that breaks off before is an error.
+        let has_end = ["content-length", "transfer-encoding"]
+            .iter()
+            .any(|name| response.headers().contains_key(*name));
         let mut body = response.into_body().into_reader().take(size - done);
         let mut buffer = vec![0u8; DOWNLOAD_STEP];
         while done < size {
@@ -295,6 +300,13 @@ impl SyncClient {
                 return Err(SyncError::Cancelled);
             }
             let n = match body.read(&mut buffer) {
+                // All of the server's file, but less than the size named:
+                // no further try brings more.
+                Ok(0) if has_end => {
+                    drop(file);
+                    fs::remove_file(part).map_err(|_| SyncError::LocalFile)?;
+                    return Err(SyncError::ChecksumMismatch);
+                }
                 Ok(0) => return Err(SyncError::Unreachable),
                 Ok(n) => n,
                 Err(_) => return Err(SyncError::Unreachable),

@@ -35,6 +35,25 @@ pub fn text_ok(text: &str) -> bool {
     (1..=MESSAGE_TEXT_MAX).contains(&text.trim().chars().count())
 }
 
+/// Like [`text_ok`], but with an attachment the text may also be empty.
+pub fn message_text_ok(text: &str, has_attachment: bool) -> bool {
+    let count = text.trim().chars().count();
+    count <= MESSAGE_TEXT_MAX && (has_attachment || count >= 1)
+}
+
+/// The id of what `user` takes from `message`: the item made from `source`
+/// (a file or part of the message). `attempt` counts up when an earlier id is
+/// taken by something the user deleted.
+pub fn taken_id(user: Uuid, message: Uuid, source: Uuid, attempt: u32) -> Uuid {
+    let mut bytes = [0u8; 5 + 48 + 4];
+    bytes[..5].copy_from_slice(b"taken");
+    bytes[5..21].copy_from_slice(user.as_bytes());
+    bytes[21..37].copy_from_slice(message.as_bytes());
+    bytes[37..53].copy_from_slice(source.as_bytes());
+    bytes[53..].copy_from_slice(&attempt.to_be_bytes());
+    Uuid::new_v5(&CHAT_NAMESPACE, &bytes)
+}
+
 /// Like `same_content`, but the server time counts on neither side.
 pub fn same_message(a: &Item, b: &Item) -> bool {
     fn without_server_time(item: &Item) -> Item {
@@ -82,6 +101,27 @@ mod tests {
         assert!(text_ok(&"ä".repeat(4000)));
         assert!(!text_ok(&"ä".repeat(4001)));
         assert!(text_ok("  hi  "));
+    }
+
+    #[test]
+    fn text_may_be_empty_only_with_an_attachment() {
+        assert!(!message_text_ok("", false));
+        assert!(!message_text_ok("  ", false));
+        assert!(message_text_ok("", true));
+        assert!(message_text_ok("  ", true));
+        assert!(message_text_ok("hi", false));
+        assert!(!message_text_ok(&"ä".repeat(4001), true));
+    }
+
+    #[test]
+    fn taken_ids_are_stable() {
+        const FIXED: &str = "9bd7db2a-5f9a-5d18-93df-f4e978d0e0ef";
+        let base = taken_id(id(1), id(2), id(3), 0);
+        assert_eq!(base.to_string(), FIXED);
+        assert_ne!(base, taken_id(id(9), id(2), id(3), 0));
+        assert_ne!(base, taken_id(id(1), id(9), id(3), 0));
+        assert_ne!(base, taken_id(id(1), id(2), id(9), 0));
+        assert_ne!(base, taken_id(id(1), id(2), id(3), 1));
     }
 
     fn message(server_at: Option<i64>, text: &str) -> Item {

@@ -125,6 +125,7 @@ fn new_route_at_the_server(world: &World, name: &str, bytes: &[u8]) -> Uuid {
         distance_m: 1234.0,
         ascent_m: None,
         created_at_ms: now_ms(),
+        taken_from: None,
     };
     push(
         world,
@@ -721,7 +722,7 @@ fn a_device_that_learns_routes_later_gets_them() {
     wanted.sort_unstable();
     assert_eq!(listed, wanted);
     let account = world.a_storage().account(world.user).unwrap().unwrap();
-    assert_eq!(account.sync_level, 5);
+    assert_eq!(account.sync_level, 6);
     // Fetched anew, but nothing of the tour of `a` went up or came again.
     assert_eq!((report.pushed, report.uploaded), (0, 0), "{report:?}");
     assert_eq!(report.downloaded, 2, "{report:?}");
@@ -752,7 +753,7 @@ fn raising_the_level_happens_once() {
     assert_eq!(world.round(&world.a), quiet());
     assert_eq!(from_start(start), 0);
     let account = world.a_storage().account(world.user).unwrap().unwrap();
-    assert_eq!((account.cursor, account.sync_level), (cursor, 5));
+    assert_eq!((account.cursor, account.sync_level), (cursor, 6));
 }
 
 // --- the route loaded in the planner ----------------------------------------

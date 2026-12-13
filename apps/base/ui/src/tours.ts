@@ -24,9 +24,9 @@ import {
 } from "./api";
 import { closeMenu, listRow, openMenu, rowToFocus, visible } from "./action-bar";
 import { flightTiles } from "./flight-pane";
-import { dateTime, distance, elevation, hours, kilometres, renderRows, speed, statsRows } from "./format";
+import { dateTime, distance, elevation, hours, kilometres, originText, renderRows, speed, statsRows } from "./format";
 import { currentLocale, t, type MessageKey } from "./i18n";
-import { icon } from "./icons";
+import { ATTACHMENT_ICONS, icon } from "./icons";
 import type { MapView } from "./map";
 import { ListReads } from "./list-reads";
 import { RenameQueue } from "./renames";
@@ -68,6 +68,10 @@ export interface ToursHost {
   gpxActivity(): Activity;
   /** Saves the notes being typed; `false` if one could not be saved. */
   saveNotes(): Promise<boolean>;
+  /** "Senden an …" for the open tour. */
+  send(tour: string): void;
+  /** A tour began or ceased to count: the statistics are computed anew. */
+  countsChanged(): void;
 }
 
 export type TourTab = "logbook" | "photos" | "notes" | "sections";
@@ -300,6 +304,7 @@ export class ToursPanel {
   private readonly deleting = new Set<string>();
   /** Whether a change of sport is under way: the choices are locked meanwhile. */
   private changingActivity = false;
+  private changingCounts: { id: string; counts: boolean } | null = null;
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -361,6 +366,26 @@ export class ToursPanel {
         this.host.showMessage(t("tracks.exported", { path }));
       }),
     );
+    $("track-send").addEventListener(
+      "click",
+      this.action(async () => {
+        const id = this.detail?.record.id;
+        // What was typed goes along; the error of a name is shown by then.
+        if (id === undefined || !(await this.commitName())) return;
+        if (!(await this.host.saveNotes())) {
+          this.host.showMessage(t("tours.send_unsaved"));
+          return;
+        }
+        // Closed, or another tour, meanwhile.
+        if (this.detail?.record.id === id && visible($("track-send"))) this.host.send(id);
+      }),
+    );
+    $("tour-origin-icon").innerHTML = ATTACHMENT_ICONS.origin;
+    const counts = $<HTMLInputElement>("tour-counts");
+    counts.addEventListener("change", () => {
+      const id = this.detail?.record.id;
+      if (id !== undefined) void this.changeCounts(id, counts.checked);
+    });
     const back = $("track-back");
     back.title = t("tours.back.label");
     back.setAttribute("aria-label", t("tours.back.label"));
@@ -797,6 +822,48 @@ export class ToursPanel {
       this.showActivityChoices();
       this.focusActivity(index);
     }
+  }
+
+  /** "Zählt in meiner Statistik" of a tour taken over; locked until the core answered, then as it is stored. */
+  private async changeCounts(id: string, counts: boolean): Promise<void> {
+    if (this.changingCounts !== null) return;
+    const epoch = this.accountEpoch;
+    const box = $<HTMLInputElement>("tour-counts");
+    const focused = document.activeElement === box;
+    this.changingCounts = { id, counts };
+    box.disabled = true;
+    this.host.showMessage("");
+    try {
+      await api.trackSetCounts(id, counts);
+      if (epoch !== this.accountEpoch) return;
+      for (const record of [this.item(id)?.record, this.details.get(id)?.record, this.detail?.record]) {
+        if (record?.id === id) record.counts = counts;
+      }
+      this.host.countsChanged();
+      // A read of the list or the tour that began before does not know it.
+      this.reads.changed();
+      await this.received(id);
+    } catch (e) {
+      // Another account is open by now: it hears nothing of this.
+      if (epoch === this.accountEpoch) this.host.showError(e);
+    } finally {
+      this.changingCounts = null;
+      box.disabled = false;
+      this.showOrigin();
+      if (focused && document.activeElement === document.body && visible(box)) box.focus({ preventScroll: true });
+    }
+  }
+
+  /** Where a tour taken over came from, and whether it counts; nothing for one's own. */
+  private showOrigin(): void {
+    const record = this.detail?.record;
+    if (!record) return;
+    const origin = originText(record.taken_from);
+    $("tour-origin").hidden = origin === null;
+    $("tour-origin-text").textContent = origin ?? "";
+    // While a change of this tour is under way it shows what was chosen.
+    const changing = this.changingCounts?.id === record.id ? this.changingCounts : record;
+    $<HTMLInputElement>("tour-counts").checked = changing.counts;
   }
 
   /** Takes over the tour as the core returned it after a change of sport: view, map, list. */
@@ -1601,6 +1668,7 @@ export class ToursPanel {
     const parts = [...(flight ? [t("activity.flight")] : []), day(beginOf(this.itemOf(detail)))];
     if (person) parts.push(person);
     $("track-subtitle").textContent = parts.join(" · ");
+    this.showOrigin();
     this.showActivityChoices();
     renderTiles($("track-tiles"), flight ? flightTiles(detail) : tourTiles(detail.record.stats));
   }
@@ -1615,8 +1683,9 @@ export class ToursPanel {
     const entry = this.item(record.id)?.flight;
     $("track-export").hidden = isFlight(record) && !(flight && entry?.has_track);
     $("track-export").textContent = t(isFlight(record) ? "flights.export" : "tracks.export");
+    $("track-send").hidden = isFlight(record);
     // Without a button the footer would be a lone line.
-    document.querySelector<HTMLElement>(".tour-foot")!.hidden = $("track-export").hidden;
+    document.querySelector<HTMLElement>(".tour-foot")!.hidden = $("track-export").hidden && $("track-send").hidden;
     $<HTMLInputElement>("track-name").disabled = entry?.confirmed === false;
   }
 

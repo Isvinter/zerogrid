@@ -247,7 +247,13 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::Pack(_)
         | AppError::PackListUnreadable
         | AppError::MessageText
-        | AppError::NoSuchContact => e.code(),
+        | AppError::NoSuchContact
+        | AppError::AttachmentTooLarge
+        | AppError::AttachmentNotHere
+        | AppError::AttachmentDamaged
+        | AppError::NotATakeover
+        | AppError::NotAPicture(_)
+        | AppError::PictureTool(_) => e.code(),
     }
 }
 

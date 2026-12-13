@@ -70,9 +70,19 @@ pub struct TrackRecord {
     pub updated_at_ms: i64,
     /// Incremented on every change; basis for synchronisation.
     pub rev: i64,
+    /// The name of the sender, for a tour taken from a message.
+    #[serde(default)]
+    pub taken_from: Option<String>,
+    /// Whether it counts in statistics and records.
+    #[serde(default = "counted")]
+    pub counts: bool,
 }
 
-/// Whether a track is stored.
+fn counted() -> bool {
+    true
+}
+
+/// Whether a track or route is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
     Absent,
@@ -92,7 +102,7 @@ const TRACK_COLUMNS: &str = "
     t.id, t.name, t.activity, t.state, t.ended_at, t.stats_json, t.created_at, t.updated_at, t.rev,
     (SELECT MIN(p.time_ms) FROM track_points p
        JOIN track_segments s ON s.id = p.segment_id WHERE s.track_id = t.id),
-    t.sections_json";
+    t.sections_json, t.taken_from, t.counts";
 
 fn finished_tracks(scope: Scope) -> String {
     format!(
@@ -219,21 +229,28 @@ impl Storage {
 
     /// Whether a track with this id is stored, deleted (tombstone) or not.
     pub fn track_presence(&self, id: Uuid) -> Result<Presence, StorageError> {
-        self.presence_where(id, &self.scope.owns("owner"))
+        self.presence_where("tracks", id, &self.scope.owns("owner"))
     }
 
     /// Like [`Storage::track_presence`], for a track of any owner, whatever the
     /// scope. For housekeeping only, such as keeping the files a track of
     /// another owner still needs: never for what is shown or sent.
     pub fn track_presence_of_all_owners(&self, id: Uuid) -> Result<Presence, StorageError> {
-        self.presence_where(id, "1")
+        self.presence_where("tracks", id, "1")
     }
 
-    fn presence_where(&self, id: Uuid, condition: &str) -> Result<Presence, StorageError> {
+    fn presence_where(
+        &self,
+        table: &str,
+        id: Uuid,
+        condition: &str,
+    ) -> Result<Presence, StorageError> {
         let deleted: Option<bool> = self
             .conn
             .query_row(
-                &format!("SELECT deleted_at IS NOT NULL FROM tracks WHERE id = ?1 AND {condition}"),
+                &format!(
+                    "SELECT deleted_at IS NOT NULL FROM {table} WHERE id = ?1 AND {condition}"
+                ),
                 [id],
                 |row| row.get(0),
             )
@@ -260,6 +277,34 @@ impl Storage {
             )
             .optional()?;
         Ok(stored.and_then(|a| Activity::from_str(&a).ok()))
+    }
+
+    /// The state stored for a track that is not deleted, whatever else of it
+    /// can be read; `None` if there is none.
+    pub fn stored_state(&self, id: Uuid) -> Result<Option<TrackState>, StorageError> {
+        let sql = format!(
+            "SELECT state FROM tracks WHERE id = ?1 AND deleted_at IS NULL AND {}",
+            self.scope.owns("owner")
+        );
+        let stored: Option<String> = self
+            .conn
+            .query_row(&sql, [id], |row| row.get(0))
+            .optional()?;
+        stored.map(|state| TrackState::parse(&state)).transpose()
+    }
+
+    /// Whether a track, also a deleted one, was taken over from a message,
+    /// whatever else of it can be read.
+    pub fn is_taken_over(&self, id: Uuid) -> Result<bool, StorageError> {
+        let sql = format!(
+            "SELECT taken_from IS NOT NULL FROM tracks WHERE id = ?1 AND {}",
+            self.scope.owns("owner")
+        );
+        let taken: Option<bool> = self
+            .conn
+            .query_row(&sql, [id], |row| row.get(0))
+            .optional()?;
+        Ok(taken.unwrap_or(false))
     }
 
     /// Removes a track with its segments, points and media for good, leaving
@@ -606,6 +651,45 @@ impl Storage {
         )
     }
 
+    /// Notes that a tour just stored was taken from a message of `from`, and
+    /// whether it counts in statistics and records. Part of its creation: no
+    /// change of its own.
+    pub fn set_track_taken(
+        &mut self,
+        track: Uuid,
+        from: &str,
+        counts: bool,
+    ) -> Result<(), StorageError> {
+        self.update_track(
+            track,
+            &format!(
+                "UPDATE tracks SET taken_from = ?2, counts = ?3
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                self.scope.owns("owner")
+            ),
+            params![track, from, counts],
+        )
+    }
+
+    /// Sets whether a tour taken from a message counts in statistics and records.
+    pub fn set_track_counts(
+        &mut self,
+        track: Uuid,
+        counts: bool,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        self.update_track(
+            track,
+            &format!(
+                "UPDATE tracks SET counts = ?2, {}
+             WHERE id = ?1 AND deleted_at IS NULL AND {}",
+                local_change("?3"),
+                self.scope.owns("owner")
+            ),
+            params![track, counts, now_ms],
+        )
+    }
+
     /// Marks a track as deleted. The row stays as a tombstone for synchronisation.
     /// Its photos and notes and the recordings of a flight are marked deleted with it.
     pub fn delete_track(&mut self, track: Uuid, now_ms: i64) -> Result<(), StorageError> {
@@ -789,6 +873,41 @@ impl Storage {
         Ok(id)
     }
 
+    /// Stores a route under the given id, e.g. one taken from a message of
+    /// `taken_from`. [`StorageError::OtherOwner`] if the id is taken by
+    /// another owner's route.
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_route_with_id(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        profile: &str,
+        distance_m: f64,
+        ascent_m: Option<f64>,
+        plan_json: &str,
+        taken_from: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let tx = atomic(&mut self.conn)?;
+        let owner = self.scope.new_owner(&tx)?;
+        refuse_foreign(&tx, self.scope, "routes", id)?;
+        tx.execute(
+            "INSERT INTO routes (id, name, profile, distance_m, ascent_m, plan_json, created_at,
+                 updated_at, owner, taken_from)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)",
+            params![
+                id, name, profile, distance_m, ascent_m, plan_json, now_ms, owner, taken_from
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether a route with this id is stored, deleted (tombstone) or not.
+    pub fn route_presence(&self, id: Uuid) -> Result<Presence, StorageError> {
+        self.presence_where("routes", id, &self.scope.owns("owner"))
+    }
+
     /// Puts a new plan into a saved route, keeping its id. The plan is now
     /// this device's own: the file row of the plan goes, so that it is
     /// hashed anew when it is sent.
@@ -826,7 +945,9 @@ impl Storage {
     /// The saved routes, newest first. A route whose plan is not here yet is left out.
     pub fn list_routes(&self) -> Result<Vec<RouteRecord>, StorageError> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT id, name, profile, distance_m, ascent_m, created_at, updated_at, rev FROM routes
+            "SELECT id, name, profile, distance_m, ascent_m, created_at, updated_at, rev,
+                 taken_from
+             FROM routes
              WHERE deleted_at IS NULL AND plan_json <> '' AND {}
              ORDER BY created_at DESC, id DESC",
             self.scope.owns("owner")
@@ -841,6 +962,7 @@ impl Storage {
                 created_at_ms: row.get(5)?,
                 updated_at_ms: row.get(6)?,
                 rev: row.get(7)?,
+                taken_from: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1112,6 +1234,8 @@ struct RawTrack {
     started_at: Option<i64>,
     /// Read leniently, see [`read_sections`].
     sections: Option<TourSections>,
+    taken_from: Option<String>,
+    counts: bool,
 }
 
 impl RawTrack {
@@ -1137,6 +1261,8 @@ impl RawTrack {
             rev: row.get(8)?,
             started_at: row.get(9)?,
             sections: read_sections(row),
+            taken_from: row.get(11)?,
+            counts: row.get(12)?,
         })
     }
 
@@ -1169,6 +1295,8 @@ impl RawTrack {
             created_at_ms: self.created_at,
             updated_at_ms: self.updated_at,
             rev: self.rev,
+            taken_from: self.taken_from,
+            counts: self.counts,
         })
     }
 }
@@ -1207,4 +1335,6 @@ pub struct RouteRecord {
     pub updated_at_ms: i64,
     /// Counts the changes of the route, starting at 1.
     pub rev: i64,
+    /// The name of the sender, for a route taken from a message.
+    pub taken_from: Option<String>,
 }

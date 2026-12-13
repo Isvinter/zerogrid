@@ -92,8 +92,12 @@ Version startet danach nicht mehr mit diesem `data`; zurück geht es nur mit der
    sudo ls -l /var/backups/zerogrid/data-vor-nachrichten.tar
    ```
 
-   Die tägliche Sicherung löscht nach sieben Tagen; diese Datei hat einen eigenen Namen und
-   bleibt, bis du sie selbst löschst.
+   **Achtung:** Die tägliche Sicherung löscht alles, was `data-….tar` heißt, nach etwa sieben
+   Tagen, also auch diese Datei. Wer sie behalten will, benennt sie um:
+
+   ```sh
+   sudo mv -n /var/backups/zerogrid/data-vor-nachrichten.tar /var/backups/zerogrid/vor-nachrichten.tar
+   ```
 
 3. **Binärdatei ersetzen** (die alte zur Sicherheit aufheben) und **starten**:
 
@@ -117,9 +121,12 @@ Version startet danach nicht mehr mit diesem `data`; zurück geht es nur mit der
    Startet der Dienst nicht, steht der Grund in `journalctl -u zerogrid-server -n 50`.
 
 **Zurück, falls etwas schiefgeht:** Dienst stoppen, `/var/lib/zerogrid/data` durch den Inhalt
-von `data-vor-nachrichten.tar` ersetzen (Besitzer `zerogrid`), `zerogrid-server.alt` zurück nach
-`/usr/local/bin/zerogrid-server`, starten. Nachrichten, die inzwischen geschrieben wurden, sind
-dann am Server weg.
+der Sicherung ersetzen (Besitzer `zerogrid`), `zerogrid-server.alt` zurück nach
+`/usr/local/bin/zerogrid-server`, starten. Die Sicherung heißt `vor-nachrichten.tar`, oder noch
+`data-vor-nachrichten.tar`, wenn sie nicht umbenannt wurde (Schritt 2). Nachrichten, die
+inzwischen geschrieben wurden, sind dann am Server weg. **Nur, solange noch kein Gerät mit dem
+neuen Server abgeglichen hat**; sonst vorher fragen (warum, steht in
+`2026-12-12-uebergabe-nachrichten-anhaenge.md`, „Zurück zur alten Version des Servers“).
 
 **Base:** die neue Base (nach dem Merge) hebt ihren Datenordner beim ersten Start auf Schema 15.
 Vorher den Datenordner von Base sichern, wie im README unter „Backup“; eine ältere Base öffnet

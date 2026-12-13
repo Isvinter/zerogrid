@@ -19,7 +19,7 @@ use core_app::{
 use core_location::{Fix, SourceStatus};
 use core_storage::{SyncKind, Unsynced};
 use core_sync::chat::{chat_id, chat_state_id};
-use core_sync::content::{GearData, MESSAGE_FORMAT, MessageData};
+use core_sync::content::{GearData, MESSAGE_TEXT_FORMAT, MessageData};
 use core_sync::items::{Item, KIND_CHAT_STATE, KIND_GEAR, KIND_MESSAGE, PushOutcome};
 use core_sync::sync_client::SyncClient;
 use uuid::Uuid;
@@ -109,6 +109,7 @@ fn a_message_arrives() {
             peer: alex,
             name: "Alex".into(),
             last_text: "Hallo Kim".into(),
+            last_attachment: None,
             last_at_ms: mine[0].sent_at_ms,
             last_from_me: false,
             unread: 1,
@@ -208,7 +209,7 @@ fn a_lost_answer_does_not_double() {
         parent: None,
         updated_at_ms: mine.sent_at_ms,
         deleted: false,
-        format: MESSAGE_FORMAT,
+        format: MESSAGE_TEXT_FORMAT,
         data: serde_json::to_value(data).unwrap(),
         files: Vec::new(),
     };
@@ -600,7 +601,7 @@ fn what_existed_before_level_five() {
     assert_eq!(ids(&world.b, kim.user), [hello]);
     assert_eq!(unread(&world.b), 1);
     let account = world.b_storage().account(alex).unwrap().unwrap();
-    assert_eq!(account.sync_level, 5);
+    assert_eq!(account.sync_level, 6);
     assert_eq!(world.b.list_tracks().unwrap().len(), 1);
     assert_eq!(world.round(&world.b), quiet());
 }
@@ -851,7 +852,7 @@ fn a_deletion_after_a_lost_answer_reaches_the_other_devices() {
         parent: None,
         updated_at_ms: mine.sent_at_ms,
         deleted: false,
-        format: MESSAGE_FORMAT,
+        format: MESSAGE_TEXT_FORMAT,
         data: serde_json::to_value(data).unwrap(),
         files: Vec::new(),
     };

@@ -209,7 +209,7 @@ ICON_NAMES = (
     "account", "connections", "server", "base", "map", "tour", "route", "flight",
     "photo", "voice", "text", "settings", "speech", "advanced", "about", "build",
     "airspace", "vario", "warning", "takeoff", "thermal", "sensors", "more", "stats",
-    "gear", "messages",
+    "gear", "messages", "pin", "plus", "file",
 )  # fmt: skip
 ICON_FILES = ("apps/base/ui/src/design/icons.ts", "apps/sky/ui/design/icons.js")
 

@@ -13,6 +13,8 @@ export interface BarAction {
   /** Why the action cannot be used now, shown as its `title`; set: greyed out. */
   disabled?: string;
   danger?: boolean;
+  /** A sign (an SVG of `icons.ts`) before the label; only in a menu. */
+  icon?: string;
 }
 
 export interface BarContent {
@@ -42,6 +44,10 @@ interface OpenMenu {
   items: BarAction[];
   /** Where the focus goes when it leaves the menu and the anchor is gone. */
   fallback?: () => HTMLElement | null;
+  /** The menu begins where the anchor begins, instead of ending where it ends. */
+  fromStart: boolean;
+  /** The menu stands at this place of the window; the anchor only holds the focus. */
+  point?: { x: number; y: number };
   /** Where the anchor was when the menu was placed. */
   at?: { top: number; left: number };
 }
@@ -53,10 +59,20 @@ let menu: OpenMenu | null = null;
 function placeMenu(open: OpenMenu): void {
   const anchor = open.anchor.getBoundingClientRect();
   const box = open.element.getBoundingClientRect();
+  if (open.point) {
+    const { x, y } = open.point;
+    open.at = { top: anchor.top, left: anchor.left };
+    // Beside the pointer; where there is no room, on its other side.
+    const beside = (at: number, size: number, room: number) => Math.max(4, at + size + 4 <= room ? at : at - size);
+    open.element.style.left = `${beside(x, box.width, innerWidth)}px`;
+    open.element.style.top = `${beside(y, box.height, innerHeight)}px`;
+    return;
+  }
   open.at = { top: anchor.top, left: anchor.left };
   const above = anchor.top - box.height - 4;
   open.element.style.top = `${above >= 0 ? above : anchor.bottom + 4}px`;
-  open.element.style.left = `${Math.max(4, Math.min(anchor.right - box.width, innerWidth - box.width - 4))}px`;
+  const left = open.fromStart ? anchor.left : anchor.right - box.width;
+  open.element.style.left = `${Math.max(4, Math.min(left, innerWidth - box.width - 4))}px`;
 }
 
 /** Whether `el` is in the page and drawn (not in a hidden part of it). */
@@ -108,14 +124,22 @@ function menuKey(open: OpenMenu, e: KeyboardEvent): void {
  * Opens a menu of `items` at `anchor` with the focus on its first entry that
  * can be chosen; it closes on a click beside it, `Escape`, `Tab`, a choice, a
  * scroll of what holds the anchor or a resized window. `fallback` takes the
- * focus when the menu closes and the anchor has gone meanwhile.
+ * focus when the menu closes and the anchor has gone meanwhile. `look.id` is
+ * the id of the menu, `look.fromStart` aligns it with the left edge of the anchor,
+ * `look.point` puts it at a place of the window (then a click on the anchor closes it too).
  */
-export function openMenu(anchor: HTMLElement, items: BarAction[], fallback?: () => HTMLElement | null): void {
+export function openMenu(
+  anchor: HTMLElement,
+  items: BarAction[],
+  fallback?: () => HTMLElement | null,
+  look: { id?: string; fromStart?: boolean; point?: { x: number; y: number } } = {},
+): void {
   closeMenu();
   const element = document.createElement("div");
   element.className = "zg-menu";
+  if (look.id !== undefined) element.id = look.id;
   element.setAttribute("role", "menu");
-  const open: OpenMenu = { element, anchor, items, fallback };
+  const open: OpenMenu = { element, anchor, items, fallback, fromStart: look.fromStart ?? false, point: look.point };
   items.forEach((item, index) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -125,7 +149,8 @@ export function openMenu(anchor: HTMLElement, items: BarAction[], fallback?: () 
     button.tabIndex = -1;
     button.dataset.action = item.id;
     button.dataset.index = String(index);
-    button.textContent = item.label;
+    if (item.icon !== undefined) button.innerHTML = item.icon;
+    button.append(item.label);
     button.disabled = item.disabled !== undefined;
     if (item.disabled !== undefined) button.title = item.disabled;
     button.addEventListener("click", () => choose(open, index));
@@ -133,7 +158,7 @@ export function openMenu(anchor: HTMLElement, items: BarAction[], fallback?: () 
   });
   element.addEventListener("keydown", (e) => menuKey(open, e));
   document.body.append(element);
-  anchor.setAttribute("aria-expanded", "true");
+  if (!open.point) anchor.setAttribute("aria-expanded", "true");
   menu = open;
   placeMenu(open);
   entries(open)[0]?.focus({ preventScroll: true });
@@ -149,7 +174,7 @@ export function closeMenu(anchor?: HTMLElement): void {
   const focused = open.element.contains(document.activeElement);
   menu = null;
   open.element.remove();
-  open.anchor.setAttribute("aria-expanded", "false");
+  if (!open.point) open.anchor.setAttribute("aria-expanded", "false");
   if (focused) giveBack(open);
 }
 
@@ -157,8 +182,8 @@ document.addEventListener(
   "mousedown",
   (e) => {
     const target = e.target as Node;
-    // The anchor toggles the menu itself.
-    if (menu && !menu.element.contains(target) && !menu.anchor.contains(target)) closeMenu();
+    // The anchor toggles the menu itself, unless the menu stands at a place of its own.
+    if (menu && !menu.element.contains(target) && (menu.point || !menu.anchor.contains(target))) closeMenu();
   },
   true,
 );

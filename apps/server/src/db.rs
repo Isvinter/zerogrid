@@ -109,6 +109,23 @@ CREATE TABLE chat_members (
 ) STRICT;
 CREATE INDEX chat_members_by_user ON chat_members(user_id);
 ",
+    // 4: attachments of messages. `chat_messages` are the messages with a
+    // tour: their parts find the chat also once the sender deleted the
+    // message. `deliveries` are the files a sender named in a message to a
+    // recipient who does not have them yet.
+    "
+CREATE TABLE chat_messages (
+    id BLOB PRIMARY KEY,
+    chat_id BLOB NOT NULL REFERENCES chats(id),
+    sender BLOB NOT NULL REFERENCES users(id)
+) STRICT;
+CREATE TABLE deliveries (
+    sender BLOB NOT NULL REFERENCES users(id),
+    sha256 TEXT NOT NULL,
+    recipient BLOB NOT NULL REFERENCES users(id),
+    PRIMARY KEY (sender, sha256, recipient)
+) STRICT;
+",
 ];
 
 /// The schema version this program writes.
@@ -195,7 +212,7 @@ mod tests {
     }
 
     const OLD_TABLES: [&str; 4] = ["users", "invites", "device_codes", "devices"];
-    const NEW_TABLES: [&str; 7] = [
+    const NEW_TABLES: [&str; 9] = [
         "items",
         "sync_seq",
         "item_files",
@@ -203,6 +220,8 @@ mod tests {
         "incoming",
         "chats",
         "chat_members",
+        "chat_messages",
+        "deliveries",
     ];
 
     #[test]
@@ -236,7 +255,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         let after: Vec<Vec<String>> = OLD_TABLES.iter().map(|t| rows(&conn, t)).collect();
         assert_eq!(after, before);
         for table in NEW_TABLES {
@@ -251,12 +270,12 @@ mod tests {
         drop(Db::open(&data).unwrap());
         {
             let conn = Connection::open(data.join("zerogrid.sqlite")).unwrap();
-            conn.pragma_update(None, "user_version", 4).unwrap();
+            conn.pragma_update(None, "user_version", 5).unwrap();
         }
         match Db::open(&data) {
             Err(DbError::TooNew {
-                found: 4,
-                supported: 3,
+                found: 5,
+                supported: 4,
             }) => {}
             Err(other) => panic!("wrong error: {other}"),
             Ok(_) => panic!("opened a newer database"),

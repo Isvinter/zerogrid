@@ -10,7 +10,8 @@ import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView, PhotoPin } from "./map";
 import { freeMiddleOffset, PhotoSize } from "./photo-size";
-import { clock, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
+import { isFlight } from "./tour-filter";
+import { clock, day, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
 
 export type { PhotoPin } from "./map";
 
@@ -18,6 +19,8 @@ export type { PhotoPin } from "./map";
 export interface PhotosHost {
   showMessage(text: string): void;
   showError(e: unknown): void;
+  /** "Senden an …" for a photo of the open tour. */
+  send(photo: string): void;
 }
 
 /** How long the hover window stays after the pointer left the pin. */
@@ -159,6 +162,9 @@ export class PhotoStrip {
     $("photo-close").addEventListener("click", () => this.close());
     $("photo-prev").addEventListener("click", () => this.step(-1));
     $("photo-next").addEventListener("click", () => this.step(1));
+    $("photo-send").addEventListener("click", () => {
+      if (this.current !== null) this.host.send(this.current);
+    });
     $("photo-delete").addEventListener("click", this.action(() => this.deleteCurrent()));
     document.addEventListener("keydown", (e) => {
       // Taken already, e.g. the arrows by the sidebar's grip or `Escape` by an open menu.
@@ -216,6 +222,15 @@ export class PhotoStrip {
   /** Scrolls the filmstrip to the photo shown large, which may have been opened while the strip was hidden. */
   showSelected(): void {
     document.querySelector("#filmstrip button.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** The label of a photo of the selected tour and its day, if the tour has it. */
+  describe(id: string): { title: string; facts: string } | null {
+    const media = this.photos.find((photo) => photo.record.id === id);
+    if (!media || !this.detail) return null;
+    const time = media.record.time_ms;
+    const tour = this.tours.titleOf(this.detail.record.id) ?? "";
+    return { title: this.labels.get(id) ?? "", facts: [time === null ? "" : day(time), tour].filter((part) => part).join(" · ") };
   }
 
   /** How many photos of the selected tour the filmstrip and the grid show. */
@@ -369,6 +384,8 @@ export class PhotoStrip {
     const section = this.detail.sections.find((s) => s.index === media.section);
     const place = section ? (section.reason === "rest" ? t("tours.rest") : t(`activity.${section.activity}`)) : null;
     $("photo-details").textContent = [record.original_name, place].filter((part) => part).join(" · ");
+    // Flights are not sent, so neither are their photos.
+    $("photo-send").hidden = isFlight(this.detail.record);
     const shown = this.photos.filter(fileHere);
     const at = shown.indexOf(media);
     $<HTMLButtonElement>("photo-prev").disabled = at <= 0;

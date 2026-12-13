@@ -53,6 +53,13 @@ export const NOTE_PATHS: Record<NoteIcon, string[]> = {
   ],
 };
 
+/** Like the photo of the shared set, as outlines alone for the markers of a preview on the map. */
+export const PHOTO_PATHS = [
+  "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+  "M11 9a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
+  "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
+];
+
 const noteSvg = (icon: NoteIcon) => svg(NOTE_PATHS[icon].map((d) => `<path d="${d}"/>`).join(""), 16);
 
 export const NOTE_ICONS: Record<NoteIcon, string> = { voice: noteSvg("voice"), text: noteSvg("text") };
@@ -71,6 +78,23 @@ export const PHOTO_ICONS = {
 export const MESSAGE_ICONS = {
   pending: svg('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', 12),
   failed: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 12),
+};
+
+/** What a message carries: in its bubble, in the menu of "+", in the box of a picture. */
+export const ATTACHMENT_ICONS = {
+  plus: icon("plus", 18),
+  image: icon("photo", 18),
+  point: icon("pin", 18),
+  route: icon("route", 18),
+  tour: icon("tour", 18),
+  unknown: icon("file", 18),
+  taken: svg('<path d="M20 6 9 17l-5-5"/>', 14),
+  chosen: svg('<path d="M20 6 9 17l-5-5"/>', 18),
+  /** Where a tour was taken over from. */
+  origin: icon("messages", 14),
+  boxImage: icon("photo", 24),
+  boxWaiting: svg('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', 24),
+  boxFailed: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 24),
 };
 
 /** The sign of a tour's sync state in the list, see `syncBadge`. */

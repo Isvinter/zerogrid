@@ -741,7 +741,7 @@ async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<s
   report.route_bar_ok =
     bar?.title === name &&
     bar.primary === t("route.load") &&
-    JSON.stringify(bar.actions) === JSON.stringify([t("route.pack")]) &&
+    JSON.stringify(bar.actions) === JSON.stringify([t("route.pack"), t("sendTo.title")]) &&
     JSON.stringify(bar.menu) === JSON.stringify([t("route.delete")]);
   // The bar's "Laden" is the one main action while a route is selected.
   report.route_bar_main_action = visiblePrimaries().length === 1 && barPrimary() === t("route.load");
@@ -1136,7 +1136,7 @@ async function connectionsSelfTest(): Promise<void> {
     await openView("settings");
     const rows = [...document.querySelectorAll<HTMLElement>("#view-settings .zg-row .zg-row-title")];
     report.rows = rows.map((row) => row.textContent);
-    report.only_rows = el("view-settings").querySelector("input, select, section") === null;
+    report.only_rows = el("view-settings").querySelector(":is(input, select, section):not(#messages-full-images)") === null;
     report.rows_first_in_view = el("view-settings").firstElementChild === el("settings-overview");
     report.account_row = text("settings-account-value");
     report.advanced_value = text("settings-advanced-value");

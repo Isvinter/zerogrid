@@ -295,15 +295,23 @@ fn activity_of(profile: Profile) -> Option<Activity> {
 }
 
 /// The profiles of a route in order of first appearance, joined by `+`.
-fn profile_label(plan: &RoutePlan) -> String {
+fn profile_label(request: &PlanRequest) -> String {
     let mut profiles: Vec<&str> = Vec::new();
-    for leg in &plan.request.legs {
+    for leg in &request.legs {
         let name = leg.profile.as_str();
         if !profiles.contains(&name) {
             profiles.push(name);
         }
     }
     profiles.join("+")
+}
+
+/// The [`profile_label`] of a stored plan.
+pub(crate) fn stored_profile_label(json: &str) -> Result<String, AppError> {
+    Ok(profile_label(&match read_plan_json(json)? {
+        ReadPlan::Current(plan) => plan.request,
+        ReadPlan::Old(old) => old.into_request(),
+    }))
 }
 
 /// One track per stage, one segment per run of legs with the same activity;
@@ -384,6 +392,22 @@ struct OldPlan {
     options: RouteOptions,
 }
 
+impl OldPlan {
+    /// All legs alike, in its one profile.
+    fn into_request(self) -> PlanRequest {
+        let spec = LegSpec {
+            profile: self.route.profile,
+            options: self.options,
+        };
+        let legs = vec![spec; self.route.waypoints.len().saturating_sub(1)];
+        PlanRequest {
+            waypoints: self.route.waypoints,
+            legs,
+            stage_ends: Vec::new(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct OldRoute {
     profile: Profile,
@@ -450,6 +474,24 @@ pub(crate) fn check_plan(value: &serde_json::Value) -> Result<(), AppError> {
             Err(RoutingError::TooFewWaypoints.into())
         }
         ReadPlan::Old(_) => Ok(()),
+    }
+}
+
+pub(crate) fn on_earth(lat: f64, lon: f64) -> bool {
+    lat.abs() <= 90.0 && lon.abs() <= 180.0
+}
+
+/// Whether every position of a plan from someone else can be drawn.
+pub(crate) fn plan_on_earth(json: &str) -> bool {
+    let all = |line: &[LatLon]| line.iter().all(|at| on_earth(at.lat, at.lon));
+    match read_plan_json(json) {
+        Ok(ReadPlan::Current(plan)) => {
+            all(&plan.request.waypoints)
+                && plan.legs.iter().all(|leg| all(&leg.line))
+                && plan.elevation.iter().all(|at| on_earth(at.lat, at.lon))
+        }
+        Ok(ReadPlan::Old(old)) => all(&old.route.waypoints),
+        Err(_) => false,
     }
 }
 
@@ -584,7 +626,7 @@ impl App {
             None => return Err(AppError::PlanNotShown),
         };
         let json = serde_json::to_string(&plan).map_err(|e| AppError::RoutePlan(e.to_string()))?;
-        let profile = profile_label(&plan);
+        let profile = profile_label(&plan.request);
         let replace = match into {
             SaveInto::Loaded => loaded.id,
             SaveInto::Over(believed) if believed == loaded.id => loaded.id,
@@ -650,16 +692,16 @@ impl App {
 
     /// The plan of a route saved before routes had legs, computed anew.
     fn compute_old(&self, old: OldPlan) -> Result<RoutePlan, AppError> {
-        let spec = LegSpec {
-            profile: old.route.profile,
-            options: old.options,
-        };
-        let legs = vec![spec; old.route.waypoints.len().saturating_sub(1)];
-        self.plan_route(&PlanRequest {
-            waypoints: old.route.waypoints,
-            legs,
-            stage_ends: Vec::new(),
-        })
+        self.plan_route(&old.into_request())
+    }
+
+    /// A plan that passed [`check_plan`], to be looked at: an old one is
+    /// computed anew, and the planned route stays as it is.
+    pub(crate) fn plan_to_show(&self, json: &str) -> Result<RoutePlan, AppError> {
+        match read_plan_json(json)? {
+            ReadPlan::Current(plan) => Ok(*plan),
+            ReadPlan::Old(old) => self.compute_plan(&old.into_request()),
+        }
     }
 
     /// Whether saved route `id` is the loaded one and planned differently

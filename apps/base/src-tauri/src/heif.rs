@@ -10,9 +10,12 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde::Deserialize;
+
+use crate::media::Tools;
+use crate::pictures::{Failed, Format, read_from, run};
 
 /// The description of the pictures is a few kilobytes; more is not believed.
 const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
@@ -382,7 +385,7 @@ fn check_cover(grid: &Grid, tiles: &[[u64; 4]]) -> Result<(), String> {
 /// the HEIC file at `path`; `None` for a picture that is not made of others,
 /// of any format, which ffmpeg converts and turns by itself. An error for a
 /// picture made of others in a way that is not understood.
-pub fn tile_filters(path: &Path, ffprobe: &str) -> Result<Option<String>, String> {
+pub fn tile_filters(path: &Path, tools: Tools<'_>) -> Result<Option<String>, Failed> {
     let Some(meta) = read_meta(path)? else {
         return Ok(None);
     };
@@ -390,30 +393,22 @@ pub fn tile_filters(path: &Path, ffprobe: &str) -> Result<Option<String>, String
     match items.kinds.get(&items.primary) {
         Some(b"grid") => {}
         Some(kind @ (b"iovl" | b"iden" | b"tmap")) => {
-            return Err(format!(
-                "pictures of kind `{}` are not supported",
-                name(kind)
-            ));
+            return Err(format!("pictures of kind `{}` are not supported", name(kind)).into());
         }
         Some(_) => return Ok(None),
-        None => return Err("the main picture is missing".to_owned()),
+        None => return Err("the main picture is missing".into()),
     }
-    let output = Command::new(ffprobe)
-        .args(["-v", "error", "-show_stream_groups", "-of", "json"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("ffprobe could not be started ({e}); is it installed?"))?;
-    if !output.status.success() {
-        let tail = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("ffprobe failed: {}", tail.trim()));
-    }
-    stitch(&items, &String::from_utf8_lossy(&output.stdout)).map(Some)
+    let mut command = Command::new(tools.ffprobe);
+    command.args(["-v", "error", "-show_stream_groups", "-of", "json"]);
+    read_from(&mut command, path, Format::Heif);
+    let output = run(&mut command, tools.limit)?;
+    Ok(Some(stitch(&items, &String::from_utf8_lossy(&output))?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::TOOLS;
     use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
@@ -581,7 +576,11 @@ mod tests {
         let path = dir.join("changed.heic");
         let ask = |bytes: &[u8]| {
             std::fs::write(&path, bytes).unwrap();
-            tile_filters(&path, "no-such-ffprobe-binary")
+            let tools = Tools {
+                ffprobe: "no-such-ffprobe-binary",
+                ..TOOLS
+            };
+            tile_filters(&path, tools).map_err(|e| e.to_string())
         };
         // Not a HEIF file, and one without a picture made of others.
         assert_eq!(ask(b"\xFF\xD8\xFF\xE0 a JPEG picture"), Ok(None));

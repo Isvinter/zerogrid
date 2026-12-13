@@ -8,7 +8,7 @@
 //! writing fails. The order and "unread" follow the server's time; the time
 //! shown is the time of writing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use core_storage::{MessageRow, NewMessage, Scope, Storage};
 use core_sync::chat::{chat_id, chat_state_id, text_ok};
@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
+use crate::attachments::{AttachmentView, Carried, kind_of};
+use crate::sync::message_files::{on_disk, remove_unnamed};
 
 /// Someone of the server the account can write to, or could once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,7 +36,11 @@ pub struct ChatSummary {
     pub peer: Uuid,
     /// Their name among the contacts; empty if they are none of them.
     pub name: String,
+    /// Empty if the last message has an attachment and no text.
     pub last_text: String,
+    /// The type of what the last message carries: `image`, `point`, `route`,
+    /// `tour`, or `unknown` for one of a newer version.
+    pub last_attachment: Option<String>,
     /// When the last message was written.
     pub last_at_ms: i64,
     pub last_from_me: bool,
@@ -49,23 +55,26 @@ pub enum MessageState {
     Sent,
     /// One's own, not accepted by the server yet.
     Pending,
-    /// One's own, refused by the server; it is not sent again unless retried.
+    /// One's own, refused by the server, or a part of it was; what was
+    /// refused is not sent again unless retried.
     Failed { reason: String },
 }
 
 /// A message of a conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MessageView {
     pub id: Uuid,
     pub from_me: bool,
+    /// Empty only with an attachment.
     pub text: String,
+    pub attachment: Option<AttachmentView>,
     /// When it was written, as the time shown.
     pub sent_at_ms: i64,
     pub state: MessageState,
 }
 
 /// The account open in `storage`, if any.
-fn owner(storage: &Storage) -> Option<Uuid> {
+pub(crate) fn owner(storage: &Storage) -> Option<Uuid> {
     match storage.scope() {
         Scope::Owner(user) => Some(user),
         Scope::Unowned | Scope::Nobody => None,
@@ -76,13 +85,33 @@ fn owner_or_error(storage: &Storage) -> Result<Uuid, AppError> {
     owner(storage).ok_or(AppError::NotSignedIn)
 }
 
+/// The account open in `storage`, if it can write to `peer`:
+/// [`AppError::NoSuchContact`] unless the server lists them.
+pub(crate) fn recipient(storage: &Storage, peer: Uuid) -> Result<Uuid, AppError> {
+    let me = owner_or_error(storage)?;
+    let contacts = storage.contacts()?;
+    match contacts.iter().any(|row| row.id == peer && row.listed) {
+        true => Ok(me),
+        false => Err(AppError::NoSuchContact),
+    }
+}
+
+/// Why the server refused an own message or a part of it, if it did.
+fn refusal(row: &MessageRow) -> Option<&String> {
+    let message = row.problem.as_ref().filter(|_| row.server_at_ms.is_none());
+    message.or(row.part_problem.as_ref())
+}
+
 fn state_of(me: Uuid, row: &MessageRow) -> MessageState {
-    match (row.sender == me, row.server_at_ms, &row.problem) {
-        (false, _, _) | (true, Some(_), _) => MessageState::Sent,
-        (true, None, Some(reason)) => MessageState::Failed {
+    if row.sender != me {
+        return MessageState::Sent;
+    }
+    match (refusal(row), row.server_at_ms) {
+        (Some(reason), _) => MessageState::Failed {
             reason: reason.clone(),
         },
-        (true, None, None) => MessageState::Pending,
+        (None, Some(_)) => MessageState::Sent,
+        (None, None) => MessageState::Pending,
     }
 }
 
@@ -120,6 +149,7 @@ impl App {
             .map(|chat| ChatSummary {
                 peer: chat.peer,
                 name: names.get(&chat.peer).cloned().unwrap_or_default(),
+                last_attachment: chat.last.attachment_json.as_deref().map(kind_of),
                 last_text: chat.last.text,
                 last_at_ms: chat.last.sent_at_ms,
                 last_from_me: chat.last.sender == me,
@@ -130,22 +160,33 @@ impl App {
 
     /// The messages of the conversation with `peer`, in its order.
     pub fn chat_messages(&self, peer: Uuid) -> Result<Vec<MessageView>, AppError> {
-        let inner = self.shared.inner();
-        let Some(me) = owner(&inner.storage) else {
-            return Ok(Vec::new());
+        let (me, rows) = {
+            let inner = self.shared.inner();
+            let Some(me) = owner(&inner.storage) else {
+                return Ok(Vec::new());
+            };
+            let rows = inner.storage.chat_messages(chat_id(me, peer))?;
+            let rows = rows.into_iter().map(|row| {
+                let carried = Carried::read(&inner.storage, &row)?;
+                Ok((row, carried))
+            });
+            (me, rows.collect::<Result<Vec<_>, AppError>>()?)
         };
-        let rows = inner.storage.chat_messages(chat_id(me, peer))?;
-        drop(inner);
-        Ok(rows
-            .into_iter()
-            .map(|row| MessageView {
-                id: row.id,
-                from_me: row.sender == me,
-                state: state_of(me, &row),
-                text: row.text,
-                sent_at_ms: row.sent_at_ms,
-            })
-            .collect())
+        // After the rows: a file has its place before a row names it. One
+        // look at the folder, not one for every file.
+        let on_disk = match rows.iter().any(|(_, carried)| carried.is_some()) {
+            true => on_disk(&self.shared.data_dir, me),
+            false => HashSet::new(),
+        };
+        let views = rows.into_iter().map(|(row, carried)| MessageView {
+            id: row.id,
+            from_me: row.sender == me,
+            state: state_of(me, &row),
+            attachment: carried.map(|carried| carried.view(&on_disk)),
+            text: row.text,
+            sent_at_ms: row.sent_at_ms,
+        });
+        Ok(views.collect())
     }
 
     /// Writes `text`, without spaces at both ends, to `peer`; a round to
@@ -159,11 +200,7 @@ impl App {
         }
         let id = {
             let mut inner = self.shared.inner();
-            let me = owner_or_error(&inner.storage)?;
-            let contacts = inner.storage.contacts()?;
-            if !contacts.iter().any(|row| row.id == peer && row.listed) {
-                return Err(AppError::NoSuchContact);
-            }
+            let me = recipient(&inner.storage, peer)?;
             let id = Uuid::now_v7();
             inner.storage.add_message(&NewMessage {
                 id,
@@ -171,6 +208,7 @@ impl App {
                 peer,
                 sent_at_ms: now_ms(),
                 text: text.to_owned(),
+                attachment_json: None,
             })?;
             id
         };
@@ -200,10 +238,14 @@ impl App {
     pub fn delete_message(&self, id: Uuid) -> Result<(), AppError> {
         let changed = {
             let mut inner = self.shared.inner();
-            owner_or_error(&inner.storage)?;
-            let deleted = inner.storage.sync_message(id)?.deleted;
+            let me = owner_or_error(&inner.storage)?;
+            let message = inner.storage.sync_message(id)?;
+            let deleted = message.deleted;
             if !deleted {
                 inner.storage.delete_message(id, now_ms())?;
+            }
+            if message.attachment_json.is_some() {
+                remove_unnamed(&inner.storage, &self.shared.data_dir, me);
             }
             !deleted
         };
@@ -219,7 +261,9 @@ impl App {
         let deleted = {
             let mut inner = self.shared.inner();
             let me = owner_or_error(&inner.storage)?;
-            inner.storage.clear_chat(chat_id(me, peer), now_ms())?
+            let deleted = inner.storage.clear_chat(chat_id(me, peer), now_ms())?;
+            remove_unnamed(&inner.storage, &self.shared.data_dir, me);
+            deleted
         };
         if deleted > 0 {
             self.shared.changed_locally();
@@ -227,8 +271,8 @@ impl App {
         Ok(())
     }
 
-    /// Sends one's own message again that the server refused; any other
-    /// stays as it is.
+    /// Sends one's own message, or the parts of it, again that the server
+    /// refused; any other stays as it is.
     pub fn retry_message(&self, id: Uuid) -> Result<(), AppError> {
         let retried = {
             let mut inner = self.shared.inner();
@@ -237,7 +281,7 @@ impl App {
             let failed = !message.deleted && message.sender == me && {
                 let rows = inner.storage.chat_messages(message.chat)?;
                 rows.iter()
-                    .any(|row| row.id == id && row.server_at_ms.is_none() && row.problem.is_some())
+                    .any(|row| row.id == id && refusal(row).is_some())
             };
             if failed {
                 inner.storage.retry_message(id)?;

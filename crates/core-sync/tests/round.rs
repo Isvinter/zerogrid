@@ -456,6 +456,43 @@ fn interrupted_file_resumes() {
 }
 
 #[test]
+fn files_make_way_but_each_round_moves_one() {
+    let mut w = World::new();
+    let at = t0();
+    w.a.store.edit(tour(1, at, "Runde"));
+    let files: Vec<FileRef> = (0..4).map(|n| w.a.store.add_file(&bytes(n, 500))).collect();
+    for (n, file) in (2..).zip(&files) {
+        w.a.store.edit(photo(n, 1, at, file.clone()));
+    }
+    // The first one fails in every round and is offered first again.
+    w.a.store.corrupt(&sha(&files[0]));
+    w.a.store.relist_failed = true;
+    w.a.store.always_wanted = true;
+    for n in 0..3 {
+        let report = sync(&mut w.a);
+        assert_eq!((report.uploaded, report.failed_files), (1, 1), "{n}");
+        assert!(report.cut_short);
+    }
+    assert_eq!(w.a.store.entries_done, [0, 1, 2]);
+    let report = sync(&mut w.a);
+    assert_eq!((report.uploaded, report.cut_short), (0, false));
+
+    // The same for what comes in; a file that failed there is done with.
+    std::fs::write(w.stored(&files[1]), bytes(9, 500)).unwrap();
+    w.b.store.always_wanted = true;
+    for (downloaded, failed) in [(0, 1), (1, 0), (1, 0)] {
+        let report = sync(&mut w.b);
+        assert_eq!(
+            (report.downloaded, report.failed_files),
+            (downloaded, failed)
+        );
+        assert!(report.cut_short);
+    }
+    assert!(w.b.store.holds(&sha(&files[2])) && w.b.store.holds(&sha(&files[3])));
+    assert_eq!(sync(&mut w.b), Report::default());
+}
+
+#[test]
 fn damaged_local_file_does_not_loop() {
     let mut w = World::new();
     let at = t0();

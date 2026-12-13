@@ -1,0 +1,639 @@
+<!doctype html>
+<!--
+  Mockup of attachments in the messages of ZeroGrid Base (milestone 3a, task 7 step 1; also the
+  dialog "Senden an …" and the origin of a tour, task 8). Static, no build step, nothing external.
+  It uses the real design system of Base (tokens, shared components, style.css) by relative path;
+  only the block "NEW" below is new and moves into design/components.css later. The frames show
+  whole windows, so ids of Base (#sidebar, #messages-thread …) occur once per frame.
+  Theme: as in Base, `data-zg-theme` on <html>. Switch at the bottom left, or open with #light / #base.
+-->
+<html lang="de" data-zg-theme="base">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mockup: Anhänge in Nachrichten – ZeroGrid Base</title>
+    <link rel="stylesheet" href="../../apps/base/ui/src/design/tokens.css" />
+    <link rel="stylesheet" href="../../apps/base/ui/src/design/components.css" />
+    <link rel="stylesheet" href="../../apps/base/ui/src/style.css" />
+    <style>
+      /* ---- Mockup only: frames, theme switch, the drawn map. ---- */
+      [data-zg-theme="light"] { color-scheme: light; --selected-text: var(--zg-accent); }
+      html { background: #6b7672; }
+      [data-zg-theme="base"] { background: #060a0b; }
+      body { display: block; height: auto; padding: 24px; background: none; }
+      .mockup-group { margin: 32px 0 12px; color: #fff; font-size: 20px; letter-spacing: 0; text-transform: none; }
+      .mockup-group:first-of-type { margin-top: 0; }
+      .mockup-frame { margin: 0 0 28px; }
+      .mockup-frame > figcaption { margin: 0 0 8px; color: #fff; font-size: 15px; font-weight: 700; }
+      .mockup-frame > figcaption span { margin-left: 8px; font-size: 13px; font-weight: 400; }
+      .app { position: relative; display: flex; overflow: hidden; border-radius: 10px; background: var(--panel); }
+      .app.cells { gap: 16px; background: none; }
+      .app.split { gap: 24px; background: none; }
+      .mockup-app { display: flex; overflow: hidden; border-radius: 10px; background: var(--panel); }
+      .mockup-cell { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 10px; background: var(--panel); }
+      .mockup-cell.centre { align-items: center; justify-content: center; background: var(--zg-ground); }
+      .zg-menu, .messages-viewer { position: absolute !important; }
+      .mockup-backdrop { position: absolute; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.5); }
+      .zg-dialog.mockup-inline { position: static; transform: none; margin: 0; }
+      .zg-menu-item.hovered { background: var(--zg-selected); }
+      .mockup-zoom { position: absolute; top: 10px; right: 10px; display: grid; width: 30px; border-radius: 6px; background: #fff; color: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); font-size: 18px; line-height: 29px; text-align: center; }
+      .mockup-zoom span + span { border-top: 1px solid #ddd; }
+      .ico { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      #mockup-theme { position: fixed; bottom: 8px; left: 8px; z-index: 2000; display: flex; gap: 4px; padding: 4px; border-radius: var(--zg-radius-tile); background: var(--zg-surface); }
+      #mockup-theme button { min-height: 24px; padding: 2px 8px; font-size: 12px; }
+      #mockup-theme button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
+
+      /* ==== NEW (moves into design/components.css) ==== */
+
+      /* A bubble with an attachment: the attachment, below it the text, if there is one. */
+      .messages-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .messages-attach + .messages-text { margin-top: var(--zg-space-2); padding-top: var(--zg-space-2); border-top: 1px solid var(--zg-line); }
+      .messages-item.mine .messages-attach + .messages-text { border-color: color-mix(in srgb, var(--zg-text) 18%, transparent); }
+
+      /* A picture: close to the edge of the bubble; its place is fixed before it is there. */
+      .messages-bubble.has-image { padding: 4px; }
+      .messages-bubble.has-image .messages-text { width: 0; min-width: 100%; padding: var(--zg-space-2) var(--zg-space-2) var(--zg-space-1); }
+      .messages-image { display: block; max-width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--zg-ground); }
+      button.messages-image { cursor: zoom-in; }
+      .messages-image > :is(img, svg:only-child) { display: block; width: 100%; height: 100%; }
+      .messages-image.wait {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--zg-space-2);
+        padding: var(--zg-space-3); color: var(--zg-text); font-size: 13px; text-align: center;
+      }
+
+      /* Point, route, tour: the sign, name and facts, what became of it, its actions. */
+      .messages-attach { display: flex; flex-direction: column; gap: var(--zg-space-2); width: 340px; max-width: 100%; white-space: normal; }
+      .messages-attach-head { display: flex; align-items: center; gap: var(--zg-space-3); }
+      .messages-attach-icon {
+        flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px;
+        background: var(--zg-selected); color: var(--zg-accent);
+      }
+      .messages-item.mine .messages-attach-icon { background: var(--zg-surface); }
+      .messages-attach-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .messages-attach-title { font-weight: 700; overflow-wrap: anywhere; }
+      .messages-attach-facts { color: var(--zg-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+      .messages-item.mine .messages-attach-facts { color: var(--zg-text); }
+      .messages-attach-state { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+      .messages-attach-state.done { color: var(--zg-accent); font-weight: 600; }
+      .messages-attach-actions { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
+
+      /* "+" beside the field, its menu above it. */
+      .messages-compose-inner { position: relative; }
+      #messages-plus { flex: none; width: 38px; min-height: 38px; padding: 0; }
+      #messages-plus[aria-expanded="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
+      #messages-plus-menu { bottom: calc(100% + var(--zg-space-2)); left: 0; }
+      .zg-menu { box-shadow: var(--shadow); }
+      .zg-menu-item:has(> svg) { display: flex; align-items: center; gap: var(--zg-space-3); }
+      .zg-menu-item > svg { color: var(--zg-accent); }
+
+      /* The bar above the map while it shows an attachment or waits for a click. */
+      .map-bar {
+        flex: none; display: flex; align-items: center; gap: var(--zg-space-3); min-height: 52px;
+        padding: var(--zg-space-2) var(--zg-space-4); border-bottom: 1px solid var(--zg-line); background: var(--zg-surface);
+      }
+      .map-bar > .zg-back { flex: none; align-self: center; min-height: 32px; margin: 0; padding: 0 var(--zg-space-3) 0 0; border-right: 1px solid var(--zg-line); border-radius: 0; }
+      .map-bar > button:not(.zg-back) { flex: none; }
+      .map-bar-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .map-bar :is(.map-bar-title, .map-bar-facts) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .map-bar-title { font-size: 15px; font-weight: 700; }
+      .map-bar-facts { color: var(--zg-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+      /* The name of a point, below its pin. */
+      .point-form { width: 260px; margin: 10px 0 0 -130px; padding: var(--zg-space-3); }
+      .point-form span { color: var(--zg-muted); font-size: 12px; }
+
+      /* A picture in full size, over the whole window; dark in both themes. */
+      .messages-viewer { inset: 0; z-index: 50; display: flex; flex-direction: column; gap: var(--zg-space-3); padding: var(--zg-space-4); background: #060a0b; color: #e8ecea; cursor: zoom-out; }
+      .messages-viewer header { flex: none; display: flex; align-items: center; justify-content: space-between; }
+      .messages-viewer header button { border-color: #4a5a56; background: #141d20; }
+      .messages-viewer > :is(img, svg) { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+
+      /* Dialogs to choose something or someone. */
+      .zg-dialog {
+        position: absolute; top: 50%; left: 50%; z-index: 30; transform: translate(-50%, -50%);
+        display: flex; flex-direction: column; gap: var(--zg-space-3); width: 420px; max-width: calc(100% - 32px); margin: 0; padding: var(--zg-space-4);
+        border: 1px solid var(--zg-line); border-radius: var(--zg-radius-group); background: var(--zg-surface); color: var(--zg-text); box-shadow: var(--shadow);
+      }
+      .zg-dialog h2 { margin: 0; color: var(--zg-text); font-size: 16px; letter-spacing: 0; text-transform: none; }
+      .zg-dialog input[type="text"] { margin: 0; }
+      .zg-dialog textarea { resize: vertical; }
+      .zg-dialog .messages-attach { width: auto; }
+      .zg-dialog-list { max-height: 300px; overflow-y: auto; }
+      .zg-dialog-list > :last-child { margin-bottom: 0; }
+      .zg-dialog-list .zg-list-head { padding: var(--zg-space-2) var(--zg-space-3); }
+      .zg-dialog-list .zg-list-title { font-size: 15px; font-weight: 600; }
+      .zg-dialog-list .zg-list-head > svg { color: var(--zg-accent); }
+      .zg-dialog-note { margin: 0; color: var(--zg-muted); font-size: 13px; overflow-wrap: anywhere; }
+      :is(.zg-dialog, .point-form) .dialog-buttons { justify-content: flex-end; margin: 0; }
+
+      /* A switch that is off stands out on its tile in both themes. */
+      input.switch:not(:checked) { background: color-mix(in srgb, var(--zg-muted) 75%, var(--zg-surface)); }
+
+      /* Where a tour came from, and whether it counts. */
+      .taken-from { display: flex; flex-direction: column; gap: var(--zg-space-2); padding: var(--zg-space-2) var(--zg-space-3); border-radius: var(--zg-radius-tile); background: var(--zg-tile); }
+      .taken-from p { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--zg-muted); }
+      .taken-from .check, .settings-switch .check { gap: var(--zg-space-2); }
+      .settings-switch .zg-card-title { margin: 0; font-weight: 600; }
+      .settings-switch .zg-card-text { margin: var(--zg-space-2) 0 0; }
+
+      /* ==== end NEW ==== */
+    </style>
+  </head>
+  <body>
+    <div id="mockup-theme">
+      <button type="button" data-theme="light">Hell</button>
+      <button type="button" data-theme="base">Dunkel</button>
+    </div>
+
+    <!-- The icons (Lucide, as in design/icons.json; new: pin, plus, file), two drawn pictures and a drawn map. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-about" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+      <symbol id="i-account" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+      <symbol id="i-advanced" viewBox="0 0 24 24"><path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-connections" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M8 10h8"/><path d="M8 18h8"/><path d="M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></symbol>
+      <symbol id="i-messages" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+      <symbol id="i-photo" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-speech" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+      <symbol id="i-stats" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+      <symbol id="i-text" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
+      <symbol id="i-tour" viewBox="0 0 24 24"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol>
+      <symbol id="scene-lake" viewBox="0 0 320 213" preserveAspectRatio="xMidYMid slice">
+        <rect width="320" height="213" fill="#bfe0ee"/><circle cx="248" cy="42" r="16" fill="#fff3c4"/>
+        <path d="M0 118 58 62l34 30 48-58 52 62 36-26 92 60v30H0Z" fill="#7f97a3"/><path d="m140 34 20 24-12 8-10-6-12 4Z" fill="#fff"/>
+        <path d="M0 130c50-22 92-10 130-4s120-24 190-6v24H0Z" fill="#4b7a58"/>
+        <path d="M0 138h320v75H0Z" fill="#4f9bb5"/><path d="M0 138h320c-60 22-110 16-160 14S50 160 0 138Z" fill="#3b7286"/>
+        <path d="M30 176h70M150 166h90M190 192h84M70 200h50" stroke="#a5d3e2" stroke-width="2" stroke-linecap="round"/>
+        <path d="M0 213v-20c30-8 60 2 78 20Z" fill="#2f4d38"/>
+      </symbol>
+      <symbol id="scene-tower" viewBox="0 0 240 320" preserveAspectRatio="xMidYMid slice">
+        <rect width="240" height="320" fill="#f2cfa4"/><rect width="240" height="120" fill="#e9b48b"/><circle cx="66" cy="132" r="20" fill="#fff0cf"/>
+        <path d="M0 214 70 150l44 40 54-62 72 82v110H0Z" fill="#8a6f7f"/><path d="M0 252c60-30 130-26 240-8v76H0Z" fill="#4d5a4a"/>
+        <path d="M154 250V132M134 162h40M138 178h32" fill="none" stroke="#4a3327" stroke-width="10" stroke-linecap="round"/>
+        <path d="M60 320c20-40 60-50 88-70l14 4c-16 24-26 40-24 66Z" fill="#c9b28c"/>
+      </symbol>
+      <symbol id="map-scene" viewBox="0 0 836 640">
+        <rect x="-400" y="-400" width="1700" height="1500" fill="#f1efe4"/>
+        <path d="M-400-400H420C400 60 330 120 250 170S90 260-400 250Z" fill="#cfe0c0"/>
+        <path d="M480 640c10-90 80-130 170-120s190-40 650-60v640H470Z" fill="#cfe0c0"/>
+        <path d="M600 250c50-40 110-30 190-10s200 10 510 0v120c-260 10-420 30-520-10s-210-70-180-100Z" fill="#dbe7cd"/>
+        <g fill="none" stroke="#c9b48e" stroke-width="1.200"><path d="M430 210c30-60 120-90 190-50s30 100-40 120-180-10-150-70Z"/><path d="M460 206c30-40 90-60 130-34s20 70-30 84-120-12-100-50Z"/><path d="M500 196c16-22 50-32 70-16s10 38-16 44-66-6-54-28Z"/><path d="M380 230c20-100 170-160 280-100s60 180-60 210-250-10-220-110Z"/><path d="M330 250C350 100 560 10 720 90s80 250-90 290-320-10-300-130Z"/><path d="M60 120c50-60 150-70 190-20s-20 90-90 100-140-30-100-80Z"/><path d="M100 124c30-34 90-40 112-10s-10 50-50 56-90-16-62-46Z"/></g>
+        <path d="M-400 520c460-10 520 20 640-10s60-60 180-70 220 90 880 60" fill="none" stroke="#8fc3de" stroke-width="7"/>
+        <path d="M30 560c40-24 130-20 150 10s-30 50-90 48-96-38-60-58Z" fill="#a9d3e6"/>
+        <path d="M-400 500c500 0 520 4 630-20s60-60 190-64 300 70 880 46" fill="none" stroke="#d9a441" stroke-width="8"/><path d="M-400 500c500 0 520 4 630-20s60-60 190-64 300 70 880 46" fill="none" stroke="#fbe3a2" stroke-width="5"/>
+        <path d="M250 474c-20-80 60-100 90-160s-10-120 40-200M420 414c60-30 120-60 210-60s110-30 190-90" fill="none" stroke="#8a7a5c" stroke-width="1.600" stroke-dasharray="6 4"/>
+        <g fill="#d8cdbb"><path d="M236 458h14v10h-14zM256 452h12v12h-12zM274 462h14v9h-14zM242 486h12v10h-12zM262 484h16v10h-16zM292 450h12v10h-12zM700 440h12v10h-12zM718 446h12v10h-12z"/></g>
+        <g font-family="system-ui, sans-serif" fill="#3d4640" stroke="#f1efe4" stroke-width="3" paint-order="stroke" text-anchor="middle"><text x="268" y="520" font-size="15" font-weight="600">Talbach</text><text x="562" y="140" font-size="13">▲ Falkenkogel 1.846</text><text x="156" y="112" font-size="13">▲ Grauer Stein 1.512</text><text x="712" y="476" font-size="13">Moosalm</text><text x="104" y="596" font-size="12" fill="#2f6f8f">Talsee</text></g>
+      </symbol>
+    </svg>
+
+    <h2 class="mockup-group" id="g1">1 · Gespräch</h2>
+    <figure class="mockup-frame" id="f-bilder" style="width:1240px">
+      <figcaption>1a · Bilder <span>quer und hoch, wird geladen, noch nicht angekommen, nicht ladbar</span></figcaption>
+      <div class="app" style="height:1530px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">09:16</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📷 Bild</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><section id="messages-pane"><div class="messages-open">
+            <header class="messages-head"><span class="messages-initial" aria-hidden="true">A</span><span class="messages-head-name">Anna</span><button class="messages-quiet" type="button">Unterhaltung leeren</button></header>
+            <div id="messages-thread"><div class="messages-thread-inner">
+                <div class="messages-day">Heute</div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble has-image"><button class="messages-image" type="button" data-action="open-image" data-attachment="image" style="width:320px;height:213px" aria-label="Bild von Anna"><svg width="320" height="213" viewBox="0 0 320 213"><use href="#scene-lake"/></svg></button><div class="messages-text">Schau mal, so klar war der See heute früh.</div></div></div><div class="messages-meta">08:41</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble has-image"><button class="messages-image" type="button" data-action="open-image" data-attachment="image" style="width:240px;height:320px" aria-label="Dein Bild"><svg width="240" height="320" viewBox="0 0 240 320"><use href="#scene-tower"/></svg></button></div></div><div class="messages-meta">08:47</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble has-image"><div class="messages-image wait" data-attachment="image" style="width:320px;height:180px"><svg class="ico" width="24" height="24" aria-hidden="true"><use href="#i-photo"/></svg><span>Bild wird geladen …</span></div></div></div><div class="messages-meta">09:02</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble has-image"><div class="messages-image wait" data-attachment="image" style="width:320px;height:213px"><svg class="ico" width="24" height="24" aria-hidden="true"><use href="#i-clock"/></svg><span>Noch nicht angekommen</span></div><div class="messages-text">Und hier der Blick vom Gipfel.</div></div></div><div class="messages-meta">09:14</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble has-image"><div class="messages-image wait" data-attachment="image" style="width:240px;height:160px"><svg class="ico" width="24" height="24" aria-hidden="true"><use href="#i-alert"/></svg><span>Bild konnte nicht geladen werden</span></div></div></div><div class="messages-meta">09:16</div></div>
+            </div></div>
+            <footer class="messages-compose">
+              <div class="messages-compose-inner">
+                <button id="messages-plus" class="icon" type="button" aria-label="Anhang hinzufügen" title="Anhang hinzufügen" aria-haspopup="menu" aria-expanded="false"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                <textarea id="messages-input" rows="1" placeholder="Nachricht …"></textarea>
+                <button id="messages-send" class="primary" type="button" disabled>Senden</button>
+              </div>
+              <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+            </footer>
+          </div></section></div>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-punkt-route" style="width:1240px">
+      <figcaption>1b · Punkt und Route <span>von Anna und von mir; übernommen, wartend, nicht gesendet</span></figcaption>
+      <div class="app" style="height:1150px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">10:21</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: Route</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><section id="messages-pane"><div class="messages-open">
+            <header class="messages-head"><span class="messages-initial" aria-hidden="true">A</span><span class="messages-head-name">Anna</span><button class="messages-quiet" type="button">Unterhaltung leeren</button></header>
+            <div id="messages-thread"><div class="messages-thread-inner">
+                <div class="messages-day">Heute</div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble">Wo treffen wir uns am Samstag?</div></div><div class="messages-meta">10:02</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="point"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-pin"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Parkplatz Auwiesen</span><span class="messages-attach-facts">Auweg 3, Talbach</span></span></div><div class="messages-attach-actions"><button type="button" data-action="show-point">Auf Karte</button><button type="button" data-action="route-here">Route hierher</button></div></div><div class="messages-text">Hier ist morgens immer Platz.</div></div></div><div class="messages-meta">10:05</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="point"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-pin"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Kartenpunkt</span><span class="messages-attach-facts">47,61234, 11,83456</span></span></div><div class="messages-attach-actions"><button type="button" data-action="show-point">Auf Karte</button><button type="button" data-action="route-here">Route hierher</button></div></div></div></div><div class="messages-meta">10:08</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="route"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-route"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Moosalm über den Höhenweg</span><span class="messages-attach-facts">Wandern · 14,2 km · 860 hm</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button><button type="button" data-action="take-over">Übernehmen</button></div></div><div class="messages-text">Oder lieber diese Runde?</div></div></div><div class="messages-meta">10:12</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="route"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-route"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Talbach – Seeufer</span><span class="messages-attach-facts">MTB · 23,8 km · 410 hm</span></span></div><p class="messages-attach-state done"><svg class="ico" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>Übernommen</p><div class="messages-attach-actions"><button type="button" data-action="reveal">Öffnen</button></div></div></div></div><div class="messages-meta">10:13</div></div>
+                <div class="messages-item mine" data-state="pending"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="route"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-route"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Feierabendrunde</span><span class="messages-attach-facts">Longboard · 9,6 km · 70 hm</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button></div></div></div></div><div class="messages-meta"><svg class="ico" width="12" height="12" aria-hidden="true"><use href="#i-clock"/></svg>10:20</div></div>
+                <div class="messages-item mine" data-state="failed"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="route"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-route"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Feierabendrunde, lang</span><span class="messages-attach-facts">Longboard · 15,1 km · 110 hm</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button></div></div></div></div><div class="messages-meta"><svg class="ico" width="12" height="12" aria-hidden="true"><use href="#i-alert"/></svg>Nicht gesendet</div><div class="messages-actions"><button class="link" type="button">Erneut versuchen</button><button class="link danger" type="button">Löschen</button></div></div>
+            </div></div>
+            <footer class="messages-compose">
+              <div class="messages-compose-inner">
+                <button id="messages-plus" class="icon" type="button" aria-label="Anhang hinzufügen" title="Anhang hinzufügen" aria-haspopup="menu" aria-expanded="false"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                <textarea id="messages-input" rows="1" placeholder="Nachricht …"></textarea>
+                <button id="messages-send" class="primary" type="button" disabled>Senden</button>
+              </div>
+              <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+            </footer>
+          </div></section></div>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-tour" style="width:1240px">
+      <figcaption>1c · Tour <span>neu, noch nicht angekommen, teilweise übernommen, zum Ergänzen, übernommen, eigene; unten links der Hinweis nach dem Senden</span></figcaption>
+      <div class="app" style="height:1200px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">18:30</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Anhang</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          <p id="message" class="info" role="status">2 Fotos oder Notizen konnten nicht mitgeschickt werden.</p>
+        </aside><div id="main-column"><section id="messages-pane"><div class="messages-open">
+            <header class="messages-head"><span class="messages-initial" aria-hidden="true">A</span><span class="messages-head-name">Anna</span><button class="messages-quiet" type="button">Unterhaltung leeren</button></header>
+            <div id="messages-thread"><div class="messages-thread-inner">
+                <div class="messages-day">Heute</div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Falkenkogel</span><span class="messages-attach-facts">Wandern · 12,4 km · 980 hm · 6 Fotos · 1 Notiz</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button><button type="button" data-action="take-over">Übernehmen</button></div></div><div class="messages-text">War richtig schön heute!</div></div></div><div class="messages-meta">18:04</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Tour</span><span class="messages-attach-facts">Wandern · 5,1 km · 240 hm</span></span></div><p class="messages-attach-state">Noch nicht angekommen</p><div class="messages-attach-actions"><button type="button" data-action="look" disabled>Ansehen</button><button type="button" data-action="take-over" disabled>Übernehmen</button></div></div></div></div><div class="messages-meta">18:06</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Moosalm mit Ben</span><span class="messages-attach-facts">Wandern · 14,2 km · 860 hm · 4 Fotos</span></span></div><p class="messages-attach-state">Übernommen – 2 Fotos oder Notizen fehlen noch</p><div class="messages-attach-actions"><button type="button" data-action="reveal">Öffnen</button></div></div></div></div><div class="messages-meta">18:10</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Grauer Stein</span><span class="messages-attach-facts">Skitour · 8,7 km · 1.120 hm · 9 Fotos</span></span></div><p class="messages-attach-state">Übernommen – 2 Fotos oder Notizen fehlen noch</p><div class="messages-attach-actions"><button type="button" data-action="take-over">Ergänzen</button><button type="button" data-action="reveal">Öffnen</button></div></div></div></div><div class="messages-meta">18:12</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Seerunde</span><span class="messages-attach-facts">Rad · 31,0 km · 280 hm · 3 Fotos</span></span></div><p class="messages-attach-state done"><svg class="ico" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>Übernommen</p><div class="messages-attach-actions"><button type="button" data-action="reveal">Öffnen</button></div></div></div></div><div class="messages-meta">18:15</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Talbacher Höhe</span><span class="messages-attach-facts">MTB · 18,3 km · 640 hm · 12 Fotos</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button></div></div><div class="messages-text">Die hier könnte dir auch gefallen.</div></div></div><div class="messages-meta">18:21</div></div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="unknown"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-file"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Anhang</span><span class="messages-attach-facts">Diese Version von Base kann ihn nicht zeigen.</span></span></div></div></div></div><div class="messages-meta">18:30</div></div>
+            </div></div>
+            <footer class="messages-compose">
+              <div class="messages-compose-inner">
+                <button id="messages-plus" class="icon" type="button" aria-label="Anhang hinzufügen" title="Anhang hinzufügen" aria-haspopup="menu" aria-expanded="false"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                <textarea id="messages-input" rows="1" placeholder="Nachricht …"></textarea>
+                <button id="messages-send" class="primary" type="button" disabled>Senden</button>
+              </div>
+              <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+            </footer>
+          </div></section></div>
+      </div>
+    </figure>
+    <h2 class="mockup-group" id="g2">2 · Anhang senden</h2>
+    <figure class="mockup-frame" id="f-plus" style="width:1240px">
+      <figcaption>2a · Das „+“-Menü <span>was im Feld steht, geht als Text mit</span></figcaption>
+      <div class="app" style="height:560px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">18:09</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: Da wäre ich gern dabei gewesen.</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><section id="messages-pane"><div class="messages-open">
+            <header class="messages-head"><span class="messages-initial" aria-hidden="true">A</span><span class="messages-head-name">Anna</span><button class="messages-quiet" type="button">Unterhaltung leeren</button></header>
+            <div id="messages-thread"><div class="messages-thread-inner">
+                <div class="messages-day">Heute</div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Falkenkogel</span><span class="messages-attach-facts">Wandern · 12,4 km · 980 hm · 6 Fotos · 1 Notiz</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button><button type="button" data-action="take-over">Übernehmen</button></div></div><div class="messages-text">War richtig schön heute!</div></div></div><div class="messages-meta">18:04</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble">Da wäre ich gern dabei gewesen.</div></div><div class="messages-meta">18:09</div></div>
+            </div></div>
+            <footer class="messages-compose">
+              <div class="messages-compose-inner">
+                <button id="messages-plus" class="icon" type="button" aria-label="Anhang hinzufügen" title="Anhang hinzufügen" aria-haspopup="menu" aria-expanded="true"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg></button><div id="messages-plus-menu" class="zg-menu" role="menu"><button class="zg-menu-item" role="menuitem" type="button"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-photo"/></svg>Bild …</button><button class="zg-menu-item hovered" role="menuitem" type="button"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-pin"/></svg>Punkt von der Karte</button><button class="zg-menu-item" role="menuitem" type="button"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg>Tour …</button><button class="zg-menu-item" role="menuitem" type="button"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-route"/></svg>Route …</button></div>
+                <textarea id="messages-input" rows="1" placeholder="Nachricht …">Nächstes Mal dann hier lang?</textarea>
+                <button id="messages-send" class="primary" type="button">Senden</button>
+              </div>
+              <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+            </footer>
+          </div></section></div>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-auswahl" style="width:1240px">
+      <figcaption>2b · Auswahl einer Tour <span>bei „Route …“ dasselbe ohne „mit Fotos und Notizen“</span></figcaption>
+      <div class="app" style="height:700px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">18:09</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: Da wäre ich gern dabei gewesen.</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><section id="messages-pane"><div class="messages-open">
+            <header class="messages-head"><span class="messages-initial" aria-hidden="true">A</span><span class="messages-head-name">Anna</span><button class="messages-quiet" type="button">Unterhaltung leeren</button></header>
+            <div id="messages-thread"><div class="messages-thread-inner">
+                <div class="messages-day">Heute</div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Falkenkogel</span><span class="messages-attach-facts">Wandern · 12,4 km · 980 hm · 6 Fotos · 1 Notiz</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button><button type="button" data-action="take-over">Übernehmen</button></div></div><div class="messages-text">War richtig schön heute!</div></div></div><div class="messages-meta">18:04</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble">Da wäre ich gern dabei gewesen.</div></div><div class="messages-meta">18:09</div></div>
+            </div></div>
+            <footer class="messages-compose">
+              <div class="messages-compose-inner">
+                <button id="messages-plus" class="icon" type="button" aria-label="Anhang hinzufügen" title="Anhang hinzufügen" aria-haspopup="menu" aria-expanded="false"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                <textarea id="messages-input" rows="1" placeholder="Nachricht …">Nächstes Mal dann hier lang?</textarea>
+                <button id="messages-send" class="primary" type="button">Senden</button>
+              </div>
+              <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+            </footer>
+          </div></section></div><div class="mockup-backdrop"></div>
+        <dialog open id="messages-choose" class="zg-dialog">
+          <h2>Tour an Anna senden</h2>
+          <input id="messages-choose-search" type="text" role="searchbox" placeholder="Tour suchen" aria-label="Tour suchen" />
+          <ul class="zg-list zg-dialog-list" role="listbox">
+            <li class="zg-list-row" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Talbacher Höhe</span><span class="zg-list-facts">05.12.2026 · MTB · 18,3 km · 12 Fotos</span></span></div></li>
+            <li class="zg-list-row" role="option" aria-selected="false"><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Moosalm</span><span class="zg-list-facts">29.11.2026 · Wandern · 11,8 km · 4 Fotos</span></span></div></li>
+            <li class="zg-list-row" role="option" aria-selected="false"><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Feierabendrunde</span><span class="zg-list-facts">25.11.2026 · Longboard · 9,6 km</span></span></div></li>
+            <li class="zg-list-row" role="option" aria-selected="false"><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Tour</span><span class="zg-list-facts">21.11.2026 · Wandern · 6,2 km</span></span></div></li>
+            <li class="zg-list-row" role="option" aria-selected="false"><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Am Grauen Stein</span><span class="zg-list-facts">15.11.2026 · Wandern · 8,9 km · 2 Fotos</span></span></div></li>
+          </ul>
+          <label class="check"><input id="send-with-media" type="checkbox" checked /> mit Fotos und Notizen</label>
+          <p class="zg-dialog-note">Dein Text geht mit: „Nächstes Mal dann hier lang?“</p>
+          <div class="row dialog-buttons"><button type="button">Abbrechen</button><button class="primary" type="button">Senden</button></div>
+        </dialog>
+      </div>
+    </figure>
+    <h2 class="mockup-group" id="g3">3 · Vorschau auf der Karte</h2>
+    <figure class="mockup-frame" id="f-vorschau" style="width:1240px">
+      <figcaption>3a · „Ansehen“ bei einer Tour <span>die Karte steht an der Stelle des Gesprächs; „‹ Anna“ oder Esc führt zurück</span></figcaption>
+      <div class="app" style="height:700px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">18:04</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Tour</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><header id="message-preview-bar" class="map-bar"><button id="message-preview-back" class="zg-back" type="button">‹ Anna</button><span class="map-bar-text"><span class="map-bar-title">Tour von Anna: Falkenkogel</span><span class="map-bar-facts">Wandern · 12,4 km · 980 hm · 6 Fotos · 1 Notiz</span></span><button id="message-preview-take" class="primary" type="button">Übernehmen</button></header><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/><path d="M152 486 C166 474 186 470 206 452 S244 392 286 372 S352 352 372 306 S420 236 468 214 S520 186 556 160" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M152 486 C166 474 186 470 206 452 S244 392 286 372 S352 352 372 306 S420 236 468 214 S520 186 556 160" fill="none" stroke="#733bd9" stroke-width="4.5" stroke-linecap="round"/><circle cx="152" cy="486" r="7" fill="#fff" stroke="#733bd9" stroke-width="4"/><circle cx="556" cy="160" r="7" fill="#fff" stroke="#733bd9" stroke-width="4"/><g transform="translate(193 439)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-photo"/></svg></g><g transform="translate(309 345)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-text"/></svg></g><g transform="translate(387 249)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-photo"/></svg></g><g transform="translate(507 173)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-photo"/></svg></g></svg><details id="map-menu"><summary>Kartenansicht</summary></details><div class="mockup-zoom"><span>+</span><span>−</span></div></div></div>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-vorschau-2" style="width:1240px">
+      <figcaption>3b · Vorschau von Route und Punkt <span>nur die rechte Seite; eine eigene oder schon übernommene Tour hat kein „Übernehmen“</span></figcaption>
+      <div class="app cells" style="height:390px">
+        <div class="mockup-cell"><header id="message-preview-bar" class="map-bar"><button id="message-preview-back" class="zg-back" type="button">‹ Anna</button><span class="map-bar-text"><span class="map-bar-title">Route von Anna: Moosalm über den Höhenweg</span><span class="map-bar-facts">Wandern · 14,2 km · 860 hm</span></span><button id="message-preview-take" class="primary" type="button">Übernehmen</button></header><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/><path d="M262 452 C300 396 380 440 440 400 S600 320 660 356 S692 420 706 440" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M262 452 C300 396 380 440 440 400 S600 320 660 356 S692 420 706 440" fill="none" stroke="#0b63ce" stroke-width="4.5" stroke-linecap="round"/><circle cx="262" cy="452" r="7" fill="#fff" stroke="#0b63ce" stroke-width="4"/><circle cx="706" cy="440" r="7" fill="#fff" stroke="#0b63ce" stroke-width="4"/></svg><div class="mockup-zoom"><span>+</span><span>−</span></div></div></div>
+        <div class="mockup-cell"><header id="message-preview-bar" class="map-bar"><button id="message-preview-back" class="zg-back" type="button">‹ Anna</button><span class="map-bar-text"><span class="map-bar-title">Punkt von Anna: Parkplatz Auwiesen</span><span class="map-bar-facts">Auweg 3, Talbach</span></span><button type="button">Route hierher</button></header><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/><g transform="translate(383 384)"><path d="M17 40C17 40 33 25 33 15.500A16 16 0 0 0 1 15.500C1 25 17 40 17 40Z" fill="#1f7a52" stroke="#fff" stroke-width="2"/><circle cx="17" cy="15.500" r="5.500" fill="#fff"/></g></svg><div class="mockup-zoom"><span>+</span><span>−</span></div></div></div>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-bild-gross" style="width:1240px">
+      <figcaption>3c · Ein Bild groß <span>Klick oder Esc schließt</span></figcaption>
+      <div class="app" style="height:700px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">18:04</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Tour</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><section id="messages-pane"><div class="messages-open">
+            <header class="messages-head"><span class="messages-initial" aria-hidden="true">A</span><span class="messages-head-name">Anna</span><button class="messages-quiet" type="button">Unterhaltung leeren</button></header>
+            <div id="messages-thread"><div class="messages-thread-inner">
+                <div class="messages-day">Heute</div>
+                <div class="messages-item theirs" data-state="sent"><div class="messages-line"><div class="messages-bubble"><div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Falkenkogel</span><span class="messages-attach-facts">Wandern · 12,4 km · 980 hm · 6 Fotos · 1 Notiz</span></span></div><div class="messages-attach-actions"><button type="button" data-action="look">Ansehen</button><button type="button" data-action="take-over">Übernehmen</button></div></div><div class="messages-text">War richtig schön heute!</div></div></div><div class="messages-meta">18:04</div></div>
+                <div class="messages-item mine" data-state="sent"><div class="messages-line"><div class="messages-bubble">Da wäre ich gern dabei gewesen.</div></div><div class="messages-meta">18:09</div></div>
+            </div></div>
+            <footer class="messages-compose">
+              <div class="messages-compose-inner">
+                <button id="messages-plus" class="icon" type="button" aria-label="Anhang hinzufügen" title="Anhang hinzufügen" aria-haspopup="menu" aria-expanded="false"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                <textarea id="messages-input" rows="1" placeholder="Nachricht …"></textarea>
+                <button id="messages-send" class="primary" type="button" disabled>Senden</button>
+              </div>
+              <p class="messages-compose-hint">Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p>
+            </footer>
+          </div></section></div><div class="messages-viewer" role="dialog" aria-label="Bild von Anna"><header><span>Anna · Heute, 08:41</span><button class="icon" type="button" aria-label="Schließen"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-close"/></svg></button></header><svg viewBox="0 0 320 213"><use href="#scene-lake"/></svg></div>
+      </div>
+    </figure>
+    <h2 class="mockup-group" id="g4">4 · Punkt von der Karte</h2>
+    <figure class="mockup-frame" id="f-punkt-karte" style="width:1240px">
+      <figcaption>4 · Nach dem Klick auf die Karte <span>ein weiterer Klick setzt den Punkt neu; davor steht nur die Leiste da</span></figcaption>
+      <div class="app" style="height:640px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar">
+          <header><h1>Nachrichten</h1></header>
+          <div class="view" id="view-messages">
+            <div class="messages-bar"><button type="button">Neue Nachricht</button></div>
+            <ul class="zg-list" role="listbox">
+              <li class="zg-list-row messages-chat" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Anna</span><span class="messages-chat-time">18:09</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: Da wäre ich gern dabei gewesen.</span></span></span></div></li>
+              <li class="zg-list-row messages-chat" role="option" aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="messages-chat-line"><span class="zg-list-title">Ben</span><span class="messages-chat-time">Gestern</span></span><span class="messages-chat-line"><span class="messages-chat-preview">Du: 📍 Kartenpunkt</span></span></span></div></li>
+            </ul>
+          </div>
+          
+        </aside><div id="main-column"><header id="point-pick-bar" class="map-bar"><span class="map-bar-text"><span class="map-bar-title">Klicke auf den Punkt, den du senden willst</span></span><button type="button">Abbrechen</button></header><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/><g transform="translate(401 280)"><path d="M17 40C17 40 33 25 33 15.500A16 16 0 0 0 1 15.500C1 25 17 40 17 40Z" fill="#1f7a52" stroke="#fff" stroke-width="2"/><circle cx="17" cy="15.500" r="5.500" fill="#fff"/></g></svg><details id="map-menu"><summary>Kartenansicht</summary></details><div class="mockup-zoom"><span>+</span><span>−</span></div><form class="floating point-form" style="left:50%;top:50%"><label class="stacked"><span>Name des Punkts</span><input type="text" value="Kartenpunkt" /></label><div class="row dialog-buttons"><button class="primary" type="button">Senden</button></div></form></div></div>
+      </div>
+    </figure>
+    <h2 class="mockup-group" id="g5">5 · „Senden an …“</h2>
+    <figure class="mockup-frame" id="f-senden-an" style="width:1240px">
+      <figcaption>5a · Aus der Tour-Ansicht <span>der Einstieg steht unten in der Tour neben dem Export</span></figcaption>
+      <div class="app" style="height:700px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar"><header><h1>Touren</h1></header>
+          <div class="view" id="view-tours"><section id="track-detail">
+            <header class="tour-head"><button class="zg-back" type="button">‹</button><input id="track-name" type="text" value="Talbacher Höhe" /><button id="track-more" class="icon" type="button"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-more"/></svg></button></header>
+            <div class="tour-what"><select id="track-activity"><option>MTB</option></select><p id="track-subtitle">05.12.2026 · Lena</p></div>
+            
+            <div id="track-tiles" class="zg-tiles"><div class="zg-tile"><span class="zg-tile-label">Strecke</span><span class="zg-tile-value">18,3</span><span class="zg-tile-unit">km</span></div><div class="zg-tile"><span class="zg-tile-label">Aufstieg</span><span class="zg-tile-value">640</span><span class="zg-tile-unit">m</span></div><div class="zg-tile"><span class="zg-tile-label">Dauer</span><span class="zg-tile-value">2:14</span><span class="zg-tile-unit">h</span></div><div class="zg-tile"><span class="zg-tile-label">Tempo</span><span class="zg-tile-value">8,2</span><span class="zg-tile-unit">km/h</span></div></div>
+            <details id="track-all"><summary>Alle Werte</summary></details>
+            <div class="tabs zg-seg" role="tablist"><button type="button" role="tab" aria-selected="false">Fotos (12)</button><button type="button" role="tab" aria-selected="true">Notizen</button><button type="button" role="tab" aria-selected="false">Abschnitte</button></div>
+            <div class="tab"><ul id="note-list"><li><span class="icon"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-text"/></svg></span><span class="meta">11:42</span><span class="text">Quelle neben der Hütte</span></li></ul><button id="note-new" type="button">＋ Neue Notiz</button></div>
+            <footer class="tour-foot"><button type="button">Senden an …</button><button type="button">Als GPX exportieren …</button></footer>
+          </section></div></aside><div id="main-column"><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/><path d="M262 452 C300 396 380 440 440 400 S600 320 660 356 S692 420 706 440" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M262 452 C300 396 380 440 440 400 S600 320 660 356 S692 420 706 440" fill="none" stroke="#733bd9" stroke-width="4.5" stroke-linecap="round"/><circle cx="262" cy="452" r="7" fill="#fff" stroke="#733bd9" stroke-width="4"/><circle cx="706" cy="440" r="7" fill="#fff" stroke="#733bd9" stroke-width="4"/></svg><details id="map-menu"><summary>Kartenansicht</summary></details><div class="mockup-zoom"><span>+</span><span>−</span></div></div></div><div class="mockup-backdrop"></div>
+        <dialog open id="send-to" class="zg-dialog">
+          <h2>Senden an …</h2>
+          <div class="messages-attach" data-attachment="tour"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-tour"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Talbacher Höhe</span><span class="messages-attach-facts">MTB · 18,3 km · 640 hm · 12 Fotos</span></span></div></div>
+          <ul class="zg-list zg-dialog-list" role="listbox" aria-label="Senden an">
+            <li class="zg-list-row messages-chat" role="option" data-contact aria-selected="true" data-selected><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">A</span><span class="zg-list-text"><span class="zg-list-title">Anna</span></span><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg></div></li>
+            <li class="zg-list-row messages-chat" role="option" data-contact aria-selected="false"><div class="zg-list-head"><span class="messages-initial" aria-hidden="true">B</span><span class="zg-list-text"><span class="zg-list-title">Ben</span></span></div></li>
+          </ul>
+          <textarea id="send-to-text" rows="2" placeholder="Nachricht dazu (freiwillig)" aria-label="Nachricht dazu"></textarea>
+          <label class="check"><input id="send-to-media" type="checkbox" checked /> mit Fotos und Notizen</label>
+          <div class="row dialog-buttons"><button type="button">Abbrechen</button><button id="send-to-go" class="primary" type="button">Senden</button></div>
+        </dialog>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-rechtsklick" style="width:1240px">
+      <figcaption>5b · Rechtsklick auf die Karte · Dialog ohne Anmeldung</figcaption>
+      <div class="app cells" style="height:380px">
+        <div class="mockup-cell"><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/></svg><details id="map-menu"><summary>Kartenansicht</summary></details><div class="mockup-zoom"><span>+</span><span>−</span></div><div class="zg-menu map-context" role="menu" style="left:46%;top:44%"><button class="zg-menu-item hovered" role="menuitem" type="button"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-route"/></svg>Route hierher</button><button class="zg-menu-item" role="menuitem" type="button"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-pin"/></svg>Punkt senden an …</button></div></div></div><div class="mockup-cell centre"><dialog open class="zg-dialog mockup-inline"><h2>Senden an …</h2><div class="messages-attach" data-attachment="point"><div class="messages-attach-head"><span class="messages-attach-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-pin"/></svg></span><span class="messages-attach-text"><span class="messages-attach-title">Kartenpunkt</span><span class="messages-attach-facts">47,61234, 11,83456</span></span></div></div><p class="zg-dialog-note">Melde dich an einem Server an, um Nachrichten zu schreiben.</p><div class="row dialog-buttons"><button type="button">Schließen</button></div></dialog></div>
+      </div>
+    </figure>
+    <h2 class="mockup-group" id="g6">6 · Herkunft und Einstellung</h2>
+    <figure class="mockup-frame" id="f-herkunft" style="width:1240px">
+      <figcaption>6a · Eine übernommene Tour <span>der Schalter ist aus, bis man ihn einschaltet; unten der Hinweis nach „Senden an …“</span></figcaption>
+      <div class="app" style="height:640px">
+        <nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar"><header><h1>Touren</h1></header>
+          <div class="view" id="view-tours"><section id="track-detail">
+            <header class="tour-head"><button class="zg-back" type="button">‹</button><input id="track-name" type="text" value="Falkenkogel" /><button id="track-more" class="icon" type="button"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-more"/></svg></button></header>
+            <div class="tour-what"><select id="track-activity"><option>Wandern</option></select><p id="track-subtitle">12.12.2026 · Lena</p></div>
+            <div class="taken-from"><p><svg class="ico" width="14" height="14" aria-hidden="true"><use href="#i-messages"/></svg>Übernommen von Anna</p><label class="check"><input id="tour-counts" class="switch" type="checkbox" /> <span>Zählt in meiner Statistik</span></label></div>
+            <div id="track-tiles" class="zg-tiles"><div class="zg-tile"><span class="zg-tile-label">Strecke</span><span class="zg-tile-value">12,4</span><span class="zg-tile-unit">km</span></div><div class="zg-tile"><span class="zg-tile-label">Aufstieg</span><span class="zg-tile-value">980</span><span class="zg-tile-unit">m</span></div><div class="zg-tile"><span class="zg-tile-label">Dauer</span><span class="zg-tile-value">5:06</span><span class="zg-tile-unit">h</span></div><div class="zg-tile"><span class="zg-tile-label">Tempo</span><span class="zg-tile-value">2,4</span><span class="zg-tile-unit">km/h</span></div></div>
+            <details id="track-all"><summary>Alle Werte</summary></details>
+            <div class="tabs zg-seg" role="tablist"><button type="button" role="tab" aria-selected="false">Fotos (6)</button><button type="button" role="tab" aria-selected="true">Notizen</button><button type="button" role="tab" aria-selected="false">Abschnitte</button></div>
+            <div class="tab"><ul id="note-list"><li><span class="icon"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-text"/></svg></span><span class="meta">11:42</span><span class="text">Quelle neben der Hütte</span></li></ul><button id="note-new" type="button">＋ Neue Notiz</button></div>
+            <footer class="tour-foot"><button type="button">Senden an …</button><button type="button">Als GPX exportieren …</button></footer>
+          </section></div><p id="message" class="info" role="status">An Ben gesendet</p></aside><div id="main-column"><div id="map-wrap"><svg id="map" width="100%" height="100%" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice"><use href="#map-scene"/><path d="M152 486 C166 474 186 470 206 452 S244 392 286 372 S352 352 372 306 S420 236 468 214 S520 186 556 160" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/><path d="M152 486 C166 474 186 470 206 452 S244 392 286 372 S352 352 372 306 S420 236 468 214 S520 186 556 160" fill="none" stroke="#733bd9" stroke-width="4.5" stroke-linecap="round"/><circle cx="152" cy="486" r="7" fill="#fff" stroke="#733bd9" stroke-width="4"/><circle cx="556" cy="160" r="7" fill="#fff" stroke="#733bd9" stroke-width="4"/><g transform="translate(193 439)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-photo"/></svg></g><g transform="translate(309 345)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-text"/></svg></g><g transform="translate(387 249)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-photo"/></svg></g><g transform="translate(507 173)"><circle cx="13" cy="13" r="13" fill="#fff" stroke="#733bd9" stroke-width="2"/><svg class="ico" x="6" y="6" width="14" height="14" style="color:#733bd9"><use href="#i-photo"/></svg></g></svg><details id="map-menu"><summary>Kartenansicht</summary></details><div class="mockup-zoom"><span>+</span><span>−</span></div></div></div>
+      </div>
+    </figure>
+    <figure class="mockup-frame" id="f-route-einstellung" style="width:860px">
+      <figcaption>6b · Eine übernommene Route · Einstellungen</figcaption>
+      <div class="app split" style="height:530px">
+        <div class="mockup-app"><nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar"><header><h1>Planen</h1></header><div class="view"><section><h2>Gespeicherte Routen</h2><ul class="zg-list"><li class="zg-list-row" role="option" aria-selected="true" data-selected><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Moosalm über den Höhenweg</span><span class="zg-list-facts">Wandern · 14,2 km · 860 hm</span></span></div></li><li class="zg-list-row" role="option" aria-selected="false"><div class="zg-list-head"><span class="zg-list-text"><span class="zg-list-title">Feierabendrunde</span><span class="zg-list-facts">Longboard · 9,6 km · 70 hm</span></span></div></li></ul></section></div>
+          <div id="action-bar" class="zg-action-bar"><div class="zg-action-bar-title">Moosalm über den Höhenweg</div><p class="zg-action-bar-note">Übernommen von Anna</p><div class="zg-action-bar-buttons"><button class="primary" type="button">Laden</button><button type="button">Packliste</button><button type="button">Senden an …</button><button class="icon zg-action-more" type="button"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-more"/></svg></button></div></div></aside></div><div class="mockup-app"><nav id="rail">
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-route"/></svg><span class="rail-label">Planen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-tour"/></svg><span class="rail-label">Touren</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-stats"/></svg><span class="rail-label">Statistik</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-gear"/></svg><span class="rail-label">Packen</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-messages"/></svg><span class="rail-label">Nachr.</span></button>
+          <button class="rail-button" type="button" aria-pressed="false"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-map"/></svg><span class="rail-label">Karten</span></button>
+          <button class="rail-button bottom" type="button" aria-pressed="true"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-settings"/></svg><span class="rail-label">Einstell.</span></button>
+          <button class="rail-button" type="button"><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-account"/></svg><span class="rail-label">Lena</span></button>
+        </nav><aside id="sidebar"><header><h1>Einstellungen</h1></header><div class="view" id="view-settings">
+            <div class="zg-group"><button class="zg-row" type="button"><span class="zg-row-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-account"/></svg></span><span class="zg-row-text"><span class="zg-row-title">Konto</span><span class="zg-row-value">Lena</span></span></button><button class="zg-row" type="button"><span class="zg-row-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-connections"/></svg></span><span class="zg-row-text"><span class="zg-row-title">Verbindungen</span><span class="zg-row-value">Server, Freigabe</span></span></button></div>
+            <div class="zg-card settings-switch"><label class="check"><input id="messages-full-images" class="switch" type="checkbox" /> <span class="zg-card-title">Bilder in voller Auflösung senden</span></label><p class="zg-card-text">Braucht mehr Datenvolumen. Die Datei geht unverändert hinaus, auch mit dem Aufnahmeort, wenn er darin steht.</p></div>
+            <div class="zg-group"><button class="zg-row" type="button"><span class="zg-row-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-speech"/></svg></span><span class="zg-row-text"><span class="zg-row-title">Spracherkennung</span><span class="zg-row-value">bereit</span></span></button><button class="zg-row" type="button"><span class="zg-row-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-advanced"/></svg></span><span class="zg-row-text"><span class="zg-row-title">Erweitert</span><span class="zg-row-value">GPS-Wiedergabe, Aufzeichnung</span></span></button><button class="zg-row" type="button"><span class="zg-row-icon"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-about"/></svg></span><span class="zg-row-text"><span class="zg-row-title">Über ZeroGrid</span></span></button></div>
+          </div></aside></div>
+      </div>
+    </figure>
+
+    <script>
+      // Mockup only: switch the theme the way Base does, by `data-zg-theme` on <html>.
+      const buttons = document.querySelectorAll("#mockup-theme button");
+      function setTheme(theme) {
+        document.documentElement.dataset.zgTheme = theme;
+        for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.theme === theme));
+      }
+      for (const b of buttons) b.addEventListener("click", () => setTheme(b.dataset.theme));
+      setTheme(location.hash === "#light" ? "light" : "base");
+    </script>
+  </body>
+</html>

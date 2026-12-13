@@ -41,6 +41,7 @@
             <strong id="search-card-title"></strong>
             <p id="search-card-details" class="hint"></p>
             <button id="search-route" class="primary" data-i18n="search.route"></button>
+            <button id="search-send" type="button" data-i18n="sendTo.title"></button>
           </div>
           <div id="route-here" hidden>
             <p id="route-here-text"></p>
@@ -200,6 +201,10 @@
             <p id="track-subtitle"></p>
           </div>
           <p id="track-activity-hint" class="hint" data-i18n="tours.activity_needs_points" hidden></p>
+          <div id="tour-origin" class="taken-from" hidden>
+            <p><span id="tour-origin-icon"></span><span id="tour-origin-text"></span></p>
+            <label class="check"><input id="tour-counts" class="switch" type="checkbox" autocomplete="off" /> <span data-i18n="origin.counts"></span></label>
+          </div>
           <div id="track-tiles" class="zg-tiles"></div>
           <details id="track-all">
             <summary data-i18n="tours.all_values"></summary>
@@ -300,6 +305,7 @@
           </div>
           <ul id="tab-sections" class="tab" role="tabpanel" hidden></ul>
           <footer class="tour-foot">
+            <button id="track-send" type="button" data-i18n="sendTo.title"></button>
             <button id="track-export" type="button" data-i18n="tracks.export"></button>
           </footer>
         </section>
@@ -492,6 +498,13 @@
               <span class="zg-row-value" id="settings-connections-value"></span>
             </span>
           </button>
+        </div>
+        <div class="zg-card settings-switch">
+          <label class="check">
+            <input id="messages-full-images" class="switch" type="checkbox" autocomplete="off" aria-describedby="messages-full-images-hint" />
+            <span class="zg-card-title" data-i18n="settings.fullPictures"></span>
+          </label>
+          <p id="messages-full-images-hint" class="zg-card-text" data-i18n="settings.fullPictures.hint"></p>
         </div>
         <div class="zg-group" id="settings-more">
           <button id="settings-speech" class="zg-row" type="button">
@@ -703,6 +716,21 @@
     </aside>
     <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <div id="main-column">
+      <!-- Above the map while it stands in place of the conversation in "Nachrichten". -->
+      <header id="message-preview-bar" class="map-bar" hidden>
+        <button id="message-preview-back" class="zg-back" type="button"></button>
+        <span class="map-bar-text">
+          <span id="message-preview-title" class="map-bar-title"></span>
+          <span id="message-preview-facts" class="map-bar-facts"></span>
+        </span>
+        <span id="message-preview-taken" class="messages-attach-state done" role="status" hidden></span>
+        <button id="message-preview-take" class="primary" type="button" data-i18n="messages.take" hidden></button>
+        <button id="message-preview-route" type="button" data-i18n="messages.routeHere" hidden></button>
+      </header>
+      <header id="point-pick-bar" class="map-bar" hidden>
+        <span class="map-bar-text"><span class="map-bar-title" role="status" data-i18n="messages.point.pick"></span></span>
+        <button id="point-pick-cancel" type="button" data-i18n="messages.cancel"></button>
+      </header>
       <div id="map-wrap">
         <main id="map"></main>
         <div id="photo-viewer" class="floating" role="dialog" hidden>
@@ -716,6 +744,7 @@
           <img id="photo-image" alt="" />
           <footer>
             <button id="photo-prev" type="button" class="icon"></button>
+            <button id="photo-send" type="button" data-i18n="sendTo.title"></button>
             <button id="photo-delete" type="button" class="icon danger"></button>
             <button id="photo-next" type="button" class="icon"></button>
           </footer>
@@ -768,6 +797,7 @@
           <div id="messages-thread" tabindex="0" aria-live="polite"></div>
           <footer class="messages-compose">
             <div class="messages-compose-inner">
+              <button id="messages-plus" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
               <textarea id="messages-input" rows="1" spellcheck="true"></textarea>
               <button id="messages-send" class="primary" type="button" data-i18n="messages.send"></button>
             </div>
@@ -893,6 +923,39 @@
       <div class="row dialog-buttons">
         <button id="account-remove-cancel" type="button" data-i18n="account.cancel"></button>
         <button id="account-remove-confirm" type="button" class="primary" data-i18n="account.remove.yes"></button>
+      </div>
+    </dialog>
+    <dialog id="messages-viewer" class="messages-viewer">
+      <header>
+        <span id="messages-viewer-title"></span>
+        <button id="messages-viewer-close" class="icon" type="button"></button>
+      </header>
+      <img id="messages-viewer-image" alt="" />
+      <p id="messages-viewer-failed" data-i18n="messages.image.failed" hidden></p>
+    </dialog>
+    <dialog id="messages-choose" class="zg-dialog" aria-labelledby="messages-choose-title">
+      <h2 id="messages-choose-title"></h2>
+      <input id="messages-choose-search" type="text" role="searchbox" autocomplete="off" spellcheck="false" />
+      <ul id="messages-choose-list" class="zg-list zg-dialog-list" role="listbox" aria-labelledby="messages-choose-title"></ul>
+      <p id="messages-choose-empty" class="zg-dialog-note" role="status" hidden></p>
+      <label id="messages-choose-media" class="check"><input id="send-with-media" type="checkbox" /> <span data-i18n="messages.withMedia"></span></label>
+      <p id="messages-choose-note" class="zg-dialog-note" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="messages-choose-cancel" type="button" data-i18n="messages.cancel"></button>
+        <button id="messages-choose-go" type="button" class="primary" data-i18n="messages.send"></button>
+      </div>
+    </dialog>
+    <dialog id="send-to" class="zg-dialog" aria-labelledby="send-to-title">
+      <h2 id="send-to-title" data-i18n="sendTo.title"></h2>
+      <div id="send-to-what" class="messages-attach"></div>
+      <p id="send-to-nobody" class="zg-dialog-note" hidden></p>
+      <ul id="send-to-list" class="zg-list zg-dialog-list" role="listbox" aria-labelledby="send-to-title"></ul>
+      <textarea id="send-to-text" rows="2" spellcheck="true"></textarea>
+      <label id="send-to-media-field" class="check"><input id="send-to-media" type="checkbox" /> <span data-i18n="messages.withMedia"></span></label>
+      <p id="send-to-error" class="zg-dialog-note error" role="alert" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="send-to-cancel" type="button" data-i18n="messages.cancel"></button>
+        <button id="send-to-go" type="button" class="primary" data-i18n="messages.send"></button>
       </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

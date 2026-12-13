@@ -79,6 +79,7 @@ fn send(db: &mut Storage, id: Uuid, sent_at_ms: i64) {
         peer: kim(),
         sent_at_ms,
         text: format!("text {id}"),
+        attachment_json: None,
     })
     .unwrap();
 }
@@ -556,6 +557,7 @@ fn without_an_account_there_is_nothing() {
             peer: kim(),
             sent_at_ms: 100,
             text: "Hallo".into(),
+            attachment_json: None,
         };
         assert!(matches!(db.add_message(&new), Err(StorageError::NoOwner)));
         assert!(matches!(

@@ -50,6 +50,10 @@ export interface TrackRecord {
   stats: TrackStats | null;
   created_at_ms: number;
   updated_at_ms: number;
+  /** Who sent it, if it was taken over from a message; empty for someone who is not among the contacts. */
+  taken_from: string | null;
+  /** Whether it counts in statistics and records. */
+  counts: boolean;
 }
 
 export interface RecordingState {
@@ -185,7 +189,10 @@ export interface ChatSummary {
   peer: string;
   /** Empty for someone who is not among the contacts. */
   name: string;
+  /** Empty if the last message has an attachment and no text. */
   last_text: string;
+  /** What the last message carries; `null` for text alone. */
+  last_attachment: AttachmentKind | null;
   last_at_ms: number;
   last_from_me: boolean;
   unread: number;
@@ -193,10 +200,99 @@ export interface ChatSummary {
 
 export type MessageState = { kind: "sent" } | { kind: "pending" } | { kind: "failed"; reason: string };
 
+/** `unknown`: of a newer version. */
+export type AttachmentKind = "image" | "point" | "route" | "tour" | "unknown";
+
+/**
+ * Where the file of an attachment is: `waiting`: not at the server yet; `loading`: comes by itself;
+ * `not_fetched`: comes when asked for (`messages.fetch`); `failed`: not fetched, or of an own message not sent.
+ */
+export type AttachmentFile = "here" | "waiting" | "loading" | "not_fetched" | "failed";
+
+/** What a message carries. `taken`: the own tour or route made from it, if it is there. */
+export type AttachmentView =
+  | { kind: "image"; width: number; height: number; file: AttachmentFile }
+  | ({ kind: "point" } & PlacePoint)
+  | {
+      kind: "route";
+      name: string;
+      profile: string;
+      distance_m: number;
+      ascent_m: number | null;
+      file: AttachmentFile;
+      taken: string | null;
+    }
+  | {
+      kind: "tour";
+      name: string | null;
+      activity: Activity;
+      started_at_ms: number | null;
+      stats: TrackStats | null;
+      /** Photos and notes known here so far. */
+      photos: number;
+      notes: number;
+      /** How many photos and notes were sent, and how many of them are here with their file. */
+      parts: number;
+      parts_here: number;
+      file: AttachmentFile;
+      taken: string | null;
+    }
+  | { kind: "unknown" };
+
+/** A place to send. */
+export interface PlacePoint {
+  lat: number;
+  lon: number;
+  name: string;
+  address: string | null;
+}
+
+/** A tour on its way; `left_out`: photos and notes that could not go along. */
+export interface SentTourMessage {
+  id: string;
+  left_out: number;
+}
+
+/** A photo or note of a tour in a message; its file: `messageMediaUrl(id)`. */
+export interface PreviewMedia {
+  id: string;
+  kind: MediaKind;
+  lat: number | null;
+  lon: number | null;
+  time_ms: number | null;
+  text: string | null;
+  /** `here` also for a note without a file. */
+  file: AttachmentFile;
+}
+
+/** A tour in a message, to be looked at before it is taken over. */
+export interface TourPreview {
+  name: string | null;
+  activity: Activity;
+  line: Line;
+  stats: TrackStats;
+  media: PreviewMedia[];
+}
+
+/** What a message was taken over as. */
+export interface TakenOver {
+  /** The own tour or route. */
+  item: string;
+  kind: "tour" | "route";
+  /** Photos and notes that came with this call. */
+  added: number;
+  /** Those that are not here yet; taking over again later adds them. */
+  missing: number;
+  /** It was there before. */
+  existed: boolean;
+}
+
 export interface MessageView {
   id: string;
   from_me: boolean;
+  /** Empty only with an attachment. */
   text: string;
+  attachment: AttachmentView | null;
   sent_at_ms: number;
   state: MessageState;
 }
@@ -836,6 +932,8 @@ export interface RouteRecord {
   updated_at_ms: number;
   /** Counts the changes of the route, starting at 1. */
   rev: number;
+  /** Who sent it, if it was taken over from a message; empty for someone who is not among the contacts. */
+  taken_from: string | null;
 }
 
 /** A private IPv4 address of this machine in the home network. */
@@ -1101,6 +1199,8 @@ export const api = {
   trackSetActivity: (id: string, activity: Activity) => invoke<TrackDetail>("track_set_activity", { id, activity }),
   trackSetSectionActivity: (id: string, index: number, activity: Activity) =>
     invoke<TrackDetail>("track_set_section_activity", { id, index, activity }),
+  /** Whether a tour taken over from a message counts in statistics and records. */
+  trackSetCounts: (track: string, counts: boolean) => invoke<void>("track_set_counts", { track, counts }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
   trackImportGpx: (path: string, activity: Activity | null) =>
     invoke<TrackRecord[]>("track_import_gpx", { path, activity }),
@@ -1269,7 +1369,10 @@ export const api = {
   log: (level: "info" | "error", message: string) => void invoke("ui_log", { level, message }),
 };
 
-/** Messages: the core checks text and contact and refuses with `message_text` or `no_such_contact`. */
+/**
+ * Messages: the core checks text and contact and refuses with `message_text` or `no_such_contact`. With an attachment
+ * `text` may be empty. What is sent or looked at but not on this device: `attachment_not_here`.
+ */
 export const messages = {
   contacts: () => invoke<Contact[]>("message_contacts"),
   chats: () => invoke<ChatSummary[]>("message_chats"),
@@ -1280,6 +1383,28 @@ export const messages = {
   clear: (peer: string) => invoke<void>("message_clear", { peer }),
   retry: (id: string) => invoke<void>("message_retry", { id }),
   unread: () => invoke<number>("message_unread"),
+  /** The picture at `path`: `not_a_picture`, `picture_tool` (no ffmpeg), `attachment_too_large`. */
+  sendPicture: (peer: string, path: string, text: string) =>
+    invoke<string>("message_send_picture", { peer, path, text }),
+  /** The photo `media` of a tour. */
+  sendPhoto: (peer: string, media: string, text: string) =>
+    invoke<string>("message_send_photo", { peer, media, text }),
+  sendPoint: (peer: string, point: PlacePoint, text: string) =>
+    invoke<string>("message_send_point", { peer, point, text }),
+  sendRoute: (peer: string, route: string, text: string) =>
+    invoke<string>("message_send_route", { peer, route, text }),
+  sendTour: (peer: string, track: string, withMedia: boolean, text: string) =>
+    invoke<SentTourMessage>("message_send_tour", { peer, track, withMedia, text }),
+  /** Fetches the files of a message that are not here, also those that failed. */
+  fetch: (id: string) => invoke<void>("message_fetch", { id }),
+  /** The tour or route in a message, to be looked at: `attachment_not_here`, `attachment_damaged`. */
+  tour: (id: string) => invoke<TourPreview>("message_tour", { id }),
+  route: (id: string) => invoke<RoutePlan>("message_route", { id }),
+  /** Makes the tour or route in a message an own one; again later adds photos and notes that were missing. */
+  takeOver: (id: string) => invoke<TakenOver>("message_take_over", { id }),
+  /** Whether this device sends pictures in full size. */
+  fullPictures: () => invoke<boolean>("message_full_pictures"),
+  setFullPictures: (on: boolean) => invoke<void>("message_set_full_pictures", { on }),
 };
 
 /** Gear and packing modules; the core checks the input and refuses with a `pack_*` code. */
@@ -1370,4 +1495,9 @@ export function isCommandError(e: unknown): e is CommandError {
 export function mediaUrl(id: string, thumb = false): string {
   // Not `convertFileSrc(id + "?thumb")`: that would escape the "?".
   return `${convertFileSrc("", "media")}${id}${thumb ? "?thumb" : ""}`;
+}
+
+/** `mediaUrl` for the picture of a message, or a photo or voice note (`PreviewMedia.id`) of a tour in one. */
+export function messageMediaUrl(id: string, thumb = false): string {
+  return mediaUrl(`message/${id}`, thumb);
 }

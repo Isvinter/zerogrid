@@ -63,6 +63,11 @@ body.resizing :is(#map, #photo-hover) { pointer-events: none; }
 /* Sections keep the height of their content; the sidebar scrolls instead. */
 #sidebar > *, .view > * { flex-shrink: 0; }
 #recovery { border: 1px solid var(--warn-line); background: var(--warn-bg); }
+/* Menus and dialogs of the shared components stand out from what is below them. */
+.zg-menu, .zg-dialog { box-shadow: var(--shadow); }
+/* A picture of a message in full size: dark in every theme. */
+.messages-viewer { background: #060a0b; color: #e8ecea; }
+.messages-viewer header button { border-color: #4a5a56; background: #141d20; }
 .row { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 /* A long choice shrinks with a narrow sidebar instead of sticking out. */
@@ -281,6 +286,8 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 .profile-cursor {
   width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid #0b63ce; pointer-events: none;
 }
+/* While the map shows an attachment, what belongs to other areas stays loaded but out of sight. */
+#map.previewing :is(.waypoint-marker, .profile-cursor) { visibility: hidden; }
 .position-marker {
   width: 18px; height: 18px; border-radius: 50%; background: #1a73e8;
   border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.35), 0 1px 4px rgba(0, 0, 0, 0.4);
@@ -301,6 +308,8 @@ input.switch::before {
   content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
   border-radius: 50%; background: #ffffff; transition: left 0.15s;
 }
+/* Off, it stands out on a tile too. */
+input.switch:not(:checked) { background: color-mix(in srgb, var(--muted) 75%, var(--zg-surface)); }
 input.switch:checked { background: var(--accent); }
 input.switch:checked::before { left: 16px; }
 input.switch:disabled { opacity: 0.45; cursor: default; }

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use core_app::testing::{SyncTiming, set_sync_timing};
 use core_app::{
-    App, AppKind, AppListener, Contact, LegSpec, MediaInput, MessageView, PlanRequest,
+    App, AppKind, AppListener, Contact, LegSpec, MediaInput, MessageView, PlacePoint, PlanRequest,
     RecordingStatus, SignIn, flight_id_of, recording_id,
 };
 use core_pack::{Category, Conditions, GearInput, ModuleInput, ModuleItem};
@@ -541,6 +541,28 @@ pub enum PeerRequest {
         to: Uuid,
         text: String,
     },
+    /// Sends a small picture with `text`; answers the message's id, as the
+    /// other three do.
+    SendPicture {
+        to: Uuid,
+        text: String,
+    },
+    SendPoint {
+        to: Uuid,
+        point: PlacePoint,
+        text: String,
+    },
+    SendRoute {
+        to: Uuid,
+        route: Uuid,
+        text: String,
+    },
+    /// With its photos.
+    SendTour {
+        to: Uuid,
+        tour: Uuid,
+        text: String,
+    },
     /// The conversation with `with` as the peer has it.
     Messages {
         with: Uuid,
@@ -962,6 +984,22 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
             PeerRequest::SendMessage { to, text } => Ok(PeerAnswer::Made {
                 id: peer.send_message(to, &text)?,
             }),
+            PeerRequest::SendPicture { to, text } => {
+                let (width, height) = PEER_PICTURE_SIZE;
+                let file = Path::new(FIXTURES).join(PEER_PICTURE);
+                Ok(PeerAnswer::Made {
+                    id: peer.send_picture(to, &file, width, height, &text)?,
+                })
+            }
+            PeerRequest::SendPoint { to, point, text } => Ok(PeerAnswer::Made {
+                id: peer.send_point(to, &point, &text)?,
+            }),
+            PeerRequest::SendRoute { to, route, text } => Ok(PeerAnswer::Made {
+                id: peer.send_route(to, route, &text)?,
+            }),
+            PeerRequest::SendTour { to, tour, text } => Ok(PeerAnswer::Made {
+                id: peer.send_tour(to, tour, true, &text)?.id,
+            }),
             PeerRequest::Messages { with } => Ok(PeerAnswer::Messages {
                 messages: peer.chat_messages(with)?,
             }),
@@ -982,6 +1020,12 @@ const SERVER_PROGRAM: &str = "zerogrid-server";
 const SERVER_DIR: &str = "server";
 /// How long the test server may take to answer after its start.
 const SERVER_START: Duration = Duration::from_secs(20);
+/// The picture the second device sends, and its size.
+const PEER_PICTURE: &str = "tours/src/b.jpg";
+const PEER_PICTURE_SIZE: (u32, u32) = (64, 48);
+/// The picture Base sends, chosen without the dialog: one of an iPhone's
+/// format, so that it is converted on the way.
+const BASE_PICTURE: &str = "heic/tiled.heic";
 /// `thread`: with `OUTDOOR_SNAPSHOT`, a picture of the whole window with a
 /// filled conversation (the only one there is).
 const SELFTEST_MESSAGES_SHOT_ENV: &str = "OUTDOOR_SELFTEST_MESSAGES_SHOT";
@@ -1027,6 +1071,8 @@ pub struct SelftestMessages {
     address: String,
     /// Logins with display names and invitations, in the order of [`MESSAGE_ACCOUNTS`].
     accounts: Vec<TestAccount>,
+    /// The picture to send, see [`BASE_PICTURE`].
+    picture: PathBuf,
     shot: String,
 }
 
@@ -1139,6 +1185,7 @@ fn start_server() -> CommandResult<Running> {
         setup: SelftestMessages {
             address: address.clone(),
             accounts,
+            picture: Path::new(FIXTURES).join(BASE_PICTURE),
             shot: std::env::var(SELFTEST_MESSAGES_SHOT_ENV).unwrap_or_else(|_| "thread".into()),
         },
     };
@@ -1182,14 +1229,35 @@ pub async fn selftest_messages(handle: AppHandle) -> CommandResult<Option<Selfte
 }
 
 /// Brings the window to the front: a conversation counts as read only while
-/// it is. The desktop may refuse; the page then sees no focus.
+/// it is. GNOME refuses that to a window that asks for it while the user
+/// works in another one, but gives it to a window that just opened: so one
+/// that is not in front is hidden and shown again.
 #[tauri::command]
 pub fn selftest_focus(handle: AppHandle) -> CommandResult<()> {
     messages_selftest_allowed()?;
     for window in handle.webview_windows().values() {
+        if !window.is_focused().map_err(task)? {
+            window.hide().map_err(task)?;
+            window.show().map_err(task)?;
+        }
         window.set_focus().map_err(task)?;
     }
     Ok(())
+}
+
+/// Removes the file of a message, or of a photo of a tour in one, from the
+/// disk of Base, as if the folder had been tidied by hand.
+#[tauri::command]
+pub async fn selftest_lose_message_file(handle: AppHandle, id: Uuid) -> CommandResult<()> {
+    messages_selftest_allowed()?;
+    blocking(handle, move |handle| {
+        let app = handle.state::<App>();
+        let path = app
+            .message_file(id)
+            .ok_or_else(|| task("the file is not here"))?;
+        std::fs::remove_file(path).map_err(|e| CommandError::io("message file", &e))
+    })
+    .await
 }
 
 /// Locks an account of the test server out (`enabled == false`) or lets it in again.
@@ -1369,6 +1437,19 @@ mod tests {
         assert!(
             matches!(request, PeerRequest::SendMessage { to, text } if to == id && text == "Hallo")
         );
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "send_point", "to": id, "text": "",
+            "point": { "lat": 47.5, "lon": 11.5, "name": "Treffpunkt", "address": null }
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, PeerRequest::SendPoint { point, .. } if point.name == "Treffpunkt")
+        );
+        let request: PeerRequest = serde_json::from_value(serde_json::json!({
+            "op": "send_tour", "to": id, "tour": id, "text": ""
+        }))
+        .unwrap();
+        assert!(matches!(request, PeerRequest::SendTour { tour, .. } if tour == id));
         let request: PeerRequest =
             serde_json::from_value(serde_json::json!({ "op": "messages", "with": id })).unwrap();
         assert!(matches!(request, PeerRequest::Messages { with } if with == id));

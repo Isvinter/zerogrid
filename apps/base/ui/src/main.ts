@@ -37,15 +37,21 @@ import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
-import { day, ToursPanel } from "./tours";
+import { day, PHOTO_EXTENSIONS, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
+import { MessagePreview } from "./message-preview";
+import { PointPick } from "./point-pick";
+import { routeChoices, tourChoices } from "./message-choices";
 import { PackListPage } from "./pack-list";
 import { SyncStatusLine } from "./sync";
-import { MapsOverview, SettingsOverview } from "./settings";
-import { ActionBar, closeMenu } from "./action-bar";
+import { MapsOverview, PictureSetting, SettingsOverview } from "./settings";
+import { SendTo, type Sendable } from "./send-to";
+import { attachmentFacts, attachmentTitle } from "./message-attachment";
+import { ATTACHMENT_ICONS } from "./icons";
+import { ActionBar, closeMenu, openMenu } from "./action-bar";
 import { SidebarSize } from "./sidebar-size";
 import "./design/tokens.css";
 import "./design/components.css";
@@ -80,6 +86,9 @@ function dropSelection(): void {
 const shell = new Shell(
   (section) => {
     const area = parentOf(section);
+    // First of all: the map is as it was before for the area that comes.
+    leaveMessageMap();
+    sendTo.leave();
     dropSelection();
     // Not on the subpage "Packliste": nothing on the map may change the route there.
     route.setActive(section === "plan");
@@ -95,15 +104,14 @@ const shell = new Shell(
     flightPane.setActive(area === "tours");
     stats.setActive(area === "stats");
     gear.setActive(area === "gear");
-    // The conversation takes the place of the map.
-    $("map-wrap").hidden = area === "messages";
-    messagesView.setActive(area === "messages");
+    arrangeMain();
     packPage.setActive(section === "plan-pack");
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
     // in "Einstellungen" and with the marks of the server in "Meine Karten".
     if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
+    if (section === "settings") void pictureSetting.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
   () => {
@@ -112,6 +120,26 @@ const shell = new Shell(
     void accountPanel.refresh();
   },
 );
+
+/**
+ * In "Nachrichten" the conversation takes the place of the map, unless a
+ * message is looked at on it or a place to send is chosen. What goes is
+ * hidden first, so that the other never has only part of the height.
+ */
+function arrangeMain(): void {
+  const open = parentOf(shell.current()) === "messages";
+  const onMap = messagePreview.shown() || pointPick.shown();
+  airspacePopup.hide();
+  if (open && !onMap) $("map-wrap").hidden = true;
+  messagesView.setActive(open, onMap);
+  if (!open || onMap) $("map-wrap").hidden = false;
+}
+
+/** Ends what shows the map in place of the conversation. */
+function leaveMessageMap(): void {
+  messagePreview.close();
+  pointPick.close();
+}
 
 // --- messages ---------------------------------------------------------------
 
@@ -193,10 +221,30 @@ function describeError(e: unknown): string {
 }
 
 /** Errors whose text is shown without the core's message. */
-const PLAIN_ERRORS = new Set(["not_fetched_yet"]);
+const PLAIN_ERRORS = new Set([
+  "not_fetched_yet",
+  "not_a_picture",
+  "picture_tool",
+  "media_file",
+  "attachment_too_large",
+  "attachment_not_here",
+  "attachment_damaged",
+  "not_a_takeover",
+  "message_text",
+  "no_such_contact",
+]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.not_fetched_yet": true,
+  "error.not_a_picture": true,
+  "error.picture_tool": true,
+  "error.media_file": true,
+  "error.attachment_too_large": true,
+  "error.attachment_not_here": true,
+  "error.attachment_damaged": true,
+  "error.not_a_takeover": true,
+  "error.message_text": true,
+  "error.no_such_contact": true,
   "error.busy": true,
   "error.bad_address": true,
   "error.other_account_entry": true,
@@ -528,11 +576,13 @@ const route = new RoutePanel(view, {
     shell.show("plan-pack");
     void packPage.open(id, name);
   },
+  send: (id) => sendTo.open({ kind: "route", id }),
 });
 const search = new SearchPanel(view, {
   routeHere: (hit) => void route.routeHere({ lat: hit.lat, lon: hit.lon }),
   selectionCleared: () => route.cancelRouteHere(),
   cardToggled: () => route.markMainAction(),
+  send: (point) => sendTo.open({ kind: "point", point }),
   showError,
 });
 /** The paired devices, for the line of the share under "Verbindungen". */
@@ -575,6 +625,8 @@ const tours = new ToursPanel(view, {
   gpxActivity: selectedActivity,
   // Declared further down; asked only once the page runs.
   saveNotes: async () => (await notes.flush(NOTE_SAVE_WAIT_MS)) === "saved",
+  send: (id) => sendTo.open({ kind: "tour", id }),
+  countsChanged: () => void stats.refresh(),
 });
 let selectedId: string | null = null;
 tours.onSelect((detail) => {
@@ -584,7 +636,11 @@ tours.onSelect((detail) => {
   applyAutoStyle();
 });
 const flightLog = new FlightLog(tours, { showMessage, showNotice, clearMessage, showError, describeError });
-const photos = new PhotoStrip(view, tours, { showMessage: (text) => showMessage(text), showError });
+const photos = new PhotoStrip(view, tours, {
+  showMessage: (text) => showMessage(text),
+  showError,
+  send: (id) => sendTo.open({ kind: "photo", id }),
+});
 const flightPane = new FlightPane(view, tours, photos);
 const speech = new SpeechSettings({
   showMessage: (text) => showMessage(text),
@@ -648,12 +704,117 @@ async function notify(title: string, body: string): Promise<void> {
     void api.log("info", `notification: ${String(e)}`);
   }
 }
+/** "Route hierher" to a place someone sent. */
+function routeToPoint(at: LatLon): void {
+  shell.show("plan");
+  route.routeHere(at).catch(showError);
+}
+
+/** "Öffnen": an own tour or route made from a message, where it lives. */
+async function revealTaken(kind: "tour" | "route", id: string): Promise<void> {
+  if (kind === "route") {
+    shell.show("plan");
+    await route.reveal(id);
+    return;
+  }
+  const click = ++recordClicks;
+  if (!tours.knows(id)) await tours.refresh();
+  await incoming.open(id, () => click === recordClicks && shell.current() === "messages");
+}
+
 const messagesView = new MessagesView({
   showError,
+  showMessage: (text) => showMessage(text),
+  clearMessage,
   confirm: (text) => ask(text, { kind: "warning" }),
   setCount: (text) => shell.setCount("messages", text),
   notify: (title, body) => void notify(title, body),
+  look: (message, name) => void messagePreview.open(message, name),
+  pickPoint: (send, cancelled) => {
+    // Also one still being read: it would open over the choice.
+    messagePreview.close();
+    pointPick.open(send, cancelled);
+  },
+  leaveMap: leaveMessageMap,
+  threadRead: (thread) => messagePreview.follow(thread),
+  routeHere: routeToPoint,
+  reveal: (kind, id) => void revealTaken(kind, id).catch(showError),
+  // The lists read it like something a round brought.
+  takenOver: (kind, id) => {
+    if (kind === "route") void route.synced([id]);
+    else syncedTours = syncedTours.then(() => tours.synced([id])).catch(showError);
+  },
+  pickPicture: async () => {
+    const path = await open({ multiple: false, filters: [{ name: t("dialog.images"), extensions: PHOTO_EXTENSIONS }] });
+    return typeof path === "string" ? path : null;
+  },
+  choices: (kind) => (kind === "route" ? routeChoices() : tourChoices((item) => tours.titleOfItem(item))),
 });
+const messagePreview = new MessagePreview(view, {
+  arrange: arrangeMain,
+  takeOver: (message) => messagesView.takeOver(message),
+  routeHere: routeToPoint,
+  closed: (message) => messagesView.focusLook(message),
+  showError,
+});
+const pointPick = new PointPick(view, { arrange: arrangeMain });
+
+/** The name and the facts of what is to be sent, as its message will show them. */
+function describeToSend(what: Sendable): { title: string; facts: string } | null {
+  if (what.kind === "photo") return photos.describe(what.id);
+  if (what.kind === "point") {
+    const place = { kind: "point" as const, ...what.point };
+    return { title: attachmentTitle(place), facts: attachmentFacts(place) };
+  }
+  // What the file of a message would add to the facts.
+  const rest = { file: "here" as const, taken: null };
+  if (what.kind === "route") {
+    const record = route.saved(what.id);
+    if (!record) return null;
+    const { name, profile, distance_m, ascent_m } = record;
+    return { title: name, facts: attachmentFacts({ kind: "route", name, profile, distance_m, ascent_m, ...rest }) };
+  }
+  const detail = tours.selected();
+  if (detail?.record.id !== what.id) return null;
+  const { name, activity, started_at_ms, stats } = detail.record;
+  const parts = detail.media.length;
+  const photoCount = detail.media.filter(({ record }) => record.kind === "photo").length;
+  const counts = { photos: photoCount, notes: parts - photoCount, parts, parts_here: parts };
+  const tour = { kind: "tour" as const, name, activity, started_at_ms, stats, ...counts, ...rest };
+  return { title: tours.titleOf(what.id) ?? attachmentTitle(tour), facts: attachmentFacts(tour) };
+}
+
+const sendTo = new SendTo({
+  signedIn: () => signedIn,
+  describe: describeToSend,
+  sent: () => void messagesView.refresh(),
+  showMessage: (text) => showMessage(text),
+  showError,
+  clearMessage,
+  describeError,
+});
+
+/** A click with the right button on the map: what to do with the place. */
+view.onContextMenu((at, point) => {
+  airspacePopup.hide();
+  openMenu(
+    view.map.getCanvas(),
+    [
+      { id: "route", label: t("messages.routeHere"), icon: ATTACHMENT_ICONS.route, run: () => routeToPoint(at) },
+      {
+        id: "send",
+        label: t("map.menu.send"),
+        icon: ATTACHMENT_ICONS.point,
+        run: () => sendTo.open({ kind: "point", point: { ...at, name: t("messages.point.unnamed"), address: null } }),
+      },
+    ],
+    undefined,
+    { id: "map-context-menu", point },
+  );
+});
+// The place under the menu goes with the map.
+view.map.on("movestart", () => closeMenu(view.map.getCanvas()));
+
 const packPage = new PackListPage({
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),
@@ -677,6 +838,7 @@ const settings = new SettingsOverview({
     if (section === "account") void syncLine.refresh();
   },
 });
+const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
 
@@ -745,6 +907,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   packPage.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
+  sendTo.close();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {

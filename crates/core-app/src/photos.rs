@@ -38,20 +38,9 @@ impl App {
         source: &Path,
         local_offset_min: i32,
     ) -> Result<MediaDetail, AppError> {
-        let ext = source
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .filter(|e| EXTENSIONS.contains(&e.as_str()))
-            .ok_or_else(|| {
-                AppError::MediaFile(format!("`{}` is not a supported picture", source.display()))
-            })?;
-        if !looks_like_image(source, &ext)? {
-            return Err(AppError::MediaFile(format!(
-                "`{}` is not a picture",
-                source.display()
-            )));
-        }
+        let ext = picture_ext(source)?.ok_or_else(|| {
+            AppError::MediaFile(format!("`{}` is not a supported picture", source.display()))
+        })?;
         let found = read_exif(source, local_offset_min);
         let (section, lat_lon) = {
             let inner = self.shared.inner();
@@ -106,6 +95,17 @@ impl App {
         let record = inner.storage.media(added.record.id)?;
         Ok(MediaDetail { record, ..added })
     }
+}
+
+/// The extension, in lower case, of a file that Base takes as a picture:
+/// `None` unless it is one of those and the file begins like its format.
+pub fn picture_ext(source: &Path) -> Result<Option<String>, AppError> {
+    let ext = source.extension().and_then(|e| e.to_str());
+    let ext = ext.map(str::to_ascii_lowercase);
+    let Some(ext) = ext.filter(|e| EXTENSIONS.contains(&e.as_str())) else {
+        return Ok(None);
+    };
+    Ok(looks_like_image(source, &ext)?.then_some(ext))
 }
 
 /// Copies through a file of its own that gets its name only when complete.

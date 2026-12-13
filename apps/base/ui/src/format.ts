@@ -24,6 +24,13 @@ export interface Amount {
   unit: string;
 }
 
+/** "Übernommen von Anna" for something taken over from a message (`taken_from`), without a name if it is not known; `null` for one's own. */
+export function originText(takenFrom: string | null): string | null {
+  if (takenFrom === null) return null;
+  const name = takenFrom.trim();
+  return name === "" ? t("messages.taken") : t("origin.from", { name });
+}
+
 const joined = ({ value, unit }: Amount): string => (unit ? `${value} ${unit}` : value);
 
 /** A sum of kilometres: whole from 100 km on, such as "1.640 km", else "12,3 km". */

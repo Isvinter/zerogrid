@@ -3,6 +3,12 @@
 //! change of who is signed in), five minutes after the last round, and again
 //! after a failure, in growing steps.
 //!
+//! A round moves its entries first and its files after that, which may take
+//! long. If another round is due meanwhile, the running one makes way between
+//! two files ([`Runner::round_due`]), but not before a file went through and
+//! `SyncTiming::files_first` is over: so messages go on during a long
+//! transfer, and the transfer does too. Such a round went well.
+//!
 //! # Locks
 //!
 //! In the only order they may be taken, each only after those above it:
@@ -53,6 +59,10 @@ pub struct SyncTiming {
     pub after_change: Duration,
     /// How long a cancelled round may take to end before the caller goes on.
     pub cancel_wait: Duration,
+    /// How long a round moves files at least before it makes way for another
+    /// one that was asked for. Each file that arrives at the server asks for
+    /// one through the watcher; this keeps many small files from doing so.
+    pub files_first: Duration,
     /// The listener hears of a running round at most this often.
     pub progress_every: Duration,
     /// How long the watcher asks the server to hold its request for
@@ -71,6 +81,7 @@ impl Default for SyncTiming {
             retry_max: Duration::from_secs(15 * 60),
             after_change: Duration::from_secs(3),
             cancel_wait: Duration::from_secs(5),
+            files_first: Duration::from_secs(1),
             progress_every: Duration::from_millis(500),
             watch_wait: Duration::from_secs(25),
             watch_retry_first: Duration::from_secs(5),
@@ -196,8 +207,9 @@ struct State {
     watch_epoch: u64,
     /// The number of the last round begun.
     started: u64,
-    /// The number of the last round that ended.
-    finished: u64,
+    /// The number of the last round whose entries went both ways, or that
+    /// ended before.
+    served: u64,
 }
 
 impl State {
@@ -326,19 +338,33 @@ impl Gate {
         self.state().watch_holds(turn)
     }
 
-    /// Asks for a round now and waits for the end of one begun after this
-    /// call, at most `max`, or until `turn` no longer holds. Call with no
-    /// lock held.
+    /// Asks for a round now and waits until the entries of one begun after
+    /// this call went both ways or it ended, or until `turn` no longer holds.
+    /// The files of that round are not waited for: what arrives meanwhile is
+    /// to be noticed. It waits at most `max`, not counting the time an older
+    /// round takes for the file it is at. Call with no lock held.
     pub(super) fn ask_and_wait(&self, turn: &Turn, max: Duration) {
         let mut state = self.state();
         let begun = state.started;
         // The runner's thread runs: it was started with the watcher's.
         state.ask(Instant::now());
         self.changed.notify_all();
-        let waited = self.changed.wait_timeout_while(state, max, |state| {
-            state.finished <= begun && state.watch_holds(turn)
-        });
-        drop(waited);
+        let mut until = None;
+        while state.served <= begun && state.watch_holds(turn) {
+            let older = state.running.as_ref().is_some_and(|r| r.number <= begun);
+            if older {
+                let waited = self.changed.wait(state);
+                state = waited.unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            let now = Instant::now();
+            let until = *until.get_or_insert(now + max);
+            if until <= now {
+                return;
+            }
+            let waited = self.changed.wait_timeout(state, until - now);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 }
 
@@ -386,7 +412,7 @@ impl Runner {
                 watcher: false,
                 watch_epoch: 0,
                 started: 0,
-                finished: 0,
+                served: 0,
             }),
             changed: Condvar::new(),
         };
@@ -658,6 +684,22 @@ impl Runner {
         open
     }
 
+    /// The entries of the running round went both ways; its files follow.
+    pub(super) fn entries_done(&self) {
+        let mut state = self.state();
+        if let Some(number) = state.running.as_ref().map(|round| round.number) {
+            state.served = number;
+        }
+        drop(state);
+        self.gate.changed.notify_all();
+    }
+
+    /// Whether the next round would start at once if the running one ended.
+    pub(super) fn round_due(&self) -> bool {
+        let state = self.state();
+        state.next_at().is_some_and(|at| at <= Instant::now())
+    }
+
     /// Takes in how the round ended; returns whose round it was, the tours
     /// and routes it took, whether it took gear, packing modules or lists,
     /// and the conversations it took. `None`: another account was signed in
@@ -666,7 +708,7 @@ impl Runner {
         let mut state = self.state();
         let round = state.running.take();
         if let Some(round) = &round {
-            state.finished = round.number;
+            state.served = round.number;
         }
         let owner = round.and_then(|round| round.owner);
         if owner != state.owner {
@@ -708,7 +750,7 @@ impl Runner {
     }
 
     /// Whether `owner` is still the one signed in.
-    fn is_open(&self, owner: Option<Uuid>) -> bool {
+    pub(super) fn is_open(&self, owner: Option<Uuid>) -> bool {
         self.state().owner == owner
     }
 
@@ -809,13 +851,18 @@ fn run(shared: Arc<Shared>) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_pack()));
             drop(told);
         }
-        if let Some(chats) = messages
-            && runner.is_open(owner)
-        {
-            let listener = &shared.listener;
-            let told = catch_unwind(AssertUnwindSafe(|| listener.on_sync_messages(&chats)));
-            drop(told);
+        if let Some(chats) = messages {
+            tell_messages(&shared, owner, &chats);
         }
+    }
+}
+
+/// Tells the listener of the conversations `chats` of `owner`, with no lock
+/// held, if that account is still the one signed in.
+pub(super) fn tell_messages(shared: &Shared, owner: Option<Uuid>, chats: &[Uuid]) {
+    if shared.sync.is_open(owner) {
+        let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_messages(chats)));
+        drop(told);
     }
 }
 
@@ -838,6 +885,56 @@ mod tests {
         runner.round_of(alex);
         assert!(runner.set_running());
         assert_eq!(runner.snapshot().0, SyncPhase::Running);
+    }
+
+    #[test]
+    fn a_round_makes_way_only_for_one_that_may_start() {
+        let runner = runner_of(Uuid::now_v7());
+        assert!(runner.next_round().is_some());
+        assert!(!runner.round_due());
+        // A change waits for further ones first.
+        runner.local_change();
+        assert!(!runner.round_due());
+        runner.ask_now();
+        assert!(runner.round_due());
+        runner.pause();
+        assert!(!runner.round_due());
+        runner.resume();
+        assert!(runner.round_due());
+        runner.state().holds = 1;
+        assert!(!runner.round_due());
+        runner.state().holds = 0;
+
+        // It went well: the next one starts at once, with what was asked.
+        let outcome = Outcome::new(SyncPhase::Idle, None, Then::Done);
+        assert!(runner.finish(outcome).is_some());
+        assert!(runner.next_round().is_some());
+        assert!(!runner.round_due());
+    }
+
+    #[test]
+    fn the_watcher_waits_for_the_entries_not_for_the_files() {
+        let runner = Arc::new(runner_of(Uuid::now_v7()));
+        assert!(runner.next_round().is_some());
+        let max = Duration::from_millis(100);
+        let gate = Arc::clone(&runner.gate);
+        let turn = gate.next_watch(None).unwrap();
+        let watcher = thread::spawn(move || {
+            let begun = Instant::now();
+            gate.ask_and_wait(&turn, max);
+            begun.elapsed()
+        });
+        // The older round is at a long file: what it moved does not count.
+        runner.entries_done();
+        thread::sleep(Duration::from_millis(400));
+        assert!(!watcher.is_finished());
+        let outcome = Outcome::new(SyncPhase::Idle, None, Then::Done);
+        assert!(runner.finish(outcome).is_some());
+        assert!(runner.next_round().is_some());
+        runner.entries_done();
+        assert!(watcher.join().unwrap() >= Duration::from_millis(400));
+        // The second round still moves its files.
+        assert!(runner.state().running.is_some());
     }
 
     #[test]

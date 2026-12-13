@@ -10,7 +10,7 @@
  * round changed or deleted is followed in the planner (see `synced`).
  */
 import { save } from "@tauri-apps/plugin-dialog";
-import { fillList, listRow, setSelected, type BarContent } from "./action-bar";
+import { fillList, listRow, rowToFocus, setSelected, type BarContent } from "./action-bar";
 import {
   api,
   isCommandError,
@@ -29,7 +29,7 @@ import {
   type SourceStatus,
   type SyncStates,
 } from "./api";
-import { distance, elevation, hours, renderRows } from "./format";
+import { distance, elevation, hours, originText, renderRows } from "./format";
 import { t, type MessageKey } from "./i18n";
 import type { MapView } from "./map";
 import { DISTANCE_AXIS, renderProfileChart } from "./profile-chart";
@@ -61,6 +61,8 @@ export interface RoutePanelHost {
   confirm(text: string): Promise<boolean>;
   /** Opens the packing list of the saved route `route`, named `name`. */
   openPackList(route: string, name: string): void;
+  /** "Senden an …" for the saved route `route`. */
+  send(route: string): void;
 }
 
 /** The owner of the bar while a saved route is selected. */
@@ -97,6 +99,8 @@ export class RoutePanel {
   private states: SyncStates = {};
   /** Whether the open account syncs: only then a route shows its sign and "Löschen" asks. */
   private syncing = false;
+  /** Whether "Planen" is open. */
+  private active = false;
   /** The selected saved route; its actions stand in the bar. */
   private selected: string | null = null;
   /** For self-tests: answers the question of "Löschen" instead of the dialog. */
@@ -267,6 +271,7 @@ export class RoutePanel {
 
   /** Leaving the "plan" section ends waypoint picking and a pending "Route hierher". */
   setActive(active: boolean): void {
+    this.active = active;
     this.view.setWaypointsEditable(active);
     if (active) return;
     this.setPicking(false);
@@ -624,7 +629,7 @@ export class RoutePanel {
 
   private defaultName(plan: RoutePlan): string {
     return t("route.default_name", {
-      profile: profileNames(plan.legs.map((leg) => leg.profile)),
+      profile: profileNames(plan.legs.map((leg) => leg.profile).join("+")),
       distance: distance(plan.total.distance_m),
     });
   }
@@ -905,6 +910,34 @@ export class RoutePanel {
     this.updateBar();
   }
 
+  /**
+   * Selects the saved route `id` where it stands in the list, and loads it
+   * unless a route is being planned that is not saved: then "Laden" in the
+   * bar is for the user to press.
+   */
+  async reveal(id: string): Promise<void> {
+    const epoch = this.accountEpoch;
+    // Another area or account was chosen while something was read.
+    const left = () => !this.active || epoch !== this.accountEpoch;
+    if (!this.records.some((record) => record.id === id)) await this.refreshList();
+    if (left()) return;
+    const record = this.records.find((one) => one.id === id);
+    if (!record) return this.host.showMessage(t("error.not_found"));
+    this.select(id);
+    // In the middle: the bar of the selected route covers the end of the list.
+    const show = () => {
+      const row = rowToFocus($("route-list"), id);
+      row?.scrollIntoView({ block: "center" });
+      row?.focus({ preventScroll: true });
+    };
+    show();
+    // Or another route.
+    if ((await this.isUnsaved()) || left() || this.selected !== id) return;
+    await this.load(record);
+    // The loaded route stands above the list and moved it down.
+    if (this.selected === id) show();
+  }
+
   private renderList(): void {
     const records = this.records;
     const list = $("route-list");
@@ -920,7 +953,7 @@ export class RoutePanel {
         list,
         records.map((record) => {
           const ascent = record.ascent_m === null ? "" : ` · ↑ ${elevation(record.ascent_m)}`;
-          const profiles = profileNames(record.profile.split("+") as Profile[]);
+          const profiles = profileNames(record.profile);
           const item = listRow({
             key: record.id,
             title: record.name,
@@ -950,8 +983,12 @@ export class RoutePanel {
       owner: OWNER,
       key: record.id,
       title: record.name,
+      note: originText(record.taken_from) ?? undefined,
       primary: { id: "load", label: t("route.load"), run: () => void this.load(record) },
-      actions: [{ id: "pack", label: t("route.pack"), run: () => this.host.openPackList(record.id, record.name) }],
+      actions: [
+        { id: "pack", label: t("route.pack"), run: () => this.host.openPackList(record.id, record.name) },
+        { id: "send", label: t("sendTo.title"), run: () => void this.send(record.id) },
+      ],
       menu: [{ id: "delete", label: t("route.delete"), danger: true, run: () => void this.remove(record) }],
     });
     this.markMainAction();
@@ -983,6 +1020,28 @@ export class RoutePanel {
     }
   }
 
+  /** The saved route `id`, if the list has it. */
+  saved(id: string): RouteRecord | null {
+    return this.records.find((record) => record.id === id) ?? null;
+  }
+
+  /** What is sent is the route as it is saved: with changes that are not, it is to be saved first. */
+  private async send(id: string): Promise<void> {
+    this.host.showMessage("");
+    const epoch = this.accountEpoch;
+    try {
+      if (this.loaded?.id === id && (await this.isUnsaved())) {
+        if (epoch === this.accountEpoch) this.host.showMessage(t("route.send.unsaved"));
+        return;
+      }
+    } catch (e) {
+      this.host.showError(e);
+      return;
+    }
+    // Another account, area or route was chosen meanwhile.
+    if (epoch === this.accountEpoch && this.active && this.selected === id) this.host.send(id);
+  }
+
   /** Deletes a saved route; with an account it asks first, as it goes on all devices. */
   private async remove(record: RouteRecord): Promise<void> {
     if (this.syncing) {
@@ -1005,9 +1064,13 @@ export class RoutePanel {
   }
 }
 
-/** "MTB + Wandern": the names of the profiles, each once, in order. */
-function profileNames(profiles: Profile[]): string {
-  return [...new Set(profiles)].map((profile) => t(`route.profile.${profile}`)).join(" + ");
+/**
+ * "MTB + Wandern": the names of the profiles of a stored route ("mtb+hike"),
+ * each once, in order; one this version does not know is left out.
+ */
+export function profileNames(stored: string): string {
+  const known = stored.split("+").filter((one): one is Profile => Object.hasOwn(PROFILE_COLORS, one));
+  return [...new Set(known)].map((profile) => t(`route.profile.${profile}`)).join(" + ");
 }
 
 function swatch(color: string): HTMLElement {

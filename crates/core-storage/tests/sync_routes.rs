@@ -92,6 +92,7 @@ fn remote(id: Uuid, updated_at_ms: i64) -> SyncRoute {
         updated_at_ms,
         deleted: false,
         has_plan: false,
+        taken_from: None,
     }
 }
 
