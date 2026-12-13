@@ -228,6 +228,8 @@ private struct RootView: View {
                 pack?.routesChanged(ids)
             }
             sync.onPackChanged = { [weak pack] in pack?.packChanged() }
+            // Pictures still being prepared keep the synchronisation going in the background.
+            messages.onSending = { [weak sync] on in sync?.sending(on) }
             sync.onMessagesChanged = { [weak messages] in messages?.messagesChanged() }
             sync.onSettled = { [weak tracks, weak plan, weak stats, weak pack, weak messages] in
                 tracks?.refresh()

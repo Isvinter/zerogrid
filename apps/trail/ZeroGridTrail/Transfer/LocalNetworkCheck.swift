@@ -83,8 +83,8 @@ final class SystemScreen: ScreenKeeping {
 /// The time iOS grants in the background (`beginBackgroundTask`).
 @MainActor
 protocol BackgroundTime: AnyObject {
-    /// `expired` runs on the main thread when the time is up.
-    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int
+    /// `expired` runs on the main thread when the time is up; nil, and no `expired`, if iOS grants none.
+    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int?
     func endBackgroundTask(_ id: Int)
 }
 
@@ -97,10 +97,11 @@ final class SystemBackgroundTime: BackgroundTime {
         self.name = name
     }
 
-    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int {
-        UIApplication.shared.beginBackgroundTask(withName: name) {
+    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int? {
+        let task = UIApplication.shared.beginBackgroundTask(withName: name) {
             MainActor.assumeIsolated { expired() }
-        }.rawValue
+        }
+        return task == .invalid ? nil : task.rawValue
     }
 
     func endBackgroundTask(_ id: Int) {

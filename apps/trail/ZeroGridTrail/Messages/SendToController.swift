@@ -43,7 +43,11 @@ final class SendToController: ObservableObject {
 
     /// It is on its way: the conversations changed.
     var onSent: (() -> Void)?
+    /// A sending began, or ended either way.
+    var onSending: ((Bool) -> Void)?
 
+    /// The phase is the failure of a reading, not of a sending.
+    private var loadFailed = false
     private let calls: MessageCalls
     private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.send-to", qos: .userInitiated)
 
@@ -65,8 +69,12 @@ final class SendToController: ObservableObject {
                 case .success(let value):
                     self.contacts = value.filter(\.listed)
                     if self.contacts.count == 1 { self.peer = self.contacts[0].id }
+                    if self.loadFailed { self.phase = .editing }
+                    self.loadFailed = false
                 case .failure(let error):
-                    if self.phase == .editing { self.phase = .failed(MessageTexts.error(error)) }
+                    guard self.phase == .editing else { return }
+                    self.phase = .failed(MessageTexts.error(error))
+                    self.loadFailed = true
                 }
             }
         }
@@ -84,6 +92,8 @@ final class SendToController: ObservableObject {
     func send() {
         guard canSend, let contact = contacts.first(where: { $0.id == peer }) else { return }
         phase = .sending
+        loadFailed = false
+        onSending?(true)
         let text = text
         let calls = calls
         var attachment = what.attachment
@@ -98,6 +108,7 @@ final class SendToController: ObservableObject {
                 case .failure(let error):
                     self.phase = .failed(MessageTexts.error(error))
                 }
+                self.onSending?(false)
             }
         }
     }

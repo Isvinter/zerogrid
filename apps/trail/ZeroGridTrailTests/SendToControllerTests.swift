@@ -8,6 +8,7 @@ final class SendToControllerTests: XCTestCase {
         private let lock = NSLock()
         private var _sent: [String] = []
         private var _failure: Error?
+        private var _loadFailure: Error?
         private let signedIn: Bool
         private let contacts: [MessageContact]
         /// A sending waits for it, if there is one.
@@ -25,10 +26,18 @@ final class SendToControllerTests: XCTestCase {
             set { lock.withLock { _failure = newValue } }
         }
 
+        var loadFailure: Error? {
+            get { lock.withLock { _loadFailure } }
+            set { lock.withLock { _loadFailure = newValue } }
+        }
+
         var calls: MessageCalls {
             var calls = MessageCalls.fake()
             calls.signedIn = { self.signedIn }
-            calls.contacts = { self.contacts }
+            calls.contacts = {
+                if let failure = self.loadFailure { throw failure }
+                return self.contacts
+            }
             calls.attach = { peer, attachment, text in
                 XCTAssertFalse(Thread.isMainThread)
                 self.lock.withLock { self._sent.append("\(peer) \(attachment) \(text)") }
@@ -137,6 +146,40 @@ final class SendToControllerTests: XCTestCase {
         controller.send()
         await wait("sent") { controller.phase == .sent(name: "Kim", leftOut: 2) }
         XCTAssertEqual(core.sent.count, 2)
+    }
+
+    func testALoadThatWorksEndsTheErrorOfOneThatDidNot() async {
+        let core = FakeCore([kim])
+        core.loadFailure = CoreError.Failed(code: "not_signed_in", message: "kaputt")
+        let controller = await loaded(core)
+        XCTAssertEqual(controller.phase, .failed(MessageTexts.signedOut))
+        core.loadFailure = nil
+        controller.load()
+        await wait("read") { controller.contacts == [kim] }
+        XCTAssertEqual(controller.phase, .editing)
+
+        // The error of a sending is none of the reading: it stays.
+        core.failure = CoreError.Failed(code: "attachment_not_here", message: "kaputt")
+        controller.send()
+        await wait("failed") { controller.phase == .failed(MessageTexts.fileMissing) }
+        controller.load()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(controller.phase, .failed(MessageTexts.fileMissing))
+
+        // Nor does it end what was sent since a reading failed.
+        let gate = DispatchSemaphore(value: 0)
+        let slow = FakeCore([kim], gate: gate)
+        let second = await loaded(slow)
+        slow.loadFailure = CoreError.Failed(code: "not_signed_in", message: "kaputt")
+        second.load()
+        await wait("told") { second.phase == .failed(MessageTexts.signedOut) }
+        slow.loadFailure = nil
+        second.load()
+        second.send()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(second.phase, .sending, "the reading came meanwhile")
+        gate.signal()
+        await wait("sent") { second.phase == .sent(name: "Kim", leftOut: 2) }
     }
 
     func testTooLongATextLocksSending() async {

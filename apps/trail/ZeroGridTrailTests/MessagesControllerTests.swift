@@ -450,8 +450,8 @@ final class MessagesControllerTests: XCTestCase {
         controller.setDraft("Neu", for: "kim")
         core.release(token)
         await wait("failed") { controller.message != nil }
-        XCTAssertEqual(controller.draft(for: "kim"), "Neu")
-        XCTAssertEqual(controller.restored, 0, "nothing was put back")
+        XCTAssertEqual(controller.draft(for: "kim"), "Alt\nNeu", "neither is lost")
+        XCTAssertEqual(controller.restored, 1)
     }
 
     func testDraftsAreKeptPerChat() async {
@@ -524,6 +524,71 @@ final class MessagesControllerTests: XCTestCase {
         XCTAssertEqual(controller.draft(for: "kim"), "Schau mal")
         XCTAssertEqual(controller.restored, 1)
         XCTAssertEqual(controller.message, MessageTexts.gone)
+    }
+
+    func testAFailedAttachKeepsCaptionAndNewerTyping() async {
+        let core = core()
+        let controller = await opened(core)
+        let token = core.hold("attach")
+        core.fail("attach", "no_such_contact")
+        controller.setDraft("Schau mal", for: "kim")
+        var left: [MessageAttachment]?
+        controller.attach(pictures) { left = $0 }
+        await wait("asked") { core.count("attach") == 1 }
+        controller.setDraft("Noch etwas", for: "kim")
+        core.release(token)
+        await wait("failed") { left != nil }
+        XCTAssertEqual(controller.draft(for: "kim"), "Schau mal\nNoch etwas")
+        XCTAssertEqual(controller.restored, 1, "the page reads it again")
+    }
+
+    /// The synchronisation must not pause from the first picture to the last,
+    /// nor while a sheet sends.
+    func testSendingIsToldFromTheFirstToTheLast() async {
+        let core = core()
+        let controller = await opened(core)
+        var told: [Bool] = []
+        controller.onSending = { told.append($0) }
+        var done = false
+        controller.attach(pictures) { _ in done = true }
+        XCTAssertEqual(told, [true])
+        await wait("sent") { done }
+        XCTAssertEqual(told, [true, false], "not between two pictures")
+
+        // A failure ends it as well.
+        core.fail("attach", "no_such_contact")
+        done = false
+        controller.attach(pictures) { _ in done = true }
+        await wait("failed") { done }
+        XCTAssertEqual(told, [true, false, true, false])
+
+        // A sheet sends while the page does: it ends with the last of both.
+        let sheet = controller.sendTo(SendWhat(attachment: .route("r1"), title: "Runde", facts: ""))
+        sheet.load()
+        await wait("contacts") { sheet.contacts.count == 2 }
+        sheet.peer = "kim"
+        told = []
+        var tokens = [core.hold("attach")]
+        controller.attach([pictures[0]]) { _ in }
+        await wait("page sends") { core.count("attach") == 5 }
+        tokens.append(core.hold("attach"))
+        sheet.send()
+        await wait("sheet sends") { core.count("attach") == 6 }
+        core.release(tokens[0])
+        await wait("the page is done") { !controller.attaching }
+        XCTAssertEqual(told, [true])
+        core.release(tokens[1])
+        await wait("the sheet is done") { told == [true, false] }
+
+        // A change of account ends what the page sent.
+        told = []
+        let token = core.hold("attach")
+        controller.attach(pictures) { _ in }
+        controller.reset()
+        XCTAssertEqual(told, [true, false])
+        core.release(token)
+        await settle()
+        XCTAssertEqual(told, [true, false])
     }
 
     func testASecondAttachWhileSendingDoesNothing() async {

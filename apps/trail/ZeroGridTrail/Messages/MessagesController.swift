@@ -148,7 +148,9 @@ final class MessagesController: ObservableObject {
     /// page reads the draft again even when the error text is the same as before.
     @Published private(set) var restored = 0
     /// Attachments are being sent; until then no others can be.
-    @Published private(set) var attaching = false
+    @Published private(set) var attaching = false {
+        didSet { if attaching != oldValue { sending += attaching ? 1 : -1 } }
+    }
     /// What was asked for and waits for its file, by the id of the message.
     @Published private(set) var wishes: [String: Wish] = [:]
     /// What is looked at; the page sets it to nil when it closes.
@@ -156,6 +158,9 @@ final class MessagesController: ObservableObject {
 
     /// A tour or route became one's own, or got more photos and notes.
     var onTaken: ((TakenOverInfo) -> Void)?
+
+    /// Attachments are being sent, here or from a sheet, or no more.
+    var onSending: ((Bool) -> Void)?
 
     private let calls: MessageCalls
     private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.messages", qos: .userInitiated)
@@ -174,6 +179,10 @@ final class MessagesController: ObservableObject {
     private var fetching: Set<String> = []
     /// What is being carried out, so that a second tap does not do it twice.
     private var running: Set<Run> = []
+    /// How many send attachments: the open conversation and the sheets.
+    private var sending = 0 {
+        didSet { if (sending > 0) != (oldValue > 0) { onSending?(sending > 0) } }
+    }
     /// Changes with every hint, so that only the last one's timer removes it.
     private var hintNumber = 0
 
@@ -366,6 +375,7 @@ final class MessagesController: ObservableObject {
     func sendTo(_ what: SendWhat) -> SendToController {
         let controller = SendToController(what: what, calls: calls)
         controller.onSent = { [weak self] in self?.refresh() }
+        controller.onSending = { [weak self] on in self?.sending += on ? 1 : -1 }
         return controller
     }
 
@@ -526,10 +536,11 @@ final class MessagesController: ObservableObject {
         }
     }
 
-    /// A text that could not be sent is a draft again, unless something new was typed.
+    /// A text that could not be sent is a draft again, before what was typed since.
     private func putBack(_ text: String, for peer: String) {
-        guard !text.isEmpty, draft(for: peer).isEmpty else { return }
-        drafts[peer] = text
+        guard !text.isEmpty else { return }
+        let newer = draft(for: peer)
+        drafts[peer] = newer.isEmpty ? text : "\(text)\n\(newer)"
         restored += 1
     }
 

@@ -118,7 +118,7 @@ private final class FakeBackground: BackgroundTime {
     var ended: [Int] = []
     var expire: (() -> Void)?
 
-    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int {
+    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int? {
         begun += 1
         expire = expired
         return begun

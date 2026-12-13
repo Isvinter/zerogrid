@@ -173,9 +173,16 @@ final class SyncController: ObservableObject {
         self.core = core
         grace = SyncGrace(
             background: background,
-            // A short read of the database, and only when the app leaves or a round ends after that.
-            pending: { ((try? core.accountUnsynced().messages) ?? 0) > 0 },
-            pause: { core.syncPause() })
+            pending: { answer in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let messages = (try? core.accountUnsynced().messages) ?? 0
+                    let canGoUp = (try? core.syncStatus()).map { SyncGrace.canGoUp(messages: messages, $0) } ?? false
+                    DispatchQueue.main.async { answer(canGoUp) }
+                }
+            },
+            pause: { core.syncPause() },
+            // Longer than the core takes from the end of one round to the next that is due.
+            wait: { over in DispatchQueue.main.asyncAfter(deadline: .now() + 2) { over() } })
         status = try? core.syncStatus()
         mobileData = (try? core.syncMobileData()) ?? false
         // All come on the main thread, later than the listener's call.
@@ -203,10 +210,10 @@ final class SyncController: ObservableObject {
 
     private func told(_ status: SyncInfo) {
         self.status = status
+        grace.told(phase: status.phase)
         guard status.phase != "running" else { return }
         // The round ended: what was fetched is here now; one that failed may be tapped again.
         requested.removeAll()
-        grace.settled()
         onSettled?()
     }
 
@@ -219,8 +226,13 @@ final class SyncController: ObservableObject {
         resumeIfReady()
     }
 
+    /// Attachments are being sent, or no more: until they are stored the core knows nothing of them.
+    func sending(_ on: Bool) {
+        grace.sending(on)
+    }
+
     /// The app left the foreground: a running round stops at its next step, unless own
-    /// messages wait; then at the latest when the time iOS grants is over.
+    /// messages can still go up; then at the latest when the time iOS grants is over.
     func enteredBackground() {
         foreground = false
         resumed = false
