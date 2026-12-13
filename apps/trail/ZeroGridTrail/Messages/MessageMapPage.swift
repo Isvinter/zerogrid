@@ -72,6 +72,15 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
             self.mapView.showsUserLocation = running || self.own != nil
         }.store(in: &watches)
         if case .look(let look) = mode { draw(look) }
+        // A tap chooses that place: the map glides it under the pin, as if moved by hand.
+        if choosing {
+            route.onTap = { [weak self] coordinate in
+                guard let self else { return }
+                self.moved = true
+                self.choice.drag()
+                self.mapView.setCenter(coordinate, animated: true)
+            }
+        }
         view.onLayout = { [weak self] in self?.fit() }
         do {
             mapView.styleURL = try main.styleURL()

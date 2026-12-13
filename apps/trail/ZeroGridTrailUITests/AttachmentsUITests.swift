@@ -149,6 +149,10 @@ final class AttachmentsUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["point-pin"].firstMatch.waitForExistence(timeout: 5))
         let name = app.textFields["point-name"]
         XCTAssertEqual(name.value as? String, "Kartenpunkt")
+        // A tap beside the pin chooses that place: it glides under the pin.
+        app.place(0.3, 0.35).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(name.value as? String, "Kartenpunkt")
         name.tap()
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11) + "Treffpunkt\n")
         let send = app.buttons["point-send"]
@@ -157,6 +161,7 @@ final class AttachmentsUITests: XCTestCase {
         let card = app.otherElements["message-5"]  // the card merges into its bubble on iOS 27
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Treffpunkt"].exists, card.debugDescription)
+        XCTAssertFalse(card.staticTexts["47,57500, 11,55000"].exists, "the tapped place, not the middle")
         XCTAssertTrue(app.buttons["message-route-here-5"].exists)
     }
 
