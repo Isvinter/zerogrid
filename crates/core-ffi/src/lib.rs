@@ -15,6 +15,7 @@ use core_maps::{Contours, Layer, StyleOptions, TilePath};
 use core_storage::StorageError;
 
 mod account;
+mod attachments;
 mod guide;
 mod media;
 mod messages;
@@ -28,6 +29,10 @@ mod track;
 mod transfer;
 
 pub use account::{AccountStatus, ScannedCode};
+pub use attachments::{
+    AttachmentInfo, PointInput, PreviewMediaInfo, SentMessageTourInfo, TakenOverInfo,
+    TourPreviewInfo,
+};
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use media::{MediaInput, MediaItem};
 pub use messages::{ChatInfo, MessageContact, MessageInfo, message_text_ok};

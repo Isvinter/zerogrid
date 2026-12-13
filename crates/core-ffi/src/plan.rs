@@ -204,6 +204,8 @@ pub struct SavedRoute {
     pub ascent_m: Option<f64>,
     pub updated_at_ms: i64,
     pub rev: i64,
+    /// The name of the sender, for a route taken from a message.
+    pub taken_from: Option<String>,
     /// Its synchronisation: empty without an account, else `synced`, `waiting`,
     /// `incomplete` or `error`.
     pub sync: String,
@@ -381,6 +383,7 @@ fn saved_to(record: RouteRecord, states: &HashMap<Uuid, SyncState>) -> SavedRout
         ascent_m: record.ascent_m,
         updated_at_ms: record.updated_at_ms,
         rev: record.rev,
+        taken_from: record.taken_from,
         sync: sync_name(states, record.id),
     }
 }

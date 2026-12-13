@@ -86,6 +86,11 @@ pub struct TrackSummary {
     /// flight, not finished), else `synced`, `waiting` (something is still to
     /// send), `incomplete` (a file is neither here nor fetched yet) or `error`.
     pub sync: String,
+    /// The name of the sender, for a tour taken from a message.
+    pub taken_from: Option<String>,
+    /// Whether it counts in statistics and records; a tour taken from a
+    /// message does not until `set_track_counts` says so.
+    pub counts: bool,
 }
 
 /// A stored track with its geometry.
@@ -235,6 +240,8 @@ fn summary(record: &TrackRecord, stats: Option<&TrackStats>) -> TrackSummary {
         moving_s: stats.map_or(0.0, |s| s.moving_time_s),
         ascent_m: stats.map(|s| s.ascent_m),
         sync: String::new(),
+        taken_from: record.taken_from.clone(),
+        counts: record.counts,
     }
 }
 
@@ -432,6 +439,13 @@ impl CoreApp {
             sync: self.sync_of(record.id),
             ..summary(&record, record.stats.as_ref())
         })
+    }
+
+    /// Sets whether a tour taken from a message counts in statistics and
+    /// records; `not_a_takeover` for an own tour, which always counts. Call it
+    /// off the main thread.
+    pub fn set_track_counts(&self, id: String, counts: bool) -> Result<(), CoreError> {
+        Ok(self.app.set_track_counts(track_id(&id)?, counts)?)
     }
 
     pub fn rename_track(&self, id: String, name: String) -> Result<(), CoreError> {
