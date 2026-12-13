@@ -67,7 +67,9 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
         mapView.locationManager = MapLocationManager(service: location)
         // The own position as a dot while the GPS runs for anyone.
         location.$running.removeDuplicates().sink { [weak self] running in
-            self?.mapView.showsUserLocation = running
+            guard let self else { return }
+            // The position found stays, also once the GPS is not needed any more.
+            self.mapView.showsUserLocation = running || self.own != nil
         }.store(in: &watches)
         if case .look(let look) = mode { draw(look) }
         view.onLayout = { [weak self] in self?.fit() }
@@ -179,6 +181,9 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
         if goes {
             mapView.setCenter(position.coordinate, zoomLevel: max(mapView.zoomLevel, 15), animated: false)
         }
+        // One is enough: a rest of the recording may save battery again. Published before
+        // the value changes: released at once, the service would keep it as its last one.
+        DispatchQueue.main.async { [weak self] in self?.location.release(.place) }
     }
 
     func type(_ name: String) {

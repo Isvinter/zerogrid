@@ -117,15 +117,24 @@ final class PictureFileTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(before.lat, line: line), 47.58, accuracy: 1e-4, line: line)
         XCTAssertEqual(try XCTUnwrap(before.lon, line: line), 11.56, accuracy: 1e-4, line: line)
 
-        let prepared = try reduce(original)
-        let after = PhotoMetadata.read(prepared.url)
+        try assertNoMetadata(try reduce(original).url, line: line)
+    }
+
+    private func assertNoMetadata(_ url: URL, line: UInt = #line) throws {
+        let after = PhotoMetadata.read(url)
         XCTAssertNil(after.timeMs, line: line)
         XCTAssertNil(after.lat, line: line)
         XCTAssertNil(after.lon, line: line)
-        let bytes = try Data(contentsOf: prepared.url)
+        let bytes = try Data(contentsOf: url)
         for word in ["Exif\0\0", "http://ns.adobe.com/xap/", "Photoshop 3.0", "TestCamera", "2026:11:29"] {
             XCTAssertNil(bytes.range(of: Data(word.utf8)), word, line: line)
         }
+    }
+
+    /// The names of the JPEGs in the folder `prepare` writes to.
+    private func workingFiles() throws -> Set<String> {
+        let names = try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
+        return Set(names.filter { $0.hasSuffix(".jpg") })
     }
 
     // MARK: - Tests
@@ -140,6 +149,19 @@ final class PictureFileTests: XCTestCase {
         XCTAssertEqual([small.width, small.height], [800, 600])
         XCTAssertEqual(try size(small.url), [800, 600])
         XCTAssertNotEqual(small.url, large.url)
+    }
+
+    /// Far wider than high: the long side counts, and nothing is enlarged.
+    func testScalesAPanorama() throws {
+        let wide = try reduce(try write("wide.jpg", width: 12_000, height: 500))
+        XCTAssertEqual(wide.width, 2048)
+        // 500 * 2048 / 12000 = 85.3; which way ImageIO rounds is up to it.
+        XCTAssertTrue((85...86).contains(wide.height), "\(wide.height)")
+        XCTAssertEqual(try size(wide.url), [Int(wide.width), Int(wide.height)])
+
+        let narrow = try reduce(try write("narrow.jpg", width: 2000, height: 80))
+        XCTAssertEqual([narrow.width, narrow.height], [2000, 80])
+        XCTAssertEqual(try size(narrow.url), [2000, 80])
     }
 
     func testTurnsUpright() throws {
@@ -193,6 +215,27 @@ final class PictureFileTests: XCTestCase {
             assertNotAPicture(url, full: false)
             assertNotAPicture(url, full: true)
             XCTAssertNil(PictureFile.image(at: url, maxPixel: 800))
+        }
+    }
+
+    /// A JPEG that ends in its middle: whether ImageIO still reads a part of it is not known.
+    /// Either it is refused and leaves no file, or what goes out is a picture without metadata.
+    func testATruncatedJPEG() throws {
+        let whole = try Data(contentsOf: try write("whole.jpg", width: 800, height: 600, properties: place))
+        let half = folder.appendingPathComponent("half.jpg")
+        try whole.prefix(whole.count / 2).write(to: half)
+        let before = try workingFiles()
+        do {
+            let prepared = try reduce(half)
+            print("testATruncatedJPEG: read, \(prepared.width) x \(prepared.height)")
+            XCTAssertEqual(try workingFiles().subtracting(before), [prepared.url.lastPathComponent])
+            XCTAssertEqual(try size(prepared.url), [Int(prepared.width), Int(prepared.height)])
+            XCTAssertNotNil(PictureFile.image(at: prepared.url, maxPixel: 800))
+            try assertNoMetadata(prepared.url)
+        } catch CoreError.Failed(let code, _) {
+            print("testATruncatedJPEG: refused, \(code)")
+            XCTAssertEqual(code, "not_a_picture")
+            XCTAssertEqual(try workingFiles(), before)
         }
     }
 

@@ -142,7 +142,7 @@ final class MessagesController: ObservableObject {
     @Published private(set) var hint: MessageHint?
     /// An error for the page in front; `clearMessage()` once shown.
     @Published private(set) var message: String?
-    /// The account changed: the pages close; `acknowledgeClosed()` once they did.
+    /// The account changed or its access ended: the pages close; `acknowledgeClosed()` once they did.
     @Published private(set) var closed = false
     /// Rises each time a failed send put its text back into a draft, so that the
     /// page reads the draft again even when the error text is the same as before.
@@ -468,6 +468,15 @@ final class MessagesController: ObservableObject {
         removeHint()
         closed = true
         refresh()
+    }
+
+    /// The server ended the access: all closes as after a change of account. True only
+    /// the first time, as each later round says the same; what opened since then stays.
+    /// A read may have noticed it already: then only a conversation is left to close.
+    func accessEnded() -> Bool {
+        guard signedIn || openPeer != nil else { return false }
+        reset()
+        return true
     }
 
     /// The pages closed after `closed`.

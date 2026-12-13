@@ -264,8 +264,8 @@ private struct RootView: View {
             messages.onSending = { [weak sync] on in sync?.sending(on) }
             sync.onMessagesChanged = { [weak messages] in messages?.messagesChanged() }
             sync.onSettled = { [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages] in
-                // The server ended the access.
-                if sync?.status?.problem == "signed_out" { closeSendTo() }
+                // The server ended the access; each later round says so again.
+                if sync?.status?.problem == "signed_out", messages?.accessEnded() == true { closeSendTo() }
                 tracks?.refresh()
                 plan?.refreshRoutes()
                 stats?.valuesMayBeStale()

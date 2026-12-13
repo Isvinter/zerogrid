@@ -5,7 +5,7 @@ import Foundation
 /// a recording or the guidance.
 enum LocationDemand: Hashable {
     case map, recording, guidance
-    /// "Mein Standort" in a conversation, while its map is open.
+    /// "Mein Standort" in a conversation, until its map knows the position.
     case place
 }
 
@@ -120,7 +120,7 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
         didSet { manager.activityType = Self.activityType(for: activity) }
     }
     let profile: LocationProfile
-    /// Set during a rest: holds instead of `profile`, but never while guiding or choosing a place.
+    /// Set during a rest: holds instead of `profile`, but never while guiding or looking for "Mein Standort".
     var restProfile: LocationProfile? {
         didSet { applyProfile() }
     }

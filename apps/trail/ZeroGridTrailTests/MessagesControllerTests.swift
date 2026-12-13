@@ -1229,6 +1229,82 @@ final class MessagesControllerTests: XCTestCase {
         await wait("read again") { controller.contacts == [lee] }
     }
 
+    /// The server ended the access: all closes as after a change of account, and only once.
+    func testEndedAccessClosesEverythingOnce() async {
+        let core = core()
+        core.lists["kim"]?.append(MessageInfo(id: "p", .hut))
+        let controller = await opened(core)
+        controller.look("p")
+        await wait("shown") { controller.showing?.id == "p" }
+        controller.setDraft("Entwurf", for: "kim")
+        let attach = core.hold("attach")
+        controller.attach([.route("r1")]) { _ in XCTFail("the account is gone") }
+        controller.setDraft("Noch einer", for: "kim")
+        await wait("sending") { core.count("attach") == 1 }
+
+        core.signedIn = false
+        XCTAssertTrue(controller.accessEnded())
+        XCTAssertTrue(controller.closed)
+        XCTAssertFalse(controller.signedIn)
+        XCTAssertNil(controller.openPeer)
+        XCTAssertNil(controller.showing)
+        XCTAssertFalse(controller.attaching)
+        XCTAssertTrue(controller.messages(of: "kim").isEmpty)
+        XCTAssertTrue(controller.contacts.isEmpty)
+        XCTAssertTrue(controller.chats.isEmpty)
+        XCTAssertEqual(controller.draft(for: "kim"), "")
+        controller.acknowledgeClosed()
+        core.release(attach)
+        await settle()
+
+        // The next rounds say the same: pages opened since then stay.
+        controller.setPagesShown(true)
+        controller.refresh()
+        await settle()
+        for _ in 0..<3 { XCTAssertFalse(controller.accessEnded()) }
+        XCTAssertFalse(controller.closed)
+        XCTAssertFalse(controller.signedIn)
+    }
+
+    /// A read may notice it before the status comes: the conversation and what stands over it close all the same.
+    func testEndedAccessClosesAChatAlsoAfterARead() async {
+        let core = core()
+        let controller = await opened(core)
+        core.signedIn = false
+        controller.refresh()
+        await wait("signed out") { !controller.signedIn }
+        XCTAssertEqual(controller.openPeer, "kim")
+        XCTAssertFalse(controller.closed)
+        XCTAssertTrue(controller.accessEnded())
+        XCTAssertTrue(controller.closed)
+        XCTAssertNil(controller.openPeer)
+        controller.acknowledgeClosed()
+        XCTAssertFalse(controller.accessEnded())
+        XCTAssertFalse(controller.closed)
+    }
+
+    func testSigningInAgainAfterTheAccessEnded() async {
+        let core = core()
+        let controller = await opened(core)
+        core.signedIn = false
+        XCTAssertTrue(controller.accessEnded())
+        controller.acknowledgeClosed()
+        await settle()
+        XCTAssertFalse(controller.signedIn)
+
+        // Signing in is a change of account.
+        core.signedIn = true
+        controller.reset()
+        controller.acknowledgeClosed()
+        await wait("signed in") { controller.signedIn }
+        XCTAssertEqual(controller.contacts, [kim, sam])
+        controller.open(peer: "kim")
+        await wait("open") { !controller.messages(of: "kim").isEmpty }
+        XCTAssertFalse(controller.closed)
+        core.signedIn = false
+        XCTAssertTrue(controller.accessEnded(), "it can end again")
+    }
+
     func testSettledOnlyReadsWhileSomethingWaits() async {
         let core = core()
         let controller = await opened(core, shown: false)
