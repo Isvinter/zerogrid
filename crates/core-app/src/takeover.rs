@@ -248,9 +248,9 @@ fn read_route(data_dir: &Path, source: &Source) -> Result<String, AppError> {
 /// A photo or note of a tour in a message. A place or a time that cannot be
 /// is left out; `None` for a kind this version does not know.
 pub(crate) struct SentMedium {
-    kind: MediaKind,
-    source: MediaSource,
-    data: MediaData,
+    pub(crate) kind: MediaKind,
+    pub(crate) source: MediaSource,
+    pub(crate) data: MediaData,
 }
 
 pub(crate) fn read_part(part: &PartRow) -> Option<SentMedium> {

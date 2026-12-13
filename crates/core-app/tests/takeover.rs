@@ -435,6 +435,39 @@ fn a_photo_deleted_from_the_copy_is_not_missing() {
     assert_eq!((again.added, again.missing), (0, 0));
 }
 
+/// Parts that `take_over` refuses are missing for good: nothing to add.
+#[test]
+fn unusable_parts_can_not_be_added() {
+    let (world, kim) = chat("take-lacks-unusable");
+    let alex = world.user;
+    let track = tour(&world.b);
+    add_note(&world.b, track, "Leer");
+    add_photo(&world.b, track, b"photo");
+    add_photo(&world.b, track, b"other");
+    let message = sent(&world, &kim, track);
+    let conn = raw(&kim_dir(&world, "one"));
+    let plain = "SELECT id FROM message_parts WHERE json_extract(data_json, '$.text') IS NULL";
+    conn.execute(
+        "UPDATE message_parts SET data_json = json_set(data_json, '$.text', ' ')
+         WHERE json_extract(data_json, '$.text') = 'Leer'",
+        [],
+    )
+    .unwrap();
+    // A photo of a kind and source that do not fit.
+    let sql = format!(
+        "UPDATE message_parts SET data_json = json_set(data_json, '$.source', 'typed')
+         WHERE id = ({plain} ORDER BY id LIMIT 1)"
+    );
+    assert_eq!(conn.execute(&sql, []).unwrap(), 1);
+    // A photo that has no file row.
+    let sql = format!("DELETE FROM message_files WHERE item = ({plain} ORDER BY id DESC LIMIT 1)");
+    assert_eq!(conn.execute(&sql, []).unwrap(), 1);
+    assert_eq!(lack_of(&kim.one, alex, message), (0, 0));
+    let over = kim.one.take_over(message).unwrap();
+    assert_eq!((over.added, over.missing), (0, 3));
+    assert_eq!(lack_of(&kim.one, alex, message), (3, 0));
+}
+
 #[test]
 fn the_second_device_says_the_same() {
     let (world, kim) = chat("take-lacks-second");
@@ -1074,6 +1107,8 @@ fn odd_parts_do_no_harm() {
     let over = kim.one.take_over(message).unwrap();
     // The empty note is nothing to keep.
     assert_eq!((over.added, over.missing), (4, 1));
+    // Nothing can be added: the blank note never will be.
+    assert_eq!(lack_of(&kim.one, world.user, message), (1, 0));
     let detail = kim.one.track_detail(over.item).unwrap();
     let of = |text: &str| {
         let mut media = detail.media.iter();

@@ -680,7 +680,7 @@ export class MessagesView {
       const taken = await messages.takeOver(message.id);
       if (epoch !== this.epoch) return;
       this.deps.takenOver(taken.kind, taken.item);
-      // Asked for more, and there was none: said once, and not offered again until more is here.
+      // "Ergänzen" is offered only while the core says parts can be added; if none was after all, say so.
       const more = message.attachment?.kind === "tour" && message.attachment.taken !== null;
       if (more && taken.added === 0) this.deps.showMessage(t("messages.takeMore.nothing"));
     } catch (e) {

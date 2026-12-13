@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
-use crate::media::is_media_path;
+use crate::media::{fits, is_media_path};
 use crate::messages::{owner, recipient};
 use crate::sync::message_files::{self, Staged, message_of};
 use crate::sync::{media_data, points_not_here, route_plan_file, safe_ext, track_points};
@@ -737,7 +737,13 @@ impl Carried {
                 let unknown = |part: &&PartRow| self.unknown.contains(&part.id);
                 let addable = |part: &PartRow| {
                     let here = |file: &MessageFile| file.held && on_disk.contains(&file.sha256);
-                    read_part(part).is_some() && files.get(&part.id).is_none_or(|f| here(f))
+                    let file = files.get(&part.id);
+                    let Some(sent) = read_part(part) else {
+                        return false;
+                    };
+                    let text = sent.data.text.as_deref();
+                    fits(sent.kind, sent.source, file.is_some(), text)
+                        && file.is_none_or(|f| here(f))
                 };
                 let can_add = self.parts.iter().filter(unknown).filter(|p| addable(p));
                 let can_add = u32::try_from(can_add.count()).unwrap_or(u32::MAX);
