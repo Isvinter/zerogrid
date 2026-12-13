@@ -67,6 +67,18 @@ korrigiert.
    bleiben über der Linie (Wunsch des Testers). Test: `AttachmentRulesTests`,
    `testTheLineOfATourDecidesTheArea`.
 
+4. **Ein Bild groß zu öffnen schaltet das helle Aussehen nicht mehr auf dunkel** (Fund des
+   Testers). Im hellen Aussehen wurde nach dem Öffnen eines Bildes im Gespräch die
+   Nachrichtenseite dunkel und blieb es, bis man das Gespräch verließ. Ursache:
+   `.preferredColorScheme(.dark)` an `MessageImagePage` (`Messages/PicturePages.swift`) gilt auch
+   für die Präsentation darunter und wird nach dem Schließen nicht zurückgenommen. Ebenso am
+   großen Foto einer Tour (`Media/PhotoViewer.swift`). Beide setzen jetzt
+   `.environment(\.colorScheme, .dark)` und `.toolbarColorScheme(.dark, for: .navigationBar)`.
+   Im Simulator geprüft (Foto einer Tour groß öffnen und schließen: das Blatt bleibt hell).
+   `testLooksAtWhatCame`, `MediaUITests` und `MediaEditUITests` grün;
+   `MediaEditUITests.testDeletePhotoAsks` scheiterte einmal im Aufbau (Zeile 12, wie am
+   2026-12-11 `testInsertImageFromLibrary`) und war einzeln grün.
+
 ## Prüfliste am Gerät
 
 ### Update
@@ -122,8 +134,14 @@ korrigiert.
     geöffnet wie oben. Rückweg: `kim` sendet die übernommene Tour mit Fotos über „Senden an …“ an
     `alex` (Schalter „mit Fotos und Notizen“ an; „An alex gesendet“, schließt von selbst). Auf dem
     iPhone angekommen, übernommen und geöffnet, auch „Öffnen“ bei schon gewählter Tour.
-17. **Tour über Mobilfunk.** Offen.
-18. **Eine Tour mit vielen Fotos.** Offen.
+17. **Tour über Mobilfunk.** Erster Versuch nicht aussagekräftig: Die Tour von `kim` hatte die 15
+    Fotos, die das iPhone schon hatte (es war dieselbe Tour aus Schritt 16). Trail erkennt
+    Dateien an ihrem Inhalt und lädt sie nicht noch einmal; es fehlte also nichts. Zweiter
+    Versuch: `kim` fügt drei Beispielfotos des Simulators in die Tour ein und sendet sie (alle
+    Dateien bei `kim` hochgeladen).
+18. **Eine Tour mit vielen Fotos.** Teilweise: Während der Tour aus Schritt 17 schrieben sich
+    `alex` und `kim` („Testtext“ 22:36, „Antwort von kim“ 22:38); beide kamen an. Weil die Fotos
+    dabei nicht unterwegs waren (siehe 17), ist das nur ein Teil der Prüfung.
 19. **Gleiche Herkunft überall.** Offen.
 20. **Statistik.** Offen.
 21. **Ein gelöschtes Foto bleibt weg.** Offen.

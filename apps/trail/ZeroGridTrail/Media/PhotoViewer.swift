@@ -67,8 +67,11 @@ struct PhotoViewer: View {
             }
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarBackground(Color.black, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
         }
-        .preferredColorScheme(.dark)
+        // Dark only here: a preferred scheme would also reach the page below and stay there
+        // after closing, in the light look.
+        .environment(\.colorScheme, .dark)
         .task {
             let url = photo.url
             image = await Task.detached { UIImage(contentsOfFile: url.path) }.value
