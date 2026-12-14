@@ -149,6 +149,10 @@ pub enum AppError {
     /// The server is older than the live position; nothing has begun.
     #[error("the server cannot pass on a live position")]
     LiveUnsupported,
+    /// The live position was stopped, or started anew, while the server was
+    /// still asked for this start; nothing has begun.
+    #[error("the live position was stopped or started anew meanwhile")]
+    LiveCancelled,
     /// Larger than any server takes; nothing was stored.
     #[error("the file is too large to be sent")]
     AttachmentTooLarge,
@@ -243,6 +247,7 @@ impl AppError {
             AppError::MessageText => "message_text",
             AppError::NoSuchContact => "no_such_contact",
             AppError::LiveUnsupported => "live_unsupported",
+            AppError::LiveCancelled => "live_cancelled",
             AppError::AttachmentTooLarge => "attachment_too_large",
             AppError::AttachmentNotHere => "attachment_not_here",
             AppError::AttachmentDamaged => "attachment_damaged",

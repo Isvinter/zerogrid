@@ -28,7 +28,6 @@
 
 mod state;
 
-use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -45,8 +44,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use state::{
-    END_RETRY_FIRST, Ending, Job, Newest, News, Running, Share, State, millis, store_end,
-    store_messages,
+    END_RETRY_FIRST, Job, Newest, News, Running, Share, State, millis, store_end, store_messages,
 };
 pub(crate) use state::{Kept, SILENT_LIMIT_MS};
 
@@ -160,22 +158,10 @@ pub(crate) struct Live {
 impl Live {
     /// With what an earlier run of the program left.
     pub(crate) fn new(shared: Weak<Shared>, kept: Kept) -> Live {
-        let ending = kept.ending.into_iter();
-        let state = State {
-            timing: LiveTiming::default(),
-            thread: false,
-            closed: false,
-            owner: None,
-            running: kept.running.map(Running::kept),
-            ending: ending.map(|ended| Ending::new(ended, false)).collect(),
-            newest: None,
-            news: VecDeque::new(),
-            telling: false,
-        };
         Live {
             shared,
             gate: Arc::new(Gate {
-                state: Mutex::new(state),
+                state: Mutex::new(State::new(kept)),
                 changed: Condvar::new(),
             }),
         }
@@ -219,11 +205,18 @@ impl Live {
         state.thread && !state.closed
     }
 
+    /// A start or a stop: from here on no earlier start begins anything.
+    fn order(&self) -> u64 {
+        let mut state = self.state();
+        state.orders += 1;
+        state.orders
+    }
+
     /// Lets the thread look at what changed.
     fn wake(&self) {
         let busy = {
             let state = self.state();
-            state.active().is_some() || !state.ending.is_empty()
+            state.active().is_some() || !state.ending.is_empty() || state.unsaved.is_some()
         };
         if busy {
             self.start_thread();
@@ -277,7 +270,7 @@ fn perform(shared: &Weak<Shared>, gate: &Gate, job: Job) -> Option<()> {
         Job::End { user, share, limit } => {
             let client = shared.upgrade()?.live_client(user);
             // Without access there is nothing to ask with; tried again later.
-            let Ok(client) = client else {
+            let Ok((client, _)) = client else {
                 return Some(());
             };
             let answer = client.with_call_limit(limit).live_end(share);
@@ -296,44 +289,78 @@ fn perform(shared: &Weak<Shared>, gate: &Gate, job: Job) -> Option<()> {
             if !gate.state().runs(report.share) {
                 return Some(());
             }
-            let answer = client.map(|client| client.with_call_limit(limit).live_report(&report));
+            let (token, answer) = match client {
+                Ok((client, token)) => {
+                    let answer = client.with_call_limit(limit).live_report(&report);
+                    (Some(token), answer.map_err(Failed::Refused))
+                }
+                Err(problem) => (None, Err(Failed::NoAccess(problem))),
+            };
             // The app may be open anew: what is stored is no longer ours.
             if gate.state().closed {
                 return None;
             }
             let place = (report.lat, report.lon);
             let app = shared.upgrade()?;
-            app.live_answered(report.share, place, answer);
+            app.live_answered(user, report.share, place, token.as_deref(), answer);
         }
     }
     Some(())
 }
 
+/// Why a report did not arrive.
+enum Failed {
+    /// It was not sent.
+    NoAccess(SyncProblem),
+    Refused(SyncError),
+}
+
 impl Shared {
-    /// A client with the access of `user`, or why there is none.
-    fn live_client(&self, user: Uuid) -> Result<SyncClient, SyncProblem> {
+    /// A client with the access of `user`, and the token it uses, or why
+    /// there is none.
+    fn live_client(&self, user: Uuid) -> Result<(SyncClient, String), SyncProblem> {
         let access = access_of(&self.inner(), user).map_err(|_| SyncProblem::Internal)?;
         let (server, token) = access.map_err(|e| e.unwrap_or(SyncProblem::SignedOut))?;
-        SyncClient::new(&server, &token).map_err(|e| problem_of(&RoundError::Sync(e)))
+        let client = SyncClient::new(&server, &token);
+        let client = client.map_err(|e| problem_of(&RoundError::Sync(e)))?;
+        Ok((client, token))
     }
 
-    /// Takes in the answer to a report, if its share still runs.
+    /// Takes in the answer to a report of `user` made with `token`, if its
+    /// share still runs.
     fn live_answered(
         &self,
+        user: Uuid,
         share: Uuid,
         place: (f64, f64),
-        answer: Result<Result<(), SyncError>, SyncProblem>,
+        token: Option<&str>,
+        answer: Result<(), Failed>,
     ) {
         let problem = match answer {
-            Ok(Ok(())) => None,
-            Ok(Err(SyncError::LiveEnded)) => return self.live_ended(share, LiveEnd::Elsewhere),
-            Ok(Err(SyncError::NoRecipient)) => return self.live_ended(share, LiveEnd::NoRecipient),
-            Ok(Err(error)) => Some(problem_of(&RoundError::Sync(error))),
-            Err(problem) => Some(problem),
+            Ok(()) => None,
+            Err(Failed::Refused(SyncError::LiveEnded)) => {
+                return self.live_ended(share, LiveEnd::Elsewhere);
+            }
+            Err(Failed::Refused(SyncError::NoRecipient)) => {
+                return self.live_ended(share, LiveEnd::NoRecipient);
+            }
+            Err(Failed::Refused(error)) => Some(problem_of(&RoundError::Sync(error))),
+            Err(Failed::NoAccess(problem)) => Some(problem),
         };
-        // The server signed this device out, and ended the share with it.
+        // The server signed this device out, and ended the share with it;
+        // but if the account signed in anew meanwhile, the next fix goes
+        // with the new access.
         if problem == Some(SyncProblem::SignedOut) {
-            return self.live_ended(share, LiveEnd::SignedOut);
+            {
+                let mut inner = self.inner();
+                let row = inner.storage.account(user).ok().flatten();
+                if row.and_then(|row| row.token).as_deref() != token {
+                    return;
+                }
+                let this = |running: &Share| running.share == share;
+                let _ = self.end_live(&mut inner, LiveEnd::SignedOut, this);
+            }
+            return self.live_changed();
         }
         {
             let mut state = self.live.state();
@@ -408,7 +435,11 @@ impl Shared {
             (state.end(how, false), state.kept())
         };
         match ended {
-            Some((share, how)) => store_end(&mut inner.storage, &share, how, &kept).map(|()| true),
+            Some((share, how)) => {
+                let stored = store_end(&mut inner.storage, &share, how, &kept);
+                self.live.state().stored(stored.is_ok());
+                stored.map(|()| true)
+            }
             None => Ok(false),
         }
     }
@@ -429,39 +460,13 @@ impl Shared {
             Scope::Unowned | Scope::Nobody => None,
         };
         let mut state = self.live.state();
-        let before = state.owner;
-        let user = state.running.as_ref().map(|running| running.share.user);
-        let left = user.is_some() && user != owner && (user == before || owner.is_some());
-        let ended = match left {
-            true => state.end(LiveEnd::SignedOut, true),
-            false => None,
-        };
-        state.owner = owner;
-        let mut expired = false;
-        if before != owner {
-            if state.active().is_some_and(Running::over) {
-                // Over while the app was closed: it does not come back.
-                state.running = None;
-                expired = true;
-            } else if state.active().is_some() {
-                state.leave_stale_fix();
-                state.tell_status();
-            }
-        }
-        // Perhaps with a new access.
-        for ending in &mut state.ending {
-            if Some(ending.ended.user) == owner {
-                ending.next = Instant::now();
-                ending.pause = END_RETRY_FIRST;
-            }
-        }
+        let ended = state.scope_changed(owner);
         let kept = state.kept();
         drop(state);
         // Neither keeps the account from being changed.
         if let Some((share, how)) = ended {
-            let _ = store_end(&mut inner.storage, &share, how, &kept);
-        } else if expired {
-            let _ = kept.write(&mut inner.storage);
+            let stored = store_end(&mut inner.storage, &share, how, &kept);
+            self.live.state().stored(stored.is_ok());
         }
     }
 
@@ -479,10 +484,11 @@ impl Shared {
     }
 
     /// Stores what runs and what the server is still to be told. If that
-    /// fails, it is done with the next change.
+    /// fails, the thread tries again.
     fn keep_live(&self, storage: &mut Storage) {
         let kept = self.live.state().kept();
-        let _ = kept.write(storage);
+        let stored = kept.write(storage);
+        self.live.state().stored(stored.is_ok());
     }
 
     /// Something changed: wakes the thread and tells the listener. Call with
@@ -522,7 +528,9 @@ impl App {
     /// [`AppError::NotSignedIn`] without an account with access to the server
     /// that is set, [`AppError::NoSuchContact`] without recipients or for one
     /// the server does not list, [`AppError::LiveUnsupported`] for a server
-    /// that cannot do it, else what kept the server from answering.
+    /// that cannot do it, [`AppError::LiveCancelled`] if it was stopped or
+    /// started anew before the server answered, else what kept the server
+    /// from answering.
     pub fn live_start(
         &self,
         recipients: &[Uuid],
@@ -534,6 +542,7 @@ impl App {
                 to.push(*peer);
             }
         }
+        let order = self.shared.live.order();
         let asked = self.may_go_live(&self.shared.inner(), &to)?;
         let client = AccountClient::new(&asked.server).map_err(AppError::Sync)?;
         if !client.status().map_err(AppError::Sync)?.live {
@@ -544,7 +553,7 @@ impl App {
         }
         let begun = {
             let mut inner = self.shared.inner();
-            self.begin_live(&mut inner, &asked, to, lasts)
+            self.begin_live(&mut inner, &asked, order, to, lasts)
         };
         // Also if only the one before ended.
         self.shared.live_changed();
@@ -580,12 +589,16 @@ impl App {
         &self,
         inner: &mut Inner,
         asked: &Asked,
+        order: u64,
         recipients: Vec<Uuid>,
         lasts: Option<Duration>,
     ) -> Result<LiveStatus, AppError> {
         // Signed out or changed while the server was asked.
         if self.may_go_live(inner, &recipients)? != *asked {
             return Err(AppError::NotSignedIn);
+        }
+        if self.shared.live.state().orders != order {
+            return Err(AppError::LiveCancelled);
         }
         self.shared.end_live(inner, LiveEnd::Stopped, |_| true)?;
         let began_at_ms = now_ms();
@@ -608,16 +621,19 @@ impl App {
         let status = running.status();
         let mut state = self.shared.live.state();
         state.running = Some(running);
+        state.stored(true);
         state.leave_stale_fix();
         state.tell_status();
         Ok(status)
     }
 
     /// Stops sending the own live position: here at once, at the server as
-    /// soon as it can be reached. Each recipient gets a message. Nothing
-    /// happens if none is sent. On an error it has ended all the same, only
+    /// soon as it can be reached. Each recipient gets a message. A start that
+    /// still waits for the server begins nothing. Nothing else happens if
+    /// none is sent. On an error it has ended all the same, only
     /// the messages are missing.
     pub fn live_stop(&self) -> Result<(), AppError> {
+        self.shared.live.order();
         let ended = {
             let mut inner = self.shared.inner();
             self.shared.end_live(&mut inner, LiveEnd::Stopped, |_| true)
@@ -653,10 +669,11 @@ impl App {
             };
             // Tried here first, not by the thread.
             last.next = Instant::now() + CALL_LIMIT;
+            last.tried = true;
             (user, last.ended.share)
         };
         self.shared.live_changed();
-        if let Ok(client) = self.shared.live_client(user) {
+        if let Ok((client, _)) = self.shared.live_client(user) {
             let answer = client.with_call_limit(CALL_LIMIT).live_end(share);
             self.shared.live_end_answered(share, &answer);
         }

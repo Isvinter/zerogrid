@@ -199,7 +199,7 @@ pub(crate) struct Shared {
     pub(crate) sync: crate::sync::Runner,
     /// What the rounds learnt of each account's messages in this program run.
     pub(crate) chats: crate::sync::ChatMemo,
-    /// The own live position; see `live.rs` for the locking.
+    /// The own live position; see `live/mod.rs` for the locking.
     pub(crate) live: crate::live::Live,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]

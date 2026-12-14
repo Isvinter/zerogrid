@@ -1,5 +1,5 @@
 //! What messages carry along: pictures, places, saved routes, tours, and the
-//! begin or end of a live position (see `live.rs`). How
+//! begin or end of a live position (see `live/mod.rs`). How
 //! they are sent, how a conversation shows them, and their files. The rounds
 //! carry them (`sync/message.rs`); where the files lie and when they go says
 //! `sync/message_files.rs`.

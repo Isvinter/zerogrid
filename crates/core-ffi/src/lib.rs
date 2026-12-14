@@ -254,6 +254,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::MessageText
         | AppError::NoSuchContact
         | AppError::LiveUnsupported
+        | AppError::LiveCancelled
         | AppError::AttachmentTooLarge
         | AppError::AttachmentNotHere
         | AppError::AttachmentDamaged

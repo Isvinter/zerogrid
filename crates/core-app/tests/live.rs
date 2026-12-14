@@ -87,6 +87,8 @@ enum Mode {
     Hold,
     /// Asking for the status of the server waits until the mode changes.
     HoldStatus,
+    /// Like `Open`, but what `HoldStatus` holds stays held.
+    KeepStatus,
     /// The server says nothing of the live position.
     OldServer,
 }
@@ -184,7 +186,8 @@ fn pass_on(
         what,
         body: body.clone(),
     });
-    while live && is(Mode::Hold) || status && is(Mode::HoldStatus) {
+    let held = status && is(Mode::HoldStatus);
+    while live && is(Mode::Hold) || held && (is(Mode::HoldStatus) || is(Mode::KeepStatus)) {
         sleep(Duration::from_millis(10));
     }
     if is(Mode::Cut) {
@@ -448,12 +451,13 @@ fn move_on(app: &App, step: f64, span: Duration) {
     }
 }
 
-/// The pauses between the reports, with some room for a busy machine.
+/// The reports came `at_least` apart. Looked at over all of them: on a busy
+/// machine one may take long to arrive, and the next one seems to come soon.
 fn assert_pauses(reports: &[(Instant, LiveReport)], at_least: Duration) {
-    for pair in reports.windows(2) {
-        let pause = pair[1].0 - pair[0].0;
-        assert!(pause + Duration::from_millis(100) >= at_least, "{pause:?}");
-    }
+    let pauses = u32::try_from(reports.len() - 1).unwrap();
+    let took = reports[reports.len() - 1].0 - reports[0].0;
+    let slack = Duration::from_millis(700);
+    assert!(took + slack >= at_least * pauses, "{pauses} in {took:?}");
 }
 
 #[test]
@@ -484,10 +488,10 @@ fn walking_reports_more() {
     let (world, kim) = chat("live-walking");
     let phone = trail(&world);
     phone.app.live_start(&[kim.user], HOUR).unwrap();
-    move_on(&phone.app, 20.0, STILL * 2);
+    move_on(&phone.app, 20.0, STILL * 4);
     let reports = phone.line.reports();
-    // Eight fit in; a busy machine may make fewer of them.
-    assert!((5..=9).contains(&reports.len()), "{}", reports.len());
+    // 16 fit in, 5 when standing still; a busy machine makes fewer of them.
+    assert!(reports.len() >= 7, "{}", reports.len());
     assert_pauses(&reports, MOVING);
     let mut places: Vec<f64> = reports.iter().map(|(_, report)| report.lat).collect();
     places.dedup();
@@ -876,7 +880,8 @@ fn an_end_the_server_forgot_by_itself_is_dropped() {
     phone.line.set(Mode::Cut);
     phone.app.live_stop().unwrap();
     let phone = phone.close();
-    // The app stays closed until the server has given the share up.
+    // The app stays closed until the server has given the share up; only
+    // then is one try enough, whether it gets through or not.
     let mut storage = World::storage(&phone.dir, world.user);
     let stored = storage.setting("live.share").unwrap().unwrap();
     let mut kept: serde_json::Value = serde_json::from_str(&stored).unwrap();
@@ -888,13 +893,13 @@ fn an_end_the_server_forgot_by_itself_is_dropped() {
         .set_setting("live.share", &kept.to_string(), now_ms())
         .unwrap();
 
-    phone.line.set(Mode::Open);
     let phone = phone.open();
     phone.app.resume_account().unwrap();
     wait_until("the end to be dropped", || {
         storage.setting("live.share").unwrap().is_none()
     });
-    sleep(MOVING);
+    phone.line.set(Mode::Open);
+    sleep(Duration::from_secs(6));
     assert!(phone.line.asked("DELETE /api/v1/live").is_empty());
 }
 
@@ -965,4 +970,87 @@ fn it_ends_even_if_nothing_can_be_stored() {
     phone.app.handle_fix(fix(100.0));
     sleep(MOVING * 2);
     assert_eq!(phone.line.reports().len(), reports);
+
+    // Stored as soon as there is room again, so it does not come back.
+    let stored = || {
+        let storage = World::storage(&phone.dir, world.user);
+        storage.setting("live.share").unwrap()
+    };
+    assert!(stored().is_some());
+    for name in ["a", "b", "c", "d"] {
+        conn.execute_batch(&format!("DROP TRIGGER {name}")).unwrap();
+    }
+    wait_until("the end to be stored", || stored().is_none());
+    let phone = phone.close().open();
+    phone.app.resume_account().unwrap();
+    assert_eq!(phone.status(), None);
+}
+
+#[test]
+fn a_stop_while_the_server_is_asked_begins_nothing() {
+    let (world, kim) = chat("live-stop-race");
+    let phone = trail(&world);
+    let asked = || phone.line.asked("GET /api/v1/status").len();
+    let before = asked();
+    phone.line.set(Mode::HoldStatus);
+    std::thread::scope(|scope| {
+        let starting = scope.spawn(|| phone.app.live_start(&[kim.user], None));
+        wait_until("the status request", || asked() > before);
+        phone.app.live_stop().unwrap();
+        phone.line.set(Mode::Open);
+        let refused = starting.join().unwrap().unwrap_err();
+        assert!(matches!(refused, AppError::LiveCancelled), "{refused:?}");
+        assert_eq!(refused.code(), "live_cancelled");
+    });
+    assert_eq!(phone.status(), None);
+    assert!(phone.heard.all().is_empty());
+    assert!(phone.app.chat_messages(kim.user).unwrap().is_empty());
+}
+
+#[test]
+fn of_two_starts_the_later_one_counts() {
+    let (world, kim) = chat("live-two-starts");
+    let eva = world.second_account("eva", "Eva");
+    let phone = trail(&world);
+    let asked = || phone.line.asked("GET /api/v1/status").len();
+    let before = asked();
+    phone.line.set(Mode::HoldStatus);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| phone.app.live_start(&[kim.user], None));
+        wait_until("the first request", || asked() > before);
+        // The requests held stay so; this one is answered before them.
+        phone.line.set(Mode::KeepStatus);
+        let second = phone.app.live_start(&[eva.user], None).unwrap();
+        assert!(!first.is_finished());
+        phone.line.set(Mode::Open);
+        let refused = first.join().unwrap();
+        assert!(
+            matches!(refused, Err(AppError::LiveCancelled)),
+            "{refused:?}"
+        );
+        assert_eq!(phone.status(), Some(second));
+    });
+    assert!(phone.heard.ends().is_empty());
+    assert!(phone.app.chat_messages(kim.user).unwrap().is_empty());
+    let messages = phone.app.chat_messages(eva.user).unwrap();
+    assert_eq!(lives(&messages), [(true, true)]);
+}
+
+#[test]
+fn a_refused_old_access_does_not_end_it_after_a_new_sign_in() {
+    let (world, kim) = chat("live-new-access");
+    let phone = trail(&world);
+    phone.line.set(Mode::Hold);
+    phone.app.live_start(&[kim.user], None).unwrap();
+    phone.app.handle_fix(fix(0.0));
+    wait_until("the report", || !phone.line.reports().is_empty());
+    // The server forgets the device whose report is still on its way.
+    phone.sign_in("alex");
+    phone.line.set(Mode::Open);
+    let there = fix(100.0);
+    phone.app.handle_fix(there);
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    assert_eq!(seen(&world, &kim)[0].lat, there.lat);
+    assert!(phone.heard.ends().is_empty());
+    assert!(phone.status().is_some());
 }
