@@ -33,14 +33,15 @@ zu Hause (SSH), `<adresse>` seine Adresse über das VPN, wie unter „Verbindung
 
 ## Gesamtprüfung unter Linux
 
-Gelaufen am 2026-12-14 nach den letzten Korrekturen. Danach kamen nur noch Dokumente dazu.
+Gelaufen am 2026-12-14. Nach `f77e3d0` kam noch eine kleine Korrektur im Kern dazu (`dc904ba`). Danach liefen
+`fmt`, `clippy` und alle Rust-Tests noch einmal, die übrigen Zeilen gelten für `f77e3d0`.
 
 | Prüfung | Ergebnis |
 |---|---|
-| Geprüfter Commit | `f77e3d0` |
+| Geprüfter Commit | Rust: `dc904ba`, übrige: `f77e3d0` |
 | `cargo fmt --check` | ohne Befund |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ohne Befund |
-| `cargo test --workspace` | bis zum Ende gelaufen, Exit 0: 2996 bestanden, 0 gescheitert, 4 übersprungen (als `ignored` markiert) |
+| `cargo test --workspace` | bis zum Ende gelaufen, Exit 0: 2997 bestanden, 0 gescheitert, 4 übersprungen (als `ignored` markiert) |
 | `node --test apps/base/ui/tests/*.test.mjs` | 76 bestanden, 0 gescheitert |
 | `pnpm typecheck`, `pnpm build` (in `apps/base/ui`) | beide ohne Fehler |
 | Selbsttest `OUTDOOR_SELFTEST_MESSAGES=1` | `"ok":true`, mit den sieben `live_`-Schritten |
@@ -425,6 +426,8 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
 15. **Dein Konto wird gesperrt, während du sendest:** Die anderen sehen dich nicht mehr, aber die Leiste bleibt
     rot umrandet stehen und die Ortung läuft weiter, bis du „Beenden“ tippst, die Zeit um ist oder
     12 Stunden vergangen sind. Wird das Konto vorher entsperrt, geht es weiter.
+16. **Uhr des iPhones um mehr als 12 Stunden vorgestellt, während du sendest:** Das Senden endet mit
+    „12 Stunden lang konnte nichts gesendet werden“, obwohl das nicht stimmt.
 
 ## (e) Prüfliste am Gerät
 
