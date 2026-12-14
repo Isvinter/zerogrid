@@ -55,3 +55,29 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Live-Standort gestartet · 17:31, bis 18:31“ und „Du: Live-Standort beendet · 17:34“. Das alte
      Trail auf dem iPhone stürzte nicht ab und zeigte zweimal „Anhang“ mit „Diese Version von Trail
      kann ihn nicht zeigen.“, dazu den Text. Die Antwort vom iPhone kam bei `kim` an (17:35).
+2. **Update.**
+   - Ergebnis: **bestanden.** Als Update über die vorhandene App installiert (`devicectl device
+     install app`). Konto, Touren, Routen und Gespräche sind da; aus den beiden Anhängen von
+     Schritt 1 sind die leisen Zeilen „Kim: Live-Standort gestartet …“ und „… beendet …“ geworden.
+     Der schmalere Rahmen um Anhänge und der Reiter „Optionen“ passen auch auf dem iPhone.
+3. **Vom iPhone senden.**
+   - Ergebnis: **bestanden.** Oben in „Nachrichten“ → „Live-Standort“ → Kim → „1 Stunde“ →
+     „Senden“ (17:41). Bei `kim` (Simulator) nach wenigen Sekunden: Zeile „Stephan: Live-Standort
+     gestartet · 17:41, bis 18:41“, der feste Knopf „Live-Standort · gerade eben, bis 18:41“ mit „Auf
+     Karte“, das Zeichen neben dem Namen in der Liste und der Punkt „S · Stephan · gerade eben“ auf
+     der Karte (der Knopf führt hin und stellt ihn in die Mitte). Beobachtung: Die Zeile vom Beginn
+     zählt in der Liste als ungelesen („1“).
+4. **Zum iPhone und zu Base.**
+   - Ergebnis: **bestanden.** `kim` sendete aus dem Gespräch über „+“ → „Live-Standort“ (Stephan
+     schon angehakt) mit City Run. iPhone und Base zeigen den Punkt, er wandert weiter, das Alter
+     steht bei „gerade eben“. Nebenbei: Nach dem Beenden der App (Treiber) und neuem Öffnen stand die
+     Leiste wieder da („noch 59 min“) und es wurde weiter gemeldet.
+5. **Knopf, Punkt und „Route hierher“.**
+   - Ergebnis: **bestanden** auf iPhone und in Base. `kim` lief durch `isarwinkel-achensee`
+     (`simctl location … start`).
+6. **Alter und Ende.**
+   - Ergebnis: **bestanden.** Trail im Simulator beendet (18:13, `simctl terminate`): iPhone und Base
+     zeigten weiter die letzte Position, das Alter wuchs, ab 5 Minuten waren Punkt und Knopf blasser.
+     Wieder geöffnet (18:21): Leiste von selbst zurück („noch 22 min“), der Punkt wurde frisch.
+     „Beenden“ (18:23): Punkt, Knopf und Zeichen verschwanden, „Kim: Live-Standort beendet · 18:23“
+     steht im Gespräch.
