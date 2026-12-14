@@ -1,0 +1,782 @@
+<!doctype html>
+<!--
+  Mockup of the live position ("Live-Standort") in ZeroGrid: sections a to e Trail (iPhone),
+  section f Base (desktop). Static, offline, self-contained, no build step, built like
+  trail-attachments.html: every frame of Trail is drawn twice (light, dark = OLED) from one
+  description; Base shows its dark look only. "#c" (the letter of a section) shows that section alone.
+  Colours, radii and font sizes come from design/tokens.json, the Swift views of Trail and the
+  CSS of Base (apps/base/ui/src/style.css, design/components.css; copied here as far as needed).
+  Own dot: HeadingDot.swift (18 pt, accent, white rim, cone). Waypoints: WaypointViews.swift.
+  Hits: SearchOverlay.swift. Names are examples, places are invented.
+  The font here is not SF Pro (not available offline); widths differ by a few per cent.
+-->
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mockup: Live-Standort – ZeroGrid</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 32px 40px 48px; background: #cfd4cf; color: #1c2420;
+        font-family: -apple-system, "SF Pro Text", "Helvetica Neue", "Liberation Sans", Arial, sans-serif;
+      }
+      header.intro { max-width: 1700px; margin-bottom: 16px; }
+      header.intro h1 { margin: 0 0 4px; font-size: 26px; }
+      header.intro p { margin: 0; font-size: 14px; color: #4a554f; max-width: 1100px; line-height: 1.4; }
+      .pair { display: flex; gap: 36px; }
+      figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+      figcaption { font-size: 13px; color: #4a554f; }
+
+      /* ---- the phone ---- */
+      .phone {
+        position: relative; width: 390px; height: 844px; border-radius: 54px; overflow: hidden;
+        box-shadow: 0 0 0 10px #101312, 0 0 0 11px #3b403d, 0 18px 40px rgba(0,0,0,.35);
+        font-size: 17px; color: var(--text); background: var(--ground);
+      }
+      .phone.light, .strip.light {
+        --ground:#e3e8e4; --surface:#ffffff; --tile:#dde4df; --tileBorder:#94a299; --text:#1c2420;
+        --muted:#4f5b54; --line:#94a299; --accent:#1c7049; --onAccent:#ffffff; --selected:#dff1e8;
+        --danger:#b3261e; --panel:rgba(249,250,249,.84); --panelEdge:#94a299; --ink:#000;
+        --kbd:#d1d4d9; --kbdKey:#ffffff; --dim:rgba(0,0,0,.28); --rec:#d91c61;
+        --m-bg:#e7ecdc; --m-forest:#cadcb8; --m-water:#b4d3e4; --m-contour:rgba(120,105,70,.20);
+        --m-road:#ffffff; --m-case:#c9cdc1; --m-path:#a8735c; --m-label:#5d665e;
+      }
+      .phone.light, .strip.light { --hike:#c62828; }
+      .phone.dark, .strip.dark { --hike:#cf4747; }
+      .phone.dark, .strip.dark {
+        --ground:#000000; --surface:#000000; --tile:#000000; --tileBorder:#2c3a38; --text:#ffffff;
+        --muted:#c8c8c8; --line:#3a3a3a; --accent:#7fd1a6; --onAccent:#0b1113; --selected:#0f2a22;
+        --danger:#ff7a70; --panel:#000000; --panelEdge:#3a3a3a; --ink:#fff;
+        --kbd:#1c1c1e; --kbdKey:#3a3a3c; --dim:rgba(0,0,0,.55); --rec:#d91c61;
+        --m-bg:#111513; --m-forest:#16211a; --m-water:#12222b; --m-contour:rgba(255,255,255,.06);
+        --m-road:#30363a; --m-case:#1b1f1d; --m-path:#7a5a4c; --m-label:#8a948d;
+      }
+      .abs { position: absolute; }
+      .map { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .island { position: absolute; top: 11px; left: 132px; width: 126px; height: 37px; border-radius: 20px; background: #000; z-index: 50; }
+      .status {
+        position: absolute; top: 0; left: 0; right: 0; height: 54px; z-index: 40; color: var(--ink);
+        display: flex; align-items: center; justify-content: space-between; padding: 6px 34px 0 52px;
+        font-size: 17px; font-weight: 600;
+      }
+      .status .icons { display: flex; gap: 6px; align-items: center; }
+      .home { position: absolute; bottom: 8px; left: 128px; width: 134px; height: 5px; border-radius: 3px; background: var(--ink); z-index: 60; }
+      .panel { background: var(--panel); border: 1px solid var(--panelEdge); }
+      .light .panel { -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); box-shadow: 0 1px 4px rgba(0,0,0,.10); }
+      svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+      /* search bar: .padding() 16, inner padding 10, radius 12 */
+      .search {
+        position: absolute; top: 54px; left: 16px; right: 16px; z-index: 10; border-radius: 12px;
+        padding: 10px; display: flex; gap: 8px; align-items: center; min-height: 44px;
+      }
+      .search svg { color: var(--muted); width: 20px; height: 20px; }
+      .search span { color: var(--muted); }
+
+      /* right column: 48 pt circles, spacing 12, 12 from the edge, collapsed sheet + 10 */
+      .side { position: absolute; right: 12px; bottom: 176px; display: flex; flex-direction: column; gap: 12px; z-index: 10; }
+      .round { position: relative; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--text); }
+      .round svg { width: 25px; height: 25px; }
+      .badge {
+        position: absolute; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+        background: var(--accent); color: var(--onAccent); font-size: 12px; font-weight: 700;
+        line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+      }
+      .round .badge { top: -4px; right: -5px; box-shadow: 0 0 0 2px var(--ground); }
+      .light .round .badge { box-shadow: 0 0 0 2px #fff; }
+
+      /* the sheet */
+      .sheet {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface);
+        border-radius: 20px 20px 0 0; padding: 22px 12px 0; display: flex; flex-direction: column; gap: 10px;
+      }
+      .light .sheet { box-shadow: 0 -2px 14px rgba(0,0,0,.12); }
+      .dark .sheet { border: 1px solid var(--line); border-bottom: 0; }
+      .grabber { position: absolute; top: 6px; left: 177px; width: 36px; height: 5px; border-radius: 3px; background: var(--line); }
+      .dark .grabber { background: #5a5a5a; }
+      .summary { display: flex; flex-direction: column; gap: 8px; }
+      .totals { min-height: 44px; display: flex; align-items: center; font-size: 16px; white-space: nowrap; }
+      .planbar { display: flex; gap: 8px; align-items: center; }
+      .tilebtn {
+        display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 12px;
+        border-radius: 10px; background: var(--tile); border: 1px solid var(--tileBorder); font-size: 17px; color: var(--text);
+      }
+      .tilebtn .dot { width: 10px; height: 10px; border-radius: 50%; background: #c0392b; }
+      .tilebtn svg { width: 13px; height: 13px; }
+      .rec { color: var(--rec); font-weight: 600; }
+
+      /* SegmentedBar: padding 2, spacing 2, segments min 32 high, 13 pt */
+      .seg { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--tile); border: 1px solid var(--tileBorder); }
+      .seg > div { position: relative; flex: 1 1 0; min-width: 0; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+      .seg > div > span {
+        display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+        font-size: 13px; color: var(--muted); text-align: center;
+      }
+      .seg > div.on { background: var(--selected); }
+      .seg > div.on > span { color: var(--accent); font-weight: 600; }
+      .seg .badge { top: -6px; right: -3px; min-width: 18px; height: 18px; line-height: 18px; font-size: 11px; padding: 0 5px; box-shadow: 0 0 0 2px var(--surface); z-index: 2; }
+      .rows { margin: 0 -12px; }
+      .rowitem { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+
+      /* a page over the sheet (iOS .sheet, large) */
+      .dimmer { position: absolute; inset: 0; background: var(--dim); z-index: 30; }
+      .page {
+        position: absolute; top: 64px; left: 0; right: 0; bottom: 0; z-index: 35; background: var(--surface);
+        border-radius: 12px 12px 0 0; display: flex; flex-direction: column; overflow: hidden;
+      }
+      .dark .page { border: 1px solid var(--line); border-bottom: 0; }
+      .page .grabber { top: 5px; }
+      .navbar { position: relative; height: 52px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 0; color: var(--accent); }
+      .navbar .t { position: absolute; left: 0; right: 0; top: 8px; bottom: 0; display: flex; align-items: center; justify-content: center; font-weight: 600; color: var(--text); pointer-events: none; }
+      .navbar .act { display: flex; align-items: center; gap: 5px; }
+      .navbar .act svg { width: 22px; height: 22px; }
+      .navbar .done { font-weight: 600; }
+      .largetitle { font-size: 34px; font-weight: 700; padding: 2px 16px 8px; letter-spacing: .2px; }
+      .conv { display: flex; gap: 12px; align-items: center; padding: 10px 16px; }
+      .conv + .conv .convtext, .conv .convtext { border-bottom: 1px solid var(--line); }
+      .avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--selected); color: var(--accent); font-weight: 700; font-size: 18px; }
+      .convtext { flex: 1; min-width: 0; padding: 4px 0 12px; display: flex; flex-direction: column; gap: 3px; }
+      .line1, .line2 { display: flex; align-items: center; gap: 8px; }
+      .line1 .name { flex: 1; font-size: 17px; font-weight: 600; }
+      .line1 .time { font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .line2 .prev { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .line2 .badge { position: static; }
+      .conv.unread .name { font-weight: 800; }
+      .conv.unread .prev { color: var(--text); }
+      .conv.unread .time { color: var(--accent); font-weight: 600; }
+
+      /* the conversation */
+      .thread { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 12px 8px; gap: 3px; }
+      .day { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; font-weight: 600; margin: 8px 0 4px; }
+      .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+      .msg { max-width: 76%; padding: 7px 12px; border-radius: 18px; font-size: 16px; line-height: 21px; }
+      .msg.them { align-self: flex-start; background: var(--tile); border: 1px solid var(--tileBorder); color: var(--text); border-bottom-left-radius: 6px; }
+      .msg.me { align-self: flex-end; background: var(--accent); color: var(--onAccent); border-bottom-right-radius: 6px; }
+      .meta { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 4px; margin: 0 4px 5px; font-variant-numeric: tabular-nums; }
+      .meta.r { align-self: flex-end; }
+      .meta.l { align-self: flex-start; }
+      .meta svg { width: 12px; height: 12px; stroke-width: 2.2; }
+      .composer { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+      .field { flex: 1; min-height: 36px; border-radius: 18px; padding: 0 14px; display: flex; align-items: center; background: var(--tile); border: 1px solid var(--line); color: var(--muted); font-size: 16px; }
+      /* ---- attachments (milestone 3b) ---- */
+      .phone.light, .strip.light { --cell:#ffffff; --menu:rgba(250,250,250,.97); --toggleOff:#94a299; }
+      .phone.dark, .strip.dark { --cell:#141615; --menu:#242625; --toggleOff:#39393d; }
+      .thread { padding-bottom: 6px; }
+      .msg { font-size: 17px; line-height: 22px; border-radius: 18px !important; max-width: 310px; }
+      .msg.att { padding: 4px; }
+      .msg.att .txt { padding: 6px 8px 4px; }
+      /* point, route, tour: a card of its own in the bubble, so it reads the same on both sides */
+      .card { width: 296px; border-radius: 14px; background: var(--surface); color: var(--text); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .card .head { display: flex; gap: 10px; align-items: center; }
+      .sign { flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--selected); color: var(--accent); }
+      .sign svg { width: 22px; height: 22px; }
+      .ttl { font-size: 17px; line-height: 21px; font-weight: 600; }
+      .fct { font-size: 13px; line-height: 17px; color: var(--muted); margin-top: 2px; }
+      .state { font-size: 13px; line-height: 17px; color: var(--muted); display: flex; gap: 5px; align-items: flex-start; }
+      .state svg { width: 15px; height: 15px; margin-top: 1px; }
+      .state.ok { color: var(--accent); font-weight: 600; }
+      .state.bad { color: var(--danger); font-weight: 600; }
+      .flow { display: flex; flex-wrap: wrap; gap: 8px; }
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 16px; border-radius: 12px;
+        font-size: 15px; font-weight: 600; background: var(--tile); border: 1px solid var(--line); color: var(--text); white-space: nowrap;
+      }
+      .btn svg { width: 19px; height: 19px; }
+      .btn.p { background: var(--accent); border-color: var(--accent); color: var(--onAccent); }
+      .btn.d { color: var(--danger); }
+      .btn.w { width: 100%; }
+      .btn.big { min-height: 56px; }
+      .btn.c { min-height: 36px; padding: 0 12px; font-size: 13px; }
+      .btn.off { opacity: .4; }
+      .meta { font-size: 11px; line-height: 14px; max-width: 310px; }
+      .composer { align-items: flex-end; padding-bottom: 8px; }
+      .composer.end { padding-bottom: 34px; }
+      .composer .field { min-height: 44px; font-size: 17px; }
+      .composer .field.full { color: var(--text); padding: 8px 14px; line-height: 22px; }
+      .plus { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); background: var(--tile); border: 1px solid var(--line); }
+      .menu { position: absolute; left: 12px; z-index: 45; width: 252px; border-radius: 13px; overflow: hidden; background: var(--menu); color: var(--text); box-shadow: 0 8px 40px rgba(0,0,0,.28), 0 0 0 .5px var(--line); }
+      .menu div { height: 46px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+      .menu div:last-child { border: 0; }
+      .menu svg { width: 21px; height: 21px; }
+      /* pages */
+      .page.g { background: var(--ground); }
+      .body { flex: 1; min-height: 0; overflow: hidden; padding: 8px 16px; display: flex; flex-direction: column; gap: 14px; }
+      .grp { background: var(--cell); border-radius: 12px; overflow: hidden; flex: none; }
+      .grp { box-shadow: inset 0 0 0 1px var(--line); }
+      .grp > .r { min-height: 44px; padding: 8px 16px; display: flex; align-items: center; gap: 12px; position: relative; }
+      .grp > .r + .r::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); }
+      .r .grow { flex: 1; min-width: 0; }
+      .r .tick { color: var(--accent); width: 22px; height: 22px; stroke-width: 2.6; }
+      .foot { font-size: 13px; line-height: 18px; color: var(--muted); padding: 0 16px; margin-top: -8px; }
+      .bar { flex: none; padding: 10px 16px 34px; border-top: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+      .note { font-size: 15px; line-height: 20px; color: var(--muted); }
+      /* over the map */
+      .over { position: absolute; left: 16px; right: 16px; z-index: 10; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+      .sub { font-size: 13px; line-height: 18px; color: var(--muted); }
+      .pinmark { position: absolute; z-index: 9; width: 40px; height: 52px; margin: -51px 0 0 -20px; color: var(--accent); filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+      .mode { position: absolute; top: 126px; left: 31px; right: 31px; height: 40px; z-index: 10; border-radius: 10px; display: flex; overflow: hidden; }
+      .mode span { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; font-size: 16px; border-radius: 10px; }
+      .mode svg { width: 18px; height: 18px; }
+      .mode .on { background: var(--accent); color: var(--onAccent); font-weight: 600; }
+      .headline { font-size: 17px; line-height: 22px; font-weight: 600; }
+      .rowitem .meta2, .exp .meta2 { font-size: 13px; line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .withbadge { display: flex; align-items: center; gap: 8px; }
+      .withbadge > div { flex: 1; min-width: 0; }
+      .withbadge > svg { width: 17px; height: 17px; color: var(--muted); }
+      .pair { padding: 12px 0; }
+      figcaption { margin-top: 12px; }
+
+      /* ==== page of this mockup: one section per letter, two frames (four phones) in a line ==== */
+      main { display: block; width: 1840px; }
+      section.part { margin: 0 0 56px; }
+      section.part > h2 { margin: 0 0 4px; font-size: 24px; }
+      section.part > p { margin: 0 0 20px; font-size: 15px; line-height: 1.45; color: #3c4741; max-width: 1300px; }
+      .frames { display: flex; flex-wrap: wrap; gap: 36px 88px; }
+      .frame { display: flex; flex-direction: column; gap: 4px; width: 816px; }
+      .frame > h3 { margin: 0; font-size: 18px; }
+      .frame > p { margin: 0 0 8px; font-size: 14px; line-height: 19px; min-height: 38px; color: #3c4741; }
+      .frame .tag { display: inline-block; margin-right: 8px; padding: 2px 10px; border-radius: 10px; background: #1c2420; color: #fff; font-size: 14px; }
+      .pair { padding: 12px 0; }
+      body.single { padding: 28px 40px; }
+      body.single header.intro, body.single section.part { display: none; }
+      body.single section.part.show { display: block; margin: 0; }
+
+      /* ==== NEW in Trail ==== */
+      /* What stands over the map: one column with gaps of 8, as in MapScreen; the bar comes first. */
+      .top { position: absolute; top: 58px; left: 16px; right: 16px; z-index: 10; display: flex; flex-direction: column; gap: 8px; }
+      .top > .search, .top > .mode, .top > .over { position: static; }
+      .top > .search { min-height: 46px; }
+      .top > .mode { margin: 0 auto; width: 100%; flex: none; }
+
+      /* The bar while sending: 46 pt high, the same everywhere. "Beenden" is 36 pt to see, 44 pt to hit. */
+      .live {
+        flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 4px 0 10px; border-radius: 12px;
+        background: var(--selected); border: 1px solid var(--accent); color: var(--text); font-size: 13px; line-height: 17px;
+      }
+      .live > svg { width: 20px; height: 20px; color: var(--accent); }
+      .live .words { flex: 1; min-width: 0; }
+      .live .words > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .live b { font-weight: 600; }
+      .live .left { color: var(--muted); font-variant-numeric: tabular-nums; }
+      .live .left b { color: var(--text); }
+      .live .hit { flex: none; height: 44px; display: flex; align-items: center; }
+      .live .btn.c { padding: 0 11px; background: var(--surface); }
+      .live.offline { border-color: var(--danger); }
+      .live.offline > svg { color: var(--danger); }
+      .page > .live { margin: 4px 12px 8px; }
+
+      /* In a conversation while the other one sends: fixed under the title line, 44 pt high. A capsule
+         without any green, its disc as on the map; a tap shows that person on the map. */
+      .track {
+        flex: none; display: flex; align-items: center; gap: 10px; height: 44px; margin: 4px 12px 8px; padding: 0 14px 0 6px; border-radius: 22px;
+        background: var(--tile); border: 1px solid var(--line); color: var(--text); font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums;
+      }
+      .live + .track { margin-top: -2px; }
+      .track .disc { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--surface); border: 2px solid var(--text); }
+      .track .disc svg { width: 19px; height: 19px; }
+      .track .words { flex: 1; min-width: 0; }
+      .track .words > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .track b { font-size: 14px; font-weight: 600; line-height: 17px; }
+      .track small { font-size: 12px; line-height: 15px; color: var(--muted); }
+      .track .go { flex: none; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+      .track .go svg { width: 19px; height: 19px; }
+      .track.old b, .track.old .go { color: var(--muted); }
+      .track.old .disc, .track.none .disc { background: var(--surface); color: var(--muted); border-color: var(--muted); }
+      .track.none b { color: var(--muted); }
+      .track.none .go { opacity: .4; }
+      /* Begin and end in the conversation: one quiet line, centred like the day, without its rules. */
+      .hintline { align-self: center; margin: 7px 0 9px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .thread > * { flex-shrink: 0; }
+      .thread.older { justify-content: flex-start; }
+      .line1 .name svg { width: 17px; height: 17px; margin-left: 7px; vertical-align: -2px; color: var(--accent); }
+
+      /* the page "Statistik", as in StatsView.swift */
+      .stats { gap: 16px; padding-top: 4px; }
+      .stats h4 { margin: 0; font-size: 14px; font-weight: 600; }
+      .stats .g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .stats .tile { padding: 8px 12px; border-radius: 12px; background: var(--tile); border: 1px solid var(--tileBorder); font-size: 11px; line-height: 15px; color: var(--muted); }
+      .stats .tile b { display: block; font: 600 22px/27px monospace; color: var(--text); }
+      .stats .tile b em { font: 11px "Liberation Sans", sans-serif; color: var(--muted); }
+      .stats .sect { display: flex; flex-direction: column; gap: 8px; }
+      .stats .bars { display: flex; align-items: flex-end; gap: 7px; height: 118px; }
+      .stats .bars i { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; }
+      .stats .months { display: flex; gap: 7px; margin-top: 3px; text-align: center; }
+      .stats .months span { flex: 1; }
+
+      /* A person on the map: a disc with the initial in the colour of the text, below it name and age. */
+      .who { position: absolute; z-index: 8; width: 0; height: 0; }
+      .who i {
+        position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+        background: var(--text); color: var(--surface); border: 2px solid var(--surface); box-shadow: 0 1px 4px rgba(0,0,0,.4);
+        font-style: normal; font-size: 15px; font-weight: 700;
+      }
+      .who span {
+        position: absolute; top: 20px; left: 0; transform: translateX(-50%); padding: 2px 8px; border-radius: 11px; white-space: nowrap;
+        background: var(--surface); border: 1px solid var(--line); color: var(--text); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
+      }
+      .who span b { font-weight: 700; }
+      .who.above span { top: auto; bottom: 20px; }
+      .who.old i { background: var(--surface); color: var(--muted); border-color: var(--muted); box-shadow: none; }
+      .who.old span { color: var(--muted); }
+      .who.old span b { font-weight: 600; }
+      .who.chosen i { left: -20px; top: -20px; width: 40px; height: 40px; font-size: 18px; border-width: 3px; }
+      .who.chosen span { top: 24px; }
+      .who.chosen.above span { top: auto; bottom: 24px; }
+      .self { position: absolute; z-index: 7; width: 0; height: 0; overflow: visible; }
+      .self svg { position: absolute; left: -50px; top: -50px; width: 100px; height: 100px; }
+
+      /* Choose several: a ring, ticked a filled disc. */
+      .pick { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; }
+      .dark .pick { border-color: var(--muted); }
+      .pick.on { background: var(--accent); border-color: var(--accent) !important; color: var(--onAccent); }
+      .pick svg { width: 15px; height: 15px; stroke-width: 3.2; }
+      .lead { font-size: 13px; line-height: 18px; color: var(--muted); padding: 0 16px; margin-bottom: -8px; }
+      .first { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+      .first .sign { width: 44px; height: 44px; border-radius: 50%; }
+      .first .fct { font-size: 15px; line-height: 19px; }
+      .off-air { opacity: .35; }
+      .mediarow { position: absolute; left: 12px; right: 12px; bottom: 176px; z-index: 10; display: flex; gap: 8px; }
+      .mediarow > div { flex: 1; min-height: 56px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 16px; font-weight: 600; }
+      .side.high { bottom: 244px; align-items: flex-end; }
+      .withpill { display: flex; align-items: center; gap: 8px; }
+      .accpill { font-size: 13px; padding: 6px 10px; border-radius: 20px; }
+      .round.on { color: var(--accent); }
+      .round.on svg { fill: currentColor; }
+      .recline { font-size: 13px; line-height: 17px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+      .recline i { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); }
+      .recfacts { font-size: 17px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .recfacts em { font-style: normal; color: var(--muted); font-weight: 400; }
+      .tilebtn.gone { width: 40px; padding: 0; justify-content: center; color: var(--muted); }
+      .tilebtn.gone svg { width: 20px; height: 20px; opacity: .5; }
+
+      .tilebtn.gone.has { color: var(--text); }
+      .tilebtn.gone.has svg { opacity: 1; }
+
+      /* the comparison of all signs on the map */
+      .strip { position: relative; width: 390px; height: 482px; border-radius: 20px; overflow: hidden; background: var(--m-bg); color: var(--text); padding: 18px 20px; }
+      .strip .l { position: relative; z-index: 2; height: 59px; display: flex; align-items: center; gap: 14px; }
+      .strip .l:nth-child(3) { height: 86px; }
+      .strip .l + .l { border-top: 1px solid var(--line); }
+      .strip .s { position: relative; flex: none; width: 60px; height: 58px; }
+      .strip .s > * { left: 30px; top: 29px; }
+      .strip .t { font-size: 15px; line-height: 19px; }
+      .strip .t small { display: block; font-size: 13px; line-height: 17px; color: var(--muted); }
+      .strip .who span { display: none; }
+      .wp { position: absolute; margin: -12px 0 0 -12px; width: 24px; height: 24px; border-radius: 50%; background: #0b63ce; border: 2px solid #fff; color: #fff; font-size: 12px; line-height: 20px; font-weight: 700; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,.3); z-index: 6; }
+      .wp.stage { border-radius: 6px; background: #1d1d1f; }
+      .spot { position: absolute; margin: -13px 0 0 -13px; width: 26px; height: 26px; border-radius: 50%; background: #b3261e; border: 3px solid #fff; }
+
+      /* ==== Base: its tokens (theme "base") and the rules of its window, copied ==== */
+      .base {
+        --zg-ground:#22302f; --zg-surface:#141d20; --zg-tile:#1b2629; --zg-text:#e8ecea; --zg-muted:#93a39d; --zg-line:#2c3a38;
+        --zg-accent:#7fd1a6; --zg-on-accent:#0b1113; --zg-selected:#21423a; --zg-danger:#ff8a80; --rail:#0b1113;
+        position: relative; display: flex; overflow: hidden; border-radius: 10px; background: var(--zg-surface); color: var(--zg-text); color-scheme: dark;
+        font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; box-shadow: 0 18px 40px rgba(0,0,0,.35);
+      }
+      .base button, .base .input { font: inherit; color: inherit; padding: 6px 10px; border-radius: 12px; min-height: 32px; border: 1px solid var(--zg-line); background: var(--zg-ground); }
+      .base button.primary { background: var(--zg-accent); border-color: var(--zg-accent); color: var(--zg-on-accent); font-weight: 600; }
+      .base button.danger { color: var(--zg-danger); }
+      .base button:disabled { opacity: .45; }
+      .base .ico { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .b-rail { width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; background: var(--rail); }
+      .b-rail > div { position: relative; width: 56px; padding: 6px 2px 5px; display: flex; flex-direction: column; align-items: center; gap: 3px; border-radius: 10px; color: var(--zg-muted); font-size: 10px; line-height: 1.2; }
+      .b-rail > div.on { background: var(--zg-selected); color: var(--zg-accent); }
+      .b-rail > div.bottom { margin-top: auto; }
+      .b-side { width: 340px; flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px; }
+      .b-side h1 { font-size: 20px; font-weight: 650; margin: 2px 2px 4px; }
+      .b-side section { background: var(--zg-tile); border-radius: 14px; padding: 12px; }
+      .b-side h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--zg-muted); margin: 0 0 8px; }
+      .b-side .input { color: var(--zg-muted); margin-bottom: 8px; }
+      .b-side .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+      .b-side .chips button { padding: 3px 8px; font-size: 12px; }
+      .b-side .field { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 0; padding: 0; border: 0; background: none; margin-bottom: 8px; font-size: 14px; }
+      .b-side .field .input { width: 190px; margin: 0; color: var(--zg-text); display: flex; justify-content: space-between; align-items: center; }
+      .b-side .row3 { display: flex; gap: 8px; flex-wrap: wrap; }
+      .b-side .hint { color: var(--zg-muted); margin: 12px 0 0; }
+      .b-map { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+      .b-map > svg.scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .b-menu { position: absolute; top: 10px; left: 10px; width: 280px; background: var(--zg-surface); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.45); padding: 8px 12px; font-weight: 600; }
+      .b-menu::before { content: "▶"; font-size: 10px; margin-right: 8px; }
+      .b-zoom { position: absolute; top: 10px; right: 10px; display: grid; width: 30px; border-radius: 6px; background: #fff; color: #222; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 18px; line-height: 29px; text-align: center; }
+      .b-zoom span + span { border-top: 1px solid #ddd; }
+      .b-initial { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--zg-selected); color: var(--zg-accent); font-size: 14px; font-weight: 700; }
+      .b-chat { display: flex; flex-direction: column; background: var(--zg-ground); }
+      .b-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--zg-line); background: var(--zg-surface); font-size: 16px; font-weight: 700; }
+      .b-head .quiet { margin-left: auto; color: var(--zg-muted); font-size: 13px; font-weight: 400; padding: 6px 10px; }
+      .b-thread { flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+      .b-day { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; color: var(--zg-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+      .b-day::before, .b-day::after { content: ""; flex: 1; border-top: 1px solid var(--zg-line); }
+      .b-item { display: flex; flex-direction: column; max-width: 72%; align-self: flex-start; align-items: flex-start; }
+      .b-item.mine { align-self: flex-end; align-items: flex-end; }
+      .b-bubble { padding: 8px 12px; border: 1px solid transparent; border-radius: 14px 14px 14px 4px; background: var(--zg-surface); }
+      .b-item.mine .b-bubble { border-radius: 14px 14px 4px 14px; background: var(--zg-selected); }
+      .b-meta { margin: 2px 6px 0; color: var(--zg-muted); font-size: 11px; }
+      .b-facts { color: var(--zg-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+      .b-compose { flex: none; padding: 12px 16px; border-top: 1px solid var(--zg-line); background: var(--zg-surface); }
+      .b-compose > div { display: flex; gap: 8px; }
+      .b-compose .input { flex: 1; min-height: 38px; padding: 8px 12px; color: var(--zg-muted); }
+      .b-compose button { min-height: 38px; }
+      .b-compose p { margin: 4px 0 0; color: var(--zg-muted); font-size: 11px; }
+
+      /* ==== NEW in Base ==== */
+      /* In the head beside the name while the other one sends. */
+      .base button.b-track { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 3px 12px 3px 4px; border-radius: 18px; font-size: 13px; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .b-track .disc { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--zg-text); color: var(--zg-surface); border: 2px solid var(--zg-text); }
+      .b-track b { font-weight: 600; }
+      .b-track em { font-style: normal; color: var(--zg-muted); }
+      .base button.b-track.old, .base button.b-track.none { color: var(--zg-muted); opacity: 1; }
+      .b-track:is(.old, .none) .disc { background: none; color: var(--zg-muted); border-color: var(--zg-muted); }
+      .b-track.none > svg { opacity: .4; }
+      .b-note { align-self: center; margin: 6px 0; color: var(--zg-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+      .b-heads { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+      .b-heads p { margin: 6px 0 0; font-size: 13px; color: #3c4741; }
+      .b-heads .base { display: block; border-radius: 10px; box-shadow: none; }
+      .b-heads .b-head { border: 0; }
+      /* A person on the light map of Base: the disc in --zg-surface with a white rim like a waypoint. */
+      .b-who { position: absolute; width: 0; height: 0; }
+      .b-who i { position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--zg-surface); color: var(--zg-text); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); font-style: normal; font-weight: 700; font-size: 14px; }
+      .b-who span { position: absolute; top: 19px; left: 0; transform: translateX(-50%); white-space: nowrap; padding: 1px 8px; border-radius: 11px; background: var(--zg-surface); color: var(--zg-text); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+      .b-who.old i { background: var(--zg-text); color: var(--zg-ground); border-color: var(--zg-muted); box-shadow: none; }
+      .b-who.old span { background: var(--zg-text); color: var(--zg-ground); box-shadow: 0 0 0 1px var(--zg-muted); }
+      .b-who.chosen i { left: -18px; top: -18px; width: 36px; height: 36px; font-size: 16px; border-width: 3px; }
+      .b-pop { position: absolute; min-width: 200px; padding: 4px; border: 1px solid var(--zg-line); border-radius: 12px; background: var(--zg-surface); box-shadow: 0 4px 16px rgba(0,0,0,.45); }
+      .b-pop .what { padding: 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--zg-line); }
+      .b-pop .what b { display: block; }
+      .b-pop .entry { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 12px; background: var(--zg-selected); }
+      .b-pop .entry svg { color: var(--zg-accent); }
+    </style>
+  </head>
+  <body>
+    <header class="intro">
+      <h1>Live-Standort – Mockup</h1>
+      <p>Statischer Entwurf, kein App-Code. Trail: jeder Rahmen einmal hell und einmal dunkel (OLED-Schwarz). Base: nur dunkel.
+        Die Karten sind nur angedeutet, Namen sind Beispiele, Orte erfunden. Schrift in Trail: nicht SF Pro, sondern eine
+        Ersatzschrift – Breiten weichen um einige Prozent ab.</p>
+    </header>
+    <main id="parts"></main>
+
+    <script>
+      // ---------- icons (Lucide shapes, stroke 2, 24 × 24) ----------
+      const I = {
+        bubble: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+        camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+        location: '<polygon points="3 11 22 2 13 21 11 13 3 11"/>',
+        search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+        chevronDown: '<path d="m6 9 6 6 6-6"/>',
+        chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+        pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 1 1 3 3L12 15l-4 1 1-4Z"/>',
+        more: '<circle cx="12" cy="12" r="10"/><circle cx="7.5" cy="12" r=".6"/><circle cx="12" cy="12" r=".6"/><circle cx="16.5" cy="12" r=".6"/>',
+        clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+        alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+      };
+      const icon = (n, extra = '') => `<svg class="i" viewBox="0 0 24 24" ${extra}>${I[n]}</svg>`;
+
+      // ---------- shared pieces ----------
+      const statusBar = () => `
+        <div class="island"></div>
+        <div class="status"><span>18:30</span><span class="icons">
+          <svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+          <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.3-1.4A10.6 10.6 0 0 0 8 .2 10.6 10.6 0 0 0 .5 3.3l1.3 1.4A8.7 8.7 0 0 1 8 2.2Zm0 3.6c1.4 0 2.7.5 3.7 1.4l1.3-1.4A7.3 7.3 0 0 0 8 3.8c-1.9 0-3.7.7-5 2l1.3 1.4c1-.9 2.3-1.4 3.7-1.4ZM8 9.2l2.2-2.3a3.2 3.2 0 0 0-4.4 0Z"/></svg>
+          <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2" fill="currentColor"/><rect x="24.5" y="4.5" width="1.8" height="4" rx="1" fill="currentColor" opacity=".4"/></svg>
+        </span></div>`;
+      const home = () => '<div class="home"></div>';
+
+      const map = () => `
+        <svg class="map" viewBox="0 0 390 844" preserveAspectRatio="none">
+          <rect width="390" height="844" fill="var(--m-bg)"/>
+          <path d="M-10 120 C60 90 140 140 170 210 S120 330 40 340 S-20 260 -10 120Z" fill="var(--m-forest)"/>
+          <path d="M240 380 C300 340 400 360 400 430 L400 610 C340 640 260 600 250 540 S200 420 240 380Z" fill="var(--m-forest)"/>
+          <path d="M20 600 C80 570 150 610 140 680 S60 760 10 740Z" fill="var(--m-forest)"/>
+          <path d="M260 80 C320 60 400 90 400 150 L400 250 C350 260 300 230 280 190 S220 100 260 80Z" fill="var(--m-forest)"/>
+          <ellipse cx="300" cy="300" rx="46" ry="26" fill="var(--m-water)"/>
+          <path d="M300 326 C290 400 200 430 190 520 S230 700 170 860" fill="none" stroke="var(--m-water)" stroke-width="6"/>
+          <g fill="none" stroke="var(--m-contour)" stroke-width="1.2">
+            <path d="M-10 420 C60 400 110 450 170 430 S280 470 400 440"/>
+            <path d="M-10 450 C60 430 110 480 170 460 S280 500 400 470"/>
+            <path d="M-10 480 C70 465 120 510 180 492 S290 530 400 500"/>
+            <path d="M-10 230 C80 250 160 200 240 240 S350 220 400 230"/>
+            <path d="M-10 260 C80 280 160 230 240 270 S350 250 400 260"/>
+            <path d="M-10 700 C90 690 170 720 260 700 S360 720 400 710"/>
+            <path d="M-10 730 C90 720 170 750 260 730 S360 750 400 740"/>
+          </g>
+          <g fill="none" stroke-linecap="round">
+            <path d="M-10 560 C80 540 150 500 210 470 S330 430 400 360" stroke="var(--m-case)" stroke-width="9"/>
+            <path d="M-10 560 C80 540 150 500 210 470 S330 430 400 360" stroke="var(--m-road)" stroke-width="6"/>
+            <path d="M120 -10 C130 120 90 240 150 360 S180 560 120 860" stroke="var(--m-case)" stroke-width="7"/>
+            <path d="M120 -10 C130 120 90 240 150 360 S180 560 120 860" stroke="var(--m-road)" stroke-width="4.5"/>
+            <path d="M210 470 C240 520 300 560 330 640 S360 780 380 860" stroke="var(--m-path)" stroke-width="2" stroke-dasharray="5 4"/>
+            <path d="M150 360 C190 330 230 260 280 190 S330 120 360 60" stroke="var(--m-path)" stroke-width="2" stroke-dasharray="5 4"/>
+          </g>
+          <text x="40" y="200" font-size="12" fill="var(--m-label)" font-style="italic">Eichwald</text>
+          <text x="278" y="304" font-size="11" fill="var(--m-label)" font-style="italic">Weiher</text>
+          <circle cx="205" cy="470" r="9" fill="#fff"/><circle cx="205" cy="470" r="6.5" fill="#2f7de1"/>
+        </svg>`;
+
+      const search = () => `<div class="search panel">${icon('search')}<span>Ort, Straße, PLZ oder Name</span></div>`;
+
+      const collapsedSheet = () => `
+        <div class="sheet" style="top: 678px">
+          <div class="grabber"></div>
+          <div class="summary">
+            <div class="totals">Tippen auf die Karte setzt einen Wegpunkt.</div>
+            <div class="planbar">
+              <span class="tilebtn"><span class="dot"></span>Wandern ${icon('chevronDown')}</span>
+              <span style="flex:1"></span>
+              <span class="tilebtn rec">● Aufzeichnen</span>
+            </div>
+          </div>
+        </div>`;
+
+      // ---------- more icons ----------
+      Object.assign(I, {
+        plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+        photo: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+        photos: '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/>',
+        pin: '<path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+        route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+        tour: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>',
+        file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+        check: '<path d="M20 6 9 17l-5-5"/>',
+        x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        xc: '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="m15 9-6 6M9 9l6 6" stroke="var(--surface)"/>',
+        up: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>',
+        share: '<path d="M12 15V3"/><path d="m8 7 4-4 4 4"/><path d="M7 10H5v11h14V10h-2"/>',
+        box: '<path d="M21 8 12 3 3 8v8l9 5 9-5Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+        cloud: '<path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A7 7 0 1 0 4 15.2"/><path d="m8 17 3 3 5-5"/>',
+        scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M14.8 14.8 20 4M8.1 15.9 12 12"/>',
+        bubbleSend: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M12 16V8"/><path d="m9 11 3-3 3 3"/>',
+      });
+
+      const line = (d, colour, w = 4) => `<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${d}" stroke="var(--surface)" stroke-width="${w + 3}"/><path d="${d}" stroke="${colour}" stroke-width="${w}"/></g>`;
+      // ---------- the conversation ----------
+      const btn = (t, c = '', i = '') => `<span class="btn ${c}">${i ? icon(i) : ''}${t}</span>`;
+      const say = (side, inner, meta, upload = '') => `<div class="msg ${side} att">${inner}</div><div class="meta ${side === 'me' ? 'r' : 'l'}"><span>${meta}</span></div>${upload ? `<div class="meta r up">${icon('up')}<span>${upload}</span></div>` : ''}`;
+      const txt = (t) => `<div class="txt">${t}</div>`;
+      const head = (i, title, facts) => `<div class="head"><span class="sign">${icon(i)}</span><div><div class="ttl">${title}</div><div class="fct">${facts}</div></div></div>`;
+      const st = (t, c = '', i = '') => `<div class="state ${c}">${i ? icon(i) : ''}<span>${t}</span></div>`;
+      const day = (t = 'Heute') => `<div class="day">${t}</div>`;
+      const composer = (text) => `<div class="composer end"><span class="plus">${icon('plus')}</span><div class="field ${text ? 'full' : ''}">${text || 'Nachricht …'}</div><span class="btn p ${text ? '' : 'off'}">Senden</span></div>`;
+      // ---------- pages ----------
+      const page = (left, title, body, bar = '', right = '') => `${under("14:30")}<div class="page g"><div class="grabber"></div>
+          <div class="navbar"><span class="act">${left}</span><span class="t">${title}</span><span class="act done">${right}</span></div>
+          <div class="body">${body}</div>${bar ? `<div class="bar">${bar}</div>` : ''}</div>${home()}`;
+      const grp = (...rows) => `<div class="grp">${rows.map((r) => `<div class="r">${r}</div>`).join('')}</div>`;
+      // ---------- the sheet of the app ----------
+      const summary = () => `<div class="summary"><div class="totals">Tippen auf die Karte setzt einen Wegpunkt.</div><div class="planbar"><span class="tilebtn"><span class="dot" style="background:#c62828"></span>Wandern ${icon('chevronDown')}</span><span style="flex:1"></span><span class="tilebtn rec">● Aufzeichnen</span></div></div>`;
+      const tabs = (on) => `<div class="seg segs">${['Routen', 'Touren', 'Karten', 'Packen', 'Einstellungen'].map((t) => `<div class="${t === on ? 'on' : ''}"><span ${t === 'Einstellungen' ? `style="font-size:${t === on ? 10.2 : 10.6}px"` : ''}>${t}</span></div>`).join('')}</div>`;
+      const routeRow = (n, f) => `<div class="rowitem"><div class="withbadge"><div>${n}<div class="meta2">${f}</div></div>${icon('cloud')}</div></div>`;
+
+      // ---------- new signs ----------
+      Object.assign(I, {
+        live: '<circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/>',
+        noNet: '<path d="m2 2 20 20"/><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.500 4.500 0 0 0 1.300-.2"/><path d="M21.500 16.500A4.500 4.500 0 0 0 17.500 10h-1.800A7 7 0 0 0 10 5.100"/>',
+        mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+        undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/>',
+        clear: '<path d="M10 5a2 2 0 0 0-1.300.500L2.300 11.200a1 1 0 0 0 0 1.500l6.400 5.800A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
+      });
+
+      // ---------- over the map ----------
+      const status = (time = '14:43', net = true) => {
+        const s = statusBar().replace('18:30', time);
+        return net ? s : s.replace(/<svg width="18"/, '<svg class="off-air" width="18"').replace(/<svg width="16"[\s\S]*?<\/svg>/, '');
+      };
+      const plainMap = () => map().replace(/<circle cx="205"[^>]*\/><circle cx="205"[^>]*\/>/, '');
+      const mapWith = (extra) => plainMap().replace('</svg>', extra + '</svg>');
+      // HeadingDot.swift: 18 pt in the accent, rim 3, cone 60 degrees wide and 46 long.
+      const me = (x, y, turn = 35) => `<div class="self" style="left:${x}px;top:${y}px"><svg viewBox="-50 -50 100 100"><path d="M0 0 L-23 -39.8 A46 46 0 0 1 23 -39.800 Z" fill="var(--accent)" opacity=".35" transform="rotate(${turn})"/><circle r="12" fill="#fff"/><circle r="9" fill="var(--accent)"/></svg></div>`;
+      const who = (name, age, x, y, c = '') => `<div class="who ${c}" style="left:${x}px;top:${y}px"><i>${name[0]}</i><span><b>${name}</b> · ${age}</span></div>`;
+      const wp = (n, x, y, c = '') => `<div class="wp ${c}" style="left:${x}px;top:${y}px">${n}</div>`;
+
+      // The bar. One recipient: the time has the second line to itself; several share it with the time.
+      const bar = (name, more, rest) => `<div class="live">${icon('live')}<div class="words"><b>Du sendest deinen Standort an ${name}</b><span class="left">${more ? `<b>${more}</b> · ` : ''}${rest}</span></div><span class="hit"><span class="btn c">Beenden</span></span></div>`;
+      const barOffline = () => `<div class="live offline">${icon('noNet')}<div class="words"><b>Kein Netz – deine letzte Position</b><b>ist 5 min alt</b></div><span class="hit"><span class="btn c">Beenden</span></span></div>`;
+      const BAR = bar('Anna', '', 'noch 47 min');
+
+      const mode = () => `<div class="mode panel"><span class="on">${icon('pin')}Wegpunkte</span><span>${icon('scissors')}Abschnitte</span></div>`;
+      const top_ = (live, below = '') => `<div class="top">${live}${search()}${mode()}${below}</div>`;
+      const column = (badge = '') => `<div class="side"><div class="round panel">${icon('bubble')}${badge ? `<span class="badge">${badge}</span>` : ''}</div><div class="round panel">${icon('camera')}</div><div class="round panel on">${icon('location')}</div></div>`;
+      const onMapScreen = ({ live = '', dots = '', card = '', time, net, extra = '', sheet = collapsedSheet(), side = column() }) =>
+        `${mapWith(extra)}${dots}${status(time, net)}${top_(live, card)}${side}${sheet}${home()}`;
+
+      const recSheet = () => `
+        <div class="sheet" style="top: 678px"><div class="grabber"></div><div class="summary">
+          <div class="totals" style="flex-direction:column;align-items:flex-start;justify-content:center;gap:2px">
+            <div class="recline"><i></i>Wandern · 1:42 h</div>
+            <div class="recfacts">7,30 km <em>·</em> ↑ 412 m <em>·</em> 4,6 km/h</div></div>
+          <div class="planbar"><span class="tilebtn"><span class="dot" style="background:var(--hike)"></span>Wandern ${icon('chevronDown')}</span><span style="flex:1"></span>
+            <span class="tilebtn gone">${icon('undo')}</span><span class="tilebtn gone">${icon('clear')}</span></div></div></div>`;
+      const routeSheet = () => `
+        <div class="sheet" style="top: 678px"><div class="grabber"></div><div class="summary">
+          <div class="totals" style="font-size:17px;font-weight:600;white-space:pre">4,20 km  ·  ↑ 180 m  ·  1:10 h</div>
+          <div class="planbar"><span class="tilebtn"><span class="dot" style="background:var(--hike)"></span>Wandern ${icon('chevronDown')}</span><span style="flex:1"></span>
+            <span class="tilebtn" style="color:var(--accent);font-weight:600">Führen</span><span class="tilebtn gone has">${icon('undo')}</span><span class="tilebtn gone has">${icon('clear')}</span>
+            <span class="tilebtn gone has" style="border-radius:50%;color:var(--rec)"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5" fill="currentColor"/></svg></span></div></div></div>`;
+      const mediaRow = () => `<div class="mediarow">${[['camera', 'Foto'], ['mic', 'Sprachnotiz'], ['pen', 'Text']].map(([i, t]) => `<div class="panel">${icon(i)}${t}</div>`).join('')}</div>`;
+
+      // ---------- pages over the sheet ----------
+      const under = (time) => `${plainMap()}${status(time)}<div class="top">${search()}</div>${collapsedSheet()}<div class="dimmer"></div>`;
+      const talk = (name, thread, { live = '', extra = '', time, text = '', older = false } = {}) => `${under(time)}<div class="page"><div class="grabber"></div>
+          <div class="navbar"><span class="act">${icon('chevronLeft', 'style="width:24px;height:24px;margin-left:-8px"')}Nachrichten</span><span class="t">${name}</span><span class="act">${icon('more', 'style="width:26px;height:26px"')}</span></div>
+          ${live}<div class="thread ${older ? 'older' : ''}">${thread}</div>${composer(text)}</div>${extra}${home()}`;
+      const word = (side, t, time) => `<div class="msg ${side}">${t}</div><div class="meta ${side === 'me' ? 'r' : 'l'}">${time}</div>`;
+      // Fixed under the title line of a conversation while the other one sends.
+      const track = (age, until, c = '') => `<div class="track ${c}"><span class="disc">${icon('live')}</span><span class="words"><b>${age ? `Live-Standort · ${age}` : 'Live-Standort'}</b><small>${until}</small></span><span class="go">${icon('mapicon')}Auf Karte</span></div>`;
+      const note = (t) => `<div class="hintline">${t}</div>`;
+      const chatRow = (n, time, text, unread = 0, sends = false) => `<div class="conv ${unread ? 'unread' : ''}"><div class="avatar">${n[0]}</div><div class="convtext"><div class="line1"><span class="name">${n}${sends ? icon('live') : ''}</span><span class="time">${time}</span></div><div class="line2"><span class="prev">${text}</span>${unread ? `<span class="badge">${unread}</span>` : ''}</div></div></div>`;
+      const list = (rows, { live = '', first = '' } = {}) => `${under()}<div class="page"><div class="grabber"></div>
+          <div class="navbar"><span class="act">${icon('pen')}Neue Nachricht</span><span class="act done">Fertig</span></div>
+          ${live}<div class="largetitle">Nachrichten</div>${first}${rows}</div>${home()}`;
+      const FIRST = `<div class="first"><span class="sign">${icon('live')}</span><div><div class="ttl">Live-Standort</div><div class="fct">An einen oder mehrere Kontakte senden</div></div></div>`;
+
+      const contact = (n, on) => `<span class="avatar">${n[0]}</span><span class="grow">${n}</span><span class="pick ${on ? 'on' : ''}">${on ? icon('check') : ''}</span>`;
+      const lasts = (t, on) => `<span class="grow">${t}</span>${on ? icon('check').replace('class="i"', 'class="i tick"') : ''}`;
+      const startPage = (ticked, can) => page('Abbrechen', 'Live-Standort senden',
+        `<div class="lead">An wen?</div>${grp(...['Anna', 'Jonas', 'Kim'].map((n) => contact(n, ticked.includes(n))))}
+         <div class="lead">Wie lange?</div>${grp(lasts('1 Stunde', true), lasts('4 Stunden'), lasts('Bis ich ausschalte'))}`,
+        `<div class="note">Dein iPhone ortet dich auch weiter, wenn es gesperrt ist, und braucht dann mehr Akku.</div>${btn('Senden', can ? 'p w' : 'p w off')}`)
+        .replace('18:30', '14:30');
+
+      const statsPage = () => {
+        const tile = (l, v, u, ...n) => `<div class="tile">${l}<b>${v} <em>${u}</em></b>${n.join('<br>')}</div>`;
+        const seg = (on, ...t) => `<div class="seg" style="flex:1">${t.map((x) => `<div class="${x === on ? 'on' : ''}"><span>${x}</span></div>`).join('')}</div>`;
+        return `${under()}<div class="page g"><div class="grabber"></div><div class="navbar"><span class="act"></span><span class="t">Statistik</span><span class="act done">Fertig</span></div>${BAR}
+          <div class="body stats"><div style="display:flex;gap:8px;align-items:center">${seg('2026', '4 Wochen', '2026', 'Gesamt')}${btn('‹', 'c')}${btn('›', 'c off')}</div>
+            <div class="g">${tile('Distanz', '412', 'km', '2025: 368 km')}${tile('Aufstieg', '14.820', 'm', 'Abstieg 14.790 m', '2025: 11.300 m')}${tile('In Bewegung', '96:20', 'h', 'Pausen 21:05 h', '2025: 84:10 h')}${tile('Touren', '41', '', '2025: 35')}</div>
+            <div class="sect"><h4>Aktivität</h4>${seg('Distanz', 'Distanz', 'Aufstieg', 'Zeit')}<div class="tile" style="padding:12px"><div class="bars">${[18, 26, 35, 52, 70, 88, 100, 92, 74, 48, 30, 14].map((h) => `<i style="height:${h}%"></i>`).join('')}</div><div class="months">${[...'JFMAMJJASOND'].map((m) => `<span>${m}</span>`).join('')}</div></div></div>
+            <div class="sect"><h4>Sportarten</h4><div><b style="font-size:14px;font-weight:600">Wandern</b><div style="height:6px;border-radius:3px;background:var(--accent);margin:5px 0"></div><span class="fct">268 km · 11.940 m · 26 Touren</span></div></div></div></div>${home()}`;
+      };
+
+      const personCard = () => `<div class="over panel"><div style="display:flex;justify-content:space-between;align-items:center"><span class="headline">Kim · vor 4 min</span><span style="color:var(--muted);display:flex;width:44px;height:32px;align-items:center;justify-content:flex-end">${icon('xc')}</span></div>
+          <div class="sub">± 12 m · bis 15:30 · 1,24 km Luftlinie</div><div class="flow">${btn('Route hierher')}${btn('Hierher führen', 'p')}</div></div>`;
+
+      const recent = word('them', 'Fahrt ihr heute noch los?', '14:21') + word('me', 'Ja, ich bin gerade losgelaufen.', '14:28');
+      const routeLine = line('M70 650 C110 600 100 540 170 520 S255 470 262 380', 'var(--hike)', 4.5);
+
+      // ---------- the comparison ----------
+      const strip = (look) => {
+        const r = (s, t, small) => `<div class="l"><div class="s">${s}</div><div class="t">${t}<small>${small}</small></div></div>`;
+        return `<div class="strip ${look}">
+          ${r(who('Kim', '', 30, 29), '<b>Andere, frisch</b>', 'Anfangsbuchstabe, darunter Name und Alter')}
+          ${r(who('Jonas', '', 30, 29, 'old'), '<b>Andere, ab 5 min</b>', 'blasser: nur noch Rand und grauer Buchstabe')}
+          ${r(me(30, 44, 0), 'Du selbst', 'grün, mit Blickrichtung')}
+          ${r(`<div class="spot"></div>`, 'Suchtreffer', 'rot')}
+          ${r(wp(2, 30, 29), 'Wegpunkt', 'blau, mit Zahl')}
+          ${r(wp(3, 30, 29, 'stage'), 'Etappenende', 'schwarzes Quadrat, mit Zahl')}
+          ${r(`<svg class="pinmark" style="left:30px;top:54px;" viewBox="0 0 40 52"><path d="M20 51C17 41 3 34 3 19a17 17 0 0 1 34 0c0 15-14 22-17 32Z" fill="currentColor" stroke="var(--surface)" stroke-width="2"/><circle cx="20" cy="19" r="6" fill="var(--surface)"/></svg>`, 'Gesendeter Punkt', 'Nadel, nur in der Ansicht aus einem Gespräch')}
+        </div>`;
+      };
+
+      // ---------- Base ----------
+      const ico = (n, w = 18) => `<svg class="ico" width="${w}" height="${w}" viewBox="0 0 24 24">${I[n]}</svg>`;
+      Object.assign(I, {
+        stats: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+        gear: '<path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M8 10h8"/><path d="M8 18h8"/><path d="M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
+        mapicon: '<path d="M14.100 5.600a2 2 0 0 0 1.800 0L19.500 3.700A1 1 0 0 1 21 4.600v12.800a1 1 0 0 1-.6.9l-4.600 2.300a2 2 0 0 1-1.800 0l-4.200-2.100a2 2 0 0 0-1.800 0L4.400 20.300A1 1 0 0 1 3 19.400V6.600a1 1 0 0 1 .6-.9l4.600-2.300a2 2 0 0 1 1.800 0z"/><path d="M15 5.800v15"/><path d="M9 3.200v15"/>',
+        settings: '<circle cx="12" cy="12" r="3"/><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.700l-.4.300a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.700.7l-.2.4a2 2 0 0 0 .7 2.700l.2.1a2 2 0 0 1 1 1.700v.5a2 2 0 0 1-1 1.800l-.2.1a2 2 0 0 0-.7 2.700l.2.4a2 2 0 0 0 2.700.7l.2-.1a2 2 0 0 1 2 0l.4.300a2 2 0 0 1 1 1.700v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.700l.4-.300a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.700-.7l.2-.4a2 2 0 0 0-.7-2.700l-.2-.1a2 2 0 0 1-1-1.800v-.5a2 2 0 0 1 1-1.700l.2-.1a2 2 0 0 0 .7-2.700l-.2-.4a2 2 0 0 0-2.700-.7l-.2.1a2 2 0 0 1-2 0l-.4-.300a2 2 0 0 1-1-1.700V4a2 2 0 0 0-2-2z"/>',
+        account: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+      });
+      const baseScene = `<svg class="scene" viewBox="0 0 836 640" preserveAspectRatio="xMidYMid slice">
+        <rect x="-400" y="-400" width="1700" height="1500" fill="#f1efe4"/>
+        <path d="M-400-400H420C400 60 330 120 250 170S90 260-400 250Z" fill="#cfe0c0"/>
+        <path d="M480 640c10-90 80-130 170-120s190-40 650-60v640H470Z" fill="#cfe0c0"/>
+        <path d="M600 250c50-40 110-30 190-10s200 10 510 0v120c-260 10-420 30-520-10s-210-70-180-100Z" fill="#dbe7cd"/>
+        <g fill="none" stroke="#c9b48e" stroke-width="1.200"><path d="M430 210c30-60 120-90 190-50s30 100-40 120-180-10-150-70Z"/><path d="M460 206c30-40 90-60 130-34s20 70-30 84-120-12-100-50Z"/><path d="M500 196c16-22 50-32 70-16s10 38-16 44-66-6-54-28Z"/><path d="M380 230c20-100 170-160 280-100s60 180-60 210-250-10-220-110Z"/><path d="M330 250C350 100 560 10 720 90s80 250-90 290-320-10-300-130Z"/><path d="M60 120c50-60 150-70 190-20s-20 90-90 100-140-30-100-80Z"/><path d="M100 124c30-34 90-40 112-10s-10 50-50 56-90-16-62-46Z"/></g>
+        <path d="M-400 520c460-10 520 20 640-10s60-60 180-70 220 90 880 60" fill="none" stroke="#8fc3de" stroke-width="7"/>
+        <path d="M30 560c40-24 130-20 150 10s-30 50-90 48-96-38-60-58Z" fill="#a9d3e6"/>
+        <path d="M-400 500c500 0 520 4 630-20s60-60 190-64 300 70 880 46" fill="none" stroke="#d9a441" stroke-width="8"/><path d="M-400 500c500 0 520 4 630-20s60-60 190-64 300 70 880 46" fill="none" stroke="#fbe3a2" stroke-width="5"/>
+        <path d="M250 474c-20-80 60-100 90-160s-10-120 40-200M420 414c60-30 120-60 210-60s110-30 190-90" fill="none" stroke="#8a7a5c" stroke-width="1.600" stroke-dasharray="6 4"/>
+        <g fill="#d8cdbb"><path d="M236 458h14v10h-14zM256 452h12v12h-12zM274 462h14v9h-14zM242 486h12v10h-12zM262 484h16v10h-16zM292 450h12v10h-12zM700 440h12v10h-12zM718 446h12v10h-12z"/></g>
+        <g font-family="system-ui, sans-serif" fill="#3d4640" stroke="#f1efe4" stroke-width="3" paint-order="stroke" text-anchor="middle"><text x="268" y="520" font-size="15" font-weight="600">Dorf</text><text x="562" y="140" font-size="13">▲ Hoher Stein</text><text x="156" y="112" font-size="13">▲ Kuppe</text><text x="712" y="476" font-size="13">Alm</text><text x="104" y="596" font-size="12" fill="#2f6f8f">See</text></g>
+      </svg>`;
+      const rail = () => `<nav class="b-rail">${[['route', 'Planen', 'on'], ['tour', 'Touren'], ['stats', 'Statistik'], ['gear', 'Packen'], ['bubble', 'Nachr.'], ['mapicon', 'Karten'], ['settings', 'Einstell.', 'bottom'], ['account', 'Lena']].map(([i, t, c = '']) => `<div class="${c}">${ico(i, 20)}${t}</div>`).join('')}</nav>`;
+      const bWho = (n, age, x, y, c = '') => `<div class="b-who ${c}" style="left:${x}px;top:${y}px"><i>${n[0]}</i><span><b>${n}</b> · ${age}</span></div>`;
+      const baseWindow = () => `<div class="base" style="width:1160px;height:700px">${rail()}<aside class="b-side"><h1>Planen</h1>
+          <section><div class="input">Ort, Straße, PLZ oder Name</div><div class="chips">${['Unterkunft', 'Essen', 'Lebensmittel', 'Apotheke', 'Tankstelle', 'Camping', 'Parken', 'Laden', 'Sehenswertes'].map((t) => `<button>${t}</button>`).join('')}</div></section>
+          <section><h2>Route planen</h2><div class="field"><span>Profil</span><span class="input">Wandern ${ico('chevronDown', 14)}</span></div>
+            <div class="row3"><button class="primary">Wegpunkte setzen</button><button disabled>Letzten entfernen</button><button class="danger" disabled>Verwerfen</button></div>
+            <p class="hint">„Wegpunkte setzen“ drücken und in die Karte klicken.</p></section></aside>
+          <div class="b-map">${baseScene}<div class="b-menu">Kartenansicht</div><div class="b-zoom"><span>+</span><span>−</span></div>
+            ${bWho('Jonas', 'vor 12 min', 586, 490, 'old')}${bWho('Kim', 'vor 2 min', 300, 330, 'chosen')}
+            <div class="b-pop" style="left:200px;top:376px"><div class="what"><b>Kim · vor 2 min</b><span class="b-facts">± 12 m · bis 15:30</span></div><div class="entry">${ico('route')}Route hierher</div></div></div></div>`;
+      const bItem = (side, inner, time) => `<div class="b-item ${side}"><div class="b-bubble">${inner}</div><div class="b-meta">${time}</div></div>`;
+      const bNote = (t) => `<div class="b-note">${t}</div>`;
+      const bTrack = (age, until, c = '') => `<button class="b-track ${c}" ${c === 'none' ? 'disabled' : ''}><span class="disc">${ico('live', 17)}</span><span><b>Live-Standort${age ? ` · ${age}` : ''}</b> <em>· ${until}</em></span>${ico('mapicon', 17)}</button>`;
+      const bHead = (button = '') => `<header class="b-head"><span class="b-initial">K</span>Kim${button}<span class="quiet">Unterhaltung leeren</span></header>`;
+      const baseChat = () => `<div class="base b-chat" style="width:640px;height:700px">${bHead(bTrack('vor 2 min', 'bis 15:30'))}
+          <div class="b-thread"><div class="b-day">Gestern</div>
+            ${bNote('Kim sendet den Live-Standort · 17:02')}${bItem('', 'Ich bin zu Hause.', '17:38')}${bNote('Live-Standort beendet · 17:40')}
+            <div class="b-day">Heute</div>
+            ${bNote('Du sendest deinen Live-Standort · 14:25')}${bItem('mine', 'Ich bin schon unterwegs.', '14:26')}
+            ${bNote('Kim sendet den Live-Standort · 14:30')}${bItem('', 'Bin gleich am Parkplatz.', '14:41')}</div>
+          <footer class="b-compose"><div><button style="width:38px;padding:0;display:grid;place-items:center">${ico('plus')}</button><span class="input">Nachricht …</span><button class="primary" disabled>Senden</button></div><p>Enter sendet, Umschalt+Enter beginnt eine neue Zeile.</p></footer></div>`;
+      const baseHeads = () => `<div class="b-heads">${[['Noch keine Position: gesperrt', bTrack('', 'Noch keine Position', 'none')], ['Älter als 5 min: blasser', bTrack('vor 12 min', 'bis 15:30', 'old')], ['Kim sendet nicht: nichts', '']].map(([t, b]) => `<p>${t}</p><div class="base">${bHead(b)}</div>`).join('')}</div>`;
+
+      // ---------- the frames ----------
+      const MENU = `<div class="menu" style="bottom:110px">${[['Kamera', 'camera'], ['Bilder …', 'photos'], ['Mein Standort', 'location'], ['Live-Standort', 'live'], ['Punkt von der Karte', 'pin'], ['Tour …', 'tour'], ['Route …', 'route']].map(([t, i]) => `<div>${t}${icon(i)}</div>`).join('')}</div>`;
+      const ROWS = chatRow('Anna', '14:28', 'Du: Ja, ich bin gerade losgelaufen.') + chatRow('Kim', '13:05', 'Passt, bis später') + chatRow('Jonas', 'Gestern', 'Du: Tour');
+      const KIM = day() + word('them', 'Ich gehe jetzt los.', '14:29') + note('Kim sendet den Live-Standort · 14:30') + word('me', 'Super, ich schaue ab und zu auf die Karte.', '14:33') + word('them', 'Bin gleich am Parkplatz.', '14:41');
+      const OLDER = `<div style="margin-top:-14px"></div>` + word('them', 'Nimmst du die Stöcke mit?', '08:12') + word('me', 'Ja, und die Regenjacke.', '08:15') + word('them', 'Gut, dann bis um neun am Parkplatz.', '08:16') + note('Du sendest deinen Live-Standort · 08:40') + word('them', 'Ich sehe dich, noch zehn Minuten.', '08:47') + note('Live-Standort beendet · 08:58')
+        + day('12.12.2026') + word('me', 'Meine Beine sind noch müde von gestern.', '10:20') + word('them', 'Meine auch! War aber richtig schön.', '10:31') + word('me', 'Nächstes Wochenende wieder?', '10:32') + word('them', 'Gern, wenn das Wetter hält.', '10:40') + word('me', 'Dann schauen wir am Freitag noch mal.', '10:41');
+      const push = (h) => `<div style="height:${h}px;flex:none"></div>`;
+
+      const parts = [
+        ['a', 'a · Trail: Einstieg (gewählt: Vorschlag B)', 'Entschieden: beide Wege gibt es, im „+“ eines Gesprächs und oben in „Nachrichten“. Kein weiterer Reiter im Blatt.', [
+          ['Im „+“ des Gesprächs', 'Neuer Eintrag unter „Mein Standort“. Weitere Empfänger hakt man im Blatt danach an (Abschnitt b).', () => talk('Anna', day() + recent + push(352), { extra: MENU, time: '14:30' }), 'Vorschlag B'],
+          ['Oben in „Nachrichten“', 'Ein Weg ohne Umweg über ein Gespräch. Solange du sendest, steht statt des Eintrags die Leiste da.', () => list(ROWS, { first: FIRST }).replace('14:43', '14:30'), 'Vorschlag B'],
+        ]],
+        ['b', 'b · Trail: Blatt „Live-Standort senden“', 'An wen und wie lange. „Senden“ beginnt sofort, ohne Rückfrage.', [
+          ['Aus dem Gespräch mit Anna', 'Anna ist schon angehakt, 1 Stunde ist voreingestellt.', () => startPage(['Anna'], true)],
+          ['Aus der Liste „Nachrichten“', 'Niemand ist angehakt; „Senden“ ist gesperrt, bis jemand gewählt ist.', () => startPage([], false)],
+        ]],
+        ['c', 'c · Trail: die Leiste, solange du sendest', 'Immer dieselbe Leiste, 46 pt hoch, ganz oben. Über der Karte steht sie vor der Suche: So schieben Suchtreffer und Karten sie nie weg.', [
+          ['Über der Karte, ein Empfänger', 'Zweite Zeile: wie lange noch.', () => onMapScreen({ live: BAR, dots: me(205, 470) })],
+          ['Über der Karte, mehrere Empfänger, ohne Ende', 'Die Leiste bleibt zweizeilig: „und 2 weitere“ rückt in die zweite Zeile vor die Dauer.', () => onMapScreen({ live: bar('Anna', 'und 2 weitere', 'bis du ausschaltest'), dots: me(205, 470) })],
+          ['Ganz hochgezogenes Blatt', 'Das Blatt verdeckt die Karte, also trägt es die Leiste selbst.', () => `${plainMap()}${status()}<div class="sheet" style="top:64px"><div class="grabber"></div>${BAR}${summary()}${tabs('Routen')}<div class="rows">${routeRow('Feierabendrunde', 'Longboard · 9,61 km · ↑ 70 m')}${routeRow('Runde um den Weiher', 'Wandern · 8,40 km · ↑ 210 m')}${routeRow('Gratweg zur Hütte', 'Wandern · 14,10 km · ↑ 860 m')}</div></div>${home()}`],
+          ['In den Nachrichten', 'Unter der Titelzeile, in der Liste und in jedem Gespräch (siehe e).', () => list(chatRow('Anna', '14:30', 'Du: 📍 Live-Standort') + chatRow('Kim', '13:05', 'Passt, bis später') + chatRow('Jonas', 'Gestern', 'Du: Tour'), { live: BAR })],
+          ['Neben einer laufenden Aufzeichnung', 'Oben die Leiste, unten wie gewohnt „Foto“, „Sprachnotiz“ und „Text“. „Beenden“ beendet hier nur den Live-Standort, nicht die Aufzeichnung.', () => onMapScreen({ live: BAR, dots: me(205, 470), sheet: recSheet(), extra: line('M70 650 C110 600 100 540 170 520 S190 480 205 470', 'var(--rec)', 4),
+            side: `<div class="side high"><div class="round panel">${icon('bubble')}</div><div class="withpill"><span class="accpill panel">± 6 m</span><div class="round panel on">${icon('location')}</div></div></div>${mediaRow()}` })],
+          ['Ohne Netz', 'Rot umrandet; das Senden geht von selbst weiter, sobald wieder Netz da ist. „Beenden“ geht auch ohne Netz.', () => onMapScreen({ live: barOffline(), dots: me(205, 470), net: false })],
+          ['Auf einer ganzen Seite (Statistik)', 'Auch Seiten, die alles verdecken, tragen die Leiste unter ihrer Titelzeile.', () => statsPage()],
+        ]],
+        ['d', 'd · Trail: andere auf der Karte', 'Farbe: Andere bekommen die Textfarbe der App (dunkel auf der hellen, weiß auf der dunklen Karte), weil Grün schon du selbst bist, Rot Suchtreffer und Blau Wegpunkte – und weil sie sich am stärksten von der Karte abhebt.', [
+          ['Kim frisch, Jonas älter als 5 min', 'Unter jedem Punkt stehen Name und Alter. Dazu deine geplante Route mit blauen Wegpunkten und, grün, du selbst.', () => onMapScreen({ dots: wp(1, 70, 650) + wp(2, 262, 380) + me(172, 519, 60) + who('Kim', 'vor 1 min', 112, 372) + who('Jonas', 'vor 12 min', 258, 592, 'old'), extra: routeLine, sheet: routeSheet() })],
+          ['Kim angetippt', 'Der Punkt wird größer, oben steht die vorhandene Karte eines Punkts mit Kims Namen.', () => onMapScreen({ dots: me(250, 600, -40) + who('Kim', 'vor 4 min', 150, 470, 'chosen'), card: personCard() })],
+          ['Zwei dicht beieinander', 'Beim nördlicheren Punkt wandert das Schild nach oben: Beide Namen bleiben lesbar, auch wenn sich die Punkte berühren.', () => onMapScreen({ dots: me(250, 600, -40) + who('Jonas', 'gerade eben', 162, 446, 'above') + who('Kim', 'vor 2 min', 180, 470) })],
+          ['Zum Vergleich: alle Zeichen auf der Karte', 'Form, Buchstabe und Farbe zusammen unterscheiden sie; niemand muss sich auf die Farbe allein verlassen.', null],
+        ]],
+        ['e', 'e · Trail: im Gespräch', 'Solange Kim sendet, steht unter dem Namen ein fester Knopf, der beim Blättern stehen bleibt; ein Tipp zeigt Kim auf der Karte. Er ist grau und rund, deine eigene Leiste grün und eckig.', [
+          ['Kim sendet', 'Alter der Position, darunter das Ende. Der Beginn steht im Verlauf nur als leise Zeile.', () => talk('Kim', KIM, { live: track('vor 1 min', 'bis 15:30') })],
+          ['Weit nach oben geblättert', 'Älterer Teil des Gesprächs: Der Knopf steht noch da.', () => talk('Kim', OLDER, { live: track('vor 1 min', 'bis 15:30'), older: true })],
+          ['Noch keine Position', 'Kim hat gerade begonnen. Der Knopf ist gesperrt, bis die erste Position da ist.', () => talk('Kim', word('them', 'Ich gehe jetzt los.', '14:29') + note('Kim sendet den Live-Standort · 14:30'), { live: track('', 'Noch keine Position', 'none'), time: '14:30' })],
+          ['Letzte Position älter als 5 min', 'Blasser wie der Punkt auf der Karte, aber weiter antippbar. Hier ohne Ende: „bis zum Ausschalten“.', () => talk('Kim', KIM, { live: track('vor 12 min', 'bis zum Ausschalten', 'old') })],
+          ['Ihr sendet beide', 'Oben deine Leiste wie überall, darunter Kims Knopf.', () => talk('Kim', KIM + note('Du sendest deinen Live-Standort · 14:42'), { live: bar('Kim', '', 'noch 59 min') + track('vor 1 min', 'bis 15:30') })],
+          ['Niemand sendet mehr', 'Der Knopf ist weg, das Gespräch sieht aus wie heute. Beginn und Ende bleiben als leise Zeilen.', () => talk('Kim', word('them', 'Ich gehe jetzt los.', '14:29') + note('Kim sendet den Live-Standort · 14:30') + word('them', 'Bin gleich am Parkplatz.', '14:41') + note('Live-Standort beendet · 15:12') + word('me', 'Schön, dass du da bist!', '15:14'), { time: '15:20' })],
+          ['Liste „Nachrichten“', 'Das kleine Zeichen neben dem Namen heißt: Kim sendet gerade. Die Vorschau bleibt „📍 Live-Standort“.', () => list(FIRST + chatRow('Kim', '14:30', '📍 Live-Standort', 1, true) + chatRow('Anna', '13:40', 'Passt, bis später') + chatRow('Jonas', 'Gestern', 'Du: 📍 Live-Standort'))],
+        ]],
+      ];
+
+      const main = document.getElementById('parts');
+      const add = (id, title, why, inner) => {
+        const sec = document.createElement('section');
+        sec.className = 'part';
+        sec.id = 'part-' + id;
+        sec.innerHTML = `<h2>${title}</h2><p>${why}</p><div class="frames">${inner}</div>`;
+        main.appendChild(sec);
+      };
+      const two = (one, look) => look.map(([c, t]) => `<figure>${one(c)}<figcaption>${t}</figcaption></figure>`).join('');
+      const LOOKS = [['light', 'Hell'], ['dark', 'Dunkel']];
+      for (const [id, title, why, frames] of parts) {
+        add(id, title, why, frames.map(([t, w, draw, tag]) => `<div class="frame"><h3>${tag ? `<span class="tag">${tag}</span>` : ''}${t}</h3><p>${w}</p><div class="pair">${two((c) => (draw ? `<div class="phone ${c}">${draw()}</div>` : strip(c)), LOOKS)}</div></div>`).join(''));
+      }
+      add('f', 'f · Base: Karte und Gespräch', 'Base zeigt andere nur an; gesendet wird allein aus Trail. Die Karte ist in Base immer hell, deshalb ist ein frischer Punkt dunkel mit weißem Rand und ein alter blass.',
+        `<div class="frame" style="width:1160px"><h3>Auf der Karte</h3><p>Kim ist angeklickt: kleines Menü mit Genauigkeit, Ende und „Route hierher“. Jonas ist älter als 5 min.</p>${baseWindow()}</div>
+         <div class="frame" style="width:640px"><h3>Im Gespräch</h3><p>Fester Knopf neben dem Namen, solange Kim sendet; ein Klick zeigt Kim auf der Karte. Beginn und Ende sind leise Zeilen.</p>${baseChat()}${baseHeads()}</div>`);
+      document.querySelector('#part-f .frames').style.gap = '36px 40px';
+
+      // For the pictures: "live-location.html#c" shows this section only.
+      const only = document.getElementById('part-' + location.hash.slice(1));
+      if (only) { document.body.classList.add('single'); only.classList.add('show'); }
+    </script>
+  </body>
+</html>

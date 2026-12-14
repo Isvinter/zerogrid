@@ -128,10 +128,13 @@ Swift-Pfade ohne Vorsatz liegen unter `apps/trail/ZeroGridTrail/`, Tests unter `
   - Befehle `live_positions`, `live_watch(on)`; Ereignis `live:positions`. Base fragt, solange ein Konto angemeldet und das Fenster sichtbar ist (`visibilitychange`).
   - `live-logic.ts`: `ageText(atMs, now): string` („gerade eben“ unter 1 min, „vor 4 min“, „vor 1 h 5 min“), `stale(atMs, now): boolean` (ab 5 min, der Punkt wird blasser). Das Alter läuft alle 10 s weiter, auch ohne neue Antwort.
   - `MapView.setLive(people)`: benannte Punkte (`data-live="<id>"`), über Touren und Route. Klick öffnet ein kleines Menü mit „± 12 m“, „bis 15:30“ und „Route hierher“ (`routeToPoint`).
-  - Karte im Gespräch: „Live-Standort“, „bis 15:30“ bzw. „bis zum Ausschalten“; läuft er, bei fremden „Auf Karte“ (gesperrt mit „Noch keine Position“, solange keine da ist); sonst „Beendet“. Ende-Nachricht: „Live-Standort beendet“. Vorschau: „📍 Live-Standort“.
+  - Im Gespräch **keine Karte**, sondern (Entscheidung am Mockup, siehe unten):
+    - Ein fester Knopf am Namen, der nicht mitscrollt, solange der andere sendet (eine Position ist da oder sein letzter Beginn ist `running`): „Live-Standort · vor 2 min“ und „bis 15:30“ bzw. „bis zum Ausschalten“; Klick zeigt ihn auf der Karte. Noch ohne Position: gesperrt, „Noch keine Position“. Ab 5 min blasser. Sendet er nicht: kein Knopf.
+    - Beginn und Ende als leise, mittige Zeile ohne Knopf: „Kim: Live-Standort gestartet · 14:30, bis 15:30“ (ohne Ende: „… · 14:30, bis zum Ausschalten“), „Kim: Live-Standort beendet · 15:12“; eigene mit „Du:“.
+    - Liste: Vorschau „📍 Live-Standort“ (Beginn) und „Live-Standort beendet“; ein kleines Zeichen neben dem Namen, solange jemand sendet.
 
 - [ ] **Step 1: Mockup und Halt.** `design/mockups/live-location.html` mit den Tokens, hell und dunkel: (a) Trail, Einstieg, zwei Vorschläge: im „+“ des Gesprächs, dazu oben in der Liste „Nachrichten“; (b) Trail, Blatt „Live-Standort senden“ mit Empfängern und Dauer; (c) Trail, die dauerhafte Anzeige mit „Beenden“ über der Karte, bei ganz hochgezogenem Blatt, in den Nachrichten und neben einer laufenden Aufzeichnung, dazu „ohne Netz“; (d) Trail, Punkte anderer auf der Karte, frisch und alt, mit Karte „Route hierher“; (e) Karten im Gespräch; (f) Base, Karte und Gespräch. Bilder mit headless Chromium erzeugen. **Anhalten und dem Nutzer zeigen**; erst nach seinem Okay weiter. Änderungswünsche zuerst im Mockup.
-- [ ] **Step 2: Tests schreiben:** `live-logic.test.mjs` (Grenzen 59 s, 60 s, 59 min, 60 min, 65 min; Uhr in der Zukunft → „gerade eben“; `stale` bei 4:59 und 5:00), `messages-logic.test.mjs` (Vorschau). Selbsttest `OUTDOOR_SELFTEST_MESSAGES` mit echten Mausereignissen: Ben (zweites Gerät) beginnt → Nachricht und Punkt erscheinen; „Auf Karte“; Klick auf den Punkt bietet „Route hierher“; Ben endet → Punkt weg, Karte „Beendet“; Abmelden bei laufendem Punkt → weg.
+- [ ] **Step 2: Tests schreiben:** `live-logic.test.mjs` (Grenzen 59 s, 60 s, 59 min, 60 min, 65 min; Uhr in der Zukunft → „gerade eben“; `stale` bei 4:59 und 5:00), `messages-logic.test.mjs` (Vorschau). Selbsttest `OUTDOOR_SELFTEST_MESSAGES` mit echten Mausereignissen: Ben (zweites Gerät) beginnt → Nachricht und Punkt erscheinen; Knopf am Namen; Klick auf den Punkt bietet „Route hierher“; Ben endet → Punkt und Knopf am Namen weg, Zeile „Live-Standort beendet“; der Knopf bleibt beim Scrollen stehen; Abmelden bei laufendem Punkt → weg.
 - [ ] **Step 3: Umsetzen.**
 - [ ] **Step 4:** `node --test apps/base/ui/tests/*.test.mjs`, `pnpm typecheck`, `pnpm build`, `cargo test -p zerogrid-base`, der Selbsttest, clippy, fmt grün.
 - [ ] **Step 5: Commit** „Show live positions in Base“ (das Mockup als eigener Commit davor).
@@ -165,13 +168,14 @@ Swift-Pfade ohne Vorsatz liegen unter `apps/trail/ZeroGridTrail/`, Tests unter `
 - Consumes: Aufgabe 5, das freigegebene Mockup aus Aufgabe 4 (es geht bei Ort und Aussehen vor).
 - Produces (Kennungen fest):
   - `LiveStartSheet` (`live-start`): Kontakte zum Ankreuzen (`live-contact-N`; aus einem Gespräch ist sein Gegenüber gewählt), Dauer (`live-hour`, `live-four-hours`, `live-until-off`; 1 h voreingestellt), „Senden“ (`live-go`, gesperrt ohne Empfänger und während `starting`). Einstiege wie im Mockup entschieden (`messages-plus-live`).
-  - `LiveBar` (`live-bar`, „Beenden“ `live-stop`, ohne Rückfrage): **immer** sichtbar, solange gesendet wird: über der Karte, im ganz hochgezogenen Blatt und in den Nachrichten.
+  - `LiveBar` (`live-bar`, „Beenden“ `live-stop`, ohne Rückfrage): **immer** sichtbar, solange gesendet wird: über der Karte, im ganz hochgezogenen Blatt und in den Nachrichten, außerdem unter der Titelzeile von Statistik, Packliste und Kartenseite eines Anhangs (nicht in der Kamera).
   - `LiveOverlay`: benannte Punkte als Annotationen ohne eigene Gesten; `hit(at:) -> LivePositionInfo?` wird in `plan.onMapTap` nach den Suchtreffern gefragt. Ein Treffer öffnet die vorhandene Karte des Punkts mit „Kim · vor 4 min“ als Titel (`MapPoint` bekommt `title: String?`), also mit „Route hierher“ und „Hierher führen“; er setzt keinen Wegpunkt.
-  - Karten im Gespräch (`message-attachment-N`) mit den Worten aus Base; „Auf Karte“ (`message-look-N`) schließt die Nachrichten und zeigt den Punkt auf der **Hauptkarte** (`MessagesExit` bekommt `.person(String)`).
+  - Im Gespräch keine Karte, sondern wie in Base: `LivePersonButton` (`live-person`) fest unter der Titelzeile, mindestens 44 pt, mit „Auf Karte“; er schließt die Nachrichten und zeigt den Punkt auf der **Hauptkarte** (`MessagesExit` bekommt `.person(String)`). Beginn und Ende als leise Zeilen (`message-live-N`). Sendet man selbst, steht die eigene Leiste darüber. Zeichen in der Liste: `live-mark-N`.
+  - Einstiege: im „+“ (`messages-plus-live`) und als Zeile oben in „Nachrichten“ (`messages-live`; solange man sendet, steht dort die Leiste). Läuft schon ein Senden, öffnet der Eintrag im „+“ dasselbe Blatt mit den bisherigen Empfängern; „Senden“ ersetzt es.
   - `ScenePhase`: `live.setMapVisible(scene == .active)`. Kontowechsel: `live.reset()`.
   - Startschalter `-liveFakes` (schließt `-messageFakes` ein): `kim` sendet, das eigene Senden läuft ohne Server.
 
-- [ ] **Step 1: UI-Tests schreiben:** `testSendsAndEnds` (Blatt → Leiste da, auch bei hochgezogenem Blatt und in den Nachrichten → „Beenden“ → weg), `testNothingIsSentWithoutARecipient`, `testShowsAPersonOnTheMap` („Auf Karte“ → Antippen → „Route hierher“), `testATapOnAPersonSetsNoWaypoint`; `RouteHereFlowTests.testAPersonHasATitle`.
+- [ ] **Step 1: UI-Tests schreiben:** `testSendsAndEnds` (Blatt → Leiste da, auch bei hochgezogenem Blatt und in den Nachrichten → „Beenden“ → weg), `testNothingIsSentWithoutARecipient`, `testShowsAPersonOnTheMap` (Knopf am Namen → Antippen → „Route hierher“), `testATapOnAPersonSetsNoWaypoint`; `RouteHereFlowTests.testAPersonHasATitle`.
 - [ ] **Step 2: Umsetzen.**
 - [ ] **Step 3: Prüfen unter Linux:** `swiftc -parse` über alle Swift-Dateien; jede Kennung der UI-Tests und dieses Plans kommt im Code vor; reine Teile herausgelöst typgeprüft.
 - [ ] **Step 4: Commit** „Send the live position and see others on the map in Trail“.
@@ -193,11 +197,18 @@ Swift-Pfade ohne Vorsatz liegen unter `apps/trail/ZeroGridTrail/`, Tests unter `
 - [ ] **Step 3: Gesamtprüfung**, Ergebnisse wie ausgegeben in den Bericht: `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `node --test apps/base/ui/tests/*.test.mjs`; `pnpm typecheck`, `pnpm build`; Selbsttests `OUTDOOR_SELFTEST_MESSAGES`, `…_SYNC`, `…_ACCOUNTS` je mit `=1`; `swiftc -parse` über alle Swift-Dateien; die Linux-Läufe der Swift-Tests.
 - [ ] **Step 4: Commit** „Document the live position and hand it over“. Danach anhalten und dem Nutzer zeigen.
 
+## Am Mockup entschieden (Nutzer, 2026-12-14)
+
+- Einstieg: Vorschlag B, also im „+“ und zusätzlich oben in „Nachrichten“.
+- Die Leiste beim Senden steht ganz oben, über der Suche, und auch auf ganzen Seiten.
+- Keine Karte im Gespräch, sondern ein fester Knopf am Namen, solange der andere sendet; er verschwindet danach. Beginn und Ende bleiben als leise Zeilen.
+- Das Mockup zeigt als Zeile noch „Kim sendet den Live-Standort · 14:30“; es gilt der Wortlaut in Aufgabe 4.
+
 ## Festlegungen von Claude zum Gegenlesen
 
 Über die Spec hinaus oder anders als sie:
 
-1. **Abweichung:** Läuft die gewählte Zeit ab, kommt keine eigene Nachricht. Die Karte im Gespräch nennt das Ende von Anfang an und zeigt dann „Beendet“. Nur wer vorher beendet, schickt „Live-Standort beendet“. Grund: Beim Ablauf ist das iPhone meist gesperrt, und der Abgleich ruht dann.
+1. **Abweichung:** Läuft die gewählte Zeit ab, kommt keine eigene Nachricht. Die Zeile im Gespräch nennt das Ende von Anfang an, und der Knopf am Namen verschwindet. Nur wer vorher beendet, schickt „Live-Standort beendet“. Grund: Beim Ablauf ist das iPhone meist gesperrt, und der Abgleich ruht dann.
 2. Zum Einschalten muss der Server erreichbar sein, sonst beginnt nichts. Danach darf das Netz ausfallen.
 3. Wurde die App beim Senden beendet (weggewischt, Absturz), meldet sie nichts mehr. Beim nächsten Öffnen geht es sichtbar weiter, wenn die Zeit noch nicht um ist.
 4. Je Konto sendet nur ein Gerät; das zuletzt eingeschaltete gewinnt.
