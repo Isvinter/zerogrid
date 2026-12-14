@@ -43,6 +43,7 @@ use super::route::{self, route_plan_file};
 use super::runner::tell_messages;
 use super::{flight, message, pack, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
+use crate::attachments::kind_of;
 use crate::flights::files as originals;
 use crate::media::{is_media_path, remove_media_files_named};
 use crate::receive::sync_dir;
@@ -91,6 +92,9 @@ pub(crate) struct AppStore {
     chats: Vec<Uuid>,
     /// Whether this round took a message of someone not among the contacts.
     unknown_sender: bool,
+    /// Whether this round took a message of somebody else that a live
+    /// position begins or ends.
+    live_message: bool,
     /// The contacts changed before this round, and the listener did not hear
     /// of it yet.
     contacts_changed: bool,
@@ -170,6 +174,7 @@ impl AppStore {
             attachments: false,
             chats: Vec::new(),
             unknown_sender: false,
+            live_message: false,
             contacts_changed: false,
             by_runner: false,
             files_since: None,
@@ -379,6 +384,14 @@ impl AppStore {
     /// the last call; forgets it.
     pub(crate) fn take_unknown_sender(&mut self) -> bool {
         std::mem::take(&mut self.unknown_sender)
+    }
+
+    /// Lets the positions of others be looked at if a message said so since
+    /// the last call. Call with no lock held.
+    pub(crate) fn tell_live_message(&mut self) {
+        if std::mem::take(&mut self.live_message) {
+            self.shared.live_message_came(self.user);
+        }
     }
 
     /// Whether taking a flight set recordings waiting since the last call; forgets it.
@@ -1000,6 +1013,7 @@ impl Store for AppStore {
         if attachment_gone || part_gone {
             self.release_sent(&mut inner.storage, attachment_gone)?;
         }
+        let mut live_message = false;
         // The conversation, for the listener, and whether its sender is unknown.
         let chat = match (kind, took) {
             (SyncKind::Message, Took::Done | Took::Revived) => {
@@ -1008,6 +1022,9 @@ impl Store for AppStore {
                     let contacts = inner.storage.contacts().map_err(err)?;
                     contacts.iter().all(|contact| contact.id != message.sender)
                 };
+                let carried = message.attachment_json.as_deref();
+                live_message = message.sender != self.user
+                    && carried.is_some_and(|json| kind_of(json) == "live");
                 Some((message.chat, unknown))
             }
             (SyncKind::MessagePart, Took::Done) => {
@@ -1037,6 +1054,7 @@ impl Store for AppStore {
         }
         drop(inner);
         self.released |= released;
+        self.live_message |= live_message;
         if let Some((chat, unknown)) = chat {
             self.chats.push(chat);
             self.unknown_sender |= unknown;
@@ -1181,6 +1199,7 @@ impl Store for AppStore {
     }
 
     fn entries_done(&mut self) {
+        self.tell_live_message();
         if !self.by_runner {
             return;
         }

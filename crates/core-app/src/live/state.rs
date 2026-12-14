@@ -12,6 +12,7 @@ use core_track::geo::haversine_m;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::look::Look;
 use super::{CALL_LIMIT, LiveEnd, LiveStatus, LiveTiming};
 use crate::app::now_ms;
 use crate::attachments::to_json;
@@ -29,9 +30,10 @@ const FRESH: Duration = Duration::from_secs(60);
 /// The pauses after an end the server did not take, doubled each time.
 pub(super) const END_RETRY_FIRST: Duration = Duration::from_secs(5);
 const END_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
-/// While a share has an end, the clock is looked at this often: it may have
-/// been set, and `Instant` may stand still while the device sleeps.
-const CLOCK_LOOK: Duration = Duration::from_secs(15);
+/// While a share or a position of others has an end, the clock is looked at
+/// this often: it may have been set, and `Instant` may stand still while the
+/// device sleeps.
+pub(super) const CLOCK_LOOK: Duration = Duration::from_secs(15);
 
 /// A share as it is stored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,9 +230,14 @@ impl Newest {
 }
 
 /// What the listener is to hear.
-pub(super) struct News {
-    pub(super) status: Option<LiveStatus>,
-    pub(super) ended: Option<LiveEnd>,
+pub(super) enum News {
+    /// Of the own position.
+    Own {
+        status: Option<LiveStatus>,
+        ended: Option<LiveEnd>,
+    },
+    /// The positions of others changed.
+    Seen,
 }
 
 /// What the thread does next.
@@ -248,6 +255,14 @@ pub(super) enum Job {
     Report {
         user: Uuid,
         report: LiveReport,
+        limit: Duration,
+    },
+    /// A position of others is over: there is news to tell.
+    Tell,
+    /// Ask for the positions of others; `turn` as for [`Look::holds`].
+    Look {
+        user: Uuid,
+        turn: u64,
         limit: Duration,
     },
 }
@@ -271,6 +286,8 @@ pub(super) struct State {
     /// [`State::kept`] could not be stored: when that is tried again, and the
     /// pause after it.
     pub(super) unsaved: Option<(Instant, Duration)>,
+    /// The positions of others.
+    pub(super) look: Look,
 }
 
 impl State {
@@ -289,6 +306,7 @@ impl State {
             telling: false,
             orders: 0,
             unsaved: None,
+            look: Look::new(),
         }
     }
 
@@ -326,10 +344,18 @@ impl State {
 
     pub(super) fn tell_status(&mut self) {
         let status = self.active().map(Running::status);
-        self.news.push_back(News {
+        self.news.push_back(News::Own {
             status,
             ended: None,
         });
+    }
+
+    /// The positions of others changed; once is enough for what the listener
+    /// has not heard yet.
+    pub(super) fn tell_seen(&mut self) {
+        if !self.news.iter().any(|news| matches!(news, News::Seen)) {
+            self.news.push_back(News::Seen);
+        }
     }
 
     /// The share that begins to run now does not begin with an old fix.
@@ -360,6 +386,9 @@ impl State {
         if before != owner && self.active().is_some() {
             self.leave_stale_fix();
             self.tell_status();
+        }
+        if self.look.scope_changed(before != owner) {
+            self.tell_seen();
         }
         for ending in &mut self.ending {
             if Some(ending.ended.user) == owner {
@@ -393,7 +422,7 @@ impl State {
             self.ending.push(Ending::new(ended, farewell));
         }
         if shown {
-            self.news.push_back(News {
+            self.news.push_back(News::Own {
                 status: None,
                 ended: Some(how),
             });
@@ -481,6 +510,23 @@ impl State {
                     limit,
                 });
             }
+        }
+
+        if self.look.drop_over(now) {
+            self.tell_seen();
+            return Ok(Job::Tell);
+        }
+        if let Some(at) = self.look.over_at(now) {
+            look_at(at);
+        }
+        if let Some(user) = owner
+            && let Some(at) = self.look.due(now)
+        {
+            if at <= now {
+                let turn = self.look.begin(now, &self.timing);
+                return Ok(Job::Look { user, turn, limit });
+            }
+            look_at(at);
         }
         Err(wake)
     }
@@ -628,7 +674,14 @@ mod tests {
         let (_, how) = state.end(LiveEnd::Stopped, false).unwrap();
         assert_eq!(how, LiveEnd::Stopped);
         let news = state.news.pop_front().unwrap();
-        assert_eq!((news.status, news.ended), (None, Some(LiveEnd::Stopped)));
+        let stopped = matches!(
+            news,
+            News::Own {
+                status: None,
+                ended: Some(LiveEnd::Stopped)
+            }
+        );
+        assert!(stopped);
         assert_told_until_the_server_is_done(&mut state);
     }
 
@@ -668,6 +721,36 @@ mod tests {
         assert!(matches!(state.next(Instant::now()), Ok(Job::End { .. })));
         assert!(matches!(state.next(Instant::now()), Ok(Job::Store)));
         assert!(state.ending.is_empty());
+    }
+
+    #[test]
+    fn an_end_and_a_report_go_before_a_look() {
+        let mut state = State::new(Kept {
+            running: Some(share(0, Some(10 * MINUTE))),
+            ending: vec![EndedShare {
+                user: Uuid::from_u128(1),
+                share: Uuid::from_u128(4),
+                gone_at_ms: now_ms() + MINUTE,
+            }],
+        });
+        state.look.watch(true);
+        // Nobody is signed in yet.
+        assert!(matches!(state.next(Instant::now()), Err(None)));
+        state.scope_changed(Some(Uuid::from_u128(1)));
+        state.newest = Some(Newest {
+            number: 1,
+            lat: 47.0,
+            lon: 11.0,
+            accuracy_m: None,
+            course_deg: None,
+            age: Duration::ZERO,
+            at: Instant::now(),
+        });
+        let now = Instant::now();
+        assert!(matches!(state.next(now), Ok(Job::End { .. })));
+        assert!(matches!(state.next(now), Ok(Job::Report { .. })));
+        assert!(matches!(state.next(now), Ok(Job::Look { .. })));
+        assert!(matches!(state.next(now), Err(Some(_))));
     }
 
     #[test]

@@ -663,6 +663,23 @@ pub(crate) fn running_lives(rows: &[(MessageRow, Option<Carried>)], now_ms: i64)
         .collect()
 }
 
+/// How far back the messages are looked through for a live position that still
+/// runs: longer than one without an end does, and than any time the apps
+/// offer, with room for a clock that is wrong.
+const LIVE_LOOK_BACK_MS: i64 = 2 * SILENT_LIMIT_MS;
+
+/// Whether the live position of anybody else still runs at `now_ms`, as
+/// their messages to the scope's owner say it ([`running_lives`]).
+pub(crate) fn others_share(storage: &Storage, now_ms: i64) -> Result<bool, StorageError> {
+    let rows = storage.live_messages(now_ms.saturating_sub(LIVE_LOOK_BACK_MS))?;
+    let rows = rows.into_iter().map(|row| {
+        let carried = Carried::read(storage, &row)?;
+        Ok((row, carried))
+    });
+    let rows = rows.collect::<Result<Vec<_>, StorageError>>()?;
+    Ok(!running_lives(&rows, now_ms).is_empty())
+}
+
 /// What a message carries, as its rows say it: read under the lock of the
 /// app, shown ([`Carried::view`]) without it.
 pub(crate) struct Carried {

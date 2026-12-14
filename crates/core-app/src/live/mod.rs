@@ -1,5 +1,6 @@
 //! The own live position: who sees it, when it is reported, and when that is
-//! over. The app only hands over its fixes and shows the state.
+//! over. The app only hands over its fixes and shows the state. The positions
+//! of others are in `look.rs`, on the same thread.
 //!
 //! One share runs at most, for the open account. It is stored in the
 //! settings (`live.share`, with its account, never a place), so it goes on
@@ -13,8 +14,9 @@
 //!
 //! The thread `live` sleeps until something is due and does one thing at a
 //! time, in this order (`State::next` in `state.rs`): end a share whose time
-//! is over, tell the server of an end, report the position. Only the newest
-//! fix counts; nothing is made up for.
+//! is over, tell the server of an end, report the position, ask for the
+//! positions of others. Only the newest fix counts; nothing is made up for. A
+//! request takes at most [`CALL_LIMIT`], so nothing waits longer for another.
 //!
 //! # Locks
 //!
@@ -26,6 +28,7 @@
 //! while the share it was made for still runs: every start has an id of its
 //! own.
 
+mod look;
 mod state;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -43,6 +46,8 @@ use core_sync::sync_client::SyncClient;
 use serde::Serialize;
 use uuid::Uuid;
 
+use look::Answer;
+pub use look::LivePosition;
 use state::{
     END_RETRY_FIRST, Job, Newest, News, Running, Share, State, millis, store_end, store_messages,
 };
@@ -216,7 +221,9 @@ impl Live {
     fn wake(&self) {
         let busy = {
             let state = self.state();
-            state.active().is_some() || !state.ending.is_empty() || state.unsaved.is_some()
+            let looks = state.look.is_on() && state.owner.is_some();
+            let own = state.active().is_some() || !state.ending.is_empty();
+            own || looks || state.unsaved.is_some()
         };
         if busy {
             self.start_thread();
@@ -304,11 +311,29 @@ fn perform(shared: &Weak<Shared>, gate: &Gate, job: Job) -> Option<()> {
             let app = shared.upgrade()?;
             app.live_answered(user, report.share, place, token.as_deref(), answer);
         }
+        Job::Tell => shared.upgrade()?.tell_live(),
+        Job::Look { user, turn, limit } => {
+            let client = shared.upgrade()?.live_client(user);
+            // Hidden or signed out while the access was read: not sent.
+            if !gate.state().look.holds(turn) {
+                return Some(());
+            }
+            let answer = client.map_err(Failed::NoAccess).and_then(|(client, _)| {
+                let seen = client.with_call_limit(limit).live_seen();
+                seen.map_err(Failed::Refused)
+            });
+            // Its times count from now on.
+            let answer = Answer::of(answer);
+            if gate.state().closed {
+                return None;
+            }
+            shared.upgrade()?.live_looked(turn, answer);
+        }
     }
     Some(())
 }
 
-/// Why a report did not arrive.
+/// Why a report did not arrive, or a look found out nothing.
 enum Failed {
     /// It was not sent.
     NoAccess(SyncProblem),
@@ -444,10 +469,12 @@ impl Shared {
         }
     }
 
-    /// The access of `user` is gone: its share ends. `inner` as for [`Shared::end_live`].
+    /// The access of `user` is gone or about to go: its share ends, and it
+    /// sees nobody. `inner` as for [`Shared::end_live`].
     pub(crate) fn live_access_gone(&self, inner: &mut Inner, user: Uuid) {
         // Ended in any case; the messages are the only thing that can fail.
         let _ = self.end_live(inner, LiveEnd::SignedOut, |share| share.user == user);
+        self.look_access_gone(user);
     }
 
     /// The scope changes to `scope`; called before, with `inner` held. The
@@ -502,8 +529,9 @@ impl Shared {
     /// Whoever comes while somebody else does so leaves it to them.
     fn tell_live(&self) {
         while let Some(news) = self.live.next_news() {
-            let told = catch_unwind(AssertUnwindSafe(|| {
-                self.listener.on_live(news.status.as_ref(), news.ended);
+            let told = catch_unwind(AssertUnwindSafe(|| match news {
+                News::Own { status, ended } => self.listener.on_live(status.as_ref(), ended),
+                News::Seen => self.listener.on_live_positions(),
             }));
             drop(told);
             self.live.state().telling = false;
@@ -656,7 +684,7 @@ impl App {
     /// its share and tells the server once, within [`CALL_LIMIT`], while that
     /// is still possible. Call with no lock held.
     pub(crate) fn end_live_before_sign_out(&self) {
-        let (user, share) = {
+        let ended = {
             let mut inner = self.shared.inner();
             let Some(user) = owner(&inner.storage) else {
                 return;
@@ -664,15 +692,17 @@ impl App {
             self.shared.live_access_gone(&mut inner, user);
             let mut state = self.shared.live.state();
             let mut ending = state.ending.iter_mut().rev();
-            let Some(last) = ending.find(|e| e.ended.user == user) else {
-                return;
-            };
-            // Tried here first, not by the thread.
-            last.next = Instant::now() + CALL_LIMIT;
-            last.tried = true;
-            (user, last.ended.share)
+            ending.find(|e| e.ended.user == user).map(|last| {
+                // Tried here first, not by the thread.
+                last.next = Instant::now() + CALL_LIMIT;
+                last.tried = true;
+                (user, last.ended.share)
+            })
         };
         self.shared.live_changed();
+        let Some((user, share)) = ended else {
+            return;
+        };
         if let Ok((client, _)) = self.shared.live_client(user) {
             let answer = client.with_call_limit(CALL_LIMIT).live_end(share);
             self.shared.live_end_answered(share, &answer);

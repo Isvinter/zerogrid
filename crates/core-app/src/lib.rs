@@ -52,7 +52,7 @@ pub use guide::{
     NextWaypoint, OffNetwork, Projection, Remaining, RouteLine, TurnHint, WayBack, WayBackRouter,
     WayBackTarget,
 };
-pub use live::{LiveEnd, LiveStatus};
+pub use live::{LiveEnd, LivePosition, LiveStatus};
 pub use media::{FileState, MediaDetail, MediaInput};
 pub use messages::{ChatSummary, Contact, MessageState, MessageView};
 pub use pack::{GearView, ModuleView, PackOverview};

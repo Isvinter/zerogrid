@@ -1,24 +1,26 @@
-//! The own live position: alex sends it from a Trail, kim sees it. Two
-//! accounts at a real test server; alex's devices reach it over a line that
-//! notes what they ask for and can be cut. Every wait has a deadline.
+//! The live position: alex sends it from a Trail, kim sees it. Two accounts
+//! at a real test server; the devices reach it over a line that notes what
+//! they ask for and can be cut. Every wait has a deadline.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::chat::{chat, kim_dir};
+use common::chat::{chat as two_accounts, kim_dir};
 use common::sync::{Account, PASSWORD, World, now_ms};
 use common::{open_with, temp_dir};
-use core_app::testing::{LiveTiming, set_live_timing, set_sync_manual};
+use core_app::testing::{LiveTiming, set_clock_offset_ms, set_live_timing, set_sync_manual};
 use core_app::{
-    App, AppError, AppKind, AppListener, AttachmentView, LiveEnd, LiveStatus, MessageView,
-    RecordingStatus, SignIn, SyncProblem,
+    App, AppError, AppKind, AppListener, AttachmentView, LiveEnd, LivePosition, LiveStatus,
+    MessageView, RecordingStatus, SignIn, SyncProblem,
 };
 use core_location::{Fix, SourceStatus};
 use core_sync::sync_client::SyncClient;
@@ -28,6 +30,9 @@ use uuid::Uuid;
 
 const MOVING: Duration = Duration::from_millis(300);
 const STILL: Duration = Duration::from_millis(1200);
+/// Between two looks at the positions of others; without any it is the usual
+/// time, far longer than a test.
+const LOOK: Duration = Duration::from_millis(300);
 /// Longer than any wait between two reports here.
 const A_WHILE: Duration = Duration::from_millis(1600);
 
@@ -47,9 +52,40 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// What the app told of its live position.
+/// The clock of this process, which every app and the server read: taken for
+/// writing while it is moved, for reading by every other test.
+static CLOCK: RwLock<()> = RwLock::new(());
+
+/// The world of a test that needs the clock to stay as it is.
+struct Timed {
+    world: World,
+    _clock: RwLockReadGuard<'static, ()>,
+}
+
+impl Deref for Timed {
+    type Target = World;
+
+    fn deref(&self) -> &World {
+        &self.world
+    }
+}
+
+fn chat(name: &str) -> (Timed, Account) {
+    let clock = CLOCK.read().unwrap_or_else(PoisonError::into_inner);
+    let (world, kim) = two_accounts(name);
+    let world = Timed {
+        world,
+        _clock: clock,
+    };
+    (world, kim)
+}
+
+/// What the app told of its live position, and how often of those of others.
 #[derive(Default)]
-struct Heard(Mutex<Vec<(Option<LiveStatus>, Option<LiveEnd>)>>);
+struct Heard(
+    Mutex<Vec<(Option<LiveStatus>, Option<LiveEnd>)>>,
+    AtomicUsize,
+);
 
 impl Heard {
     fn all(&self) -> Vec<(Option<LiveStatus>, Option<LiveEnd>)> {
@@ -64,6 +100,10 @@ impl Heard {
     fn ended(&self, how: LiveEnd) -> bool {
         self.all().last() == Some(&(None, Some(how)))
     }
+
+    fn looks(&self) -> usize {
+        self.1.load(Ordering::SeqCst)
+    }
 }
 
 impl AppListener for Heard {
@@ -74,6 +114,10 @@ impl AppListener for Heard {
 
     fn on_live(&self, status: Option<&LiveStatus>, ended: Option<LiveEnd>) {
         lock(&self.0).push((status.cloned(), ended));
+    }
+
+    fn on_live_positions(&self) {
+        self.1.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -89,7 +133,7 @@ enum Mode {
     HoldStatus,
     /// Like `Open`, but what `HoldStatus` holds stays held.
     KeepStatus,
-    /// The server says nothing of the live position.
+    /// The server says nothing of the live position and knows no request of it.
     OldServer,
 }
 
@@ -193,6 +237,14 @@ fn pass_on(
     if is(Mode::Cut) {
         return None;
     }
+    if live && is(Mode::OldServer) {
+        let body = r#"{"error":"not_found"}"#;
+        let head = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json";
+        let length = body.len();
+        let answer =
+            format!("{head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+        return client.write_all(answer.as_bytes()).ok();
+    }
     let mut server = TcpStream::connect(target).ok()?;
     let head = format!("{head}\r\nConnection: close\r\n\r\n");
     server.write_all(head.as_bytes()).ok()?;
@@ -224,6 +276,7 @@ fn open_device(dir: &Path, kind: AppKind) -> (App, Arc<Heard>) {
         LiveTiming {
             moving: MOVING,
             still: STILL,
+            look: LOOK,
             ..LiveTiming::default()
         },
     );
@@ -234,6 +287,11 @@ fn open_device(dir: &Path, kind: AppKind) -> (App, Arc<Heard>) {
 impl Device {
     /// Signed in as alex, with kim among the contacts.
     fn new(world: &World, name: &str, kind: AppKind) -> Device {
+        Device::of(world, name, kind, "alex", world.user)
+    }
+
+    /// Signed in as `login`, whose id is `user`, after a first round.
+    fn of(world: &World, name: &str, kind: AppKind, login: &str, user: Uuid) -> Device {
         let dir = world.dir.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let (app, heard) = open_device(&dir, kind);
@@ -246,8 +304,8 @@ impl Device {
             dir,
             kind,
         };
-        device.sign_in("alex");
-        world.round(&device.app);
+        device.sign_in(login);
+        world.round_of(&device.app, user);
         device
     }
 
@@ -271,6 +329,15 @@ impl Device {
 
     fn status(&self) -> Option<LiveStatus> {
         self.app.live_status().unwrap()
+    }
+
+    fn positions(&self) -> Vec<LivePosition> {
+        self.app.live_positions().unwrap()
+    }
+
+    /// How often it asked for the positions of others.
+    fn looked(&self) -> usize {
+        self.line.asked("GET /api/v1/live").len()
     }
 
     fn problem(&self) -> Option<SyncProblem> {
@@ -300,6 +367,11 @@ impl Closed {
 
 fn trail(world: &World) -> Device {
     Device::new(world, "phone", AppKind::Trail)
+}
+
+/// A Base of kim.
+fn map(world: &World, kim: &Account) -> Device {
+    Device::of(world, "map", AppKind::Base, "kim", kim.user)
 }
 
 /// A fix taken now, `metres` north of the start.
@@ -1053,4 +1125,318 @@ fn a_refused_old_access_does_not_end_it_after_a_new_sign_in() {
     assert_eq!(seen(&world, &kim)[0].lat, there.lat);
     assert!(phone.heard.ends().is_empty());
     assert!(phone.status().is_some());
+}
+
+/// `at_ms` is `wanted`, or later by what the requests took on their way.
+fn assert_about(at_ms: i64, wanted: i64) {
+    let late = at_ms - wanted;
+    assert!((-1000..5000).contains(&late), "{late}");
+}
+
+#[test]
+fn positions_have_names_and_ages() {
+    let (world, kim) = chat("live-names");
+    let eva = world.second_account("eva", "Eva");
+    world.round_of(&eva.two, eva.user);
+    let base = map(&world, &kim);
+    // Nobody of the contacts yet.
+    let zoe = world.second_account("zoe", "Zoe");
+    world.round_of(&zoe.two, zoe.user);
+    let phone = trail(&world);
+    let mut here = fix(0.0);
+    here.time_ms -= 20_000;
+    phone.app.handle_fix(here);
+    let begun = phone.app.live_start(&[kim.user], HOUR).unwrap();
+    for (app, metres) in [(&eva.two, 100.0), (&zoe.two, 200.0)] {
+        app.handle_fix(fix(metres));
+        app.live_start(&[kim.user], None).unwrap();
+    }
+    wait_until("the positions", || seen(&world, &kim).len() == 3);
+
+    assert!(base.positions().is_empty());
+    base.app.live_watch(true);
+    wait_until("the news", || base.heard.looks() > 0);
+    let positions = base.positions();
+    let names: Vec<&str> = positions.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["", "Alex", "Eva"]);
+    assert_eq!(positions[0].user, zoe.user);
+    let alex = &positions[1];
+    assert_eq!(alex.user, world.user);
+    assert_eq!((alex.lat, alex.lon), (here.lat, here.lon));
+    assert_eq!((alex.accuracy_m, alex.course_deg), (Some(8.0), Some(90.0)));
+    assert_about(alex.at_ms, here.time_ms);
+    assert_about(alex.until_ms.unwrap(), begun.until_ms.unwrap());
+    assert_eq!(positions[2].until_ms, None);
+
+    // Time passes, but nothing changed.
+    let (told, looked) = (base.heard.looks(), base.looked());
+    wait_until("more looks", || base.looked() >= looked + 3);
+    assert_eq!(base.heard.looks(), told);
+    let there = fix(500.0);
+    phone.app.handle_fix(there);
+    wait_until("the new place", || base.positions()[1].lat == there.lat);
+    wait_until("the news", || base.heard.looks() > told);
+    // No place of anybody gets into a log.
+    let printed = format!("{:?}", base.positions());
+    assert!(!printed.contains("47.0") && !printed.contains("11.0"));
+}
+
+#[test]
+fn a_wrong_clock_changes_no_age() {
+    struct ClockBack;
+    impl Drop for ClockBack {
+        fn drop(&mut self) {
+            set_clock_offset_ms(0);
+        }
+    }
+    const AHEAD_MS: i64 = 3 * 3_600_000;
+
+    let _alone = CLOCK.write().unwrap_or_else(PoisonError::into_inner);
+    let (world, kim) = two_accounts("live-wrong-clock");
+    let phone = trail(&world);
+    let base = map(&world, &kim);
+    let back = ClockBack;
+    set_clock_offset_ms(AHEAD_MS);
+    let mut here = fix(0.0);
+    here.time_ms += AHEAD_MS;
+    phone.app.handle_fix(here);
+    let begun = phone.app.live_start(&[kim.user], HOUR).unwrap();
+    assert!(begun.began_at_ms > now_ms() + AHEAD_MS / 2);
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    drop(back);
+
+    base.app.live_watch(true);
+    wait_until("the position", || !base.positions().is_empty());
+    let position = &base.positions()[0];
+    assert_about(position.at_ms, here.time_ms - AHEAD_MS);
+    assert_about(
+        position.until_ms.unwrap(),
+        begun.until_ms.unwrap() - AHEAD_MS,
+    );
+}
+
+#[test]
+fn offline_the_last_position_stays_and_ages() {
+    let (world, kim) = chat("live-look-offline");
+    let phone = trail(&world);
+    let base = map(&world, &kim);
+    let here = fix(0.0);
+    phone.app.handle_fix(here);
+    let lasts = Duration::from_secs(8);
+    let begun = phone.app.live_start(&[kim.user], Some(lasts)).unwrap();
+    base.app.live_watch(true);
+    // It may have been asked before the position was there.
+    world.round(&phone.app);
+    world.round_of(&base.app, kim.user);
+    wait_until("the position", || !base.positions().is_empty());
+    base.line.set(Mode::Cut);
+    sleep(LOOK * 2);
+
+    let before = (base.positions(), base.heard.looks());
+    assert_eq!(before.0.len(), 1);
+    sleep(LOOK * 4);
+    // The same time it was taken at, so it is older now.
+    assert_eq!((base.positions(), base.heard.looks()), before);
+    assert_about(before.0[0].at_ms, here.time_ms);
+
+    let until_ms = before.0[0].until_ms.unwrap();
+    assert_about(until_ms, begun.until_ms.unwrap());
+    wait_until("the end", || base.positions().is_empty());
+    assert!(now_ms() >= until_ms);
+    wait_until("the news", || base.heard.looks() == before.1 + 1);
+}
+
+#[test]
+fn it_goes_when_the_sender_stops() {
+    let (world, kim) = chat("live-look-stop");
+    let phone = trail(&world);
+    let base = map(&world, &kim);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    base.app.live_watch(true);
+    wait_until("the position", || !base.positions().is_empty());
+    wait_until("the news", || base.heard.looks() == 1);
+    phone.app.live_stop().unwrap();
+    // Without its message: the next look shows it.
+    wait_until("the end", || base.positions().is_empty());
+    wait_until("the news", || base.heard.looks() == 2);
+}
+
+#[test]
+fn nobody_asks_while_the_map_is_hidden() {
+    let (world, kim) = chat("live-hidden");
+    let phone = trail(&world);
+    let base = map(&world, &kim);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    world.round(&phone.app);
+    world.round_of(&base.app, kim.user);
+    sleep(LOOK * 2);
+    assert_eq!(base.looked(), 0);
+
+    // Hidden again before the answer came: it is dropped.
+    base.line.set(Mode::Hold);
+    base.app.live_watch(true);
+    wait_until("the request", || base.looked() == 1);
+    base.app.live_watch(false);
+    base.line.set(Mode::Open);
+    sleep(LOOK * 3);
+    assert_eq!((base.looked(), base.heard.looks()), (1, 0));
+    assert!(base.positions().is_empty());
+
+    base.app.live_watch(true);
+    wait_until("the position", || !base.positions().is_empty());
+    base.app.live_watch(false);
+    sleep(LOOK);
+    let looked = base.looked();
+    sleep(LOOK * 3);
+    assert_eq!(base.looked(), looked);
+    // What was seen stays until it is over.
+    assert_eq!(base.positions().len(), 1);
+}
+
+#[test]
+fn a_message_wakes_the_watch() {
+    let (world, kim) = chat("live-wakes");
+    // A round by hand, and one of the app itself.
+    for manual in [true, false] {
+        let phone = Device::new(&world, &format!("phone-{manual}"), AppKind::Trail);
+        let base = Device::of(
+            &world,
+            &format!("map-{manual}"),
+            AppKind::Base,
+            "kim",
+            kim.user,
+        );
+        base.app.live_watch(true);
+        wait_until("the first look", || base.looked() == 1);
+        sleep(LOOK * 3);
+        assert_eq!(base.looked(), 1);
+
+        // A text is nothing to look for.
+        phone.app.send_message(kim.user, "Hallo").unwrap();
+        world.round(&phone.app);
+        world.round_of(&base.app, kim.user);
+        sleep(LOOK * 2);
+        assert_eq!(base.looked(), 1);
+
+        phone.app.live_start(&[kim.user], None).unwrap();
+        world.round(&phone.app);
+        match manual {
+            true => drop(world.round_of(&base.app, kim.user)),
+            false => {
+                set_sync_manual(&base.app, false);
+                base.app.sync_now();
+            }
+        }
+        // It began, but where it is comes later: asked for until it is there.
+        wait_until("more looks", || base.looked() >= 4);
+        assert!(base.positions().is_empty());
+        phone.app.handle_fix(fix(0.0));
+        wait_until("the position", || base.positions().len() == 1);
+        phone.app.live_stop().unwrap();
+        world.round(&phone.app);
+        wait_until("the end", || base.positions().is_empty());
+    }
+}
+
+#[test]
+fn an_old_server_is_asked_rarely() {
+    let (world, kim) = chat("live-look-old");
+    let phone = trail(&world);
+    let base = map(&world, &kim);
+    // Even though somebody is said to share.
+    phone.app.live_start(&[kim.user], None).unwrap();
+    world.round(&phone.app);
+    world.round_of(&base.app, kim.user);
+    base.line.set(Mode::OldServer);
+    base.app.live_watch(true);
+    wait_until("the request", || base.looked() == 1);
+    sleep(LOOK * 5);
+    assert_eq!((base.looked(), base.heard.looks()), (1, 0));
+    assert!(base.positions().is_empty());
+}
+
+#[test]
+fn a_late_answer_for_another_account_is_dropped() {
+    let (world, kim) = chat("live-look-late");
+    let phone = trail(&world);
+    let base = Device::new(&world, "shared", AppKind::Base);
+    base.sign_in("kim");
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    base.line.set(Mode::Hold);
+    base.app.live_watch(true);
+    wait_until("the request", || base.looked() == 1);
+    base.app.unlock(world.user, PASSWORD).unwrap();
+    base.line.set(Mode::Open);
+    // alex's own look; nobody shares with alex.
+    wait_until("the next request", || base.looked() == 2);
+    sleep(LOOK * 2);
+    assert!(base.positions().is_empty());
+    assert_eq!(base.heard.looks(), 0);
+
+    // What is shown goes with the account, and comes back with it.
+    base.app.unlock(kim.user, PASSWORD).unwrap();
+    wait_until("the position", || base.positions().len() == 1);
+    wait_until("the news", || base.heard.looks() == 1);
+    base.app.unlock(world.user, PASSWORD).unwrap();
+    assert!(base.positions().is_empty());
+    wait_until("the news", || base.heard.looks() == 2);
+}
+
+#[test]
+fn signed_out_nobody_is_seen() {
+    let (world, kim) = chat("live-look-signed-out");
+    let phone = trail(&world);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    let other = Device::of(&world, "other", AppKind::Trail, "kim", kim.user);
+    other.app.live_watch(true);
+    wait_until("the position", || other.positions().len() == 1);
+    wait_until("the news", || other.heard.looks() == 1);
+
+    // Nor by an answer that is still on its way.
+    other.line.set(Mode::Hold);
+    let looked = other.looked();
+    wait_until("a request", || other.looked() > looked);
+    other.app.sign_out_device(true).unwrap();
+    assert!(other.positions().is_empty());
+    wait_until("the news", || other.heard.looks() == 2);
+    other.line.set(Mode::Open);
+    other.app.live_watch(false);
+    other.app.live_watch(true);
+    let looked = other.looked();
+    sleep(LOOK * 3);
+    assert!(other.positions().is_empty());
+    assert_eq!((other.looked(), other.heard.looks()), (looked, 2));
+
+    // It begins by itself once somebody signs in.
+    other.sign_in("kim");
+    wait_until("the position", || other.positions().len() == 1);
+
+    // The server signed the device out, and no round has noticed it yet.
+    let storage = World::storage(&other.dir, kim.user);
+    let device = storage.account(kim.user).unwrap().unwrap().device_id;
+    kim.one.remove_account_device(device).unwrap();
+    wait_until("the end", || other.positions().is_empty());
+}
+
+#[test]
+fn a_look_under_way_keeps_nobody_waiting() {
+    let (world, kim) = chat("live-look-closing");
+    let base = map(&world, &kim);
+    base.line.set(Mode::Hold);
+    base.app.live_watch(true);
+    wait_until("the request", || base.looked() == 1);
+    let begun = Instant::now();
+    base.app.handle_fix(fix(0.0));
+    assert!(base.positions().is_empty());
+    base.app.live_watch(false);
+    drop(base.close());
+    assert!(begun.elapsed() < Duration::from_secs(1));
 }

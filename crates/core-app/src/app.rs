@@ -153,6 +153,10 @@ pub trait AppListener: Send + Sync {
     /// changed (`status`), or it is over (`None`, and why). Told at every
     /// change, in the order of the changes, without any lock held.
     fn on_live(&self, _status: Option<&LiveStatus>, _ended: Option<LiveEnd>) {}
+    /// What `App::live_positions` returns changed: who is seen, a position, or
+    /// when one ends; also when the last one is gone. That positions grow
+    /// older is not told. Called without any lock held.
+    fn on_live_positions(&self) {}
 }
 
 /// The application. One instance per database.

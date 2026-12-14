@@ -463,8 +463,10 @@ pub(super) fn before_round(
 }
 
 /// After a round of `user`, also one that failed: a message of an unknown
-/// sender brings the contacts with the next round.
+/// sender brings the contacts with the next round, one of a live position a
+/// look at those of others.
 pub(super) fn after_round(shared: &Shared, user: Uuid, store: &mut AppStore) {
+    store.tell_live_message();
     if store.take_unknown_sender() {
         shared.chats.unknown_sender(user);
     }
