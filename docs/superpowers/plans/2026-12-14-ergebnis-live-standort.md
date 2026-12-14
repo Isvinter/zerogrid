@@ -115,3 +115,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      21:17, 21:22, 21:27, 21:32): Der Knopf im Gespräch und der Punkt auf der Karte zeigten jedes Mal
      „gerade eben“. Dem Weg folgen ließ sich im Simulator nicht prüfen, weil dort für die Gegend keine
      Karte liegt (der Punkt steht auf Schwarz).
+9. **Gleich nach „Senden“ sperren.**
+   - Ergebnis: **bestanden.** Über die Leiste „1 Stunde“ an `kim`, „Senden“ und sofort gesperrt
+     (21:39), das iPhone blieb liegen. Bei `kim`: Zeilen „Stephan: Live-Standort beendet · 21:38“ und
+     „… gestartet · 21:39, bis 22:39“. Der Knopf zeigte um 21:39 „gerade eben“, um 21:41 „vor 1 min“
+     (liegendes iPhone, gedrosselt), um 21:43 wieder „gerade eben“; also unter 2 Minuten.
