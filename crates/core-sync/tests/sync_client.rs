@@ -13,7 +13,7 @@ use core_sync::client::AccountClient;
 use core_sync::error::SyncError;
 use core_sync::items::{Item, KIND_TRACK, PushOutcome, sha_hex};
 use core_sync::sync_client::{SyncClient, UPLOAD_CHUNK};
-use core_sync::wire::{AppKind, NewDevice, RedeemInvite, Session};
+use core_sync::wire::{AppKind, LiveReport, NewDevice, RedeemInvite, Session};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -681,4 +681,48 @@ fn only_a_whole_answer_tells_that_a_file_is_too_short() {
         // What came before the connection broke is kept.
         assert_eq!(part.exists(), expected == SyncError::Unreachable, "{n}");
     }
+}
+
+fn live_report(share: Uuid, to: Uuid) -> LiveReport {
+    LiveReport {
+        share,
+        recipients: vec![to],
+        lat: 51.5,
+        lon: 13.25,
+        accuracy_m: Some(4.0),
+        course_deg: None,
+        age_ms: 1000,
+        ends_in_s: None,
+    }
+}
+
+#[test]
+fn a_live_position_goes_to_the_recipient_and_ends() {
+    let server = Server::start(true);
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let (from, to) = (server.client(&alex), server.client(&kim));
+    let share = Uuid::now_v7();
+    from.live_report(&live_report(share, kim.user.id)).unwrap();
+    let seen = to.live_seen().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].user, seen[0].lat), (alex.user.id, 51.5));
+    assert!(from.live_seen().unwrap().is_empty());
+    from.live_end(share).unwrap();
+    assert!(to.live_seen().unwrap().is_empty());
+    // A late report is refused, with its own error.
+    assert_eq!(
+        from.live_report(&live_report(share, kim.user.id)),
+        Err(SyncError::LiveEnded)
+    );
+}
+
+#[test]
+fn a_live_position_without_a_recipient_is_refused() {
+    let server = Server::start(true);
+    let alex = server.user("alex");
+    let report = live_report(Uuid::now_v7(), Uuid::now_v7());
+    assert_eq!(
+        server.client(&alex).live_report(&report),
+        Err(SyncError::NoRecipient)
+    );
 }

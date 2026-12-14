@@ -678,7 +678,7 @@ impl Carried {
                     }
                 }
             }
-            Attachment::Image { .. } | Attachment::Point { .. } => {}
+            Attachment::Image { .. } | Attachment::Point { .. } | Attachment::Live { .. } => {}
         }
         Ok(Some(carried))
     }
@@ -695,7 +695,8 @@ impl Carried {
             self.files.iter().map(|file| (file.item, file)).collect();
         let file = state_of(files.get(&self.message).copied(), on_disk);
         match self.attachment {
-            None => AttachmentView::Unknown,
+            // A later task shows the live sharing; until then it is not shown.
+            None | Some(Attachment::Live { .. }) => AttachmentView::Unknown,
             Some(Attachment::Image { width, height, .. }) => AttachmentView::Image {
                 width,
                 height,

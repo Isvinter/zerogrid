@@ -76,6 +76,8 @@ pub(super) fn problem_of(error: &RoundError) -> SyncProblem {
             | SyncError::ChecksumMismatch
             | SyncError::TooLarge
             | SyncError::Cancelled
+            | SyncError::LiveEnded
+            | SyncError::NoRecipient
             | SyncError::LocalFile => SyncProblem::Internal,
         },
     }

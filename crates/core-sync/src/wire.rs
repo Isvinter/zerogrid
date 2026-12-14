@@ -104,6 +104,9 @@ pub struct Status {
     /// The server takes messages with attachments.
     #[serde(default)]
     pub attachments: bool,
+    /// The server holds the live positions of users.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// A user other than oneself, as the contact list shows them.
@@ -118,6 +121,38 @@ pub struct ErrorBody {
     pub error: String,
     #[serde(default)]
     pub retry_after_s: Option<u64>,
+}
+
+/// A position a device reports to share it live. Only time spans travel,
+/// never a clock time: the server measures them with its own clock.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveReport {
+    /// Names one sharing; a device makes a new one each time it starts.
+    pub share: Uuid,
+    /// The users who may see it, 1 to 50.
+    pub recipients: Vec<Uuid>,
+    pub lat: f64,
+    pub lon: f64,
+    pub accuracy_m: Option<f32>,
+    pub course_deg: Option<f32>,
+    /// How old the position already is.
+    pub age_ms: u64,
+    /// Seconds until the sharing ends, `None` until it is ended.
+    pub ends_in_s: Option<u64>,
+}
+
+/// The live position of another user, as the server hands it out.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveSeen {
+    pub user: Uuid,
+    pub lat: f64,
+    pub lon: f64,
+    pub accuracy_m: Option<f32>,
+    pub course_deg: Option<f32>,
+    /// How old the position is now.
+    pub age_ms: u64,
+    /// Seconds until the sharing ends, `None` until it is ended.
+    pub ends_in_s: Option<u64>,
 }
 
 /// The values of `ErrorBody::error` of the account interface.
@@ -137,6 +172,10 @@ pub mod code {
     pub const INCOMPLETE: &str = "incomplete";
     pub const TOO_LARGE: &str = "too_large";
     pub const NO_SPACE: &str = "no_space";
+    /// The sharing was ended or replaced; reports of it are not taken.
+    pub const LIVE_ENDED: &str = "live_ended";
+    /// None of the recipients can see a live position.
+    pub const NO_RECIPIENT: &str = "no_recipient";
 }
 
 /// `Debug` for the types that carry a secret: the secret fields print as `<redacted>`.
@@ -160,6 +199,10 @@ redacted_debug!(RedeemDeviceCode { device ; code });
 redacted_debug!(DeviceCode { expires_in_s ; code });
 redacted_debug!(ChangePassword { ; old, new });
 redacted_debug!(CheckPassword { ; password });
+
+// A place is as private as a password: it never reaches a log.
+redacted_debug!(LiveReport { share, recipients, accuracy_m, course_deg, age_ms, ends_in_s ; lat, lon });
+redacted_debug!(LiveSeen { user, accuracy_m, course_deg, age_ms, ends_in_s ; lat, lon });
 
 #[cfg(test)]
 mod tests {
@@ -194,6 +237,40 @@ mod tests {
                 .unwrap();
         assert!(status.messages);
         assert!(!status.attachments);
+    }
+
+    #[test]
+    fn an_old_status_has_no_live() {
+        let status: Status =
+            serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0}"#).unwrap();
+        assert!(!status.live);
+    }
+
+    #[test]
+    fn debug_shows_no_place() {
+        let report = LiveReport {
+            share: Uuid::nil(),
+            recipients: vec![Uuid::nil()],
+            lat: 51.123456,
+            lon: 13.654321,
+            accuracy_m: None,
+            course_deg: None,
+            age_ms: 0,
+            ends_in_s: None,
+        };
+        let seen = LiveSeen {
+            user: Uuid::nil(),
+            lat: 51.123456,
+            lon: 13.654321,
+            accuracy_m: None,
+            course_deg: None,
+            age_ms: 0,
+            ends_in_s: None,
+        };
+        for out in [format!("{report:?}"), format!("{seen:?}")] {
+            assert!(!out.contains("51.12") && !out.contains("13.65"), "{out}");
+            assert!(out.contains("<redacted>"), "{out}");
+        }
     }
 
     #[test]

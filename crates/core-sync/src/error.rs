@@ -47,6 +47,12 @@ pub enum SyncError {
     ServerFull,
     #[error("the file is too large")]
     TooLarge,
+    /// The live sharing was ended or replaced: reports of it are not taken.
+    #[error("the live sharing is over")]
+    LiveEnded,
+    /// No recipient of a live sharing can see it any more.
+    #[error("none of the recipients can see it")]
+    NoRecipient,
     /// Stopped because the caller asked for it.
     #[error("stopped on request")]
     Cancelled,

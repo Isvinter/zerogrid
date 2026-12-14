@@ -274,6 +274,8 @@ fn sync_code(error: &SyncError) -> &'static str {
         SyncError::Cancelled => "sync_cancelled",
         SyncError::LocalFile => "sync_local_file",
         SyncError::DeviceFull => "sync_device_full",
+        SyncError::LiveEnded => "sync_live_ended",
+        SyncError::NoRecipient => "sync_no_recipient",
     }
 }
 

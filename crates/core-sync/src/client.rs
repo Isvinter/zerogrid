@@ -217,7 +217,11 @@ pub(crate) fn call(
             request.call()
         }
         (_, Payload::Json(body)) => {
-            let mut request = agent.post(&url);
+            let mut request = if method == "PUT" {
+                agent.put(&url)
+            } else {
+                agent.post(&url)
+            };
             if let Some(value) = &authorization {
                 request = request.header("Authorization", value);
             }
@@ -318,6 +322,8 @@ pub(crate) fn refusal(status: u16, bytes: &[u8]) -> SyncError {
         (400, code::EXPIRED_CODE) => SyncError::ExpiredCode,
         (400, code::WEAK_PASSWORD) => SyncError::WeakPassword,
         (403, code::DISABLED) => SyncError::Disabled,
+        (409, code::LIVE_ENDED) => SyncError::LiveEnded,
+        (409, code::NO_RECIPIENT) => SyncError::NoRecipient,
         (413, code::TOO_LARGE) => SyncError::TooLarge,
         (422, code::CHECKSUM) => SyncError::ChecksumMismatch,
         (507, code::NO_SPACE) => SyncError::ServerFull,

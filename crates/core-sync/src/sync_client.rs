@@ -16,13 +16,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use ureq::Agent;
+use uuid::Uuid;
 
 use crate::client::{Payload, agent_config, call, read_answer, refusal, to_json, transport_error};
 use crate::error::SyncError;
 use crate::items::sha_hex;
 use crate::items::{BeginFile, Changes, FileState, Item, PushItems, PushOutcome, PushResult};
 use crate::text::normalize_address;
-use crate::wire::{API, Contact, ErrorBody, Status, code};
+use crate::wire::{API, Contact, ErrorBody, LiveReport, LiveSeen, Status, code};
 
 /// A request that waits for something new may take this much longer than
 /// its wait before it counts as lost.
@@ -97,6 +98,28 @@ impl SyncClient {
     /// The other accounts of the server that can be written to, by name.
     pub fn contacts(&self) -> Result<Vec<Contact>, SyncError> {
         self.json("GET", "api/v1/users", Payload::Empty, false)
+    }
+
+    /// Reports the position of this device for a live sharing. `LiveEnded`
+    /// when the share was ended or replaced, `NoRecipient` when nobody is
+    /// left to see it.
+    pub fn live_report(&self, report: &LiveReport) -> Result<(), SyncError> {
+        let body = to_json(report)?;
+        self.no_content("PUT", "api/v1/live", Payload::Json(&body))
+    }
+
+    /// Ends the sharing `share`; no error if it is not running.
+    pub fn live_end(&self, share: Uuid) -> Result<(), SyncError> {
+        self.no_content(
+            "DELETE",
+            &format!("api/v1/live?share={share}"),
+            Payload::Empty,
+        )
+    }
+
+    /// The positions others share with this account right now.
+    pub fn live_seen(&self) -> Result<Vec<LiveSeen>, SyncError> {
+        self.json("GET", "api/v1/live", Payload::Empty, true)
     }
 
     /// One page of the changes after `since`; the caller goes on with `next`
@@ -316,6 +339,23 @@ impl SyncClient {
             progress(done, size);
         }
         file.flush().map_err(write_error)
+    }
+
+    /// A call answered with `204`.
+    fn no_content(&self, method: &str, path: &str, payload: Payload<'_>) -> Result<(), SyncError> {
+        let (status, bytes) = call(
+            &self.agent,
+            &self.address,
+            method,
+            path,
+            Some(&self.token),
+            payload,
+        )?;
+        match status {
+            204 => Ok(()),
+            200..=299 => Err(SyncError::NotAServer),
+            _ => Err(refusal(status, &bytes)),
+        }
     }
 
     /// A call answered with `200` and a JSON body. `sync_route`: a `404` that

@@ -296,6 +296,14 @@ pub enum Attachment {
         /// Number of `message_part` items (photos) that belong to it.
         parts: u32,
     },
+    /// A live position: it starts or ends the sharing named by `share`. The
+    /// position itself never travels in a message. `until_ms` is the time
+    /// the sharing was meant to end, as the sender's clock said.
+    Live {
+        share: Uuid,
+        begins: bool,
+        until_ms: Option<i64>,
+    },
 }
 
 /// Characters of the name of a place, route or tour in a message at most.
@@ -312,6 +320,7 @@ impl Attachment {
             Attachment::Point { .. } => "point",
             Attachment::Route { .. } => "route",
             Attachment::Tour { .. } => "tour",
+            Attachment::Live { .. } => "live",
         }
     }
 
@@ -321,7 +330,7 @@ impl Attachment {
             Attachment::Image { .. } => Some(ROLE_FILE),
             Attachment::Route { .. } => Some(ROLE_PLAN),
             Attachment::Tour { .. } => Some(ROLE_POINTS),
-            Attachment::Point { .. } => None,
+            Attachment::Point { .. } | Attachment::Live { .. } => None,
         }
     }
 
@@ -367,6 +376,7 @@ impl Attachment {
                         .as_ref()
                         .is_none_or(|n| n.chars().count() <= ATTACHMENT_NAME_MAX)
             }
+            Attachment::Live { .. } => true,
         }
     }
 }
@@ -774,6 +784,11 @@ mod tests {
                 values: track().values,
                 parts: 3,
             },
+            Attachment::Live {
+                share: Uuid::from_u128(7),
+                begins: true,
+                until_ms: Some(9),
+            },
         ]
     }
 
@@ -797,14 +812,17 @@ mod tests {
     #[test]
     fn attachment_roles() {
         let roles: Vec<_> = attachments().iter().map(Attachment::role).collect();
-        assert_eq!(roles, [Some("file"), None, Some("plan"), Some("points")]);
+        assert_eq!(
+            roles,
+            [Some("file"), None, Some("plan"), Some("points"), None]
+        );
     }
 
     #[test]
     fn an_unknown_attachment_stays_readable() {
         let json = serde_json::json!({
             "chat": Uuid::from_u128(1), "from": Uuid::from_u128(2), "sent_at_ms": 5,
-            "text": "", "attachment": {"type": "live", "until_ms": 9},
+            "text": "", "attachment": {"type": "weather", "until_ms": 9},
         });
         let data: MessageData = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(data.known_attachment(), None);
