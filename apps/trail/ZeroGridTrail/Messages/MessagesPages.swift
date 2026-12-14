@@ -23,7 +23,9 @@ struct MessagesPages: View {
 
     var body: some View {
         NavigationStack(path: path) {
-            MessagesList(messages: messages, done: done, toAccount: { leave(.account) }, pick: { picking = true })
+            MessagesList(
+                messages: messages, live: tools.live, done: done, toAccount: { leave(.account) },
+                pick: { picking = true })
                 .navigationDestination(for: MessagesRoute.self) { route in
                     destination(route)
                 }
@@ -74,17 +76,27 @@ struct MessagesPages: View {
 /// "Nachrichten": one row per conversation, newest first as the core orders them.
 struct MessagesList: View {
     @ObservedObject var messages: MessagesController
+    @ObservedObject var live: LiveController
     let done: () -> Void
     let toAccount: () -> Void
     let pick: () -> Void
+    /// "Live-Standort senden" stands over the list.
+    @State private var startingLive = false
 
     var body: some View {
         List {
             MessagesNotice(messages: messages)
+            if messages.signedIn {
+                LiveEntryRow(live: live) { startingLive = true }
+            }
             content
         }
         .listStyle(.plain)
         .refreshable { await MainActor.run { messages.refresh() } }
+        .liveBar()
+        .sheet(isPresented: $startingLive) {
+            LiveStartSheet(live: live, messages: messages, peer: nil, close: { startingLive = false })
+        }
         .navigationTitle(MessageTexts.title)
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
@@ -118,7 +130,7 @@ struct MessagesList: View {
                 .accessibilityIdentifier("messages-empty")
         } else {
             ForEach(Array(messages.chats.enumerated()), id: \.element.peer) { index, chat in
-                ChatRow(chat: chat, number: index + 1) {
+                ChatRow(chat: chat, number: index + 1, sends: live.people.contains { $0.user == chat.peer }) {
                     messages.open(peer: chat.peer)
                 }
             }
@@ -147,6 +159,8 @@ struct MessagesList: View {
 private struct ChatRow: View {
     let chat: ChatInfo
     let number: Int
+    /// The other one sends the live position.
+    let sends: Bool
     let open: () -> Void
 
     var body: some View {
@@ -160,6 +174,13 @@ private struct ChatRow: View {
                         .font(.body.weight(unread ? .bold : .semibold))
                         .foregroundStyle(ZG.Color.text)
                         .lineLimit(1)
+                    if sends {
+                        Image(systemName: LiveSymbol.name)
+                            .font(.system(size: 17))
+                            .foregroundStyle(ZG.Color.accent)
+                            .accessibilityLabel(LiveTexts.sends)
+                            .accessibilityIdentifier("live-mark-\(number)")
+                    }
                     Spacer(minLength: ZG.Space.s2)
                     Text(MessageTexts.listTime(chat.lastAtMs, now: Date(), calendar: .current))
                         .font(.subheadline.weight(unread ? .semibold : .regular))
@@ -230,6 +251,7 @@ struct MessagesPick: View {
             }
         }
         .listStyle(.insetGrouped)
+        .liveBar()
         .navigationTitle(MessageTexts.newMessage)
         .navigationBarTitleDisplayMode(.inline)
     }

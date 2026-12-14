@@ -71,6 +71,9 @@ struct ChatPage: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
+            LivePageStrip()
+            LivePersonArea(
+                live: tools.live, peer: peer, messages: messages.messages(of: peer), show: { leave(.person(peer)) })
             MessagesNotice(messages: messages)
                 .padding(.horizontal, ZG.Space.s4)
             hints
@@ -199,6 +202,7 @@ struct ChatPage: View {
         case .camera: openCamera()
         case .images: pages.openPicker()
         case .here: pages.open(.point(.here))
+        case .live: pages.open(.live)
         case .point: pages.open(.point(.map))
         case .tour:
             do {
@@ -290,6 +294,7 @@ struct ChatPage: View {
             tools.media.camera.view(capture: { jpeg, _ in took(jpeg) }, cancel: closeOver)
         case .picker(let number):
             tools.media.picker.view { files in picked(files, picker: number) }
+                .liveBarAbove()
         case .pictures(let batch):
             PictureConfirm(
                 messages: messages, name: name, text: text, batch: batch, send: sendAttachments, close: closeOver)
@@ -301,6 +306,8 @@ struct ChatPage: View {
             ChoicePage(
                 messages: messages, kind: kind, all: all, name: name, text: text, send: sendAttachments,
                 close: closeOver)
+        case .live:
+            LiveStartSheet(live: tools.live, messages: messages, peer: peer, close: closeOver)
         case .image(let message):
             MessageImagePage(
                 title: message.attachment.map {
@@ -354,6 +361,7 @@ struct MessageTools {
     let tracks: TracksController
     let plan: PlanController
     let sync: SyncController
+    let live: LiveController
 }
 
 /// A thin line between the messages and what is below them.
@@ -401,13 +409,14 @@ private struct ChatComposer: View {
 /// "+" beside the field: what can go with a message.
 struct AttachmentMenu: View {
     enum Entry: String, CaseIterable {
-        case camera, images, here, point, tour, route
+        case camera, images, here, live, point, tour, route
 
         var title: String {
             switch self {
             case .camera: return MessageTexts.plusCamera
             case .images: return MessageTexts.plusImages
             case .here: return MessageTexts.plusHere
+            case .live: return LiveTexts.title
             case .point: return MessageTexts.plusPoint
             case .tour: return MessageTexts.plusTour
             case .route: return MessageTexts.plusRoute
@@ -419,6 +428,7 @@ struct AttachmentMenu: View {
             case .camera: return "camera"
             case .images: return "photo"
             case .here: return "location"
+            case .live: return LiveSymbol.name
             case .point: return "mappin.and.ellipse"
             case .tour: return "figure.walk"
             case .route: return "arrow.triangle.turn.up.right.diamond"
@@ -525,7 +535,13 @@ private struct ChatThread: View {
         ChatDayLabel(label: day.label)
         ForEach(day.entries) { entry in
             if let note = LiveTexts.note(entry.message, name: messages.name(of: peer), calendar: .current) {
-                ChatNote(text: note, number: entry.number, askDelete: { askDelete(entry.message.id) })
+                ChatNote(
+                    text: note,
+                    message: entry.message,
+                    number: entry.number,
+                    retry: { retry(entry.message.id) },
+                    remove: { remove(entry.message.id) },
+                    askDelete: { askDelete(entry.message.id) })
             } else {
                 MessageBubble(
                     message: entry.message,
@@ -543,13 +559,27 @@ private struct ChatThread: View {
     }
 }
 
-/// That a live position begins or ends: a quiet line in the middle, no bubble.
+/// That a live position begins or ends: a quiet line in the middle, no bubble. Below one's
+/// own that it waits, or that it was not sent.
 private struct ChatNote: View {
     let text: String
+    let message: MessageInfo
     let number: Int
+    let retry: () -> Void
+    let remove: () -> Void
     let askDelete: () -> Void
 
     var body: some View {
+        VStack(spacing: ZG.Space.s1) {
+            line
+            if message.unsent {
+                UnsentState(message: message, number: number, retry: retry, remove: remove)
+                    .padding(.bottom, ZG.Space.s1)
+            }
+        }
+    }
+
+    private var line: some View {
         Text(verbatim: text)
             .font(.caption)
             .monospacedDigit()
@@ -585,6 +615,51 @@ private struct ChatDayLabel: View {
     }
 }
 
+private extension MessageInfo {
+    var failed: Bool { fromMe && state == "failed" }
+    var pending: Bool { fromMe && state == "pending" }
+    var unsent: Bool { failed || pending }
+}
+
+/// Below an own message: that it waits, or that it was not sent, with the ways out.
+private struct UnsentState: View {
+    let message: MessageInfo
+    let number: Int
+    let retry: () -> Void
+    let remove: () -> Void
+
+    @ViewBuilder var body: some View {
+        if message.failed {
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: ZG.Space.s1) {
+                    Image(systemName: "exclamationmark.circle")
+                        .accessibilityHidden(true)
+                    Text(MessageTexts.failed(message.reason))
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(ZG.Color.danger)
+                HStack(spacing: 6) {
+                    Button(MessageTexts.retry, action: retry)
+                        .buttonStyle(ZGButtonStyle(compact: true))
+                        .accessibilityIdentifier("message-retry-\(number)")
+                    Button(MessageTexts.remove, action: remove)
+                        .buttonStyle(ZGButtonStyle(.danger, compact: true))
+                        .accessibilityIdentifier("message-remove-\(number)")
+                }
+            }
+        } else if message.pending {
+            HStack(spacing: ZG.Space.s1) {
+                Image(systemName: "clock")
+                    .accessibilityHidden(true)
+                Text(MessageTexts.pending)
+            }
+            .font(.caption2)
+            .foregroundStyle(ZG.Color.muted)
+            .padding(.horizontal, ZG.Space.s1)
+        }
+    }
+}
+
 /// One message: the bubble, and below it the time, that it waits, or that it was not
 /// sent with the ways out. An attachment stands over the text. The text is shown as it
 /// is: no Markdown, no links.
@@ -601,8 +676,7 @@ private struct MessageBubble: View {
     let remove: () -> Void
     let askDelete: () -> Void
 
-    private var failed: Bool { message.fromMe && message.state == "failed" }
-    private var pending: Bool { message.fromMe && message.state == "pending" }
+    private var failed: Bool { message.failed }
 
     var body: some View {
         VStack(alignment: message.fromMe ? .trailing : .leading, spacing: ZG.Space.s1) {
@@ -675,33 +749,8 @@ private struct MessageBubble: View {
     }
 
     @ViewBuilder private var below: some View {
-        if failed {
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: ZG.Space.s1) {
-                    Image(systemName: "exclamationmark.circle")
-                        .accessibilityHidden(true)
-                    Text(MessageTexts.failed(message.reason))
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(ZG.Color.danger)
-                HStack(spacing: 6) {
-                    Button(MessageTexts.retry, action: retry)
-                        .buttonStyle(ZGButtonStyle(compact: true))
-                        .accessibilityIdentifier("message-retry-\(number)")
-                    Button(MessageTexts.remove, action: remove)
-                        .buttonStyle(ZGButtonStyle(.danger, compact: true))
-                        .accessibilityIdentifier("message-remove-\(number)")
-                }
-            }
-        } else if pending {
-            HStack(spacing: ZG.Space.s1) {
-                Image(systemName: "clock")
-                    .accessibilityHidden(true)
-                Text(MessageTexts.pending)
-            }
-            .font(.caption2)
-            .foregroundStyle(ZG.Color.muted)
-            .padding(.horizontal, ZG.Space.s1)
+        if message.unsent {
+            UnsentState(message: message, number: number, retry: retry, remove: remove)
         } else {
             Text(time)
                 .font(.caption2)

@@ -97,6 +97,67 @@ final class RouteHereFlowTests: XCTestCase {
         XCTAssertNil(counts.marks[0])
     }
 
+    private func kim(_ lat: Double, minutes: Double, user: String = "kim") -> MapPoint {
+        let now = Date()
+        let at = Int64((now.timeIntervalSince1970 - minutes * 60) * 1000)
+        return MapPoint(
+            LivePositionInfo(
+                user: user, name: "Kim", lat: lat, lon: 11.58, accuracyM: 12, courseDeg: nil, atMs: at - 1,
+                untilMs: nil),
+            now: now, calendar: .current)
+    }
+
+    /// Somebody who sends the live position: the card names them and how old it is.
+    func testAPersonHasATitle() {
+        let (flow, counts) = flow(FakeHost())
+        var chosen: [String?] = []
+        flow.onPerson = { chosen.append($0) }
+        XCTAssertTrue(flow.offer(kim(47.52, minutes: 4)))
+        XCTAssertEqual(flow.point?.title, "Kim · vor 4 min")
+        XCTAssertEqual(flow.point?.facts, "± 12 m · bis zum Ausschalten")
+        XCTAssertEqual(flow.point?.placed, false)
+        XCTAssertNil(counts.marks.last ?? nil, "their dot is the mark")
+        XCTAssertEqual(chosen.last, "kim")
+
+        flow.offer(target)
+        XCTAssertNil(flow.point?.title, "any other place has none")
+        XCTAssertEqual(chosen.last, .some(nil))
+        XCTAssertEqual(counts.marks.last??.latitude, target.latitude)
+    }
+
+    /// The card goes along with the person, and the route goes to where they are at the tap.
+    func testTheCardFollowsThePerson() async {
+        let host = FakeHost()
+        host.position = fix
+        let (flow, _) = flow(host)
+        flow.offer(kim(47.52, minutes: 4))
+        flow.follow([kim(47.6, minutes: 8, user: "sam"), kim(47.53, minutes: 0)])
+        XCTAssertEqual(flow.point?.title, "Kim · gerade eben")
+        XCTAssertEqual(flow.point?.lat, 47.53)
+        guard let at = flow.point?.coordinate else { return XCTFail("the card stays") }
+        flow.routeHere(to: at)
+        // It moves on while the route is being prepared.
+        flow.follow([kim(47.54, minutes: 0)])
+        XCTAssertTrue(flow.busy)
+        await wait("route started") { host.started.count == 1 }
+        XCTAssertEqual(host.started[0].1.latitude, 47.53)
+    }
+
+    /// Ended, or another account: the card goes. One of any other place stays.
+    func testTheCardGoesWithThePerson() {
+        let (flow, _) = flow(FakeHost())
+        var chosen: [String?] = []
+        flow.onPerson = { chosen.append($0) }
+        flow.offer(kim(47.52, minutes: 4))
+        flow.follow([])
+        XCTAssertNil(flow.point)
+        XCTAssertEqual(chosen.last, .some(nil))
+
+        flow.offer(target)
+        flow.follow([])
+        XCTAssertNotNil(flow.point)
+    }
+
     /// "Route hierher" plans from the position at once; then taps add points.
     func testRouteHereStartsFromThePosition() async {
         let host = FakeHost()

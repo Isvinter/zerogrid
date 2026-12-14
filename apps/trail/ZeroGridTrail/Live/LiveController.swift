@@ -64,6 +64,13 @@ final class LiveController: ObservableObject {
     @Published private(set) var starting = false
     /// An end or an error to show; the page sets it to nil once shown.
     @Published var message: String?
+    /// How many starts were taken: the page that asked for one closes with it.
+    @Published private(set) var begun = 0
+    /// What ages and the time left are counted to. It moves on by itself only while
+    /// the app is in front and there is something to count.
+    @Published private(set) var now = Date()
+    /// Where the others are and how old that is, for the map: with each change, and as time goes.
+    var onPeople: (([LivePositionInfo], Date) -> Void)?
 
     /// One call of `start`.
     private final class Attempt: @unchecked Sendable {
@@ -96,13 +103,20 @@ final class LiveController: ObservableObject {
     /// The permission was there when last looked.
     private var permitted: Bool
     private var watches: [AnyCancellable] = []
+    /// How often `now` moves on.
+    private let ageSeconds: Double
+    /// Runs only while `now` is needed.
+    private var aging: Task<Void, Never>?
+    /// The app is in front.
+    private var visible = false
 
     init(
         calls: LiveCalls, location: LocationService, changes: AnyPublisher<LiveNews, Never>,
-        positions: AnyPublisher<Void, Never>
+        positions: AnyPublisher<Void, Never>, ageSeconds: Double = 10
     ) {
         self.calls = calls
         self.location = location
+        self.ageSeconds = ageSeconds
         permitted = location.mayLocate
         watches = [
             changes.sink { [weak self] news in self?.changed(news) },
@@ -221,8 +235,12 @@ final class LiveController: ObservableObject {
     func setMapVisible(_ visible: Bool) {
         let calls = calls
         queue.async { calls.watch(visible) }
-        // Some may have ended while the app was asleep.
-        if visible { readPeople() }
+        self.visible = visible
+        age()
+        guard visible else { return }
+        // Time went on meanwhile, and some may have ended.
+        tick()
+        readPeople()
     }
 
     private func readPeople() {
@@ -232,7 +250,37 @@ final class LiveController: ObservableObject {
             let result = Result { try calls.positions() }
             DispatchQueue.main.async {
                 guard account == self.account, case .success(let people) = result else { return }
-                self.people = people
+                self.show(people)
+            }
+        }
+    }
+
+    private func show(_ people: [LivePositionInfo]) {
+        self.people = people
+        tick()
+        age()
+    }
+
+    // MARK: - Time
+
+    private func tick() {
+        now = Date()
+        onPeople?(people, now)
+    }
+
+    /// Lets the time go on while something shows it, and no longer.
+    private func age() {
+        let needed = visible && (status != nil || !people.isEmpty)
+        guard needed != (aging != nil) else { return }
+        aging?.cancel()
+        aging = nil
+        guard needed else { return }
+        let step = UInt64(ageSeconds * 1_000_000_000)
+        aging = Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: step)
+                guard !Task.isCancelled, let self else { return }
+                self.tick()
             }
         }
     }
@@ -248,7 +296,7 @@ final class LiveController: ObservableObject {
         account += 1
         turn += 1
         show(nil)
-        people = []
+        show([])
         message = nil
         if asked {
             let calls = calls
@@ -261,9 +309,9 @@ final class LiveController: ObservableObject {
     /// News of the core, in the order they happened.
     private func changed(_ news: LiveNews) {
         turn += 1
-        // A start ends what was sent before it: that is no end for the user.
-        let replaced = attempt != nil && news.ended == "stopped"
-        if news.status == nil && !replaced {
+        // "stopped" may be about what ran before a start, and a stop asked for here let
+        // the GPS go already: only the state read below tells whether something is sent.
+        if news.status == nil && news.ended != "stopped" {
             // Not if it was over for the user before: stopped, or of another account.
             if status != nil, let text = LiveTexts.end(news.ended) { message = text }
             show(nil)
@@ -302,8 +350,10 @@ final class LiveController: ObservableObject {
             let result = Result { try calls.status() }
             DispatchQueue.main.async {
                 guard turn == self.turn, self.late == 0 else { return }
-                if self.attempt?.answered == true { self.finish() }
+                let started = self.attempt?.answered == true
+                if started { self.finish() }
                 if case .success(let info) = result { self.show(info) } else { self.holdGPS() }
+                if started { self.begun += 1 }
             }
         }
     }
@@ -314,8 +364,10 @@ final class LiveController: ObservableObject {
             message = LiveTexts.noPermission
             return
         }
+        if status == nil && info != nil { now = Date() }
         status = info
         holdGPS()
+        age()
     }
 
     /// The only place that asks for the GPS and lets it go: held while a start

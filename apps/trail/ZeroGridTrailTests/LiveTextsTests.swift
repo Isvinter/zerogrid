@@ -134,6 +134,19 @@ final class LiveTextsTests: XCTestCase {
         XCTAssertEqual(LiveTexts.personDetail(nil, calendar: berlin), "Noch keine Position")
     }
 
+    /// On the card of a person: "Kim · vor 4 min", and below it how exact and until when.
+    func testAPersonOnTheMap() {
+        func person(_ name: String, accuracy: Float?) -> LivePositionInfo {
+            LivePositionInfo(
+                user: "kim", name: name, lat: 47.5, lon: 11.5, accuracyM: accuracy, courseDeg: nil,
+                atMs: ago(minutes(4)), untilMs: halfPastThree)
+        }
+        XCTAssertEqual(LiveTexts.person(person("Kim", accuracy: 12.4), now: now), "Kim · vor 4 min")
+        XCTAssertEqual(LiveTexts.person(person("", accuracy: nil), now: now), "Unbekannt · vor 4 min")
+        XCTAssertEqual(LiveTexts.facts(person("Kim", accuracy: 12.4), calendar: berlin), "± 12 m · bis 15:30")
+        XCTAssertEqual(LiveTexts.facts(person("Kim", accuracy: nil), calendar: berlin), "bis 15:30")
+    }
+
     // MARK: Ends and errors
 
     func testEnds() {

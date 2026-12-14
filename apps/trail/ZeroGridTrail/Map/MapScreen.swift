@@ -22,6 +22,8 @@ struct MapScreen: View {
     let pack: PackController
     /// Not observed: the way in, the hint and the message pages observe it.
     let messages: MessagesController
+    /// Not observed: the bar and the message pages observe it.
+    let live: LiveController
     let start: AppStart.Ready
 
     /// The search takes the room of the switch while it shows more than its field.
@@ -49,6 +51,8 @@ struct MapScreen: View {
             MapView(controller: controller)
                 .ignoresSafeArea()
             VStack(spacing: 8) {
+                // At the top step it stands in the sheet, as the hint.
+                if sheet.step != .full { LiveStrip() }
                 SearchBar(
                     search: search, flow: routeHere, location: controller.location,
                     sendTo: { what in sheet.sendTo = what })
@@ -193,7 +197,7 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
-                pack: pack, messages: messages, routeHere: offerWay)
+                pack: pack, messages: messages, live: live, routeHere: offerWay, showPerson: showPerson)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead
@@ -208,12 +212,26 @@ struct MapScreen: View {
 
     /// "Route hierher" in a conversation: the place on the map with its card.
     private func offerWay(to at: CLLocationCoordinate2D) {
+        show(at)
+        routeHere.offer(at)
+    }
+
+    /// "Auf Karte" at the name of somebody who sends the live position: where they are now.
+    private func showPerson(_ user: String) {
+        // They may have ended while the messages closed.
+        guard let person = live.people.first(where: { $0.user == user }) else { return }
+        // The card of another place could cover them.
+        routeHere.dismiss()
+        show(LiveOverlay.coordinate(person))
+    }
+
+    /// Brings a place to the middle of the map, with nothing before it.
+    private func show(_ at: CLLocationCoordinate2D) {
         search.close()
         sheet.collapse()
         // Following would take the map away again.
         guide.following = false
         controller.mapView.setCenter(at, zoomLevel: max(controller.mapView.zoomLevel, 14), animated: false)
-        routeHere.offer(at)
     }
 
     /// A tapped hint: its conversation over the sheet.
@@ -397,6 +415,8 @@ private struct SelfTestStatus: View {
             parts.append("waypoint_xy=\(controller.screenPoints(of: waypoints))")
             parts.append(String(format: "start=%.5f,%.5f", first.latitude, first.longitude))
         }
+        let people = controller.live.coordinates
+        if !people.isEmpty { parts.append("people_xy=\(controller.screenPoints(of: people))") }
         if !start.options.project.isEmpty {
             let places = start.options.project.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
             parts.append("project=\(controller.screenPoints(of: places))")

@@ -31,6 +31,7 @@ struct SendToSheet: View {
                     form
                 }
             }
+            .liveBar()
             .background(ZG.Color.ground)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("send-to")

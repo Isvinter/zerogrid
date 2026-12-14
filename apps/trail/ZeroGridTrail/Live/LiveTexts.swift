@@ -8,6 +8,19 @@ enum LiveTexts {
     static let title = "Live-Standort"
     static let send = "Live-Standort senden"
     static let stop = "Beenden"
+    /// "Beenden" in full, for VoiceOver.
+    static let stopLabel = "Live-Standort beenden"
+    /// The page that starts it.
+    static let whom = "An wen?"
+    static let howLong = "Wie lange?"
+    static let whileLocked =
+        "Dein iPhone ortet dich auch weiter, wenn es gesperrt ist, und braucht dann mehr Akku."
+    /// Below the title of the way to that page.
+    static let sendTo = "An einen oder mehrere Kontakte senden"
+    /// The button at the name leads to the map.
+    static let onMap = "Auf Karte"
+    /// The sign at the name in the list, for VoiceOver.
+    static let sends = "Sendet den Live-Standort"
     /// The words of the conversation for its begin and its end.
     static let started = "Live-Standort gestartet"
     static let ended = "Live-Standort beendet"
@@ -19,6 +32,14 @@ enum LiveTexts {
 
     /// From this age on a position is shown as an old one.
     private static let staleMinutes = 5
+
+    static func duration(_ duration: LiveDuration) -> String {
+        switch duration {
+        case .hour: return "1 Stunde"
+        case .fourHours: return "4 Stunden"
+        case .untilOff: return "Bis ich ausschalte"
+        }
+    }
 
     // MARK: - The bar while it is sent
 
@@ -101,6 +122,17 @@ enum LiveTexts {
     /// … and "bis 15:30", "bis zum Ausschalten" or "Noch keine Position".
     static func personDetail(_ position: LivePositionInfo?, calendar: Calendar) -> String {
         position.map { until($0.untilMs, calendar: calendar) } ?? noPosition
+    }
+
+    /// The title of a person's card: "Kim · vor 4 min".
+    static func person(_ position: LivePositionInfo, now: Date) -> String {
+        "\(MessageTexts.name(position.name)) · \(age(position.atMs, now: now))"
+    }
+
+    /// How exact the position is, if known, and until when it is sent: "± 12 m · bis 15:30".
+    static func facts(_ position: LivePositionInfo, calendar: Calendar) -> String {
+        let until = until(position.untilMs, calendar: calendar)
+        return position.accuracyM.map { "± \(Int($0.rounded())) m · \(until)" } ?? until
     }
 
     // MARK: - Ends and errors

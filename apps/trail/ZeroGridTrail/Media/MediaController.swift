@@ -431,6 +431,7 @@ struct MediaPresenter: ViewModifier {
                     media.picking = nil
                     tracks.insertImages(track: target.track, section: target.section, files: files)
                 }
+                .liveBarAbove()
             }
             .alert(
                 tracks.confirmDelete?.kind == "photo" ? "Foto löschen?" : "Notiz löschen?",

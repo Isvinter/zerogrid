@@ -141,6 +141,8 @@ enum MessagesExit: Equatable {
     case route(String)
     /// A place on the map.
     case place(LatLon)
+    /// The account with this id, where it sends its live position from.
+    case person(String)
 
     /// Where a button of an attachment leads; nil if it stays in the conversation.
     init?(_ action: AttachmentCard.Action, of message: MessageInfo) {
@@ -419,6 +421,8 @@ enum ChatOver: Identifiable {
     case pictures(PictureBatch)
     case point(PointChoice.Place)
     case choice(ChoiceKind, [MessageChoice])
+    /// Starts the own live position.
+    case live
     /// The picture of a message, large.
     case image(MessageInfo)
     case look(MessageLook)
@@ -430,6 +434,7 @@ enum ChatOver: Identifiable {
         case .pictures: return "pictures"
         case .point: return "point"
         case .choice: return "choice"
+        case .live: return "live"
         case .image: return "image"
         case .look: return "look"
         }
@@ -439,7 +444,7 @@ enum ChatOver: Identifiable {
     var coversScreen: Bool {
         switch self {
         case .camera, .point, .image, .look: return true
-        case .picker, .pictures, .choice: return false
+        case .picker, .pictures, .choice, .live: return false
         }
     }
 }

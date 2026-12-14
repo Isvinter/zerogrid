@@ -160,10 +160,10 @@ final class LiveControllerTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 100_000_000)
     }
 
-    private func controller() -> LiveController {
+    private func controller(ageSeconds: Double = 10) -> LiveController {
         LiveController(
             calls: core.calls, location: location, changes: core.changes.eraseToAnyPublisher(),
-            positions: core.positionsChanges.eraseToAnyPublisher())
+            positions: core.positionsChanges.eraseToAnyPublisher(), ageSeconds: ageSeconds)
     }
 
     /// A controller that has read what runs.
@@ -333,7 +333,6 @@ final class LiveControllerTests: XCTestCase {
             ("over", "Dein Live-Standort ist abgelaufen."),
             ("elsewhere", "Du sendest deinen Standort jetzt von einem anderen Gerät."),
             ("no_recipient", "Es ist niemand mehr da, der deinen Standort sehen kann."), ("signed_out", nil),
-            ("stopped", nil),
         ]
         for (word, text) in ends {
             core = FakeLiveCore()
@@ -347,6 +346,40 @@ final class LiveControllerTests: XCTestCase {
             XCTAssertEqual(controller.message, text, word)
             core.release(held)
         }
+    }
+
+    /// "stopped" may be about what ran before: only the state of the core says whether something runs.
+    func testStoppedIsOnlyAReasonToRead() async {
+        let controller = await sending()
+        let held = core.hold("status")
+        let reads = core.count("status")
+        core.tell(nil, "stopped")
+        await wait("read") { self.core.count("status") > reads }
+        await settle()
+        XCTAssertNotNil(controller.status)
+        XCTAssertTrue(live)
+        XCTAssertEqual(manager.stops, 0)
+        core.release(held)
+        await settle()
+        XCTAssertNotNil(controller.status, "the core still sends")
+
+        core.end("stopped")
+        await wait("ended") { controller.status == nil }
+        XCTAssertFalse(live)
+        XCTAssertNil(controller.message, "asked for: nothing to say")
+    }
+
+    /// The sheet closes with this, and stays with the error of a start that failed.
+    func testTellsThatAStartBegan() async {
+        let controller = await ready()
+        core.fail("start", "unreachable")
+        controller.start(to: ["kim"], lasting: .hour)
+        await wait("failed") { !controller.starting }
+        XCTAssertEqual(controller.begun, 0)
+        controller.start(to: ["kim"], lasting: .hour)
+        await wait("sending") { controller.begun == 1 }
+        XCTAssertNotNil(controller.status)
+        XCTAssertFalse(controller.starting)
     }
 
     /// What the core has at the start of the app goes on, and shows.
@@ -657,6 +690,71 @@ final class LiveControllerTests: XCTestCase {
         await wait("read") { !controller.people.isEmpty }
         XCTAssertEqual(core.log.filter { $0.hasPrefix("watch") }, ["watch true", "watch false", "watch true"])
         XCTAssertFalse(live, "looking needs no GPS")
+    }
+
+    /// The age grows by itself, but only on screen and while there is one to show.
+    func testTheAgeGrowsOnlyWhileItShows() async {
+        let controller = controller(ageSeconds: 0.02)
+        var shown: [[String]] = []
+        controller.onPeople = { people, _ in shown.append(people.map(\.user)) }
+        controller.setMapVisible(true)
+        await settle()
+        let nobody = shown.count
+        await settle()
+        XCTAssertEqual(shown.count, nobody, "nobody to see, nothing sent: nothing runs")
+
+        core.people = [person("kim")]
+        core.positionsChanges.send()
+        await wait("kim") { shown.last == ["kim"] }
+        let before = (shown.count, controller.now)
+        await wait("older") { shown.count > before.0 + 2 }
+        XCTAssertGreaterThan(controller.now, before.1)
+
+        controller.setMapVisible(false)
+        await settle()
+        let hidden = shown.count
+        await settle()
+        XCTAssertEqual(shown.count, hidden, "no timer runs on in the background")
+        controller.setMapVisible(true)
+        XCTAssertGreaterThan(shown.count, hidden, "back on screen at once")
+
+        core.people = []
+        controller.reset()
+        XCTAssertEqual(shown.last, [], "those of the account before are gone at once")
+        await settle()
+        let gone = shown.count
+        await settle()
+        XCTAssertEqual(shown.count, gone)
+    }
+
+    /// The time left in the bar too.
+    func testTheTimeLeftFollowsWhileSending() async {
+        let controller = controller(ageSeconds: 0.02)
+        controller.setMapVisible(true)
+        await wait("read") { self.core.count("positions") > 0 }
+        controller.start(to: ["kim"], lasting: .hour)
+        await wait("sending") { controller.status != nil }
+        let before = controller.now
+        await wait("later") { controller.now > before }
+        controller.stop()
+        await settle()
+        let after = controller.now
+        await settle()
+        XCTAssertEqual(controller.now, after)
+    }
+
+    /// The stand-in of the UI tests: kim sends, and the own one runs without a server.
+    func testTheFakeSendsAndEnds() async {
+        let controller = LiveController.fake(location: location)
+        await wait("kim") { controller.people.map(\.user) == ["kim"] }
+        controller.start(to: ["sam"], lasting: .hour)
+        await wait("sending") { controller.status?.recipients == ["sam"] && !controller.starting }
+        XCTAssertNotNil(controller.status?.untilMs)
+        controller.stop()
+        await settle()
+        XCTAssertNil(controller.status)
+        XCTAssertNil(controller.message)
+        XCTAssertFalse(live)
     }
 
     func testResetForgetsPeople() async {

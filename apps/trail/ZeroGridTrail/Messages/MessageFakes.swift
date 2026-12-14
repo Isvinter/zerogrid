@@ -2,7 +2,8 @@ import Foundation
 
 /// An in-memory stand-in for the core's messages, for UI tests and previews:
 /// two contacts, `kim` and `sam`, and one conversation with `kim`; with
-/// attachments also `lea` and what she sent. No server, no core; the same
+/// attachments also `lea` and what she sent, with live positions also their begins and
+/// ends with `kim`. No server, no core; the same
 /// every time, only the times follow the clock.
 private final class FakeMessageStore: @unchecked Sendable {
     private let lock = NSLock()
@@ -22,7 +23,7 @@ private final class FakeMessageStore: @unchecked Sendable {
     /// the synchronisation would.
     private let changed: @MainActor () -> Void
 
-    init(now: Date, attachments: Bool, changed: @escaping @MainActor () -> Void) {
+    init(now: Date, attachments: Bool, live: Bool, changed: @escaping @MainActor () -> Void) {
         self.changed = changed
         let ms = Int64(now.timeIntervalSince1970 * 1000)
         let minute: Int64 = 60_000
@@ -45,6 +46,20 @@ private final class FakeMessageStore: @unchecked Sendable {
         ]
         unread = ["kim": 1]
         if attachments { addLea(ms - 60 * minute) }
+        if live { addLive(ms) }
+    }
+
+    /// The own one ended, which the server did not take; Kim's runs.
+    private func addLive(_ ms: Int64) {
+        messages["kim"]?.append(
+            MessageInfo(
+                id: "v1", fromMe: true, text: "", attachment: .live(begins: false, untilMs: nil, running: false),
+                sentAtMs: ms - 3 * 60_000, state: "failed", reason: "no_recipient", filesWaiting: 0))
+        messages["kim"]?.append(
+            MessageInfo(
+                id: "v2", fromMe: false, text: "",
+                attachment: .live(begins: true, untilMs: ms + 3_600_000, running: true), sentAtMs: ms - 2 * 60_000,
+                state: "sent", reason: "", filesWaiting: 0))
     }
 
     /// Lea sent a picture, a place, a route that is not fetched, and a tour with
@@ -320,11 +335,11 @@ private enum FakeMessagePlaces {
 
 extension MessageCalls {
     /// Calls into a fresh in-memory store, signed in. `attachments`: with the second
-    /// conversation, with `lea`; `changed` is called when what was fetched may be read.
+    /// conversation, with `lea`; `live`: with live positions in the one with `kim`; `changed` is called when what was fetched may be read.
     static func fake(
-        attachments: Bool = false, changed: @escaping @MainActor () -> Void = {}
+        attachments: Bool = false, live: Bool = false, changed: @escaping @MainActor () -> Void = {}
     ) -> MessageCalls {
-        let store = FakeMessageStore(now: Date(), attachments: attachments, changed: changed)
+        let store = FakeMessageStore(now: Date(), attachments: attachments, live: live, changed: changed)
         return MessageCalls(
             signedIn: { true },
             contacts: { store.allContacts() },

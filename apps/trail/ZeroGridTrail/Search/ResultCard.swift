@@ -35,7 +35,7 @@ struct ResultCard: View {
     }
 }
 
-/// A place tapped on the map: the same choices as for a search hit.
+/// A place or a person tapped on the map: the same choices as for a search hit.
 struct MapPointCard: View {
     @ObservedObject var flow: RouteHereFlow
     @ObservedObject var location: LocationService
@@ -46,7 +46,8 @@ struct MapPointCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(point.placed ? "Von meinem Standort hierher?" : "Punkt auf der Karte")
+                // The name of a person comes from others.
+                Text(verbatim: title)
                     .font(.headline)
                     .accessibilityIdentifier("point-title")
                 Spacer()
@@ -60,15 +61,19 @@ struct MapPointCard: View {
                 .accessibilityIdentifier("point-close")
                 .accessibilityLabel("Schließen")
             }
-            if let from = location.last, location.knowsPosition {
-                let distance = from.distance(from: CLLocation(latitude: point.lat, longitude: point.lon))
-                Text("\(Format.distance(distance)) Luftlinie")
+            if !facts.isEmpty {
+                Text(verbatim: facts)
                     .font(.footnote)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("point-facts")
             }
             TargetActions(flow: flow, location: location, at: point.coordinate, placed: point.placed)
-            SendPlaceButton(title: MessageTexts.sendPointTo, identifier: "point-send-to") {
-                sendTo(SendWhat(lat: point.lat, lon: point.lon))
+            // Where somebody is is theirs to send.
+            if point.user == nil {
+                SendPlaceButton(title: MessageTexts.sendPointTo, identifier: "point-send-to") {
+                    sendTo(SendWhat(lat: point.lat, lon: point.lon))
+                }
             }
         }
         .padding(12)
@@ -76,6 +81,19 @@ struct MapPointCard: View {
         .panelBackground(in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("map-point")
+    }
+
+    private var title: String {
+        point.title ?? (point.placed ? "Von meinem Standort hierher?" : "Punkt auf der Karte")
+    }
+
+    private var facts: String {
+        var parts = point.facts.map { [$0] } ?? []
+        if let from = location.last, location.knowsPosition {
+            let distance = from.distance(from: CLLocation(latitude: point.lat, longitude: point.lon))
+            parts.append("\(Format.distance(distance)) Luftlinie")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

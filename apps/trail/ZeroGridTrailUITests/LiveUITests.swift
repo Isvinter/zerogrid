@@ -1,0 +1,157 @@
+import XCTest
+
+/// The live position. With `-liveFakes` Kim sends, and the own one runs without a
+/// server; the GPS is a replayed walk, so that nothing asks for the permission. In the
+/// conversation with Kim the fifth message is an own end that was not sent, the sixth
+/// Kim's begin.
+final class LiveUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication.replaying(arguments: ["-liveFakes"])
+        app.waitForStatus("map rendered") { $0.rendered }
+        return app
+    }
+
+    /// The sheet, then the bar wherever the user is, and gone for good after "Beenden".
+    func testSendsAndEnds() {
+        let app = launch()
+        XCTAssertFalse(app.liveBar.exists)
+        app.openMessages()
+        app.descendants(matching: .any)["messages-live"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["live-start"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live-hour"].isSelected, "one hour at first")
+        app.buttons["live-contact-1"].tap()
+        app.buttons["live-contact-2"].tap()
+        app.buttons["live-go"].tap()
+
+        // In the messages, in place of the way to the sheet.
+        XCTAssertTrue(app.liveBar.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["live-go"].waitForNonExistence(timeout: 5), "the sheet closed")
+        XCTAssertTrue(app.staticTexts["Du sendest deinen Standort an Kim"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["messages-live"].exists)
+        XCTAssertEqual(app.buttons["live-stop"].firstMatch.label, "Live-Standort beenden")
+        app.openKim()
+        XCTAssertTrue(app.liveBar.isHittable, "in a conversation")
+        app.messagesBack()
+
+        // Over the map, and in the sheet that covers it.
+        app.buttons["messages-done"].tap()
+        XCTAssertTrue(app.buttons["messages-done"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live-stop"].firstMatch.isHittable, "over the map")
+        app.raiseSheet(to: .full)
+        XCTAssertTrue(app.buttons["live-stop"].firstMatch.isHittable, "in the sheet")
+        app.openStatistics()
+        XCTAssertTrue(app.buttons["live-stop"].firstMatch.waitForExistence(timeout: 5), "in the statistics")
+        XCTAssertTrue(app.buttons["live-stop"].firstMatch.isHittable)
+        app.buttons["stats-done"].tap()
+        XCTAssertTrue(app.buttons["stats-done"].waitForNonExistence(timeout: 5))
+
+        // Ends at once, without a question.
+        app.buttons["live-stop"].firstMatch.tap()
+        XCTAssertTrue(app.liveBar.waitForNonExistence(timeout: 5))
+        app.lowerSheet()
+        XCTAssertFalse(app.liveBar.exists)
+        app.openMessages()
+        XCTAssertTrue(app.descendants(matching: .any)["messages-live"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.liveBar.exists)
+    }
+
+    func testNothingIsSentWithoutARecipient() {
+        let app = launch()
+        app.openMessages()
+        app.descendants(matching: .any)["messages-live"].firstMatch.tap()
+        let go = app.buttons["live-go"]
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertFalse(go.isEnabled, "nobody is chosen")
+        app.buttons["live-contact-1"].tap()
+        XCTAssertTrue(go.isEnabled)
+        app.buttons["live-contact-1"].tap()
+        XCTAssertFalse(go.isEnabled)
+        app.buttons["live-cancel"].tap()
+        XCTAssertTrue(go.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.liveBar.exists)
+
+        // From a conversation the other one is chosen.
+        app.openKim()
+        app.plus("live")
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live-contact-1"].isSelected)
+        XCTAssertTrue(go.isEnabled)
+    }
+
+    /// The sign in the list, the button at the name, the dot and its card.
+    func testShowsAPersonOnTheMap() {
+        let app = launch()
+        // The own position, from which "Route hierher" starts.
+        app.buttons["center-location"].tap()
+        XCTAssertTrue(app.staticTexts["location-accuracy"].waitForExistence(timeout: 10))
+        app.openMessages()
+        XCTAssertTrue(app.descendants(matching: .any)["live-mark-1"].waitForExistence(timeout: 5))
+        app.showKim()
+
+        app.tapPerson()
+        XCTAssertTrue(app.staticTexts["point-title"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["point-title"].label.hasPrefix("Kim · "), app.staticTexts["point-title"].label)
+        XCTAssertTrue(app.buttons["route-here"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["guide-here"].exists)
+        XCTAssertFalse(app.buttons["point-send-to"].exists, "where somebody is is not sent on")
+    }
+
+    func testATapOnAPersonSetsNoWaypoint() {
+        let app = launch()
+        app.openMessages()
+        app.showKim()
+        app.tapPerson()
+        XCTAssertTrue(app.staticTexts["point-title"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.mapStatus.int("waypoints"), 0)
+        app.buttons["point-close"].tap()
+        XCTAssertTrue(app.staticTexts["point-title"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.mapStatus.int("waypoints"), 0)
+    }
+
+    /// The end that the server did not take says so under its line.
+    func testANoteThatWasNotSentCanBeSentAgain() {
+        let app = launch()
+        app.openMessages()
+        app.openKim()
+        let note = app.descendants(matching: .any)["message-live-6"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.label.hasPrefix("Kim: Live-Standort gestartet · "), note.label)
+        XCTAssertTrue(app.buttons["message-remove-5"].exists)
+        app.buttons["message-retry-5"].tap()
+        XCTAssertTrue(app.buttons["message-retry-5"].waitForNonExistence(timeout: 5))
+    }
+}
+
+private extension XCUIApplication {
+    var liveBar: XCUIElement { descendants(matching: .any)["live-bar"].firstMatch }
+
+    /// From the list into the conversation with Kim.
+    func openKim(file: StaticString = #filePath, line: UInt = #line) {
+        let row = descendants(matching: .any)["messages-chat-1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Kim", file: file, line: line)
+        row.tap()
+        XCTAssertTrue(buttons["live-person"].waitForExistence(timeout: 5), "live-person", file: file, line: line)
+    }
+
+    /// From the list by the button at Kim's name to the map.
+    func showKim(file: StaticString = #filePath, line: UInt = #line) {
+        openKim(file: file, line: line)
+        XCTAssertTrue(buttons["live-person"].isEnabled, file: file, line: line)
+        buttons["live-person"].tap()
+        XCTAssertTrue(buttons["live-person"].waitForNonExistence(timeout: 5), "the messages", file: file, line: line)
+        XCTAssertTrue(
+            descendants(matching: .any)["live-dot-1"].waitForExistence(timeout: 5), "the dot", file: file, line: line)
+    }
+
+    /// Taps where the first person stands on the map: the dots take no taps themselves.
+    func tapPerson(file: StaticString = #filePath, line: UInt = #line) {
+        let places = mapStatus.values["people_xy"]?.split(separator: ";").first?.split(separator: ",")
+        let at = (places ?? []).compactMap { Double($0) }
+        guard at.count == 2 else { return XCTFail("people_xy: \(mapStatus.values)", file: file, line: line) }
+        coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at[0], dy: at[1])).tap()
+    }
+}

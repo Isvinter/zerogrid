@@ -435,6 +435,7 @@ struct MessageMapPage: View {
         VStack(spacing: ZG.Space.s2) {
             // On its side the keyboard leaves room only for the field.
             if !(low && typing) { top }
+            LiveStrip()
             hints
             Spacer(minLength: 0)
             bottom
