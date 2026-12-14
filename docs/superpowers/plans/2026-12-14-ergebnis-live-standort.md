@@ -44,6 +44,27 @@ Zwei Wünsche, die mit dem Meilenstein nichts zu tun haben:
    das Wort nicht an den rechten Rand gedrückt wird. Die Seite selbst heißt weiter
    „Einstellungen“; die Tests finden den Reiter über `tab-settings`.
 
+3. **Ein Tipp auf die Leiste öffnet „Live-Standort senden“** (Wunsch am Gerät, Schritt 7). Bisher
+   ging es zu den Empfängern nur über Nachrichten → Gespräch → „+“ → „Live-Standort“. Jetzt ist der
+   Textteil der Leiste ein Knopf (`live-change`, VoiceOver-Hinweis „Empfänger und Dauer ändern“). Er
+   öffnet dasselbe Blatt mit den bisherigen Empfängern, auf jeder Seite mit Leiste und über der
+   Karte. `Live/LiveViews.swift`, `LiveChanger`: Das Blatt wird über die vorderste Seite gelegt
+   (`UIHostingController`), weil die Karte ihr Blatt immer zeigt und ein `.sheet` der Leiste dort
+   nicht erschiene. Das Aussehen (hell/dunkel) kommt von der Seite davor. Auf dem Blatt selbst
+   öffnet die Leiste nichts (`liveChangeable`). Neuer Test
+   `LiveUITests.testTheBarOpensTheSheet`: über einem Gespräch und über der Karte, „Abbrechen“ dort
+   beendet nichts, eine zweite Person dazu.
+
+## Beobachtungen für die Linux-Seite
+
+- **Ersetzen schreibt „beendet“ und „gestartet“ an alle, auch an die, die bleiben.** `begin_live`
+  in `crates/core-app/src/live/mod.rs` beendet das laufende Senden mit `LiveEnd::Stopped` und
+  beginnt ein neues. Bei `kim`, der Empfänger blieb, standen so zweimal je zwei Zeilen zur selben
+  Minute („Stephan: Live-Standort beendet · 18:39“, „… gestartet · 18:39, bis 19:39“). Für wen
+  herausfällt, ist „beendet“ richtig; für die Übrigen wäre wohl eine Zeile „geändert“ oder nur die
+  neue Zeile „gestartet“ ruhiger. Nicht geändert, weil Kern und Rust-Tests unter Linux laufen.
+- Die Zeile vom Beginn zählt in der Liste als ungelesen.
+
 ## Prüfliste am Gerät
 
 Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Base** mit `alex`.
@@ -81,3 +102,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Wieder geöffnet (18:21): Leiste von selbst zurück („noch 22 min“), der Punkt wurde frisch.
      „Beenden“ (18:23): Punkt, Knopf und Zeichen verschwanden, „Kim: Live-Standort beendet · 18:23“
      steht im Gespräch.
+7. **Mehrere Empfänger, ein dritter sieht nichts.**
+   - Ergebnis: **bestanden.** Nur an `kim`: bei `lea` (zweite Base) weder Punkt noch Nachricht, bei
+     `kim` Zeile und Knopf. Lea dazu: Leiste mit „und 1 weitere Person“, `lea` sieht den Punkt, bei
+     `kim` läuft es weiter. Ohne Lea ersetzt: bei `lea` ist der Punkt weg, bei `kim` bleibt er („bis
+     19:41“). Siehe die Beobachtung zum Ersetzen oben, und den Wunsch „Tipp auf die Leiste“.

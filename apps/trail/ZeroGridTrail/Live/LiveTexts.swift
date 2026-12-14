@@ -10,6 +10,8 @@ enum LiveTexts {
     static let stop = "Beenden"
     /// "Beenden" in full, for VoiceOver.
     static let stopLabel = "Live-Standort beenden"
+    /// A tap on the words of the bar, for VoiceOver.
+    static let changeHint = "Empfänger und Dauer ändern"
     /// The page that starts it.
     static let whom = "An wen?"
     static let howLong = "Wie lange?"

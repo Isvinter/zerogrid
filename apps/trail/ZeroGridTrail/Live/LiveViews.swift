@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What the bar of the own live position needs. It stands in the environment of the
 /// map, from where every page presented over it inherits it: no page can forget to
@@ -13,10 +14,20 @@ private struct LiveSightKey: EnvironmentKey {
     static let defaultValue: LiveSight? = nil
 }
 
+/// Whether a tap on the words of the bar opens "Live-Standort senden"; not on that page.
+private struct LiveChangeableKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
     var liveSight: LiveSight? {
         get { self[LiveSightKey.self] }
         set { self[LiveSightKey.self] = newValue }
+    }
+
+    var liveChangeable: Bool {
+        get { self[LiveChangeableKey.self] }
+        set { self[LiveChangeableKey.self] = newValue }
     }
 }
 
@@ -54,6 +65,7 @@ struct LiveStrip: View {
 private struct LiveStripContent: View {
     @ObservedObject var live: LiveController
     @ObservedObject var messages: MessagesController
+    @Environment(\.liveChangeable) private var changeable
 
     var body: some View {
         if live.status != nil || live.ending || live.message != nil {
@@ -61,6 +73,7 @@ private struct LiveStripContent: View {
                 if let info = live.status {
                     LiveBar(
                         info: info, names: info.recipients.map { messages.name(of: $0) }, now: live.now,
+                        change: changeable ? { LiveChanger.open(live: live, messages: messages) } : nil,
                         stop: { live.stop() })
                 } else if live.ending {
                     LiveEndingLine()
@@ -104,11 +117,14 @@ private struct LivePageStripContent: View {
 }
 
 /// "Du sendest deinen Standort an Anna", how long still, and "Beenden", which asks nothing.
+/// A tap on the words opens "Live-Standort senden" with those who get it, to change them.
 private struct LiveBar: View {
     let info: LiveInfo
     /// Of those who get it, as they come from the server.
     let names: [String]
     let now: Date
+    /// Nil on the page that would open.
+    let change: (() -> Void)?
     let stop: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -121,7 +137,14 @@ private struct LiveBar: View {
             : AnyLayout(HStackLayout(spacing: ZG.Space.s2))
         let shape = RoundedRectangle(cornerRadius: ZG.Radius.tile)
         return layout {
-            words
+            if let change {
+                Button(action: change) { words.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(LiveTexts.changeHint)
+                    .accessibilityIdentifier("live-change")
+            } else {
+                words
+            }
             stopButton
         }
         .padding(.leading, 10)
@@ -179,6 +202,35 @@ private struct LiveBar: View {
             .accessibilityLabel(LiveTexts.stopLabel)
             .accessibilityIdentifier("live-stop")
     }
+}
+
+/// Opens "Live-Standort senden" from the bar, over whatever is in front: the bar stands on
+/// pages that are themselves presented, and the map always presents its sheet, so a
+/// `.sheet` of the bar's own would not show. Once open, the bar on it opens nothing more.
+@MainActor
+enum LiveChanger {
+    static func open(live: LiveController, messages: MessagesController) {
+        guard !live.starting, var front = frontController() else { return }
+        while let next = front.presentedViewController, !next.isBeingDismissed { front = next }
+        guard !(front is Host) else { return }
+        let host = Host(rootView: AnyView(EmptyView()))
+        host.rootView = AnyView(
+            LiveStartSheet(live: live, messages: messages, peer: nil) { [weak host] in
+                host?.dismiss(animated: true)
+            }
+            .environment(\.liveSight, LiveSight(live: live, messages: messages)))
+        // The app sets its own look; the page in front has it.
+        host.overrideUserInterfaceStyle = front.traitCollection.userInterfaceStyle
+        front.present(host, animated: true)
+    }
+
+    private static func frontController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.keyWindow?.rootViewController
+    }
+
+    private final class Host: UIHostingController<AnyView> {}
 }
 
 /// In place of the bar once it is ended, while the others still see the last position.
@@ -395,6 +447,7 @@ struct LiveStartSheet: View {
                     identifier: "live-go", send: { live.start(to: recipients, lasting: choice.duration) })
             }
             .liveBar()
+            .environment(\.liveChangeable, false)
             .background(ZG.Color.ground)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("live-start")

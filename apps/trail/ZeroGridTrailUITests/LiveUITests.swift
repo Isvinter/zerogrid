@@ -81,6 +81,45 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(go.isEnabled)
     }
 
+    /// A tap on the words of the bar opens the sheet with those who get it, over the map
+    /// and over a page; on the sheet itself the words open nothing.
+    func testTheBarOpensTheSheet() {
+        let app = launch()
+        app.openMessages()
+        app.descendants(matching: .any)["messages-live"].firstMatch.tap()
+        app.buttons["live-contact-1"].tap()
+        app.buttons["live-go"].tap()
+        XCTAssertTrue(app.liveBar.waitForExistence(timeout: 10))
+        let go = app.buttons["live-go"]
+        XCTAssertTrue(go.waitForNonExistence(timeout: 5))
+
+        // Over a conversation, then on the sheet itself.
+        app.openKim()
+        app.frontChange().tap()
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live-contact-1"].isSelected, "who gets it now")
+        XCTAssertFalse(app.buttons["live-contact-2"].isSelected)
+        XCTAssertFalse(
+            app.buttons.matching(identifier: "live-change").allElementsBoundByIndex.contains { $0.isHittable },
+            "the bar on the sheet opens nothing")
+        app.buttons["live-cancel"].tap()
+        XCTAssertTrue(go.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.liveBar.exists, "a cancel there does not end what runs")
+        app.messagesBack()
+
+        // Over the map: a second one is added.
+        app.buttons["messages-done"].tap()
+        XCTAssertTrue(app.buttons["messages-done"].waitForNonExistence(timeout: 5))
+        app.frontChange().tap()
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live-contact-1"].isSelected)
+        app.buttons["live-contact-2"].tap()
+        go.tap()
+        XCTAssertTrue(go.waitForNonExistence(timeout: 10))
+        let others = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "und 1 weitere Person"))
+        XCTAssertTrue(others.firstMatch.waitForExistence(timeout: 5), "two get it now")
+    }
+
     /// The sign in the list, the button at the name, the dot and its card.
     func testShowsAPersonOnTheMap() {
         let app = launch()
@@ -126,6 +165,18 @@ final class LiveUITests: XCTestCase {
 }
 
 private extension XCUIApplication {
+    /// The words of the bar of the page in front.
+    func frontChange(file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let all = buttons.matching(identifier: "live-change")
+        let end = Date().addingTimeInterval(5)
+        repeat {
+            if let front = all.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return front }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < end
+        XCTFail("no live-change in front", file: file, line: line)
+        return all.firstMatch
+    }
+
     /// Any bar, to tell whether one is there at all.
     var liveBar: XCUIElement { descendants(matching: .any)["live-bar"].firstMatch }
 
