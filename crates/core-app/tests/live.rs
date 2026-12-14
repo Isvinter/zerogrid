@@ -978,6 +978,32 @@ fn signing_out_ends_it() {
     }
 }
 
+/// The server shows nothing of a device that is gone, and the end can never
+/// get through: nobody is told to wait for it.
+#[test]
+fn a_device_signed_out_elsewhere_waits_for_no_end() {
+    let (world, kim) = chat("live-removed-ending");
+    let phone = reporting(&world, &kim, None);
+    let storage = World::storage(&phone.dir, world.user);
+    let device = storage.account(world.user).unwrap().unwrap().device_id;
+    phone.line.set(Mode::Cut);
+    phone.app.live_stop().unwrap();
+    // The first try fails; the next comes only after five seconds.
+    sleep(Duration::from_millis(500));
+    assert!(phone.app.live_ending());
+
+    world.b.remove_account_device(device).unwrap();
+    assert!(seen(&world, &kim).is_empty());
+    phone.line.set(Mode::Open);
+    // Another call than the end hears of it first.
+    assert!(phone.app.account_devices().is_err());
+    assert!(!phone.app.live_ending());
+    wait_until("the news", || phone.heard.through() == 1);
+    let phone = phone.close().open();
+    phone.app.resume_account().unwrap();
+    assert!(!phone.app.live_ending());
+}
+
 #[test]
 fn a_device_signed_out_elsewhere_stops() {
     let (world, kim) = chat("live-removed-elsewhere");

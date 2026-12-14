@@ -451,6 +451,20 @@ impl State {
         }
     }
 
+    /// `user` has no access any more: a removed device shows nothing at the
+    /// server, and after a sign-out no network helps. So nobody is told to
+    /// wait for an end to get through. Returns whether that changed any.
+    pub(super) fn hide_ends(&mut self, user: Uuid) -> bool {
+        let mut hidden = false;
+        for ending in self.ending.iter_mut().filter(|e| e.ended.user == user) {
+            hidden |= std::mem::take(&mut ending.ended.shown);
+        }
+        if hidden && self.owner == Some(user) {
+            self.tell_status();
+        }
+        hidden
+    }
+
     /// Keeps the ends `which` names. If that leaves none of the open account,
     /// the listener hears it: [`State::ending_shown`] may have changed.
     /// Returns whether any went.

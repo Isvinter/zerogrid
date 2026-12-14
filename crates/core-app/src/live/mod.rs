@@ -494,6 +494,10 @@ impl Shared {
     pub(crate) fn live_access_gone(&self, inner: &mut Inner, user: Uuid) {
         // Ended in any case; the messages are the only thing that can fail.
         let _ = self.end_live(inner, LiveEnd::SignedOut, |share| share.user == user);
+        let hidden = self.live.state().hide_ends(user);
+        if hidden {
+            self.keep_live(&mut inner.storage);
+        }
         self.look_access_gone(user);
     }
 
