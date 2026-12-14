@@ -31,6 +31,7 @@ private final class FakeLiveStore: @unchecked Sendable {
             },
             stop: { [self] in lock.withLock { own = nil } },
             status: { [self] in lock.withLock { own } },
+            ending: { false },
             watch: { _ in },
             positions: { [self] in people })
     }
@@ -42,6 +43,7 @@ extension LiveController {
         LiveController(
             calls: FakeLiveStore(now: Date()).calls, location: location,
             changes: PassthroughSubject<LiveNews, Never>().eraseToAnyPublisher(),
-            positions: PassthroughSubject<Void, Never>().eraseToAnyPublisher())
+            positions: PassthroughSubject<Void, Never>().eraseToAnyPublisher(),
+            background: SystemBackgroundTime(name: "Live-Standort beenden"))
     }
 }

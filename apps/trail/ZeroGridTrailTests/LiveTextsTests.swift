@@ -151,9 +151,14 @@ final class LiveTextsTests: XCTestCase {
 
     func testEnds() {
         XCTAssertEqual(LiveTexts.end("over"), "Dein Live-Standort ist abgelaufen.")
+        XCTAssertEqual(
+            LiveTexts.end("silent"),
+            "Dein Live-Standort ist beendet: 12 Stunden lang konnte nichts gesendet werden.")
         XCTAssertEqual(LiveTexts.end("elsewhere"), "Du sendest deinen Standort jetzt von einem anderen Gerät.")
         XCTAssertEqual(LiveTexts.end("no_recipient"), "Es ist niemand mehr da, der deinen Standort sehen kann.")
         for word in ["", "stopped", "signed_out"] { XCTAssertNil(LiveTexts.end(word), word) }
+        XCTAssertEqual(
+            LiveTexts.ending, "Beendet. Deine letzte Position ist noch sichtbar, bis wieder Netz da ist.")
     }
 
     func testErrors() {

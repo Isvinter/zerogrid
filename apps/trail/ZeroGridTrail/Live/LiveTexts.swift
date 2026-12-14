@@ -140,11 +140,16 @@ enum LiveTexts {
     /// It ended with a start that was called off.
     static let stopped = "Dein Live-Standort ist beendet."
 
+    /// Where the bar was, while the server does not know of the end.
+    static let ending = "Beendet. Deine letzte Position ist noch sichtbar, bis wieder Netz da ist."
+
     /// What to say when it ended by itself, by the word of the core; nil if one
     /// asked for it or signed out.
     static func end(_ word: String) -> String? {
         switch word {
         case "over": return "Dein Live-Standort ist abgelaufen."
+        case "silent":
+            return "Dein Live-Standort ist beendet: 12 Stunden lang konnte nichts gesendet werden."
         case "elsewhere": return "Du sendest deinen Standort jetzt von einem anderen Gerät."
         case "no_recipient": return "Es ist niemand mehr da, der deinen Standort sehen kann."
         default: return nil

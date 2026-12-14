@@ -39,7 +39,8 @@ extension View {
 // MARK: - The bar
 
 /// While the own live position is sent: that it is, and "Beenden". Below it what there is
-/// to say about it. Takes no room otherwise.
+/// to say about it. For an end the server does not know yet a quiet line. Takes no room
+/// otherwise.
 struct LiveStrip: View {
     @Environment(\.liveSight) private var sight
 
@@ -55,12 +56,14 @@ private struct LiveStripContent: View {
     @ObservedObject var messages: MessagesController
 
     var body: some View {
-        if live.status != nil || live.message != nil {
+        if live.status != nil || live.ending || live.message != nil {
             VStack(spacing: ZG.Space.s2) {
                 if let info = live.status {
                     LiveBar(
                         info: info, names: info.recipients.map { messages.name(of: $0) }, now: live.now,
                         stop: { live.stop() })
+                } else if live.ending {
+                    LiveEndingLine()
                 }
                 if let message = live.message {
                     Notice(text: message, warning: true)
@@ -89,7 +92,7 @@ private struct LivePageStripContent: View {
     @ObservedObject var live: LiveController
 
     var body: some View {
-        if live.status != nil || live.message != nil {
+        if live.status != nil || live.ending || live.message != nil {
             LiveStrip()
                 .padding(.horizontal, ZG.Space.s3)
                 .padding(.top, ZG.Space.s1)
@@ -175,6 +178,29 @@ private struct LiveBar: View {
             .layoutPriority(1)
             .accessibilityLabel(LiveTexts.stopLabel)
             .accessibilityIdentifier("live-stop")
+    }
+}
+
+/// In place of the bar once it is ended, while the others still see the last position.
+/// Nothing to tap: it goes by itself.
+private struct LiveEndingLine: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: ZG.Radius.tile)
+        HStack(spacing: ZG.Space.s2) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 20))
+                .accessibilityHidden(true)
+            Text(LiveTexts.ending)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("live-ending")
+        }
+        .foregroundStyle(ZG.Color.muted)
+        .padding(.horizontal, 10)
+        .padding(.vertical, ZG.Space.s2)
+        .background(ZG.Color.surface, in: shape)
+        .overlay(shape.stroke(ZG.Color.line, lineWidth: 1))
     }
 }
 

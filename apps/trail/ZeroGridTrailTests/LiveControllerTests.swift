@@ -19,6 +19,8 @@ private final class FakeLiveCore: @unchecked Sendable {
     private var _running: LiveInfo?
     private var _people: [LivePositionInfo] = []
     private var _missesStops = false
+    private var _offline = false
+    private var _ending = false
     private var orders = 0
     private var began: Int64 = 1_000
 
@@ -37,6 +39,23 @@ private final class FakeLiveCore: @unchecked Sendable {
     var missesStops: Bool {
         get { lock.withLock { _missesStops } }
         set { lock.withLock { _missesStops = newValue } }
+    }
+
+    /// Ends do not get through to the server.
+    var offline: Bool {
+        get { lock.withLock { _offline } }
+        set { lock.withLock { _offline = newValue } }
+    }
+    /// An end waits for the server.
+    var ending: Bool {
+        get { lock.withLock { _ending } }
+        set { lock.withLock { _ending = newValue } }
+    }
+
+    /// The server knows of the end now.
+    func getThrough() {
+        ending = false
+        tell(nil)
     }
 
     func count(_ prefix: String) -> Int { log.filter { $0.hasPrefix(prefix) }.count }
@@ -99,6 +118,7 @@ private final class FakeLiveCore: @unchecked Sendable {
         let ended = lock.withLock { () -> Bool in
             orders += 1
             defer { _running = nil }
+            if _running != nil && _offline { _ending = true }
             return _running != nil
         }
         if ended { tell(nil, "stopped") }
@@ -114,6 +134,11 @@ private final class FakeLiveCore: @unchecked Sendable {
                 try self.enter("status")?.wait()
                 return status
             },
+            ending: {
+                let ending = self.ending
+                (try? self.enter("ending"))??.wait()
+                return ending
+            },
             watch: { on in _ = try? self.enter("watch", "\(on)") },
             positions: {
                 let people = self.people
@@ -124,15 +149,36 @@ private final class FakeLiveCore: @unchecked Sendable {
 }
 
 @MainActor
+private final class FakeBackground: BackgroundTime {
+    var begun = 0
+    var ended = 0
+    var expire: (() -> Void)?
+    var holds: Bool { begun > ended }
+
+    func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int? {
+        begun += 1
+        expire = expired
+        return begun
+    }
+
+    func endBackgroundTask(_ id: Int) {
+        XCTAssertEqual(id, begun)
+        ended += 1
+    }
+}
+
+@MainActor
 final class LiveControllerTests: XCTestCase {
     private var sandbox: Sandbox!
     private var manager: FakeLocationManager!
     private var location: LocationService!
     private var core: FakeLiveCore!
+    private var background: FakeBackground!
 
     override func setUp() async throws {
         sandbox = try Sandbox()
         core = FakeLiveCore()
+        background = FakeBackground()
         locate(.authorizedWhenInUse)
     }
 
@@ -163,7 +209,8 @@ final class LiveControllerTests: XCTestCase {
     private func controller(ageSeconds: Double = 10) -> LiveController {
         LiveController(
             calls: core.calls, location: location, changes: core.changes.eraseToAnyPublisher(),
-            positions: core.positionsChanges.eraseToAnyPublisher(), ageSeconds: ageSeconds)
+            positions: core.positionsChanges.eraseToAnyPublisher(), background: background,
+            ageSeconds: ageSeconds, endingSeconds: 0.3)
     }
 
     /// A controller that has read what runs.
@@ -360,6 +407,7 @@ final class LiveControllerTests: XCTestCase {
     func testTheEndFromTheCoreReleasesTheGPS() async {
         let ends = [
             ("over", "Dein Live-Standort ist abgelaufen."),
+            ("silent", "Dein Live-Standort ist beendet: 12 Stunden lang konnte nichts gesendet werden."),
             ("elsewhere", "Du sendest deinen Standort jetzt von einem anderen Gerät."),
             ("no_recipient", "Es ist niemand mehr da, der deinen Standort sehen kann."), ("signed_out", nil),
         ]
@@ -377,20 +425,23 @@ final class LiveControllerTests: XCTestCase {
         }
     }
 
-    /// "stopped" may be about what ran before: only the state of the core says whether something runs.
+    /// "stopped", and an end that got through, may be about what ran before: only the state
+    /// of the core says whether something runs.
     func testStoppedIsOnlyAReasonToRead() async {
         let controller = await sending()
-        let held = core.hold("status")
-        let reads = core.count("status")
-        core.tell(nil, "stopped")
-        await wait("read") { self.core.count("status") > reads }
-        await settle()
-        XCTAssertNotNil(controller.status)
-        XCTAssertTrue(live)
-        XCTAssertEqual(manager.stops, 0)
-        core.release(held)
-        await settle()
-        XCTAssertNotNil(controller.status, "the core still sends")
+        for word in ["stopped", ""] {
+            let held = core.hold("status")
+            let reads = core.count("status")
+            core.tell(nil, word)
+            await wait("read") { self.core.count("status") > reads }
+            await settle()
+            XCTAssertNotNil(controller.status, word)
+            XCTAssertTrue(live)
+            XCTAssertEqual(manager.stops, 0)
+            core.release(held)
+            await settle()
+            XCTAssertNotNil(controller.status, "the core still sends")
+        }
 
         core.end("stopped")
         await wait("ended") { controller.status == nil }
@@ -470,6 +521,114 @@ final class LiveControllerTests: XCTestCase {
         XCTAssertNil(controller.status)
         XCTAssertTrue(controller.people.isEmpty)
         XCTAssertFalse(live)
+    }
+
+    // MARK: An end the server does not know
+
+    /// Longer than an end may wait before it shows.
+    private func aWhile() async {
+        try? await Task.sleep(nanoseconds: 500_000_000)
+    }
+
+    func testAnEndWithoutANetworkShowsUntilItIsThrough() async {
+        let controller = await sending()
+        core.offline = true
+        controller.stop()
+        XCTAssertTrue(background.holds, "at once: the phone may be locked now")
+        XCTAssertFalse(live)
+        await settle()
+        XCTAssertFalse(controller.ending, "not yet")
+        await wait("shows") { controller.ending }
+        XCTAssertTrue(background.holds)
+        XCTAssertFalse(live)
+        XCTAssertNil(controller.status)
+        core.getThrough()
+        await wait("through") { !controller.ending }
+        XCTAssertFalse(background.holds)
+        XCTAssertEqual(background.begun, 1)
+        XCTAssertNil(controller.message)
+        XCTAssertFalse(live)
+    }
+
+    /// Also one that only takes a moment to get through.
+    func testAnEndThatGetsThroughDoesNotShow() async {
+        for moment in [false, true] {
+            core = FakeLiveCore()
+            background = FakeBackground()
+            let controller = await sending()
+            var shown = false
+            let watch = controller.$ending.sink { if $0 { shown = true } }
+            core.offline = moment
+            controller.stop()
+            XCTAssertTrue(background.holds)
+            await settle()
+            XCTAssertEqual(background.holds, moment)
+            if moment { core.getThrough() }
+            await aWhile()
+            XCTAssertFalse(shown)
+            XCTAssertFalse(background.holds)
+            watch.cancel()
+        }
+    }
+
+    /// iOS grants no more time: given back, and asked for again only once the app was in front.
+    func testTheTimeInTheBackgroundIsGivenBack() async {
+        let controller = await sending()
+        core.offline = true
+        controller.stop()
+        await wait("shows") { controller.ending }
+        background.expire?()
+        XCTAssertFalse(background.holds)
+        core.tell(nil, "stopped")
+        await settle()
+        XCTAssertEqual(background.begun, 1)
+        XCTAssertTrue(controller.ending)
+        controller.setMapVisible(true)
+        XCTAssertTrue(background.holds)
+        core.getThrough()
+        await wait("through") { !controller.ending && !self.background.holds }
+        XCTAssertEqual(background.begun, 2)
+    }
+
+    /// An end of before the app was closed waits as well.
+    func testAnEndOfBeforeARestartShows() async {
+        core.ending = true
+        let controller = controller()
+        await wait("shows") { controller.ending }
+        XCTAssertTrue(background.holds)
+        XCTAssertFalse(live)
+        controller.reset()
+        XCTAssertFalse(controller.ending, "not of another account")
+        XCTAssertFalse(background.holds)
+        core.ending = false
+        await aWhile()
+        XCTAssertFalse(controller.ending)
+    }
+
+    func testANewStartTakesThePlaceOfTheEnd() async {
+        let controller = await sending()
+        core.offline = true
+        controller.stop()
+        await wait("shows") { controller.ending }
+        // One that fails changes nothing about it.
+        core.fail("start", "unreachable")
+        controller.start(to: ["kim"], lasting: .hour)
+        XCTAssertFalse(controller.ending)
+        await wait("failed") { !controller.starting }
+        await wait("shows again") { controller.ending }
+        controller.start(to: ["kim"], lasting: .hour)
+        XCTAssertFalse(controller.ending)
+        await wait("sending") { controller.status != nil }
+        await aWhile()
+        XCTAssertFalse(controller.ending, "the bar is there")
+        // The old end gets through: what is sent now stays.
+        core.ending = false
+        core.tell(core.running)
+        await aWhile()
+        XCTAssertNotNil(controller.status)
+        XCTAssertFalse(controller.ending)
+        XCTAssertFalse(background.holds)
+        XCTAssertTrue(live)
     }
 
     // MARK: Permission

@@ -17,7 +17,7 @@ enum LiveDuration: CaseIterable {
 }
 
 /// What the core tells of the own live position: its state, nil once it is no
-/// longer sent, and then why, as a word.
+/// longer sent, and then why, as a word. Neither if an end got through to the server.
 struct LiveNews {
     let status: LiveInfo?
     let ended: String
@@ -30,6 +30,8 @@ struct LiveCalls {
     var start: ([String], UInt64?) throws -> Void
     var stop: () throws -> Void
     var status: () throws -> LiveInfo?
+    /// It was ended, and the server does not know yet.
+    var ending: () -> Bool
     var watch: (Bool) -> Void
     var positions: () throws -> [LivePositionInfo]
 }
@@ -40,6 +42,7 @@ extension LiveCalls {
             start: { _ = try core.liveStart(recipients: $0, seconds: $1) },
             stop: { try core.liveStop() },
             status: { try core.liveStatus() },
+            ending: { core.liveEnding() },
             watch: { core.liveWatch(on: $0) },
             positions: { try core.livePositions() })
     }
@@ -54,6 +57,10 @@ extension LiveCalls {
 /// one after another on a serial queue, as the stops do, so a later answer is
 /// never an older state. An answer read before something newer became known
 /// here is dropped (`turn`).
+///
+/// An end counts here at once, but without a network the others go on seeing the
+/// last position. Until the server knows, this holds the time iOS grants in the
+/// background, so that the core can go on trying, and tells it (`ending`).
 @MainActor
 final class LiveController: ObservableObject {
     /// The own live position while it is sent.
@@ -64,6 +71,9 @@ final class LiveController: ObservableObject {
     @Published private(set) var starting = false
     /// An end or an error to show; the page sets it to nil once shown.
     @Published var message: String?
+    /// It was ended, but the server cannot be told: the others still see the last
+    /// position. Not for the short moment this takes otherwise.
+    @Published private(set) var ending = false
     /// How many starts were taken: the page that asked for one closes with it.
     @Published private(set) var begun = 0
     /// What ages and the time left are counted to. It moves on by itself only while
@@ -109,14 +119,30 @@ final class LiveController: ObservableObject {
     private var aging: Task<Void, Never>?
     /// The app is in front.
     private var visible = false
+    private let background: BackgroundTime
+    /// The core still has to tell the server of an end, as last read.
+    private var waits = false
+    /// Counts the reads of that: only the newest one counts.
+    private var endingReads = 0
+    /// After this long an end that waits shows.
+    private let endingSeconds: Double
+    /// Runs, or has run, while an end waits and nothing is sent.
+    private var slow: Task<Void, Never>?
+    /// The time in the background, while an end waits.
+    private var time: Int?
+    /// iOS granted no more of it: not asked for again before the app is in front.
+    private var spent = false
 
     init(
         calls: LiveCalls, location: LocationService, changes: AnyPublisher<LiveNews, Never>,
-        positions: AnyPublisher<Void, Never>, ageSeconds: Double = 10
+        positions: AnyPublisher<Void, Never>, background: BackgroundTime, ageSeconds: Double = 10,
+        endingSeconds: Double = 3
     ) {
         self.calls = calls
         self.location = location
+        self.background = background
         self.ageSeconds = ageSeconds
+        self.endingSeconds = endingSeconds
         permitted = location.mayLocate
         watches = [
             changes.sink { [weak self] news in self?.changed(news) },
@@ -129,12 +155,13 @@ final class LiveController: ObservableObject {
         // It may run from before the app was closed.
         read()
         readPeople()
+        readEnding()
     }
 
     convenience init(host: CoreHost, location: LocationService) {
         self.init(
             calls: LiveCalls(core: host.core), location: location, changes: host.liveChanges,
-            positions: host.livePositionsChanges)
+            positions: host.livePositionsChanges, background: SystemBackgroundTime(name: "Live-Standort beenden"))
     }
 
     // MARK: - Sending
@@ -150,6 +177,7 @@ final class LiveController: ObservableObject {
             return
         }
         starting = true
+        followEnding()
         if location.mayLocate {
             begin(recipients, duration)
         } else {
@@ -192,6 +220,7 @@ final class LiveController: ObservableObject {
         case .failure(let error):
             finish()
             holdGPS()
+            followEnding()
             if let text = LiveTexts.error(error) { message = text }
         }
     }
@@ -207,6 +236,8 @@ final class LiveController: ObservableObject {
         callOff()
         turn += 1
         show(nil)
+        // Before the phone may be locked; given back once the core says that nothing waits.
+        holdTime()
         let account = account
         let calls = calls
         queue.async {
@@ -217,6 +248,7 @@ final class LiveController: ObservableObject {
                 self.message = LiveTexts.error(error)
             }
         }
+        readEnding()
     }
 
     /// "Abbrechen" while one starts: rather nothing is sent. What was sent before it, which
@@ -250,6 +282,9 @@ final class LiveController: ObservableObject {
         // Time went on meanwhile, and some may have ended.
         tick()
         readPeople()
+        spent = false
+        if waits { holdTime() }
+        readEnding()
     }
 
     private func readPeople() {
@@ -268,6 +303,56 @@ final class LiveController: ObservableObject {
         self.people = people
         tick()
         age()
+    }
+
+    // MARK: - An end the server does not know yet
+
+    /// Asks the core whether an end waits, after what was asked of it before; if so, holds
+    /// the time in the background. Only such an answer gives it back.
+    private func readEnding() {
+        endingReads += 1
+        let number = endingReads
+        let calls = calls
+        queue.async {
+            let waits = calls.ending()
+            DispatchQueue.main.async {
+                guard number == self.endingReads else { return }
+                self.waits = waits
+                if waits { self.holdTime() } else { self.releaseTime() }
+                self.followEnding()
+            }
+        }
+    }
+
+    /// Shows an end that waits once that takes long and nothing else is sent or starts.
+    private func followEnding() {
+        let counts = waits && status == nil && !starting
+        guard counts != (slow != nil) else { return }
+        slow?.cancel()
+        slow = nil
+        if ending { ending = false }
+        guard counts else { return }
+        let step = UInt64(endingSeconds * 1_000_000_000)
+        slow = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: step)
+            guard !Task.isCancelled else { return }
+            self?.ending = true
+        }
+    }
+
+    private func holdTime() {
+        guard time == nil, !spent else { return }
+        time = background.beginBackgroundTask { [weak self] in
+            self?.spent = true
+            self?.releaseTime()
+        }
+        if time == nil { spent = true }
+    }
+
+    private func releaseTime() {
+        guard let time else { return }
+        self.time = nil
+        background.endBackgroundTask(time)
     }
 
     // MARK: - Time
@@ -304,6 +389,8 @@ final class LiveController: ObservableObject {
         callOff()
         account += 1
         turn += 1
+        waits = false
+        releaseTime()
         show(nil)
         show([])
         message = nil
@@ -313,6 +400,7 @@ final class LiveController: ObservableObject {
         }
         read()
         readPeople()
+        readEnding()
     }
 
     /// News of the core, in the order they happened.
@@ -320,12 +408,14 @@ final class LiveController: ObservableObject {
         turn += 1
         // "stopped" may be about what ran before a start, and a stop asked for here let
         // the GPS go already: only the state read below tells whether something is sent.
-        if news.status == nil && news.ended != "stopped" {
+        // Without a word an end got through to the server, perhaps during a start.
+        if news.status == nil && news.ended != "stopped" && !news.ended.isEmpty {
             // Not if it was over for the user before: stopped, or of another account.
             if status != nil, let text = LiveTexts.end(news.ended) { message = text }
             show(nil)
         }
         read()
+        readEnding()
     }
 
     private var refused: Bool {
@@ -377,6 +467,7 @@ final class LiveController: ObservableObject {
         status = info
         holdGPS()
         age()
+        followEnding()
     }
 
     /// The only place that asks for the GPS and lets it go: held while a start
