@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use core_storage::{NewMessage, Scope, Storage, StorageError};
 use core_sync::chat::chat_id;
 use core_sync::content::Attachment;
-use core_sync::wire::LiveReport;
+use core_sync::wire::{LIVE_LONGEST_S, LIVE_SILENT_S, LiveReport};
 use core_track::geo::haversine_m;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -20,17 +20,25 @@ use crate::{AppError, SyncProblem};
 
 /// Settings key of the share that runs and the ends the server does not know.
 const SETTING: &str = "live.share";
-/// A share without an end is over at the server, and for whoever sees its
-/// message, this long after it was last heard of.
-pub(crate) const SILENT_LIMIT_MS: i64 = 12 * 3600 * 1000;
+/// A share is over, here, at the server and for whoever sees it, this long
+/// after the server last took a report of it.
+pub(crate) const SILENT_LIMIT_MS: i64 = LIVE_SILENT_S as i64 * 1000;
+/// No end of a share is further off.
+pub(crate) const LONGEST_MS: i64 = LIVE_LONGEST_S as i64 * 1000;
+/// The server's twelve hours begin a moment before those counted here: a
+/// share it refuses this close to their end ended by them.
+const SILENT_SOON: Duration = Duration::from_secs(5 * 60);
+/// That the server took a report is stored this often at most. After a
+/// restart a share ends by silence that much too early at worst.
+const KEEP_TAKEN_MS: i64 = 10 * 60 * 1000;
 /// A report on its way may reach the server this much after an end here.
 const LATE_MS: i64 = 60_000;
 /// A fix known when a share begins is reported only if it is younger.
 const FRESH: Duration = Duration::from_secs(60);
 /// The pauses after an end the server did not take, doubled each time.
 pub(super) const END_RETRY_FIRST: Duration = Duration::from_secs(5);
-const END_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
-/// While a share or a position of others has an end, the clock is looked at
+const END_RETRY_MAX: Duration = Duration::from_secs(60);
+/// While there is a share or a position of others, the clock is looked at
 /// this often: it may have been set, and `Instant` may stand still while the
 /// device sleeps.
 pub(super) const CLOCK_LOOK: Duration = Duration::from_secs(15);
@@ -43,6 +51,10 @@ pub(super) struct Share {
     pub(super) recipients: Vec<Uuid>,
     pub(super) began_at_ms: i64,
     pub(super) until_ms: Option<i64>,
+    /// When the server last took a report; what is stored of it may be up to
+    /// [`KEEP_TAKEN_MS`] older. Missing in what earlier versions stored.
+    #[serde(default)]
+    pub(super) last_taken_ms: Option<i64>,
 }
 
 /// An end the server does not know yet, as it is stored.
@@ -52,6 +64,10 @@ pub(super) struct EndedShare {
     pub(super) share: Uuid,
     /// From then on the server has forgotten it by itself.
     gone_at_ms: i64,
+    /// Until shortly before then the server may show the last position,
+    /// although the sender ended it.
+    #[serde(default)]
+    shown: bool,
 }
 
 /// What `live.share` holds.
@@ -92,6 +108,12 @@ pub(super) struct Running {
     pub(super) share: Share,
     /// `Share::until_ms` by the clock that nobody sets.
     until: Option<Instant>,
+    /// [`Running::silent_ms`] by the clock that nobody sets.
+    silent: Instant,
+    /// `Share::last_taken_ms` as it was stored last.
+    stored_taken_ms: Option<i64>,
+    /// The server may have a position of it.
+    reported: bool,
     /// The number of a fix too old to begin with.
     stale: Option<u64>,
     pub(super) tried: Option<Tried>,
@@ -102,9 +124,13 @@ pub(super) struct Running {
 impl Running {
     /// `lasts`: from now on, at most.
     pub(super) fn new(share: Share, lasts: Option<Duration>) -> Running {
+        let now = Instant::now();
         Running {
+            until: lasts.and_then(|lasts| now.checked_add(lasts)),
+            silent: now + millis(SILENT_LIMIT_MS),
+            stored_taken_ms: share.last_taken_ms,
+            reported: false,
             share,
-            until: lasts.and_then(|lasts| Instant::now().checked_add(lasts)),
             stale: None,
             tried: None,
             last_sent_ms: None,
@@ -119,32 +145,88 @@ impl Running {
             let left = until.saturating_sub(now_ms());
             millis(left.min(until.saturating_sub(share.began_at_ms)))
         });
-        Running::new(share, lasts)
+        let mut running = Running::new(share, lasts);
+        let silent = running.silent_ms().saturating_sub(now_ms());
+        running.silent = Instant::now() + millis(silent.min(SILENT_LIMIT_MS));
+        running.reported = true;
+        running
     }
 
-    /// How long it still runs, by the clock of the device and by `Instant`,
-    /// whichever says less; `None` without an end.
-    fn left(&self, now: Instant) -> Option<Duration> {
+    /// When it ends unless the server takes another report before.
+    fn silent_ms(&self) -> i64 {
+        let heard = self.share.last_taken_ms.unwrap_or(self.share.began_at_ms);
+        heard.saturating_add(SILENT_LIMIT_MS)
+    }
+
+    /// The server took a report just now. Returns whether that is to be
+    /// stored.
+    pub(super) fn taken(&mut self) -> bool {
+        let now = now_ms();
+        self.share.last_taken_ms = Some(now);
+        self.silent = Instant::now() + millis(SILENT_LIMIT_MS);
+        let stored = self.stored_taken_ms;
+        let store = stored.is_none_or(|stored| now.abs_diff(stored) >= KEEP_TAKEN_MS as u64);
+        if store {
+            self.stored_taken_ms = Some(now);
+        }
+        store
+    }
+
+    /// How long it still runs by its own end, by the clock of the device and
+    /// by `Instant`, whichever says less; `None` without an end.
+    fn until_left(&self, now: Instant) -> Option<Duration> {
         let by_clock = millis(self.share.until_ms?.saturating_sub(now_ms()));
         let left = self.until.map(|until| until.saturating_duration_since(now));
         Some(left.map_or(by_clock, |left| left.min(by_clock)))
     }
 
-    /// How long the server may go on showing it, without an end here: what
-    /// the clock that says more has left, as one of them may have been set.
-    fn at_server(&self) -> Duration {
-        let Some(until_ms) = self.share.until_ms else {
-            return millis(SILENT_LIMIT_MS);
+    /// How long the server may still stay silent, measured like that.
+    fn silent_left(&self, now: Instant) -> Duration {
+        let by_clock = millis(self.silent_ms().saturating_sub(now_ms()));
+        by_clock.min(self.silent.saturating_duration_since(now))
+    }
+
+    /// How long it still runs.
+    fn left(&self, now: Instant) -> Duration {
+        let silent = self.silent_left(now);
+        self.until_left(now).map_or(silent, |left| left.min(silent))
+    }
+
+    /// How long the server may go on showing it after it ended here by
+    /// `how`: what the clock that says more has left, as one of them may have
+    /// been set. Whether the server took a report whose answer got lost is
+    /// not known, so without an end it is the whole time.
+    fn at_server(&self, how: LiveEnd) -> Duration {
+        let (end_ms, end) = match (how, self.share.until_ms) {
+            (LiveEnd::Silent, _) => (self.silent_ms(), Some(self.silent)),
+            (_, Some(until_ms)) => (until_ms, self.until),
+            (_, None) => return millis(SILENT_LIMIT_MS),
         };
-        let by_clock = millis(until_ms.saturating_sub(now_ms()));
-        let left = self
-            .until
-            .map(|until| until.saturating_duration_since(Instant::now()));
+        let by_clock = millis(end_ms.saturating_sub(now_ms()));
+        let left = end.map(|end| end.saturating_duration_since(Instant::now()));
         left.map_or(by_clock, |left| left.max(by_clock))
     }
 
     pub(super) fn over(&self) -> bool {
-        self.left(Instant::now()).is_some_and(|left| left.is_zero())
+        self.ended().is_some()
+    }
+
+    /// How it ended by itself, if it did.
+    pub(super) fn ended(&self) -> Option<LiveEnd> {
+        let now = Instant::now();
+        if self.until_left(now).is_some_and(|left| left.is_zero()) {
+            return Some(LiveEnd::Over);
+        }
+        let silent = self.silent_left(now).is_zero();
+        silent.then_some(LiveEnd::Silent)
+    }
+
+    /// Why the server says that it is over.
+    pub(super) fn refused(&self) -> LiveEnd {
+        match self.silent_left(Instant::now()) <= SILENT_SOON {
+            true => LiveEnd::Silent,
+            false => LiveEnd::Elsewhere,
+        }
     }
 
     pub(super) fn status(&self) -> LiveStatus {
@@ -207,6 +289,14 @@ impl Ending {
         let gone = self.gone.is_some_and(|gone| gone <= now);
         self.tried && gone && self.ended.gone_at_ms <= now_ms()
     }
+
+    /// By one of the clocks the server may still show the last position.
+    fn shown(&self, now: Instant) -> bool {
+        let late = millis(LATE_MS);
+        let gone = self.gone.is_some_and(|gone| gone <= now + late);
+        let shown = !gone || self.ended.gone_at_ms > now_ms().saturating_add(LATE_MS);
+        self.ended.shown && shown
+    }
 }
 
 /// The newest fix.
@@ -230,6 +320,7 @@ impl Newest {
 }
 
 /// What the listener is to hear.
+#[derive(PartialEq)]
 pub(super) enum News {
     /// Of the own position.
     Own {
@@ -242,8 +333,8 @@ pub(super) enum News {
 
 /// What the thread does next.
 pub(super) enum Job {
-    /// The time of this share is over.
-    Over(Uuid),
+    /// This share is over by itself, and how.
+    Over(Uuid, LiveEnd),
     /// The server forgot an end by itself: what is stored changed.
     Store,
     /// Tell the server that `share` ended.
@@ -342,6 +433,38 @@ impl State {
         };
     }
 
+    /// Whether the server may still show the position of an ended share of
+    /// the open account, because it does not know of the end yet.
+    pub(super) fn ending_shown(&self, now: Instant) -> bool {
+        let mut own = self.ending.iter();
+        own.any(|ending| Some(ending.ended.user) == self.owner && ending.shown(now))
+    }
+
+    /// The ends of the open account the server does not know are tried again
+    /// at once.
+    pub(super) fn retry_ends(&mut self) {
+        for ending in &mut self.ending {
+            if Some(ending.ended.user) == self.owner {
+                ending.next = Instant::now();
+                ending.pause = END_RETRY_FIRST;
+            }
+        }
+    }
+
+    /// Keeps the ends `which` names. If that leaves none of the open account,
+    /// the listener hears it: [`State::ending_shown`] may have changed.
+    /// Returns whether any went.
+    pub(super) fn keep_ends(&mut self, which: impl Fn(&Ending) -> bool) -> bool {
+        let owner = self.owner;
+        let own = |ending: &Ending| Some(ending.ended.user) == owner;
+        let (ends, waited) = (self.ending.len(), self.ending.iter().any(own));
+        self.ending.retain(which);
+        if waited && !self.ending.iter().any(own) {
+            self.tell_status();
+        }
+        self.ending.len() != ends
+    }
+
     pub(super) fn tell_status(&mut self) {
         let status = self.active().map(Running::status);
         self.news.push_back(News::Own {
@@ -390,12 +513,7 @@ impl State {
         if self.look.scope_changed(before != owner) {
             self.tell_seen();
         }
-        for ending in &mut self.ending {
-            if Some(ending.ended.user) == owner {
-                ending.next = Instant::now();
-                ending.pause = END_RETRY_FIRST;
-            }
-        }
+        self.retry_ends();
         ended
     }
 
@@ -405,11 +523,11 @@ impl State {
     pub(super) fn end(&mut self, how: LiveEnd, farewell: bool) -> Option<(Share, LiveEnd)> {
         let shown = self.active().is_some();
         let running = self.running.take()?;
-        let how = match running.over() && how != LiveEnd::Stopped {
-            true => LiveEnd::Over,
-            false => how,
+        let how = match running.ended() {
+            Some(itself) if how != LiveEnd::Stopped => itself,
+            _ => how,
         };
-        let at_server = i64::try_from(running.at_server().as_millis()).unwrap_or(i64::MAX);
+        let at_server = i64::try_from(running.at_server(how).as_millis()).unwrap_or(i64::MAX);
         let share = running.share;
         // Those two the server ended. After its time it has ended it too,
         // unless a clock ran wrong.
@@ -418,6 +536,7 @@ impl State {
                 user: share.user,
                 share: share.share,
                 gone_at_ms: now_ms().saturating_add(at_server).saturating_add(LATE_MS),
+                shown: running.reported && !matches!(how, LiveEnd::Over | LiveEnd::Silent),
             };
             self.ending.push(Ending::new(ended, farewell));
         }
@@ -435,20 +554,17 @@ impl State {
         let mut wake: Option<Instant> = None;
         let mut look_at = |at: Instant| wake = Some(wake.map_or(at, |wake| wake.min(at)));
         let mut limit = CALL_LIMIT;
-        if let Some(running) = self.active()
-            && let Some(left) = running.left(now)
-        {
-            if left.is_zero() {
-                return Ok(Job::Over(running.share.share));
+        if let Some(running) = self.active() {
+            if let Some(how) = running.ended() {
+                return Ok(Job::Over(running.share.share, how));
             }
+            let left = running.left(now);
             look_at(now + left.min(CLOCK_LOOK));
             // A request does not keep the end waiting.
             limit = left.clamp(Duration::from_secs(1), CALL_LIMIT);
         }
 
-        let ends = self.ending.len();
-        self.ending.retain(|ending| !ending.done(now));
-        if self.ending.len() != ends {
+        if self.keep_ends(|ending| !ending.done(now)) {
             return Ok(Job::Store);
         }
         if let Some((at, pause)) = self.unsaved {
@@ -488,6 +604,7 @@ impl State {
             if at > now {
                 look_at(at);
             } else {
+                running.reported = true;
                 running.tried = Some(Tried {
                     fix: fix.number,
                     at: now,
@@ -502,7 +619,7 @@ impl State {
                     accuracy_m: fix.accuracy_m,
                     course_deg: fix.course_deg,
                     age_ms: u64::try_from(fix.age(now).as_millis()).unwrap_or(u64::MAX),
-                    ends_in_s: running.left(now).map(|left| whole(left).max(1)),
+                    ends_in_s: running.until_left(now).map(|left| whole(left).max(1)),
                 };
                 return Ok(Job::Report {
                     user: running.share.user,
@@ -541,8 +658,8 @@ pub(super) fn store_end(
     how: LiveEnd,
     kept: &Kept,
 ) -> Result<(), AppError> {
-    let silent = matches!(how, LiveEnd::Over | LiveEnd::NoRecipient);
-    if silent {
+    let unsaid = matches!(how, LiveEnd::Over | LiveEnd::Silent | LiveEnd::NoRecipient);
+    if unsaid {
         return kept.write(storage);
     }
     let stored = store_messages(storage, share, false, kept);
@@ -606,13 +723,17 @@ mod tests {
             recipients: vec![Uuid::from_u128(3)],
             began_at_ms,
             until_ms: lasts_ms.map(|lasts| began_at_ms + lasts),
+            last_taken_ms: None,
         }
     }
 
-    fn left(running: &Running) -> Option<u64> {
-        // Rounded: a moment passed since it was made.
-        let left = running.left(Instant::now());
-        left.map(|left| (left.as_secs() + 5) / 10 * 10)
+    /// Rounded: a moment passed since it was made.
+    fn rounded(left: Duration) -> u64 {
+        (left.as_secs() + 5) / 10 * 10
+    }
+
+    fn left(running: &Running) -> u64 {
+        rounded(running.left(Instant::now()))
     }
 
     #[test]
@@ -622,22 +743,157 @@ mod tests {
             share(50 * MINUTE, Some(60 * MINUTE)),
             Some(millis(60 * MINUTE)),
         );
-        assert_eq!(left(&ahead), Some(600));
+        assert_eq!(left(&ahead), 600);
         // It was set back.
         let back = Running::new(share(0, Some(60 * MINUTE)), Some(millis(10 * MINUTE)));
-        assert_eq!(left(&back), Some(600));
+        assert_eq!(left(&back), 600);
         assert!(Running::new(share(0, Some(60 * MINUTE)), Some(Duration::ZERO)).over());
         assert!(Running::new(share(MINUTE, Some(MINUTE)), Some(millis(MINUTE))).over());
-        assert_eq!(left(&Running::new(share(MINUTE, None), None)), None);
+        let open = Running::new(share(MINUTE, None), None);
+        assert_eq!(open.until_left(Instant::now()), None);
     }
 
     #[test]
     fn a_clock_set_back_before_a_restart_gives_no_more_than_the_whole_time() {
         let running = Running::kept(share(10 * MINUTE, Some(60 * MINUTE)));
-        assert_eq!(left(&running), Some(3000));
+        assert_eq!(left(&running), 3000);
         // By the clock it begins only in a day.
         let running = Running::kept(share(-24 * 60 * MINUTE, Some(60 * MINUTE)));
-        assert_eq!(left(&running), Some(3600));
+        assert_eq!(left(&running), 3600);
+    }
+
+    const HOUR: i64 = 60 * MINUTE;
+
+    #[test]
+    fn twelve_hours_without_a_taken_report_end_it() {
+        // Never taken: from the begin, whatever its end.
+        for lasts in [None, Some(20 * HOUR)] {
+            let running = Running::kept(share(11 * HOUR, lasts));
+            assert_eq!((left(&running), running.ended()), (3600, None));
+            let running = Running::kept(share(12 * HOUR, lasts));
+            assert_eq!(running.ended(), Some(LiveEnd::Silent));
+        }
+        // Taken since: from then, also after a restart.
+        let mut taken = share(30 * HOUR, None);
+        taken.last_taken_ms = Some(now_ms() - 2 * HOUR);
+        assert_eq!(left(&Running::kept(taken.clone())), 10 * 3600);
+        taken.last_taken_ms = Some(now_ms() - 12 * HOUR);
+        assert_eq!(Running::kept(taken).ended(), Some(LiveEnd::Silent));
+        // Its own end comes first.
+        let running = Running::kept(share(13 * HOUR, Some(HOUR)));
+        assert_eq!(running.ended(), Some(LiveEnd::Over));
+        // A clock set back does not give it more.
+        let running = Running::kept(share(-5 * HOUR, None));
+        assert_eq!(left(&running), 12 * 3600);
+
+        // A taken report begins the twelve hours anew, by both clocks.
+        let mut running = Running::kept(share(11 * HOUR, None));
+        running.silent = Instant::now();
+        assert!(running.ended().is_some());
+        assert!(running.taken());
+        assert_eq!(left(&running), 12 * 3600);
+        // It is stored now and then only.
+        assert!(!running.taken());
+        running.stored_taken_ms = Some(now_ms() - KEEP_TAKEN_MS);
+        assert!(running.taken());
+    }
+
+    #[test]
+    fn a_share_of_before_is_still_read() {
+        let mut json = serde_json::to_value(Kept {
+            running: Some(share(0, None)),
+            ending: vec![EndedShare {
+                user: Uuid::from_u128(1),
+                share: Uuid::from_u128(4),
+                gone_at_ms: 5,
+                shown: true,
+            }],
+        })
+        .unwrap();
+        let removed = json["running"].as_object_mut().unwrap();
+        assert!(removed.remove("last_taken_ms").is_some());
+        let removed = json["ending"][0].as_object_mut().unwrap();
+        assert!(removed.remove("shown").is_some());
+        let kept: Kept = serde_json::from_value(json).unwrap();
+        assert_eq!(kept.running.unwrap().last_taken_ms, None);
+        assert!(!kept.ending[0].shown);
+    }
+
+    #[test]
+    fn silence_ends_like_the_time() {
+        let mut state = State::new(Kept::default());
+        state.scope_changed(Some(Uuid::from_u128(1)));
+        state.running = Some(Running::kept(share(12 * HOUR, None)));
+        let job = state.next(Instant::now());
+        assert!(matches!(job, Ok(Job::Over(_, LiveEnd::Silent))));
+        // Also if something else ends it at that moment.
+        let (_, how) = state.end(LiveEnd::Elsewhere, false).unwrap();
+        assert_eq!(how, LiveEnd::Silent);
+        // The server is told once, and nobody waits for that.
+        assert!(!state.ending_shown(Instant::now()));
+        let now = Instant::now();
+        assert!(matches!(state.next(now), Ok(Job::End { .. })));
+        assert!(state.ending[0].ended.gone_at_ms <= now_ms() + LATE_MS);
+    }
+
+    /// Ended by `how` after a report, if `reported`.
+    fn ended(how: LiveEnd, reported: bool) -> State {
+        let mut state = State::new(Kept::default());
+        state.scope_changed(Some(Uuid::from_u128(1)));
+        let mut running = Running::new(share(0, None), None);
+        running.reported = reported;
+        state.running = Some(running);
+        state.end(how, false);
+        state
+    }
+
+    #[test]
+    fn an_end_waits_only_while_the_server_may_show_the_place() {
+        let now = Instant::now();
+        assert!(ended(LiveEnd::Stopped, true).ending_shown(now));
+        assert!(!ended(LiveEnd::Stopped, false).ending_shown(now));
+        assert!(!ended(LiveEnd::Elsewhere, true).ending_shown(now));
+        assert!(!ended(LiveEnd::Over, true).ending_shown(now));
+
+        // Also after a restart, and only for the account that is open.
+        let mut state = State::new(ended(LiveEnd::Stopped, true).kept());
+        assert!(!state.ending_shown(now));
+        state.scope_changed(Some(Uuid::from_u128(1)));
+        assert!(state.ending_shown(now));
+        state.scope_changed(Some(Uuid::from_u128(9)));
+        assert!(!state.ending_shown(now));
+
+        // Until the server has forgotten it by itself; that is told.
+        let mut state = ended(LiveEnd::Stopped, true);
+        state.ending[0].ended.gone_at_ms = now_ms() + LATE_MS;
+        state.ending[0].gone = Instant::now().checked_add(millis(LATE_MS));
+        assert!(!state.ending_shown(Instant::now()));
+        state.news.clear();
+        state.ending[0].ended.gone_at_ms = now_ms();
+        state.ending[0].tried = true;
+        let later = Instant::now() + millis(LATE_MS);
+        assert!(matches!(state.next(later), Ok(Job::Store)));
+        let news = state.news.pop_front();
+        let through = News::Own {
+            status: None,
+            ended: None,
+        };
+        assert!(news == Some(through));
+    }
+
+    #[test]
+    fn an_end_that_waits_is_tried_at_once_when_asked() {
+        let mut state = ended(LiveEnd::Stopped, true);
+        let now = Instant::now();
+        for _ in 0..8 {
+            let next = state.ending[0].next.max(now);
+            assert!(matches!(state.next(next), Ok(Job::End { .. })));
+            assert!(state.ending[0].pause <= END_RETRY_MAX);
+        }
+        assert!(matches!(state.next(now), Err(Some(_))));
+        state.retry_ends();
+        assert!(matches!(state.next(Instant::now()), Ok(Job::End { .. })));
+        assert_eq!(state.ending[0].pause, END_RETRY_FIRST * 2);
     }
 
     /// Shown as running, with ten minutes left by `Instant`; but the clock was
@@ -662,7 +918,10 @@ mod tests {
     #[test]
     fn a_clock_set_ahead_ends_it_at_the_server_too() {
         let mut state = after_a_jump();
-        assert!(matches!(state.next(Instant::now()), Ok(Job::Over(_))));
+        assert!(matches!(
+            state.next(Instant::now()),
+            Ok(Job::Over(_, LiveEnd::Over))
+        ));
         let (_, how) = state.end(LiveEnd::Over, false).unwrap();
         assert_eq!(how, LiveEnd::Over);
         assert_told_until_the_server_is_done(&mut state);
@@ -714,6 +973,7 @@ mod tests {
                 user: Uuid::from_u128(1),
                 share: Uuid::from_u128(2),
                 gone_at_ms: now_ms() - 1,
+                shown: false,
             }],
         });
         assert!(matches!(state.next(Instant::now()), Err(None)));
@@ -731,6 +991,7 @@ mod tests {
                 user: Uuid::from_u128(1),
                 share: Uuid::from_u128(4),
                 gone_at_ms: now_ms() + MINUTE,
+                shown: false,
             }],
         });
         state.look.watch(true);
@@ -763,7 +1024,14 @@ mod tests {
         let running = json["running"].as_object().unwrap();
         let mut names: Vec<&str> = running.keys().map(String::as_str).collect();
         names.sort_unstable();
-        let known = ["began_at_ms", "recipients", "share", "until_ms", "user"];
+        let known = [
+            "began_at_ms",
+            "last_taken_ms",
+            "recipients",
+            "share",
+            "until_ms",
+            "user",
+        ];
         assert_eq!(names, known);
     }
 }

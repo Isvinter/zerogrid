@@ -8,13 +8,13 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_sync::wire::{LiveReport, LiveSeen};
+use core_sync::wire::{LIVE_LONGEST_S, LIVE_SILENT_S, LiveReport, LiveSeen};
 use uuid::Uuid;
 
 use crate::accounts::Caller;
 
-/// A sharing without an end goes this long after its last report.
-const SILENT_LIMIT: Duration = Duration::from_secs(12 * 3600);
+/// Any sharing goes this long after its last report, also before its end.
+const SILENT_LIMIT: Duration = Duration::from_secs(LIVE_SILENT_S as u64);
 /// Recipients of one sharing at most.
 pub(crate) const MAX_RECIPIENTS: usize = 50;
 /// Shares per account the server remembers as over.
@@ -49,7 +49,8 @@ struct Running {
 
 impl Running {
     fn expires(&self) -> Instant {
-        self.ends.unwrap_or(self.last_report + SILENT_LIMIT)
+        let silent = self.last_report + SILENT_LIMIT;
+        self.ends.map_or(silent, |ends| ends.min(silent))
     }
 
     fn expired(&self, now: Instant) -> bool {
@@ -88,7 +89,7 @@ pub(crate) struct Live {
     accounts: Mutex<HashMap<Uuid, Account>>,
 }
 
-/// Whether the place is in range and there are 1 to 50 recipients. Apart
+/// Whether place and end are in range and there are 1 to 50 recipients. Apart
 /// from `Live::put` because the caller checks before it filters the
 /// recipients; `put` then takes what is left, even nobody.
 pub(crate) fn check(report: &LiveReport) -> Result<(), LiveError> {
@@ -98,13 +99,14 @@ pub(crate) fn check(report: &LiveReport) -> Result<(), LiveError> {
     check_ranges(report)
 }
 
-/// Whether the place is in range and there are no more than 50 recipients.
+/// Whether place and end are in range and there are no more than 50 recipients.
 fn check_ranges(report: &LiveReport) -> Result<(), LiveError> {
     let place = report.lat.is_finite()
         && report.lon.is_finite()
         && report.lat.abs() <= 90.0
         && report.lon.abs() <= 180.0;
-    if place && report.recipients.len() <= MAX_RECIPIENTS {
+    let end = report.ends_in_s.is_none_or(|s| s <= LIVE_LONGEST_S.into());
+    if place && end && report.recipients.len() <= MAX_RECIPIENTS {
         Ok(())
     } else {
         Err(LiveError::Invalid)
@@ -299,6 +301,29 @@ mod tests {
         assert_eq!(live.seen_by(Uuid::from_u128(2), almost).len(), 1);
         let over = later + Duration::from_secs(12 * 3600);
         assert!(live.seen_by(Uuid::from_u128(2), over).is_empty());
+    }
+
+    /// `ends_in_s`: an end further off changes nothing about it.
+    #[test]
+    fn twelve_silent_hours_end_it_for_good() {
+        for ends_in_s in [None, Some(20 * 3600)] {
+            for pruned in [false, true] {
+                let live = Live::default();
+                let now = Instant::now();
+                let mut r = report(1, 2);
+                r.ends_in_s = ends_in_s;
+                live.put(&caller(1), r.clone(), now).unwrap();
+                let almost = now + Duration::from_secs(12 * 3600 - 1);
+                assert_eq!(live.seen_by(Uuid::from_u128(2), almost).len(), 1);
+                let over = now + Duration::from_secs(12 * 3600);
+                assert!(live.seen_by(Uuid::from_u128(2), over).is_empty());
+                if pruned {
+                    live.prune(over);
+                }
+                assert_eq!(live.put(&caller(1), r, over), Err(LiveError::Ended));
+                assert!(live.seen_by(Uuid::from_u128(2), over).is_empty());
+            }
+        }
     }
 
     #[test]

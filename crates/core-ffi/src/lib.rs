@@ -104,9 +104,12 @@ pub trait CoreListener: Send + Sync {
     fn on_messages_changed(&self);
     /// The own live position began, was reported, could not be reported or
     /// ended: its state, `None` once it is no longer sent. `ended` says why
-    /// then: `stopped`, `over`, `elsewhere` (another device of the account
-    /// sends now), `no_recipient` or `signed_out`; empty otherwise. Calls come
-    /// in the order of the changes, from any thread, with no lock held.
+    /// then: `stopped`, `over`, `silent` (the server took no report for twelve
+    /// hours), `elsewhere` (another device of the account sends now),
+    /// `no_recipient` or `signed_out`; empty otherwise. `None` with an empty
+    /// word says only that the server knows of the end (see `live_ending`).
+    /// Calls come in the order of the changes, from any thread, with no lock
+    /// held.
     fn on_live(&self, status: Option<LiveInfo>, ended: String);
     /// Something changed in what `live_positions` gives; read it again. Called
     /// from any thread, with no lock held.

@@ -123,7 +123,8 @@ impl Seen {
 /// What came of asking.
 pub(super) enum Answer {
     Seen(Vec<Seen>),
-    /// The server knows nothing of live positions, or not this device.
+    /// The server knows nothing of live positions, or not this device, or
+    /// the account is locked.
     Nothing,
     /// Nobody knows; what was seen stays.
     Failed,
@@ -134,7 +135,10 @@ impl Answer {
         match answer {
             Ok(seen) => Answer::Seen(seen.into_iter().map(Seen::new).collect()),
             Err(Failed::Refused(
-                SyncError::NoSync | SyncError::AccountsOff | SyncError::SignedOut,
+                SyncError::NoSync
+                | SyncError::AccountsOff
+                | SyncError::SignedOut
+                | SyncError::Disabled,
             )) => Answer::Nothing,
             Err(Failed::Refused(_) | Failed::NoAccess(SyncProblem::Internal)) => Answer::Failed,
             Err(Failed::NoAccess(_)) => Answer::Nothing,
@@ -322,8 +326,16 @@ impl App {
     /// The app shows a map (`true`), or no longer does: the positions others
     /// share are fetched only meanwhile, for whichever account is open.
     /// Returns at once; `AppListener::on_live_positions` tells of changes.
+    /// An end of the own one that the server does not know yet is tried again
+    /// when the map comes back.
     pub fn live_watch(&self, on: bool) {
-        self.shared.live.state().look.watch(on);
+        {
+            let mut state = self.shared.live.state();
+            if on && !state.look.is_on() {
+                state.retry_ends();
+            }
+            state.look.watch(on);
+        }
         self.shared.live.wake();
     }
 
@@ -402,6 +414,7 @@ mod tests {
         let none = || Answer::Seen(Vec::new());
         let failed = || refused(SyncError::Unreachable);
         let old = || refused(SyncError::NoSync);
+        let locked = || refused(SyncError::Disabled);
         after(vec![
             (none(), false, false, false),
             (none(), true, false, true),
@@ -413,6 +426,9 @@ mod tests {
             // A server without live positions, whatever the messages say.
             (old(), true, true, false),
             (old(), true, false, false),
+            // Nor does a locked account see anybody.
+            (one(), false, true, true),
+            (locked(), true, true, false),
         ]);
     }
 

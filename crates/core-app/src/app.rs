@@ -150,8 +150,10 @@ pub trait AppListener: Send + Sync {
     /// any lock held.
     fn on_sync_messages(&self, _chats: &[Uuid]) {}
     /// The own live position began, goes on after the app was opened again, or
-    /// changed (`status`), or it is over (`None`, and why). Told at every
-    /// change, in the order of the changes, without any lock held.
+    /// changed (`status`), or it is over (`None`, and why). Also once the
+    /// server knows of every end (see `App::live_ending`): then with the
+    /// state as it is, mostly `None` without a reason. Told at every change,
+    /// in the order of the changes, without any lock held.
     fn on_live(&self, _status: Option<&LiveStatus>, _ended: Option<LiveEnd>) {}
     /// What `App::live_positions` returns changed: who is seen, a position, or
     /// when one ends; also when the last one is gone. That positions grow

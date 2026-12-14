@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -80,10 +80,44 @@ fn chat(name: &str) -> (Timed, Account) {
     (world, kim)
 }
 
-/// What the app told of its live position, and how often of those of others.
+/// The world of a test that moves the clock; it is right again afterwards.
+struct Alone {
+    world: World,
+    _clock: ClockMoved,
+}
+
+struct ClockMoved(#[allow(dead_code)] RwLockWriteGuard<'static, ()>);
+
+impl Drop for ClockMoved {
+    fn drop(&mut self) {
+        set_clock_offset_ms(0);
+    }
+}
+
+impl Deref for Alone {
+    type Target = World;
+
+    fn deref(&self) -> &World {
+        &self.world
+    }
+}
+
+fn alone(name: &str) -> (Alone, Account) {
+    let clock = CLOCK.write().unwrap_or_else(PoisonError::into_inner);
+    let (world, kim) = two_accounts(name);
+    let world = Alone {
+        world,
+        _clock: ClockMoved(clock),
+    };
+    (world, kim)
+}
+
+/// What the app told of its live position, how often of those of others, and
+/// how often without a state or an end: the server knows of every end.
 #[derive(Default)]
 struct Heard(
     Mutex<Vec<(Option<LiveStatus>, Option<LiveEnd>)>>,
+    AtomicUsize,
     AtomicUsize,
 );
 
@@ -104,6 +138,10 @@ impl Heard {
     fn looks(&self) -> usize {
         self.1.load(Ordering::SeqCst)
     }
+
+    fn through(&self) -> usize {
+        self.2.load(Ordering::SeqCst)
+    }
 }
 
 impl AppListener for Heard {
@@ -113,6 +151,10 @@ impl AppListener for Heard {
     fn on_error(&self, _: &str) {}
 
     fn on_live(&self, status: Option<&LiveStatus>, ended: Option<LiveEnd>) {
+        if status.is_none() && ended.is_none() {
+            self.2.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
         lock(&self.0).push((status.cloned(), ended));
     }
 
@@ -457,14 +499,14 @@ fn starting_and_stopping_write_messages() {
     let status = phone.app.live_start(&[kim.user], HOUR).unwrap();
     let messages = kims_messages(&world, &kim, &phone.app);
     assert_eq!(lives(&messages), [(true, true)]);
-    assert_eq!(
-        messages[0].attachment,
-        Some(AttachmentView::Live {
-            begins: true,
-            until_ms: status.until_ms,
-            running: true,
-        })
-    );
+    let Some(AttachmentView::Live {
+        until_ms: Some(until_ms),
+        ..
+    }) = messages[0].attachment
+    else {
+        panic!("{messages:?}");
+    };
+    assert_about(until_ms, status.until_ms.unwrap());
     let chats = kim.one.chats().unwrap();
     assert_eq!(chats[0].last_attachment.as_deref(), Some("live"));
 
@@ -589,6 +631,8 @@ fn offline_positions_are_not_made_up_for() {
 
     let newest = fix(500.0);
     phone.app.handle_fix(newest);
+    // A report of the one before may be on its way to the line just now.
+    sleep(MOVING);
     phone.line.set(Mode::Open);
     wait_until("the position", || !seen(&world, &kim).is_empty());
     assert_eq!(seen(&world, &kim)[0].lat, newest.lat);
@@ -607,18 +651,25 @@ fn stopping_offline_is_made_up_for() {
     phone.app.handle_fix(fix(0.0));
     phone.app.live_start(&[kim.user], None).unwrap();
     wait_until("the position", || !seen(&world, &kim).is_empty());
+    assert!(!phone.app.live_ending());
 
     phone.line.set(Mode::Cut);
     phone.app.live_stop().unwrap();
     assert_eq!(phone.status(), None);
     assert!(phone.heard.ended(LiveEnd::Stopped));
+    assert!(phone.app.live_ending());
     let phone = phone.close().open();
+    assert!(!phone.app.live_ending(), "nobody is signed in yet");
     phone.app.resume_account().unwrap();
     sleep(Duration::from_millis(500));
     assert_eq!(seen(&world, &kim).len(), 1);
+    assert!(phone.app.live_ending());
+    assert_eq!(phone.heard.through(), 0);
 
     phone.line.set(Mode::Open);
     wait_until("the end at the server", || seen(&world, &kim).is_empty());
+    wait_until("the news", || phone.heard.through() == 1);
+    assert!(!phone.app.live_ending());
     wait_until("the answer", || {
         let storage = World::storage(&phone.dir, world.user);
         storage.setting("live.share").unwrap().is_none()
@@ -627,6 +678,135 @@ fn stopping_offline_is_made_up_for() {
     assert!(phone.heard.all().is_empty());
     let messages = kims_messages(&world, &kim, &phone.app);
     assert_eq!(lives(&messages), [(true, false), (false, false)]);
+}
+
+/// The app was away, or the device asleep: whoever looks at it again does
+/// not wait for the next try.
+#[test]
+fn an_end_is_tried_again_when_the_map_comes_back() {
+    let (world, kim) = chat("live-stop-map");
+    let phone = trail(&world);
+    phone.app.live_watch(true);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    phone.line.set(Mode::Cut);
+    phone.app.live_stop().unwrap();
+    // The tries follow after five, ten and twenty seconds.
+    sleep(Duration::from_secs(6));
+    phone.app.live_watch(false);
+    phone.line.set(Mode::Open);
+    let begun = Instant::now();
+    phone.app.live_watch(true);
+    wait_until("the end at the server", || seen(&world, &kim).is_empty());
+    assert!(begun.elapsed() < Duration::from_secs(4));
+    wait_until("the news", || !phone.app.live_ending());
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// One that sends to kim and whose first position the server took.
+fn reporting(world: &World, kim: &Account, lasts: Option<Duration>) -> Device {
+    let phone = trail(world);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], lasts).unwrap();
+    wait_until("the position", || {
+        let status = phone.status();
+        status.is_some_and(|status| status.last_sent_ms.is_some())
+    });
+    phone
+}
+
+#[test]
+fn twelve_hours_of_silence_end_it() {
+    for lasts in [None, Some(Duration::from_secs(20 * 3600))] {
+        let (world, kim) = alone(&format!("live-silent-{}", lasts.is_some()));
+        let phone = reporting(&world, &kim, lasts);
+        phone.line.set(Mode::Cut);
+        set_clock_offset_ms(12 * HOUR_MS - 60_000);
+        phone.app.handle_fix(fix(50.0));
+        wait_until("the problem", || phone.problem().is_some());
+        assert!(phone.heard.ends().is_empty());
+
+        set_clock_offset_ms(12 * HOUR_MS);
+        wait_until("the end", || phone.heard.ended(LiveEnd::Silent));
+        assert_eq!(phone.status(), None);
+        // The server forgets it by itself: the sender waits for nothing.
+        assert!(!phone.app.live_ending());
+        let messages = phone.app.chat_messages(kim.user).unwrap();
+        assert_eq!(lives(&messages).len(), 1);
+        // It is told all the same, as the clock may have been wrong.
+        phone.line.set(Mode::Open);
+        wait_until("the end at the server", || seen(&world, &kim).is_empty());
+        let reports = phone.line.reports().len();
+        phone.app.handle_fix(fix(100.0));
+        sleep(MOVING * 2);
+        assert_eq!(phone.line.reports().len(), reports);
+    }
+}
+
+#[test]
+fn a_silent_share_does_not_come_back_after_a_restart() {
+    let (world, kim) = alone("live-silent-restart");
+    let phone = reporting(&world, &kim, None);
+    let storage = World::storage(&phone.dir, world.user);
+    wait_until("the report to be stored", || {
+        let stored = storage.setting("live.share").unwrap().unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        stored["running"]["last_taken_ms"].is_i64()
+    });
+    let phone = phone.close();
+    set_clock_offset_ms(11 * HOUR_MS);
+    let phone = phone.open();
+    phone.app.resume_account().unwrap();
+    assert!(phone.status().is_some());
+
+    let phone = phone.close();
+    set_clock_offset_ms(12 * HOUR_MS);
+    let before = phone.line.reports().len();
+    let phone = phone.open();
+    phone.app.resume_account().unwrap();
+    phone.app.handle_fix(fix(0.0));
+    assert_eq!(phone.status(), None);
+    wait_until("the end at the server", || seen(&world, &kim).is_empty());
+    sleep(MOVING * 2);
+    assert_eq!(phone.line.reports().len(), before);
+    assert!(phone.heard.all().is_empty());
+    let messages = phone.app.chat_messages(kim.user).unwrap();
+    assert_eq!(lives(&messages).len(), 1);
+}
+
+/// The server counts from a moment earlier, and may be the first to end it.
+#[test]
+fn a_refusal_after_nearly_twelve_hours_is_silence() {
+    let (world, kim) = alone("live-silent-refused");
+    let phone = reporting(&world, &kim, None);
+    let share = phone.line.reports()[0].1.share;
+    let storage = World::storage(&phone.dir, world.user);
+    let row = storage.account(world.user).unwrap().unwrap();
+    phone.line.set(Mode::Hold);
+    set_clock_offset_ms(12 * HOUR_MS - 60_000);
+    let client = SyncClient::new(&world.server.url, row.token.as_deref().unwrap()).unwrap();
+    client.live_end(share).unwrap();
+    phone.app.handle_fix(fix(50.0));
+    phone.line.set(Mode::Open);
+    wait_until("the end", || !phone.heard.ends().is_empty());
+    assert_eq!(phone.heard.ends(), [LiveEnd::Silent]);
+}
+
+#[test]
+fn nobody_sends_for_more_than_a_day() {
+    let (world, kim) = chat("live-too-long");
+    let phone = trail(&world);
+    let day = Duration::from_secs(24 * 3600);
+    let refused = phone
+        .app
+        .live_start(&[kim.user], Some(day + Duration::from_secs(1)));
+    assert!(matches!(refused, Err(AppError::Storage(_))), "{refused:?}");
+    assert_eq!(phone.status(), None);
+    phone.app.live_start(&[kim.user], Some(day)).unwrap();
+    phone.app.handle_fix(fix(0.0));
+    wait_until("the position", || !seen(&world, &kim).is_empty());
 }
 
 #[test]
@@ -640,9 +820,11 @@ fn it_ends_without_a_fix() {
     assert!(begun.elapsed() >= Duration::from_secs(1));
     assert!(begun.elapsed() < Duration::from_secs(5));
     assert_eq!(phone.status(), None);
-    // Everybody knew the time: no message.
-    let messages = kims_messages(&world, &kim, &phone.app);
-    assert_eq!(lives(&messages), [(true, false)]);
+    // Everybody knew the time: no message. It counts from when the server
+    // took the message of the begin.
+    let messages = || lives(&kims_messages(&world, &kim, &phone.app));
+    assert_eq!(messages().len(), 1);
+    wait_until("the end for kim", || messages() == [(true, false)]);
     phone.app.handle_fix(fix(0.0));
     sleep(MOVING * 2);
     assert!(phone.line.reports().is_empty());
@@ -701,8 +883,9 @@ fn a_share_that_is_over_does_not_come_back() {
     assert!(phone.line.reports().is_empty());
     let storage = World::storage(&phone.dir, world.user);
     assert_eq!(storage.setting("live.share").unwrap(), None);
-    let messages = kims_messages(&world, &kim, &phone.app);
-    assert_eq!(lives(&messages), [(true, false)]);
+    let messages = || lives(&kims_messages(&world, &kim, &phone.app));
+    assert_eq!(messages().len(), 1);
+    wait_until("the end for kim", || messages() == [(true, false)]);
 }
 
 #[test]
@@ -1185,19 +1368,11 @@ fn positions_have_names_and_ages() {
 
 #[test]
 fn a_wrong_clock_changes_no_age() {
-    struct ClockBack;
-    impl Drop for ClockBack {
-        fn drop(&mut self) {
-            set_clock_offset_ms(0);
-        }
-    }
     const AHEAD_MS: i64 = 3 * 3_600_000;
 
-    let _alone = CLOCK.write().unwrap_or_else(PoisonError::into_inner);
-    let (world, kim) = two_accounts("live-wrong-clock");
+    let (world, kim) = alone("live-wrong-clock");
     let phone = trail(&world);
     let base = map(&world, &kim);
-    let back = ClockBack;
     set_clock_offset_ms(AHEAD_MS);
     let mut here = fix(0.0);
     here.time_ms += AHEAD_MS;
@@ -1205,7 +1380,7 @@ fn a_wrong_clock_changes_no_age() {
     let begun = phone.app.live_start(&[kim.user], HOUR).unwrap();
     assert!(begun.began_at_ms > now_ms() + AHEAD_MS / 2);
     wait_until("the position", || !seen(&world, &kim).is_empty());
-    drop(back);
+    set_clock_offset_ms(0);
 
     base.app.live_watch(true);
     wait_until("the position", || !base.positions().is_empty());
@@ -1215,6 +1390,59 @@ fn a_wrong_clock_changes_no_age() {
         position.until_ms.unwrap(),
         begun.until_ms.unwrap() - AHEAD_MS,
     );
+}
+
+/// How long it lasts counts from when the server took the message.
+#[test]
+fn a_senders_wrong_clock_changes_nothing_in_the_conversation() {
+    const MINUTE_MS: i64 = 60_000;
+    let (world, kim) = alone("live-senders-clock");
+    let phone = trail(&world);
+    for wrong_ms in [-180 * MINUTE_MS, 180 * MINUTE_MS] {
+        for (lasts, lasts_ms) in [(HOUR, 60 * MINUTE_MS), (None, 720 * MINUTE_MS)] {
+            set_clock_offset_ms(wrong_ms);
+            let begun = phone.app.live_start(&[kim.user], lasts).unwrap();
+            set_clock_offset_ms(0);
+            let now = now_ms();
+            assert!((begun.began_at_ms - now - wrong_ms).abs() < 20_000);
+            let last = || kims_messages(&world, &kim, &phone.app).pop().unwrap();
+            let Some(AttachmentView::Live {
+                until_ms, running, ..
+            }) = last().attachment
+            else {
+                panic!("not a live position");
+            };
+            assert!(running, "{wrong_ms} {lasts:?}");
+            assert_eq!(until_ms.is_some(), lasts.is_some());
+            if let Some(until_ms) = until_ms {
+                assert_about(until_ms, now + lasts_ms);
+            }
+            let runs_at = |offset_ms| {
+                set_clock_offset_ms(offset_ms);
+                let last = kim.one.chat_messages(world.user).unwrap().pop().unwrap();
+                set_clock_offset_ms(0);
+                lives(&[last]) == [(true, true)]
+            };
+            assert!(runs_at(lasts_ms - MINUTE_MS), "{wrong_ms} {lasts:?}");
+            assert!(!runs_at(lasts_ms + MINUTE_MS), "{wrong_ms} {lasts:?}");
+        }
+    }
+}
+
+#[test]
+fn a_look_of_a_locked_account_shows_nobody() {
+    let (world, kim) = chat("live-look-disabled");
+    let phone = trail(&world);
+    let base = map(&world, &kim);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    base.app.live_watch(true);
+    world.round(&phone.app);
+    world.round_of(&base.app, kim.user);
+    wait_until("the position", || !base.positions().is_empty());
+    let accounts = world.server.accounts().unwrap();
+    accounts.set_disabled("kim", true).unwrap();
+    wait_until("nobody", || base.positions().is_empty());
 }
 
 #[test]

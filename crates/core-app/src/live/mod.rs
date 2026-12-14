@@ -8,7 +8,11 @@
 //! when another device of the account takes over, when nobody can see it any
 //! more, and with the access or the account it belongs to. An end counts here
 //! at once; the server hears of it as soon as it can be reached, until it
-//! would have forgotten the share by itself.
+//! would have forgotten the share by itself ([`App::live_ending`]).
+//!
+//! A share also ends [`SILENT_LIMIT_MS`] after the server last took a report
+//! of it, or after its begin. The server does the same, so a share does not
+//! come back to life after days, and the GPS does not run for nothing.
 //!
 //! # The thread
 //!
@@ -51,7 +55,7 @@ pub use look::LivePosition;
 use state::{
     END_RETRY_FIRST, Job, Newest, News, Running, Share, State, millis, store_end, store_messages,
 };
-pub(crate) use state::{Kept, SILENT_LIMIT_MS};
+pub(crate) use state::{Kept, LONGEST_MS, SILENT_LIMIT_MS};
 
 use crate::app::{Inner, Shared, now_ms};
 use crate::messages::{owner, recipient};
@@ -111,6 +115,8 @@ pub enum LiveEnd {
     Stopped,
     /// Its time is over.
     Over,
+    /// The server took no report for twelve hours.
+    Silent,
     /// Another device of the account sends now, or ended it.
     Elsewhere,
     /// None of the recipients can see it any more.
@@ -269,10 +275,11 @@ fn run(shared: &Weak<Shared>, gate: &Gate) {
 /// Does one thing; `None` once the app is closed or gone.
 fn perform(shared: &Weak<Shared>, gate: &Gate, job: Job) -> Option<()> {
     match job {
-        Job::Over(share) => shared.upgrade()?.live_ended(share, LiveEnd::Over),
+        Job::Over(share, how) => shared.upgrade()?.live_ended(share, how),
         Job::Store => {
             let app = shared.upgrade()?;
             app.keep_live(&mut app.inner().storage);
+            app.tell_live();
         }
         Job::End { user, share, limit } => {
             let client = shared.upgrade()?.live_client(user);
@@ -364,7 +371,11 @@ impl Shared {
         let problem = match answer {
             Ok(()) => None,
             Err(Failed::Refused(SyncError::LiveEnded)) => {
-                return self.live_ended(share, LiveEnd::Elsewhere);
+                let how = match self.live.state().active() {
+                    Some(running) => running.refused(),
+                    None => return,
+                };
+                return self.live_ended(share, how);
             }
             Err(Failed::Refused(SyncError::NoRecipient)) => {
                 return self.live_ended(share, LiveEnd::NoRecipient);
@@ -387,7 +398,7 @@ impl Shared {
             }
             return self.live_changed();
         }
-        {
+        let store = {
             let mut state = self.live.state();
             if !state.runs(share) {
                 return;
@@ -403,30 +414,39 @@ impl Shared {
                 (Some(tried), Some(_)) => tried.at = Instant::now(),
                 (None, _) => {}
             }
+            let store = problem.is_none() && running.taken();
             if problem.is_none() {
                 running.last_sent_ms = Some(now_ms());
             } else if !changed {
                 return;
             }
             state.tell_status();
+            store
+        };
+        if store {
+            self.keep_live(&mut self.inner().storage);
         }
         self.tell_live();
     }
 
-    /// Takes in what the server said to the end of `share`.
+    /// Takes in what the server said to the end of `share`. Call with no lock
+    /// held.
     fn live_end_answered(&self, share: Uuid, answer: &Result<(), SyncError>) {
         // A server that does not know the device any more ended the share with it.
         let known = matches!(answer, Ok(()) | Err(SyncError::SignedOut));
-        let mut inner = self.inner();
-        let mut state = self.live.state();
-        if known {
-            state.ending.retain(|e| e.ended.share != share);
-            drop(state);
-            self.keep_live(&mut inner.storage);
-        } else if let Some(ending) = state.ending.iter_mut().find(|e| e.ended.share == share) {
-            // The answer may have taken longer than the pause.
-            ending.next = ending.next.max(Instant::now() + END_RETRY_FIRST);
+        {
+            let mut inner = self.inner();
+            let mut state = self.live.state();
+            if known {
+                state.keep_ends(|e| e.ended.share != share);
+                drop(state);
+                self.keep_live(&mut inner.storage);
+            } else if let Some(ending) = state.ending.iter_mut().find(|e| e.ended.share == share) {
+                // The answer may have taken longer than the pause.
+                ending.next = ending.next.max(Instant::now() + END_RETRY_FIRST);
+            }
         }
+        self.tell_live();
     }
 
     /// Ends `share` if it still runs, on the thread.
@@ -555,7 +575,8 @@ impl App {
     /// [`App::live_stop`]. Nothing has begun on an error:
     /// [`AppError::NotSignedIn`] without an account with access to the server
     /// that is set, [`AppError::NoSuchContact`] without recipients or for one
-    /// the server does not list, [`AppError::LiveUnsupported`] for a server
+    /// the server does not list, [`StorageError::Invalid`] for more than 50
+    /// of them or more than a day, [`AppError::LiveUnsupported`] for a server
     /// that cannot do it, [`AppError::LiveCancelled`] if it was stopped or
     /// started anew before the server answered, else what kept the server
     /// from answering.
@@ -569,6 +590,9 @@ impl App {
             if !to.contains(peer) {
                 to.push(*peer);
             }
+        }
+        if lasts.is_some_and(|lasts| lasts > millis(LONGEST_MS)) {
+            return Err(StorageError::Invalid("too long".into()).into());
         }
         let order = self.shared.live.order();
         let asked = self.may_go_live(&self.shared.inner(), &to)?;
@@ -639,6 +663,7 @@ impl App {
                 let lasts = i64::try_from(lasts.as_millis()).unwrap_or(i64::MAX);
                 began_at_ms.saturating_add(lasts)
             }),
+            last_taken_ms: None,
         };
         let kept = Kept {
             running: Some(share.clone()),
@@ -678,6 +703,15 @@ impl App {
         let state = self.shared.live.state();
         let running = state.active().filter(|running| !running.over());
         Ok(running.map(Running::status))
+    }
+
+    /// Whether the server does not know yet that a share of the open account
+    /// ended, so that the recipients may still see its last position. Not
+    /// for one that ended by itself. `AppListener::on_live` tells when that
+    /// is through; it is tried again until then, and at once with
+    /// [`App::live_watch`].
+    pub fn live_ending(&self) -> bool {
+        self.shared.live.state().ending_shown(Instant::now())
     }
 
     /// The device is about to give up the access of the open account: ends

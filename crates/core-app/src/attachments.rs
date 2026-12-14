@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
-use crate::live::SILENT_LIMIT_MS;
+use crate::live::{LONGEST_MS, SILENT_LIMIT_MS};
 use crate::media::{fits, is_media_path};
 use crate::messages::{owner, recipient};
 use crate::sync::message_files::{self, Staged, message_of};
@@ -121,7 +121,8 @@ pub enum AttachmentView {
     /// The sender began to send the own live position, or no longer does.
     Live {
         begins: bool,
-        /// When it ends by itself; `None` until it is stopped, and for an end.
+        /// When it ends by itself, by the clock of this device; `None` until
+        /// it is stopped, and for an end.
         until_ms: Option<i64>,
         /// Whether the live position that begins here goes on, as far as the
         /// messages of the conversation say, see [`running_lives`].
@@ -657,8 +658,11 @@ pub(crate) fn running_lives(rows: &[(MessageRow, Option<Carried>)], now_ms: i64)
             continue;
         };
         if *begins {
-            let silent = row.sent_at_ms.saturating_add(SILENT_LIMIT_MS);
-            begun.insert(row.sender, (row.id, *share, until_ms.unwrap_or(silent)));
+            let until = until_ms.unwrap_or_else(|| {
+                let began_ms = carried.as_ref().map_or(row.sent_at_ms, |c| c.began_ms);
+                began_ms.saturating_add(SILENT_LIMIT_MS)
+            });
+            begun.insert(row.sender, (row.id, *share, until));
         } else {
             ended.insert((row.sender, *share));
         }
@@ -672,10 +676,24 @@ pub(crate) fn running_lives(rows: &[(MessageRow, Option<Carried>)], now_ms: i64)
         .collect()
 }
 
+/// When the live position that `row` begins began and ends, by the clock of
+/// this device. The sender's may be wrong, so of a message of another (not
+/// `own`) only how long it lasts counts, from when the server took it.
+fn live_times(row: &MessageRow, own: bool, until_ms: Option<i64>) -> (i64, Option<i64>) {
+    let Some(server_at_ms) = row.server_at_ms.filter(|_| !own) else {
+        return (row.sent_at_ms, until_ms);
+    };
+    let until_ms = until_ms.map(|until| {
+        let lasts = until.saturating_sub(row.sent_at_ms).clamp(0, LONGEST_MS);
+        server_at_ms.saturating_add(lasts)
+    });
+    (server_at_ms, until_ms)
+}
+
 /// How far back the messages are looked through for a live position that still
-/// runs: longer than one without an end does, and than any time the apps
-/// offer, with room for a clock that is wrong.
-const LIVE_LOOK_BACK_MS: i64 = 2 * SILENT_LIMIT_MS;
+/// runs, by when the server took them: longer than any can last, with room for
+/// clocks that differ.
+const LIVE_LOOK_BACK_MS: i64 = LONGEST_MS + SILENT_LIMIT_MS;
 
 /// Whether the live position of anybody else still runs at `now_ms`, as
 /// their messages to the scope's owner say it ([`running_lives`]).
@@ -692,8 +710,11 @@ pub(crate) fn others_share(storage: &Storage, now_ms: i64) -> Result<bool, Stora
 /// What a message carries, as its rows say it: read under the lock of the
 /// app, shown ([`Carried::view`]) without it.
 pub(crate) struct Carried {
-    /// `None` for one of a newer version.
+    /// `None` for one of a newer version. The end of a live position is by
+    /// the clock of this device, see [`live_times`].
     attachment: Option<Attachment>,
+    /// Of a live position: when it began, by the same clock.
+    began_ms: i64,
     message: Uuid,
     files: Vec<MessageFile>,
     parts: Vec<PartRow>,
@@ -716,6 +737,7 @@ impl Carried {
         };
         let mut carried = Carried {
             attachment: serde_json::from_str(json).ok(),
+            began_ms: message.sent_at_ms,
             message: message.id,
             files: Vec::new(),
             parts: Vec::new(),
@@ -723,12 +745,16 @@ impl Carried {
             unknown: Vec::new(),
             waiting: 0,
         };
+        let own = owner(storage) == Some(message.sender);
+        if let Some(Attachment::Live { until_ms, .. }) = &mut carried.attachment {
+            (carried.began_ms, *until_ms) = live_times(message, own, *until_ms);
+        }
         let Some(attachment) = &carried.attachment else {
             return Ok(Some(carried));
         };
         if attachment.role().is_some() {
             carried.files = storage.message_files_of(message.id)?;
-            if owner(storage) == Some(message.sender) {
+            if own {
                 let waiting = carried.files.iter().filter(|file| !file.at_server);
                 carried.waiting = u32::try_from(waiting.count()).unwrap_or(u32::MAX);
             }
@@ -891,6 +917,7 @@ mod tests {
         };
         let carried = Carried {
             attachment: Some(attachment),
+            began_ms: sent_at_ms,
             message: row.id,
             files: Vec::new(),
             parts: Vec::new(),
@@ -910,13 +937,35 @@ mod tests {
     }
 
     #[test]
+    fn times_of_others_count_from_the_server() {
+        const HOUR: i64 = 3_600_000;
+        let times = |own: bool, server_at_ms: Option<i64>, lasts: Option<i64>| {
+            let (mut row, _) = live(1, 1, true, NOW - 3 * HOUR, None);
+            row.server_at_ms = server_at_ms;
+            live_times(&row, own, lasts.map(|lasts| row.sent_at_ms + lasts))
+        };
+        let taken = Some(NOW);
+        assert_eq!(times(false, taken, Some(HOUR)), (NOW, Some(NOW + HOUR)));
+        assert_eq!(times(false, taken, None), (NOW, None));
+        // Neither for days nor from before it began.
+        let longest = Some(NOW + 24 * HOUR);
+        assert_eq!(times(false, taken, Some(90 * HOUR)), (NOW, longest));
+        assert_eq!(times(false, taken, Some(i64::MAX / 2)), (NOW, longest));
+        assert_eq!(times(false, taken, Some(-HOUR)), (NOW, Some(NOW)));
+        // One's own clock is this one.
+        let sent = NOW - 3 * HOUR;
+        assert_eq!(times(true, taken, Some(HOUR)), (sent, Some(sent + HOUR)));
+        assert_eq!(times(true, None, None), (sent, None));
+    }
+
+    #[test]
     fn running_follows_the_messages() {
         let sent = NOW - 60_000;
         // It began, and its time is not over.
         assert_eq!(running(&[live(1, 1, true, sent, Some(NOW + 1))]), [true]);
         // Its time is over.
         assert_eq!(running(&[live(1, 1, true, sent, Some(NOW))]), [false]);
-        // Without an end it runs twelve hours from the sending.
+        // Without an end it runs twelve hours from the begin.
         let silent = NOW - SILENT_LIMIT_MS;
         assert_eq!(running(&[live(1, 1, true, silent + 1, None)]), [true]);
         assert_eq!(running(&[live(1, 1, true, silent, None)]), [false]);

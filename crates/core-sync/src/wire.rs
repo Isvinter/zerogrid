@@ -123,6 +123,13 @@ pub struct ErrorBody {
     pub retry_after_s: Option<u64>,
 }
 
+/// A live sharing is over this many seconds after its last report that was
+/// taken, whatever end it has: at the server, at the sender and for whoever
+/// sees it.
+pub const LIVE_SILENT_S: u32 = 12 * 3600;
+/// The end of a live sharing may be this many seconds off at most.
+pub const LIVE_LONGEST_S: u32 = 24 * 3600;
+
 /// A position a device reports to share it live. Only time spans travel,
 /// never a clock time: the server measures them with its own clock.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -137,7 +144,8 @@ pub struct LiveReport {
     pub course_deg: Option<f32>,
     /// How old the position already is.
     pub age_ms: u64,
-    /// Seconds until the sharing ends, `None` until it is ended.
+    /// Seconds until the sharing ends, [`LIVE_LONGEST_S`] at most; `None`
+    /// until it is ended.
     pub ends_in_s: Option<u64>,
 }
 

@@ -84,12 +84,14 @@ impl From<LivePosition> for LivePositionInfo {
     }
 }
 
-/// Why it is no longer sent, as a word; empty while it is.
+/// Why it is no longer sent, as a word; empty while it is, and for the news
+/// that the server knows of every end.
 pub(crate) fn end_name(ended: Option<LiveEnd>) -> String {
     match ended {
         None => "",
         Some(LiveEnd::Stopped) => "stopped",
         Some(LiveEnd::Over) => "over",
+        Some(LiveEnd::Silent) => "silent",
         Some(LiveEnd::Elsewhere) => "elsewhere",
         Some(LiveEnd::NoRecipient) => "no_recipient",
         Some(LiveEnd::SignedOut) => "signed_out",
@@ -100,7 +102,7 @@ pub(crate) fn end_name(ended: Option<LiveEnd>) -> String {
 #[uniffi::export]
 impl CoreApp {
     /// Sends the own live position to the contacts `recipients` for `seconds`,
-    /// or with `None` until `live_stop`; each of them gets a message. It goes
+    /// a day at most, or with `None` until `live_stop`; each of them gets a message. It goes
     /// on when the app is opened again. Asks the server first, so call it off
     /// the main thread. Nothing has begun on an error: `live_unsupported` if
     /// the server cannot do it, `live_cancelled` if `live_stop` or another
@@ -130,8 +132,17 @@ impl CoreApp {
         Ok(self.app.live_status()?.map(LiveInfo::from))
     }
 
+    /// Whether it was ended and the server does not know yet, so that the
+    /// recipients may still see the last position; not if it ended by itself
+    /// (`over`, `silent`). `CoreListener::on_live` tells, without a state or
+    /// a word, when that is through. Call it off the main thread.
+    pub fn live_ending(&self) -> bool {
+        self.app.live_ending()
+    }
+
     /// The map shows, or no longer does: only meanwhile the positions of
-    /// others are fetched. Call it off the main thread.
+    /// others are fetched. An end the server does not know yet is tried again
+    /// at once when it comes back. Call it off the main thread.
     pub fn live_watch(&self, on: bool) {
         self.app.live_watch(on);
     }
@@ -235,20 +246,30 @@ mod tests {
             until_ms,
             running,
         };
-        assert_eq!(lives(&p), [live(true, begun.until_ms, true)]);
+        // Its end counts from when the server took the message.
+        let first = lives(&p);
+        let [AttachmentInfo::Live { until_ms, .. }] = first[..] else {
+            panic!("{first:?}");
+        };
+        assert!(until_ms.unwrap().abs_diff(until) < 10_000);
+        assert_eq!(first, [live(true, until_ms, true)]);
         let chats = p.kim.message_chats().unwrap();
         assert_eq!(chats[0].last_attachment.as_deref(), Some("live"));
 
         p.alex.live_stop().unwrap();
         assert_eq!(p.alex.live_status().unwrap(), None);
         wait_until("alex hears of the end", || {
-            p.alex_heard.live().last() == Some(&(None, "stopped".to_owned()))
+            p.alex_heard.live().contains(&(None, "stopped".to_owned()))
         });
+        wait_until("the server knows it", || {
+            p.alex_heard.live().last() == Some(&(None, String::new()))
+        });
+        assert!(!p.alex.live_ending());
         wait_until("nobody is seen", || {
             p.kim.live_positions().unwrap().is_empty()
         });
         wait_until("the second message", || lives(&p).len() == 2);
-        let both = [live(true, begun.until_ms, false), live(false, None, false)];
+        let both = [live(true, until_ms, false), live(false, None, false)];
         assert_eq!(lives(&p), both);
         let chats = p.kim.message_chats().unwrap();
         assert_eq!(chats[0].last_attachment.as_deref(), Some("live_end"));
@@ -264,6 +285,7 @@ mod tests {
             (None, ""),
             (Some(LiveEnd::Stopped), "stopped"),
             (Some(LiveEnd::Over), "over"),
+            (Some(LiveEnd::Silent), "silent"),
             (Some(LiveEnd::Elsewhere), "elsewhere"),
             (Some(LiveEnd::NoRecipient), "no_recipient"),
             (Some(LiveEnd::SignedOut), "signed_out"),

@@ -428,6 +428,24 @@ fn a_report_with_no_time_left_is_over() {
 }
 
 #[test]
+fn an_end_more_than_a_day_off_is_refused() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let share = Uuid::now_v7();
+    let mut report = body(share, &[&kim], 51.0);
+    for ends_in_s in [24 * 3600 + 1, u64::MAX] {
+        report["ends_in_s"] = json!(ends_in_s);
+        let answer = server.report(&alex.token, &report);
+        assert_eq!((answer.status, answer.error()), (400, "bad_request"));
+    }
+    assert!(server.seen(&kim.token).is_empty());
+    // It is not over by that.
+    report["ends_in_s"] = json!(24 * 3600);
+    assert_eq!(server.report(&alex.token, &report).status, 204);
+    assert_eq!(server.seen(&kim.token).len(), 1);
+}
+
+#[test]
 fn nobody_left_takes_the_position_away() {
     let server = start();
     let (alex, kim, sam) = (server.user("alex"), server.user("kim"), server.user("sam"));
