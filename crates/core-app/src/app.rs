@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::flights::{self, FlightDetail, files};
 use crate::guide::{ActiveGuide, GuideStatus};
+use crate::live::{LiveEnd, LiveStatus};
 use crate::media::{MediaDetail, media_details, not_held, remove_media_files};
 use crate::receive::{IdLocks, ImportQueue, TransferEvent};
 use crate::sync::SyncStatus;
@@ -148,6 +149,10 @@ pub trait AppListener: Send + Sync {
     /// (then the list may be empty); told once after such a round, without
     /// any lock held.
     fn on_sync_messages(&self, _chats: &[Uuid]) {}
+    /// The own live position began, goes on after the app was opened again, or
+    /// changed (`status`), or it is over (`None`, and why). Told at every
+    /// change, in the order of the changes, without any lock held.
+    fn on_live(&self, _status: Option<&LiveStatus>, _ended: Option<LiveEnd>) {}
 }
 
 /// The application. One instance per database.
@@ -194,6 +199,8 @@ pub(crate) struct Shared {
     pub(crate) sync: crate::sync::Runner,
     /// What the rounds learnt of each account's messages in this program run.
     pub(crate) chats: crate::sync::ChatMemo,
+    /// The own live position; see `live.rs` for the locking.
+    pub(crate) live: crate::live::Live,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
@@ -400,6 +407,7 @@ impl Shared {
                 Err(e) => (None, Some(format!("could not store position: {e}"))),
             }
         };
+        self.live.fix(&fix);
         self.listener.on_position(&fix);
         if let Some(status) = update {
             self.listener.on_recording(&status);
@@ -570,6 +578,7 @@ impl App {
         if !storage.list_accounts()?.is_empty() {
             storage.set_scope(Scope::Nobody);
         }
+        let kept_live = crate::live::Kept::read(&storage)?;
         let inner = Inner {
             storage,
             account_state: crate::accounts::AccountState::default(),
@@ -599,6 +608,7 @@ impl App {
                 flight_files: Mutex::default(),
                 sync: crate::sync::Runner::new(shared.clone()),
                 chats: crate::sync::ChatMemo::default(),
+                live: crate::live::Live::new(shared.clone(), kept_live),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
                 #[cfg(test)]
@@ -1221,7 +1231,9 @@ impl Drop for App {
     fn drop(&mut self) {
         // The source's thread holds a reference to the shared state; stop it so
         // both can go away. So does the thread of synchronisation.
+        // That of the live position holds one only for moments.
         self.stop_location_source();
+        self.shared.live.close();
         self.shared.sync.close();
     }
 }

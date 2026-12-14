@@ -8,6 +8,7 @@ mod attachments;
 mod error;
 mod flights;
 mod guide;
+mod live;
 mod media;
 mod messages;
 mod pack;
@@ -51,6 +52,7 @@ pub use guide::{
     NextWaypoint, OffNetwork, Projection, Remaining, RouteLine, TurnHint, WayBack, WayBackRouter,
     WayBackTarget,
 };
+pub use live::{LiveEnd, LiveStatus};
 pub use media::{FileState, MediaDetail, MediaInput};
 pub use messages::{ChatSummary, Contact, MessageState, MessageView};
 pub use pack::{GearView, ModuleView, PackOverview};
@@ -97,6 +99,7 @@ pub mod testing {
     use uuid::Uuid;
 
     use crate::App;
+    pub use crate::live::LiveTiming;
     pub use crate::sync::SyncTiming;
 
     /// One round for the account `user` with its stored access, on the
@@ -140,6 +143,11 @@ pub mod testing {
     /// How long the app waits for what before and between rounds.
     pub fn set_sync_timing(app: &App, timing: SyncTiming) {
         crate::sync::set_timing(app, timing);
+    }
+
+    /// When the app reports its live position and looks for those of others.
+    pub fn set_live_timing(app: &App, timing: LiveTiming) {
+        app.shared.live.set_timing(timing);
     }
 
     /// Moves the clock of every app of this process by `offset_ms`.

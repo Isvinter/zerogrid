@@ -75,6 +75,15 @@ impl SyncClient {
         })
     }
 
+    /// With `limit` as the whole time of each small call, such as of one
+    /// that somebody waits for.
+    #[must_use]
+    pub fn with_call_limit(mut self, limit: Duration) -> SyncClient {
+        let idle = IDLE_TIMEOUT.min(limit);
+        self.agent = Agent::new_with_config(agent_config(Some(limit), Some(idle)));
+        self
+    }
+
     pub fn status(&self) -> Result<Status, SyncError> {
         let (status, bytes) = call(
             &self.agent,

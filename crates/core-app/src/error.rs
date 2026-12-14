@@ -146,6 +146,9 @@ pub enum AppError {
     /// Messages go only to a contact the server lists; nothing was stored.
     #[error("no such contact")]
     NoSuchContact,
+    /// The server is older than the live position; nothing has begun.
+    #[error("the server cannot pass on a live position")]
+    LiveUnsupported,
     /// Larger than any server takes; nothing was stored.
     #[error("the file is too large to be sent")]
     AttachmentTooLarge,
@@ -239,6 +242,7 @@ impl AppError {
             AppError::PackListUnreadable => "pack_list_unreadable",
             AppError::MessageText => "message_text",
             AppError::NoSuchContact => "no_such_contact",
+            AppError::LiveUnsupported => "live_unsupported",
             AppError::AttachmentTooLarge => "attachment_too_large",
             AppError::AttachmentNotHere => "attachment_not_here",
             AppError::AttachmentDamaged => "attachment_damaged",

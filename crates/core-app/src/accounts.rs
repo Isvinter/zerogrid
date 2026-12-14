@@ -483,6 +483,8 @@ impl App {
         stored.map_err(|aborted| aborted.error)?;
         self.switch_scope(&mut inner, Scope::Owner(user));
         inner.account_state.failures.remove(&user);
+        drop(inner);
+        self.shared.live_changed();
         Ok((info(&row), earlier))
     }
 
@@ -516,6 +518,7 @@ impl App {
                 self.switch_scope(&mut inner, Scope::Owner(user));
             }
         }
+        self.shared.live_changed();
         // A round of the account open before stops.
         self.shared.sync.wait_cancelled();
         if result.is_ok() {
@@ -574,6 +577,11 @@ impl App {
             .ok_or(StorageError::NotFound(user))?;
         change(&mut row);
         inner.storage.save_account(&row)?;
+        if row.token.is_none() {
+            self.shared.live_access_gone(&mut inner, user);
+        }
+        drop(inner);
+        self.shared.live_changed();
         Ok(())
     }
 
@@ -587,6 +595,8 @@ impl App {
             .ok_or(StorageError::NotFound(user))?;
         keeps_recording(&inner, Scope::Owner(user))?;
         self.switch_scope(&mut inner, Scope::Owner(user));
+        drop(inner);
+        self.shared.live_changed();
         Ok(())
     }
 
@@ -601,6 +611,7 @@ impl App {
             keeps_recording(&inner, Scope::Nobody)?;
             self.switch_scope(&mut inner, Scope::Nobody);
         }
+        self.shared.live_changed();
         // The running round stops; what it does meanwhile stays its account's.
         self.shared.sync.wait_cancelled();
         Ok(())
@@ -622,6 +633,7 @@ impl App {
             (overview(&inner.storage)?, opened)
         };
         if opened {
+            self.shared.live_changed();
             self.shared.settle_flights();
         }
         Ok(overview)
@@ -631,11 +643,13 @@ impl App {
     /// the access here. With `keep_entries` the entries stay, and only the
     /// same account can sign in again; without, the account is removed from
     /// the device with everything it owns, see
-    /// [`App::remove_account_from_device`]. A running round stops.
+    /// [`App::remove_account_from_device`]. The own live position ends
+    /// first, and a running round stops.
     pub fn sign_out_device(&self, keep_entries: bool) -> Result<(), AppError> {
         if !keep_entries {
             return self.remove_account_from_device();
         }
+        self.end_live_before_sign_out();
         // No round starts until the access is gone; a running one stops.
         let _hold = self.shared.sync.hold();
         let (row, address) = {
@@ -729,8 +743,10 @@ impl App {
     /// Sets the scope of the app; `inner` is its lock. Pairing codes shown
     /// until now become invalid: the device would belong to whoever saw
     /// the code before. A round of another account is cancelled; the caller waits for its
-    /// end once `inner` is free, see `sync/runner.rs`.
+    /// end once `inner` is free, see `sync/runner.rs`. Its live position ends;
+    /// once `inner` is free, the caller calls `Shared::live_changed`.
     pub(crate) fn switch_scope(&self, inner: &mut Inner, scope: Scope) {
+        self.shared.live_scope_changed(inner, scope);
         inner.storage.set_scope(scope);
         self.shared.scope_changes.fetch_add(1, Ordering::SeqCst);
         self.shared.sync.scope_changed(scope);

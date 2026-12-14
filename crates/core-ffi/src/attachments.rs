@@ -195,7 +195,8 @@ impl From<AttachmentView> for AttachmentInfo {
                 file: file_name(file),
                 taken: taken.map(|id| id.to_string()),
             },
-            AttachmentView::Unknown => AttachmentInfo::Unknown,
+            // Shown as one of a newer version until Trail knows the live position.
+            AttachmentView::Live { .. } | AttachmentView::Unknown => AttachmentInfo::Unknown,
         }
     }
 }

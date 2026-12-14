@@ -253,6 +253,7 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::PackListUnreadable
         | AppError::MessageText
         | AppError::NoSuchContact
+        | AppError::LiveUnsupported
         | AppError::AttachmentTooLarge
         | AppError::AttachmentNotHere
         | AppError::AttachmentDamaged
