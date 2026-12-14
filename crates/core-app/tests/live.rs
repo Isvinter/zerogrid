@@ -85,6 +85,8 @@ enum Mode {
     Cut,
     /// Requests of the live position wait until the mode changes.
     Hold,
+    /// Asking for the status of the server waits until the mode changes.
+    HoldStatus,
     /// The server says nothing of the live position.
     OldServer,
 }
@@ -176,12 +178,13 @@ fn pass_on(
     let mut words = head.split(' ');
     let what = format!("{} {}", words.next()?, words.next()?);
     let live = what.contains("/api/v1/live");
+    let status = what == "GET /api/v1/status";
     lock(asked).push(Asked {
         at: Instant::now(),
         what,
         body: body.clone(),
     });
-    while live && is(Mode::Hold) {
+    while live && is(Mode::Hold) || status && is(Mode::HoldStatus) {
         sleep(Duration::from_millis(10));
     }
     if is(Mode::Cut) {
@@ -863,4 +866,103 @@ fn an_answer_after_the_end_is_dropped() {
     assert_eq!(phone.heard.all().len(), told);
     assert_eq!(phone.line.reports().len(), 1);
     assert_eq!(phone.status(), None);
+}
+
+#[test]
+fn an_end_the_server_forgot_by_itself_is_dropped() {
+    let (world, kim) = chat("live-forgotten");
+    let phone = trail(&world);
+    phone.app.live_start(&[kim.user], None).unwrap();
+    phone.line.set(Mode::Cut);
+    phone.app.live_stop().unwrap();
+    let phone = phone.close();
+    // The app stays closed until the server has given the share up.
+    let mut storage = World::storage(&phone.dir, world.user);
+    let stored = storage.setting("live.share").unwrap().unwrap();
+    let mut kept: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    let gone = &mut kept["ending"][0]["gone_at_ms"];
+    let twelve_hours = now_ms() + 12 * 3_600_000;
+    assert!(gone.as_i64().unwrap() >= twelve_hours - 60_000);
+    *gone = (now_ms() - 1).into();
+    storage
+        .set_setting("live.share", &kept.to_string(), now_ms())
+        .unwrap();
+
+    phone.line.set(Mode::Open);
+    let phone = phone.open();
+    phone.app.resume_account().unwrap();
+    wait_until("the end to be dropped", || {
+        storage.setting("live.share").unwrap().is_none()
+    });
+    sleep(MOVING);
+    assert!(phone.line.asked("DELETE /api/v1/live").is_empty());
+}
+
+#[test]
+fn a_sign_out_while_the_server_is_asked_begins_nothing() {
+    let (world, kim) = chat("live-start-race");
+    // `leave` happens while the status request of the start is open.
+    let start_and = |device: &Device, leave: &dyn Fn(&App)| {
+        device.app.handle_fix(fix(0.0));
+        let asked = || device.line.asked("GET /api/v1/status").len();
+        let before = asked();
+        device.line.set(Mode::HoldStatus);
+        std::thread::scope(|scope| {
+            let starting = scope.spawn(|| device.app.live_start(&[kim.user], None));
+            wait_until("the status request", || asked() > before);
+            leave(&device.app);
+            assert!(!starting.is_finished());
+            device.line.set(Mode::Open);
+            let refused = starting.join().unwrap();
+            assert!(matches!(refused, Err(AppError::NotSignedIn)), "{refused:?}");
+        });
+        assert_eq!(device.status(), None);
+        assert!(device.heard.all().is_empty());
+        let storage = World::storage(&device.dir, world.user);
+        assert_eq!(storage.setting("live.share").unwrap(), None);
+        sleep(MOVING * 2);
+        assert!(device.line.reports().is_empty());
+        assert!(seen(&world, &kim).is_empty());
+        // What alex has, whoever is signed in now.
+        assert!(storage.chats().unwrap().is_empty());
+    };
+    let phone = trail(&world);
+    start_and(&phone, &|app| app.sign_out_device(true).unwrap());
+    // The same account is open again with the same access: still another session.
+    let base = Device::new(&world, "base", AppKind::Base);
+    start_and(&base, &|app| {
+        app.lock().unwrap();
+        app.unlock(world.user, PASSWORD).unwrap();
+    });
+}
+
+#[test]
+fn it_ends_even_if_nothing_can_be_stored() {
+    let (world, kim) = chat("live-storage");
+    let phone = trail(&world);
+    phone.app.handle_fix(fix(0.0));
+    phone.app.live_start(&[kim.user], None).unwrap();
+    wait_until("the position", || !seen(&world, &kim).is_empty());
+    let conn = rusqlite::Connection::open(phone.dir.join("app.sqlite")).unwrap();
+    for (name, what) in [
+        ("a", "INSERT ON messages"),
+        ("b", "INSERT ON settings"),
+        ("c", "UPDATE ON settings"),
+        ("d", "DELETE ON settings"),
+    ] {
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER {name} BEFORE {what} BEGIN SELECT RAISE(ABORT, 'full'); END"
+        ))
+        .unwrap();
+    }
+
+    let failed = phone.app.live_stop();
+    assert!(matches!(failed, Err(AppError::Storage(_))), "{failed:?}");
+    assert_eq!(phone.status(), None);
+    assert!(phone.heard.ended(LiveEnd::Stopped));
+    wait_until("the end at the server", || seen(&world, &kim).is_empty());
+    let reports = phone.line.reports().len();
+    phone.app.handle_fix(fix(100.0));
+    sleep(MOVING * 2);
+    assert_eq!(phone.line.reports().len(), reports);
 }
