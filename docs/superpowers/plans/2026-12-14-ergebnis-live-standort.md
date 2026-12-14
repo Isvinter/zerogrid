@@ -49,4 +49,9 @@ Zwei Wünsche, die mit dem Meilenstein nichts zu tun haben:
 Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Base** mit `alex`.
 
 1. **Altes Trail (3b) bekommt eine Live-Nachricht.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** `kim` (Simulator, neues Trail) sendete über „+“ → „Live-Standort“ an
+     `alex` (17:31, „1 Stunde“), schrieb einen Text und beendete mit „Beenden“ (17:34). Im neuen
+     Trail: Leiste „Du sendest deinen Standort an … · noch 1 h“, danach die Zeilen „Du:
+     Live-Standort gestartet · 17:31, bis 18:31“ und „Du: Live-Standort beendet · 17:34“. Das alte
+     Trail auf dem iPhone stürzte nicht ab und zeigte zweimal „Anhang“ mit „Diese Version von Trail
+     kann ihn nicht zeigen.“, dazu den Text. Die Antwort vom iPhone kam bei `kim` an (17:35).
