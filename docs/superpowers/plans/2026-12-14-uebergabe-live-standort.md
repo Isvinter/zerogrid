@@ -33,22 +33,25 @@ zu Hause (SSH), `<adresse>` seine Adresse über das VPN, wie unter „Verbindung
 
 ## Gesamtprüfung unter Linux
 
-> **NOCH OFFEN – HIER EINTRAGEN.** Die Gesamtprüfung (Aufgabe 7, Schritt 3 des Plans) läuft erst
-> nach den letzten Korrekturen. Bis die Tabelle ausgefüllt ist, nicht ausrollen.
+Gelaufen am 2026-12-14 nach den letzten Korrekturen. Danach kamen nur noch Dokumente dazu.
 
 | Prüfung | Ergebnis |
 |---|---|
-| Geprüfter Commit | *offen* |
-| `cargo fmt --check` | *offen* |
-| `cargo clippy --workspace --all-targets -- -D warnings` | *offen* |
-| `cargo test --workspace` | *offen* |
-| `node --test apps/base/ui/tests/*.test.mjs` | *offen* |
-| `pnpm typecheck`, `pnpm build` (in `apps/base/ui`) | *offen* |
-| Selbsttest `OUTDOOR_SELFTEST_MESSAGES=1` | *offen* |
-| Selbsttest `OUTDOOR_SELFTEST_SYNC=1` | *offen* |
-| Selbsttest `OUTDOOR_SELFTEST_ACCOUNTS=1` | *offen* |
-| `swiftc -parse` über alle Swift-Dateien | *offen* |
-| Linux-Läufe der Swift-Tests | *offen* |
+| Geprüfter Commit | `f77e3d0` |
+| `cargo fmt --check` | ohne Befund |
+| `cargo clippy --workspace --all-targets -- -D warnings` | ohne Befund |
+| `cargo test --workspace` | bis zum Ende gelaufen, Exit 0: 2996 bestanden, 0 gescheitert, 4 übersprungen (als `ignored` markiert) |
+| `node --test apps/base/ui/tests/*.test.mjs` | 76 bestanden, 0 gescheitert |
+| `pnpm typecheck`, `pnpm build` (in `apps/base/ui`) | beide ohne Fehler |
+| Selbsttest `OUTDOOR_SELFTEST_MESSAGES=1` | `"ok":true`, mit den sieben `live_`-Schritten |
+| Selbsttest `OUTDOOR_SELFTEST_SYNC=<adresse>` (mit Testserver, wie im README) | `"ok":true` |
+| Selbsttest `OUTDOOR_SELFTEST_ACCOUNTS=<adresse>` (mit Testserver) | `"ok":true` |
+| `swiftc -parse` über alle Swift-Dateien von Trail und Sky | 196 Dateien ohne Fehler |
+| Linux-Läufe der Swift-Tests | 230 bestanden, 0 gescheitert, dreimal hintereinander |
+
+Ein Test wackelte beim Bauen einmal: `offline_positions_are_not_made_up_for` (Kern). Wahrscheinliche
+Ursache: Eine Meldung war gerade unterwegs, als der Test das Netz wieder öffnete. Nachstellen ließ es sich
+nicht. Der Test wartet dort jetzt kurz; seitdem lief er ohne Fehler.
 
 ## Was geprüft ist und was nicht
 
@@ -61,12 +64,13 @@ Wegwerf-Ordnern außerhalb des Repositorys; sie gehören nicht zum Branch.
   verspätete Meldung bringt einen beendeten Live-Standort nicht zurück; das Protokoll nennt keinen
   Ort.
 - **Kern:** zwei Kerne an einem Testserver. Darin: ohne Netz beenden, Ende ohne neue Ortung,
-  Neustart der App, zweites Gerät, Abmelden, falsch gehende Uhr.
+  Neustart der App, zweites Gerät, Abmelden, falsch gehende Uhr, 12 Stunden ohne Meldung (mit verstellter
+  Uhr).
 - **Schnittstelle zu Swift:** zwei Konten und ein Testserver, von Rust aus.
 - **Base:** die Tests der Oberfläche und der Selbsttest der Nachrichten mit sieben neuen Schritten
   (`live_…`) gegen einen eigenen Testserver.
-- **Reine Swift-Dateien und Controller:** zuletzt 210 Fälle ohne Fehler, darunter `LiveController`,
-  `LiveRules`, `LiveTexts` und `RouteHereFlow`, davor auch `LocationService`. `Combine` und
+- **Reine Swift-Dateien und Controller:** zuletzt 230 Fälle ohne Fehler, darunter `LiveController`,
+  `LiveRules`, `LiveTexts`, `RouteHereFlow`, `LocationService` und `SyncGrace`. `Combine` und
   `CoreLocation` waren dabei Attrappen: keine echte Ortung, keine echte Frage nach dem Zugriff.
 
 **Nur typgeprüft, gegen von Hand geschriebene Attrappen** von SwiftUI, UIKit und MapLibre:
@@ -75,7 +79,7 @@ Wegwerf-Ordnern außerhalb des Repositorys; sie gehören nicht zum Branch.
 `SystemLocationManager`. Das findet Tippfehler und falsche Typen. Es zeigt nicht, dass Apples und
 MapLibres Schnittstellen wirklich so sind.
 
-**Nur die Schreibweise** (`swiftc -parse`, 194 Dateien): alles Übrige, vor allem
+**Nur die Schreibweise** (`swiftc -parse`, 196 Dateien): alles Übrige, vor allem
 `ZeroGridTrailApp`, `MapScreen`, `MapView`, `TrailSheet`, `RouteLayers`, `MessageMapPage`,
 `StatsView`, die Seiten der Packliste, `PhotoViewer` und alle UI-Tests.
 
@@ -103,6 +107,9 @@ echten Server.
   über der Suche, solange du sendest. Sie steht auch auf jeder Seite, die die Karte verdeckt. Nur in
   der Kamera und beim Scannen eines QR-Codes gibt es sie nicht. „Beenden“ fragt nicht nach.
 - **Ohne Netz** wird die Leiste rot umrandet: „Kein Netz – deine letzte Position ist 5 min alt“.
+- **Ohne Netz beenden:** Die Ortung ist sofort aus. Erfährt der Server nichts davon, steht nach etwa
+  3 Sekunden statt der Leiste die leise Zeile „Beendet. Deine letzte Position ist noch sichtbar, bis wieder
+  Netz da ist.“ Sie hat keinen Knopf und geht von selbst.
 - Sendest du schon, öffnet „+“ → „Live-Standort“ dasselbe Blatt mit den bisherigen Empfängern.
   „Senden“ ersetzt dann, was läuft. Oben in „Nachrichten“ steht solange die Leiste statt der Zeile.
 - Gemeldet wird alle 15 Sekunden, wenn du dich mindestens 15 m bewegt hast, sonst jede Minute.
@@ -125,6 +132,9 @@ echten Server.
   Ende schon. Nur wer vorher beendet, schickt „Live-Standort beendet“.
 - Zum Einschalten muss der Server erreichbar sein. Danach darf das Netz ausfallen. Nachgereicht wird
   nichts; es zählt die nächste Position, die durchkommt.
+- Kommt **12 Stunden lang** keine Meldung durch, endet das Senden, auch bei „Bis ich ausschalte“: „Dein
+  Live-Standort ist beendet: 12 Stunden lang konnte nichts gesendet werden.“ Der Server rechnet genauso.
+  Auch hier kommt keine Zeile „beendet“.
 - Je Konto sendet nur ein Gerät. Das zuletzt eingeschaltete gewinnt, das andere sagt „Du sendest
   deinen Standort jetzt von einem anderen Gerät.“
 - Der Server hält nur die letzte Position, nur im Arbeitsspeicher. Er schreibt sie weder auf die Platte
@@ -312,7 +322,7 @@ Alles im Ordner des Repositorys.
 
    ```sh
    apps/trail/scripts/build-core.sh
-   grep -n "struct LiveInfo\|struct LivePositionInfo\|func liveStart\|func liveStop\|func liveStatus\|func liveWatch\|func livePositions\|func onLive" apps/trail/Generated/outdoor_core.swift
+   grep -n "struct LiveInfo\|struct LivePositionInfo\|func liveStart\|func liveStop\|func liveStatus\|func liveEnding\|func liveWatch\|func livePositions\|func onLive" apps/trail/Generated/outdoor_core.swift
    ```
 
    Der zweite Befehl muss alle diese Namen finden. Fehlt einer, ist das der erste Fehler, den es zu
@@ -380,7 +390,7 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
 
 1. **App beim Senden weggewischt oder abgestürzt:** Sie meldet nichts mehr. Die anderen sehen die
    letzte Position mit wachsendem Alter. Beim nächsten Öffnen geht es sichtbar weiter, wenn die Zeit
-   noch nicht um ist.
+   noch nicht um ist und die letzte Meldung keine 12 Stunden her ist. Sonst läuft nichts, ohne Hinweis.
 2. **Abmelden beim Senden:** Deine Position verschwindet am Server sofort. Beim Empfänger steht aber
    weiter der Knopf „Noch keine Position“, bis die gewählte Zeit um ist (ohne Ende: 12 Stunden). Die
    Zeile „beendet“ geht nicht mehr hinaus.
@@ -392,8 +402,10 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
 5. Löscht jemand bei sich nur die Zeile „beendet“, kann der Knopf „Noch keine Position“ wieder
    erscheinen, bis die Zeit um ist.
 6. Wer begonnen hat, aber noch keine Position gemeldet hat, trägt in der Liste noch kein Zeichen.
-7. Geht die **Uhr des Senders** deutlich falsch, können der Knopf „Noch keine Position“ und die
-   Uhrzeiten in den Zeilen daneben liegen. Punkt und Alter stimmen trotzdem.
+7. Beim Empfänger zählt die gewählte Dauer ab dem Moment, in dem der Server die Nachricht vom Beginn
+   annimmt. Das Ende in der Zeile („bis 15:30“) kann deshalb eine Minute später sein als beim Sender, oder
+   mehr, wenn die Nachricht später durchkam. Dafür stimmt es auch, wenn die **Uhr des Senders** falsch geht.
+   Nur die Uhrzeit des Beginns davor ist dann falsch, wie bei jeder Nachricht.
 8. Nach einer anderen Serveradresse oder einem gescheiterten Abmelden kann es bis zu 2 Minuten dauern,
    bis die Punkte der anderen wieder stimmen.
 9. Meldest du dich auf demselben Gerät neu an, während du sendest, kann es „von einem anderen Gerät“
@@ -406,6 +418,13 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
     offen, öffnet ein Tipp auf einen Punkt nichts.
 13. Nicht vorgesehen: Spur oder Verlauf, Senden aus Base oder Sky, Gruppen, eine Meldung bei
     geschlossener App (kommt mit dem Weckruf).
+14. **Ohne Netz beendet und dann gesperrt:** iOS lässt Trail noch etwa eine halbe Minute weiter versuchen,
+    den Server zu erreichen. Kommt das Netz erst danach, bleibt die letzte Position bei den anderen
+    sichtbar, bis du Trail mit Netz öffnest oder ihre Zeit um ist (ohne Ende: 12 Stunden nach der letzten
+    Meldung). Darauf weist die Zeile „Beendet. …“ hin.
+15. **Dein Konto wird gesperrt, während du sendest:** Die anderen sehen dich nicht mehr, aber die Leiste bleibt
+    rot umrandet stehen und die Ortung läuft weiter, bis du „Beenden“ tippst, die Zeit um ist oder
+    12 Stunden vergangen sind. Wird das Konto vorher entsperrt, geht es weiter.
 
 ## (e) Prüfliste am Gerät
 
@@ -508,20 +527,28 @@ Anhalten mit `xcrun simctl location "iPhone 17" clear`.
     nach.
     - Ergebnis:
 13. **Im Flugmodus beenden.** Flugmodus an, „Beenden“: Leiste und Ortungszeichen sind sofort weg, die
-    Zeile „beendet“ wartet („Wartet auf den Server“). Trail ganz schließen, Flugmodus aus, Trail öffnen:
+    Zeile „beendet“ wartet („Wartet auf den Server“). Nach etwa 3 Sekunden steht statt der Leiste „Beendet.
+    Deine letzte Position ist noch sichtbar, bis wieder Netz da ist.“ Trail ganz schließen, Flugmodus aus, Trail öffnen:
     Bei `kim` verschwindet der Punkt, und die Zeile „beendet“ kommt an.
     - Ergebnis:
-14. **Ohne Netz einschalten.** Flugmodus an, „Senden“: Es beginnt nichts, das Blatt bleibt offen und
+14. **Im Flugmodus beenden und sperren.** Neu senden, Flugmodus an, „Beenden“, auf die Zeile „Beendet. …“
+    warten und sperren. Gleich danach den Flugmodus im Kontrollzentrum ausschalten, ohne Trail zu öffnen.
+    Bei `kim` nachsehen, ob der Punkt binnen einer Minute verschwindet; notieren, wie lange es dauerte.
+    Bleibt er, hatte iOS Trail schon angehalten (siehe „Bekannt“, 14). Dann Trail öffnen: Zeile und Punkt
+    sind nach wenigen Sekunden weg. Noch einmal, aber ohne Flugmodus beenden: Die Zeile „Beendet. …“
+    erscheint gar nicht.
+    - Ergebnis:
+15. **Ohne Netz einschalten.** Flugmodus an, „Senden“: Es beginnt nichts, das Blatt bleibt offen und
     zeigt den Fehler. Keine Zeile im Gespräch.
     - Ergebnis:
-15. **Wechsel des Netzes.** Beim Senden aus dem WLAN zu Hause hinausgehen (Mobilfunk, das VPN geht von
+16. **Wechsel des Netzes.** Beim Senden aus dem WLAN zu Hause hinausgehen (Mobilfunk, das VPN geht von
     selbst an) und wieder zurück. Es darf kurz „Kein Netz“ heißen und geht dann von selbst weiter.
     - Ergebnis:
-16. **App wegwischen und wieder öffnen** (iPhone, beim Senden). Nach dem Wegwischen geht das
+17. **App wegwischen und wieder öffnen** (iPhone, beim Senden). Nach dem Wegwischen geht das
     Ortungszeichen aus. Nach dem Öffnen steht die Leiste wieder da, mit der richtigen Restzeit, und es
     wird weiter gemeldet. Noch einmal, aber erst nach Ablauf der Zeit wieder öffnen: Es läuft nichts.
     - Ergebnis:
-17. **Server neu starten,** während iPhone und `kim` senden. Auf **`<server>`**:
+18. **Server neu starten,** während iPhone und `kim` senden. Auf **`<server>`**:
 
     ```sh
     sudo systemctl restart zerogrid-server
@@ -533,38 +560,38 @@ Anhalten mit `xcrun simctl location "iPhone 17" clear`.
 
 ### Neben anderem
 
-18. **Mit Aufzeichnung und Führung.** Beides starten und den Live-Standort senden. Dann nacheinander
+19. **Mit Aufzeichnung und Führung.** Beides starten und den Live-Standort senden. Dann nacheinander
     beenden, jedes Mal läuft der Rest unverändert weiter: (a) den Live-Standort, (b) neu senden und die
     Führung, (c) die Aufzeichnung. Die gespeicherte Tour hat keine Lücke. Erst nach dem letzten Ende geht
     das Ortungszeichen aus, wenn die Karte nicht vorn ist.
     - Ergebnis:
-19. **Rast mit Drosselung.** **Einstellungen → Aufzeichnung**: „Rast nach“ auf den kleinsten Wert,
+20. **Rast mit Drosselung.** **Einstellungen → Aufzeichnung**: „Rast nach“ auf den kleinsten Wert,
     „Drosseln bei Rast“ auf die stärkste Stufe. Aufzeichnen und senden, dann sitzen bleiben, bis Trail
     die Rast erkennt, und 5 Minuten weiter. Bei `kim` bleibt das Alter unter etwa 2 Minuten. Danach die
     Einstellungen zurückstellen.
     - Ergebnis:
-20. **Standortzugriff entziehen.** Beim Senden in den Einstellungen von iOS → Trail → Standort → „Nie“.
+21. **Standortzugriff entziehen.** Beim Senden in den Einstellungen von iOS → Trail → Standort → „Nie“.
     Zurück in Trail: Die Leiste ist weg, es steht „Ohne Standortzugriff kann Trail deinen Standort nicht
     senden. Bitte in den Einstellungen erlauben.“ Bei `kim` ist der Punkt weg. Mit „Nie“ noch einmal
     „Senden“: Es beginnt nichts. Den Zugriff wieder erlauben.
     - Ergebnis:
-21. **„Einmal erlauben“.** In den Einstellungen von iOS den Standort auf „Nächstes Mal fragen“ stellen,
+22. **„Einmal erlauben“.** In den Einstellungen von iOS den Standort auf „Nächstes Mal fragen“ stellen,
     in Trail senden und „Einmal erlauben“ wählen. Sperren, später wieder öffnen. Notieren, ob es
-    weiterlief. Ist die Erlaubnis abgelaufen, endet das Senden mit dem Hinweis aus Schritt 20. Es kann
+    weiterlief. Ist die Erlaubnis abgelaufen, endet das Senden mit dem Hinweis aus Schritt 21. Es kann
     sein, dass iOS dabei noch einmal fragt, obwohl schon beendet ist; das ist bekannt, bitte nur
     notieren. Danach wieder „Beim Verwenden der App“ einstellen.
     - Ergebnis:
-22. **Abmelden** (nur Simulator, `kim`). Beim Senden abmelden: Leiste, Punkte und eine offene Karte einer
+23. **Abmelden** (nur Simulator, `kim`). Beim Senden abmelden: Leiste, Punkte und eine offene Karte einer
     Person sind weg, bei `alex` verschwindet der Punkt von `kim`. Wieder anmelden: Es läuft nichts von
     selbst weiter. Dasselbe noch einmal mit offener Karte einer Person auf der Hauptkarte. (Beim anderen
     kann „Noch keine Position“ stehen bleiben, siehe „Bekannt“, 2.)
     - Ergebnis:
-23. **Ein zweites Gerät übernimmt.** Einen zweiten Simulator (z. B. ein iPhone SE) starten, Trail aus
+24. **Ein zweites Gerät übernimmt.** Einen zweiten Simulator (z. B. ein iPhone SE) starten, Trail aus
     Xcode darauf bringen und ebenfalls als `kim` anmelden. Auf dem ersten senden, dann auf dem zweiten
     einschalten. Nach der nächsten Meldung sagt der erste „Du sendest deinen Standort jetzt von einem
     anderen Gerät.“, und seine Leiste ist weg. `alex` sieht einen Punkt, nicht zwei.
     - Ergebnis:
-24. **Empfänger gesperrt.** Vom iPhone nur an `kim` senden, dann auf **`<server>`**:
+25. **Empfänger gesperrt.** Vom iPhone nur an `kim` senden, dann auf **`<server>`**:
 
     ```sh
     sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user disable kim
@@ -582,7 +609,7 @@ Anhalten mit `xcrun simctl location "iPhone 17" clear`.
 
 ### Aussehen
 
-25. **Die Leiste überall.** Beim Senden nacheinander öffnen und jedes Mal „Beenden“ sehen: Karte, Blatt
+26. **Die Leiste überall.** Beim Senden nacheinander öffnen und jedes Mal „Beenden“ sehen: Karte, Blatt
     halb und ganz oben, Nachrichten, „Neue Nachricht“, ein Gespräch, Statistik, Packliste mit
     „Gegenstand hinzufügen“, Ausrüstung, Module und ihre Formulare, „Vom Desktop“, „Senden an …“, Auswahl
     von Tour und Route, Bilder vor dem Senden, ein Bild groß, die Kartenseite eines Anhangs, ein Foto
@@ -590,11 +617,11 @@ Anhalten mit `xcrun simctl location "iPhone 17" clear`.
     braucht. Nicht da ist sie in der Kamera, beim Scannen und über Rückfragen. Besonders ansehen: unter
     dem großen Titel von „Nachrichten“ und über der Fotoauswahl. Einmal hell, einmal dunkel.
     - Ergebnis:
-26. **Große Schrift und kleines iPhone.** Größte Schrift in den Einstellungen von iOS: „Beenden“ ist auf
+27. **Große Schrift und kleines iPhone.** Größte Schrift in den Einstellungen von iOS: „Beenden“ ist auf
     der Karte und im Gespräch ganz zu lesen. Im Simulator mit iPhone SE: Leiste, Suche und Knopf am Namen
     passen; quer gehalten steht die Leiste auch bei halbem Blatt.
     - Ergebnis:
-27. **Punkte auf der Karte.** Die Karte mit dem Finger auf einem Punkt verschieben und aufziehen: geht wie
+28. **Punkte auf der Karte.** Die Karte mit dem Finger auf einem Punkt verschieben und aufziehen: geht wie
     sonst. Zwei Leute nah beieinander: Die Schilder verdecken sich nicht, jeder lässt sich antippen. Ein
     Tipp auf einen Punkt über einer Route oder Tour öffnet die Person. In Base dasselbe auf deiner
     echten Karte, mit Route und Tour darunter, auch auf der Online-Karte. VoiceOver liest „Kim, vor
@@ -603,13 +630,13 @@ Anhalten mit `xcrun simctl location "iPhone 17" clear`.
 
 ### Base daneben
 
-28. **Base nicht zu sehen.** Base minimieren, während `kim` läuft, nach 5 Minuten wieder öffnen: Der
+29. **Base nicht zu sehen.** Base minimieren, während `kim` läuft, nach 5 Minuten wieder öffnen: Der
     Punkt steht nach wenigen Sekunden an der neuen Stelle.
     - Ergebnis:
-29. **Base startet, während `kim` sendet.** Base beenden und starten: Nach der Anmeldung ist der Punkt in
+30. **Base startet, während `kim` sendet.** Base beenden und starten: Nach der Anmeldung ist der Punkt in
     wenigen Sekunden da.
     - Ergebnis:
-30. **Abmelden in Base bei offenem Menü eines Punkts:** Alles ist weg. Als anderes Konto anmelden: Nichts
+31. **Abmelden in Base bei offenem Menü eines Punkts:** Alles ist weg. Als anderes Konto anmelden: Nichts
     von vorher ist zu sehen.
     - Ergebnis:
 
@@ -619,7 +646,7 @@ Die zwei verschobenen Punkte **Systembenachrichtigung bei minimiertem Base** und
 sind erledigt: beide am 2026-12-12 bestanden (`2026-12-12-ergebnis-nachrichten-trail-mac.md`, Schritte
 14 und 15). Noch offen aus Meilenstein 3b, wenn du magst:
 
-31. **Konto weg bei offener Kartenseite** und **kleines iPhone** mit den Anhängen: Schritte 31 und 32 in
+32. **Konto weg bei offener Kartenseite** und **kleines iPhone** mit den Anhängen: Schritte 31 und 32 in
     `2026-12-13-uebergabe-nachrichten-anhaenge-trail-mac.md`.
     - Ergebnis:
 

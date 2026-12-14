@@ -559,16 +559,22 @@ Was beim Bauen des Live-Standorts anders oder genauer entschieden wurde als oben
 2. **Ablauf ohne Nachricht:** Läuft die Zeit ab, kommt keine Nachricht. Das iPhone ist dann meist gesperrt,
    und der Abgleich ruht. Nur wer vorher beendet, schickt eine.
 3. **Nur Zeitspannen:** Zwischen Gerät und Server reisen Alter und Rest, keine Uhrzeiten. Das Ende misst das
-   Gerät an seiner Uhr und zugleich an einer, die niemand verstellt; was zuerst kommt, gilt.
+   Gerät an seiner Uhr und zugleich an einer, die niemand verstellt; was zuerst kommt, gilt. Die Nachricht
+   vom Beginn nennt zwar eine Uhrzeit; beim Empfänger zählt davon nur die Dauer (höchstens 24 Stunden), ab
+   dem Zeitpunkt, zu dem der Server die Nachricht angenommen hat.
 4. **Einschalten braucht den Server,** sonst beginnt nichts. Danach darf das Netz ausfallen. Ein Ende ohne
-   Netz gilt hier sofort; der Server erfährt es nachträglich, auch nach einem Neustart der App.
+   Netz gilt hier sofort; der Server erfährt es nachträglich, auch nach einem Neustart der App. Bis dahin
+   hält Trail die Zeit, die iOS im Hintergrund gewährt, und zeigt nach etwa 3 Sekunden statt der Leiste
+   „Beendet. Deine letzte Position ist noch sichtbar, bis wieder Netz da ist.“, ohne Knopf. Die Ortung ist
+   dabei aus.
 5. **Kennung `share`:** Jedes Einschalten bekommt eine neue. Der Server merkt sich die letzten 16 beendeten
    je Konto und lehnt späte Meldungen ab (`live_ended`). So taucht ein beendeter Punkt nicht wieder auf, und
    von zwei Geräten eines Kontos gewinnt das zuletzt eingeschaltete.
 6. **Niemand mehr da:** Sind alle Empfänger gesperrt oder weg, endet das Senden am Server und in Trail
    (`no_recipient`), ohne Nachricht.
 7. **App beendet:** Wird Trail beim Senden weggewischt, meldet es nichts mehr. Beim nächsten Öffnen geht es
-   sichtbar weiter, wenn die Zeit noch nicht um ist. Gespeichert sind Empfänger und Ende, nie ein Ort.
+   sichtbar weiter, wenn die Zeit noch nicht um ist. Gespeichert sind Empfänger, Ende und ungefähr die Zeit
+   der letzten angenommenen Meldung, nie ein Ort.
 8. **Abmelden** beendet das Senden, schickt aber keine Nachricht „beendet“ mehr hinaus. Beim Empfänger
    bleibt der Knopf bis zum genannten Ende als „Noch keine Position“ stehen. Ohne Netz bleibt auch die letzte
    Position bis dahin am Server.
@@ -588,6 +594,12 @@ Was beim Bauen des Live-Standorts anders oder genauer entschieden wurde als oben
     Server, der `live` meldet.
 15. Für die UI-Tests gibt es `-liveFakes`. Der Selbsttest `OUTDOOR_SELFTEST_MESSAGES` prüft die Anzeige in
     Base; das Senden übernimmt darin ein zweites Gerät.
+16. **12 Stunden ohne angenommene Meldung** beenden das Senden, mit oder ohne gewähltes Ende, am Server und in
+    Trail (`silent`), ohne Nachricht: „Dein Live-Standort ist beendet: 12 Stunden lang konnte nichts gesendet
+    werden.“ Sonst liefe die Ortung ohne Grenze weiter, oder ein alter Live-Standort lebte nach Tagen
+    wieder auf.
+17. **Gesperrtes Konto:** Wer gesperrt ist, sieht keine Punkte mehr. Sendet er selbst, zeigt der Server seine
+    Position nicht; in Trail bleibt die Leiste rot umrandet stehen, weil sich das Sperren aufheben lässt.
 
 ## Offene Punkte für später
 

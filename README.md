@@ -938,8 +938,9 @@ Gespräch, ohne Ort.
 - `/api/v1/live` (mit dem Zugang eines Geräts): `PUT` meldet die eigene Position mit den Empfängern (1 bis
   50), `DELETE` mit `?share=<Kennung>` beendet, `GET` nennt die Positionen, die andere gerade an dieses
   Konto senden. Es reisen nur Zeitspannen (Alter, Rest), keine Uhrzeiten: Eine falsch gehende Uhr
-  verfälscht nichts. Eine Meldung nach dem Ende lehnt der Server ab (`live_ended`), ebenso eine, die
-  niemand mehr sehen kann (`no_recipient`).
+  verfälscht nichts. Der Rest darf höchstens 24 Stunden sein. Eine Meldung nach dem Ende lehnt der Server
+  ab (`live_ended`), auch wenn es durch 12 Stunden ohne Meldung kam, ebenso eine, die niemand mehr sehen
+  kann (`no_recipient`).
 
 **Vor dem Ausrollen dieser Version `data` sichern:** Beim ersten Start hebt der Server die
 Datenbank auf Schema 4 (nur neue Tabellen). Eine ältere Version des Servers startet
@@ -1550,8 +1551,10 @@ zeigt nur an.
   10 m genau, das kostet Akku) und meldet alle 15 Sekunden, wenn man sich mindestens 15 m bewegt hat, sonst
   jede Minute; ohne Netz wird nichts nachgereicht. Solange gesendet wird, steht oben über der Karte und auf
   jeder Seite, die sie verdeckt (nicht in der Kamera), eine Leiste mit „Beenden“. Nach der gewählten Zeit
-  endet es von selbst. Wird die App weggewischt, meldet sie nichts mehr; beim nächsten Öffnen geht es
-  sichtbar weiter, wenn die Zeit noch nicht um ist. Eine Aufzeichnung läuft davon unberührt.
+  endet es von selbst, auch nach 12 Stunden, in denen keine Meldung durchkam. Wird die App weggewischt,
+  meldet sie nichts mehr; beim nächsten Öffnen geht es sichtbar weiter, wenn die Zeit noch nicht um ist.
+  Erfährt der Server ohne Netz nichts vom Beenden, steht statt der Leiste „Beendet. Deine letzte Position
+  ist noch sichtbar, bis wieder Netz da ist.“ Eine Aufzeichnung läuft davon unberührt.
 - **Live-Standort der anderen:** wie in Base (siehe [Abgleich](#abgleich)): ein Punkt mit Name und Alter auf
   der Karte, solange die App vorn ist, und ein fester Knopf am Namen im Gespräch. Antippen des Punkts bietet
   „Route hierher“ und „Hierher führen“.
