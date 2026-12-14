@@ -11,14 +11,26 @@ final class FakeLocationManager: LocationManaging {
     var distanceFilter: CLLocationDistance = 0
     var activityType = CLActivityType.automotiveNavigation
     var pausesLocationUpdatesAutomatically = true
-    var allowsBackgroundLocationUpdates = false
+    var allowsBackgroundLocationUpdates = false {
+        didSet { if oldValue && !allowsBackgroundLocationUpdates { backgroundEnds += 1 } }
+    }
     var showsBackgroundLocationIndicator = false
     private(set) var updating = false
+    private(set) var starts = 0
+    private(set) var stops = 0
+    /// How often it was no longer allowed to run in the background.
+    private(set) var backgroundEnds = 0
     private(set) var authorizationRequests = 0
 
     func requestWhenInUseAuthorization() { authorizationRequests += 1 }
-    func startUpdatingLocation() { updating = true }
-    func stopUpdatingLocation() { updating = false }
+    func startUpdatingLocation() {
+        updating = true
+        starts += 1
+    }
+    func stopUpdatingLocation() {
+        updating = false
+        stops += 1
+    }
 
     /// Delivers positions as the GPS would.
     func deliver(_ locations: [CLLocation]) {
@@ -177,6 +189,36 @@ final class LocationServiceTests: XCTestCase {
         service.release(.live)
         XCTAssertEqual(service.currentProfile, .restStrong)
         XCTAssertEqual(manager.distanceFilter, 25)
+    }
+
+    /// A map nobody sees needs no better positions than others do; the GPS runs through.
+    func testAMapOffScreenDoesNotRaiseTheAccuracy() {
+        service.require(.map)
+        service.require(.live)
+        XCTAssertEqual(service.currentProfile, .standard)
+        service.mapOnScreen = false
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters)
+        XCTAssertEqual(manager.distanceFilter, kCLDistanceFilterNone)
+        XCTAssertTrue(service.isRequired(.map))
+        service.mapOnScreen = true
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyBest)
+        XCTAssertEqual([manager.starts, manager.stops, manager.backgroundEnds], [1, 0, 0])
+    }
+
+    /// Only the map counts less off screen; everyone else keeps the profile they have.
+    func testOthersKeepTheirProfileOffScreen() {
+        service.mapOnScreen = false
+        service.require(.map)
+        XCTAssertEqual(service.currentProfile, .standard)
+        service.require(.recording)
+        service.require(.live)
+        XCTAssertEqual(service.currentProfile, .standard)
+        service.restProfile = .restStrong
+        XCTAssertEqual(service.currentProfile, .live)
+        service.release(.live)
+        XCTAssertEqual(service.currentProfile, .restStrong)
+        service.require(.guidance)
+        XCTAssertEqual(service.currentProfile, .standard)
     }
 
     func testEndingLiveLeavesTheRecording() {

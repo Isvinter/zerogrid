@@ -131,6 +131,12 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
         didSet { applyProfile() }
     }
 
+    /// The map keeps its demand while nobody sees it, so that the GPS runs through,
+    /// but then it does not count for the profile.
+    var mapOnScreen = true {
+        didSet { applyProfile() }
+    }
+
     private let core: CoreApp
     private let manager: LocationManaging
     private var demands = Set<LocationDemand>()
@@ -188,10 +194,11 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
 
     /// The profile in force: the guidance needs the best fixes, and "Mein Standort" a fresh
     /// one, which the filter of a rest would keep back until one walks on. So it would those
-    /// of the live position, which saves battery in its own way when nothing else runs.
+    /// of the live position, which saves battery in its own way when nothing else needs better ones.
     var currentProfile: LocationProfile {
         if demands.contains(.guidance) || demands.contains(.place) { return profile }
-        if demands.contains(.live) && (restProfile != nil || demands.count == 1) { return .live }
+        let counting = mapOnScreen ? demands : demands.subtracting([.map])
+        if demands.contains(.live) && (restProfile != nil || counting == [.live]) { return .live }
         return restProfile ?? profile
     }
 

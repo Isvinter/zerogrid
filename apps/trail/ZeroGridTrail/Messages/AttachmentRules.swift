@@ -43,8 +43,9 @@ struct AttachmentCard {
     private(set) var states: [State] = []
     private(set) var buttons: [Button] = []
 
-    /// Nil for text alone, for a picture and for a live position, which is a line of its own. `wished`: it was asked for and waits for its
-    /// file. `waitsForWifi`: photos and notes are not fetched over this network.
+    /// Nil for text alone, for a picture and for a live position, which is a line of its own.
+    /// `wished`: it was asked for and waits for its file. `waitsForWifi`: photos and notes are
+    /// not fetched over this network.
     init?(_ message: MessageInfo, wished: Bool, waitsForWifi: Bool) {
         guard let attachment = message.attachment else { return nil }
         title = MessageTexts.title(attachment)

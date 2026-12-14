@@ -51,6 +51,7 @@ private struct RootView: View {
                 .onChange(of: scenePhase) { scene in
                     // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
+                    controller.location.mapOnScreen = scene != .background
                     trip.setVisible(scene == .active)
                     // An open conversation counts as read only while the app is in front.
                     messages.setAppActive(scene == .active)
@@ -301,6 +302,7 @@ private struct RootView: View {
             messages.refresh()
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it.
+            location.mapOnScreen = scenePhase != .background
             if scenePhase != .background {
                 sync.enteredForeground()
                 map.setMapVisible(true)

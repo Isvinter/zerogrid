@@ -46,8 +46,9 @@ extension LiveCalls {
 }
 
 /// The own live position and those others send. The core decides when it is
-/// reported and when it ends; this shows its state and holds the GPS exactly
-/// as long as that says it is sent.
+/// reported and when it ends; this shows its state and holds the GPS from the
+/// begin of a start, while the app is still in front, until nothing is sent:
+/// iOS does not let the GPS start again once the phone is locked.
 ///
 /// What the core tells is only the sign to read its state anew: the reads run
 /// one after another on a serial queue, as the stops do, so a later answer is
@@ -92,6 +93,8 @@ final class LiveController: ObservableObject {
     private var late = 0
     /// The start that waits for the permission.
     private var waiting: (() -> Void)?
+    /// The permission was there when last looked.
+    private var permitted: Bool
     private var watches: [AnyCancellable] = []
 
     init(
@@ -100,6 +103,7 @@ final class LiveController: ObservableObject {
     ) {
         self.calls = calls
         self.location = location
+        permitted = location.mayLocate
         watches = [
             changes.sink { [weak self] news in self?.changed(news) },
             positions.sink { [weak self] in self?.readPeople() },
@@ -143,6 +147,7 @@ final class LiveController: ObservableObject {
     private func begin(_ recipients: [String], _ duration: LiveDuration) {
         let attempt = Attempt()
         self.attempt = attempt
+        holdGPS()
         let calls = calls
         let queue = queue
         starts.async {
@@ -167,17 +172,18 @@ final class LiveController: ObservableObject {
         }
         switch result {
         case .success:
-            // It may have ended again already: the core knows.
-            read { self.finish(attempt) }
+            // It may have ended again already: the core knows. The start is done with that answer.
+            turn += 1
+            read()
         case .failure(let error):
-            finish(attempt)
+            finish()
+            holdGPS()
             if let text = LiveTexts.error(error) { message = text }
         }
     }
 
-    private func finish(_ attempt: Attempt) {
-        guard self.attempt === attempt else { return }
-        self.attempt = nil
+    private func finish() {
+        attempt = nil
         starting = false
     }
 
@@ -255,7 +261,9 @@ final class LiveController: ObservableObject {
     /// News of the core, in the order they happened.
     private func changed(_ news: LiveNews) {
         turn += 1
-        if news.status == nil {
+        // A start ends what was sent before it: that is no end for the user.
+        let replaced = attempt != nil && news.ended == "stopped"
+        if news.status == nil && !replaced {
             // Not if it was over for the user before: stopped, or of another account.
             if status != nil, let text = LiveTexts.end(news.ended) { message = text }
             show(nil)
@@ -268,7 +276,11 @@ final class LiveController: ObservableObject {
     }
 
     private func permissionChanged() {
-        if refused {
+        // Also when iOS would ask again ("Einmal erlauben" has run out). Not yet
+        // asked again after a restart is no loss.
+        let lost = refused || (permitted && !location.mayLocate)
+        permitted = location.mayLocate
+        if lost {
             guard starting || status != nil else { return }
             stop()
             message = LiveTexts.noPermission
@@ -280,21 +292,22 @@ final class LiveController: ObservableObject {
 
     // MARK: - The state of the core
 
-    /// Reads what is sent now and shows it; `done` comes before that, in any case.
-    private func read(_ done: (() -> Void)? = nil) {
+    /// Reads what is sent now and shows it. Whatever makes an answer not count
+    /// (`turn`, `late`) is followed by another read or by a stop, so a start
+    /// answered by the core keeps the GPS until an answer counts.
+    private func read() {
         let turn = turn
         let calls = calls
         queue.async {
             let result = Result { try calls.status() }
             DispatchQueue.main.async {
-                done?()
-                guard turn == self.turn, self.late == 0, case .success(let info) = result else { return }
-                self.show(info)
+                guard turn == self.turn, self.late == 0 else { return }
+                if self.attempt?.answered == true { self.finish() }
+                if case .success(let info) = result { self.show(info) } else { self.holdGPS() }
             }
         }
     }
 
-    /// The only place that asks for the GPS and lets it go.
     private func show(_ info: LiveInfo?) {
         if info != nil && refused {
             stop()
@@ -302,10 +315,14 @@ final class LiveController: ObservableObject {
             return
         }
         status = info
-        if info == nil {
-            if location.isRequired(.live) { location.release(.live) }
-        } else if !location.isRequired(.live) {
-            location.require(.live)
-        }
+        holdGPS()
+    }
+
+    /// The only place that asks for the GPS and lets it go: held while a start
+    /// runs or something is sent. A start that waits for the permission has not begun.
+    private func holdGPS() {
+        let needed = attempt != nil || status != nil
+        guard needed != location.isRequired(.live) else { return }
+        if needed { location.require(.live) } else { location.release(.live) }
     }
 }

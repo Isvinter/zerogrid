@@ -202,8 +202,7 @@ final class LiveControllerTests: XCTestCase {
         controller.start(to: ["kim", "sam"], lasting: .hour)
         XCTAssertTrue(controller.starting)
         await wait("asked") { self.core.count("start ") == 1 }
-        await settle()
-        XCTAssertFalse(live, "the server has not answered yet")
+        XCTAssertTrue(live, "the phone may be locked before the server answers")
         XCTAssertNil(controller.status)
         // One start at a time.
         controller.start(to: ["sam"], lasting: .hour)
@@ -216,6 +215,8 @@ final class LiveControllerTests: XCTestCase {
         XCTAssertTrue(manager.allowsBackgroundLocationUpdates)
         XCTAssertNil(controller.message)
 
+        XCTAssertEqual([manager.starts, manager.stops, manager.backgroundEnds], [1, 0, 0])
+
         controller.stop()
         await wait("stopped") { self.core.running == nil }
         await settle()
@@ -224,6 +225,83 @@ final class LiveControllerTests: XCTestCase {
         XCTAssertNil(controller.status)
         XCTAssertNil(controller.message, "asked for: nothing to say")
         XCTAssertEqual(core.log.filter { $0.hasPrefix("start") }, ["start kim,sam 3600", "started"])
+    }
+
+    /// iOS does not let the GPS start again once the phone is locked: it runs through.
+    func testReplacingKeepsTheGPS() async {
+        let controller = await sending()
+        var gone = false
+        let watch = controller.$status.sink { if $0 == nil { gone = true } }
+        let held = core.hold("started")
+        let reading = core.hold("status")
+        controller.start(to: ["sam"], lasting: .untilOff)
+        // The end of the first one is known, the answer to the second is not.
+        await wait("replaced") { self.core.running?.recipients == ["sam"] }
+        await settle()
+        XCTAssertTrue(live)
+        core.release(reading)
+        core.release(held)
+        await wait("sending") { controller.status?.recipients == ["sam"] && !controller.starting }
+        await settle()
+        watch.cancel()
+        XCTAssertFalse(gone, "the end of the old one is none for the user")
+        XCTAssertTrue(live)
+        XCTAssertTrue(manager.updating)
+        XCTAssertTrue(manager.allowsBackgroundLocationUpdates)
+        XCTAssertEqual([manager.starts, manager.stops, manager.backgroundEnds], [1, 0, 0])
+        XCTAssertNil(controller.message)
+    }
+
+    /// The state read between the end of the old one and the begin of the new one says that nothing runs.
+    func testReplacingKeepsTheGPSWhenAReadFallsBetween() async {
+        let controller = await sending()
+        let first = core.running
+        let begun = core.hold("started")
+        controller.start(to: ["sam"], lasting: .hour)
+        await wait("replaced") { self.core.running?.recipients == ["sam"] }
+        await settle()
+        let second = core.running
+        // This read takes "nothing runs" and comes back after the start was answered.
+        let held = core.hold("status")
+        let reads = core.count("status")
+        core.running = nil
+        core.tell(first)
+        await wait("read") { self.core.count("status") > reads }
+        core.running = second
+        core.release(begun)
+        await settle()
+        XCTAssertTrue(controller.starting, "done only once the state is known")
+        XCTAssertTrue(live)
+        core.release(held)
+        await wait("sending") { controller.status?.recipients == ["sam"] && !controller.starting }
+        XCTAssertEqual([manager.starts, manager.stops, manager.backgroundEnds], [1, 0, 0])
+    }
+
+    /// The old one runs out while the new one waits: told, and the GPS stays for the new one.
+    func testAnEndDuringAStartKeepsTheGPS() async {
+        let controller = await sending()
+        let held = core.hold("start")
+        controller.start(to: ["sam"], lasting: .hour)
+        await wait("asked") { self.core.count("start ") == 2 }
+        core.end("over")
+        await wait("over") { controller.status == nil }
+        XCTAssertEqual(controller.message, "Dein Live-Standort ist abgelaufen.")
+        XCTAssertTrue(live)
+        core.release(held)
+        await wait("sending") { controller.status?.recipients == ["sam"] && !controller.starting }
+        XCTAssertEqual([manager.starts, manager.stops, manager.backgroundEnds], [1, 0, 0])
+    }
+
+    /// A start that fails leaves the one that runs as it is.
+    func testAFailedReplacementKeepsWhatRuns() async {
+        let controller = await sending()
+        core.fail("start", "unreachable")
+        controller.start(to: ["sam"], lasting: .hour)
+        await wait("failed") { !controller.starting }
+        XCTAssertEqual(controller.message, "Server nicht erreichbar")
+        XCTAssertEqual(controller.status?.recipients, ["kim"])
+        XCTAssertTrue(live)
+        XCTAssertEqual(manager.stops, 0)
     }
 
     func testHowLong() async {
@@ -255,6 +333,7 @@ final class LiveControllerTests: XCTestCase {
             ("over", "Dein Live-Standort ist abgelaufen."),
             ("elsewhere", "Du sendest deinen Standort jetzt von einem anderen Gerät."),
             ("no_recipient", "Es ist niemand mehr da, der deinen Standort sehen kann."), ("signed_out", nil),
+            ("stopped", nil),
         ]
         for (word, text) in ends {
             core = FakeLiveCore()
@@ -303,7 +382,9 @@ final class LiveControllerTests: XCTestCase {
         let controller = await ready()
         core.fail("start", "live_unsupported")
         controller.start(to: ["kim"], lasting: .hour)
+        XCTAssertTrue(live)
         await wait("refused") { !controller.starting }
+        XCTAssertFalse(manager.updating)
         XCTAssertEqual(
             controller.message, "Der Server ist zu alt für den Live-Standort. Bitte den Server aktualisieren.")
         XCTAssertFalse(live)
@@ -352,7 +433,9 @@ final class LiveControllerTests: XCTestCase {
             await settle()
             XCTAssertEqual(manager.authorizationRequests, 1)
             XCTAssertEqual(core.count("start "), 0)
-            XCTAssertFalse(live)
+            core.tell(nil, "over")
+            await settle()
+            XCTAssertFalse(live, "only once it is given, whatever the core tells meanwhile")
             manager.setAuthorization(answer)
             await wait("answered") { !controller.starting }
             XCTAssertEqual(core.count("start "), starts)
@@ -383,6 +466,46 @@ final class LiveControllerTests: XCTestCase {
         XCTAssertEqual(controller.message, LiveTexts.noPermission)
     }
 
+    /// "Einmal erlauben" has run out: iOS would ask again, but nobody is there to answer.
+    func testAPermissionThatRanOutEnds() async {
+        let controller = await sending()
+        manager.setAuthorization(.notDetermined)
+        await wait("ended") { self.core.running == nil }
+        XCTAssertFalse(live)
+        XCTAssertNil(controller.status)
+        XCTAssertEqual(controller.message, LiveTexts.noPermission)
+    }
+
+    /// The same if it was only given for this share.
+    func testAPermissionGivenOnceThatRanOutEnds() async {
+        locate(.notDetermined)
+        let controller = await ready()
+        controller.start(to: ["kim"], lasting: .hour)
+        manager.setAuthorization(.authorizedWhenInUse)
+        await wait("sending") { controller.status != nil && !controller.starting }
+        manager.setAuthorization(.notDetermined)
+        await wait("ended") { self.core.running == nil }
+        XCTAssertFalse(live)
+        XCTAssertEqual(controller.message, LiveTexts.noPermission)
+    }
+
+    /// After a restart it is asked for again, and what runs goes on meanwhile. iOS
+    /// tells the permission once at the start, also when it is as before.
+    func testAfterARestartThePermissionIsAskedForAgain() async {
+        locate(.notDetermined)
+        core.running = info()
+        let controller = controller()
+        manager.setAuthorization(.notDetermined)
+        await wait("goes on") { controller.status != nil }
+        manager.setAuthorization(.notDetermined)
+        await settle()
+        XCTAssertGreaterThan(manager.authorizationRequests, 0)
+        XCTAssertNotNil(core.running)
+        XCTAssertTrue(live)
+        manager.setAuthorization(.authorizedWhenInUse)
+        XCTAssertTrue(manager.updating)
+    }
+
     /// iOS ends the app when the permission is taken away in the settings: noticed at the next start.
     func testWithoutPermissionItDoesNotGoOnAfterARestart() async {
         locate(.denied)
@@ -406,10 +529,15 @@ final class LiveControllerTests: XCTestCase {
             await wait("asked") { self.core.count("start ") == 1 }
             controller.reset()
             XCTAssertFalse(controller.starting)
+            XCTAssertFalse(live, "at once")
             await wait("the stop does not wait for the start") { self.core.count("stop") == 1 }
+            await settle()
+            let reads = core.count("status")
             var asked = false
             let watch = controller.$status.sink { if $0 != nil { asked = true } }
             core.release(held)
+            await wait("the start came back") { self.core.count("status") > reads }
+            await wait("ended") { self.core.running == nil }
             await settle()
             XCTAssertFalse(asked, "never shown, not even for a moment")
             XCTAssertFalse(live)
@@ -430,8 +558,14 @@ final class LiveControllerTests: XCTestCase {
             await wait("asked") { self.core.count("start ") == 1 }
             controller.stop()
             XCTAssertFalse(controller.starting)
+            XCTAssertFalse(live, "at once")
+            XCTAssertFalse(manager.updating)
             await wait("the stop does not wait for the start") { self.core.count("stop") == 1 }
+            await settle()
+            let reads = core.count("status")
             core.release(held)
+            await wait("the start came back") { self.core.count("status") > reads }
+            await wait("ended") { self.core.running == nil }
             await settle()
             XCTAssertFalse(live)
             XCTAssertNil(controller.status)
