@@ -354,6 +354,7 @@ impl SyncClient {
         match status {
             204 => Ok(()),
             200..=299 => Err(SyncError::NotAServer),
+            404 => Err(missing_route(&bytes)),
             _ => Err(refusal(status, &bytes)),
         }
     }

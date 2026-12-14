@@ -310,23 +310,24 @@ fn a_disabled_recipient_alone_is_refused() {
         .unwrap()
         .set_disabled("kim", true)
         .unwrap();
+    // A refused report ends its share, so each try has its own.
     let share = Uuid::now_v7();
     let refused = server.report(&alex.token, &body(share, &[&kim], 51.0));
     assert_eq!((refused.status, refused.error()), (409, "no_recipient"));
     // Alone, or with nobody who exists, or the sender only.
-    let nobody = json!({"share": share, "recipients": [Uuid::now_v7()], "lat": 1.0, "lon": 2.0,
+    let nobody = json!({"share": Uuid::now_v7(), "recipients": [Uuid::now_v7()], "lat": 1.0, "lon": 2.0,
         "accuracy_m": null, "course_deg": null, "age_ms": 0, "ends_in_s": null});
     assert_eq!(server.report(&alex.token, &nobody).error(), "no_recipient");
     assert_eq!(
         server
-            .report(&alex.token, &body(share, &[&alex], 51.0))
+            .report(&alex.token, &body(Uuid::now_v7(), &[&alex], 51.0))
             .error(),
         "no_recipient"
     );
     // With another one the disabled one just drops out.
     assert_eq!(
         server
-            .report(&alex.token, &body(share, &[&kim, &sam], 51.0))
+            .report(&alex.token, &body(Uuid::now_v7(), &[&kim, &sam], 51.0))
             .status,
         204
     );
@@ -427,6 +428,59 @@ fn a_report_with_no_time_left_is_over() {
 }
 
 #[test]
+fn nobody_left_takes_the_position_away() {
+    let server = start();
+    let (alex, kim, sam) = (server.user("alex"), server.user("kim"), server.user("sam"));
+    let share = Uuid::now_v7();
+    server.report(&alex.token, &body(share, &[&kim, &sam], 51.0));
+    server
+        .running
+        .accounts()
+        .unwrap()
+        .set_disabled("sam", true)
+        .unwrap();
+    let refused = server.report(&alex.token, &body(share, &[&sam], 51.1));
+    assert_eq!((refused.status, refused.error()), (409, "no_recipient"));
+    assert!(server.seen(&kim.token).is_empty());
+    let late = server.report(&alex.token, &body(share, &[&kim], 51.2));
+    assert_eq!((late.status, late.error()), (409, "live_ended"));
+}
+
+#[test]
+fn a_device_removed_while_reporting_shares_nothing() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let (phone, phone_id) = server.second_device("alex");
+    let report = body(Uuid::now_v7(), &[&kim], 51.0).to_string();
+    let (first, rest) = report.as_bytes().split_at(report.len() / 2);
+    let addr = server
+        .url
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let head = format!(
+        "PUT /api/v1/live HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {phone}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        report.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(first).unwrap();
+    stream.flush().unwrap();
+    // The server has the head, so the device is checked; the body is not in.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let accounts = server.running.accounts().unwrap();
+    let caller = accounts.authenticate(&alex.token, now_ms()).unwrap();
+    accounts.remove_device(&caller, phone_id).unwrap();
+    stream.write_all(rest).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    assert!(server.seen(&kim.token).is_empty());
+}
+
+#[test]
 fn the_log_names_no_place() {
     let server = start();
     let (alex, kim) = (server.user("alex"), server.user("kim"));
@@ -434,9 +488,22 @@ fn the_log_names_no_place() {
     server.report(&alex.token, &body(share, &[&kim], 51.123_456));
     server.seen(&kim.token);
     server.end(&alex.token, share);
+    // Refused reports: out of range (400), and late (409).
+    let mut bad = body(share, &[&kim], 91.987_654);
+    bad["lon"] = json!(13.456_789);
+    let refused = [
+        server.report(&alex.token, &bad),
+        server.report(&alex.token, &body(share, &[&kim], 51.654_321)),
+    ];
+    assert_eq!((refused[0].status, refused[1].status), (400, 409));
     let log = server.running.log_lines().join("\n");
     assert!(log.contains("PUT /api/v1/live 204"), "{log}");
-    assert!(!log.contains("51.12") && !log.contains("13.25"), "{log}");
+    for number in ["51.12", "13.25", "91.98", "13.45", "51.65"] {
+        assert!(!log.contains(number), "{number} in {log}");
+        for answer in &refused {
+            assert!(!answer.body.to_string().contains(number), "{}", answer.body);
+        }
+    }
 }
 
 #[test]

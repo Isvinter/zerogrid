@@ -40,12 +40,20 @@ async fn report(
     body: Body,
 ) -> Answer {
     let accounts = accounts_of(&app)?;
+    let still = accounts.clone();
     let mut report: LiveReport = json_body(&app, &headers, body).await?;
     live::check(&report).map_err(refused)?;
     let now = Instant::now();
     let recipients = std::mem::take(&mut report.recipients);
     report.recipients = blocking(move || accounts.active_among(&recipients)).await?;
+    let device = caller.device;
     app.live.put(&caller, report, now).map_err(refused)?;
+    // The device may have been removed while the body came in: its row is
+    // deleted before `device_gone` runs, so looking again closes the gap.
+    if !blocking(move || still.device_exists(device)).await? {
+        app.live.device_gone(device);
+        return Err(Refused::Error(StatusCode::UNAUTHORIZED, code::UNAUTHORIZED));
+    }
     no_content()
 }
 

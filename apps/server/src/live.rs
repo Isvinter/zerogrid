@@ -88,7 +88,9 @@ pub(crate) struct Live {
     accounts: Mutex<HashMap<Uuid, Account>>,
 }
 
-/// Whether the place is in range and there are 1 to 50 recipients.
+/// Whether the place is in range and there are 1 to 50 recipients. Apart
+/// from `Live::put` because the caller checks before it filters the
+/// recipients; `put` then takes what is left, even nobody.
 pub(crate) fn check(report: &LiveReport) -> Result<(), LiveError> {
     if report.recipients.is_empty() {
         return Err(LiveError::Invalid);
@@ -132,9 +134,6 @@ impl Live {
                 recipients.push(*user);
             }
         }
-        if recipients.is_empty() {
-            return Err(LiveError::NoRecipient);
-        }
         let mut accounts = self.lock();
         let account = accounts.entry(me).or_default();
         if let Some(old) = account.running.take_if(|r| r.expired(now)) {
@@ -147,6 +146,12 @@ impl Live {
             account.retire(Some(report.share));
             account.remember(report.share);
             return Err(LiveError::Ended);
+        }
+        if recipients.is_empty() {
+            // Whoever saw the position must not keep seeing the last one.
+            account.retire(Some(report.share));
+            account.remember(report.share);
+            return Err(LiveError::NoRecipient);
         }
         if account
             .running
@@ -326,6 +331,46 @@ mod tests {
             Err(LiveError::Ended)
         );
         assert!(live.seen_by(Uuid::from_u128(2), now).is_empty());
+    }
+
+    #[test]
+    fn a_share_that_ran_out_is_refused_afterwards() {
+        let live = Live::default();
+        let now = Instant::now();
+        let mut r = report(1, 2);
+        r.ends_in_s = Some(60);
+        live.put(&caller(1), r.clone(), now).unwrap();
+        let late = now + Duration::from_secs(61);
+        // Not yet pruned.
+        assert_eq!(live.put(&caller(1), r, late), Err(LiveError::Ended));
+        // Pruned after its time ran out.
+        let mut other = report(3, 2);
+        other.ends_in_s = Some(10);
+        live.put(&caller(1), other.clone(), late).unwrap();
+        let later = late + Duration::from_secs(11);
+        live.prune(later);
+        assert_eq!(live.put(&caller(1), other, later), Err(LiveError::Ended));
+    }
+
+    #[test]
+    fn nobody_left_ends_the_running_share() {
+        let live = Live::default();
+        let now = Instant::now();
+        live.put(&caller(1), report(1, 2), now).unwrap();
+        let mut none = report(1, 2);
+        none.recipients.clear();
+        assert_eq!(live.put(&caller(1), none, now), Err(LiveError::NoRecipient));
+        assert!(live.seen_by(Uuid::from_u128(2), now).is_empty());
+        assert_eq!(
+            live.put(&caller(1), report(1, 2), now),
+            Err(LiveError::Ended)
+        );
+        // Another share that is not running leaves the running one alone.
+        live.put(&caller(1), report(2, 2), now).unwrap();
+        let mut none = report(3, 2);
+        none.recipients.clear();
+        assert_eq!(live.put(&caller(1), none, now), Err(LiveError::NoRecipient));
+        assert_eq!(live.seen_by(Uuid::from_u128(2), now).len(), 1);
     }
 
     #[test]

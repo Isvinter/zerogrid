@@ -629,6 +629,14 @@ impl Accounts {
         Ok(active)
     }
 
+    /// Whether the device still exists.
+    pub fn device_exists(&self, device: Uuid) -> Result<bool> {
+        Ok(self
+            .lock()
+            .prepare_cached("SELECT 1 FROM devices WHERE id = ?1")?
+            .exists([device])?)
+    }
+
     pub fn devices(&self, caller: &Caller) -> Result<Vec<DeviceInfo>> {
         self.device_infos(caller)
     }
