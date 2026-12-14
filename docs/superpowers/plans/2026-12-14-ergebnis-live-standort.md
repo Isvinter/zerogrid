@@ -107,3 +107,11 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      `kim` Zeile und Knopf. Lea dazu: Leiste mit „und 1 weitere Person“, `lea` sieht den Punkt, bei
      `kim` läuft es weiter. Ohne Lea ersetzt: bei `lea` ist der Punkt weg, bei `kim` bleibt er („bis
      19:41“). Siehe die Beobachtung zum Ersetzen oben, und den Wunsch „Tipp auf die Leiste“.
+8. **Gesperrt, 30 Minuten zu Fuß.**
+   - Akku vorher / nachher, Dauer: 94 % / 93 %, etwa 21:04 bis 21:35 (iPhone 13 Pro Max, Akku rund
+     6 Jahre alt). Keine Aufzeichnung dabei.
+   - Ergebnis: **bestanden.** „4 Stunden“ an `kim` über einen Tipp auf die Leiste (Ersetzen, „bis
+     01:04“), gesperrt, eingesteckt. `kim` (Simulator) schaute alle 5 Minuten nach (21:07, 21:12,
+     21:17, 21:22, 21:27, 21:32): Der Knopf im Gespräch und der Punkt auf der Karte zeigten jedes Mal
+     „gerade eben“. Dem Weg folgen ließ sich im Simulator nicht prüfen, weil dort für die Gegend keine
+     Karte liegt (der Punkt steht auf Schwarz).
