@@ -699,7 +699,7 @@ private struct MessageBubble: View {
                 .accessibilityValue(message.state)
                 .accessibilityIdentifier("message-\(number)")
         } else {
-            framed(carrying.padding(4))
+            framed(carrying.padding(2))
                 // What is in it stays apart: the buttons, the picture, the text.
                 .accessibilityElement(children: .contain)
                 .accessibilityValue(message.state)
@@ -710,7 +710,7 @@ private struct MessageBubble: View {
     private var words: some View {
         Text(verbatim: message.text)
             .font(.body)
-            .foregroundStyle(message.fromMe && !failed ? ZG.Color.onAccent : ZG.Color.text)
+            .foregroundStyle(message.fromMe && !failed && message.attachment == nil ? ZG.Color.onAccent : ZG.Color.text)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -739,7 +739,7 @@ private struct MessageBubble: View {
     /// The bubble around its content; a long press offers to delete it.
     private func framed<Content: View>(_ content: Content) -> some View {
         content
-            .modifier(BubbleBackground(fromMe: message.fromMe, failed: failed))
+            .modifier(BubbleBackground(fromMe: message.fromMe, failed: failed, carries: message.attachment != nil))
             .contentShape(RoundedRectangle(cornerRadius: 18))
             .contextMenu {
                 Button(role: .destructive, action: askDelete) {
@@ -768,10 +768,12 @@ private struct MessageBubble: View {
 }
 
 /// The fill of a bubble: one's own in the accent, the other's on a tile, one not sent
-/// light with a dashed red edge.
+/// light with a dashed red edge. One's own around an attachment is only a light tint with a
+/// thin edge in the accent, so that the narrow ring around the card stays quiet.
 private struct BubbleBackground: ViewModifier {
     let fromMe: Bool
     let failed: Bool
+    let carries: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18)
@@ -779,6 +781,10 @@ private struct BubbleBackground: ViewModifier {
             content
                 .background(ZG.Color.selected, in: shape)
                 .overlay(shape.stroke(ZG.Color.danger, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        } else if fromMe && carries {
+            content
+                .background(ZG.Color.selected, in: shape)
+                .overlay(shape.stroke(ZG.Color.accent.opacity(0.4), lineWidth: 1))
         } else if fromMe {
             content.background(ZG.Color.accent, in: shape)
         } else {

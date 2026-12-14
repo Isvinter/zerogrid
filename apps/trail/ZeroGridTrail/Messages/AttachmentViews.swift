@@ -90,7 +90,7 @@ private struct AttachmentCardView: View {
         }
         .padding(10)
         .frame(maxWidth: AttachmentContent.cardWidth, alignment: .leading)
-        .background(ZG.Color.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(ZG.Color.surface, in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("message-attachment-\(number)")
     }
@@ -216,7 +216,7 @@ private struct MessagePicture: View {
         content(box)
             .frame(width: box.size.width, height: box.size.height)
             .background(ZG.Color.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
             // It came, or came anew.
             .onChange(of: file) { _ in unreadable = false }
     }
