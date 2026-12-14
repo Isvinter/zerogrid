@@ -23,7 +23,10 @@ export type PeerRequest =
   | { op: "send_picture"; to: string; text: string }
   | { op: "send_point"; to: string; point: PlacePoint; text: string }
   | { op: "send_route"; to: string; route: string; text: string }
-  | { op: "send_tour"; to: string; tour: string; text: string };
+  | { op: "send_tour"; to: string; tour: string; text: string }
+  | { op: "live_start"; to: string; seconds: number | null }
+  | { op: "live_fix"; lat: number; lon: number; accuracy_m: number; age_s: number }
+  | { op: "live_stop" };
 
 export const peer = <T = null>(request: PeerRequest) => invoke<T>("selftest_peer", { request });
 export const peerMessages = async (other: string) =>

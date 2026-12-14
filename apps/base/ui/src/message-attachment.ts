@@ -38,6 +38,8 @@ export function words(): Words {
       point: t("messages.attachment.point"),
       route: t("messages.attachment.route"),
       tour: t("messages.attachment.tour"),
+      live: t("messages.attachment.live"),
+      live_end: t("messages.attachment.live_end"),
       unknown: t("messages.attachment.unknown"),
     },
     photos: { one: t("messages.photo"), other: t("messages.photos") },
@@ -52,15 +54,18 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ""
   return node;
 }
 
+/** What has a name and facts to show on a card. */
+type CardView = Exclude<AttachmentView, { kind: "image" | "live" | "unknown" }>;
+
 /** The name of what is sent or was; what has none is called by what it is. */
-export function attachmentTitle(view: Exclude<AttachmentView, { kind: "image" | "unknown" }>): string {
+export function attachmentTitle(view: CardView): string {
   const name = view.name?.trim() ?? "";
   if (name !== "") return name;
   return t(view.kind === "point" ? "messages.point.unnamed" : `messages.attachment.${view.kind}`);
 }
 
 /** The line below the name: the address of a point, else the sport and the numbers. */
-export function attachmentFacts(view: Exclude<AttachmentView, { kind: "image" | "unknown" }>): string {
+export function attachmentFacts(view: CardView): string {
   if (view.kind === "point") return view.address?.trim() || coordinates(view.lat, view.lon, currentLocale());
   const facts =
     view.kind === "route"
@@ -94,10 +99,10 @@ function button(action: string, label: MessageKey, run: () => void, disabled = f
   return node;
 }
 
-/** Draws what `message` carries; `null` for text alone. `from` is the name of who sent it. */
+/** Draws what `message` carries; `null` for text alone and for a live position, which is a line of its own. `from` is the name of who sent it. */
 export function renderAttachment(message: MessageView, from: string, actions: AttachmentActions): HTMLElement | null {
   const view = message.attachment;
-  if (view === null) return null;
+  if (view === null || view.kind === "live") return null;
   const node = view.kind === "image" ? picture(message, view, from, actions) : card(message, view, actions);
   node.dataset.attachment = view.kind;
   if ("file" in view) node.dataset.file = view.file;
@@ -200,7 +205,7 @@ const FILE_TEXTS: Record<Exclude<AttachmentFile, "here">, MessageKey> = {
   failed: "messages.file.failed",
 };
 
-function card(message: MessageView, view: Exclude<AttachmentView, ImageView>, actions: AttachmentActions): HTMLElement {
+function card(message: MessageView, view: CardView | { kind: "unknown" }, actions: AttachmentActions): HTMLElement {
   const node = el("div", "messages-attach");
   if (view.kind === "unknown") {
     node.append(attachmentHead("unknown", t("messages.attachment.unknown"), t("messages.attachment.newer")));

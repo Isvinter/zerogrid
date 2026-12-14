@@ -48,6 +48,8 @@ interface OpenMenu {
   fromStart: boolean;
   /** The menu stands at this place of the window; the anchor only holds the focus. */
   point?: { x: number; y: number };
+  /** The menu stands centred below all of these, which belong to the anchor. */
+  around?: HTMLElement[];
   /** Where the anchor was when the menu was placed. */
   at?: { top: number; left: number };
 }
@@ -69,6 +71,15 @@ function placeMenu(open: OpenMenu): void {
     return;
   }
   open.at = { top: anchor.top, left: anchor.left };
+  if (open.around) {
+    const boxes = open.around.map((one) => one.getBoundingClientRect());
+    const below = Math.max(...boxes.map((one) => one.bottom)) + 6;
+    const over = Math.min(...boxes.map((one) => one.top)) - 6 - box.height;
+    const within = (at: number, size: number, room: number) => Math.max(4, Math.min(at, room - size - 4));
+    open.element.style.top = `${within(below + box.height + 4 <= innerHeight ? below : over, box.height, innerHeight)}px`;
+    open.element.style.left = `${within(anchor.left + anchor.width / 2 - box.width / 2, box.width, innerWidth)}px`;
+    return;
+  }
   const above = anchor.top - box.height - 4;
   open.element.style.top = `${above >= 0 ? above : anchor.bottom + 4}px`;
   const left = open.fromStart ? anchor.left : anchor.right - box.width;
@@ -126,20 +137,29 @@ function menuKey(open: OpenMenu, e: KeyboardEvent): void {
  * scroll of what holds the anchor or a resized window. `fallback` takes the
  * focus when the menu closes and the anchor has gone meanwhile. `look.id` is
  * the id of the menu, `look.fromStart` aligns it with the left edge of the anchor,
- * `look.point` puts it at a place of the window (then a click on the anchor closes it too).
+ * `look.point` puts it at a place of the window (then a click on the anchor closes it too),
+ * `look.around` centred below these parts of the anchor. `look.head` stands above the entries.
  */
 export function openMenu(
   anchor: HTMLElement,
   items: BarAction[],
   fallback?: () => HTMLElement | null,
-  look: { id?: string; fromStart?: boolean; point?: { x: number; y: number } } = {},
+  look: {
+    id?: string;
+    fromStart?: boolean;
+    point?: { x: number; y: number };
+    around?: HTMLElement[];
+    head?: HTMLElement;
+  } = {},
 ): void {
   closeMenu();
   const element = document.createElement("div");
   element.className = "zg-menu";
   if (look.id !== undefined) element.id = look.id;
   element.setAttribute("role", "menu");
-  const open: OpenMenu = { element, anchor, items, fallback, fromStart: look.fromStart ?? false, point: look.point };
+  const { fromStart = false, point, around, head } = look;
+  const open: OpenMenu = { element, anchor, items, fallback, fromStart, point, around };
+  if (head) element.append(head);
   items.forEach((item, index) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -162,6 +182,14 @@ export function openMenu(
   menu = open;
   placeMenu(open);
   entries(open)[0]?.focus({ preventScroll: true });
+}
+
+/** Whether the open menu was opened at `anchor`. */
+export const menuAt = (anchor: HTMLElement): boolean => menu?.anchor === anchor;
+
+/** The anchor of the open menu moved, or the menu has another size: it is placed again. */
+export function placeMenuAgain(anchor: HTMLElement): void {
+  if (menu?.anchor === anchor) placeMenu(menu);
 }
 
 /**
