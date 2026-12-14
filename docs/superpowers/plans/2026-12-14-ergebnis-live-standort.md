@@ -125,3 +125,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       gesperrt. Bei `kim`: „Stephan: Live-Standort beendet · 21:43“ und „… gestartet · 21:44, bis
       01:44“. Der Knopf zeigte das neue Ende: um 21:44 „gerade eben, bis 01:44“, um 21:46 „vor 1 min“,
       um 21:48 „gerade eben“.
+11. **Gesperrt und stillliegend über das Ende hinaus.**
+    - Ergebnis: **bestanden.** „1 Stunde“ an `kim` (21:50, bis 22:50), gesperrt, auf dem Tisch, ohne
+      Aufzeichnung. `kim` sah alle 10 Minuten nach (21:51 bis 22:41): jedes Mal „gerade eben“. Um 22:51
+      und 23:01 war der Knopf weg, ohne Zeile „beendet“. Am iPhone, ohne es vorher anzufassen: das
+      Ortungszeichen von iOS war aus. Trail geöffnet: „Dein Live-Standort ist abgelaufen.“, ein Tipp
+      blendete es aus.
