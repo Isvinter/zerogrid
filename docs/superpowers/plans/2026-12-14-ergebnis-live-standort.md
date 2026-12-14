@@ -120,3 +120,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      (21:39), das iPhone blieb liegen. Bei `kim`: Zeilen „Stephan: Live-Standort beendet · 21:38“ und
      „… gestartet · 21:39, bis 22:39“. Der Knopf zeigte um 21:39 „gerade eben“, um 21:41 „vor 1 min“
      (liegendes iPhone, gedrosselt), um 21:43 wieder „gerade eben“; also unter 2 Minuten.
+10. **Beim Ersetzen sperren.**
+    - Ergebnis: **bestanden.** Während „1 Stunde“ (bis 22:39) lief: „4 Stunden“, „Senden“, sofort
+      gesperrt. Bei `kim`: „Stephan: Live-Standort beendet · 21:43“ und „… gestartet · 21:44, bis
+      01:44“. Der Knopf zeigte das neue Ende: um 21:44 „gerade eben, bis 01:44“, um 21:46 „vor 1 min“,
+      um 21:48 „gerade eben“.
