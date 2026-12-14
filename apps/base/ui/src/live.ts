@@ -1,12 +1,10 @@
 /**
- * The live positions of others. Base only shows them; they are sent by Trail.
- * `LivePeople` asks the core for them while an account is open and the window
- * is in sight, and lets their age grow; `LiveMap` draws them as dots with a
- * small menu and shows one person in place of the conversation. The core
- * decides who is seen and for how long; places never go to the log.
+ * The live positions of others on the map: `LiveMap` draws those of
+ * `LivePeople` (`live-people.ts`) as dots with a small menu and shows one
+ * person in place of the conversation. Places never go to the log.
  */
 import { closeMenu, menuAt, openMenu, placeMenuAgain } from "./action-bar";
-import { live, type LatLon, type LivePosition } from "./api";
+import type { LatLon, LivePosition } from "./api";
 import { currentLocale, t } from "./i18n";
 import { ATTACHMENT_ICONS } from "./icons";
 import { ageText, stale } from "./live-logic";
@@ -16,9 +14,6 @@ import { leaveOnEscape } from "./message-preview";
 import { initial } from "./messages-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-
-/** How often the age grows while somebody is seen. */
-const AGE_MS = 10_000;
 
 // --- words -----------------------------------------------------------------------
 
@@ -38,75 +33,6 @@ function personLines(person: LivePosition, now: number): { title: string; facts:
     title: `${nameOf(person)} · ${ageText(at_ms, now)}`,
     facts: [...accuracy, untilText(until_ms)].join(" · "),
   };
-}
-
-// --- who is seen -------------------------------------------------------------------
-
-export interface LivePeopleHost {
-  /** Who is seen changed, or time has passed. */
-  changed(people: LivePosition[]): void;
-  showError(error: unknown): void;
-}
-
-export class LivePeople {
-  private people: LivePosition[] = [];
-  private signedIn = false;
-  /** Counts the reads and the changes of account: only the answer to the newest read counts. */
-  private reads = 0;
-  private timer: number | undefined;
-
-  constructor(private readonly host: LivePeopleHost) {
-    document.addEventListener("visibilitychange", () => {
-      this.watch();
-      this.tick();
-      if (this.inSight()) void this.refresh();
-    });
-  }
-
-  of(user: string): LivePosition | null {
-    return this.people.find((person) => person.user === user) ?? null;
-  }
-
-  /** Whose account is open changed: nobody is seen until `refresh`. */
-  reset(signedIn: boolean): void {
-    this.reads++;
-    this.signedIn = signedIn;
-    this.set([]);
-    this.watch();
-  }
-
-  /** Reads what the core has seen; it tells of every change. */
-  async refresh(): Promise<void> {
-    if (!this.signedIn) return;
-    const read = ++this.reads;
-    try {
-      const people = await live.positions();
-      if (read === this.reads) this.set(people);
-    } catch (e) {
-      if (read === this.reads) this.host.showError(e);
-    }
-  }
-
-  private inSight(): boolean {
-    return document.visibilityState === "visible";
-  }
-
-  private watch(): void {
-    live.watch(this.signedIn && this.inSight()).catch((e: unknown) => this.host.showError(e));
-  }
-
-  private set(people: LivePosition[]): void {
-    this.people = people;
-    this.tick();
-  }
-
-  /** Shows everything as of now, and again in a while as long as there is somebody to see. */
-  private tick(): void {
-    window.clearTimeout(this.timer);
-    this.timer = undefined;
-    this.host.changed(this.people);
-    if (this.people.length > 0 && this.inSight()) this.timer = window.setTimeout(() => this.tick(), AGE_MS);
-  }
 }
 
 // --- on the map -------------------------------------------------------------------

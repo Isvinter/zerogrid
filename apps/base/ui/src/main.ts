@@ -7,6 +7,7 @@ import {
   api,
   events,
   isCommandError,
+  live,
   type AccountOverview,
   type Activity,
   type LatLon,
@@ -47,7 +48,8 @@ import { PointPick } from "./point-pick";
 import { routeChoices, tourChoices } from "./message-choices";
 import { PackListPage } from "./pack-list";
 import { SyncStatusLine } from "./sync";
-import { LiveMap, LivePeople } from "./live";
+import { LiveMap } from "./live";
+import { LivePeople } from "./live-people";
 import { MapsOverview, PictureSetting, SettingsOverview } from "./settings";
 import { SendTo, type Sendable } from "./send-to";
 import { attachmentFacts, attachmentTitle } from "./message-attachment";
@@ -771,6 +773,8 @@ const liveMap = new LiveMap(view, {
   closed: () => messagesView.focusLive(),
 });
 const livePeople = new LivePeople({
+  positions: live.positions,
+  watch: live.watch,
   changed: (people) => {
     liveMap.show(people);
     messagesView.showLive();
@@ -1121,6 +1125,11 @@ async function start(): Promise<void> {
   await watchClose();
   // Before anything shows entries: nobody signed in, the sign-in page covers them.
   await events.onAccountChanged((overview) => void accountChanged(overview).catch(showError));
+  // Before the accounts are read, as that reads the messages and begins to look
+  // for live positions: an event nobody listens to yet is lost, and it is not
+  // repeated. Also out of sight: the counter on the rail and the notice of the system.
+  await events.onSyncMessages(() => void messagesView.synced());
+  await events.onLivePositions(() => void livePeople.refresh());
   await loadAccounts();
   fillSelect(
     $<HTMLSelectElement>("activity"),
@@ -1194,9 +1203,6 @@ async function start(): Promise<void> {
     if (parentOf(shell.current()) === "gear") void gear.refresh();
     packPage.synced();
   });
-  // Also out of sight: the counter on the rail and the notice of the system.
-  await events.onSyncMessages(() => void messagesView.synced());
-  await events.onLivePositions(() => void livePeople.refresh());
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
   await events.onStatsChanged(() => void stats.refresh());
 

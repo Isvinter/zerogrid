@@ -5,7 +5,7 @@
  * keyboard events, here at what lies on top at a place of the window. Base
  * looks for positions as often as it always does, so some steps take a while.
  */
-import { api, type LatLon } from "./api";
+import { api, live, type LatLon } from "./api";
 import { clickElement, openView, pressKey, sleep, text, until } from "./diagnostics";
 import { t } from "./i18n";
 import type { MapView } from "./map";
@@ -30,6 +30,8 @@ export interface LiveStepsSetup {
 /** Where Ben is; far from any region, the map is empty there. */
 const FIRST: LatLon = { lat: 47.575, lon: 11.55 };
 const SECOND: LatLon = { lat: 47.5765, lon: 11.553 };
+/** Until a position of 245 seconds is five minutes old, with time to spare. */
+const OLD_MS = 75_000;
 /** Base looks every 15 seconds while somebody sends. */
 const LOOK_MS = 40_000;
 
@@ -66,6 +68,52 @@ const button = () => $<HTMLButtonElement>("messages-live");
 const bar = () => !$("live-bar").hidden;
 const thread = () => $("messages-thread");
 const notes = () => all("#messages-thread .messages-note").map((note) => note.textContent ?? "");
+
+/** Whether a long name is cut, and `whole` beside it is not; `name` gets its text back. */
+function cutsName(name: HTMLElement, whole: HTMLElement): boolean {
+  const before = name.textContent;
+  name.textContent = "Maximiliane ".repeat(12);
+  const cut = name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === "ellipsis";
+  const room = whole.parentElement!.getBoundingClientRect();
+  const { left, right, width } = whole.getBoundingClientRect();
+  const all = width > 0 && left >= room.left - 1 && right <= room.right + 1 && whole.scrollWidth <= whole.clientWidth + 1;
+  name.textContent = before;
+  return cut && all;
+}
+
+/**
+ * The last step, in two parts with a load of the page between them: Ben sends
+ * already when the page starts. Here it stops looking, he begins, and it is
+ * loaded anew; `liveAtStart` goes on there. Base is signed in as Anna.
+ */
+export async function beforeLiveAtStart(annaId: string, benId: string): Promise<void> {
+  const preview = () =>
+    document.querySelector(`#messages-chats [data-chat="${CSS.escape(benId)}"] .messages-chat-preview`)?.textContent;
+  await openView("messages");
+  await until("last end shown", () => preview() === t("messages.attachment.live_end"), 30_000);
+  if (dots().length > 0) throw new Error("somebody is seen before the start");
+  await live.watch(false);
+  await peer({ op: "live_start", to: annaId, seconds: 3600 });
+  await peer({ op: "live_fix", ...FIRST, accuracy_m: 12, age_s: 0 });
+  // Its message is there before the start: nothing but the first look tells of the position.
+  await until("begin shown", () => preview() === t("messages.attachment.live"), 30_000);
+  await sleep(2000);
+  if (dots().length > 0) throw new Error("seen without looking");
+}
+
+export async function liveAtStart(benId: string): Promise<true | string[]> {
+  const seen = () => dots().some((dot) => dot.dataset.live === benId);
+  // Less than until the second look, which has nothing new to tell.
+  await until("ben seen from the start", seen, 8000);
+  await openView("messages");
+  await until("ben listed", () => document.querySelector(`#messages-chats [data-chat="${CSS.escape(benId)}"]`) !== null);
+  clickElement(document.querySelector<HTMLElement>(`#messages-chats [data-chat="${CSS.escape(benId)}"]`)!);
+  await until("ben open", () => !button().hidden);
+  const free = !button().disabled;
+  await peer({ op: "live_stop" });
+  await until("gone", () => dots().length === 0, LOOK_MS);
+  return holds({ free });
+}
 
 export async function liveSteps(setup: LiveStepsSetup): Promise<void> {
   const { view, messagesView, run, annaId, benId, benName } = setup;
@@ -119,6 +167,7 @@ export async function liveSteps(setup: LiveStepsSetup): Promise<void> {
     const scrolls = thread().scrollHeight > thread().clientHeight + 200;
     thread().scrollTop = 0;
     await sleep(200);
+    const cut = cutsName($("messages-name"), button()) && cutsName($("messages-name"), $("messages-live-until").parentElement!);
     const stays = button().getBoundingClientRect().top === at && button().contains(onTop(button()));
     const { x, y } = middle(button());
     clickAt(x, y);
@@ -135,6 +184,7 @@ export async function liveSteps(setup: LiveStepsSetup): Promise<void> {
       sign,
       scrolls,
       stays,
+      long_name_cut: cut,
       in_the_middle: Math.hypot(centre.x - place.x, centre.y - place.y) < 3,
       facts,
       title,
@@ -148,6 +198,7 @@ export async function liveSteps(setup: LiveStepsSetup): Promise<void> {
     view.map.jumpTo({ center: [FIRST.lon, FIRST.lat], zoom: 15, bearing: 0, pitch: 0 });
     await sleep(300);
     const own = dot()!.contains(onTop(dot()!));
+    const cut = cutsName(dot()!.querySelector<HTMLElement>(".live-label b")!, dot()!.querySelector<HTMLElement>(".live-label span")!);
     const below = onTop(dot()!.querySelector<HTMLElement>(".live-label")!) === view.map.getCanvas();
     clickElement($("route-edit"));
     const before = view.waypointPositions().length;
@@ -177,6 +228,7 @@ export async function liveSteps(setup: LiveStepsSetup): Promise<void> {
     await until("route to ben", () => view.waypointPositions().length === before + 2);
     return holds({
       on_top: own,
+      long_name_cut: cut,
       label_lets_clicks_through: below,
       opened,
       no_waypoint: none,
@@ -189,11 +241,11 @@ export async function liveSteps(setup: LiveStepsSetup): Promise<void> {
   });
 
   await run("live_grows_old_by_itself", async () => {
-    // Four and a half minutes old: no answer says anything new after it.
-    await benIsAt(FIRST, 270);
+    // Four minutes old: no answer says anything new after it.
+    await benIsAt(FIRST, 245);
     await until("older", () => label() === `${benName} · vor 4 min`, LOOK_MS);
     const fresh = !dot()!.classList.contains("old");
-    await until("old", () => label() === `${benName} · vor 5 min`, LOOK_MS);
+    await until("old", () => label() === `${benName} · vor 5 min`, OLD_MS);
     await openView("messages");
     return holds({ fresh, dot_pale: dot()!.classList.contains("old"), button_pale: button().classList.contains("old") });
   });
