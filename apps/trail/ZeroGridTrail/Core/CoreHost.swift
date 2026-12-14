@@ -26,6 +26,8 @@ private final class Listener: CoreListener, @unchecked Sendable {
     let routesChanged = PassthroughSubject<[String], Never>()
     let packChanged = PassthroughSubject<Void, Never>()
     let messagesChanged = PassthroughSubject<Void, Never>()
+    let live = PassthroughSubject<LiveNews, Never>()
+    let livePositionsChanged = PassthroughSubject<Void, Never>()
 
     var progress: Progress? {
         get { lock.withLock { watcher } }
@@ -76,6 +78,16 @@ private final class Listener: CoreListener, @unchecked Sendable {
     /// A round took messages or contacts, or the server refused one of one's own messages.
     func onMessagesChanged() {
         DispatchQueue.main.async { self.messagesChanged.send() }
+    }
+
+    /// The own live position began, was reported or not, or ended; in the order of the changes.
+    func onLive(status: LiveInfo?, ended: String) {
+        DispatchQueue.main.async { self.live.send(LiveNews(status: status, ended: ended)) }
+    }
+
+    /// The positions others send changed.
+    func onLivePositions() {
+        DispatchQueue.main.async { self.livePositionsChanged.send() }
     }
 }
 
@@ -164,6 +176,12 @@ final class CoreHost {
 
     /// A round took messages or contacts, or the server refused an own message, on the main thread.
     var messagesChanges: AnyPublisher<Void, Never> { listener.messagesChanged.eraseToAnyPublisher() }
+
+    /// Every change of the own live position, on the main thread.
+    var liveChanges: AnyPublisher<LiveNews, Never> { listener.live.eraseToAnyPublisher() }
+
+    /// The positions others send changed (`livePositions`), on the main thread.
+    var livePositionsChanges: AnyPublisher<Void, Never> { listener.livePositionsChanged.eraseToAnyPublisher() }
 
     /// The routing data of a region, as the core names it to the engine
     /// (`<regions>/<id>/routing.tar`).

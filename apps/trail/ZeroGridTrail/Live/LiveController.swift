@@ -1,0 +1,311 @@
+import Combine
+import CoreLocation
+import Foundation
+
+/// How long the own live position is sent.
+enum LiveDuration: CaseIterable {
+    case hour, fourHours, untilOff
+
+    /// nil: until it is stopped.
+    var seconds: UInt64? {
+        switch self {
+        case .hour: return 3600
+        case .fourHours: return 4 * 3600
+        case .untilOff: return nil
+        }
+    }
+}
+
+/// What the core tells of the own live position: its state, nil once it is no
+/// longer sent, and then why, as a word.
+struct LiveNews {
+    let status: LiveInfo?
+    let ended: String
+}
+
+/// The calls into the core that `LiveController` uses, replaceable in tests.
+/// None runs on the main thread.
+struct LiveCalls {
+    /// recipients, seconds; waits for the server
+    var start: ([String], UInt64?) throws -> Void
+    var stop: () throws -> Void
+    var status: () throws -> LiveInfo?
+    var watch: (Bool) -> Void
+    var positions: () throws -> [LivePositionInfo]
+}
+
+extension LiveCalls {
+    init(core: CoreApp) {
+        self.init(
+            start: { _ = try core.liveStart(recipients: $0, seconds: $1) },
+            stop: { try core.liveStop() },
+            status: { try core.liveStatus() },
+            watch: { core.liveWatch(on: $0) },
+            positions: { try core.livePositions() })
+    }
+}
+
+/// The own live position and those others send. The core decides when it is
+/// reported and when it ends; this shows its state and holds the GPS exactly
+/// as long as that says it is sent.
+///
+/// What the core tells is only the sign to read its state anew: the reads run
+/// one after another on a serial queue, as the stops do, so a later answer is
+/// never an older state. An answer read before something newer became known
+/// here is dropped (`turn`).
+@MainActor
+final class LiveController: ObservableObject {
+    /// The own live position while it is sent.
+    @Published private(set) var status: LiveInfo?
+    /// Where those are who send theirs, by name.
+    @Published private(set) var people: [LivePositionInfo] = []
+    /// Asked for, but the permission or the server has not answered yet.
+    @Published private(set) var starting = false
+    /// An end or an error to show; the page sets it to nil once shown.
+    @Published var message: String?
+
+    /// One call of `start`.
+    private final class Attempt: @unchecked Sendable {
+        private let lock = NSLock()
+        private var off = false
+        /// Nobody wants it any more.
+        var calledOff: Bool { lock.withLock { off } }
+        func callOff() { lock.withLock { off = true } }
+        /// The core's answer came back; only on the main thread.
+        var answered = false
+    }
+
+    private let calls: LiveCalls
+    private let location: LocationService
+    /// Everything that does not wait for the server, in the order it is asked for.
+    private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.live", qos: .userInitiated)
+    /// The starts; apart, so that a stop does not wait behind one.
+    private let starts = DispatchQueue(label: "de.zeibig.zerogrid.trail.live-start", qos: .userInitiated)
+    /// Changes whenever the state of before no longer counts.
+    private var turn = 0
+    /// Changes with the account.
+    private var account = 0
+    /// The start that is wanted and not done yet.
+    private var attempt: Attempt?
+    /// Starts called off whose call has not returned: what runs meanwhile is
+    /// theirs, if anything, and ends with their return.
+    private var late = 0
+    /// The start that waits for the permission.
+    private var waiting: (() -> Void)?
+    private var watches: [AnyCancellable] = []
+
+    init(
+        calls: LiveCalls, location: LocationService, changes: AnyPublisher<LiveNews, Never>,
+        positions: AnyPublisher<Void, Never>
+    ) {
+        self.calls = calls
+        self.location = location
+        watches = [
+            changes.sink { [weak self] news in self?.changed(news) },
+            positions.sink { [weak self] in self?.readPeople() },
+            location.$authorization.dropFirst().sink { [weak self] _ in
+                // Published before the value changes; look once it has.
+                DispatchQueue.main.async { self?.permissionChanged() }
+            },
+        ]
+        // It may run from before the app was closed.
+        read()
+        readPeople()
+    }
+
+    convenience init(host: CoreHost, location: LocationService) {
+        self.init(
+            calls: LiveCalls(core: host.core), location: location, changes: host.liveChanges,
+            positions: host.livePositionsChanges)
+    }
+
+    // MARK: - Sending
+
+    /// Sends the own position to these contacts; in place of what is sent
+    /// already. Nothing begins without the permission for the GPS, which is
+    /// asked for if nobody was asked yet. Does nothing while another starts.
+    func start(to recipients: [String], lasting duration: LiveDuration) {
+        guard !starting, !recipients.isEmpty else { return }
+        message = nil
+        if refused {
+            message = LiveTexts.noPermission
+            return
+        }
+        starting = true
+        if location.mayLocate {
+            begin(recipients, duration)
+        } else {
+            waiting = { [weak self] in self?.begin(recipients, duration) }
+            location.askPermission()
+        }
+    }
+
+    private func begin(_ recipients: [String], _ duration: LiveDuration) {
+        let attempt = Attempt()
+        self.attempt = attempt
+        let calls = calls
+        let queue = queue
+        starts.async {
+            // A stop asked for before comes first, or the core would take it for one of this start.
+            queue.sync {}
+            let result = Result {
+                if !attempt.calledOff { try calls.start(recipients, duration.seconds) }
+            }
+            // The stop may have been faster than the start and ended nothing.
+            if attempt.calledOff, case .success = result { try? calls.stop() }
+            DispatchQueue.main.async { self.answered(attempt, result) }
+        }
+    }
+
+    private func answered(_ attempt: Attempt, _ result: Result<Void, Error>) {
+        attempt.answered = true
+        guard self.attempt === attempt else {
+            late -= 1
+            turn += 1
+            read()
+            return
+        }
+        switch result {
+        case .success:
+            // It may have ended again already: the core knows.
+            read { self.finish(attempt) }
+        case .failure(let error):
+            finish(attempt)
+            if let text = LiveTexts.error(error) { message = text }
+        }
+    }
+
+    private func finish(_ attempt: Attempt) {
+        guard self.attempt === attempt else { return }
+        self.attempt = nil
+        starting = false
+    }
+
+    /// Ends it: here and for the GPS at once, at the server as soon as the core
+    /// reaches it. Also a start that has no answer yet.
+    func stop() {
+        callOff()
+        turn += 1
+        show(nil)
+        let account = account
+        let calls = calls
+        queue.async {
+            let result = Result { try calls.stop() }
+            DispatchQueue.main.async {
+                // It ended all the same; only the messages about it are missing.
+                guard account == self.account, case .failure(let error) = result else { return }
+                self.message = LiveTexts.error(error)
+            }
+        }
+    }
+
+    /// No start is wanted any more.
+    private func callOff() {
+        waiting = nil
+        starting = false
+        guard let attempt else { return }
+        attempt.callOff()
+        if !attempt.answered { late += 1 }
+        self.attempt = nil
+    }
+
+    // MARK: - The positions of others
+
+    /// The map is on screen, or no longer: only meanwhile the core asks where others are.
+    func setMapVisible(_ visible: Bool) {
+        let calls = calls
+        queue.async { calls.watch(visible) }
+        // Some may have ended while the app was asleep.
+        if visible { readPeople() }
+    }
+
+    private func readPeople() {
+        let account = account
+        let calls = calls
+        queue.async {
+            let result = Result { try calls.positions() }
+            DispatchQueue.main.async {
+                guard account == self.account, case .success(let people) = result else { return }
+                self.people = people
+            }
+        }
+    }
+
+    // MARK: - From outside
+
+    /// The account changed: nothing of the previous one shows or holds the GPS,
+    /// not even from a call that runs. What the core sends for the account that
+    /// is open now shows again.
+    func reset() {
+        let asked = attempt != nil
+        callOff()
+        account += 1
+        turn += 1
+        show(nil)
+        people = []
+        message = nil
+        if asked {
+            let calls = calls
+            queue.async { try? calls.stop() }
+        }
+        read()
+        readPeople()
+    }
+
+    /// News of the core, in the order they happened.
+    private func changed(_ news: LiveNews) {
+        turn += 1
+        if news.status == nil {
+            // Not if it was over for the user before: stopped, or of another account.
+            if status != nil, let text = LiveTexts.end(news.ended) { message = text }
+            show(nil)
+        }
+        read()
+    }
+
+    private var refused: Bool {
+        location.authorization == .denied || location.authorization == .restricted
+    }
+
+    private func permissionChanged() {
+        if refused {
+            guard starting || status != nil else { return }
+            stop()
+            message = LiveTexts.noPermission
+        } else if location.mayLocate, let begin = waiting {
+            waiting = nil
+            begin()
+        }
+    }
+
+    // MARK: - The state of the core
+
+    /// Reads what is sent now and shows it; `done` comes before that, in any case.
+    private func read(_ done: (() -> Void)? = nil) {
+        let turn = turn
+        let calls = calls
+        queue.async {
+            let result = Result { try calls.status() }
+            DispatchQueue.main.async {
+                done?()
+                guard turn == self.turn, self.late == 0, case .success(let info) = result else { return }
+                self.show(info)
+            }
+        }
+    }
+
+    /// The only place that asks for the GPS and lets it go.
+    private func show(_ info: LiveInfo?) {
+        if info != nil && refused {
+            stop()
+            message = LiveTexts.noPermission
+            return
+        }
+        status = info
+        if info == nil {
+            if location.isRequired(.live) { location.release(.live) }
+        } else if !location.isRequired(.live) {
+            location.require(.live)
+        }
+    }
+}

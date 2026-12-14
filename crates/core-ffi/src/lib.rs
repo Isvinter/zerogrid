@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use core_app::{
-    App, AppError, AppKind, AppListener, GuideStatus, RecordingStatus, SyncError, SyncStatus,
+    App, AppError, AppKind, AppListener, GuideStatus, LiveEnd, LiveStatus, RecordingStatus,
+    SyncError, SyncStatus,
 };
 use core_location::{Fix, SourceStatus};
 use core_maps::{Contours, Layer, StyleOptions, TilePath};
@@ -17,6 +18,7 @@ use core_storage::StorageError;
 mod account;
 mod attachments;
 mod guide;
+mod live;
 mod media;
 mod messages;
 mod pack;
@@ -34,6 +36,7 @@ pub use attachments::{
     TourPreviewInfo,
 };
 pub use guide::{GuidanceInfo, TurnInfo};
+pub use live::{LiveInfo, LivePositionInfo};
 pub use media::{MediaInput, MediaItem};
 pub use messages::{ChatInfo, MessageContact, MessageInfo, message_text_ok};
 pub use pack::{
@@ -99,6 +102,15 @@ pub trait CoreListener: Send + Sync {
     /// (conversations, the open conversation, the unread count). Called from
     /// a background thread, with no lock held.
     fn on_messages_changed(&self);
+    /// The own live position began, was reported, could not be reported or
+    /// ended: its state, `None` once it is no longer sent. `ended` says why
+    /// then: `stopped`, `over`, `elsewhere` (another device of the account
+    /// sends now), `no_recipient` or `signed_out`; empty otherwise. Calls come
+    /// in the order of the changes, from any thread, with no lock held.
+    fn on_live(&self, status: Option<LiveInfo>, ended: String);
+    /// Something changed in what `live_positions` gives; read it again. Called
+    /// from any thread, with no lock held.
+    fn on_live_positions(&self);
 }
 
 /// A failure, with a stable code for a translated message. The codes of the
@@ -364,6 +376,13 @@ impl AppListener for Listener {
     }
     fn on_sync_messages(&self, _chats: &[uuid::Uuid]) {
         self.0.on_messages_changed();
+    }
+    fn on_live(&self, status: Option<&LiveStatus>, ended: Option<LiveEnd>) {
+        self.0
+            .on_live(status.cloned().map(LiveInfo::from), live::end_name(ended));
+    }
+    fn on_live_positions(&self) {
+        self.0.on_live_positions();
     }
 }
 

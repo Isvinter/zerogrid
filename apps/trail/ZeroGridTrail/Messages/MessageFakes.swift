@@ -91,6 +91,7 @@ private final class FakeMessageStore: @unchecked Sendable {
         case .point: return "point"
         case .route: return "route"
         case .tour: return "tour"
+        case .live(let begins, _, _): return begins ? "live" : "live_end"
         case .unknown: return "unknown"
         }
     }

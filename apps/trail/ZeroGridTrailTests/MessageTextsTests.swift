@@ -106,6 +106,8 @@ final class MessageTextsTests: XCTestCase {
         XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "point")), "📍 Kartenpunkt")
         XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "route")), "Route")
         XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "tour", fromMe: true)), "Du: Tour")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "live")), "📍 Live-Standort")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "live_end")), "Live-Standort beendet")
         XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "unknown")), "Anhang")
         XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "hologram")), "Anhang")
         // The text goes before what comes with it.

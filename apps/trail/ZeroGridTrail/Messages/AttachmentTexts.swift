@@ -13,6 +13,7 @@ extension MessageTexts {
     static let point = "📍 Kartenpunkt"
     static let route = "Route"
     static let tour = "Tour"
+    static let live = "📍 Live-Standort"
     /// An attachment of a newer version, and what is said about it.
     static let attachment = "Anhang"
     static let newer = "Diese Version von Trail kann ihn nicht zeigen."
@@ -91,6 +92,8 @@ extension MessageTexts {
         case "point": return point
         case "route": return route
         case "tour": return tour
+        case "live": return live
+        case "live_end": return LiveTexts.ended
         default: return attachment
         }
     }
@@ -102,6 +105,7 @@ extension MessageTexts {
         case .point(_, _, let name, _): return filled(name) ?? unnamedPoint
         case .route(let name, _, _, _, _, _): return filled(name) ?? route
         case .tour(let name, _, _, _, _, _, _, _, _, _, _, _, _): return filled(name) ?? tour
+        case .live(let begins, _, _): return begins ? LiveTexts.title : LiveTexts.ended
         case .unknown: return attachment
         }
     }
@@ -110,7 +114,7 @@ extension MessageTexts {
     /// the sport and the numbers; what is zero or not known is left out.
     static func facts(_ a: AttachmentInfo) -> String {
         switch a {
-        case .image:
+        case .image, .live:
             return ""
         case .point(let lat, let lon, _, let address):
             // Five decimals are about a metre.
@@ -142,6 +146,7 @@ extension MessageTexts {
         case .point: return (fromMe ? "Dein Punkt: " : "Punkt von \(from): ") + title(a)
         case .route: return (fromMe ? "Deine Route: " : "Route von \(from): ") + title(a)
         case .tour: return (fromMe ? "Deine Tour: " : "Tour von \(from): ") + title(a)
+        case .live: return title(a)
         case .unknown: return attachment
         }
     }
@@ -188,7 +193,7 @@ extension MessageTexts {
         case .route, .tour:
             let files = message.filesWaiting == 1 ? "1 Datei" : "\(message.filesWaiting) Dateien"
             return "Noch \(files) zu übertragen" + (waitsForWifi ? " – geht im WLAN weiter" : "")
-        case .point, .unknown, nil:
+        case .point, .live, .unknown, nil:
             return nil
         }
     }

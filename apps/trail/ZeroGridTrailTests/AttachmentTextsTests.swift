@@ -79,6 +79,16 @@ final class AttachmentTextsTests: XCTestCase {
         XCTAssertEqual(MessageTexts.facts(.unknown), "Diese Version von Trail kann ihn nicht zeigen.")
     }
 
+    /// It is a line in the conversation, see `LiveTexts.note`; there is nothing to load or to count.
+    func testALivePosition() {
+        let begins = AttachmentInfo.live(begins: true, untilMs: 1, running: true)
+        XCTAssertEqual(MessageTexts.title(begins), "Live-Standort")
+        XCTAssertEqual(MessageTexts.title(.live(begins: false, untilMs: nil, running: false)), "Live-Standort beendet")
+        XCTAssertEqual(MessageTexts.facts(begins), "")
+        XCTAssertEqual(MessageTexts.previewTitle(begins, name: "Anna", fromMe: false), "Live-Standort")
+        XCTAssertNil(MessageTexts.uploading(message(begins, waiting: 1), waitsForWifi: false))
+    }
+
     func testFileState() {
         XCTAssertNil(MessageTexts.fileState("here", image: true))
         XCTAssertNil(MessageTexts.fileState("here", image: false))

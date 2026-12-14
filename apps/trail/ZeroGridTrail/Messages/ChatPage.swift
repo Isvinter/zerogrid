@@ -524,18 +524,46 @@ private struct ChatThread: View {
     @ViewBuilder private func dayView(_ day: NumberedDay) -> some View {
         ChatDayLabel(label: day.label)
         ForEach(day.entries) { entry in
-            MessageBubble(
-                message: entry.message,
-                number: entry.number,
-                time: MessageTexts.time(entry.message.sentAtMs, calendar: .current),
-                name: messages.name(of: peer),
-                wished: messages.wishes[entry.message.id] != nil,
-                waitsForWifi: waitsForWifi && !asked.contains(entry.message.id),
-                actions: actions,
-                retry: { retry(entry.message.id) },
-                remove: { remove(entry.message.id) },
-                askDelete: { askDelete(entry.message.id) })
+            if let note = LiveTexts.note(entry.message, name: messages.name(of: peer), calendar: .current) {
+                ChatNote(text: note, number: entry.number, askDelete: { askDelete(entry.message.id) })
+            } else {
+                MessageBubble(
+                    message: entry.message,
+                    number: entry.number,
+                    time: MessageTexts.time(entry.message.sentAtMs, calendar: .current),
+                    name: messages.name(of: peer),
+                    wished: messages.wishes[entry.message.id] != nil,
+                    waitsForWifi: waitsForWifi && !asked.contains(entry.message.id),
+                    actions: actions,
+                    retry: { retry(entry.message.id) },
+                    remove: { remove(entry.message.id) },
+                    askDelete: { askDelete(entry.message.id) })
+            }
         }
+    }
+}
+
+/// That a live position begins or ends: a quiet line in the middle, no bubble.
+private struct ChatNote: View {
+    let text: String
+    let number: Int
+    let askDelete: () -> Void
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(ZG.Color.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, ZG.Space.s1)
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button(role: .destructive, action: askDelete) {
+                    Label(MessageTexts.delete, systemImage: "trash")
+                }
+            }
+            .accessibilityIdentifier("message-live-\(number)")
     }
 }
 

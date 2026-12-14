@@ -43,14 +43,14 @@ struct AttachmentCard {
     private(set) var states: [State] = []
     private(set) var buttons: [Button] = []
 
-    /// Nil for text alone and for a picture. `wished`: it was asked for and waits for its
+    /// Nil for text alone, for a picture and for a live position, which is a line of its own. `wished`: it was asked for and waits for its
     /// file. `waitsForWifi`: photos and notes are not fetched over this network.
     init?(_ message: MessageInfo, wished: Bool, waitsForWifi: Bool) {
         guard let attachment = message.attachment else { return nil }
         title = MessageTexts.title(attachment)
         facts = MessageTexts.facts(attachment)
         switch attachment {
-        case .image:
+        case .image, .live:
             return nil
         case .unknown:
             break
@@ -86,7 +86,7 @@ struct AttachmentCard {
         case .point: return routeHere
         case .route(_, _, _, _, _, let taken): return message.fromMe ? nil : takeOrReveal(taken)
         case .tour(_, _, _, _, _, _, _, _, _, _, _, _, let taken): return message.fromMe ? nil : takeOrReveal(taken)
-        case .image, .unknown, nil: return nil
+        case .image, .live, .unknown, nil: return nil
         }
     }
 

@@ -68,6 +68,15 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertEqual(titles(card), [])
     }
 
+    /// A line in the conversation says it, without a button.
+    func testALivePositionHasNoCard() {
+        for begins in [true, false] {
+            let live = message(.live(begins: begins, untilMs: nil, running: begins))
+            XCTAssertNil(AttachmentCard(live, wished: false, waitsForWifi: false))
+            XCTAssertNil(AttachmentCard.mapButton(live))
+        }
+    }
+
     /// What can be fetched or is on its way can be asked for; what is not at the server cannot.
     func testButtonsAreLockedWhereNothingCanCome() throws {
         for file in ["here", "loading", "not_fetched", "failed"] {

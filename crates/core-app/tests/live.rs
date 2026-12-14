@@ -473,6 +473,8 @@ fn starting_and_stopping_write_messages() {
     assert!(phone.heard.ended(LiveEnd::Stopped));
     let messages = kims_messages(&world, &kim, &phone.app);
     assert_eq!(lives(&messages), [(true, false), (false, false)]);
+    let chats = kim.one.chats().unwrap();
+    assert_eq!(chats[0].last_attachment.as_deref(), Some("live_end"));
 
     // Nothing runs: nothing more is written or told.
     phone.app.live_stop().unwrap();

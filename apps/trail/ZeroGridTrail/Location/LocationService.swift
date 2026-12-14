@@ -2,11 +2,13 @@ import CoreLocation
 import Foundation
 
 /// Who needs the GPS. It runs while anyone does; in the background only for
-/// a recording or the guidance.
+/// a recording, the guidance or the live position.
 enum LocationDemand: Hashable {
     case map, recording, guidance
     /// "Mein Standort" in a conversation, until its map knows the position.
     case place
+    /// The own live position, while it is sent.
+    case live
 }
 
 /// How the GPS is set: "Standard", or coarser during a rest to save battery.
@@ -21,6 +23,9 @@ struct LocationProfile: Equatable {
     static let restStrong = LocationProfile(accuracy: kCLLocationAccuracyHundredMeters, distanceFilter: 25)
     /// During a rest, "Mäßig".
     static let restModerate = LocationProfile(accuracy: kCLLocationAccuracyNearestTenMeters, distanceFilter: 15)
+    /// For the live position: good enough to find somebody, and also while standing still.
+    static let live = LocationProfile(
+        accuracy: kCLLocationAccuracyNearestTenMeters, distanceFilter: kCLDistanceFilterNone)
 }
 
 /// Told about positions and permission changes by a `LocationManaging`.
@@ -101,8 +106,8 @@ final class SystemLocationManager: NSObject, LocationManaging, @preconcurrency C
     }
 }
 
-/// The one GPS of the app, shared by the map, the recording and the
-/// guidance. Every position goes to the core (`handleFix`); the map shows
+/// The one GPS of the app, shared by the map, the recording, the guidance
+/// and the live position. Every position goes to the core (`handleFix`); the map shows
 /// `last`. Asks for the permission when first needed.
 @MainActor
 final class LocationService: NSObject, ObservableObject, LocationSink {
@@ -112,7 +117,7 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
     @Published private(set) var running = false
     /// The last position could not be found (no fix, or the permission is gone).
     @Published private(set) var failure: Error?
-    /// A recording or the guidance needs the GPS, but the permission is refused.
+    /// A recording, the guidance or the live position needs the GPS, but the permission is refused.
     @Published private(set) var blocked = false
 
     /// "bike", "longboard", "mtb", "hike", "ski_tour" or "other" while recording; empty otherwise.
@@ -120,7 +125,8 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
         didSet { manager.activityType = Self.activityType(for: activity) }
     }
     let profile: LocationProfile
-    /// Set during a rest: holds instead of `profile`, but never while guiding or looking for "Mein Standort".
+    /// Set during a rest: holds instead of `profile`, but never while guiding, looking for
+    /// "Mein Standort" or sending the live position.
     var restProfile: LocationProfile? {
         didSet { applyProfile() }
     }
@@ -175,11 +181,18 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
         update()
     }
 
+    /// Asks for the permission if nobody was asked yet; the answer comes by `authorization`.
+    func askPermission() {
+        if authorization == .notDetermined { manager.requestWhenInUseAuthorization() }
+    }
+
     /// The profile in force: the guidance needs the best fixes, and "Mein Standort" a fresh
-    /// one, which the filter of a rest would keep back until one walks on.
+    /// one, which the filter of a rest would keep back until one walks on. So it would those
+    /// of the live position, which saves battery in its own way when nothing else runs.
     var currentProfile: LocationProfile {
-        guard let restProfile, !demands.contains(.guidance), !demands.contains(.place) else { return profile }
-        return restProfile
+        if demands.contains(.guidance) || demands.contains(.place) { return profile }
+        if demands.contains(.live) && (restProfile != nil || demands.count == 1) { return .live }
+        return restProfile ?? profile
     }
 
     private func applyProfile() {
@@ -191,9 +204,9 @@ final class LocationService: NSObject, ObservableObject, LocationSink {
     /// Starts or stops the GPS and sets the background mode after the demands.
     private func update() {
         applyProfile()
-        blocked = (demands.contains(.recording) || demands.contains(.guidance))
-            && (authorization == .denied || authorization == .restricted)
-        let background = demands.contains(.recording) || demands.contains(.guidance)
+        // These go on while the screen is locked.
+        let background = !demands.isDisjoint(with: [.recording, .guidance, .live])
+        blocked = background && (authorization == .denied || authorization == .restricted)
         // Before starting: a recording begun in the foreground goes on when the screen locks.
         if manager.allowsBackgroundLocationUpdates != background {
             manager.allowsBackgroundLocationUpdates = background

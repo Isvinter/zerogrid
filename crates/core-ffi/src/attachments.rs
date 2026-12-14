@@ -1,5 +1,6 @@
 //! What messages carry along, for the apps: pictures, places, saved routes
-//! and tours, and looking at and taking over what others sent.
+//! and tours, and that a live position begins or ends; and looking at and
+//! taking over what others sent.
 //!
 //! Field for field the views of `core_app::attachments` and
 //! `core_app::takeover`: ids as text, words (`here`, `waiting`, `loading`,
@@ -59,6 +60,15 @@ pub enum AttachmentInfo {
         file: String,
         /// The own tour made from it, if it lives here.
         taken: Option<String>,
+    },
+    /// The sender began to send the own live position, or no longer does.
+    Live {
+        begins: bool,
+        /// When it ends by itself; `None` until it is stopped, and for an end.
+        until_ms: Option<i64>,
+        /// Whether the one that begins here goes on, as far as the messages
+        /// of the conversation say.
+        running: bool,
     },
     /// Of a newer version.
     Unknown,
@@ -195,8 +205,16 @@ impl From<AttachmentView> for AttachmentInfo {
                 file: file_name(file),
                 taken: taken.map(|id| id.to_string()),
             },
-            // Shown as one of a newer version until Trail knows the live position.
-            AttachmentView::Live { .. } | AttachmentView::Unknown => AttachmentInfo::Unknown,
+            AttachmentView::Live {
+                begins,
+                until_ms,
+                running,
+            } => AttachmentInfo::Live {
+                begins,
+                until_ms,
+                running,
+            },
+            AttachmentView::Unknown => AttachmentInfo::Unknown,
         }
     }
 }

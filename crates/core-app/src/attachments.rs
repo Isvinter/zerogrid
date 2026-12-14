@@ -554,6 +554,15 @@ pub(crate) fn kind_of(attachment_json: &str) -> String {
     kind.to_owned()
 }
 
+/// What the list of conversations calls a stored attachment: its type, but
+/// `live_end` for the message that a live position is over.
+pub(crate) fn preview_of(attachment_json: &str) -> String {
+    match serde_json::from_str::<Attachment>(attachment_json) {
+        Ok(Attachment::Live { begins: false, .. }) => "live_end".to_owned(),
+        _ => kind_of(attachment_json),
+    }
+}
+
 /// `on_disk`: the contents in the folder of the account. A row may name a
 /// file that is gone from there: it is fetched when asked, and one that
 /// never reached the server can no longer be sent.

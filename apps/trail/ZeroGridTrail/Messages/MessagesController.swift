@@ -559,7 +559,7 @@ final class MessagesController: ObservableObject {
         case .route(_, _, _, _, let file, _): return file
         case .tour(_, _, _, _, _, _, _, _, _, _, _, let file, _): return file
         case .point: return wish == .look ? "here" : nil
-        case .image, .unknown, nil: return nil
+        case .image, .live, .unknown, nil: return nil
         }
     }
 

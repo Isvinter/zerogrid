@@ -27,6 +27,8 @@ impl CoreListener for PackWatch {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
     fn on_messages_changed(&self) {}
+    fn on_live(&self, _status: Option<outdoor_core::LiveInfo>, _ended: String) {}
+    fn on_live_positions(&self) {}
 }
 
 fn base(name: &str) -> PathBuf {

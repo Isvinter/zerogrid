@@ -31,6 +31,8 @@ impl CoreListener for Collect {
     fn on_routes_changed(&self, _routes: Vec<String>) {}
     fn on_pack_changed(&self) {}
     fn on_messages_changed(&self) {}
+    fn on_live(&self, _status: Option<outdoor_core::LiveInfo>, _ended: String) {}
+    fn on_live_positions(&self) {}
 }
 
 struct Quiet;

@@ -221,6 +221,8 @@ mod tests {
         fn on_routes_changed(&self, _routes: Vec<String>) {}
         fn on_pack_changed(&self) {}
         fn on_messages_changed(&self) {}
+        fn on_live(&self, _status: Option<crate::LiveInfo>, _ended: String) {}
+        fn on_live_positions(&self) {}
     }
 
     fn rocket() -> RouteFrom {
