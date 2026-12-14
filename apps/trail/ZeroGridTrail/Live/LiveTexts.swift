@@ -137,6 +137,9 @@ enum LiveTexts {
 
     // MARK: - Ends and errors
 
+    /// It ended with a start that was called off.
+    static let stopped = "Dein Live-Standort ist beendet."
+
     /// What to say when it ended by itself, by the word of the core; nil if one
     /// asked for it or signed out.
     static func end(_ word: String) -> String? {

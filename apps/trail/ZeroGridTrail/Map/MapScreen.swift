@@ -415,8 +415,10 @@ private struct SelfTestStatus: View {
             parts.append("waypoint_xy=\(controller.screenPoints(of: waypoints))")
             parts.append(String(format: "start=%.5f,%.5f", first.latitude, first.longitude))
         }
-        let people = controller.live.coordinates
-        if !people.isEmpty { parts.append("people_xy=\(controller.screenPoints(of: people))") }
+        // Only of the stand-in: where somebody really is belongs in no status and on no console.
+        if start.options.liveFakes {
+            parts.append("people_xy=\(controller.screenPoints(of: controller.live.coordinates))")
+        }
         if !start.options.project.isEmpty {
             let places = start.options.project.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
             parts.append("project=\(controller.screenPoints(of: places))")

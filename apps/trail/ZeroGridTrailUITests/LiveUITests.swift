@@ -32,25 +32,24 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["live-go"].waitForNonExistence(timeout: 5), "the sheet closed")
         XCTAssertTrue(app.staticTexts["Du sendest deinen Standort an Kim"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["messages-live"].exists)
-        XCTAssertEqual(app.buttons["live-stop"].firstMatch.label, "Live-Standort beenden")
+        XCTAssertEqual(app.liveStop("in the list").label, "Live-Standort beenden")
         app.openKim()
-        XCTAssertTrue(app.liveBar.isHittable, "in a conversation")
+        app.liveStop("in a conversation")
         app.messagesBack()
 
         // Over the map, and in the sheet that covers it.
         app.buttons["messages-done"].tap()
         XCTAssertTrue(app.buttons["messages-done"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["live-stop"].firstMatch.isHittable, "over the map")
+        app.liveStop("over the map")
         app.raiseSheet(to: .full)
-        XCTAssertTrue(app.buttons["live-stop"].firstMatch.isHittable, "in the sheet")
+        app.liveStop("in the sheet")
         app.openStatistics()
-        XCTAssertTrue(app.buttons["live-stop"].firstMatch.waitForExistence(timeout: 5), "in the statistics")
-        XCTAssertTrue(app.buttons["live-stop"].firstMatch.isHittable)
+        app.liveStop("in the statistics")
         app.buttons["stats-done"].tap()
         XCTAssertTrue(app.buttons["stats-done"].waitForNonExistence(timeout: 5))
 
         // Ends at once, without a question.
-        app.buttons["live-stop"].firstMatch.tap()
+        app.liveStop("in the sheet again").tap()
         XCTAssertTrue(app.liveBar.waitForNonExistence(timeout: 5))
         app.lowerSheet()
         XCTAssertFalse(app.liveBar.exists)
@@ -127,7 +126,21 @@ final class LiveUITests: XCTestCase {
 }
 
 private extension XCUIApplication {
+    /// Any bar, to tell whether one is there at all.
     var liveBar: XCUIElement { descendants(matching: .any)["live-bar"].firstMatch }
+
+    /// "Beenden" of the page in front: that of a page or the map below it cannot be hit.
+    @discardableResult
+    func liveStop(_ place: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let all = buttons.matching(identifier: "live-stop")
+        let end = Date().addingTimeInterval(5)
+        repeat {
+            if let front = all.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return front }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < end
+        XCTFail("no \"Beenden\" that can be hit \(place)", file: file, line: line)
+        return all.firstMatch
+    }
 
     /// From the list into the conversation with Kim.
     func openKim(file: StaticString = #filePath, line: UInt = #line) {

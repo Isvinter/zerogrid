@@ -32,6 +32,8 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
     private var dots: [LatLon] = []
     /// What is to be seen, as a whole.
     private var area: MapArea?
+    /// How much the bar of the live position takes, with the space below it; 0 without it.
+    private var bar: CGFloat = 0
     /// The user moved the map: it is not fitted any more.
     private var moved = false
     /// The own position the map went to.
@@ -120,6 +122,14 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
         area = MapArea(around: places)
     }
 
+    /// The bar of the live position came, went or changed its height.
+    func setBar(_ height: CGFloat) {
+        let room = height > 0 ? height + ZG.Space.s2 : 0
+        guard room != bar else { return }
+        bar = room
+        fit()
+    }
+
     /// Shows all of it clear of the panels, again when the iPhone was turned, until the
     /// user moves the map.
     private func fit() {
@@ -127,7 +137,7 @@ final class MessageMap: NSObject, ObservableObject, @preconcurrency MLNMapViewDe
         let safe = view.safeAreaInsets
         let margins = MapMargins.clear(
             of: MapMargins(top: safe.top, left: safe.left, bottom: safe.bottom, right: safe.right),
-            low: view.traitCollection.verticalSizeClass == .compact)
+            low: view.traitCollection.verticalSizeClass == .compact, bar: bar)
         let bounds = MLNCoordinateBounds(
             sw: CLLocationCoordinate2D(latitude: area.south, longitude: area.west),
             ne: CLLocationCoordinate2D(latitude: area.north, longitude: area.east))
@@ -411,6 +421,10 @@ struct MessageMapPage: View {
     /// An iPhone on its side.
     private var low: Bool { heightClass == .compact }
 
+    /// The keyboard leaves about 170 points there: room for the bar of the live position and
+    /// for one row with the field and "Senden".
+    private var tight: Bool { low && typing }
+
     /// A point is being sent: the page stays until that ended.
     private var locked: Bool {
         guard case .choose = mode else { return false }
@@ -433,13 +447,25 @@ struct MessageMapPage: View {
 
     private var panels: some View {
         VStack(spacing: ZG.Space.s2) {
-            // On its side the keyboard leaves room only for the field.
-            if !(low && typing) { top }
-            LiveStrip()
-            hints
+            if !tight { top }
+            bar
+            if !tight { hints }
             Spacer(minLength: 0)
             bottom
         }
+        .dynamicTypeSize(...(tight ? DynamicTypeSize.large : .accessibility5))
+    }
+
+    /// The bar of the own live position; what is looked at keeps clear of it.
+    private var bar: some View {
+        LiveStrip()
+            .background(GeometryReader { geometry in
+                let height = geometry.size.height
+                Color.clear
+                    .onAppear { map.setBar(height) }
+                    .onChange(of: height) { map.setBar($0) }
+                    .onDisappear { map.setBar(0) }
+            })
     }
 
     // MARK: Above
@@ -544,11 +570,17 @@ struct MessageMapPage: View {
     }
 
     private var chooser: some View {
-        VStack(alignment: .leading, spacing: ZG.Space.s2) {
-            Text(MessageTexts.pointName)
-                .font(.footnote)
-                .foregroundStyle(ZG.Color.muted)
-                .accessibilityHidden(true)
+        // The same field in both: another one would lose the keyboard.
+        let layout = tight
+            ? AnyLayout(HStackLayout(spacing: ZG.Space.s2))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: ZG.Space.s2))
+        return layout {
+            if !tight {
+                Text(MessageTexts.pointName)
+                    .font(.footnote)
+                    .foregroundStyle(ZG.Color.muted)
+                    .accessibilityHidden(true)
+            }
             TextField(
                 MessageTexts.pointName,
                 text: Binding(get: { map.choice.name }, set: { map.type($0) }))
@@ -559,7 +591,7 @@ struct MessageMapPage: View {
                 .background(ZG.Color.surface, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(ZG.Color.line, lineWidth: 1))
                 .accessibilityIdentifier("point-name")
-            TextGoesAlong(text: text)
+            if !tight { TextGoesAlong(text: text) }
             SendButton(
                 sending: messages.attaching, enabled: true, identifier: "point-send", send: sendPoint)
         }

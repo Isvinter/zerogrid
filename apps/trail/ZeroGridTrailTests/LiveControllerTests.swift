@@ -315,6 +315,35 @@ final class LiveControllerTests: XCTestCase {
         XCTAssertFalse(controller.starting, "nobody to send it to")
     }
 
+    /// "Abbrechen" ends also what ran before, and says so; nothing to say if nothing ran.
+    func testACalledOffStartTellsThatTheOldOneEnded() async {
+        let controller = await sending()
+        controller.cancelStart()
+        XCTAssertNotNil(controller.status, "nothing starts: what runs stays")
+        let held = core.hold("start")
+        controller.start(to: ["sam"], lasting: .hour)
+        await wait("asked") { self.core.count("start ") == 2 }
+        controller.cancelStart()
+        XCTAssertNil(controller.status)
+        XCTAssertFalse(controller.starting)
+        XCTAssertFalse(live)
+        XCTAssertEqual(controller.message, "Dein Live-Standort ist beendet.")
+        core.release(held)
+        await settle()
+        XCTAssertNil(controller.status)
+        XCTAssertEqual(controller.message, "Dein Live-Standort ist beendet.")
+        XCTAssertEqual(controller.begun, 1)
+
+        let again = core.hold("start")
+        controller.start(to: ["sam"], lasting: .hour)
+        XCTAssertNil(controller.message)
+        controller.cancelStart()
+        XCTAssertNil(controller.message)
+        core.release(again)
+        await settle()
+        XCTAssertNil(controller.status)
+    }
+
     func testStopReleasesTheGPSAtOnce() async {
         let controller = await sending()
         let held = core.hold("stop")

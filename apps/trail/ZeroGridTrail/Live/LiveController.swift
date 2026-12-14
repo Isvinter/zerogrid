@@ -219,6 +219,15 @@ final class LiveController: ObservableObject {
         }
     }
 
+    /// "Abbrechen" while one starts: rather nothing is sent. What was sent before it, which
+    /// it may have replaced already, ends with it; that was not asked for, so it is said.
+    func cancelStart() {
+        guard starting else { return }
+        let ran = status != nil
+        stop()
+        if ran { message = LiveTexts.stopped }
+    }
+
     /// No start is wanted any more.
     private func callOff() {
         waiting = nil

@@ -516,14 +516,16 @@ struct MapMargins {
         CGPoint(x: (size.width - left + right) / 2, y: (size.height - top + bottom) / 2)
     }
 
-    /// What is shown keeps clear of the panels; `safe`: the safe area.
-    static func clear(of safe: MapMargins, low: Bool) -> MapMargins {
+    /// What is shown keeps clear of the panels; `safe`: the safe area, `bar`: how much the bar
+    /// of the live position takes under the title; on a low screen it stands beside the map.
+    static func clear(of safe: MapMargins, low: Bool, bar: CGFloat = 0) -> MapMargins {
         if low {
             return MapMargins(
                 top: safe.top + 30, left: safe.left + lowPanelWidth + 40, bottom: safe.bottom + 30,
                 right: safe.right + 30)
         }
-        return MapMargins(top: safe.top + 180, left: safe.left + 40, bottom: safe.bottom + 110, right: safe.right + 40)
+        return MapMargins(
+            top: safe.top + 180 + bar, left: safe.left + 40, bottom: safe.bottom + 110, right: safe.right + 40)
     }
 }
 

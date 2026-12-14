@@ -446,9 +446,8 @@ struct LiveStartSheet: View {
         }
     }
 
-    /// Called off while it starts, nothing may go out: rather nothing is sent any more.
     private func cancel() {
-        if live.starting { live.stop() }
+        live.cancelStart()
         close()
     }
 }

@@ -460,6 +460,17 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertLessThan(low.top + low.bottom, 150)
     }
 
+    /// The bar of the live position stands under the title; on a low screen beside the map.
+    func testTheBarTakesRoomOnlyWhereItLiesOverTheMap() {
+        let safe = MapMargins(top: 59, left: 0, bottom: 34, right: 0)
+        let without = MapMargins.clear(of: safe, low: false)
+        let with = MapMargins.clear(of: safe, low: false, bar: 54)
+        XCTAssertEqual(with.top, without.top + 54)
+        XCTAssertEqual([with.left, with.bottom, with.right], [without.left, without.bottom, without.right])
+        XCTAssertEqual(
+            MapMargins.clear(of: safe, low: true, bar: 54).top, MapMargins.clear(of: safe, low: true).top)
+    }
+
     /// Shown in the middle of the view, then under the middle of what the panels leave free.
     func testWhatIsShownMovesToTheFreePart() {
         let size = CGSize(width: 400, height: 800)

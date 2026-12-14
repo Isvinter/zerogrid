@@ -327,9 +327,11 @@ private struct RootView: View {
             // The conversations and the count on the way in.
             messages.refresh()
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
-            // change to `.active` may have come before the map screen was there to see it.
-            location.mapOnScreen = scenePhase != .background
-            if scenePhase != .background {
+            // change to `.active` may have come before the map screen was there to see it. The
+            // `scenePhase` of this view may be that of when `start` began.
+            let onScreen = UIApplication.shared.applicationState != .background
+            location.mapOnScreen = onScreen
+            if onScreen {
                 sync.enteredForeground()
                 map.setMapVisible(true)
                 trip.setVisible(true)
