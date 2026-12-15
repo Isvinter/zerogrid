@@ -83,11 +83,12 @@ startet der Server nicht und nennt den Grund ohne den Schlüssel. Ist er da, mel
 in `data` und damit nicht in der täglichen Sicherung.
 
 **Geräte.** Trail meldet mit seinem Kontozugang sein Geräte-Kennzeichen, die Umgebung bei Apple
-(Test oder Produktion) und einen Vorschau-Schlüssel, den Trail selbst auswürfelt (32 Byte). Der Server
+(Test oder Produktion), seine App-Kennung und einen Vorschau-Schlüssel, den Trail selbst auswürfelt (32 Byte). Der Server
 speichert davon nur den Hash, wie bei den Geräteschlüsseln. Je Gerät gibt es höchstens eine Meldung, eine neue
 ersetzt sie. Meldet ein anderes Gerät dasselbe Kennzeichen, verliert das frühere seines. Trail kann
 die Meldung zurücknehmen; wird das Gerät abgemeldet oder entfernt, geht sie mit. Nur Geräte mit
-`app = trail` dürfen sich melden.
+`app = trail` dürfen sich melden. Passt die App-Kennung nicht zu `topic`, lehnt der Server die
+Meldung mit einem eigenen Grund ab.
 
 **Wann geweckt wird.** Wenn eine Nachricht neu in das Konto eines **anderen** Mitglieds gelegt wurde,
 also auch beim Beginn und vorzeitigen Ende eines Live-Standorts. Nicht bei wiederholter Sendung,
@@ -105,7 +106,8 @@ gehört. Mit Vorschau-Schlüssel und Zufallszahl bekommt die Erweiterung: Kennun
 Absenders, Kennung des Gesprächs, den Text (höchstens 500 Zeichen) und die Art des Anhangs. Keine
 Koordinaten, keine Namen von Touren oder Orten. Falscher Schlüssel, fremde oder abgelaufene Zahl, gelöschte
 Nachricht und gesperrtes Konto geben alle dieselbe Antwort „nicht gefunden“. Der Vorschau-Schlüssel
-öffnet keine andere Adresse des Servers.
+öffnet keine andere Adresse des Servers. Er steht nie in der Adresszeile, denn die schreibt der
+Server ins Log.
 
 **Wenn Apple nicht annimmt.** Kennzeichen ungültig oder abgemeldet: die Meldung des Geräts löschen.
 Überlastet oder nicht erreichbar: wenige Wiederholungen mit wachsendem Abstand über etwa 5 Minuten, dann
@@ -123,8 +125,8 @@ erteilt, meldet sich Trail ohne Frage. Danach frischt Trail die Meldung bei jede
 **Schalter.** Auf der Seite „Konto“, unter „Bilder in voller Auflösung senden“: „Mitteilungen bei
 neuen Nachrichten“, je Gerät, voreingestellt an. Darunter ein Satz: „Apple erfährt nur, dass und wann eine Nachricht kam.“ Aus
 nimmt die Meldung am Server zurück. Hat iOS die Erlaubnis nicht, steht dort stattdessen „In den
-iPhone-Einstellungen ausgeschaltet“ mit einem Knopf dorthin. Kennt der Server keinen Weckruf, fehlt
-die Zeile.
+iPhone-Einstellungen ausgeschaltet“ mit einem Knopf dorthin. Kennt der Server keinen Weckruf
+oder passt die App-Kennung nicht, fehlt die Zeile, und Trail fragt nicht nach der Erlaubnis.
 
 **Mitteilung.**
 
@@ -148,9 +150,14 @@ Kontoschlüssel noch Datenbank.
 
 **Antippen** öffnet das Gespräch, bei „Neue Nachricht“ die Liste. Das gilt auch, wenn Trail dabei
 erst startet. Das Abholen beginnt sofort; bis dahin zeigt das Gespräch den bisherigen Stand.
+Ist in Trail gerade eine andere Seite offen, geht nie eine Eingabe verloren: Seiten, die nur etwas
+zeigen, schließen sich; bei Seiten mit Eingaben, Kamera oder laufender Sprachnotiz öffnet sich das
+Gespräch, sobald man sie schließt. Aus einem anderen Gespräch wird gewechselt, sein Entwurf bleibt;
+liegen dort Bilder zum Senden bereit, wartet auch das.
 
-**Trail vorn.** Dann erscheint keine Mitteilung und kein Ton, denn es gibt schon den Hinweis
-in der App.
+**Trail vorn.** Keine Mitteilung, wenn das Gespräch gerade offen ist oder der Hinweis in der App zu
+sehen sein kann (Karte und Blatt). Verdeckt eine andere Seite den Hinweis (Statistik, Packliste,
+Kamera, ein anderes Gespräch, …), zeigt iOS die Mitteilung als Banner, ohne Ton.
 
 **Aufräumen.** Ist ein Gespräch gelesen (auch in Base, sobald Trail das beim Abgleich erfährt),
 verschwinden seine Mitteilungen. „Neue Nachricht“-Mitteilungen verschwinden, sobald Trail vorn ist.
@@ -167,7 +174,12 @@ erkennt das selbst und meldet es mit.
 
 - Ein Freund mit eigenem Entwicklerkonto, der Trail selbst baut, bekommt keinen Weckruf: Sein Trail
   hat eine andere Kennung, und der Schlüssel gilt nur für die eigene. Er bräuchte Trail über
-  TestFlight vom Nutzer. Alles andere geht.
+  TestFlight vom Nutzer. Alles andere geht. Das setzt ein bezahltes Entwicklerkonto voraus: Mit einem
+  kostenlosen lässt sich eine App mit Weckruf nach heutigem Wissen nicht signieren; er müsste die
+  Berechtigung in `project.yml` herausnehmen. Eine eigene Bauvariante dafür gibt es nicht.
+- Geprüft wird nur Apples Testumgebung, denn Trail kommt aus Xcode aufs iPhone. Die Produktion ist
+  eingebaut, gilt aber bis zum ersten TestFlight-Build als ungeprüft. Es gibt einen Schlüssel für
+  beide; dass er für beide und für Trails Kennung gilt, prüft das Ausrollen des Servers.
 - War das iPhone lange aus, stellt Apple womöglich nur die letzte Mitteilung zu. Beim Öffnen sind alle
   Nachrichten da.
 - Ein älteres Trail am neuen Server und ein neues Trail am alten Server laufen wie bisher.
@@ -203,6 +215,7 @@ Mac. Ein Branch, ein PR, gemerged erst nach dem Gerätetest.
 3. Ein Schalter auf der Seite „Konto“, bei dem für die Bilder, voreingestellt an.
 4. Keine Zahl am App-Symbol.
 5. Auch Beginn und vorzeitiges Ende eines Live-Standorts wecken.
-6. Liegt Trail vorn, kommt keine Mitteilung.
+6. Liegt Trail vorn, kommt nur dann ein Banner (ohne Ton), wenn eine andere Seite den Hinweis
+   verdeckt. Antippen verwirft nie eine Eingabe.
 7. Höchstens 15 s wartet die Mitteilung auf den Text.
 8. Weckrufe gelten 7 Tage.
