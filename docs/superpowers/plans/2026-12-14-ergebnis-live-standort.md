@@ -181,7 +181,10 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 17. **App wegwischen und wieder öffnen.**
     - Ergebnis, erster Teil: **bestanden.** Beim Senden (bis 11:24) weggewischt: Ortungszeichen aus.
       Wieder geöffnet: Leiste von selbst da, bei `kim` um 10:29 „gerade eben, bis 11:24“.
-    - Zweiter Teil (erst nach Ablauf öffnen): folgt.
+    - Ergebnis, zweiter Teil: **bestanden.** „1 Stunde“ an `kim` (17:53), gleich weggewischt, erst
+      um etwa 19:00 wieder geöffnet, nach dem Ende um 18:53: keine Leiste. Bei `kim` stand in der Liste
+      kein „Sendet den Live-Standort“ mehr; im Gespräch nur „Stephan: Live-Standort gestartet · 17:53,
+      bis 18:53“, ohne „Auf Karte“.
 18. **Server neu starten.**
     - Ergebnis: **bestanden.** iPhone sendete (bis 11:24), `kim` sendete (10:30, City Run). Server um
       etwa 10:32 neu gestartet. Bei `kim` stand um 10:32:36 „Live-Standort, Noch keine Position“
@@ -298,3 +301,7 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       offene Seite. Dasselbe mit offenem Blatt „Senden an …“ über einer Tour: Es schloss sich etwa eine
       Minute nach dem Abmelden, die Tour darunter blieb offen (sie liegt auf dem iPhone). Wieder
       angemeldet: kein Blatt, nichts von vorher.
+
+**Zum Schluss:** Am iPhone keine Leiste (nach Schritt 17). In allen vier Simulatoren (iPhone 17 und
+18 Pro als `kim`, 18 Pro Max und SE als `Test`) keine Leiste und kein „Du sendest …“. Offen bleibt
+nur VoiceOver aus Schritt 28.
