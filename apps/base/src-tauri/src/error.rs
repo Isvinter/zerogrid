@@ -133,6 +133,7 @@ fn sync_code(e: &SyncError) -> &'static str {
         | SyncError::LocalFile
         | SyncError::LiveEnded
         | SyncError::NoRecipient
+        | SyncError::WrongTopic
         | SyncError::DeviceFull => "server_error",
     }
 }

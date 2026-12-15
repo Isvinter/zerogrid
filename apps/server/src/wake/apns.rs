@@ -166,6 +166,11 @@ impl Apns {
         })
     }
 
+    /// The app id Apple delivers to.
+    pub(crate) fn topic(&self) -> &str {
+        &self.topic
+    }
+
     /// Asks Apple to show „Neue Nachricht“ on `device`, with `wake` for the
     /// app to fetch the preview with. Never fails: every outcome is a `Sent`.
     pub(crate) async fn send(&self, device: &Target, wake: &str, now_s: i64) -> Sent {

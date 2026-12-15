@@ -126,6 +126,26 @@ CREATE TABLE deliveries (
     PRIMARY KEY (sender, sha256, recipient)
 ) STRICT;
 ",
+    // 5: waking phones through Apple. `push_devices` are the devices that
+    // want to be woken, with the hash of the key they fetch a preview with;
+    // `wakes` say which random number stands for which message of an account.
+    "
+CREATE TABLE push_devices (
+    device_id BLOB PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    apns_token TEXT NOT NULL,
+    sandbox INTEGER NOT NULL,
+    preview_hash BLOB NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    UNIQUE (apns_token, sandbox)
+) STRICT;
+CREATE TABLE wakes (
+    id BLOB PRIMARY KEY,
+    user_id BLOB NOT NULL REFERENCES users(id),
+    item_id BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX wakes_by_age ON wakes(created_at);
+",
 ];
 
 /// The schema version this program writes.
@@ -212,7 +232,7 @@ mod tests {
     }
 
     const OLD_TABLES: [&str; 4] = ["users", "invites", "device_codes", "devices"];
-    const NEW_TABLES: [&str; 9] = [
+    const NEW_TABLES: [&str; 11] = [
         "items",
         "sync_seq",
         "item_files",
@@ -222,6 +242,8 @@ mod tests {
         "chat_members",
         "chat_messages",
         "deliveries",
+        "push_devices",
+        "wakes",
     ];
 
     #[test]
@@ -255,7 +277,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         let after: Vec<Vec<String>> = OLD_TABLES.iter().map(|t| rows(&conn, t)).collect();
         assert_eq!(after, before);
         for table in NEW_TABLES {
@@ -270,12 +292,12 @@ mod tests {
         drop(Db::open(&data).unwrap());
         {
             let conn = Connection::open(data.join("zerogrid.sqlite")).unwrap();
-            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.pragma_update(None, "user_version", 6).unwrap();
         }
         match Db::open(&data) {
             Err(DbError::TooNew {
-                found: 5,
-                supported: 4,
+                found: 6,
+                supported: 5,
             }) => {}
             Err(other) => panic!("wrong error: {other}"),
             Ok(_) => panic!("opened a newer database"),

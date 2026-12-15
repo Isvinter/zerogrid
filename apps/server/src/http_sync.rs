@@ -209,11 +209,16 @@ async fn push(
     let files = files_of(&app)?;
     let request: PushItems = json_body_up_to(&app, &headers, body, MAX_PUSH_BYTES).await?;
     let waiters = app.waiters.clone();
+    let wakes = app.wakes.clone();
     // Woken on the blocking thread: a client gone meanwhile drops this
     // handler, but not the push it began.
     let results = blocking(move || {
         let pushed = items.push(&caller, &request.items, now_ms())?;
         waiters.wake(pushed.touched);
+        // Only queued: Apple is asked by a task of its own.
+        if let Some(wakes) = wakes {
+            wakes.notify(pushed.messages);
+        }
         deliver(&files, &waiters, caller.user.id);
         Ok::<_, Failed>(pushed.outcomes)
     })

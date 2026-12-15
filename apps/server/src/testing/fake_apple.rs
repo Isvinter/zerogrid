@@ -51,6 +51,8 @@ pub enum FakeAnswer {
     Hang,
     /// A status whose body breaks off after its first bytes.
     BrokenBody(u16),
+    /// The other answer, after a pause.
+    Slow(std::time::Duration, Box<FakeAnswer>),
 }
 
 struct State {
@@ -216,6 +218,11 @@ async fn answer(
         state.requests.push(request);
         answer
     };
+    let mut answer = answer;
+    while let FakeAnswer::Slow(pause, then) = answer {
+        tokio::time::sleep(pause).await;
+        answer = *then;
+    }
     let full = |body: Vec<u8>| Either::Left(Full::new(Bytes::from(body)));
     let (status, body) = match answer {
         FakeAnswer::Status(status) => (status, full(Vec::new())),
@@ -227,7 +234,7 @@ async fn answer(
                     .into_bytes(),
             ),
         ),
-        FakeAnswer::Hang => std::future::pending().await,
+        FakeAnswer::Hang | FakeAnswer::Slow(..) => std::future::pending().await,
         FakeAnswer::BrokenBody(status) => (
             status,
             Either::Right(Broken {

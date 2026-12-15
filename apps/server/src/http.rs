@@ -41,7 +41,10 @@ use crate::library::{Library, LibraryError};
 use crate::limiter::Limiter;
 use crate::live::Live;
 use crate::waiters::Waiters;
-use crate::{http_accounts, http_live, http_sync};
+use crate::wake::Wakes;
+use crate::wake::apns::Apns;
+use crate::wake::store::WakeStore;
+use crate::{http_accounts, http_live, http_sync, http_wake};
 
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client has to send a request head, also while a connection idles.
@@ -83,13 +86,13 @@ pub async fn serve(
     let key = key_hash(&config.upload_key);
     // The key for Apple is loaded before the first connection, so that a
     // broken `[apple]` stops the start.
-    let (library, stores, _apns) = tokio::task::spawn_blocking(move || {
+    let (library, stores, apns) = tokio::task::spawn_blocking(move || {
         let apns = crate::wake::open(&config)?;
         Ok::<_, io::Error>((open_library(&config)?, open_data(&config)?, apns))
     })
     .await
     .map_err(io::Error::other)??;
-    let app = App::new(Arc::new(library), stores, key, Log::Stdout);
+    let app = App::new(Arc::new(library), stores, apns, key, Log::Stdout);
     run(app, Timeouts::default(), listener, shutdown).await
 }
 
@@ -103,12 +106,13 @@ pub(crate) fn open_library(config: &Config) -> io::Result<Library> {
     })
 }
 
-/// Accounts, items and files in `config.data`, on one database.
+/// Accounts, items, files and wake-ups in `config.data`, on one database.
 #[derive(Clone)]
 pub(crate) struct Stores {
     pub(crate) accounts: Arc<Accounts>,
     pub(crate) items: Arc<Items>,
     pub(crate) files: Arc<Files>,
+    pub(crate) wakes: Arc<WakeStore>,
 }
 
 /// The stores in `config.data`, if that is set.
@@ -123,6 +127,7 @@ pub(crate) fn open_data(config: &Config) -> io::Result<Option<Stores>> {
     Ok(Some(Stores {
         accounts: Arc::new(Accounts::new(db.clone())),
         items: Arc::new(Items::new(db.clone())),
+        wakes: Arc::new(WakeStore::new(db.clone())),
         files: Arc::new(Files::new(db, data)),
     }))
 }
@@ -166,6 +171,10 @@ pub(crate) struct App {
     pub(crate) waiters: Waiters,
     /// The live positions, in memory only.
     pub(crate) live: Arc<Live>,
+    /// Registrations and wake-ups, set together with `accounts`.
+    pub(crate) wake_store: Option<Arc<WakeStore>>,
+    /// Waking phones through Apple: with `[apple]` and `data` only.
+    pub(crate) wakes: Option<Arc<Wakes>>,
     key_hash: [u8; 32],
     log: Log,
     pub(crate) body_idle: Duration,
@@ -175,9 +184,15 @@ impl App {
     pub(crate) fn new(
         library: Arc<Library>,
         stores: Option<Stores>,
+        apns: Option<Apns>,
         key_hash: [u8; 32],
         log: Log,
     ) -> App {
+        let wake_store = stores.as_ref().map(|s| s.wakes.clone());
+        let wakes = match (apns, &wake_store) {
+            (Some(apns), Some(store)) => Some(Arc::new(Wakes::new(apns, store.clone()))),
+            _ => None,
+        };
         App {
             library,
             accounts: stores.as_ref().map(|s| s.accounts.clone()),
@@ -186,6 +201,8 @@ impl App {
             limiter: Arc::new(Limiter::new()),
             waiters: Waiters::default(),
             live: Arc::new(Live::default()),
+            wake_store,
+            wakes,
             key_hash,
             log,
             body_idle: Timeouts::default().body_idle,
@@ -208,6 +225,11 @@ pub(crate) async fn run(
     let files = app.files.clone();
     let waiters = app.waiters.clone();
     let live = app.live.clone();
+    let wake_store = app.wake_store.clone();
+    let wakes = app.wakes.clone();
+    if let Some(wakes) = &wakes {
+        wakes.start();
+    }
     let service = TowerToHyperService::new(router(app));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -232,8 +254,14 @@ pub(crate) async fn run(
                 let files = files.clone();
                 let waiters = waiters.clone();
                 let live = live.clone();
+                let wake_store = wake_store.clone();
                 tokio::task::spawn_blocking(move || {
                     live.prune(Instant::now());
+                    if let Some(store) = wake_store
+                        && let Err(e) = store.cleanup(http_accounts::now_ms())
+                    {
+                        eprintln!("zerogrid-server: cleanup of wake-ups failed: {e}");
+                    }
                     if let Err(e) = library.cleanup(SystemTime::now()) {
                         eprintln!("zerogrid-server: cleanup failed: {e}");
                     }
@@ -287,8 +315,12 @@ pub(crate) async fn run(
     }
 
     drop(listener);
-    // Waiting requests answer now instead of holding up the stop.
+    // Waiting requests answer now instead of holding up the stop, and
+    // wake-ups that wait for their next try are given up.
     waiters.close();
+    if let Some(wakes) = &wakes {
+        wakes.close();
+    }
     let _ = stop.send(true);
     let all = u32::try_from(MAX_CONNECTIONS).unwrap_or(u32::MAX);
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, permits.acquire_many(all)).await;
@@ -301,7 +333,8 @@ fn router(app: App) -> Router {
         .route("/catalog.json", get(catalog))
         .route("/packages/{id}/{version}/{file}", get(package_file))
         .route("/api/v1/status", get(status))
-        .merge(http_accounts::open_routes());
+        .merge(http_accounts::open_routes())
+        .merge(http_wake::open_routes());
     let keyed = Router::new()
         .route("/api/v1/uploads", post(begin_upload))
         .route("/api/v1/uploads/{id}/{version}", delete(abort_upload))
@@ -312,6 +345,7 @@ fn router(app: App) -> Router {
     let device = http_accounts::device_routes()
         .merge(http_sync::routes())
         .merge(http_live::routes())
+        .merge(http_wake::device_routes())
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             http_accounts::require_device,
@@ -409,6 +443,8 @@ async fn status(State(app): State<App>) -> Response {
                 "messages": app.files.is_some(),
                 "attachments": app.files.is_some(),
                 "live": app.files.is_some(),
+                "wake": app.wakes.is_some(),
+                "wake_topic": app.wakes.as_ref().map(|wakes| wakes.topic()),
             }),
         ),
         Err(e) => library_error(e),

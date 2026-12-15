@@ -107,6 +107,13 @@ pub struct Status {
     /// The server holds the live positions of users.
     #[serde(default)]
     pub live: bool,
+    /// The server wakes iPhones through Apple when a message comes.
+    #[serde(default)]
+    pub wake: bool,
+    /// The app id the server wakes, so an app knows before it asks whether
+    /// it is the one.
+    #[serde(default)]
+    pub wake_topic: Option<String>,
 }
 
 /// A user other than oneself, as the contact list shows them.
@@ -163,6 +170,38 @@ pub struct LiveSeen {
     pub ends_in_s: Option<u64>,
 }
 
+/// A device that wants to be woken through Apple when a message comes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PushDevice {
+    /// Apple's device token, 32 to 200 hex characters.
+    pub token: String,
+    /// Apple's test environment, for an app installed from Xcode.
+    pub sandbox: bool,
+    /// The app id, which must be the server's `wake_topic`.
+    pub topic: String,
+    /// 32 random bytes as 64 hex characters; with it the device fetches the
+    /// preview of a wake-up and nothing else.
+    pub preview_key: String,
+}
+
+/// What a woken device may show of the new message. A place, a tour or a
+/// route is told only by its kind.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct WakePreview {
+    pub from: Uuid,
+    /// The display name of the sender.
+    pub name: String,
+    pub chat: Uuid,
+    /// The text, at most [`WAKE_TEXT_MAX`] characters.
+    pub text: String,
+    /// The kind of the attachment as the list of chats calls it: `image`,
+    /// `point`, `route`, `tour`, `live`, `live_end` or `unknown`.
+    pub attachment: Option<String>,
+}
+
+/// Characters (Unicode scalars) of the text of a [`WakePreview`] at most.
+pub const WAKE_TEXT_MAX: usize = 500;
+
 /// The values of `ErrorBody::error` of the account interface.
 pub mod code {
     pub const UNAUTHORIZED: &str = "unauthorized";
@@ -184,6 +223,11 @@ pub mod code {
     pub const LIVE_ENDED: &str = "live_ended";
     /// None of the recipients can see a live position.
     pub const NO_RECIPIENT: &str = "no_recipient";
+    /// The device may not do this, such as an app other than Trail asking
+    /// to be woken.
+    pub const FORBIDDEN: &str = "forbidden";
+    /// The app id is not the one the server wakes.
+    pub const WRONG_TOPIC: &str = "wrong_topic";
 }
 
 /// `Debug` for the types that carry a secret: the secret fields print as `<redacted>`.
@@ -211,6 +255,10 @@ redacted_debug!(CheckPassword { ; password });
 // A place is as private as a password: it never reaches a log.
 redacted_debug!(LiveReport { share, recipients, accuracy_m, course_deg, age_ms, ends_in_s ; lat, lon });
 redacted_debug!(LiveSeen { user, accuracy_m, course_deg, age_ms, ends_in_s ; lat, lon });
+
+redacted_debug!(PushDevice { sandbox, topic ; token, preview_key });
+// What someone wrote stays out of logs as well.
+redacted_debug!(WakePreview { from, chat, attachment ; name, text });
 
 #[cfg(test)]
 mod tests {
@@ -277,6 +325,35 @@ mod tests {
         };
         for out in [format!("{report:?}"), format!("{seen:?}")] {
             assert!(!out.contains("51.12") && !out.contains("13.65"), "{out}");
+            assert!(out.contains("<redacted>"), "{out}");
+        }
+    }
+
+    #[test]
+    fn an_old_status_has_no_wake() {
+        let status: Status =
+            serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0}"#).unwrap();
+        assert!(!status.wake);
+        assert_eq!(status.wake_topic, None);
+    }
+
+    #[test]
+    fn debug_shows_no_token_key_name_or_text() {
+        let device = PushDevice {
+            token: "SECRET-TOKEN".into(),
+            sandbox: true,
+            topic: "de.zeibig.zerogrid.trail".into(),
+            preview_key: "SECRET-KEY".into(),
+        };
+        let preview = WakePreview {
+            from: Uuid::nil(),
+            name: "SECRET-NAME".into(),
+            chat: Uuid::nil(),
+            text: "SECRET-TEXT".into(),
+            attachment: Some("point".into()),
+        };
+        for out in [format!("{device:?}"), format!("{preview:?}")] {
+            assert!(!out.contains("SECRET"), "{out}");
             assert!(out.contains("<redacted>"), "{out}");
         }
     }

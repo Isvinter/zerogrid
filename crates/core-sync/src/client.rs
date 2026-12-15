@@ -324,6 +324,7 @@ pub(crate) fn refusal(status: u16, bytes: &[u8]) -> SyncError {
         (403, code::DISABLED) => SyncError::Disabled,
         (409, code::LIVE_ENDED) => SyncError::LiveEnded,
         (409, code::NO_RECIPIENT) => SyncError::NoRecipient,
+        (409, code::WRONG_TOPIC) => SyncError::WrongTopic,
         (413, code::TOO_LARGE) => SyncError::TooLarge,
         (422, code::CHECKSUM) => SyncError::ChecksumMismatch,
         (507, code::NO_SPACE) => SyncError::ServerFull,

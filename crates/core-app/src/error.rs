@@ -285,6 +285,7 @@ fn sync_code(error: &SyncError) -> &'static str {
         SyncError::DeviceFull => "sync_device_full",
         SyncError::LiveEnded => "sync_live_ended",
         SyncError::NoRecipient => "sync_no_recipient",
+        SyncError::WrongTopic => "sync_wrong_topic",
     }
 }
 
