@@ -71,6 +71,24 @@ und `LiveTexts.swift` (Wörter aus der gemeinsamen Liste `AttachmentWords`). Ihr
 (`AttachmentRulesTests` mit einem neuen Fall, `AttachmentTextsTests`, `MessageTextsTests`,
 `LiveTextsTests`) laufen nur am Mac.
 
+### Nach der letzten Korrekturrunde
+
+Am 2026-12-16 kamen Korrekturen an Server und Trail dazu (Protokollzeilen zu Apple, Anmelden
+desselben iPhones unter neuer Gerätekennung, Start ohne Konto, Antippen über „Live-Standort senden“
+aus der Leiste und über dem Teilen-Blatt, das Festhalten im Gespräch). Danach liefen noch einmal:
+
+| Prüfung | Ergebnis |
+|---|---|
+| `cargo fmt --all --check` | ohne Befund |
+| `cargo clippy --workspace --all-targets -- -D warnings` | ohne Befund |
+| `cargo test -p zerogrid-server -p core-sync -p core-app -p core-ffi` | Exit 0: 1521 bestanden, 0 gescheitert, 2 übersprungen |
+| musl-Bau wie oben | `static-pie linked`, etwa 9,4 MiB |
+| `swiftc -frontend -parse` über alle Swift-Dateien von Trail | 206 Dateien ohne Fehler |
+| Linux-Läufe der Swift-Tests | 69 bestanden, 0 gescheitert, dreimal hintereinander (11 `WakePreviewTests`, 28 `WakeControllerTests`, 19 `OpenPagesTests`, 9 `WakeNoticesTests`, 2 `WakeTidyTests`) |
+| `SystemAlerts` gegen Attrappen von UIKit | übersetzt und gelaufen: 7 von 7 Fällen richtig |
+
+Die Selbsttests von Base liefen dabei nicht noch einmal; Base hat sich nicht geändert.
+
 ## Was geprüft ist und was nicht
 
 Das gilt für die einzelnen Aufgaben, jeweils beim Bauen. Die Linux-Prüfungen von Swift liefen in
@@ -83,6 +101,10 @@ Wegwerf-Ordnern außerhalb des Repositorys; sie gehören nicht zum Branch.
   genau der Inhalt, der hinausgeht, ein hängender Apple-Dienst (Senden bleibt gleich schnell),
   Wiederholungen, ungültige Kennzeichen, die Vorschau mit fremdem Schlüssel, fremder, alter oder
   gelöschter Nachricht, gesperrte Konten, entfernte Geräte, kein Schlüssel und keine Kennung im Log.
+  Seit der letzten Korrekturrunde auch: die Zeilen im Protokoll, wenn Apple einen Weckruf nicht
+  annimmt (aufgegeben, abgelehnt, Gerät unbekannt), je mit ihrer Uhr und ohne Kennzeichen, und dass
+  dasselbe iPhone unter einer neuen Gerätekennung mit seinem alten Vorschau-Schlüssel angenommen
+  wird.
   Ein fehlender oder kaputter Schlüssel hält das Programm an, die Befehle für Konten gehen trotzdem.
 - **Kern und Schnittstelle zu Swift:** Anmelden und Zurücknehmen beim Server, der Schalter, die
   Fehlercodes bis nach Swift.
@@ -92,9 +114,11 @@ Wegwerf-Ordnern außerhalb des Repositorys; sie gehören nicht zum Branch.
   Attrappen.
 
 **Nur typgeprüft, gegen von Hand geschriebene Attrappen** von UIKit, UserNotifications, Security
-und einem kleinen Teil von SwiftUI: `AppDelegate.swift` (mit `SystemWake`, `SystemAlerts`),
+und einem kleinen Teil von SwiftUI: `AppDelegate.swift` (mit `SystemWake`, `SystemAlerts`; die
+Prüfung von `SystemAlerts` lief dabei auch),
 `WakeStore.swift`, `NotificationService.swift` (die Erweiterung) und der SwiftUI-Teil von
-`OpenPages.swift`. Das findet Tippfehler und falsche Typen. Es zeigt nicht, dass Apples
+`OpenPages.swift`, dazu die neuen Zeilen in `ChatPage.swift` und `Live/LiveViews.swift` als
+Abschrift. Das findet Tippfehler und falsche Typen. Es zeigt nicht, dass Apples
 Schnittstellen wirklich so sind.
 
 **Nur die Schreibweise** (`swiftc -parse`): alles Übrige, vor allem `ZeroGridTrailApp.swift`,
@@ -118,7 +142,8 @@ Mitteilung an Trail.
   eines Live-Standorts wecken. Nicht geweckt wird bei wiederholter Sendung, Lesestand, Löschen,
   nachkommenden Dateien, Tourfotos, auf den eigenen anderen Geräten und für gesperrte Konten.
 - Antwortet Apple nicht, versucht es der Server nach 5 Sekunden, 30 Sekunden und 4 Minuten noch
-  einmal, dann gibt er auf. Eine Mitteilung kann deshalb bis zu etwa 5 Minuten zu spät kommen.
+  einmal, dann gibt er auf. Eine Mitteilung kann deshalb bis zu etwa 5 Minuten zu spät kommen. Was
+  dabei schiefgeht, steht im Protokoll (siehe „Bekannt und hingenommen“, 10).
 - **Schema 5:** Der Server legt beim ersten Start zwei neue Tabellen an. Danach startet das alte
   Programm mit diesem `data` nicht mehr.
 
@@ -138,15 +163,16 @@ Mitteilung an Trail.
 - **Antippen** öffnet das Gespräch, „Neue Nachricht“ die Liste, auch wenn Trail dabei erst startet.
   Seiten, die nur etwas zeigen (Statistik, Packliste, Ausrüstung, Module, „Routen von Base“, ein Foto
   oder Bild groß, die Kartenseite einer Nachricht), schließen sich von selbst. Bei Seiten mit Eingabe,
-  bei Kamera, Fotoauswahl, laufender Sprachnotiz und **jeder offenen Rückfrage** kommt das Gespräch
-  erst, wenn du sie schließt. Ein Entwurf im offenen Gespräch bleibt.
+  bei Kamera, Fotoauswahl, laufender Sprachnotiz, **jeder offenen Rückfrage**, dem Teilen-Blatt von
+  iOS („Als GPX teilen“) und „Live-Standort senden“ (auch aus der Leiste) kommt das Gespräch erst,
+  wenn du sie schließt. Ein Entwurf im offenen Gespräch bleibt.
 - **Trail vorn:** Keine Mitteilung, wenn das Gespräch offen ist oder der Hinweis „Kim: …“ zu sehen
   sein kann (Karte und Blatt). Verdeckt eine andere Seite den Hinweis, kommt ein Banner ohne Ton.
 - **Aufräumen**, nur solange Trail vorn ist: Mitteilungen eines gelesenen Gesprächs verschwinden
   nach Trails nächstem Abgleich, auch wenn du es in Base gelesen hast. „Neue Nachricht“ verschwindet,
   sobald Trail vorn ist.
 - **Abmelden, Kontowechsel, entzogener Zugang:** Trail löscht seinen Eintrag im Schlüsselbund und
-  seine Mitteilungen und meldet sich bei Apple ab, auch ohne Netz.
+  seine Mitteilungen und meldet sich bei Apple ab, auch ohne Netz. Ein Start ohne Konto tut dasselbe.
 
 ## (a) Den Server ausrollen
 
@@ -165,6 +191,12 @@ seine ID ein.
 
 Liegt die Datei nur am Mac, bringe sie zuerst auf den Linux-Rechner, in deinen persönlichen Ordner
 (`~/AuthKey_<schlüssel-id>.p8`), z. B. mit einem USB-Stick. Nicht über einen Cloud-Dienst.
+
+**Welche Kopien bleiben:** Am Ende gibt es genau zwei: die Datei in `/etc/zerogrid/` auf
+`<server>` (die braucht der Server) und **eine** Kopie am sicheren Ort. Jede andere Kopie (im
+persönlichen Ordner des Linux-Rechners, im Ordner „Downloads“ am Mac, auf `<server>` außerhalb von
+`/etc/zerogrid/`) wird gelöscht, aber **erst, wenn die Kopie am sicheren Ort da ist**: Apple gibt
+die Datei kein zweites Mal heraus. Wie das geht, steht in Schritt 10.
 
 ### Schritte
 
@@ -239,14 +271,17 @@ Liegt die Datei nur am Mac, bringe sie zuerst auf den Linux-Rechner, in deinen p
    | `{"reason":"BadDeviceToken"}  HTTP 400` | **Gut.** Der Schlüssel gilt in dieser Umgebung für Trail; nur das erfundene Kennzeichen ist falsch, wie gewollt. |
    | `InvalidProviderToken` (HTTP 403) | Schlüssel, Schlüssel-ID oder Team-ID passen nicht zusammen. Werte prüfen. |
    | `BadEnvironmentKeyInToken` (HTTP 403) | Der Schlüssel gilt in dieser Umgebung nicht. Bei Apple nachsehen, für welche Umgebung der Schlüssel angelegt ist. |
-   | `TopicDisallowed` (HTTP 400) | Der Schlüssel gilt nicht für Trails Kennung, etwa weil er zu einem anderen Team gehört. |
+   | `TopicDisallowed` (HTTP 400) | **Vor (c) Schritt 4 zu erwarten:** Für Trails Kennung ist bei Apple „Push Notifications“ noch nicht eingeschaltet; das macht Xcode erst dort. Sonst: Der Schlüssel gilt nicht für Trails Kennung, etwa weil er zu einem anderen Team gehört. |
    | `ExpiredProviderToken` (HTTP 403) | Die Uhr des Servers geht falsch: `timedatectl` zeigen lassen. |
    | `TooManyProviderTokenUpdates` (HTTP 429) | Die Probe lief zu oft hintereinander. 20 Minuten warten. |
    | kein `HTTP` am Ende, nur eine Fehlermeldung von `curl` | Der Server erreicht Apple nicht (Netz, Namensauflösung). |
 
-   **Weiter nur, wenn die Testumgebung `BadDeviceToken` meldet.** Meldet nur die Produktion etwas
-   anderes, darfst du weitermachen: Trail aus Xcode nutzt die Testumgebung. Notiere es für später
-   (TestFlight). Danach die Variablen löschen:
+   **Weiter nur, wenn die Testumgebung `BadDeviceToken` oder `TopicDisallowed` meldet.**
+   `TopicDisallowed` heißt hier am ehesten, dass Trails Kennung bei Apple noch kein „Push
+   Notifications“ hat. Das schaltet Xcode erst in (c) Schritt 4 ein; der Rest von (a) geht trotzdem.
+   Die Probe wird nach (c) Schritt 4 wiederholt und muss dann `BadDeviceToken` melden. Meldet nur die
+   Produktion etwas anderes, darfst du ebenfalls weitermachen: Trail aus Xcode nutzt die
+   Testumgebung. Notiere es für später (TestFlight). Danach die Variablen löschen:
 
    ```sh
    unset KEY KID TEAM H C S FAKE
@@ -256,12 +291,15 @@ Liegt die Datei nur am Mac, bringe sie zuerst auf den Linux-Rechner, in deinen p
 
    ```sh
    sudo systemctl stop zerogrid-server
+   sudo mkdir -p -m 0700 /var/backups/zerogrid
    sudo test -e /var/backups/zerogrid/vor-weckruf.tar && echo "GIBT ES SCHON" || sudo tar -C /var/lib/zerogrid -cf /var/backups/zerogrid/vor-weckruf.tar data
    sudo tar -tf /var/backups/zerogrid/vor-weckruf.tar > /dev/null && echo ok
    sudo ls -l /var/backups/zerogrid/vor-weckruf.tar
    ```
 
-   **Nur weitermachen, wenn `ok` dasteht** und die Größe zu deinen Daten passt. Sonst die Datei
+   Die zweite Zeile legt den Ordner der Sicherungen an, falls die tägliche Sicherung noch nie lief;
+   einen vorhandenen lässt sie, wie er ist. **Nur weitermachen, wenn `ok` dasteht** und die Größe zu
+   deinen Daten passt. Sonst die Datei
    löschen und die Schritte wiederholen, solange Schritt 7 noch nicht gemacht ist.
 
    Steht da `GIBT ES SCHON`, hast du schon gesichert. Ist das von einem früheren Versuch, seit dem der
@@ -274,26 +312,34 @@ Liegt die Datei nur am Mac, bringe sie zuerst auf den Linux-Rechner, in deinen p
 6. **Altes Programm und alte Einstellungen aufheben, `[apple]` eintragen** (auf **`<server>`**):
 
    ```sh
-   sudo cp -n /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.vor-weckruf
-   sudo cp -n -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.vor-weckruf
+   sudo test -e /usr/local/bin/zerogrid-server.vor-weckruf || sudo cp -p /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.vor-weckruf
+   sudo test -e /etc/zerogrid/server.toml.vor-weckruf || sudo cp -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.vor-weckruf
+   sudo ls -l /usr/local/bin/zerogrid-server.vor-weckruf /etc/zerogrid/server.toml.vor-weckruf
    sudo grep -c '^\[apple\]' /etc/zerogrid/server.toml
    ```
 
-   `-n` überschreibt nichts: Auch wenn du den Schritt wiederholst, bleibt das Alte erhalten. Die
-   letzte Zeile muss `0` zeigen. Zeigt sie `1`, steht `[apple]` schon drin: den nächsten Befehl
-   **nicht** ausführen, sondern die Werte mit `sudo nano /etc/zerogrid/server.toml` prüfen.
-   Bei `0`, als ein Befehl (bis einschließlich `EOF`):
+   Die ersten beiden Zeilen kopieren nur, wenn es die Kopie noch nicht gibt: Auch wenn du den Schritt
+   wiederholst, bleibt das Alte erhalten. Die dritte zeigt beide Kopien. Die letzte Zeile muss `0`
+   zeigen. Zeigt sie `1`, steht `[apple]` schon drin: die nächsten Befehle **nicht** ausführen,
+   sondern die Werte mit `sudo nano /etc/zerogrid/server.toml` prüfen. Bei `0`, Zeile für Zeile (die
+   dritte Zeile ist lang; sie ist ein einziger Befehl):
 
    ```sh
-   sudo tee -a /etc/zerogrid/server.toml > /dev/null <<'EOF'
+   KID=<schlüssel-id>
+   TEAM=<team-id>
+   printf '\n[apple]\nkey_file = "/etc/zerogrid/AuthKey_%s.p8"\nkey_id = "%s"\nteam_id = "%s"\ntopic = "de.zeibig.zerogrid.trail"\n' "$KID" "$KID" "$TEAM" | sudo tee -a /etc/zerogrid/server.toml > /dev/null
+   sudo tail -n 7 /etc/zerogrid/server.toml
+   unset KID TEAM
+   ```
 
+   Die Ausgabe von `tail` endet mit diesen Zeilen, mit deinen Werten:
+
+   ```text
    [apple]
    key_file = "/etc/zerogrid/AuthKey_<schlüssel-id>.p8"
    key_id = "<schlüssel-id>"
    team_id = "<team-id>"
    topic = "de.zeibig.zerogrid.trail"
-   EOF
-   sudo tail -n 7 /etc/zerogrid/server.toml
    ```
 
    `[apple]` muss am Ende der Datei stehen, nach allen Zeilen wie `listen = …` und `data = …`; mit
@@ -339,6 +385,27 @@ Liegt die Datei nur am Mac, bringe sie zuerst auf den Linux-Rechner, in deinen p
    ist.
 
 9. **Abmelden vom Server:** `exit`.
+
+10. **Übrige Kopien des Schlüssels löschen.** Zuerst prüfen, dass die Kopie am sicheren Ort da und
+    lesbar ist (z. B. den Stick anstecken und die Datei mit einem Texteditor öffnen: Die erste Zeile
+    ist `-----BEGIN PRIVATE KEY-----`). Erst dann, auf dem **Linux-Rechner**:
+
+    ```sh
+    rm ~/AuthKey_<schlüssel-id>.p8
+    ssh <server> 'ls ~/*.p8'
+    ```
+
+    Die zweite Zeile muss `No such file or directory` melden: Die Kopie im persönlichen Ordner auf
+    `<server>` hat Schritt 3 schon gelöscht. Zeigt sie doch eine Datei, mit
+    `ssh <server> 'rm ~/AuthKey_<schlüssel-id>.p8'` löschen. Liegt die Datei noch im Ordner
+    „Downloads“ am **Mac** und ist sie dort nicht deine Kopie am sicheren Ort, im Terminal des Macs:
+
+    ```sh
+    rm ~/Downloads/AuthKey_<schlüssel-id>.p8
+    ```
+
+    **Nicht löschen:** `/etc/zerogrid/AuthKey_<schlüssel-id>.p8` auf `<server>` und die Kopie am
+    sicheren Ort.
 
 Die Firewall muss nicht geändert werden: Die Vorlage `apps/server/deploy/nftables.conf.example`
 lässt alles hinaus (`policy accept` in `output`). Der Server baut die Verbindung zu Apple selbst
@@ -516,6 +583,13 @@ Alles im Ordner des Repositorys.
    „Try Again“; hilft das nicht, den Wortlaut ins Ergebnis schreiben und hier anhalten. Meldet Xcode,
    dass ein „Personal Team“ keine Push Notifications kann, ist das falsche Team gewählt.
 
+   **Danach die Schlüsselprobe wiederholen.** Erst jetzt hat Trails Kennung bei Apple „Push
+   Notifications“. Auf dem **Linux-Rechner** `ssh <server>`, dann auf **`<server>`** die Zeilen aus
+   (a) Schritt 4 von `KEY=…` bis `unset …` noch einmal. Die Testumgebung (erste `curl`-Zeile) muss
+   jetzt **`BadDeviceToken`** melden. Meldet sie noch `TopicDisallowed`, ein paar Minuten warten und
+   noch einmal; bleibt es dabei, gehört der Schlüssel zu einem anderen Team als Trail: hier anhalten
+   und den Wortlaut ins Ergebnis schreiben. Zum Schluss `exit`.
+
 5. **Bauen und testen,** in dieser Reihenfolge, damit ein Fehler klein bleibt. Schon der erste Befehl
    baut die ganze App samt Erweiterung; die Übersetzungsfehler kommen also dort.
 
@@ -541,9 +615,12 @@ Alles im Ordner des Repositorys.
    fehlt der Schalter. Wackelt ein Test der Aufzeichnung (`MapModeUITests.testChooseSectionOnMap`,
    `RecordingUITests.testSwitchActivityInBar`, beide schon früher), ihn einzeln wiederholen.
 
-6. **`kim` im Simulator anmelden,** erst nach den Tests. Dafür Trail aus Xcode im Simulator
-   starten (Schema „ZeroGridTrail“, Ziel „iPhone 17“, ▶). **Noch nicht „Nachrichten“ öffnen**: Das ist
-   Schritt 1 der Prüfliste.
+6. **`kim` im Simulator anmelden,** erst nach den Tests. `test.sh` hat die App zurückgesetzt, `kim`
+   braucht also einen **neuen Einladungscode**: auf **`<server>`** mit dem Befehl unter
+   „Vorbereitung“ (`… user invite kim`) holen. Dann Trail aus Xcode im Simulator starten (Schema
+   „ZeroGridTrail“, Ziel „iPhone 17“, ▶), **Einstellungen → Verbindungen → Server → „Adresse
+   eingeben“** mit `<adresse>`, danach **Konto** → „Einladungscode eingeben“ mit dem neuen Code.
+   **Noch nicht „Nachrichten“ öffnen**: Das ist Schritt 1 der Prüfliste.
 7. **Auf das iPhone,** als Update über die vorhandene App (nicht vorher löschen): in Xcode das
    iPhone als Ziel, ▶.
 
@@ -564,7 +641,11 @@ In Klammern steht, was zu versuchen ist.
   `\.wake` und `\.openPages` mit einer `@MainActor`-Klasse.
 - **`Wake/OpenPages.swift`:** `.openPage(…)` hängt an jedem Blatt; am ehesten klemmt es an
   `ShareSheet` (eine UIKit-Ansicht) und an der Kamera. **`ChatPage.swift`:** `didSet` an einer
-  `@State`-Eigenschaft.
+  `@State`-Eigenschaft und `@State` mit der Klasse `TapHold` (aus `OpenPages.swift`); deren `deinit`
+  greift auf ihre Eigenschaften zu. (Meldet der Übersetzer dort einen Fehler zur Isolation, die
+  beiden Eigenschaften `nonisolated(unsafe)` machen und notieren.) **`Live/LiveViews.swift`:**
+  `.openPage(.input)` und `.environment(\.openPages, …)` an der Wurzel von „Live-Standort senden“,
+  das über UIKit erscheint.
 - **Swift 6:** Warnungen über `Sendable` bei Rückrufen sind möglich (Trail baut im Modus Swift 5);
   Fehler werden keine erwartet. Warnungen bitte nur notieren.
 - **Große Körper** (`MapScreen`, `ChatPage`) können „unable to type-check this expression in
@@ -585,19 +666,25 @@ Das brauchst du nicht zu melden, außer es stört mehr als beschrieben:
 5. Ist der Server beim Start von Trail nicht erreichbar, fehlt der Schalter unter „Konto“, bis Trail
    wieder vorn ist und den Server erreicht.
 6. Konnte Trail sich nicht anmelden, versucht es das bei jeder Rückkehr nach vorn neu.
-7. Ist eine Rückfrage offen, wartet ein Antippen, bis sie weg ist. Nichts schließt sich darunter.
+7. Ist eine Rückfrage oder das Teilen-Blatt von iOS offen, wartet ein Antippen, bis sie weg ist.
+   Nichts schließt sich darunter. Steht das Teilen-Blatt über dem Blatt der Karte, kommt bei Trail
+   vorn kein Banner.
 8. Antippst du eine Mitteilung, nachdem du dich abgemeldet hast, öffnet sich nichts.
 9. War Apple nicht erreichbar, kann eine Mitteilung bis zu etwa 5 Minuten zu spät kommen. Danach
    gibt der Server auf; die Nachricht selbst ist trotzdem da.
-10. Kann der Server Apple gar nicht erreichen (Netz, Namensauflösung), schreibt er das nicht ins
-    Protokoll. Ins Protokoll kommt nur, wenn Apple ablehnt (`Apple refused a wake-up: …`, höchstens
-    einmal je Stunde). Kommt gar keine Mitteilung, auch kein „Neue Nachricht“, zuerst die
-    Schlüsselprobe (Schritt 4 oben) wiederholen.
+10. Gibt der Server einen Weckruf nach dem letzten Versuch auf, steht `a wake-up was given up after
+    4 tries: <Grund>` im Protokoll, höchstens einmal je Stunde. `<Grund>` ist `no connection`
+    (Netz, Namensauflösung), `timeout` oder Status und Grund von Apple (etwa `503
+    ServiceUnavailable`). Lehnt Apple ab, steht dort `Apple refused a wake-up: …`, ebenfalls
+    höchstens einmal je Stunde, mit einer eigenen Uhr. Kennt Apple ein iPhone nicht mehr, steht dort
+    jedes Mal `Apple no longer knows a device: …; its registration is forgotten`. Das Kennzeichen des
+    iPhones steht in keiner dieser Zeilen. Kommt gar keine Mitteilung, auch kein „Neue Nachricht“,
+    zuerst `sudo journalctl -u zerogrid-server -n 50 --no-pager` ansehen und die Schlüsselprobe
+    (Schritt 4 oben) wiederholen.
 11. Meldest du dich ohne Netz ab und dann an einem **anderen** Server an, kann der alte Server noch
     „Neue Nachricht“ auslösen, bis er vom Abmelden erfährt. Mit nur einem Server tritt das nicht auf.
-12. Wartet ein Antippen, während das Gespräch unter der Kamera liegt, und verschwindet das Gespräch
-    genau dann ganz (Kontowechsel in diesem Moment), öffnet ein Antippen bis zum nächsten Start von
-    Trail nichts mehr. Sehr unwahrscheinlich.
+12. Holt die Erweiterung gerade Name und Text, während du dich abmeldest, kann diese eine
+    Mitteilung noch bis zu 15 Sekunden danach erscheinen. Danach kommt nichts mehr.
 13. Kommen über 1000 Weckrufe auf einmal zusammen, entfallen weitere; die Nachrichten nie.
 14. Nicht vorgesehen: Zahl am App-Symbol, Bilder in der Mitteilung, Antworten aus der Mitteilung,
     Stummschalten einzelner Gespräche, Weckruf für Base, Sky und Android. Ein Freund, der Trail mit
@@ -675,10 +762,13 @@ oben wischen, Trail im App-Umschalter nach oben wegschieben.
 12. **Trail ruhend.** Wie 11, aber Trail mindestens 10 Minuten im Hintergrund lassen und das iPhone
     gesperrt. Mitteilung antippen und entsperren: das Gespräch mit Kim.
     - Ergebnis:
-13. **Trail geschlossen.** Trail weggewischt, gesperrt. `kim` schreibt, Mitteilung antippen: Trail
-    startet und öffnet das Gespräch mit Kim, kurz nachdem die Karte da ist. Noch einmal, aber
-    **direkt nach dem Wegwischen**: `kim` schreibt, sobald Trail weg ist, und du tippst die Mitteilung
-    sofort an. Wieder das Gespräch.
+13. **Trail geschlossen.** Trail weggewischt, iPhone gesperrt. `kim` schreibt. Die Mitteilung **auf
+    dem gesperrten Bildschirm** antippen und entsperren (Face ID oder Code): Trail startet und öffnet
+    das Gespräch mit Kim, kurz nachdem die Karte da ist. Noch einmal, aber **direkt nach dem
+    Wegwischen** und ohne Sperren: `kim` schreibt, sobald Trail weg ist, und du tippst die Mitteilung
+    sofort an. Wieder das Gespräch. Zum Schluss eine „Neue Nachricht“ wie in Schritt 7 (Tunnel aus),
+    Trail weggewischt, iPhone gesperrt: auf dem gesperrten Bildschirm antippen und entsperren. Trail
+    startet mit der Liste der Gespräche. Danach den Tunnel wieder einschalten.
     - Ergebnis:
 14. **Statistik, Packliste, Ausrüstung offen.** Trail vorn, im Reiter „Touren“ oben „Statistik“ offen. `kim`
     schreibt: Oben kommt ein Banner, **ohne Ton**. Antippen: Die Statistik schließt sich von selbst,
@@ -752,21 +842,30 @@ oben wischen, Trail im App-Umschalter nach oben wegschieben.
     neuem Code wieder anmelden (Befehl unter „Vorbereitung“): Ohne neue Frage kommen wieder
     Mitteilungen.
     - Ergebnis:
-27. **Gesperrtes Konto.** Auf **`<server>`**:
+27. **Gesperrtes Konto (das Testkonto `kim`, nie dein eigenes).** Gesperrt wird `kim`; der Simulator
+    mit `kim` ist hier der Empfänger, das iPhone (`alex`) schreibt. Dein Konto `alex` bleibt
+    unberührt. Trail im Simulator zum Home-Bildschirm (Menü Device → Home). Auf **`<server>`**:
 
     ```sh
-    sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user disable alex
+    sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user disable kim
     ```
 
-    `kim` schreibt: Im Simulator „Nicht gesendet – Empfänger nicht erreichbar“, auf dem iPhone keine
-    Mitteilung. Entsperren:
+    Auf dem iPhone an Kim schreiben: Dort „Nicht gesendet – Empfänger nicht erreichbar“, im Simulator
+    keine Mitteilung. Entsperren:
 
     ```sh
-    sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user enable alex
+    sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user enable kim
     ```
 
-    Im Simulator „Erneut versuchen“: Auf dem iPhone kommt die Mitteilung. Auf dem iPhone und in Base
-    danach „Jetzt abgleichen“ (nach „gesperrt“ wartet der Abgleich, bis man ihn anstößt).
+    Auf dem iPhone „Erneut versuchen“: Im Simulator kommt die Mitteilung. Im Simulator danach Trail
+    öffnen und **Einstellungen → Konto** → „Jetzt abgleichen“ (nach „gesperrt“ wartet der Abgleich,
+    bis man ihn anstößt).
+
+    **Kommen im Simulator gar keine Mitteilungen** (siehe „Vorbereitung“), ist hier nur geprüft, dass
+    das iPhone „Nicht gesendet“ zeigt und nach dem Entsperren senden kann. Dass ein gesperrtes Konto
+    keine Mitteilung bekommt, ist dann am Gerät **nicht geprüft**; am Server prüft es der Linux-Test
+    `disabled_and_removed_devices_are_not_woken`. Bitte so ins Ergebnis schreiben. Das eigene Konto
+    `alex` dafür nicht sperren.
     - Ergebnis:
 
 ### Neben anderem
@@ -780,11 +879,16 @@ oben wischen, Trail im App-Umschalter nach oben wegschieben.
     außen über Port 443 für 10 Minuten sperren (er geht danach von selbst wieder auf):
 
     ```sh
+    sudo systemctl stop zgprobe-end.timer 2>/dev/null; sudo systemctl reset-failed zgprobe-end.service zgprobe-end.timer 2>/dev/null; true
     sudo nft add table inet zgprobe
     sudo nft add chain inet zgprobe out '{ type filter hook output priority 0; }'
     sudo nft add rule inet zgprobe out tcp dport 443 drop
     sudo systemd-run --unit=zgprobe-end --on-active=10min /usr/sbin/nft delete table inet zgprobe
     ```
+
+    Die erste Zeile räumt Reste eines früheren Durchgangs dieses Schritts weg, sonst lehnt
+    `systemd-run` den Namen `zgprobe-end` ab. Sie gibt keine Ausgabe; auch beim ersten Mal ist das
+    richtig.
 
     iPhone im Heim-WLAN, das Gespräch mit Kim offen. `kim` schreibt dreimal hintereinander: Im
     Simulator ist „Wartet auf den Server“ jedes Mal nach etwa einer Sekunde weg, auf dem iPhone steht
@@ -796,8 +900,39 @@ oben wischen, Trail im App-Umschalter nach oben wegschieben.
     sudo systemctl stop zgprobe-end.timer
     ```
 
-    Kommt die Mitteilung danach noch (bis zu etwa 5 Minuten später), ist das richtig (siehe
-    „Bekannt“, 9). Eine weitere Nachricht von `kim` kommt wieder sofort als Mitteilung.
+    Meldet eine der beiden Zeilen, dass es die Tabelle oder den Timer nicht gibt, waren die 10 Minuten
+    schon um; das ist in Ordnung. Kommt die Mitteilung danach noch (bis zu etwa 5 Minuten später), ist
+    das richtig (siehe „Bekannt“, 9). Eine weitere Nachricht von `kim` kommt wieder sofort als
+    Mitteilung.
+
+    Willst du auch die Zeile im Protokoll sehen: den Weg erst **7 Minuten** nach der Nachricht an das
+    weggewischte Trail wieder öffnen (vor den 10 Minuten des Timers). Vorher auf **`<server>`**:
+
+    ```sh
+    sudo journalctl -u zerogrid-server --since -10min --no-pager | grep "given up"
+    ```
+
+    Dort steht dann `a wake-up was given up after 4 tries: timeout` (oder `no connection`), ohne
+    Kennzeichen. Die späte Mitteilung kommt in diesem Fall nicht mehr.
+    - Ergebnis:
+
+### Antippen über zwei besondere Seiten
+
+30. **„Live-Standort senden“ aus der Leiste offen.** Auf dem iPhone den Live-Standort an Lea senden
+    (15 Minuten), Trail mit der Karte vorn, Blatt unten. Auf die Leiste „Du sendest deinen Standort
+    an Lea“ tippen: „Live-Standort senden“ öffnet sich. `kim` schreibt: Banner ohne Ton. Antippen:
+    Die Seite bleibt offen, nichts schließt sich, und es öffnet sich nichts. „Abbrechen“: Jetzt
+    öffnet sich das Gespräch mit Kim. Noch einmal mit der **Statistik** offen (Reiter „Touren“, oben
+    „Statistik“), dort auf die Leiste tippen, `kim` schreibt, Banner antippen: Beide Seiten bleiben
+    offen. Nach „Abbrechen“ schließt sich die Statistik von selbst, und das Gespräch mit Kim öffnet
+    sich. Danach den Live-Standort mit „Beenden“ beenden.
+    - Ergebnis:
+31. **GPX teilen offen.** Im Reiter „Touren“ eine aufgezeichnete Tour öffnen, „Als GPX teilen“: Das
+    Teilen-Blatt von iOS steht. Zum Home-Bildschirm wechseln (Trail bleibt im Hintergrund, das Blatt
+    offen). `kim` schreibt, Mitteilung antippen: Trail kommt nach vorn, **das Teilen-Blatt bleibt**,
+    nichts anderes passiert. Das Blatt schließen (nach unten wischen): Jetzt öffnet sich das Gespräch
+    mit Kim. (Solange Trail mit dem Blatt vorn ist, kommt kein Banner: Trail hält den Hinweis dann für
+    sichtbar.)
     - Ergebnis:
 
 **Zum Schluss:** Unter **Einstellungen von iOS → Mitteilungen → Vorschauen zeigen** den alten Wert
