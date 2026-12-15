@@ -141,19 +141,30 @@ pub(crate) fn key_hash(key: &str) -> [u8; 32] {
 #[derive(Clone)]
 pub(crate) enum Log {
     Stdout,
+    /// For problems, such as those of waking.
+    Stderr,
     /// Kept for tests to look at.
     Memory(Arc<Mutex<Vec<String>>>),
 }
 
 impl Log {
-    fn write(&self, line: String) {
+    pub(crate) fn write(&self, line: String) {
         match self {
             // A closed stdout must not stop the server.
             Log::Stdout => drop(writeln!(io::stdout().lock(), "{line}")),
+            Log::Stderr => drop(writeln!(io::stderr().lock(), "{line}")),
             Log::Memory(lines) => lines
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(line),
+        }
+    }
+
+    /// Where problems go: stderr beside stdout, the same memory in tests.
+    fn problems(&self) -> Log {
+        match self {
+            Log::Stdout | Log::Stderr => Log::Stderr,
+            Log::Memory(lines) => Log::Memory(lines.clone()),
         }
     }
 }
@@ -190,7 +201,9 @@ impl App {
     ) -> App {
         let wake_store = stores.as_ref().map(|s| s.wakes.clone());
         let wakes = match (apns, &wake_store) {
-            (Some(apns), Some(store)) => Some(Arc::new(Wakes::new(apns, store.clone()))),
+            (Some(apns), Some(store)) => {
+                Some(Arc::new(Wakes::new(apns, store.clone(), log.problems())))
+            }
             _ => None,
         };
         App {

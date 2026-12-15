@@ -290,16 +290,22 @@ final class WakeControllerTests: XCTestCase {
         XCTAssertEqual(log.count("core.register"), 0)
     }
 
-    func testNoAccountClearsTheStoreAndNeverAsks() async {
+    func testNoAccountSilencesTheDeviceAndNeverAsks() async {
+        // Signed out offline in an earlier run, or the app was put back from a backup:
+        // the keychain, Apple's registration and the notices of the old account outlive it.
         store = FakeStore(log: log, access: WakeAccess(server: server, previewKey: String(repeating: "a", count: 64)))
         core.signedIn = false
         let controller = controller()
         controller.started()
-        controller.messagesOpened()
         await wait("cleared") { self.store.access == nil }
+        XCTAssertEqual(system.unregistered, 1, "Apple still delivers")
+        XCTAssertEqual(system.removed, 1, "the old notices stay")
+        controller.messagesOpened()
         await settle()
         XCTAssertEqual(controller.row, .hidden)
         XCTAssertEqual(system.asked, 0)
+        XCTAssertEqual(system.registered, 0)
+        XCTAssertEqual(core.keys.count, 0)
     }
 
     // MARK: Registering

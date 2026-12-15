@@ -212,4 +212,59 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertEqual(closes, ["stats": 2])
         XCTAssertEqual(opened, [])
     }
+
+    func testTapHoldHoldsUntilReleasedAndOnlyOnce() {
+        let hold = TapHold()
+        hold.take(pages)
+        hold.take(pages)
+        tap("anna")
+        XCTAssertEqual(opened, [])
+        XCTAssertTrue(pages.coversHint)
+        hold.release()
+        XCTAssertEqual(opened, ["anna"], "taken twice, released once")
+        hold.release()
+        // It can be taken again.
+        hold.take(pages)
+        tap("ben")
+        XCTAssertEqual(opened, ["anna"])
+        hold.release()
+        XCTAssertEqual(opened, ["anna", "ben"])
+    }
+
+    func testTapHoldWithoutPagesHoldsNothing() {
+        let hold = TapHold()
+        hold.take(nil)
+        tap("anna")
+        XCTAssertEqual(opened, ["anna"])
+        hold.release()
+    }
+
+    func testTapHoldOfAConversationGoneForGoodIsReleased() {
+        // The conversation took the hold while the camera covered it and went for good
+        // without appearing again: its state, and the hold with it, is dropped.
+        var hold: TapHold? = TapHold()
+        hold?.take(pages)
+        tap("anna")
+        hold = nil
+        XCTAssertNil(hold)
+        // On the main queue, as it may go from any thread.
+        let released = expectation(description: "released")
+        DispatchQueue.main.async { released.fulfill() }
+        wait(for: [released], timeout: 2)
+        XCTAssertEqual(opened, ["anna"])
+        XCTAssertFalse(pages.coversHint)
+    }
+
+    func testTapHoldNeverTakenChangesNothingWhenDropped() {
+        _ = open(.input, "note")
+        var hold: TapHold? = TapHold()
+        tap("anna")
+        hold = nil
+        XCTAssertNil(hold)
+        let turned = expectation(description: "main queue turned")
+        DispatchQueue.main.async { turned.fulfill() }
+        wait(for: [turned], timeout: 2)
+        XCTAssertEqual(opened, [])
+        XCTAssertTrue(pages.coversHint)
+    }
 }

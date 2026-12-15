@@ -66,6 +66,7 @@ private struct LiveStripContent: View {
     @ObservedObject var live: LiveController
     @ObservedObject var messages: MessagesController
     @Environment(\.liveChangeable) private var changeable
+    @Environment(\.openPages) private var pages
 
     var body: some View {
         if live.status != nil || live.ending || live.message != nil {
@@ -73,7 +74,8 @@ private struct LiveStripContent: View {
                 if let info = live.status {
                     LiveBar(
                         info: info, names: info.recipients.map { messages.name(of: $0) }, now: live.now,
-                        change: changeable ? { LiveChanger.open(live: live, messages: messages) } : nil,
+                        change: changeable
+                            ? { LiveChanger.open(live: live, messages: messages, pages: pages) } : nil,
                         stop: { live.stop() })
                 } else if live.ending {
                     LiveEndingLine()
@@ -236,9 +238,11 @@ private struct LiveBar: View {
 /// Opens "Live-Standort senden" from the bar, over whatever is in front: the bar stands on
 /// pages that are themselves presented, and the map always presents its sheet, so a
 /// `.sheet` of the bar's own would not show. Once open, the bar on it opens nothing more.
+/// It tells `pages` of itself like every other page with input, so that a tapped notice
+/// waits for it instead of being presented under it or closing the page below.
 @MainActor
 enum LiveChanger {
-    static func open(live: LiveController, messages: MessagesController) {
+    static func open(live: LiveController, messages: MessagesController, pages: OpenPages?) {
         guard !live.starting, var front = frontController() else { return }
         while let next = front.presentedViewController, !next.isBeingDismissed { front = next }
         guard !(front is Host) else { return }
@@ -247,6 +251,8 @@ enum LiveChanger {
             LiveStartSheet(live: live, messages: messages, peer: nil) { [weak host] in
                 host?.dismiss(animated: true)
             }
+            .openPage(.input)
+            .environment(\.openPages, pages)
             .environment(\.liveSight, LiveSight(live: live, messages: messages)))
         // The app sets its own look; the page in front has it.
         host.overrideUserInterfaceStyle = front.traitCollection.userInterfaceStyle

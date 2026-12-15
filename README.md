@@ -996,9 +996,14 @@ Löschen, nachkommenden Dateien und Tourfotos, nicht auf den eigenen anderen Ger
 gesperrte Konten. Das Wecken läuft nebenher: Der Absender wartet nie auf Apple, und ein Fehler dort
 hält keine Nachricht auf. Höchstens 8 Anfragen gehen zugleich hinaus, jede mit 20 Sekunden Zeit. Ist
 Apple überlastet oder nicht erreichbar, versucht es der Server nach 5 Sekunden, 30 Sekunden und
-4 Minuten noch einmal und gibt dann auf; das steht nicht im Protokoll. Ein ungültiges oder
-abgemeldetes Kennzeichen vergisst er. Lehnt Apple ab (etwa wegen eines falschen Schlüssels), steht
-`Apple refused a wake-up: <Status> <Grund>` im Protokoll, höchstens einmal je Stunde. Warten mehr als
+4 Minuten noch einmal und gibt dann auf; dann steht `a wake-up was given up after 4 tries: <Grund>`
+im Protokoll, höchstens einmal je Stunde. `<Grund>` ist Status und Grund von Apple (etwa
+`503 ServiceUnavailable`), `no connection` oder `timeout`. Ein ungültiges oder abgemeldetes
+Kennzeichen vergisst er, mit der Zeile `Apple no longer knows a device: <Status> <Grund>; its
+registration is forgotten` (jedes Mal). Lehnt Apple ab (etwa wegen eines falschen Schlüssels), steht
+`Apple refused a wake-up: <Status> <Grund>` im Protokoll, höchstens einmal je Stunde, mit einer
+eigenen Uhr: Eine aufgegebene Zeile verdeckt keine Ablehnung. Das Kennzeichen des Geräts steht in
+keiner dieser Zeilen. Warten mehr als
 1000 Nachrichten auf ihren Weckruf, entfallen weitere. Wartende Weckrufe überleben keinen Neustart.
 
 **Die Vorschau:** Der Server merkt sich 7 Tage, welche Zufallszahl zu welcher Nachricht gehört. Mit
@@ -1643,8 +1648,8 @@ zeigt nur an.
     ist (auch in Base) und Trail das nach ihrem Eintreffen bei einem Abgleich erfahren hat;
     „Neue Nachricht“ verschwindet, sobald Trail vorn ist.
   - **Abmelden, Kontowechsel, entzogener Zugang:** Trail löscht den Eintrag im Schlüsselbund und
-    seine Mitteilungen und meldet sich bei Apple ab, auch ohne Netz. Ein Start ohne Konto räumt den
-    Schlüsselbund ebenfalls auf, denn er überlebt das Löschen der App.
+    seine Mitteilungen und meldet sich bei Apple ab, auch ohne Netz. Ein Start ohne Konto tut
+    dasselbe, denn der Schlüsselbund überlebt das Löschen der App.
 - **Anhänge senden:** Das „+“ neben dem Feld bietet „Kamera“,
   „Bilder …“ (höchstens 10 auf einmal), „Mein Standort“, „Punkt von der Karte“, „Tour …“ und
   „Route …“. Bilder zeigt Trail vor dem Senden noch einmal; jedes wird eine eigene Nachricht, der

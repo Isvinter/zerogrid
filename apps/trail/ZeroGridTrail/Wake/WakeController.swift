@@ -199,10 +199,10 @@ final class WakeController: ObservableObject {
         guard generation == self.generation else { return }
         switch found {
         case .failure(let error) where Self.code(error) == "not_signed_in":
-            // The keychain outlives the app: nothing of an earlier account may stay.
-            store.clear()
+            // The keychain, Apple's registration and the notices outlive the app (or a
+            // sign-out offline): nothing of an earlier account may stay.
+            silence()
             server = nil
-            retry = false
             show()
             return
         case .failure:

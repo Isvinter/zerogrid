@@ -51,8 +51,9 @@ struct ChatPage: View {
         // At once, not at the next drawing: the camera may go before then.
         didSet { holdTap() }
     }
-    /// Holds a tapped notice back while `pages.holdsTap`.
-    @State private var tapHold: UUID?
+    /// Holds a tapped notice back while `pages.holdsTap`; goes with the page, also when
+    /// the page goes for good while a cover hides it.
+    @State private var tapHold = TapHold()
     @Environment(\.openPages) private var openPages
     /// Where to go once the page over the conversation is gone.
     @State private var wayOut: MessagesExit?
@@ -338,16 +339,14 @@ struct ChatPage: View {
     /// replace the conversation, and pictures taken or picked with it, in between.
     private func holdTap() {
         if pages.holdsTap {
-            if tapHold == nil { tapHold = openPages?.opened(.input) {} }
+            tapHold.take(openPages)
         } else {
             releaseTap()
         }
     }
 
     private func releaseTap() {
-        guard let id = tapHold else { return }
-        tapHold = nil
-        openPages?.closed(id)
+        tapHold.release()
     }
 
     private func mapPage(_ mode: MessageMapMode, name: String) -> some View {

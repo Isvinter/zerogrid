@@ -47,7 +47,8 @@ impl WakeStore {
 
     /// Registers `device` with Apple's `token` (lower-case hex) and the hash
     /// of its preview key. Replaces the device's own registration and takes
-    /// the token from any other device.
+    /// the token from any other device. The registration that gives up the
+    /// token gives up its key too: the same phone signed in anew keeps both.
     pub(crate) fn register(
         &self,
         device: Uuid,
@@ -57,16 +58,18 @@ impl WakeStore {
     ) -> Result<Registered, DbError> {
         let mut conn = self.db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let key_taken = tx
-            .prepare("SELECT 1 FROM push_devices WHERE preview_hash = ?1 AND device_id != ?2")?
-            .exists(params![preview_hash.as_slice(), device])?;
-        if key_taken {
-            return Ok(Registered::KeyTaken);
-        }
         tx.execute(
             "DELETE FROM push_devices WHERE device_id = ?1 OR apns_token = ?2",
             params![device, target.token],
         )?;
+        let key_taken = tx
+            .prepare("SELECT 1 FROM push_devices WHERE preview_hash = ?1")?
+            .exists(params![preview_hash.as_slice()])?;
+        if key_taken {
+            // Undoes the deletion: a refusal changes nothing.
+            tx.rollback()?;
+            return Ok(Registered::KeyTaken);
+        }
         tx.execute(
             "INSERT INTO push_devices (device_id, apns_token, sandbox, preview_hash, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",

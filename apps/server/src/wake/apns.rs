@@ -107,16 +107,26 @@ impl std::fmt::Debug for Target {
     }
 }
 
-/// What became of one wake-up.
+/// What became of one wake-up. The texts are safe to log: status and
+/// Apple's reason, or what failed on the way, never the device token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Sent {
     Done,
     /// The device token is no longer valid: forget it.
-    Gone,
-    /// Status and Apple's reason; trying again would not help.
+    Gone(String),
+    /// Trying again would not help.
     Refused(String),
     /// Apple is busy or out of reach: try again later.
-    Later,
+    Later(String),
+}
+
+/// What failed on the way to Apple. The error itself is never shown: it
+/// names the address, which holds the device token.
+fn on_the_way(e: &reqwest::Error) -> Sent {
+    match e.is_timeout() {
+        true => Sent::Later("timeout".into()),
+        false => Sent::Later("no connection".into()),
+    }
 }
 
 /// Apple's push service, reached over HTTP/2.
@@ -203,25 +213,33 @@ impl Apns {
             .body(body.to_string())
             .send()
             .await;
-        let Ok(response) = response else {
-            return Sent::Later;
+        let response = match response {
+            Ok(response) => response,
+            Err(e) => return on_the_way(&e),
         };
         let status = response.status().as_u16();
         if status == 200 {
             return Sent::Done;
         }
         // A body that breaks off is a failed connection, not a refusal.
-        let Ok(body) = response.bytes().await else {
-            return Sent::Later;
+        let body = match response.bytes().await {
+            Ok(body) => body,
+            Err(e) => return on_the_way(&e),
         };
         let reason = serde_json::from_slice::<Answer>(&body)
             .ok()
             .map(|a| a.reason);
+        // Apple's reasons are short words; anything else is not shown.
+        let reason =
+            reason.filter(|r| r.len() <= 64 && r.chars().all(|c| c.is_ascii_alphanumeric()));
+        let told = match &reason {
+            Some(reason) => format!("{status} {reason}"),
+            None => status.to_string(),
+        };
         match (status, reason.as_deref()) {
-            (410, _) | (400, Some("BadDeviceToken" | "DeviceTokenNotForTopic")) => Sent::Gone,
-            (429 | 500..=599, _) => Sent::Later,
-            (_, Some(reason)) => Sent::Refused(format!("{status} {reason}")),
-            (_, None) => Sent::Refused(status.to_string()),
+            (410, _) | (400, Some("BadDeviceToken" | "DeviceTokenNotForTopic")) => Sent::Gone(told),
+            (429 | 500..=599, _) => Sent::Later(told),
+            _ => Sent::Refused(told),
         }
     }
 }
@@ -404,12 +422,31 @@ mod tests {
         let reason = |status, reason: &str| FakeAnswer::Reason(status, reason.into());
         let cases = [
             (FakeAnswer::Status(200), Sent::Done),
-            (reason(410, "Unregistered"), Sent::Gone),
-            (reason(400, "BadDeviceToken"), Sent::Gone),
-            (reason(400, "DeviceTokenNotForTopic"), Sent::Gone),
-            (reason(429, "TooManyRequests"), Sent::Later),
-            (reason(500, "InternalServerError"), Sent::Later),
-            (reason(503, "ServiceUnavailable"), Sent::Later),
+            (
+                reason(410, "Unregistered"),
+                Sent::Gone("410 Unregistered".into()),
+            ),
+            (
+                reason(400, "BadDeviceToken"),
+                Sent::Gone("400 BadDeviceToken".into()),
+            ),
+            (
+                reason(400, "DeviceTokenNotForTopic"),
+                Sent::Gone("400 DeviceTokenNotForTopic".into()),
+            ),
+            (
+                reason(429, "TooManyRequests"),
+                Sent::Later("429 TooManyRequests".into()),
+            ),
+            (
+                reason(500, "InternalServerError"),
+                Sent::Later("500 InternalServerError".into()),
+            ),
+            (
+                reason(503, "ServiceUnavailable"),
+                Sent::Later("503 ServiceUnavailable".into()),
+            ),
+            (FakeAnswer::Status(503), Sent::Later("503".into())),
             (
                 reason(400, "BadExpirationDate"),
                 Sent::Refused("400 BadExpirationDate".into()),
@@ -419,6 +456,11 @@ mod tests {
                 Sent::Refused("403 InvalidProviderToken".into()),
             ),
             (FakeAnswer::Status(404), Sent::Refused("404".into())),
+            // Only Apple's short words are shown.
+            (
+                reason(403, &format!("Bad {DEVICE}")),
+                Sent::Refused("403".into()),
+            ),
         ];
         for (answer, sent) in cases {
             fake.answer(answer.clone());
@@ -431,7 +473,10 @@ mod tests {
 
         // An answer whose body breaks off: the connection failed.
         fake.answer(FakeAnswer::BrokenBody(403));
-        assert_eq!(apns.send(&device(false), WAKE, NOW).await, Sent::Later);
+        assert_eq!(
+            apns.send(&device(false), WAKE, NOW).await,
+            Sent::Later("no connection".into())
+        );
 
         // No one listens: port 9 (discard) is closed on a machine that runs tests.
         let closed = ApnsHosts {
@@ -445,13 +490,16 @@ mod tests {
         let apns_closed = apns_with_timeout(&apple_closed, Duration::from_secs(5));
         assert_eq!(
             apns_closed.send(&device(false), WAKE, NOW).await,
-            Sent::Later
+            Sent::Later("no connection".into())
         );
 
         // An answer that takes longer than allowed.
         fake.answer(FakeAnswer::Hang);
         let slow = apns_with_timeout(&apple, Duration::from_millis(300));
-        assert_eq!(slow.send(&device(false), WAKE, NOW).await, Sent::Later);
+        assert_eq!(
+            slow.send(&device(false), WAKE, NOW).await,
+            Sent::Later("timeout".into())
+        );
         assert_eq!(ANSWER_TIMEOUT, Duration::from_secs(20));
     }
 

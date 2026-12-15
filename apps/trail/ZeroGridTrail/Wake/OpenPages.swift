@@ -123,6 +123,38 @@ final class OpenPages: ObservableObject {
     }
 }
 
+/// A hold of a page on `OpenPages` that is not a presented page itself, such as a
+/// conversation while the pages over it hand over to each other. Kept in `@State`: when
+/// the page goes for good, also while a cover hid it, its hold goes with it.
+@MainActor
+final class TapHold {
+    private weak var pages: OpenPages?
+    private var id: UUID?
+
+    nonisolated init() {}
+
+    /// Holds a tapped notice back; once, however often it is asked.
+    func take(_ pages: OpenPages?) {
+        guard id == nil, let pages else { return }
+        self.pages = pages
+        id = pages.opened(.input) {}
+    }
+
+    func release() {
+        guard let id else { return }
+        self.id = nil
+        pages?.closed(id)
+    }
+
+    deinit {
+        // The state of a view may go on any thread; the pages live on the main one.
+        guard let id, let pages else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { pages.closed(id) }
+        }
+    }
+}
+
 #if canImport(SwiftUI)
 import SwiftUI
 

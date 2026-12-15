@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::http::Log;
 use crate::http_accounts::now_ms;
 
 pub(crate) mod apns;
@@ -32,8 +33,9 @@ const RETRIES: [Duration; 3] = [
     Duration::from_secs(30),
     Duration::from_secs(240),
 ];
-/// A refusal by Apple, such as of a wrong key, is logged once in this time.
-const REFUSED_LOG_EVERY: Duration = Duration::from_secs(3600);
+/// A refusal by Apple, such as of a wrong key, is logged once in this time;
+/// so is a wake-up given up after the last try, with a timer of its own.
+const LOG_EVERY: Duration = Duration::from_secs(3600);
 
 /// The way to Apple if `[apple]` is set. Loads the key, so a missing or
 /// unreadable one stops the start instead of the first wake-up.
@@ -59,11 +61,14 @@ struct Shared {
     permits: Arc<Semaphore>,
     /// Cancelled when the server stops: waiting tries end at once.
     stop: CancellationToken,
+    /// Where the problems with Apple go.
+    log: Log,
     last_refused: Mutex<Option<Instant>>,
+    last_given_up: Mutex<Option<Instant>>,
 }
 
 impl Wakes {
-    pub(crate) fn new(apns: Apns, store: Arc<WakeStore>) -> Wakes {
+    pub(crate) fn new(apns: Apns, store: Arc<WakeStore>, log: Log) -> Wakes {
         let (queue, waiting) = mpsc::channel(QUEUE);
         Wakes {
             queue,
@@ -74,7 +79,9 @@ impl Wakes {
                 retries: Mutex::new(RETRIES),
                 permits: Arc::new(Semaphore::new(AT_ONCE)),
                 stop: CancellationToken::new(),
+                log,
                 last_refused: Mutex::new(None),
+                last_given_up: Mutex::new(None),
             }),
         }
     }
@@ -188,6 +195,7 @@ async fn work(shared: Arc<Shared>, mut waiting: mpsc::Receiver<(Uuid, Uuid)>) {
 
 /// Asks Apple to wake one device, again after each pause while Apple is
 /// busy or out of reach. Holds a permit only while a request is on its way.
+/// What goes wrong is logged without the device token.
 async fn wake_one(
     shared: &Shared,
     device: Uuid,
@@ -200,6 +208,8 @@ async fn wake_one(
         .retries
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let tries = pauses.len() + 1;
+    let mut last = String::new();
     for pause in [None].into_iter().chain(pauses.map(Some)) {
         if let Some(pause) = pause {
             drop(permit.take());
@@ -215,17 +225,26 @@ async fn wake_one(
         let now_s = now_ms() / 1000;
         match shared.apns.send(target, wake, now_s).await {
             Sent::Done => return,
-            Sent::Gone => {
+            Sent::Gone(reason) => {
+                shared.log.write(format!(
+                    "zerogrid-server: Apple no longer knows a device: {reason}; \
+                     its registration is forgotten"
+                ));
                 forget(shared, device, target).await;
                 return;
             }
             Sent::Refused(reason) => {
-                shared.log_refused(&reason);
+                shared.log_once(&shared.last_refused, || {
+                    format!("zerogrid-server: Apple refused a wake-up: {reason}")
+                });
                 return;
             }
-            Sent::Later => {}
+            Sent::Later(reason) => last = reason,
         }
     }
+    shared.log_once(&shared.last_given_up, || {
+        format!("zerogrid-server: a wake-up was given up after {tries} tries: {last}")
+    });
 }
 
 /// Whether the device may still be woken with this token; `false` also
@@ -259,15 +278,13 @@ async fn forget(shared: &Shared, device: Uuid, target: &Target) {
 }
 
 impl Shared {
-    /// Apple's reason holds no token and no key; it is logged once an hour.
-    fn log_refused(&self, reason: &str) {
-        let mut last = self
-            .last_refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if last.is_none_or(|at| at.elapsed() >= REFUSED_LOG_EVERY) {
+    /// Logs the line of `make` unless `timer` saw one within the hour. The
+    /// reasons in it hold no token and no key.
+    fn log_once(&self, timer: &Mutex<Option<Instant>>, make: impl FnOnce() -> String) {
+        let mut last = timer.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.is_none_or(|at| at.elapsed() >= LOG_EVERY) {
             *last = Some(Instant::now());
-            eprintln!("zerogrid-server: Apple refused a wake-up: {reason}");
+            self.log.write(make());
         }
     }
 }

@@ -244,7 +244,9 @@ Stand 2026-12-16, nach dem Bau unter Linux (Branch `feature/messages-wakeup`). W
   Hex-Zeichen hat, oder ein Vorschau-Schlüssel, der nicht 64 Hex-Zeichen hat, `400 bad_request`.
   Groß- und Kleinschreibung der Hex-Zeichen gelten gleich; gespeichert wird klein. Hat ein anderes
   Gerät schon denselben Vorschau-Schlüssel, ebenfalls `400 bad_request` (bei 32 zufälligen Byte nicht
-  zu erwarten). `DELETE /api/v1/push` antwortet immer `204`, auch ohne Meldung und ohne `[apple]`.
+  zu erwarten), und es bleibt alles, wie es war. Meldet sich dasselbe Telefon unter einer neuen
+  Gerätekennung mit demselben Kennzeichen und Schlüssel, gilt das nicht: Die alte Meldung gibt mit dem
+  Kennzeichen auch den Schlüssel frei. `DELETE /api/v1/push` antwortet immer `204`, auch ohne Meldung und ohne `[apple]`.
 - Die Vorschau nennt die Art des Anhangs als `image`, `point`, `route`, `tour`, `live`, `live_end`
   (vorzeitiges Ende eines Live-Standorts) oder `unknown`. Der Text wird nach 500 Unicode-Zeichen
   abgeschnitten. Jede Ablehnung ist byte-gleich `404 {"error":"not_found"}`.
@@ -253,9 +255,13 @@ Stand 2026-12-16, nach dem Bau unter Linux (Branch `feature/messages-wakeup`). W
   Wiederholt wird nach 5 s, 30 s und 4 min, also höchstens 4 Anfragen. Vor jedem Versuch prüft der
   Server, ob das Gerät noch mit diesem Kennzeichen angemeldet und sein Konto nicht gesperrt ist. Ein
   ungültiges Kennzeichen (410, `BadDeviceToken`, `DeviceTokenNotForTopic`) wird nur vergessen, wenn
-  das Gerät inzwischen kein neues gemeldet hat. Wiederholbare Fehler (429, 5xx, keine Verbindung,
-  Zeitüberschreitung, eine abgebrochene Antwort) stehen nicht im Protokoll, auch nicht nach dem
-  letzten Versuch; nur eine Ablehnung durch Apple, höchstens einmal je Stunde, mit Status und Grund.
+  das Gerät inzwischen kein neues gemeldet hat; das steht jedes Mal mit Status und Grund im
+  Protokoll. Wiederholbare Fehler (429, 5xx, keine Verbindung, Zeitüberschreitung, eine abgebrochene
+  Antwort) stehen nach dem letzten Versuch im Protokoll, höchstens einmal je Stunde: Status und Grund
+  von Apple oder nur `no connection` bzw. `timeout`, nie der Fehler der Anfrage, denn dessen Adresse
+  enthält das Kennzeichen. Eine Ablehnung durch Apple steht ebenso höchstens einmal je Stunde darin,
+  mit einer eigenen Uhr, damit eine aufgegebene Zeile sie nicht verdeckt. Diese Zeilen gehen nach
+  stderr; kein Kennzeichen steht darin.
 - Zufallszahlen älter als 7 Tage räumt der Server stündlich weg. Eine Zufallszahl bleibt, auch wenn
   das Gerät seine Meldung zurücknimmt: Ein neues Gerät desselben Kontos könnte die Vorschau noch
   holen; die Nachricht liegt ja in diesem Konto.
@@ -274,6 +280,8 @@ Stand 2026-12-16, nach dem Bau unter Linux (Branch `feature/messages-wakeup`). W
   (neuer Versuch), `404` beendet sofort. Sie schreibt nichts ins Protokoll.
 - Den Schlüsselbund liest sie über den Dienst `de.zeibig.zerogrid.trail.wake`, Eintrag `access`,
   lesbar nach dem ersten Entsperren, nur auf diesem Gerät.
+- Ein Start ohne Konto räumt nicht nur den Schlüsselbund auf, sondern schweigt ganz wie beim
+  Abmelden: Abmelden bei Apple, Nachrichten-Mitteilungen weg.
 - Ein Antippen wartet, bis Trail bereit ist (0,5 s nach dem Erscheinen des Blatts); kommen mehrere,
   gilt das letzte. Ein Kontowechsel verwirft ein wartendes Antippen.
 - **Rückfragen und Dialoge zählen als Eingabe:** Solange einer offen ist, wartet ein Antippen; Trail

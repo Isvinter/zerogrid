@@ -959,3 +959,115 @@ fn no_secret_in_the_log() {
         assert!(!line.contains(&phone.token), "{line}");
     }
 }
+
+#[test]
+fn the_same_phone_under_a_new_device_keeps_its_key() {
+    let server = start();
+    let kim = server.user("kim", "Kim");
+    let old = server.phone(&kim);
+    // Trail signed in again: a new device id, but the same phone with the
+    // same token and the preview key it kept in the keychain.
+    let new = Phone {
+        apns: old.apns.clone(),
+        key: old.key.clone(),
+        ..server.trail(&kim)
+    };
+    let answer = server.register(&new.token, &device_body(&new.apns, &new.key));
+    assert_eq!(answer.status, 204, "{:?}", answer.json());
+    let owner: Uuid = server
+        .db()
+        .query_row("SELECT device_id FROM push_devices", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((server.registrations(), owner), (1, new.device));
+}
+
+#[test]
+fn a_refused_registration_deletes_nothing() {
+    let server = start();
+    let (kim, sam) = (server.user("kim", "Kim"), server.user("sam", "Sam"));
+    let (kim_phone, sam_phone) = (server.phone(&kim), server.phone(&sam));
+    let other = server.phone(&sam);
+    // `other` sends kim's token and sam's preview key: the token would take
+    // kim's registration, the key is taken by sam's phone.
+    let body = device_body(&kim_phone.apns, &sam_phone.key);
+    let answer = server.register(&other.token, &body);
+    assert_eq!(answer.status, 400);
+    assert_eq!(answer.json(), json!({"error": "bad_request"}));
+    let mut devices: Vec<Uuid> = server
+        .db()
+        .prepare("SELECT device_id FROM push_devices")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    devices.sort();
+    let mut expected = vec![kim_phone.device, sam_phone.device, other.device];
+    expected.sort();
+    assert_eq!(devices, expected);
+}
+
+/// The log lines that contain `part`.
+fn lines_with(server: &Server, part: &str) -> Vec<String> {
+    server
+        .running
+        .log_lines()
+        .into_iter()
+        .filter(|l| l.contains(part))
+        .collect()
+}
+
+#[test]
+fn failures_towards_apple_are_logged_without_the_token() {
+    let server = start();
+    let alex = server.user("alex", "Alex");
+    let (kim, sam, lou) = (
+        server.user("kim", "Kim"),
+        server.user("sam", "Sam"),
+        server.user("lou", "Lou"),
+    );
+    let (kim_phone, sam_phone, lou_phone) =
+        (server.phone(&kim), server.phone(&sam), server.phone(&lou));
+    let busy = FakeAnswer::Reason(503, "ServiceUnavailable".into());
+    server.fake().answer_for(&kim_phone.apns, busy);
+
+    // Given up after the last try: one line with Apple's answer.
+    server.write(&message(&alex, &kim, "Hallo", Value::Null), &alex);
+    server.woken(&kim_phone, 4);
+    let given_up = "after 4 tries: 503 ServiceUnavailable";
+    eventually("the line of the given-up wake-up", || {
+        lines_with(&server, given_up).len() == 1
+    });
+    // Again within the hour: no second line.
+    server.write(&message(&alex, &kim, "Noch da?", Value::Null), &alex);
+    server.woken(&kim_phone, 8);
+    std::thread::sleep(SETTLE);
+    assert_eq!(lines_with(&server, given_up).len(), 1);
+
+    // A refusal has a timer of its own: the line above does not hide it.
+    let refused = FakeAnswer::Reason(403, "InvalidProviderToken".into());
+    server.fake().answer_for(&sam_phone.apns, refused);
+    server.write(&message(&alex, &sam, "Hallo", Value::Null), &alex);
+    server.woken(&sam_phone, 1);
+    eventually("the line of the refusal", || {
+        lines_with(&server, "refused a wake-up: 403 InvalidProviderToken").len() == 1
+    });
+
+    // A device Apple no longer knows: one line, each time.
+    let gone = FakeAnswer::Reason(410, "Unregistered".into());
+    server.fake().answer_for(&lou_phone.apns, gone);
+    server.write(&message(&alex, &lou, "Hallo", Value::Null), &alex);
+    server.woken(&lou_phone, 1);
+    eventually("the line of the forgotten device", || {
+        lines_with(&server, "no longer knows a device: 410 Unregistered").len() == 1
+    });
+
+    for line in server.running.log_lines() {
+        for phone in [&kim_phone, &sam_phone, &lou_phone] {
+            assert!(!line.contains(&phone.apns), "{line}");
+            assert!(!line.contains(&phone.apns[..16]), "{line}");
+            assert!(!line.contains(&phone.key), "{line}");
+            assert!(!line.contains(&phone.token), "{line}");
+        }
+    }
+}

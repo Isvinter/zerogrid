@@ -168,8 +168,11 @@ final class SystemWake: WakeSystem {
 }
 
 
-/// Whether an alert or a confirmation dialog stands in front: on the iPhone both are a
-/// `UIAlertController`, presented last. A page presented meanwhile would be dropped.
+/// Whether something iOS presents itself stands anywhere in the chain of presented
+/// pages: an alert or a confirmation dialog (on the iPhone both a `UIAlertController`)
+/// or the share sheet of a `ShareLink` (a `UIActivityViewController`). Nobody can register
+/// those as pages; a page presented meanwhile would be dropped, and closing the page
+/// below would take them along.
 @MainActor
 enum SystemAlerts {
     static func showing() -> Bool {
@@ -177,8 +180,16 @@ enum SystemAlerts {
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)
-        var top = window?.rootViewController
-        while let next = top?.presentedViewController { top = next }
-        return top is UIAlertController
+        return holds(from: window?.rootViewController)
+    }
+
+    /// Whether `root` or any page presented over it is one of those.
+    static func holds(from root: UIViewController?) -> Bool {
+        var next = root
+        while let page = next {
+            if page is UIAlertController || page is UIActivityViewController { return true }
+            next = page.presentedViewController
+        }
+        return false
     }
 }

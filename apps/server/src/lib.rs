@@ -61,7 +61,7 @@ pub mod testing {
 
     /// Opens the library of `config` and serves it on a free port of the
     /// address in `config.listen`, with its own Tokio runtime. Request lines
-    /// are kept in memory instead of printed. With `config.apple`, wake-ups
+    /// and problems of waking are kept in memory instead of printed. With `config.apple`, wake-ups
     /// go to its `hosts`, such as a `FakeApple`.
     pub fn spawn(config: Config) -> io::Result<RunningServer> {
         spawn_with(config, Timeouts::default())
@@ -141,7 +141,7 @@ pub mod testing {
             self.stores.as_ref().map(|s| s.files.clone())
         }
 
-        /// The request lines logged so far.
+        /// The request lines and problems of waking logged so far.
         pub fn log_lines(&self) -> Vec<String> {
             self.log
                 .lock()
