@@ -120,8 +120,8 @@ Das Schema des Servers steigt auf 5.
 `wake` meldet, fragt Trail nach der Erlaubnis für Mitteilungen. Ist sie wegen der Navigation schon
 erteilt, meldet sich Trail ohne Frage. Danach frischt Trail die Meldung bei jedem Start auf, wenn es angemeldet ist.
 
-**Schalter.** In den „Optionen“ der Nachrichten: „Mitteilungen bei neuen Nachrichten“, je Gerät,
-voreingestellt an. Darunter ein Satz: „Apple erfährt nur, dass und wann eine Nachricht kam.“ Aus
+**Schalter.** Auf der Seite „Konto“, unter „Bilder in voller Auflösung senden“: „Mitteilungen bei
+neuen Nachrichten“, je Gerät, voreingestellt an. Darunter ein Satz: „Apple erfährt nur, dass und wann eine Nachricht kam.“ Aus
 nimmt die Meldung am Server zurück. Hat iOS die Erlaubnis nicht, steht dort stattdessen „In den
 iPhone-Einstellungen ausgeschaltet“ mit einem Knopf dorthin. Kennt der Server keinen Weckruf, fehlt
 die Zeile.
@@ -200,7 +200,7 @@ Mac. Ein Branch, ein PR, gemerged erst nach dem Gerätetest.
 
 1. Der Name steht als Überschrift über dem Text, nicht „Anna: …“ in einer Zeile.
 2. Nach der Erlaubnis gefragt wird beim ersten Öffnen von „Nachrichten“.
-3. Ein Schalter in den „Optionen“ der Nachrichten, voreingestellt an.
+3. Ein Schalter auf der Seite „Konto“, bei dem für die Bilder, voreingestellt an.
 4. Keine Zahl am App-Symbol.
 5. Auch Beginn und vorzeitiges Ende eines Live-Standorts wecken.
 6. Liegt Trail vorn, kommt keine Mitteilung.
