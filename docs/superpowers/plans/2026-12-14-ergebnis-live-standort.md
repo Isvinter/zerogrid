@@ -190,3 +190,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       erlauben“, gesperrt. Bei `kim`: 12:28 „vor 2 min“, 12:29 „gerade eben“, 12:30 „vor 1 min“. Nach
       wenigen Minuten wieder geöffnet: die Leiste lief weiter, iOS fragte nicht noch einmal. Die
       Erlaubnis war in dieser Zeit also nicht abgelaufen.
+23. **Abmelden** (Simulator, `kim`).
+    - Ergebnis: **bestanden.** `kim` sendete an `alex` (12:32) und meldete sich mit „Behalten“ ab
+      (12:36): Leiste und der Punkt von Stephan weg, „Nicht mehr mit dem Server verbunden“. Am iPhone
+      verschwanden Kims Punkt und Zeichen. Neu angemeldet: es lief nichts von selbst weiter. Noch einmal
+      mit offener Karte von Stephans Punkt („Stephan · gerade eben“, „Route planen“) und laufendem
+      Senden (12:42): nach dem Abmelden (12:44) waren Leiste, Punkt und Karte weg, am iPhone Kims Punkt
+      auch. Neu angemeldet: das eigene Senden lief nicht weiter, und Stephans Senden war bei `kim`
+      sofort wieder da („vor 1 min, bis 13:42“). Kein hängendes „Noch keine Position“.
+    - Abmelden schickt „beendet“ (12:44) an den Empfänger.
