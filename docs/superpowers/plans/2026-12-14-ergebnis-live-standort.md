@@ -289,4 +289,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       angemeldet. Im Gespräch passen „+“, „Nachricht …“ und „Senden“ nebeneinander, die Knöpfe der
       Karten („Ansehen“, „Übernehmen“) sind ganz lesbar. Beim Wählen eines Punkts steht die Nadel
       frei in der Mitte, über dem Feld „Name des Punkts“ mit „Senden“.
-    - Konto weg bei offener Kartenseite: offen.
+    - Konto weg bei offener Kartenseite: **bestanden.** `kim` (iPhone 17) hatte einen Punkt aus dem
+      Gespräch auf der Karte offen. In Base unter Linux wurde als `kim` das Gerät „iPhone 17“
+      abgemeldet. Etwa eine Minute später schlossen sich Kartenseite und Gespräch von selbst, ohne
+      Absturz; die Hauptkarte stand da. „Nachrichten“ zeigte „Melde dich an einem Server an, um
+      Nachrichten zu schreiben.“, und die Seite blieb offen. Unter Konto abgemeldet („Behalten“) und
+      wieder angemeldet: Die Liste zeigte nur das Gespräch, im Gespräch nichts von vorher, keine
+      offene Seite. Dasselbe mit offenem Blatt „Senden an …“ über einer Tour: Es schloss sich etwa eine
+      Minute nach dem Abmelden, die Tour darunter blieb offen (sie liegt auf dem iPhone). Wieder
+      angemeldet: kein Blatt, nichts von vorher.
