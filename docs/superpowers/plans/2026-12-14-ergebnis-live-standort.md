@@ -152,3 +152,6 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       Punkt bei der ersten Prüfung, etwa 20 Sekunden danach, schon weg, „Stephan: Live-Standort
       beendet · 08:39“ war da. Ohne Flugmodus (08:41 gesendet und beendet): der Satz „Beendet. …“
       erschien nicht, bei `kim` beide Zeilen, kein Knopf.
+15. **Ohne Netz einschalten.**
+    - Ergebnis: **bestanden.** Flugmodus an, „Senden“: das Blatt blieb offen und zeigte den Fehler,
+      keine Zeile im Gespräch.
