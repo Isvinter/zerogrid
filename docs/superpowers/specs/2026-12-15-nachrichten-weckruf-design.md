@@ -219,3 +219,87 @@ Mac. Ein Branch, ein PR, gemerged erst nach dem Gerätetest.
    verdeckt. Antippen verwirft nie eine Eingabe.
 7. Höchstens 15 s wartet die Mitteilung auf den Text.
 8. Weckrufe gelten 7 Tage.
+
+## Beim Bauen ergänzt
+
+Stand 2026-12-16, nach dem Bau unter Linux (Branch `feature/messages-wakeup`). Wo dieser Abschnitt vom
+übrigen Entwurf abweicht, gilt er.
+
+**Server**
+
+- `GET /api/v1/status` meldet neben `"wake": true` auch `"wake_topic"`, die App-Kennung aus `topic`.
+  Trail fragt nur nach der Erlaubnis und zeigt den Schalter nur, wenn sie zu seiner eigenen passt; ein
+  fremd gebautes Trail fragt also gar nicht erst. Ohne `[apple]` ist `wake_topic` `null`.
+- `[apple]` wirkt nur zusammen mit `data`; ohne `data` meldet der Status `"wake": false`. Die Adressen
+  von Apple stehen im Programm und lassen sich nicht in `server.toml` setzen.
+- Der Schlüssel wird beim Start geladen, bevor die erste Verbindung angenommen wird. Ist er nicht
+  lesbar oder kein P-256-Schlüssel, endet das Programm mit dem Pfad im Fehler, nie mit dem Inhalt.
+  Die Zeile `listening on …` steht dabei noch davor. Die Befehle `user …` lesen den Schlüssel nicht
+  und gehen trotzdem; ein unvollständiger Abschnitt (`missing entry "apple.key_id"`) hält aber auch
+  sie an, weil die ganze Datei geprüft wird. Ein älteres Programm startet nicht mit einer
+  `server.toml`, in der `[apple]` steht.
+- `PUT /api/v1/push`: ohne `[apple]` `404 not_found`; ein Gerät, das kein Trail ist, `403 forbidden`;
+  eine andere App-Kennung `409 wrong_topic` (im Kern `SyncError::WrongTopic`, in Swift der Code
+  `wrong_topic`; Trail blendet dann die Zeile aus); ein Kennzeichen, das nicht 32 bis 200
+  Hex-Zeichen hat, oder ein Vorschau-Schlüssel, der nicht 64 Hex-Zeichen hat, `400 bad_request`.
+  Groß- und Kleinschreibung der Hex-Zeichen gelten gleich; gespeichert wird klein. Hat ein anderes
+  Gerät schon denselben Vorschau-Schlüssel, ebenfalls `400 bad_request` (bei 32 zufälligen Byte nicht
+  zu erwarten). `DELETE /api/v1/push` antwortet immer `204`, auch ohne Meldung und ohne `[apple]`.
+- Die Vorschau nennt die Art des Anhangs als `image`, `point`, `route`, `tour`, `live`, `live_end`
+  (vorzeitiges Ende eines Live-Standorts) oder `unknown`. Der Text wird nach 500 Unicode-Zeichen
+  abgeschnitten. Jede Ablehnung ist byte-gleich `404 {"error":"not_found"}`.
+- Wecken: eine Warteschlange von 1000 Nachrichten (darüber entfallen weitere, mit einer Zeile auf
+  stderr), höchstens 8 Anfragen an Apple zugleich, jede mit 20 Sekunden Zeit samt Verbindungsaufbau.
+  Wiederholt wird nach 5 s, 30 s und 4 min, also höchstens 4 Anfragen. Vor jedem Versuch prüft der
+  Server, ob das Gerät noch mit diesem Kennzeichen angemeldet und sein Konto nicht gesperrt ist. Ein
+  ungültiges Kennzeichen (410, `BadDeviceToken`, `DeviceTokenNotForTopic`) wird nur vergessen, wenn
+  das Gerät inzwischen kein neues gemeldet hat. Wiederholbare Fehler (429, 5xx, keine Verbindung,
+  Zeitüberschreitung, eine abgebrochene Antwort) stehen nicht im Protokoll, auch nicht nach dem
+  letzten Versuch; nur eine Ablehnung durch Apple, höchstens einmal je Stunde, mit Status und Grund.
+- Zufallszahlen älter als 7 Tage räumt der Server stündlich weg. Eine Zufallszahl bleibt, auch wenn
+  das Gerät seine Meldung zurücknimmt: Ein neues Gerät desselben Kontos könnte die Vorschau noch
+  holen; die Nachricht liegt ja in diesem Konto.
+- Zu Apple geht ausdrücklich kein `content-type`; die Haltbarkeit `apns-expiration` ist die Zeit des
+  Sendens plus 7 Tage.
+
+**Trail**
+
+- Der Schalter fragt iOS, wenn es noch nie gefragt wurde und er eingeschaltet wird (etwa aus und
+  wieder an, bevor „Nachrichten“ je offen war). Der Start fragt nie.
+- Eine Mitteilung ohne Text zeigt die Wörter der Liste samt Zeichen: „📷 Bild“, „📍 Kartenpunkt“,
+  „Route“, „Tour“, „📍 Live-Standort“, „Live-Standort beendet“, sonst „Anhang“. Ein leerer Name wird
+  „Unbekannt“; ohne Name und Text bleibt „Neue Nachricht“. Text aus Leerzeichen gilt als leer.
+- Die Erweiterung gibt jedem Versuch höchstens 3 s, kürzer, wenn von den 15 s weniger übrig ist,
+  und wartet 0,5 s zwischen zwei Versuchen. Eine Antwort, die sie nicht lesen kann, gilt als Fehler
+  (neuer Versuch), `404` beendet sofort. Sie schreibt nichts ins Protokoll.
+- Den Schlüsselbund liest sie über den Dienst `de.zeibig.zerogrid.trail.wake`, Eintrag `access`,
+  lesbar nach dem ersten Entsperren, nur auf diesem Gerät.
+- Ein Antippen wartet, bis Trail bereit ist (0,5 s nach dem Erscheinen des Blatts); kommen mehrere,
+  gilt das letzte. Ein Kontowechsel verwirft ein wartendes Antippen.
+- **Rückfragen und Dialoge zählen als Eingabe:** Solange einer offen ist, wartet ein Antippen; Trail
+  sieht alle 0,3 s nach, ob er weg ist. Nichts schließt sich darunter.
+- **Ausrüstung und Module schließen sich von selbst** wie Packliste und Statistik (sie zeigen nur eine
+  Liste); ihre Formulare zum Bearbeiten und Hinzufügen halten das Gespräch zurück. Ebenso schließen
+  sich „Routen von Base“, ein Foto groß, ein Bild einer Nachricht groß und die Kartenseite einer
+  Nachricht. Kamera, Fotoauswahl, „Senden an …“, „Live-Standort senden“, Notiz, Teilen und das Scannen
+  halten zurück. Die Seiten der Nachrichten selbst verdecken den Hinweis, halten aber nichts zurück
+  und werden nicht geschlossen.
+- Hat die Kamera in einem Gespräch gerade ein Bild aufgenommen, hält auch der Übergang zur Seite
+  „Bilder“ das Antippen zurück, bis diese Seite wieder zu ist; das Bild geht nicht verloren.
+- **Aufräumen nur, solange Trail vorn ist:** nach jedem Abgleich, beim Wechsel nach vorn und beim
+  Öffnen eines Gesprächs (das dann als gelesen zählt). Eine Mitteilung eines Gesprächs geht erst, wenn
+  dort nichts mehr ungelesen ist und sie älter ist als das Ende des letzten gelungenen Abgleichs;
+  dadurch kann sie einige Sekunden zu früh gehen. Mitteilungen ohne Gespräch („Neue Nachricht“)
+  gehen bei jedem Aufräumen. Mitteilungen der Führung bleiben unberührt, beim Aufräumen wie beim
+  Abmelden.
+- Vorn zeigt Trail ein Banner (ohne Ton) auch über der Liste der Gespräche und über der Kamera eines
+  Gesprächs; dann gilt das Gespräch als nicht zu sehen.
+- Ein entzogener Zugang (`signed_out`) bringt Trail einmal zum Schweigen, nicht bei jedem Abgleich
+  neu. Ein gesperrtes Konto zählt nicht dazu: Die Meldung bleibt, der Server weckt nur nicht.
+- Konnte Trail sich beim Server nicht melden, versucht es das bei jeder Rückkehr nach vorn. Bis der
+  Server beim Start einmal geantwortet hat, fehlt der Schalter.
+- Die Umgebung liest Trail aus `embedded.mobileprovision` (`aps-environment`); im Simulator immer die
+  Testumgebung. Die Erweiterung ist ein eigenes Ziel `ZeroGridTrailWake` mit der Kennung
+  `de.zeibig.zerogrid.trail.wake`; App und Erweiterung teilen den Schlüsselbund
+  `de.zeibig.zerogrid.trail.shared`. Ihre `Info.plist` und `.entitlements` sind eingecheckt und
+  kommen aus `project.yml`.

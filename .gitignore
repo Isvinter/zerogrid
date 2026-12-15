@@ -11,3 +11,6 @@ dist/
 
 # Python
 __pycache__/
+
+# Apple keys (.p8) never go into the repository
+*.p8

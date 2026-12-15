@@ -901,9 +901,9 @@ Konsequenzen schon jetzt:
 > Herkunft. Das helle Aussehen von Trail und Sky hat kräftigere Ränder und dunklere Kacheln
 > (`design/tokens.json`). Meilenstein 4, der Live-Standort (Stand 2026-12-14, Plan
 > `docs/superpowers/plans/2026-12-14-nachrichten-meilenstein-4-live-standort.md`, Mockup
-> `design/mockups/live-location.html`), ist gebaut, aber **noch nicht am Gerät geprüft, nicht für iOS
-> gebaut und nicht ausgerollt** (Übergabe mit Prüfliste
-> `docs/superpowers/plans/2026-12-14-uebergabe-live-standort.md`): Der Server hält je Konto nur die letzte
+> `design/mockups/live-location.html`), ist fertig, ausgerollt und am Gerät geprüft (Übergabe
+> `docs/superpowers/plans/2026-12-14-uebergabe-live-standort.md`, Ergebnis
+> `docs/superpowers/plans/2026-12-14-ergebnis-live-standort.md`): Der Server hält je Konto nur die letzte
 > Position im Arbeitsspeicher (`/api/v1/live`, `live` im Status, kein neues Schema); im Kern entscheidet das
 > Modul `live` mit eigenem Thread, wann gemeldet wird (15 s in Bewegung, sonst 60 s), wann Schluss ist und
 > wann nach den Positionen der anderen gefragt wird; Beginn und vorzeitiges Ende gehen als Nachricht mit dem
@@ -911,7 +911,21 @@ Konsequenzen schon jetzt:
 > Zeile oben in „Nachrichten“), auch gesperrt, mit einer Leiste samt „Beenden“ auf jeder Seite; Trail und Base
 > zeigen die anderen als Punkt mit Name und Alter auf der Karte und mit einem festen Knopf am Namen im
 > Gespräch. Startschalter `-liveFakes`, Selbsttest `OUTDOOR_SELFTEST_MESSAGES` um die Schritte `live_…`
-> erweitert. Als Nächstes: die Prüfliste am Gerät, danach Meilenstein 5 (Weckruf über Apple).
+> erweitert. Meilenstein 5, der Weckruf über Apple (Stand 2026-12-16, Entwurf
+> `docs/superpowers/specs/2026-12-15-nachrichten-weckruf-design.md`, Plan
+> `docs/superpowers/plans/2026-12-15-nachrichten-meilenstein-5-weckruf.md`), ist gebaut, aber **noch
+> nicht für iOS gebaut, nicht ausgerollt und nicht am Gerät geprüft** (Übergabe mit Prüfliste
+> `docs/superpowers/plans/2026-12-15-uebergabe-weckruf.md`): Mit dem Abschnitt `[apple]` in
+> `server.toml` weckt der Server (Schema 5, `wake` und `wake_topic` im Status) die angemeldeten iPhones
+> des Empfängers einer neuen Nachricht über Apples Dienst (HTTP/2 mit rustls und `ring`, weiter statisch
+> mit musl), nebenher und mit Wiederholungen; zu Apple gehen nur „ZeroGrid“, „Neue Nachricht“ und eine
+> Zufallszahl. Unter `/api/v1/push` meldet sich Trail mit Kennzeichen, Umgebung, App-Kennung und einem
+> eigenen Vorschau-Schlüssel an; mit ihm holt die neue Erweiterung `ZeroGridTrailWake` Name und Text
+> einer Nachricht (`/api/v1/push/preview/<zahl>`), ohne den Kern. Trail fragt beim ersten Öffnen von
+> „Nachrichten“ nach der Erlaubnis, hat unter „Konto“ den Schalter „Mitteilungen bei neuen
+> Nachrichten“, öffnet beim Antippen das Gespräch, ohne eine Eingabe zu verwerfen (`OpenPages`), zeigt
+> vorn nur ein Banner ohne Ton, wenn eine Seite den Hinweis verdeckt, und räumt gelesene Mitteilungen
+> weg. Als Nächstes: Server ausrollen, Trail am Mac bauen, die Prüfliste am Gerät; danach Android Trail.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger
