@@ -1,4 +1,3 @@
-import Combine
 import UIKit
 import UserNotifications
 
@@ -56,6 +55,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             heldTap = nil
             open(tap)
         }
+    }
+
+    /// The account changed: a tap held for the start is not for the next one.
+    func forgetTap() {
+        heldTap = nil
     }
 
     private func tapped(_ tap: WakeTap) {
@@ -163,37 +167,18 @@ final class SystemWake: WakeSystem {
     }
 }
 
-/// Tidies the delivered notices of messages: after each round, when a conversation
-/// opens and when Trail comes to the front, so only while it is in front.
+
+/// Whether an alert or a confirmation dialog stands in front: on the iPhone both are a
+/// `UIAlertController`, presented last. A page presented meanwhile would be dropped.
 @MainActor
-final class WakeTidy {
-    private let chats: () throws -> [ChatInfo]
-    private let lastOkMs: () -> Int64?
-    /// The core is not called on the main thread.
-    private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.wake-tidy", qos: .utility)
-    private var opened: AnyCancellable?
-
-    init(chats: @escaping () throws -> [ChatInfo], lastOkMs: @escaping () -> Int64?) {
-        self.chats = chats
-        self.lastOkMs = lastOkMs
-    }
-
-    /// A conversation that opens counts as read.
-    func follow(_ openPeer: AnyPublisher<String?, Never>) {
-        opened = openPeer.compactMap { $0 }.sink { [weak self] peer in self?.run(read: peer) }
-    }
-
-    /// `read`: a conversation that has just opened.
-    func run(read peer: String? = nil) {
-        // Taken before the counts are read, so that they are of after that round.
-        let lastOkMs = lastOkMs()
-        let chats = chats
-        queue.async {
-            // Without an account no counts: then only the notices without a peer go.
-            var unread = Dictionary(
-                ((try? chats()) ?? []).map { ($0.peer, $0.unread) }, uniquingKeysWith: { first, _ in first })
-            if let peer { unread[peer] = 0 }
-            SystemWake.tidy(unread: unread, lastOkMs: lastOkMs)
-        }
+enum SystemAlerts {
+    static func showing() -> Bool {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top is UIAlertController
     }
 }

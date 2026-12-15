@@ -440,6 +440,14 @@ enum ChatOver: Identifiable {
         }
     }
 
+    /// A picture or a place of a message only shows; all else is being chosen, taken or sent.
+    var onlyShows: Bool {
+        switch self {
+        case .image, .look: return true
+        case .camera, .picker, .pictures, .point, .choice, .live: return false
+        }
+    }
+
     /// Over the whole screen; on a sheet, dragging the map would close it.
     var coversScreen: Bool {
         switch self {
@@ -460,6 +468,10 @@ struct ChatOverlay {
 
     /// Nothing stands there or slides away.
     var idle: Bool { current == nil && !leaving }
+
+    /// A tapped notice must wait: a page with input stands or is about to, or one
+    /// slides away, maybe with the next waiting for it (the pictures the camera took).
+    var holdsTap: Bool { leaving || current.map { !$0.onlyShows } ?? false }
 
     mutating func open(_ page: ChatOver) {
         if idle {

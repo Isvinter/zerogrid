@@ -21,14 +21,29 @@ final class OpenPages: ObservableObject {
         let close: () -> Void
     }
 
-    @Published private var pages: [Page] = []
-    /// Something else that holds a tapped notice back, such as a voice note that runs;
-    /// `recheck()` once it may have ended.
+    /// How long until `blocked` is asked again while a tap waits.
+    static let lookAgain: TimeInterval = 0.3
+
+    /// Not published: nothing draws from it, it is asked.
+    private var pages: [Page] = []
+    /// Something else that holds a tapped notice back, such as a voice note that runs
+    /// or an alert. Asked again every `lookAgain` while a tap waits, since an alert
+    /// tells nobody when it goes; `recheck()` looks at once.
     var blocked: () -> Bool = { false }
     /// What waits for the pages to go; only the last one asked for.
     private var waiting: (() -> Void)?
-    /// The look page told to close, so that it is told once.
+    /// The look page told to close, so that it is told once per tap.
     private var closing: UUID?
+    /// Runs the work after the delay; on the main queue in the app.
+    private let after: (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
+    /// A look again is due.
+    private var lookingAgain = false
+
+    init(after: @escaping (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+    }) {
+        self.after = after
+    }
 
     /// Something stands over the map and the sheet, so the hint of a new message cannot be seen.
     var coversHint: Bool { !pages.isEmpty }
@@ -60,13 +75,25 @@ final class OpenPages: ObservableObject {
     /// asked for runs.
     func whenFree(_ work: @escaping () -> Void) {
         waiting = work
+        // A page that did not close when told is told again.
+        closing = nil
         recheck()
+    }
+
+    /// The account changed or its access ended: what waits is not for the next one.
+    func cancel() {
+        waiting = nil
+        closing = nil
     }
 
     /// Something that held the work back may have ended.
     func recheck() {
         guard let work = waiting else { return }
-        if blocked() || pages.contains(where: { $0.kind == .input }) { return }
+        if blocked() {
+            lookAgainLater()
+            return
+        }
+        if pages.contains(where: { $0.kind == .input }) { return }
         if let look = pages.first(where: { $0.kind == .look }) {
             // The outermost; it takes those presented from it along. What waits runs
             // once it went: a page presented while another goes away is dropped.
@@ -77,6 +104,16 @@ final class OpenPages: ObservableObject {
         }
         waiting = nil
         work()
+    }
+
+    private func lookAgainLater() {
+        guard !lookingAgain else { return }
+        lookingAgain = true
+        after(Self.lookAgain) { [weak self] in
+            guard let self else { return }
+            self.lookingAgain = false
+            self.recheck()
+        }
     }
 
     private func add(_ kind: Kind?, close: @escaping () -> Void) -> UUID {

@@ -75,3 +75,44 @@ final class WakeNoticesTests: XCTestCase {
         XCTAssertEqual(WakeNotices.outdated(notices, unread: ["anna": 1], lastOkMs: nil), ["1"])
     }
 }
+
+/// When the notices are tidied, and with which counts.
+@MainActor
+final class WakeTidyTests: XCTestCase {
+    private func chat(_ peer: String, unread: UInt32) -> ChatInfo {
+        ChatInfo(peer: peer, name: peer, lastText: "", lastAtMs: 0, lastFromMe: false, unread: unread)
+    }
+
+    func testTidiesOnlyInFront() {
+        var front = false
+        let removed = expectation(description: "removed")
+        removed.isInverted = true
+        let tidy = WakeTidy(
+            chats: { [] }, lastOkMs: { 1_000 }, inFront: { front }, remove: { _, _ in removed.fulfill() })
+        // A round that ended in the grace period after Trail left the front.
+        tidy.run()
+        wait(for: [removed], timeout: 0.3)
+        front = true
+        let now = expectation(description: "removed in front")
+        let again = WakeTidy(
+            chats: { [] }, lastOkMs: { 1_000 }, inFront: { front }, remove: { _, _ in now.fulfill() })
+        again.run()
+        wait(for: [now], timeout: 2)
+    }
+
+    func testOpenedConversationCountsAsRead() {
+        let removed = expectation(description: "removed")
+        var seen: ([String: UInt32], Int64?)?
+        let tidy = WakeTidy(
+            chats: { [self] in [chat("anna", unread: 2), chat("ben", unread: 1)] }, lastOkMs: { 5_000 },
+            inFront: { true },
+            remove: { unread, last in
+                seen = (unread, last)
+                removed.fulfill()
+            })
+        tidy.run(read: "anna")
+        wait(for: [removed], timeout: 2)
+        XCTAssertEqual(seen?.0, ["anna": 0, "ben": 1])
+        XCTAssertEqual(seen?.1, 5_000)
+    }
+}

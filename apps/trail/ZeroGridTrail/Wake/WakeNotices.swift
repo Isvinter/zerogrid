@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// What a tapped notice of a message opens.
@@ -51,5 +52,52 @@ enum WakeNotices {
             return notice.dateMs < lastOkMs
         }
         .map(\.id)
+    }
+}
+
+/// Tidies the delivered notices of messages: after each round, when a conversation
+/// opens and when Trail comes to the front; never while it is not in front, where a
+/// round of the grace period after leaving may still end.
+@MainActor
+final class WakeTidy {
+    private let chats: () throws -> [ChatInfo]
+    private let lastOkMs: () -> Int64?
+    private let inFront: () -> Bool
+    /// Removes what `WakeNotices.outdated` names, given the counts and the end of the round.
+    private let remove: ([String: UInt32], Int64?) -> Void
+    /// The core is not called on the main thread.
+    private let queue = DispatchQueue(label: "de.zeibig.zerogrid.trail.wake-tidy", qos: .utility)
+    private var opened: AnyCancellable?
+
+    init(
+        chats: @escaping () throws -> [ChatInfo], lastOkMs: @escaping () -> Int64?, inFront: @escaping () -> Bool,
+        remove: @escaping ([String: UInt32], Int64?) -> Void
+    ) {
+        self.chats = chats
+        self.lastOkMs = lastOkMs
+        self.inFront = inFront
+        self.remove = remove
+    }
+
+    /// A conversation that opens counts as read.
+    func follow(_ openPeer: AnyPublisher<String?, Never>) {
+        opened = openPeer.compactMap { $0 }.sink { [weak self] peer in self?.run(read: peer) }
+    }
+
+    /// `read`: a conversation that has just opened.
+    func run(read peer: String? = nil) {
+        // Those without a peer go only in front.
+        guard inFront() else { return }
+        // Taken before the counts are read, so that they are of after that round.
+        let lastOkMs = lastOkMs()
+        let chats = chats
+        let remove = remove
+        queue.async {
+            // Without an account no counts: then only the notices without a peer go.
+            var unread = Dictionary(
+                ((try? chats()) ?? []).map { ($0.peer, $0.unread) }, uniquingKeysWith: { first, _ in first })
+            if let peer { unread[peer] = 0 }
+            remove(unread, lastOkMs)
+        }
     }
 }

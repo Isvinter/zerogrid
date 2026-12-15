@@ -4,7 +4,9 @@ import XCTest
 /// The pages over the sheet and what a tapped notice waits for.
 @MainActor
 final class OpenPagesTests: XCTestCase {
-    private lazy var pages = OpenPages()
+    /// What waits to be run later, with its delay; `lookAgain()` runs it.
+    private var due: [(delay: TimeInterval, work: @MainActor @Sendable () -> Void)] = []
+    private lazy var pages = OpenPages { [unowned self] delay, work in self.due.append((delay, work)) }
     /// How often each page was told to close, by its name.
     private var closes: [String: Int] = [:]
     private var opened: [String] = []
@@ -15,6 +17,13 @@ final class OpenPagesTests: XCTestCase {
 
     private func tap(_ peer: String) {
         pages.whenFree { [unowned self] in self.opened.append(peer) }
+    }
+
+    /// The time for another look has come.
+    private func lookAgain() {
+        let now = due
+        due = []
+        now.forEach { $0.work() }
     }
 
     func testNothingOpenOpensAtOnce() {
@@ -129,5 +138,78 @@ final class OpenPagesTests: XCTestCase {
         pages.closed(stats)
         pages.closed(UUID())
         XCTAssertFalse(pages.coversHint)
+    }
+
+    // MARK: Fixes after the review
+
+    func testOpenAlertHoldsTheChatBackAndIsAskedAgain() {
+        var alert = true
+        pages.blocked = { alert }
+        let stats = open(.look, "stats")
+        tap("anna")
+        // An alert is like input: nothing closes under it.
+        XCTAssertEqual(closes, [:])
+        XCTAssertEqual(due.map(\.delay), [OpenPages.lookAgain])
+        // Asked again, once at a time, while it stands.
+        pages.recheck()
+        XCTAssertEqual(due.count, 1)
+        lookAgain()
+        XCTAssertEqual(due.count, 1)
+        XCTAssertEqual(opened, [])
+        // Nobody tells when it goes: the next look finds it gone.
+        alert = false
+        lookAgain()
+        XCTAssertEqual(closes, ["stats": 1])
+        pages.closed(stats)
+        XCTAssertEqual(opened, ["anna"])
+        XCTAssertTrue(due.isEmpty, "no more looks without a waiting tap")
+    }
+
+    func testNoLookAgainWithoutATap() {
+        pages.blocked = { true }
+        pages.recheck()
+        _ = open(.look, "stats")
+        XCTAssertTrue(due.isEmpty)
+    }
+
+    func testCameraHandingOverToThePicturesHoldsTheChatBack() {
+        // As ChatPage does: the camera is a page; when it took a picture, the page with
+        // the pictures follows it only once the camera has gone. Meanwhile the
+        // conversation holds the tap back itself (`ChatOverlay.holdsTap`).
+        var hold: UUID? = pages.opened(.input) {}
+        let camera = open(.input, "camera")
+        tap("ben")
+        // The picture is taken: the camera goes, the pictures wait in `next`.
+        pages.closed(camera)
+        XCTAssertEqual(opened, [], "the pictures taken would be lost")
+        // The pictures appear; the hand-over is over.
+        let pictures = open(.input, "pictures")
+        if let id = hold {
+            hold = nil
+            pages.closed(id)
+        }
+        XCTAssertEqual(opened, [])
+        pages.closed(pictures)
+        XCTAssertEqual(opened, ["ben"])
+    }
+
+    func testAccountChangeDropsTheWaitingTap() {
+        let note = open(.input, "note")
+        tap("anna")
+        pages.cancel()
+        pages.closed(note)
+        XCTAssertEqual(opened, [])
+        // A tap of the new account works.
+        tap("ben")
+        XCTAssertEqual(opened, ["ben"])
+    }
+
+    func testLookPageThatStaysIsAskedAgainByTheNextTap() {
+        // Its `dismiss` had no effect.
+        _ = open(.look, "stats")
+        tap("anna")
+        tap("ben")
+        XCTAssertEqual(closes, ["stats": 2])
+        XCTAssertEqual(opened, [])
     }
 }

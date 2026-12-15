@@ -423,6 +423,30 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertFalse(overlay.shows(picker: second))
     }
 
+    /// A tapped notice waits while pictures taken or picked are handed over to their page.
+    func testOverlayHoldsATapWhileHandingOver() {
+        var overlay = ChatOverlay()
+        XCTAssertFalse(overlay.holdsTap)
+        overlay.open(.camera)
+        XCTAssertTrue(overlay.holdsTap)
+        // The picture is taken: the camera goes, its pictures wait for it.
+        overlay.open(.pictures(PictureBatch(files(1))))
+        XCTAssertNil(overlay.current)
+        XCTAssertTrue(overlay.holdsTap)
+        overlay.dismissed()
+        XCTAssertTrue(overlay.holdsTap, "the pictures are not sent yet")
+        overlay.close()
+        XCTAssertTrue(overlay.holdsTap, "still sliding away")
+        overlay.dismissed()
+        XCTAssertFalse(overlay.holdsTap)
+        // A picture of a message only shows: it closes for the tap.
+        overlay.open(.point(.map))
+        XCTAssertTrue(overlay.holdsTap)
+        overlay.close()
+        overlay.dismissed()
+        XCTAssertFalse(overlay.holdsTap)
+    }
+
     func testOpeningWhileAPageSlidesAway() {
         var overlay = ChatOverlay()
         overlay.open(.camera)

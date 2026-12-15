@@ -47,7 +47,13 @@ struct ChatPage: View {
     /// The id of the message "Bei mir löschen" asks about.
     @State private var deleting: String?
     @State private var askingClear = false
-    @State private var pages = ChatOverlay()
+    @State private var pages = ChatOverlay() {
+        // At once, not at the next drawing: the camera may go before then.
+        didSet { holdTap() }
+    }
+    /// Holds a tapped notice back while `pages.holdsTap`.
+    @State private var tapHold: UUID?
+    @Environment(\.openPages) private var openPages
     /// Where to go once the page over the conversation is gone.
     @State private var wayOut: MessagesExit?
     /// The messages whose photos and notes were asked for with "Jetzt laden"; until a
@@ -67,6 +73,9 @@ struct ChatPage: View {
                 over(page).openPage(Self.kind(of: page))
             }
             .onChange(of: messages.showing?.id) { _ in showLook() }
+            // Like a presented page: a cover over the whole screen hides the conversation too.
+            .onAppear(perform: holdTap)
+            .onDisappear(perform: releaseTap)
             .onChange(of: sync.status?.phase) { phase in
                 // One that failed may be asked for again.
                 if phase != "running" { asked = [] }
@@ -321,12 +330,24 @@ struct ChatPage: View {
         }
     }
 
-    /// A picture or a place of a message only shows; all else is being chosen, taken or sent.
     private static func kind(of page: ChatOver) -> OpenPages.Kind {
-        switch page {
-        case .image, .look: return .look
-        case .camera, .picker, .pictures, .point, .choice, .live: return .input
+        page.onlyShows ? .look : .input
+    }
+
+    /// The pages over the conversation hand over to each other: a tapped notice would
+    /// replace the conversation, and pictures taken or picked with it, in between.
+    private func holdTap() {
+        if pages.holdsTap {
+            if tapHold == nil { tapHold = openPages?.opened(.input) {} }
+        } else {
+            releaseTap()
         }
+    }
+
+    private func releaseTap() {
+        guard let id = tapHold else { return }
+        tapHold = nil
+        openPages?.closed(id)
     }
 
     private func mapPage(_ mode: MessageMapMode, name: String) -> some View {

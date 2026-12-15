@@ -319,13 +319,18 @@ private struct RootView: View {
             let tidy = wake.map { _ in
                 WakeTidy(
                     chats: { [core = start.host.core] in try core.messageChats() },
-                    lastOkMs: { [weak sync] in sync?.status?.lastOkMs })
+                    lastOkMs: { [weak sync] in sync?.status?.lastOkMs },
+                    inFront: { UIApplication.shared.applicationState == .active },
+                    remove: SystemWake.tidy)
             }
             tidy?.follow(messages.$openPeer.eraseToAnyPublisher())
             sync.onSettled = {
-                [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages, weak wake, weak tidy] in
+                [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages, weak wake, weak tidy,
+                 pages] in
                 // The server ended the access; each later round says so again.
                 if sync?.status?.problem == "signed_out" {
+                    // A tap that waits is not to open anything of it.
+                    pages.cancel()
                     if messages?.accessEnded() == true { closeSendTo() }
                     // Nothing of it may wake the phone any more, also if the server still tries.
                     wake?.accessEnded()
@@ -338,12 +343,16 @@ private struct RootView: View {
                 // Own messages that waited may have gone out.
                 messages?.settled()
             }
-            // A tapped notice waits while a voice note is spoken.
-            pages.blocked = { [weak media] in media?.voiceRecording == true }
+            // A tapped notice waits while a voice note is spoken or an alert stands.
+            pages.blocked = { [weak media] in media?.voiceRecording == true || SystemAlerts.showing() }
             account.onChanged = {
-                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake] in
+                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake, pages,
+                 delegate] in
                 // No message of the previous account may wake the phone; the new one registers.
                 wake?.accountChanged()
+                // Nor may a tap for it open anything.
+                pages.cancel()
+                delegate.forgetTap()
                 // No position goes out for it any more, and nobody it saw stays on the map.
                 live?.reset()
                 // Nothing of the previous account may show on the statistics page.
