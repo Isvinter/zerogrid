@@ -180,3 +180,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       Stufe, aufgezeichnet und „1 Stunde“ an `kim` (11:53, bis 12:53), sitzen geblieben. Trail zeigte
       die Rast (genauer Beginn nicht notiert, vor 12:06). Bei `kim` jede Minute von 11:54 bis 12:09:
       immer „gerade eben“.
+21. **Standortzugriff entziehen.**
+    - Ergebnis: **bestanden.** Beim Senden (12:20, bis 13:20) in iOS → Trail → Standort „Nie“: In Trail
+      war die Leiste weg, der Hinweis „Ohne Standortzugriff …“ stand da. Bei `kim` um 12:21 kein Knopf,
+      Zeile „beendet · 12:21“. Mit „Nie“ war „Senden“ ausgegraut. Nach dem Erlauben lief nichts von
+      selbst weiter, das Senden musste neu gestartet werden (so gewollt: es war beendet).
