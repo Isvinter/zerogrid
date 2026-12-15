@@ -169,3 +169,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       (ausgegraut), um 10:33:11 wieder „gerade eben, bis 11:24“; also unter einer Minute, das Ende
       blieb. Die Leiste von `kim` lief durch („noch 58 min“, dann 57, 56). Am iPhone war Kims Punkt
       kurz weg und kam von selbst wieder.
+19. **Mit Aufzeichnung und Führung.**
+    - Ergebnis: **bestanden.** Aufzeichnung, Führung und „1 Stunde“ an `kim` (11:46). (a) Live-Standort
+      beendet: Aufzeichnung und Führung liefen weiter, bei `kim` um 11:48 kein Knopf, „beendet · 11:47“.
+      (b) Neu gesendet (11:48), Führung beendet: bei `kim` um 11:49 „gerade eben, bis 12:48“, die
+      Aufzeichnung lief weiter. (c) Aufzeichnung gespeichert, das Senden lief weiter. Die Tour hat
+      keine Lücke. Das Ortungszeichen ging erst nach dem letzten Ende aus.
