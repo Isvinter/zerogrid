@@ -67,6 +67,7 @@ impl World {
             min_free_mb: 0,
             data: Some(dir.path().join("data")),
             public_url: None,
+            apple: None,
         };
         let running = testing::spawn(config).unwrap();
         let code = running

@@ -12,15 +12,20 @@ name = "zerogrid_server"
 [dependencies]
 argon2.workspace = true
 axum.workspace = true
+base64.workspace = true
 clap.workspace = true
 core-maps.workspace = true
 core-sync.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
+# HTTP/2 only for the stand-in for Apple in `testing`.
+hyper = { workspace = true, features = ["http2"] }
+hyper-util = { workspace = true, features = ["http2"] }
+reqwest.workspace = true
+ring.workspace = true
 rusqlite.workspace = true
 rustix.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -30,6 +35,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
 uuid.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

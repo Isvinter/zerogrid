@@ -35,9 +35,10 @@ vario-audio = { path = "crates/vario-audio" }
 vario-engine = { path = "crates/vario-engine" }
 zerogrid-server = { path = "apps/server" }
 
-# Only what the server needs: HTTP/1 over plain TCP, no TLS, no HTTP/2.
+# Only what the server needs: it serves HTTP/1 over plain TCP, without TLS.
 argon2 = "0.6"
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
+base64 = "0.23"
 flate2 = "1.1"
 getrandom = "0.4"
 hmac = "0.13"
@@ -49,6 +50,12 @@ image-webp = "0.2"
 png = "0.18"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rayon = "1.12"
+# The server's way to Apple's push service: HTTP/2 over rustls with ring and
+# built-in roots, so that the static build needs neither OpenSSL nor aws-lc.
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1.0"
 sha2 = "0.11"
 tempfile = "3.27"
 tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

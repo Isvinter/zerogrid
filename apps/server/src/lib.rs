@@ -17,6 +17,7 @@ mod limiter;
 mod live;
 pub mod ops;
 mod waiters;
+mod wake;
 
 pub use config::{Config, ConfigError, KeyError, new_key};
 pub use http::serve;
@@ -39,6 +40,9 @@ pub mod testing {
     use crate::library::Library;
 
     pub use crate::http::Timeouts;
+    pub use fake_apple::{ApnsRequest, FakeAnswer, FakeApple};
+
+    mod fake_apple;
 
     /// Stops the server when dropped.
     pub struct RunningServer {

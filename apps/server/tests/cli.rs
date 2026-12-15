@@ -5,7 +5,11 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use core_sync::wire::{AppKind, NewDevice, RedeemInvite};
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -202,6 +206,68 @@ fn user_errors_exit_2_with_a_sentence() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(stderr(&output).contains(text), "{}", stderr(&output));
     }
+}
+
+/// Starts the server and waits up to 10 s for it to give up.
+fn start_and_fail(config: &Path) -> Output {
+    let mut child = Command::new(BIN)
+        .arg("--config")
+        .arg(config)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > until {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!("the server kept running: {}", stderr(&output));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn the_apple_key_is_loaded_at_the_start_only() {
+    let setup = Setup::new("127.0.0.1:0", true, None);
+    let key_file = setup.dir.path().join("AuthKey_TEST.p8");
+    let mut text = std::fs::read_to_string(&setup.config).unwrap();
+    text.push_str(&format!(
+        "[apple]\nkey_file = \"{}\"\nkey_id = \"KEYID12345\"\nteam_id = \"TEAMID6789\"\n\
+         topic = \"de.zeibig.zerogrid.trail\"\n",
+        key_file.display()
+    ));
+    std::fs::write(&setup.config, text).unwrap();
+
+    // Without the key the service does not start, but user commands work.
+    let output = start_and_fail(&setup.config);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("AuthKey_TEST.p8"),
+        "{}",
+        stderr(&output)
+    );
+    let output = setup.run(&["user", "add", "alex"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    // A key that is none stops the start just as well.
+    std::fs::write(&key_file, "SECRETSECRETSECRETSECRET").unwrap();
+    let output = start_and_fail(&setup.config);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(!stderr(&output).contains("SECRET"), "{}", stderr(&output));
+
+    let pkcs8 =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+            .unwrap();
+    let pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        STANDARD.encode(pkcs8.as_ref())
+    );
+    std::fs::write(&key_file, pem).unwrap();
+    let served = serve(&setup.config);
+    assert!(!served.log.contains("AuthKey"), "{}", served.log);
 }
 
 #[test]

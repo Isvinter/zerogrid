@@ -81,8 +81,11 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let key = key_hash(&config.upload_key);
-    let (library, stores) = tokio::task::spawn_blocking(move || {
-        Ok::<_, io::Error>((open_library(&config)?, open_data(&config)?))
+    // The key for Apple is loaded before the first connection, so that a
+    // broken `[apple]` stops the start.
+    let (library, stores, _apns) = tokio::task::spawn_blocking(move || {
+        let apns = crate::wake::open(&config)?;
+        Ok::<_, io::Error>((open_library(&config)?, open_data(&config)?, apns))
     })
     .await
     .map_err(io::Error::other)??;

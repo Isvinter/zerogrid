@@ -87,6 +87,7 @@ fn server_in(dir: &Path) -> RunningServer {
         min_free_mb: 0,
         data: Some(dir.join("data")),
         public_url: None,
+        apple: None,
     };
     spawn(config).unwrap()
 }

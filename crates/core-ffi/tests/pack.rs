@@ -451,6 +451,7 @@ fn test_server(dir: &Path) -> zerogrid_server::testing::RunningServer {
         min_free_mb: 0,
         data: Some(dir.join("data")),
         public_url: None,
+        apple: None,
     })
     .unwrap()
 }

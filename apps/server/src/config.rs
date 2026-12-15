@@ -36,6 +36,37 @@ pub struct Config {
     pub data: Option<PathBuf>,
     /// The address the server is reached at, as `http://host:port/`.
     pub public_url: Option<String>,
+    /// Waking phones through Apple. Without it there is no wake-up.
+    pub apple: Option<Apple>,
+}
+
+/// The section `[apple]`: the key for Apple's push service and the app it
+/// wakes. The key itself is read when the service starts, never here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Apple {
+    pub key_file: PathBuf,
+    pub key_id: String,
+    pub team_id: String,
+    /// The bundle identifier of the app that is woken.
+    pub topic: String,
+    pub hosts: ApnsHosts,
+}
+
+/// Where Apple's push service is reached. Not read from the file: only tests
+/// put other addresses here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApnsHosts {
+    pub production: String,
+    pub sandbox: String,
+}
+
+impl Default for ApnsHosts {
+    fn default() -> Self {
+        ApnsHosts {
+            production: "https://api.push.apple.com".into(),
+            sandbox: "https://api.sandbox.push.apple.com".into(),
+        }
+    }
 }
 
 // Written by hand so that `{:?}` never prints the upload key.
@@ -49,6 +80,7 @@ impl std::fmt::Debug for Config {
             .field("min_free_mb", &self.min_free_mb)
             .field("data", &self.data)
             .field("public_url", &self.public_url)
+            .field("apple", &self.apple)
             .finish()
     }
 }
@@ -63,6 +95,37 @@ struct RawConfig {
     min_free_mb: Option<u64>,
     data: Option<PathBuf>,
     public_url: Option<String>,
+    apple: Option<RawApple>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApple {
+    key_file: Option<PathBuf>,
+    key_id: Option<String>,
+    team_id: Option<String>,
+    topic: Option<String>,
+}
+
+impl RawApple {
+    fn check(self) -> Result<Apple, ConfigError> {
+        fn given(value: Option<String>, name: &'static str) -> Result<String, ConfigError> {
+            let value = value.ok_or(ConfigError::Missing(name))?;
+            if value.trim().is_empty() {
+                return Err(ConfigError::Invalid(format!("{name} is empty")));
+            }
+            Ok(value)
+        }
+        // A path in TOML is text in the first place.
+        let key_file = self.key_file.map(|p| p.to_string_lossy().into_owned());
+        Ok(Apple {
+            key_file: given(key_file, "apple.key_file")?.into(),
+            key_id: given(self.key_id, "apple.key_id")?,
+            team_id: given(self.team_id, "apple.team_id")?,
+            topic: given(self.topic, "apple.topic")?,
+            hosts: ApnsHosts::default(),
+        })
+    }
 }
 
 impl Config {
@@ -82,6 +145,7 @@ impl Config {
                     .ok_or_else(|| ConfigError::Invalid("public_url is not an address".into()))
             })
             .transpose()?;
+        let apple = raw.apple.map(RawApple::check).transpose()?;
         Ok(Config {
             listen: raw
                 .listen
@@ -92,6 +156,7 @@ impl Config {
             min_free_mb: raw.min_free_mb.unwrap_or(1024),
             data: raw.data,
             public_url,
+            apple,
         })
     }
 
@@ -152,6 +217,75 @@ mod tests {
             Config::parse(&with_key("public_url = \"\"")),
             Err(ConfigError::Invalid(_))
         ));
+    }
+
+    const APPLE: &str = "[apple]\nkey_file = \"/etc/zerogrid/AuthKey_ABC.p8\"\n\
+                         key_id = \"ABC123DEFG\"\nteam_id = \"TEAM456789\"\n\
+                         topic = \"de.zeibig.zerogrid.trail\"\n";
+
+    #[test]
+    fn apple_is_read() {
+        let c = Config::parse(&with_key(APPLE)).unwrap();
+        assert_eq!(
+            c.apple,
+            Some(Apple {
+                key_file: PathBuf::from("/etc/zerogrid/AuthKey_ABC.p8"),
+                key_id: "ABC123DEFG".into(),
+                team_id: "TEAM456789".into(),
+                topic: "de.zeibig.zerogrid.trail".into(),
+                hosts: ApnsHosts {
+                    production: "https://api.push.apple.com".into(),
+                    sandbox: "https://api.sandbox.push.apple.com".into(),
+                },
+            })
+        );
+        assert_eq!(Config::parse(&with_key("")).unwrap().apple, None);
+    }
+
+    #[test]
+    fn apple_must_be_complete() {
+        let fields = ["key_file", "key_id", "team_id", "topic"];
+        for (field, name) in fields.into_iter().zip([
+            "apple.key_file",
+            "apple.key_id",
+            "apple.team_id",
+            "apple.topic",
+        ]) {
+            let with = |line: Option<&str>| -> String {
+                APPLE
+                    .lines()
+                    .filter_map(|l| match l.starts_with(&format!("{field} =")) {
+                        true => line.map(str::to_string),
+                        false => Some(l.to_string()),
+                    })
+                    .map(|l| format!("{l}\n"))
+                    .collect()
+            };
+            match Config::parse(&with_key(&with(None))) {
+                Err(ConfigError::Missing(missing)) => assert_eq!(missing, name),
+                other => panic!("{field}: {other:?}"),
+            }
+            let empty = with(Some(&format!("{field} = \" \"")));
+            assert!(
+                matches!(
+                    Config::parse(&with_key(&empty)),
+                    Err(ConfigError::Invalid(_))
+                ),
+                "{field} empty"
+            );
+        }
+        // The hosts are for tests only, never read from the file.
+        let hosts =
+            format!("{APPLE}hosts = {{ production = \"http://x\", sandbox = \"http://y\" }}");
+        assert!(Config::parse(&with_key(&hosts)).is_err());
+    }
+
+    #[test]
+    fn debug_hides_nothing_secret_but_names_the_key_file() {
+        let config = Config::parse(&with_key(APPLE)).unwrap();
+        let shown = format!("{config:?}");
+        assert!(shown.contains("/etc/zerogrid/AuthKey_ABC.p8"), "{shown}");
+        assert!(!shown.contains(KEY), "{shown}");
     }
 
     #[test]
