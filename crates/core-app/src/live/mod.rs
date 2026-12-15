@@ -472,6 +472,18 @@ impl Shared {
         how: LiveEnd,
         which: impl FnOnce(&Share) -> bool,
     ) -> Result<bool, AppError> {
+        self.end_live_telling(inner, how, which, |_| true)
+    }
+
+    /// As [`Shared::end_live`], but only the recipients `told` names get the
+    /// message that it ended.
+    fn end_live_telling(
+        &self,
+        inner: &mut Inner,
+        how: LiveEnd,
+        which: impl FnOnce(&Share) -> bool,
+        told: impl Fn(&Uuid) -> bool,
+    ) -> Result<bool, AppError> {
         let (ended, kept) = {
             let mut state = self.live.state();
             if !state.active().is_some_and(|running| which(&running.share)) {
@@ -480,7 +492,8 @@ impl Shared {
             (state.end(how, false), state.kept())
         };
         match ended {
-            Some((share, how)) => {
+            Some((mut share, how)) => {
+                share.recipients.retain(|peer| told(peer));
                 let stored = store_end(&mut inner.storage, &share, how, &kept);
                 self.live.state().stored(stored.is_ok());
                 stored.map(|()| true)
@@ -656,7 +669,10 @@ impl App {
         if self.shared.live.state().orders != order {
             return Err(AppError::LiveCancelled);
         }
-        self.shared.end_live(inner, LiveEnd::Stopped, |_| true)?;
+        // Who stays learns of the new end from the new start alone.
+        let left = |peer: &Uuid| !recipients.contains(peer);
+        self.shared
+            .end_live_telling(inner, LiveEnd::Stopped, |_| true, left)?;
         let began_at_ms = now_ms();
         let share = Share {
             user: asked.me,

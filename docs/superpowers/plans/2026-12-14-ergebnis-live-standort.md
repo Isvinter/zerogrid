@@ -82,6 +82,9 @@ Zwei Wünsche, die mit dem Meilenstein nichts zu tun haben:
   Minute („Stephan: Live-Standort beendet · 18:39“, „… gestartet · 18:39, bis 19:39“). Für wen
   herausfällt, ist „beendet“ richtig; für die Übrigen wäre wohl eine Zeile „geändert“ oder nur die
   neue Zeile „gestartet“ ruhiger. Nicht geändert, weil Kern und Rust-Tests unter Linux laufen.
+  **Unter Linux geändert:** Wer beim Ersetzen bleibt, bekommt nur noch „gestartet“ mit dem neuen
+  Ende; „beendet“ geht nur an die, die herausfallen (`begin_live`, Test
+  `a_new_start_tells_only_those_left_out_that_it_ended`). Nicht noch einmal am Gerät geprüft.
 - Die Zeile vom Beginn zählt in der Liste als ungelesen.
 
 ## Prüfliste am Gerät

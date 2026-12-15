@@ -1550,7 +1550,9 @@ zeigt nur an.
   Zum Einschalten muss der Server erreichbar sein. Trail ortet dann auch mit gesperrtem iPhone (auf etwa
   10 m genau, das kostet Akku) und meldet alle 15 Sekunden, wenn man sich mindestens 15 m bewegt hat, sonst
   jede Minute; ohne Netz wird nichts nachgereicht. Solange gesendet wird, steht oben über der Karte und auf
-  jeder Seite, die sie verdeckt (nicht in der Kamera), eine Leiste mit „Beenden“. Nach der gewählten Zeit
+  jeder Seite, die sie verdeckt (nicht in der Kamera), eine Leiste mit „Beenden“. Ein Tipp auf die Leiste
+  öffnet das Blatt mit den bisherigen Empfängern; „Senden“ ersetzt dann das laufende Senden. Wer dabei
+  bleibt, bekommt nur die Zeile „gestartet“ mit dem neuen Ende, wer herausfällt, „beendet“. Nach der gewählten Zeit
   endet es von selbst, auch nach 12 Stunden, in denen keine Meldung durchkam. Wird die App weggewischt,
   meldet sie nichts mehr; beim nächsten Öffnen geht es sichtbar weiter, wenn die Zeit noch nicht um ist.
   Erfährt der Server ohne Netz nichts vom Beenden, steht statt der Leiste „Beendet. Deine letzte Position

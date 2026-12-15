@@ -523,14 +523,33 @@ fn starting_and_stopping_write_messages() {
     assert_eq!(phone.heard.ends(), [LiveEnd::Stopped]);
     assert_eq!(kims_messages(&world, &kim, &phone.app).len(), 2);
 
-    // A second start ends the first as if stopped.
+    // A second start ends the first as if stopped; kim stays and only reads
+    // that it begins anew.
     phone.app.live_start(&[kim.user], HOUR).unwrap();
     phone.app.live_start(&[kim.user], None).unwrap();
     assert_eq!(phone.heard.ends(), [LiveEnd::Stopped; 2]);
     let lives = lives(&kims_messages(&world, &kim, &phone.app));
-    let running: Vec<bool> = lives.iter().map(|(_, running)| *running).collect();
-    assert_eq!(lives.len(), 5);
-    assert_eq!(running, [false, false, false, false, true]);
+    assert_eq!(
+        lives,
+        [(true, false), (false, false), (true, false), (true, true)]
+    );
+}
+
+#[test]
+fn a_new_start_tells_only_those_left_out_that_it_ended() {
+    let (world, kim) = chat("live-replaced");
+    let lea = world.second_account("lea", "Lea");
+    world.round(&world.a);
+    world.round_of(&lea.one, lea.user);
+    let phone = trail(&world);
+    phone.app.live_start(&[kim.user, lea.user], HOUR).unwrap();
+    phone.app.live_start(&[kim.user], HOUR).unwrap();
+
+    let kims = lives(&kims_messages(&world, &kim, &phone.app));
+    assert_eq!(kims, [(true, false), (true, true)]);
+    world.round_of(&lea.one, lea.user);
+    let leas = lives(&lea.one.chat_messages(world.user).unwrap());
+    assert_eq!(leas, [(true, false), (false, false)]);
 }
 
 #[test]
