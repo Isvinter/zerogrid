@@ -155,3 +155,7 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 15. **Ohne Netz einschalten.**
     - Ergebnis: **bestanden.** Flugmodus an, „Senden“: das Blatt blieb offen und zeigte den Fehler,
       keine Zeile im Gespräch.
+16. **Wechsel des Netzes.**
+    - Ergebnis: **bestanden.** „1 Stunde“ an `kim` (10:24, bis 11:24), aus dem WLAN hinaus und zurück
+      (bis etwa 10:27). Die Leiste zeigte kurz „Kein Netz“ und lief dann von selbst weiter. Bei `kim`
+      (jede Minute, 10:25 bis 10:27) stand der Knopf immer auf „gerade eben“.
