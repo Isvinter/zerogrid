@@ -44,6 +44,18 @@ Mitteilung anlegen: Umgebung **Development**, das Geräte-Kennzeichen, Art **ale
 
 Die Beschriftungen in der Konsole können etwas anders heißen.
 
+**Meldet die Konsole einen Fehler („internal-error“):** direkt an Apple senden, ohne die Konsole.
+Dafür im Entwicklerkonto unter „Certificates, Identifiers & Profiles → Keys“ einen Schlüssel mit
+„Apple Push Notifications service (APNs)“ anlegen und die `.p8`-Datei laden (geht nur einmal;
+außerhalb des Repos sicher aufheben, der Server braucht sie später auch). Dann:
+
+```sh
+./senden.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8 <kennzeichen>      # sofort
+./senden.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8 <kennzeichen> 30   # nach 30 s, Zeit zum Sperren
+```
+
+`HTTP 200` heißt: Apple hat sie angenommen.
+
 ## Prüfen
 
 „Bei Bedarf“ bleibt in WireGuard wie gewohnt an; den Tunnel nicht von Hand einschalten.
