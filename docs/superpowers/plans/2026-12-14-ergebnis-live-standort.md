@@ -131,3 +131,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       und 23:01 war der Knopf weg, ohne Zeile „beendet“. Am iPhone, ohne es vorher anzufassen: das
       Ortungszeichen von iOS war aus. Trail geöffnet: „Dein Live-Standort ist abgelaufen.“, ein Tipp
       blendete es aus.
+
+### Netz und Neustart
+
+12. **Flugmodus unterwegs.**
+    - Ergebnis: **bestanden.** „1 Stunde“ an `kim` (08:11, bis 09:11), dann Flugmodus und gegangen,
+      etwa bis 08:24. Am iPhone: Leiste rot umrandet mit „Kein Netz – deine letzte Position ist … alt“,
+      danach wieder normal. Bei `kim` (alle 90 Sekunden): das Alter wuchs von „vor 2 min“ (08:13) bis
+      „vor 12 min“ (08:23), um 08:25 „gerade eben“, danach „vor 1 min“. Keine neue Zeile. Den Sprung
+      zur neuen Stelle sah `kim` im Simulator nicht, dort liegt für die Gegend keine Karte.
