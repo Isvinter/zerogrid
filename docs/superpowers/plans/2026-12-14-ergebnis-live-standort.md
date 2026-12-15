@@ -280,3 +280,13 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
     - Ergebnis: **bestanden** (unter Linux geprüft).
 31. **Abmelden in Base bei offenem Menü eines Punkts.**
     - Ergebnis: **bestanden** (unter Linux geprüft).
+
+### Aus früheren Meilensteinen
+
+32. **Konto weg bei offener Kartenseite** und **kleines iPhone** (Schritte 31 und 32 der Übergabe
+    vom 2026-12-13).
+    - Kleines iPhone: **bestanden.** iPhone SE (3rd generation) im Simulator, geleert und als `Test`
+      angemeldet. Im Gespräch passen „+“, „Nachricht …“ und „Senden“ nebeneinander, die Knöpfe der
+      Karten („Ansehen“, „Übernehmen“) sind ganz lesbar. Beim Wählen eines Punkts steht die Nadel
+      frei in der Mitte, über dem Feld „Name des Punkts“ mit „Senden“.
+    - Konto weg bei offener Kartenseite: offen.
