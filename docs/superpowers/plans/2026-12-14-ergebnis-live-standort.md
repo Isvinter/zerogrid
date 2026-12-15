@@ -199,3 +199,15 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       auch. Neu angemeldet: das eigene Senden lief nicht weiter, und Stephans Senden war bei `kim`
       sofort wieder da („vor 1 min, bis 13:42“). Kein hängendes „Noch keine Position“.
     - Abmelden schickt „beendet“ (12:44) an den Empfänger.
+24. **Ein zweites Gerät übernimmt.**
+    - Ergebnis: **bestanden.** Zweiter Simulator (iPhone 18 Pro), ebenfalls als `kim` angemeldet, an
+      einem anderen Ort. Beide Apps offen: Der erste sendete („noch 53 min“), der zweite schaltete um
+      12:59:17 ein. Um 12:59:56 stand beim ersten „Du sendest deinen Standort jetzt von einem anderen
+      Gerät.“, die Leiste war weg; der zweite sendete weiter. Am iPhone ein Punkt von Kim, an der Stelle
+      des zweiten.
+    - Beobachtung: Ein erster Versuch, bei dem der Treiber jede App nach ihrem Lauf beendete (es lief
+      also immer nur eine), endete verkehrt herum: Der zweite (zuletzt eingeschaltet, 12:52, nach 4
+      Sekunden beendet) zeigte beim nächsten Öffnen (12:57) „… von einem anderen Gerät“, der erste
+      (dazwischen 12:53 bis 12:56 offen) sendete weiter. Aus Kern und Server nicht zu erklären, weil
+      ein ersetztes Senden dort abgewiesen wird. Vielleicht kam die erste Meldung des zweiten nie beim
+      Server an, bevor die App beendet war. Für Linux zum Nachsehen.
