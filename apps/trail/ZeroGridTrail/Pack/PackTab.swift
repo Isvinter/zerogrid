@@ -137,10 +137,11 @@ struct PackPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $page, onDismiss: dismissed) { shown in
+                // They only show: a tick is kept at once, editing and adding are pages of their own.
                 switch shown {
-                case .list: PackListPage(pack: pack)
-                case .gear: GearPage(pack: pack)
-                case .modules: ModulesPage(pack: pack)
+                case .list: PackListPage(pack: pack).openPage(.look)
+                case .gear: GearPage(pack: pack).openPage(.look)
+                case .modules: ModulesPage(pack: pack).openPage(.look)
                 }
             }
             .onChange(of: pack.closed) { reason in

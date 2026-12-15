@@ -111,6 +111,7 @@ struct AccountView: View {
                     return account.isAccountCode(text) ? text : nil
                 },
                 found: { text in scannedText = text })
+                .openPage(.input)
         }
         .alert(
             "Konto übernehmen?",

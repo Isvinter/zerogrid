@@ -89,6 +89,7 @@ struct TrailSheet: View {
         }
         .sheet(isPresented: $showingRemoteRoutes) {
             RemoteRoutesList(plan: plan)
+                .openPage(.look)
         }
         // The tour opens only after the page went: opening moves this sheet to its middle step.
         .sheet(
@@ -101,6 +102,7 @@ struct TrailSheet: View {
             }
         ) {
             StatsView(stats: stats) { id in statisticsTour = id }
+                .openPage(.look)
         }
         .modifier(PackPresenter(pack: pack, page: $packPage))
         .modifier(

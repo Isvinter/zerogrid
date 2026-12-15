@@ -99,6 +99,7 @@ struct MessagesList: View {
         .liveBar()
         .sheet(isPresented: $startingLive) {
             LiveStartSheet(live: live, messages: messages, peer: nil, close: { startingLive = false })
+                .openPage(.input)
         }
         .navigationTitle(MessageTexts.title)
         .navigationBarTitleDisplayMode(.large)

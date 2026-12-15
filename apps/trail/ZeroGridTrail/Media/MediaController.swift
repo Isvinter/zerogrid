@@ -397,6 +397,7 @@ struct MediaPresenter: ViewModifier {
                 media.camera.view(
                     capture: { image, metadata in media.capturePhoto(image, metadata: metadata) },
                     cancel: { media.cameraShown = false })
+                    .openPage(.input)
             }
             .sheet(item: $media.note) { target in
                 NoteEditor(initial: target.initial) { text in
@@ -413,6 +414,7 @@ struct MediaPresenter: ViewModifier {
                 } cancel: {
                     media.note = nil
                 }
+                .openPage(.input)
             }
             .fullScreenCover(item: $media.viewing) { photo in
                 PhotoViewer(photo: photo) {
@@ -425,6 +427,7 @@ struct MediaPresenter: ViewModifier {
                 }
                 // Over the cover: the sheet below it cannot present anything now.
                 .modifier(SendToPresenter(messages: messages, what: $media.sendTo))
+                .openPage(.look)
             }
             .sheet(item: $media.picking) { target in
                 media.picker.view { files in
@@ -432,6 +435,7 @@ struct MediaPresenter: ViewModifier {
                     tracks.insertImages(track: target.track, section: target.section, files: files)
                 }
                 .liveBarAbove()
+                .openPage(.input)
             }
             .alert(
                 tracks.confirmDelete?.kind == "photo" ? "Foto löschen?" : "Notiz löschen?",

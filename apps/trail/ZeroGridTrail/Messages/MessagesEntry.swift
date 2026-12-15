@@ -116,6 +116,7 @@ struct MessagesPresenter: ViewModifier {
                         wayOut = way
                         shown = false
                     })
+                    .openMessagesPage()
             }
             .onChange(of: messages.closed) { closed in
                 guard closed else { return }

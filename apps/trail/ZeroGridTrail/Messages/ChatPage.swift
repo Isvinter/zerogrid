@@ -60,8 +60,12 @@ struct ChatPage: View {
 
     var body: some View {
         conversation
-            .sheet(item: page(covering: false), onDismiss: overDismissed) { page in over(page) }
-            .fullScreenCover(item: page(covering: true), onDismiss: overDismissed) { page in over(page) }
+            .sheet(item: page(covering: false), onDismiss: overDismissed) { page in
+                over(page).openPage(Self.kind(of: page))
+            }
+            .fullScreenCover(item: page(covering: true), onDismiss: overDismissed) { page in
+                over(page).openPage(Self.kind(of: page))
+            }
             .onChange(of: messages.showing?.id) { _ in showLook() }
             .onChange(of: sync.status?.phase) { phase in
                 // One that failed may be asked for again.
@@ -314,6 +318,14 @@ struct ChatPage: View {
                     MessageTexts.previewTitle($0, name: name, fromMe: message.fromMe)
                 } ?? "",
                 file: { await messages.file(message.id) }, close: closeOver)
+        }
+    }
+
+    /// A picture or a place of a message only shows; all else is being chosen, taken or sent.
+    private static func kind(of page: ChatOver) -> OpenPages.Kind {
+        switch page {
+        case .image, .look: return .look
+        case .camera, .picker, .pictures, .point, .choice, .live: return .input
         }
     }
 

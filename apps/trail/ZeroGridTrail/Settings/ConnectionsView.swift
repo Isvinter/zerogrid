@@ -41,6 +41,7 @@ struct ConnectionsView: View {
             scanner.found(text)
         }) {
             ScanSheet(codes: scanner.accept) { scannedText = $0 }
+                .openPage(.input)
         }
         .confirmationDialog(
             "Verbindung mit Base aufheben?", isPresented: $confirmUnpair, titleVisibility: .visible

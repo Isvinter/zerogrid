@@ -265,6 +265,7 @@ struct SendToPresenter: ViewModifier {
                 // Another one may be open by now.
                 if what?.id == item.id { what = nil }
             }
+            .openPage(.input)
         }
     }
 }
