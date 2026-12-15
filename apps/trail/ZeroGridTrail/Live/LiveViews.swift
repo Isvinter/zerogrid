@@ -41,7 +41,7 @@ extension View {
     /// The bar above a page of iOS, which has no room for it inside.
     func liveBarAbove() -> some View {
         VStack(spacing: 0) {
-            LivePageStrip()
+            LivePageStrip(above: true)
             self
         }
     }
@@ -92,17 +92,20 @@ private struct LiveStripContent: View {
 
 /// The same with the margins of a page.
 struct LivePageStrip: View {
+    /// Above a page of iOS, in a sheet that may reach the top of the screen.
+    var above = false
     @Environment(\.liveSight) private var sight
 
     var body: some View {
         if let sight {
-            LivePageStripContent(live: sight.live)
+            LivePageStripContent(live: sight.live, above: above)
         }
     }
 }
 
 private struct LivePageStripContent: View {
     @ObservedObject var live: LiveController
+    let above: Bool
 
     var body: some View {
         if live.status != nil || live.ending || live.message != nil {
@@ -110,9 +113,35 @@ private struct LivePageStripContent: View {
                 .padding(.horizontal, ZG.Space.s3)
                 .padding(.top, ZG.Space.s1)
                 .padding(.bottom, ZG.Space.s2)
+                .modifier(ClearOfStatusBar(active: above))
                 .frame(maxWidth: .infinity)
                 .background(ZG.Color.surface)
         }
+    }
+}
+
+/// A sheet raised to the top has no safe area there, so the bar would lie on the clock and
+/// the battery: as far down as the status bar reaches into it.
+private struct ClearOfStatusBar: ViewModifier {
+    let active: Bool
+    @State private var top: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .padding(.top, top)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+                    top = max(0, Self.statusBar - y)
+                }
+        } else {
+            content
+        }
+    }
+
+    @MainActor private static var statusBar: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.statusBarManager?.statusBarFrame.height ?? 0
     }
 }
 

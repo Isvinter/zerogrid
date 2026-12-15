@@ -55,6 +55,14 @@ Zwei Wünsche, die mit dem Meilenstein nichts zu tun haben:
    `LiveUITests.testTheBarOpensTheSheet`: über einem Gespräch und über der Karte, „Abbrechen“ dort
    beendet nichts, eine zweite Person dazu.
 
+4. **Die Leiste über dem Export einer Tour lag auf der Statusleiste** (Schritt 26). Ganz hochgezogen
+   reicht das Blatt mit dem Fenster von iOS bei iOS 27 bis an den oberen Rand und hat dort keinen
+   sicheren Bereich; die Leiste stand auf Uhr, WLAN und Akku. `Live/LiveViews.swift`,
+   `ClearOfStatusBar`: Über einer Seite von iOS (`liveBarAbove`) rückt die Leiste so weit nach unten,
+   wie die Statusleiste in sie hineinragt; der Hintergrund reicht bis oben. Neuer Test
+   `LiveUITests.testTheBarAboveTheExportIsBelowTheStatusBar` (ohne die Änderung rot, „Beenden“ bei
+   y = 5 und nicht antippbar). `LiveUITests`, `TracksUITests`, `AttachmentsUITests`: 8 + 28 bestanden.
+
 ## Beobachtungen für die Linux-Seite
 
 - **Ersetzen schreibt „beendet“ und „gestartet“ an alle, auch an die, die bleiben.** `begin_live`
@@ -220,3 +228,11 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       Standort an Stephan, noch 45 min“, meldete nach dem Entsperren weiter, und am iPhone war Kims
       Punkt wieder da. Der Server blendet ein gesperrtes Konto offenbar nur aus und beendet sein Senden
       nicht. Ob das so gewollt ist, steht nicht in der Übergabe; für Linux zum Entscheiden.
+
+### Aussehen
+
+26. **Die Leiste überall.**
+    - Ergebnis: **bestanden, mit einer Korrektur.** Alle Seiten hell und dunkel: die Leiste mit
+      „Beenden“ ist da und verdeckt nichts; nicht in Kamera, Scannen und Rückfragen. Nur über dem
+      Fenster von iOS beim Export einer Tour lag sie ganz oben auf WLAN- und Akkuzeichen; korrigiert,
+      siehe „Nebenbei“, 4.

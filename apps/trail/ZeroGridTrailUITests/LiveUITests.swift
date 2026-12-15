@@ -120,6 +120,44 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(others.firstMatch.waitForExistence(timeout: 5), "two get it now")
     }
 
+    /// Above the page of iOS that exports a tour, raised to the top, the bar stays clear of
+    /// the status bar.
+    func testTheBarAboveTheExportIsBelowTheStatusBar() throws {
+        let app = launch()
+        app.startRecording()
+        app.waitForStatus("first point") { $0.values["recording_xy"] != nil }
+        Thread.sleep(forTimeInterval: 3)
+        app.raiseSheet(to: .half)
+        app.buttons["recording-stop"].tap()
+        XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
+        app.buttons["track-save"].tap()
+        XCTAssertTrue(app.buttons["track-save"].waitForNonExistence(timeout: 5))
+        app.openMessages()
+        app.descendants(matching: .any)["messages-live"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["live-go"].waitForExistence(timeout: 5))
+        app.buttons["live-contact-1"].tap()
+        app.buttons["live-go"].tap()
+        XCTAssertTrue(app.buttons["live-go"].waitForNonExistence(timeout: 5))
+        app.buttons["messages-done"].tap()
+        app.openTour(1)
+        let export = app.buttons["tour-export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 5))
+        app.raiseSheet(to: .full)
+        export.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
+        let share = app.otherElements["ActivityListView"]
+        share.swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(share.exists, "the page of iOS is still open")
+        // The bar above the page of iOS is the highest one; it can be hit, below the status bar.
+        let stops = app.buttons.matching(identifier: "live-stop").allElementsBoundByIndex
+        let stop = try XCTUnwrap(stops.min { $0.frame.minY < $1.frame.minY })
+        let window = app.windows.firstMatch.frame
+        let statusBar = window.width > window.height ? 24.0 : 54.0
+        XCTAssertTrue(stop.isHittable, "\(stop.frame)")
+        XCTAssertGreaterThanOrEqual(stop.frame.minY, window.minY + statusBar, "\(stop.frame)")
+    }
+
     /// The sign in the list, the button at the name, the dot and its card.
     func testShowsAPersonOnTheMap() {
         let app = launch()
