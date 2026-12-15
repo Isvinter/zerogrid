@@ -205,12 +205,13 @@ impl Apns {
         if status == 200 {
             return Sent::Done;
         }
-        let reason = match response.bytes().await {
-            Ok(body) => serde_json::from_slice::<Answer>(&body)
-                .ok()
-                .map(|a| a.reason),
-            Err(_) => None,
+        // A body that breaks off is a failed connection, not a refusal.
+        let Ok(body) = response.bytes().await else {
+            return Sent::Later;
         };
+        let reason = serde_json::from_slice::<Answer>(&body)
+            .ok()
+            .map(|a| a.reason);
         match (status, reason.as_deref()) {
             (410, _) | (400, Some("BadDeviceToken" | "DeviceTokenNotForTopic")) => Sent::Gone,
             (429 | 500..=599, _) => Sent::Later,
@@ -423,13 +424,15 @@ mod tests {
             );
         }
 
-        // No one listens.
-        let gone = FakeApple::start().unwrap();
+        // An answer whose body breaks off: the connection failed.
+        fake.answer(FakeAnswer::BrokenBody(403));
+        assert_eq!(apns.send(&device(false), WAKE, NOW).await, Sent::Later);
+
+        // No one listens: port 9 (discard) is closed on a machine that runs tests.
         let closed = ApnsHosts {
-            production: gone.url.clone(),
-            sandbox: gone.url.clone(),
+            production: "http://127.0.0.1:9".into(),
+            sandbox: "http://127.0.0.1:9".into(),
         };
-        drop(gone);
         let apple_closed = Apple {
             hosts: closed,
             ..apple.clone()

@@ -3,12 +3,15 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
 use std::io;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::thread::JoinHandle;
 
-use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
+use http_body_util::{BodyExt, Either, Full};
+use hyper::body::{Bytes, Frame, Incoming};
 use hyper::server::conn::http2;
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -46,6 +49,8 @@ pub enum FakeAnswer {
     Reason(u16, String),
     /// No answer at all; the stream stays open.
     Hang,
+    /// A status whose body breaks off after its first bytes.
+    BrokenBody(u16),
 }
 
 struct State {
@@ -151,10 +156,38 @@ async fn accept(
     }
 }
 
+/// A body that sends a piece of JSON and fails a moment later, which resets
+/// the stream after the status has arrived.
+struct Broken {
+    sent: bool,
+    pause: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl hyper::body::Body for Broken {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        if self.sent {
+            return match self.pause.as_mut().poll(cx) {
+                Poll::Ready(()) => Poll::Ready(Some(Err(io::Error::other("broken off")))),
+                Poll::Pending => Poll::Pending,
+            };
+        }
+        self.sent = true;
+        Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(b"{\"rea")))))
+    }
+}
+
+type Body = Either<Full<Bytes>, Broken>;
+
 async fn answer(
     request: Request<Incoming>,
     state: Arc<Mutex<State>>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<Response<Body>, Infallible> {
     let (head, body) = request.into_parts();
     let body = body
         .collect()
@@ -183,17 +216,27 @@ async fn answer(
         state.requests.push(request);
         answer
     };
+    let full = |body: Vec<u8>| Either::Left(Full::new(Bytes::from(body)));
     let (status, body) = match answer {
-        FakeAnswer::Status(status) => (status, Vec::new()),
+        FakeAnswer::Status(status) => (status, full(Vec::new())),
         FakeAnswer::Reason(status, reason) => (
             status,
-            serde_json::json!({ "reason": reason })
-                .to_string()
-                .into_bytes(),
+            full(
+                serde_json::json!({ "reason": reason })
+                    .to_string()
+                    .into_bytes(),
+            ),
         ),
         FakeAnswer::Hang => std::future::pending().await,
+        FakeAnswer::BrokenBody(status) => (
+            status,
+            Either::Right(Broken {
+                sent: false,
+                pause: Box::pin(tokio::time::sleep(std::time::Duration::from_millis(200))),
+            }),
+        ),
     };
-    let mut response = Response::new(Full::new(Bytes::from(body)));
+    let mut response = Response::new(body);
     *response.status_mut() =
         hyper::StatusCode::from_u16(status).unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
     Ok(response)
