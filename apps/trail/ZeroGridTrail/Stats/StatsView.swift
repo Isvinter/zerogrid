@@ -36,6 +36,7 @@ struct StatsView: View {
                 }
                 .padding(ZG.Space.s4)
             }
+            .liveBar()
             .background(ZG.Color.ground.ignoresSafeArea())
             .navigationTitle("Statistik")
             .navigationBarTitleDisplayMode(.inline)

@@ -53,6 +53,7 @@ struct PhotoViewer: View {
                     .background(Color.black)
                 }
             }
+            .liveBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Schließen", action: close)

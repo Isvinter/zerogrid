@@ -32,6 +32,7 @@ struct MessageImagePage: View {
                     ProgressView()
                 }
             }
+            .liveBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(MessageTexts.close, action: close)
@@ -140,6 +141,7 @@ struct PictureConfirm: View {
                     notice: batch.notice, text: text, sending: messages.attaching, enabled: true,
                     identifier: "picture-send", send: sendAll)
             }
+            .liveBar()
             .navigationTitle(Text(verbatim: name))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

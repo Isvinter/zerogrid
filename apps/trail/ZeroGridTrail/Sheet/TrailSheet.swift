@@ -35,8 +35,13 @@ struct TrailSheet: View {
     let pack: PackController
     /// Not observed: the hint, `MessagesPresenter` and the message pages observe it.
     let messages: MessagesController
+    /// Not observed: the message pages observe it.
+    let live: LiveController
     /// Shows a place of a message on the map and offers the way there.
     let routeHere: (CLLocationCoordinate2D) -> Void
+    /// Shows somebody who sends the live position on the map.
+    let showPerson: (String) -> Void
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var showingRemoteRoutes = false
     @State private var showingStatistics = false
     /// The tour of a record tapped on the statistics page, opened once the page is gone.
@@ -47,6 +52,7 @@ struct TrailSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if coversLiveBar { LiveStrip() }
             // The map, which shows the hint below the top step, is covered here.
             if sheet.step == .full {
                 MessageHintRow(messages: messages) { peer in
@@ -100,7 +106,7 @@ struct TrailSheet: View {
         .modifier(
             MessagesPresenter(
                 messages: messages, shown: $sheet.messagesShown,
-                tools: MessageTools(map: map, media: media, tracks: tracks, plan: plan, sync: sync),
+                tools: MessageTools(map: map, media: media, tracks: tracks, plan: plan, sync: sync, live: live),
                 toAccount: { sheet.openSettings(.account) },
                 openTour: openTour,
                 // The planned route stays as it is.
@@ -108,7 +114,8 @@ struct TrailSheet: View {
                     sheet.reveal(route: id)
                     plan.refreshRoutes()
                 },
-                routeHere: routeHere))
+                routeHere: routeHere,
+                showPerson: showPerson))
         .onAppear {
             plan.onLoaded = {
                 sheet.collapse()
@@ -137,6 +144,12 @@ struct TrailSheet: View {
                 sheet.detent = sheet.halfDetent
             }
         }
+    }
+
+    /// The bar over the map is covered: at the top step, and on an iPhone on its side,
+    /// where iOS 27 lets the sheet cover the whole screen at every step.
+    private var coversLiveBar: Bool {
+        sheet.step == .full || heightClass == .compact
     }
 
     /// "Öffnen" in a conversation. A tour that does not open: its notice shows on the map,

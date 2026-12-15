@@ -15,6 +15,8 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
     let tracks: TrackOverlay
     /// The part of the route behind the user and the way back.
     let guide: GuideOverlay
+    /// Those who send the live position.
+    let live: LiveOverlay
     /// The user moved the map by hand.
     var onUserMove: (() -> Void)?
     private let core: CoreApp
@@ -102,6 +104,7 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
         searchOverlay = SearchOverlay(mapView: mapView)
         tracks = TrackOverlay(mapView: mapView)
         guide = GuideOverlay(mapView: mapView)
+        live = LiveOverlay(mapView: mapView)
         dark = UserDefaults.standard.bool(forKey: Self.darkKey)
         reliefStrength = UserDefaults.standard.double(forKey: Self.reliefKey)
         super.init()
@@ -397,9 +400,15 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
         mapView.setCenter(location.coordinate, zoomLevel: max(mapView.zoomLevel, 15), animated: true)
     }
 
-    /// The cone turns with the map.
+    /// The cone turns with the map, and the labels of people make room for each other.
     func mapViewRegionIsChanging(_ mapView: MLNMapView) {
         dot?.turn()
+        live.arrange()
+    }
+
+    /// Also after a jump, during which nothing changes step by step.
+    func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+        live.arrange()
     }
 
     func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
@@ -409,7 +418,7 @@ final class MapController: NSObject, ObservableObject, @preconcurrency MLNMapVie
             self.dot = dot
             return dot
         }
-        return route.view(for: annotation)
+        return live.view(for: annotation) ?? route.view(for: annotation)
     }
 
     func mapView(_ mapView: MLNMapView, didFailToLoadImage imageName: String) -> UIImage? {

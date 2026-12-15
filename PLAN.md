@@ -899,7 +899,19 @@ Konsequenzen schon jetzt:
 > Metadaten und sendet nach dem Verlassen der App in der Zeit weiter, die iOS gewährt. Was einer
 > übernommenen Tour fehlt, rechnet jetzt der Kern (auch für Base), und das Tourpaket nennt die
 > Herkunft. Das helle Aussehen von Trail und Sky hat kräftigere Ränder und dunklere Kacheln
-> (`design/tokens.json`). Als Nächstes: Meilenstein 4 (Live-Standort).
+> (`design/tokens.json`). Meilenstein 4, der Live-Standort (Stand 2026-12-14, Plan
+> `docs/superpowers/plans/2026-12-14-nachrichten-meilenstein-4-live-standort.md`, Mockup
+> `design/mockups/live-location.html`), ist gebaut, aber **noch nicht am Gerät geprüft, nicht für iOS
+> gebaut und nicht ausgerollt** (Übergabe mit Prüfliste
+> `docs/superpowers/plans/2026-12-14-uebergabe-live-standort.md`): Der Server hält je Konto nur die letzte
+> Position im Arbeitsspeicher (`/api/v1/live`, `live` im Status, kein neues Schema); im Kern entscheidet das
+> Modul `live` mit eigenem Thread, wann gemeldet wird (15 s in Bewegung, sonst 60 s), wann Schluss ist und
+> wann nach den Positionen der anderen gefragt wird; Beginn und vorzeitiges Ende gehen als Nachricht mit dem
+> Anhang `live`. Trail sendet für 1 h, 4 h oder bis zum Ausschalten an gewählte Kontakte („+“ im Gespräch,
+> Zeile oben in „Nachrichten“), auch gesperrt, mit einer Leiste samt „Beenden“ auf jeder Seite; Trail und Base
+> zeigen die anderen als Punkt mit Name und Alter auf der Karte und mit einem festen Knopf am Namen im
+> Gespräch. Startschalter `-liveFakes`, Selbsttest `OUTDOOR_SELFTEST_MESSAGES` um die Schritte `live_…`
+> erweitert. Als Nächstes: die Prüfliste am Gerät, danach Meilenstein 5 (Weckruf über Apple).
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

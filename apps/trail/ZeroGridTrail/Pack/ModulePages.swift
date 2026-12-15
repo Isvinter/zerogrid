@@ -67,6 +67,7 @@ struct ModuleList: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        .liveBar()
         .navigationTitle(PackTexts.modulesTitle)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await MainActor.run { pack.refresh() } }
@@ -188,6 +189,7 @@ struct ModuleForm: View {
                     .accessibilityIdentifier("module-delete-confirm")
                 Button(PackTexts.cancel, role: .cancel) {}
             }
+            .liveBar()
             .navigationTitle(PackTexts.moduleForm)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

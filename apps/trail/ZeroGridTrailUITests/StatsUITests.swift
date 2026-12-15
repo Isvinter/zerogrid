@@ -68,15 +68,6 @@ final class StatsUITests: XCTestCase {
 }
 
 private extension XCUIApplication {
-    /// Opens the page "Statistik" from the tab "Touren".
-    func openStatistics(file: StaticString = #filePath, line: UInt = #line) {
-        openTab("tours", file: file, line: line)
-        let open = buttons["stats-open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5), "Statistik", file: file, line: line)
-        open.tap()
-        XCTAssertTrue(buttons["stats-done"].waitForExistence(timeout: 5), "Fertig", file: file, line: line)
-    }
-
     /// Waits until the answer for the period chosen is there (no progress) and the tile
     /// "Touren" shows `count` as its figure: its label reads "Touren, <count>, <note>", the
     /// note of the period before being "2025: 0" for a year, "davor: 0" for four weeks and

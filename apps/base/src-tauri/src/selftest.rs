@@ -19,11 +19,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_app::testing::{SyncTiming, set_sync_timing};
+use core_app::testing::{LiveTiming, SyncTiming, set_live_timing, set_sync_timing};
 use core_app::{
     App, AppKind, AppListener, Contact, LegSpec, MediaInput, MessageView, PlacePoint, PlanRequest,
     RecordingStatus, SignIn, flight_id_of, recording_id,
 };
+use core_location::Fix;
 use core_pack::{Category, Conditions, GearInput, ModuleInput, ModuleItem};
 use core_routing::{LatLon, Profile};
 use core_storage::{MediaKind, MediaSource, Storage};
@@ -275,6 +276,17 @@ fn quick_timing() -> SyncTiming {
     }
 }
 
+/// The second device reports every new position at once. Base looks for them
+/// as it always does.
+fn quick_live_timing() -> LiveTiming {
+    let second = Duration::from_secs(1);
+    LiveTiming {
+        moving: second,
+        still: second,
+        ..LiveTiming::default()
+    }
+}
+
 /// Only in the sync self-test: Base syncs every second, see [`quick_timing`].
 pub fn quick_sync_for_selftest(app: &App) {
     if std::env::var_os(SELFTEST_SYNC_ENV).is_some() {
@@ -422,6 +434,7 @@ impl Peer {
         let made = Arc::new(App::open(&self.dir.join(PEER_DB), Arc::new(PeerListener))?);
         made.set_app_kind(AppKind::Trail);
         set_sync_timing(&made, quick_timing());
+        set_live_timing(&made, quick_live_timing());
         *app = Some(Arc::clone(&made));
         Ok(made)
     }
@@ -567,6 +580,19 @@ pub enum PeerRequest {
     Messages {
         with: Uuid,
     },
+    /// Sends the live position to `to`, for `seconds` or until it is stopped.
+    LiveStart {
+        to: Uuid,
+        seconds: Option<u64>,
+    },
+    /// The peer is at this place, and was there `age_s` ago.
+    LiveFix {
+        lat: f64,
+        lon: f64,
+        accuracy_m: f32,
+        age_s: i64,
+    },
+    LiveStop,
 }
 
 #[derive(Serialize)]
@@ -1003,6 +1029,31 @@ pub async fn selftest_peer(handle: AppHandle, request: PeerRequest) -> CommandRe
             PeerRequest::Messages { with } => Ok(PeerAnswer::Messages {
                 messages: peer.chat_messages(with)?,
             }),
+            PeerRequest::LiveStart { to, seconds } => {
+                peer.live_start(&[to], seconds.map(Duration::from_secs))?;
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::LiveFix {
+                lat,
+                lon,
+                accuracy_m,
+                age_s,
+            } => {
+                peer.handle_fix(Fix {
+                    lat,
+                    lon,
+                    ele: None,
+                    time_ms: now_ms()?.saturating_sub(age_s.saturating_mul(1000)),
+                    h_accuracy_m: Some(accuracy_m),
+                    speed_mps: None,
+                    course_deg: None,
+                });
+                Ok(PeerAnswer::Done)
+            }
+            PeerRequest::LiveStop => {
+                peer.live_stop()?;
+                Ok(PeerAnswer::Done)
+            }
         }
     })
     .await
@@ -1026,8 +1077,9 @@ const PEER_PICTURE_SIZE: (u32, u32) = (64, 48);
 /// The picture Base sends, chosen without the dialog: one of an iPhone's
 /// format, so that it is converted on the way.
 const BASE_PICTURE: &str = "heic/tiled.heic";
-/// `thread`: with `OUTDOOR_SNAPSHOT`, a picture of the whole window with a
-/// filled conversation (the only one there is).
+/// With `OUTDOOR_SNAPSHOT`, which picture of the whole window is saved:
+/// `thread` a filled conversation, `live-thread` the button of somebody who
+/// sends the live position, `live-map` the dot with its menu.
 const SELFTEST_MESSAGES_SHOT_ENV: &str = "OUTDOOR_SELFTEST_MESSAGES_SHOT";
 
 fn messages_selftest_allowed() -> CommandResult<()> {

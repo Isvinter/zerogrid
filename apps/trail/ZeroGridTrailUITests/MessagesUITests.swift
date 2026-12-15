@@ -118,7 +118,7 @@ final class MessagesUITests: XCTestCase {
     }
 }
 
-/// Also for `AttachmentsUITests`.
+/// Also for `AttachmentsUITests` and `LiveUITests`.
 extension XCUIApplication {
     /// Taps the way in over the map and waits for the page.
     func openMessages(file: StaticString = #filePath, line: UInt = #line) {
@@ -143,6 +143,16 @@ extension XCUIApplication {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "messages-input", file: file, line: line)
         field.tap()
         field.typeText(text)
+    }
+
+    /// Opens "+" and taps the entry `id` (`camera`, `images`, `here`, `live`, `point`, `tour`, `route`).
+    func plus(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let plus = buttons["messages-plus"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 5), "messages-plus", file: file, line: line)
+        plus.tap()
+        let entry = buttons["messages-plus-\(id)"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "messages-plus-\(id)", file: file, line: line)
+        entry.tap()
     }
 
     /// "‹ Nachrichten": from a conversation back to the list.

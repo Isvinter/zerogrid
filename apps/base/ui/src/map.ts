@@ -18,6 +18,7 @@ import {
 } from "maplibre-gl";
 import mlcontour from "maplibre-contour";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { labelsAbove } from "./live-logic";
 import { AIRSPACE_ATTRIBUTION, AIRSPACE_LAYER_IDS, AIRSPACE_SOURCE, airspaceLayers } from "./airspace";
 import { NOTE_PATHS, PHOTO_PATHS, type NoteIcon } from "./icons";
 import type { AirspaceCollection, Bbox, Fix, LatLon, Line, MediaKind, RegionsOverview } from "./api";
@@ -142,6 +143,30 @@ function previewMarkerImage(media: MediaKind): ImageData {
   context.scale(box / 24, box / 24);
   for (const path of media === "photo" ? PHOTO_PATHS : NOTE_PATHS[media]) context.stroke(new Path2D(path));
   return context.getImageData(0, 0, size * NOTE_PIN_SCALE, size * NOTE_PIN_SCALE);
+}
+
+/** Somebody who sends the live position, as drawn on the map; the texts come from the caller. */
+export interface LivePerson extends LatLon {
+  id: string;
+  name: string;
+  /** The letter in the dot. */
+  initial: string;
+  /** How old the position is, after the name. */
+  age: string;
+  /** An old position: the dot is paler. */
+  stale: boolean;
+}
+
+/** The dot of a person: a button on the map, with the label as a part of it. */
+interface LiveDot {
+  marker: Marker;
+  dot: HTMLButtonElement;
+  letter: HTMLElement;
+  label: HTMLElement;
+  name: HTMLElement;
+  age: HTMLElement;
+  /** As wide as the label is drawn; 0 until it is measured. */
+  width: number;
 }
 
 /** Where the map looks. */
@@ -559,6 +584,9 @@ export class MapView {
   private readonly cursor: Marker;
   private readonly searchPin = new Marker({ color: "#b3261e" });
   private searchHits: LatLon[] = [];
+  /** The dots of people by their ids, from north to south. */
+  private liveDots = new Map<string, LiveDot>();
+  private liveListener: ((id: string) => void) | null = null;
   /** Where the search pin stands while the search's layers are hidden. */
   private searchPinAt: LatLon | null = null;
   /** Which section-owned layers are shown; kept across style changes. */
@@ -616,6 +644,8 @@ export class MapView {
       const image = drawIcon(e.id);
       if (image && !this.map.hasImage(e.id)) this.map.addImage(e.id, image, { pixelRatio: 2 });
     });
+    this.map.on("move", () => this.placeLiveLabels());
+    this.map.on("resize", () => this.placeLiveLabels());
     // Every base style replaces all layers; put the tracks back on top.
     this.map.on("style.load", () => {
       this.addOverlays();
@@ -1144,6 +1174,81 @@ export class MapView {
     });
   }
 
+  /**
+   * Shows these people as named dots (`data-live`) above the tours and the
+   * route, also while a message is looked at; an empty list clears them. Who
+   * stays keeps the dot, with its focus and its menu.
+   */
+  setLive(people: LivePerson[]): void {
+    const before = this.liveDots;
+    // The southern one of two lies on top, as its label is below it.
+    const sorted = [...people].sort((a, b) => b.lat - a.lat);
+    this.liveDots = new Map(sorted.map((person) => [person.id, before.get(person.id) ?? this.liveDot(person.id)]));
+    for (const [id, { marker }] of before) if (!this.liveDots.has(id)) marker.remove();
+    sorted.forEach((person, i) => {
+      const at = this.liveDots.get(person.id)!;
+      const label = `${person.name} · ${person.age}`;
+      if (at.dot.getAttribute("aria-label") !== label) {
+        at.letter.textContent = person.initial;
+        at.name.textContent = person.name;
+        at.age.textContent = ` · ${person.age}`;
+        at.dot.setAttribute("aria-label", label);
+        at.width = 0;
+      }
+      at.dot.classList.toggle("old", person.stale);
+      at.dot.style.zIndex = String(i + 1);
+      at.marker.setLngLat([person.lon, person.lat]);
+      if (!before.has(person.id)) at.marker.addTo(this.map);
+    });
+    this.placeLiveLabels();
+  }
+
+  /** Calls `handler` for a click on the dot of a person. */
+  onLive(handler: (id: string) => void): void {
+    this.liveListener = handler;
+  }
+
+  /** The dot of a person and its label. */
+  liveSign(id: string): { dot: HTMLElement; label: HTMLElement } | null {
+    return this.liveDots.get(id) ?? null;
+  }
+
+  private liveDot(id: string): LiveDot {
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = "live-dot";
+    dot.dataset.live = id;
+    dot.setAttribute("aria-haspopup", "menu");
+    dot.setAttribute("aria-expanded", "false");
+    const letter = document.createElement("span");
+    const label = document.createElement("span");
+    label.className = "live-label";
+    const name = document.createElement("b");
+    const age = document.createElement("span");
+    label.append(name, age);
+    dot.append(letter, label);
+    dot.addEventListener("click", (e) => {
+      // Where a click chooses an area or a point to send, it does so here too.
+      if (this.areaListener !== null || (this.picking && this.preview !== null)) return;
+      // Not a click on the map: do not add a waypoint here.
+      e.stopPropagation();
+      this.liveListener?.(id);
+    });
+    return { marker: new Marker({ element: dot }), dot, letter, label, name, age, width: 0 };
+  }
+
+  /** Of two dots close together the northern one has its label above. */
+  private placeLiveLabels(): void {
+    const dots = [...this.liveDots.values()];
+    if (dots.length === 0) return;
+    const marks = dots.map((at) => {
+      if (at.width === 0) at.width = at.label.offsetWidth;
+      const { x, y } = this.map.project(at.marker.getLngLat());
+      return { x, y, width: at.width };
+    });
+    labelsAbove(marks).forEach((above, i) => dots[i]!.dot.classList.toggle("above", above));
+  }
+
   private openWaypointMenu(
     marker: Marker,
     inner: boolean,
@@ -1392,12 +1497,17 @@ export class MapView {
     const [first] = all;
     if (!fit || first === undefined) return;
     if (all.length === 1) {
-      this.map.jumpTo({ center: first, zoom: Math.max(this.map.getZoom(), 15) }, { searchMove: true });
+      this.jumpToPlace({ lon: first[0], lat: first[1] });
       return;
     }
     const bounds = all.reduce((b, p) => b.extend(p), new LngLatBounds(first, first));
     // No glide: the map was not in sight before.
     this.map.fitBounds(bounds, { padding: 60, maxZoom: 16, animate: false }, { searchMove: true });
+  }
+
+  /** Shows a place in the middle, close enough to see the ways around it. No glide: the map was not in sight before. */
+  jumpToPlace(at: LatLon): void {
+    this.map.jumpTo({ center: [at.lon, at.lat], zoom: Math.max(this.map.getZoom(), 15) }, { searchMove: true });
   }
 
   /** Ends the preview: everything is shown as before it, and the map looks where it looked. */

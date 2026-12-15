@@ -24,8 +24,20 @@ struct MapPoint: Equatable {
     let lon: Double
     /// Set as the first waypoint with "+ Punkt": the card offers the way from the own position.
     let placed: Bool
+    /// Somebody who sends the live position: who, and the words of their card.
+    var user: String?
+    var title: String?
+    var facts: String?
 
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+}
+
+extension MapPoint {
+    init(_ person: LivePositionInfo, now: Date, calendar: Calendar) {
+        self.init(
+            lat: person.lat, lon: person.lon, placed: false, user: person.user,
+            title: LiveTexts.person(person, now: now), facts: LiveTexts.facts(person, calendar: calendar))
+    }
 }
 
 /// From a chosen place, a search hit or a tap on the map, to a route. With the
@@ -47,6 +59,8 @@ final class RouteHereFlow: ObservableObject {
     var onGuide: (() -> Void)?
     /// The tapped place to mark on the map, or nil to take the mark away.
     var onPoint: ((CLLocationCoordinate2D?) -> Void)?
+    /// Whose card shows, or nil if none or that of a place.
+    var onPerson: ((String?) -> Void)?
 
     static let noPosition = "Dein Standort ist nicht bekannt."
     static let otherMap = "Dein Standort liegt nicht auf derselben Karte wie das Ziel."
@@ -65,14 +79,29 @@ final class RouteHereFlow: ObservableObject {
     /// first waypoint), a long press, or a place of a message. False: no card shows now.
     @discardableResult
     func offer(_ at: CLLocationCoordinate2D, placed: Bool = false) -> Bool {
+        offer(MapPoint(lat: at.latitude, lon: at.longitude, placed: placed))
+    }
+
+    /// The card of a place or of a person.
+    @discardableResult
+    func offer(_ point: MapPoint) -> Bool {
         guard !host.isReplacingRoute else { return false }
         run += 1
         busy = false
         message = nil
-        point = MapPoint(lat: at.latitude, lon: at.longitude, placed: placed)
-        // A placed point is a waypoint already and shows as one.
-        onPoint?(placed ? nil : at)
+        self.point = point
+        // A placed point is a waypoint already and shows as one; a person has a dot.
+        onPoint?(point.placed || point.user != nil ? nil : point.coordinate)
+        onPerson?(point.user)
         return true
+    }
+
+    /// Where those are who send their position now: the card of one goes along with
+    /// them, and goes when they do not send any more.
+    func follow(_ people: [MapPoint]) {
+        guard let user = point?.user else { return }
+        guard let person = people.first(where: { $0.user == user }) else { return dismiss() }
+        if person != point { point = person }
     }
 
     func dismiss() {
@@ -82,6 +111,7 @@ final class RouteHereFlow: ObservableObject {
         guard point != nil else { return }
         point = nil
         onPoint?(nil)
+        onPerson?(nil)
     }
 
     /// "Route hierher": a new route from the own position.

@@ -615,6 +615,28 @@ impl Accounts {
         Ok(contacts)
     }
 
+    /// Those of `users` that exist and are not disabled, in the order given.
+    pub fn active_among(&self, users: &[Uuid]) -> Result<Vec<Uuid>> {
+        let conn = self.lock();
+        let mut statement =
+            conn.prepare_cached("SELECT 1 FROM users WHERE id = ?1 AND disabled = 0")?;
+        let mut active = Vec::new();
+        for user in users {
+            if statement.exists([user])? {
+                active.push(*user);
+            }
+        }
+        Ok(active)
+    }
+
+    /// Whether the device still exists.
+    pub fn device_exists(&self, device: Uuid) -> Result<bool> {
+        Ok(self
+            .lock()
+            .prepare_cached("SELECT 1 FROM devices WHERE id = ?1")?
+            .exists([device])?)
+    }
+
     pub fn devices(&self, caller: &Caller) -> Result<Vec<DeviceInfo>> {
         self.device_infos(caller)
     }

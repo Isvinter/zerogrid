@@ -146,7 +146,7 @@ Anhänge (`attachment.type`):
 | `point` | Breite, Länge, Name, optional Adresszeile | – |
 | `route` | Name, Profil, Distanz, Aufstieg | `plan`: dieselbe Plan-Datei wie am Routen-Eintrag |
 | `tour` | Name, Aktivität, Zeiten, Statistik, Abschnitte, Zahl der Teile | `points`: dieselbe Punkte-Datei wie am Track |
-| `live` | Beginn oder Ende eines Live-Standorts, `until_ms` | – |
+| `live` | `share` (Kennung dieses Sendens), `begins` (Beginn oder Ende), `until_ms`; nie ein Ort | – |
 
 - Text höchstens 4000 Zeichen. Eine Nachricht hat Text, Anhang oder beides.
 - Ein Bild wird vor dem Senden auf höchstens 2048 px an der langen Kante verkleinert (JPEG),
@@ -268,26 +268,28 @@ Schnittstelle (angemeldet):
 
 | Anfrage | Bedeutung |
 |---|---|
-| `PUT /api/v1/live` | eigene Position: Ort, Genauigkeit, Richtung, Zeit, Empfänger, `until_ms` |
-| `DELETE /api/v1/live` | beenden |
-| `GET /api/v1/live` | die Positionen, die andere gerade mit mir teilen |
+| `PUT /api/v1/live` | eigene Position: `share`, Empfänger, Ort, Genauigkeit, Richtung, Alter (`age_ms`), Rest (`ends_in_s`) |
+| `DELETE /api/v1/live?share=<Kennung>` | beenden |
+| `GET /api/v1/live` | die Positionen, die andere gerade an mich senden, mit Alter und Rest |
 
 - Der Server hält je Sendendem nur die **letzte** Position, nur im Arbeitsspeicher. Sie
-  verfällt bei `until_ms`, beim Beenden und spätestens 12 Stunden nach der letzten Meldung.
+  verfällt nach der gewählten Zeit, beim Beenden, beim Abmelden des sendenden Geräts und spätestens
+  12 Stunden nach der letzten Meldung.
   Nach einem Neustart des Servers ist sie weg, bis die nächste Meldung kommt.
 - **Senden (nur Trail):** „Live-Standort senden“ → Empfänger wählen (mehrere möglich) → Dauer
   1 h, 4 h oder „bis ich ausschalte“. Die Ortung läuft wie bei einer Aufzeichnung auch im
-  Hintergrund, gemeldet wird etwa alle 15 s, wenn man sich bewegt hat, sonst jede Minute.
+  Hintergrund, gemeldet wird alle 15 s, wenn man sich mindestens 15 m bewegt hat, sonst jede Minute.
   Positionen werden nicht nachgereicht: ohne Netz zählt die nächste, die durchkommt. Läuft
   zugleich eine Aufzeichnung, bleibt sie unberührt.
 - Solange gesendet wird, zeigt Trail das dauerhaft sichtbar an, mit „Beenden“. Nach Ablauf
   endet die Ortung von selbst (wenn keine Aufzeichnung läuft).
-- Beginn und Ende gehen als Nachricht (`live`) ins Gespräch jedes Empfängers. So erfährt er
-  davon, und später weckt ihn das auch.
-- **Sehen (Trail und Base):** Solange jemand mit mir teilt, holt die App die Positionen bei
+- Der Beginn und ein vorzeitiges „Beenden“ gehen als Nachricht (`live`) ins Gespräch jedes
+  Empfängers. So erfährt er davon, und später weckt ihn das auch. Läuft die Zeit nur ab, kommt keine
+  eigene Nachricht: Der Beginn nennt das Ende schon.
+- **Sehen (Trail und Base):** Solange jemand an mich sendet, holt die App die Positionen bei
   sichtbarer Karte etwa alle 15 s. Auf der Karte steht ein benannter Punkt mit dem Alter der
   Position („vor 4 min“); Antippen bietet „Route hierher“. Ohne Netz bleibt der letzte Stand
-  mit wachsendem Alter stehen.
+  mit wachsendem Alter stehen. Im Gespräch steht solange ein fester Knopf am Namen.
 
 ### Weckruf über Apple (Meilenstein 5)
 
@@ -339,7 +341,8 @@ Jeder für sich lauffähig; nach jedem anhalten und zeigen.
 - Grenzen für Anfragen (Größe, Häufigkeit) im Rahmen des vorhandenen Begrenzers.
 - JPEG-Qualität, Umgang mit HEIC und Ausrichtung beim Verkleinern.
 - Wo genau „Nachrichten“ und „Live-Standort senden“ in Trails Aufbau sitzen – als Mockup
-  vorschlagen, der Nutzer entscheidet.
+  vorschlagen, der Nutzer entscheidet. (Entschieden, siehe „Beim Bauen von Meilenstein 2 ergänzt“,
+  Punkt 1, und „Beim Bauen von Meilenstein 4 ergänzt“, Punkt 1.)
 - Aufteilung der Meilensteine in Aufgaben.
 
 ## Festlegungen von Claude zum Gegenlesen
@@ -357,7 +360,7 @@ Vom Nutzer nicht ausdrücklich entschieden:
 6. Eine übernommene Tour zählt erst nach Einschalten in der eigenen Statistik.
 7. Bei offener App kommen Nachrichten über die offen gehaltene Anfrage (`wait`) statt alle 60 s.
 8. Live-Standort: Meldung etwa alle 15 s; Dauer 1 h / 4 h / bis aus; Verfall am Server nach
-   12 h ohne Meldung; Beginn und Ende stehen als Nachricht im Gespräch.
+   12 h ohne Meldung; Beginn und vorzeitiges Ende stehen als Nachricht im Gespräch.
 9. Der Weckruf zeigt „Neue Nachricht“ und nur dann Absender und Text, wenn das iPhone sie
    selbst durchs VPN holen kann.
 10. Base zeigt eine Systembenachrichtigung, wenn das Fenster nicht im Vordergrund ist.
@@ -538,6 +541,65 @@ Was beim Bauen der Anhänge in Trail anders oder genauer entschieden wurde als o
 17. **Aus dem Gerätetest:** Beim Wählen eines Punkts wählt auch ein Tipp auf die Karte die Stelle. Der
     Ausschnitt einer Tour richtet sich nach ihrer Linie; Fotos weit daneben zählen nur, wenn es keine
     Linie gibt.
+
+## Beim Bauen von Meilenstein 4 ergänzt
+
+Was beim Bauen des Live-Standorts anders oder genauer entschieden wurde als oben (Plan
+`docs/superpowers/plans/2026-12-14-nachrichten-meilenstein-4-live-standort.md`, Mockup
+`design/mockups/live-location.html`). Am Gerät noch nicht geprüft:
+
+1. **Entscheidungen des Nutzers am Mockup** (2026-12-14):
+   - Eingeschaltet wird im „+“ des Gesprächs und über eine Zeile ganz oben in „Nachrichten“.
+   - Die Leiste mit „Beenden“ steht ganz oben, über der Suche, und auf jeder Seite, die die Karte
+     verdeckt. Ausgenommen sind nur Kamera, QR-Scanner und Rückfragen.
+   - Im Gespräch gibt es **keine Karte** mit Knöpfen. Solange der andere sendet, steht ein fester Knopf an
+     seinem Namen, der nicht mitrollt und auf die Karte führt; danach ist er weg.
+   - Beginn und Ende sind leise Zeilen in der Mitte: „Kim: Live-Standort gestartet · 14:30, bis 15:30“,
+     „Kim: Live-Standort beendet · 15:12“, eigene mit „Du:“.
+2. **Ablauf ohne Nachricht:** Läuft die Zeit ab, kommt keine Nachricht. Das iPhone ist dann meist gesperrt,
+   und der Abgleich ruht. Nur wer vorher beendet, schickt eine.
+3. **Nur Zeitspannen:** Zwischen Gerät und Server reisen Alter und Rest, keine Uhrzeiten. Das Ende misst das
+   Gerät an seiner Uhr und zugleich an einer, die niemand verstellt; was zuerst kommt, gilt. Die Nachricht
+   vom Beginn nennt zwar eine Uhrzeit; beim Empfänger zählt davon nur die Dauer (höchstens 24 Stunden), ab
+   dem Zeitpunkt, zu dem der Server die Nachricht angenommen hat.
+4. **Einschalten braucht den Server,** sonst beginnt nichts. Danach darf das Netz ausfallen. Ein Ende ohne
+   Netz gilt hier sofort; der Server erfährt es nachträglich, auch nach einem Neustart der App. Bis dahin
+   hält Trail die Zeit, die iOS im Hintergrund gewährt, und zeigt nach etwa 3 Sekunden statt der Leiste
+   „Beendet. Deine letzte Position ist noch sichtbar, bis wieder Netz da ist.“, ohne Knopf. Die Ortung ist
+   dabei aus.
+5. **Kennung `share`:** Jedes Einschalten bekommt eine neue. Der Server merkt sich die letzten 16 beendeten
+   je Konto und lehnt späte Meldungen ab (`live_ended`). So taucht ein beendeter Punkt nicht wieder auf, und
+   von zwei Geräten eines Kontos gewinnt das zuletzt eingeschaltete.
+6. **Niemand mehr da:** Sind alle Empfänger gesperrt oder weg, endet das Senden am Server und in Trail
+   (`no_recipient`), ohne Nachricht.
+7. **App beendet:** Wird Trail beim Senden weggewischt, meldet es nichts mehr. Beim nächsten Öffnen geht es
+   sichtbar weiter, wenn die Zeit noch nicht um ist. Gespeichert sind Empfänger, Ende und ungefähr die Zeit
+   der letzten angenommenen Meldung, nie ein Ort.
+8. **Abmelden** beendet das Senden, schickt aber keine Nachricht „beendet“ mehr hinaus. Beim Empfänger
+   bleibt der Knopf bis zum genannten Ende als „Noch keine Position“ stehen. Ohne Netz bleibt auch die letzte
+   Position bis dahin am Server.
+9. **Ortung:** etwa 10 m genau, solange nichts anderes eine bessere braucht. Die Karte zählt dafür nur, wenn
+   sie zu sehen ist. In einer Rast der Aufzeichnung hält die Drosselung die Meldungen nicht auf. Die Ortung
+   beginnt schon mit dem Tipp auf „Senden“, weil iOS sie bei gesperrtem iPhone nicht mehr starten lässt.
+10. **Fragen nach den anderen:** nur bei sichtbarer Karte bzw. sichtbarem Fenster; alle 15 s, solange jemand
+    sendet, sonst alle 2 min. Eine Nachricht vom Beginn oder Ende löst die Frage sofort aus.
+11. Ab 5 Minuten Alter sind Punkt und Knopf blasser.
+12. „Auf Karte“ am Namen zeigt in Trail die Hauptkarte, nicht die Kartenseite der Anhänge: Der Punkt bewegt
+    sich und steht dort ohnehin. An seiner Karte fehlt „Punkt senden an …“.
+13. „Beenden“ fragt nicht nach. Voreingestellt ist 1 Stunde. „Abbrechen“, während das Einschalten läuft,
+    beendet auch, was vorher lief.
+14. Kein neues Schema (Apps 16, Server 4), keine neue Stufe des Abgleichs, Nachrichten bleiben im Format 2.
+    Ein Trail oder Base von Meilenstein 3 zeigt Beginn und Ende als „Anhang“, den es nicht zeigen kann. Ein
+    Server von Meilenstein 3 lehnt solche Nachrichten ab; Trail sendet den Live-Standort deshalb nur an einen
+    Server, der `live` meldet.
+15. Für die UI-Tests gibt es `-liveFakes`. Der Selbsttest `OUTDOOR_SELFTEST_MESSAGES` prüft die Anzeige in
+    Base; das Senden übernimmt darin ein zweites Gerät.
+16. **12 Stunden ohne angenommene Meldung** beenden das Senden, mit oder ohne gewähltes Ende, am Server und in
+    Trail (`silent`), ohne Nachricht: „Dein Live-Standort ist beendet: 12 Stunden lang konnte nichts gesendet
+    werden.“ Sonst liefe die Ortung ohne Grenze weiter, oder ein alter Live-Standort lebte nach Tagen
+    wieder auf.
+17. **Gesperrtes Konto:** Wer gesperrt ist, sieht keine Punkte mehr. Sendet er selbst, zeigt der Server seine
+    Position nicht; in Trail bleibt die Leiste rot umrandet stehen, weil sich das Sperren aufheben lässt.
 
 ## Offene Punkte für später
 

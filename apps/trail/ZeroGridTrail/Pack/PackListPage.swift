@@ -21,6 +21,7 @@ struct PackListPage: View {
                 PackMessageLine(pack: pack)
                 content
             }
+            .liveBar()
             .navigationTitle(pack.openRoute?.name ?? "")
             .navigationBarTitleDisplayMode(.inline)
             // Pulling reads the list again, also after a read that failed and left only the message.
@@ -380,6 +381,7 @@ struct PackAddPage: View {
                     .accessibilityIdentifier("pack-add-new")
                 }
             }
+            .liveBar()
             .navigationTitle(PackTexts.addGear)
             .navigationBarTitleDisplayMode(.inline)
             // Scrolling lets the keyboard of the count go: the gear below it comes into reach.

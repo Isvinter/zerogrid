@@ -4,7 +4,8 @@ import SwiftUI
 /// How far the sheet is drawn up.
 enum SheetStep { case collapsed, half, full }
 
-/// The tabs of the sheet at the full step.
+/// The tabs of the sheet at the full step. The tab of the settings is called "Optionen", so
+/// that its word fits beside the others; its page keeps the title "Einstellungen".
 enum SheetTab: String, CaseIterable {
     case routes, tours, maps, pack, settings
 
@@ -14,7 +15,7 @@ enum SheetTab: String, CaseIterable {
         case .tours: return "Touren"
         case .maps: return "Karten"
         case .pack: return "Packen"
-        case .settings: return "Einstellungen"
+        case .settings: return "Optionen"
         }
     }
 }

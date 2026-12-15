@@ -80,6 +80,9 @@ export const MESSAGE_ICONS = {
   failed: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 12),
 };
 
+const LIVE_BODY =
+  '<circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/>';
+
 /** What a message carries: in its bubble, in the menu of "+", in the box of a picture. */
 export const ATTACHMENT_ICONS = {
   plus: icon("plus", 18),
@@ -88,6 +91,9 @@ export const ATTACHMENT_ICONS = {
   route: icon("route", 18),
   tour: icon("tour", 18),
   unknown: icon("file", 18),
+  /** Somebody sends the live position: on the button at the name, and beside the name in the list. */
+  live: svg(LIVE_BODY, 17),
+  map: icon("map", 17),
   taken: svg('<path d="M20 6 9 17l-5-5"/>', 14),
   chosen: svg('<path d="M20 6 9 17l-5-5"/>', 18),
   /** Where a tour was taken over from. */

@@ -27,6 +27,7 @@ struct NoteEditor: View {
                 .focused($focused)
                 .accessibilityIdentifier("note-field")
                 .frame(maxHeight: .infinity, alignment: .top)
+                .liveBar()
                 .navigationTitle("Notiz")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

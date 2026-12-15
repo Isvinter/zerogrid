@@ -29,7 +29,8 @@ private struct RootView: View {
         case ready(
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
-            SyncController, SheetModel, TripController, StatsController, PackController, MessagesController)
+            SyncController, SheetModel, TripController, StatsController, PackController, MessagesController,
+            LiveController)
         case failed(String)
     }
 
@@ -43,17 +44,22 @@ private struct RootView: View {
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
             let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack,
-            let messages):
+            let messages, let live):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, start: start)
+                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live, start: start)
+                // For the bar on every page, also on those presented over the map.
+                .environment(\.liveSight, LiveSight(live: live, messages: messages))
                 .onChange(of: scenePhase) { scene in
                     // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
+                    controller.location.mapOnScreen = scene != .background
                     trip.setVisible(scene == .active)
                     // An open conversation counts as read only while the app is in front.
                     messages.setAppActive(scene == .active)
+                    // Where others are is asked only while the app is in front.
+                    live.setMapVisible(scene == .active)
                     switch scene {
                     case .active:
                         sync.enteredForeground()
@@ -119,13 +125,21 @@ private struct RootView: View {
             map.searchOverlay.onOtherMove = { [weak search] in search?.mapMoved() }
             // A tap on a search hit opens it, in both modes; while the search is open nothing
             // else happens, so that a slip of the finger sets no point; otherwise the mode decides.
-            plan.onMapTap = { [weak search, weak map] at in
+            plan.onMapTap = { [weak search, weak map, weak routeHere] at in
                 if let index = map?.searchOverlay.dot(at: at) {
                     search?.tappedDot(index)
                     return true
                 }
-                return search?.holdsMapTaps == true
+                if search?.holdsMapTaps == true { return true }
+                // Somebody who sends the live position: their card, and no waypoint.
+                guard let person = map?.live.hit(at: at) else { return false }
+                // Not beside the card of a search hit.
+                if search?.selected != nil { search?.close() }
+                routeHere?.offer(MapPoint(person, now: Date(), calendar: .current))
+                return true
             }
+            // Also where the route or a track lies below the dot.
+            map.route.standsOver = { [weak map] point in map?.live.hit(point) != nil }
             // The first waypoint of a route: the way there from the own position is offered.
             plan.onPickedTap = { [weak routeHere, weak location] at, first in
                 if first && location?.knowsPosition == true {
@@ -135,6 +149,7 @@ private struct RootView: View {
                 }
             }
             routeHere.onPoint = { [weak map] at in map?.route.showCursor(at) }
+            routeHere.onPerson = { [weak map] user in map?.live.chosen = user }
             let haptics = SystemHaptics()
             // A finger held on the map offers the place, in both modes; not while the search is in use.
             map.route.onLongPress = { [weak search, weak routeHere] at in
@@ -154,9 +169,18 @@ private struct RootView: View {
             weak var faked: MessagesController?
             let messages = MessagesController(
                 calls: start.options.messageFakes
-                    ? MessageCalls.fake(attachments: start.options.messageAttachmentFakes) { faked?.messagesChanged() }
+                    ? MessageCalls.fake(
+                        attachments: start.options.messageAttachmentFakes, live: start.options.liveFakes
+                    ) { faked?.messagesChanged() }
                     : MessageCalls(core: start.host.core))
             faked = messages
+            // The own live position and those of others; an open card goes along with its person.
+            let live = start.options.liveFakes
+                ? LiveController.fake(location: location) : LiveController(host: start.host, location: location)
+            live.onPeople = { [weak map, weak routeHere] people, now in
+                map?.live.show(people, now: now)
+                routeHere?.follow(people.map { MapPoint($0, now: now, calendar: .current) })
+            }
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -273,7 +297,10 @@ private struct RootView: View {
                 // Own messages that waited may have gone out.
                 messages?.settled()
             }
-            account.onChanged = { [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages] in
+            account.onChanged = {
+                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live] in
+                // No position goes out for it any more, and nobody it saw stays on the map.
+                live?.reset()
                 // Nothing of the previous account may show on the statistics page.
                 stats?.reset()
                 // Nor on the packing pages; an open packing list closes.
@@ -294,18 +321,22 @@ private struct RootView: View {
             let trip = TripController(core: start.host.core)
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip, stats, pack, messages)
+                sheet, trip, stats, pack, messages, live)
             // Tours of older versions of the app may lack their values.
             stats.valuesMayBeStale()
             // The conversations and the count on the way in.
             messages.refresh()
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
-            // change to `.active` may have come before the map screen was there to see it.
-            if scenePhase != .background {
+            // change to `.active` may have come before the map screen was there to see it. The
+            // `scenePhase` of this view may be that of when `start` began.
+            let onScreen = UIApplication.shared.applicationState != .background
+            location.mapOnScreen = onScreen
+            if onScreen {
                 sync.enteredForeground()
                 map.setMapVisible(true)
                 trip.setVisible(true)
                 messages.setAppActive(true)
+                live.setMapVisible(true)
             }
         case .failure(let error):
             phase = .failed(describe(error))

@@ -277,6 +277,26 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The messages of others that say a live position begins or ends, not
+    /// deleted ones, in the order of a conversation: those the server
+    /// accepted at `since_ms` or later, so a sender's clock does not matter.
+    pub fn live_messages(&self, since_ms: i64) -> Result<Vec<MessageRow>, StorageError> {
+        let Ok(owner) = self.scope.sync_owner() else {
+            return Ok(Vec::new());
+        };
+        let sql = format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE owner = ?1 AND sender <> ?1 AND deleted_at IS NULL
+             AND server_at >= ?2
+             AND CASE WHEN json_valid(attachment_json)
+                 THEN json_extract(attachment_json, '$.type') = 'live' END
+             ORDER BY {ORDER}"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![owner, since_ms], read_message)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The conversations with at least one live message, the one with the
     /// latest last message first. The other member is read from the messages;
     /// a conversation where none names one is left out.

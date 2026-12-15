@@ -7,6 +7,7 @@ import {
   api,
   events,
   isCommandError,
+  live,
   type AccountOverview,
   type Activity,
   type LatLon,
@@ -47,6 +48,8 @@ import { PointPick } from "./point-pick";
 import { routeChoices, tourChoices } from "./message-choices";
 import { PackListPage } from "./pack-list";
 import { SyncStatusLine } from "./sync";
+import { LiveMap } from "./live";
+import { LivePeople } from "./live-people";
 import { MapsOverview, PictureSetting, SettingsOverview } from "./settings";
 import { SendTo, type Sendable } from "./send-to";
 import { attachmentFacts, attachmentTitle } from "./message-attachment";
@@ -123,12 +126,12 @@ const shell = new Shell(
 
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
- * message is looked at on it or a place to send is chosen. What goes is
+ * message or a person is looked at on it or a place to send is chosen. What goes is
  * hidden first, so that the other never has only part of the height.
  */
 function arrangeMain(): void {
   const open = parentOf(shell.current()) === "messages";
-  const onMap = messagePreview.shown() || pointPick.shown();
+  const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
   if (open && !onMap) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
@@ -139,6 +142,7 @@ function arrangeMain(): void {
 function leaveMessageMap(): void {
   messagePreview.close();
   pointPick.close();
+  liveMap.close();
 }
 
 // --- messages ---------------------------------------------------------------
@@ -736,6 +740,11 @@ const messagesView = new MessagesView({
     pointPick.open(send, cancelled);
   },
   leaveMap: leaveMessageMap,
+  live: (peer) => livePeople.of(peer),
+  lookLive: (peer) => {
+    leaveMessageMap();
+    liveMap.look(peer);
+  },
   threadRead: (thread) => messagePreview.follow(thread),
   routeHere: routeToPoint,
   reveal: (kind, id) => void revealTaken(kind, id).catch(showError),
@@ -758,6 +767,20 @@ const messagePreview = new MessagePreview(view, {
   showError,
 });
 const pointPick = new PointPick(view, { arrange: arrangeMain });
+const liveMap = new LiveMap(view, {
+  arrange: arrangeMain,
+  routeHere: routeToPoint,
+  closed: () => messagesView.focusLive(),
+});
+const livePeople = new LivePeople({
+  positions: live.positions,
+  watch: live.watch,
+  changed: (people) => {
+    liveMap.show(people);
+    messagesView.showLive();
+  },
+  showError,
+});
 
 /** The name and the facts of what is to be sent, as its message will show them. */
 function describeToSend(what: Sendable): { title: string; facts: string } | null {
@@ -907,6 +930,9 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   packPage.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
+  // Nor anybody who sends the live position to the last account.
+  livePeople.reset(overview.state === "signed_in" && overview.current !== null);
+  void livePeople.refresh();
   sendTo.close();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
@@ -941,6 +967,8 @@ async function loadAccounts(): Promise<void> {
       // The counter on the rail shows from the start, whatever area is open.
       messagesView.reset(signedIn);
       void messagesView.refresh();
+      livePeople.reset(signedIn);
+      void livePeople.refresh();
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -1097,6 +1125,11 @@ async function start(): Promise<void> {
   await watchClose();
   // Before anything shows entries: nobody signed in, the sign-in page covers them.
   await events.onAccountChanged((overview) => void accountChanged(overview).catch(showError));
+  // Before the accounts are read, as that reads the messages and begins to look
+  // for live positions: an event nobody listens to yet is lost, and it is not
+  // repeated. Also out of sight: the counter on the rail and the notice of the system.
+  await events.onSyncMessages(() => void messagesView.synced());
+  await events.onLivePositions(() => void livePeople.refresh());
   await loadAccounts();
   fillSelect(
     $<HTMLSelectElement>("activity"),
@@ -1170,8 +1203,6 @@ async function start(): Promise<void> {
     if (parentOf(shell.current()) === "gear") void gear.refresh();
     packPage.synced();
   });
-  // Also out of sight: the counter on the rail and the notice of the system.
-  await events.onSyncMessages(() => void messagesView.synced());
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
   await events.onStatsChanged(() => void stats.refresh());
 

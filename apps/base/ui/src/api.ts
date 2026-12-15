@@ -192,7 +192,7 @@ export interface ChatSummary {
   /** Empty if the last message has an attachment and no text. */
   last_text: string;
   /** What the last message carries; `null` for text alone. */
-  last_attachment: AttachmentKind | null;
+  last_attachment: PreviewKind | null;
   last_at_ms: number;
   last_from_me: boolean;
   unread: number;
@@ -201,7 +201,10 @@ export interface ChatSummary {
 export type MessageState = { kind: "sent" } | { kind: "pending" } | { kind: "failed"; reason: string };
 
 /** `unknown`: of a newer version. */
-export type AttachmentKind = "image" | "point" | "route" | "tour" | "unknown";
+export type AttachmentKind = "image" | "point" | "route" | "tour" | "live" | "unknown";
+
+/** What the list calls it: `live_end` is the message that a live position is over. */
+export type PreviewKind = AttachmentKind | "live_end";
 
 /**
  * Where the file of an attachment is: `waiting`: not at the server yet; `loading`: comes by itself;
@@ -240,6 +243,8 @@ export type AttachmentView =
       missing: number;
       can_add: number;
     }
+  /** A live position begins (then `until_ms` is its end, `null`: until stopped, and `running` whether it goes on), or is over. */
+  | { kind: "live"; begins: boolean; until_ms: number | null; running: boolean }
   | { kind: "unknown" };
 
 /** A place to send. */
@@ -1412,6 +1417,28 @@ export const messages = {
   setFullPictures: (on: boolean) => invoke<void>("message_set_full_pictures", { on }),
 };
 
+/** Where somebody is who sends the live position to the open account; its times are by the clock of this computer. */
+export interface LivePosition {
+  /** The id of the contact. */
+  user: string;
+  /** Empty for someone who is not among the contacts. */
+  name: string;
+  lat: number;
+  lon: number;
+  accuracy_m: number | null;
+  course_deg: number | null;
+  at_ms: number;
+  /** `null`: until it is stopped. */
+  until_ms: number | null;
+}
+
+/** The live positions of others; `events.onLivePositions` tells when they changed. */
+export const live = {
+  positions: () => invoke<LivePosition[]>("live_positions"),
+  /** Whether the server is asked for them. */
+  watch: (on: boolean) => invoke<void>("live_watch", { on }),
+};
+
 /** Gear and packing modules; the core checks the input and refuses with a `pack_*` code. */
 export const pack = {
   overview: () => invoke<PackOverview>("pack_overview"),
@@ -1488,6 +1515,8 @@ export const events = {
   /** A round took messages or read marks of these chats (chat ids; empty if only the contacts changed). */
   onSyncMessages: (handler: (chats: string[]) => void): Promise<UnlistenFn> =>
     listen<{ chats: string[] }>("sync:messages", (e) => handler(e.payload.chats)),
+  /** Somebody is seen or no longer, or their position changed. */
+  onLivePositions: (handler: () => void): Promise<UnlistenFn> => listen("live:positions", () => handler()),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };

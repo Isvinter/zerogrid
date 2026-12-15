@@ -288,6 +288,66 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 }
 /* While the map shows an attachment, what belongs to other areas stays loaded but out of sight. */
 #map.previewing :is(.waypoint-marker, .profile-cursor) { visibility: hidden; }
+/* Somebody who sends the live position: dark with a white rim on the light map, pale from five minutes on. The
+   label takes no clicks: they are for the map below it. Sizes as in live-logic.ts. */
+button.live-dot {
+  width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center;
+  background: var(--zg-surface); color: var(--zg-text); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  font: 700 14px/1 system-ui, sans-serif; cursor: pointer; user-select: none; -webkit-user-select: none;
+}
+button.live-dot[aria-expanded="true"] { width: 36px; height: 36px; border-width: 3px; font-size: 16px; }
+button.live-dot:focus-visible { outline: 2px solid var(--zg-accent); outline-offset: 1px; }
+.live-label {
+  display: flex; position: absolute; top: calc(50% + 19px); left: 50%; transform: translateX(-50%); pointer-events: none;
+  padding: 1px 8px; border-radius: 11px; background: var(--zg-surface); color: var(--zg-text);
+  font-size: 12px; font-weight: 400; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.live-label b { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.live-label span { flex: none; white-space: pre; }
+.live-dot.above .live-label { top: auto; bottom: calc(50% + 19px); }
+.live-dot.old { background: var(--zg-text); color: var(--zg-ground); border-color: var(--zg-muted); box-shadow: none; }
+.live-dot.old .live-label { background: var(--zg-text); color: var(--zg-ground); box-shadow: 0 0 0 1px var(--zg-muted); }
+/* The dots lie above each other and the markers, but not above the controls and what floats on the map. */
+#map .maplibregl-canvas-container { isolation: isolate; }
+.live-menu-head {
+  display: flex; flex-direction: column; padding: 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--zg-line);
+  font-variant-numeric: tabular-nums;
+}
+.live-menu-head span { color: var(--zg-muted); font-size: 13px; }
+
+/* The live position in a conversation: the button at the name, the sign in the list, the quiet line of begin and end. */
+/* A long name is cut long before the button beside it. */
+.messages-head-name:has(+ .messages-live:not([hidden])) { flex: 0 1000 auto; min-width: 48px; }
+.messages-live ~ .messages-quiet { flex: none; }
+button.messages-live {
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; margin-right: auto;
+  padding: 3px 12px 3px 4px; border-radius: 18px; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.messages-live > svg { flex: none; }
+.messages-live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.messages-live-text b { font-weight: 600; }
+.messages-live-text span { color: var(--zg-muted); }
+.messages-live-sign {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--zg-text); color: var(--zg-surface); border: 2px solid var(--zg-text);
+}
+button.messages-live:is(.old, :disabled) { color: var(--zg-muted); opacity: 1; }
+.messages-live:is(.old, :disabled) .messages-live-sign { background: none; color: var(--zg-muted); border-color: var(--zg-muted); }
+.messages-live:disabled > svg { opacity: 0.4; }
+.messages-live-mark { flex: none; align-self: center; margin-right: auto; color: var(--zg-accent); }
+.messages-live-mark[hidden] { display: none; }
+.messages-live-mark svg { display: block; width: 15px; height: 15px; }
+.messages-chat-line:has(> .messages-live-mark:not([hidden])) > .zg-list-title { flex: 0 1 auto; }
+.messages-item.note { align-self: stretch; align-items: center; max-width: none; margin: 6px 0; }
+.messages-item.note .messages-line { display: grid; grid-template-columns: 1fr auto 1fr; width: 100%; }
+.messages-item.note .messages-note { grid-column: 2; }
+.messages-item.note .messages-delete { grid-column: 3; justify-self: start; }
+.messages-note {
+  color: var(--zg-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+.messages-item:focus-visible .messages-note { outline: 2px solid var(--zg-accent); outline-offset: 3px; }
+.messages-item[data-state="failed"] .messages-note { color: var(--zg-danger); }
+
 .position-marker {
   width: 18px; height: 18px; border-radius: 50%; background: #1a73e8;
   border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.35), 0 1px 4px rgba(0, 0, 0, 0.4);

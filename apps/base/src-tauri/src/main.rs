@@ -10,6 +10,7 @@ mod error;
 mod events;
 mod flights;
 mod heif;
+mod live;
 mod media;
 mod messages;
 mod pack;
@@ -200,6 +201,8 @@ fn main() -> ExitCode {
             messages::message_take_over,
             messages::message_full_pictures,
             messages::message_set_full_pictures,
+            live::live_positions,
+            live::live_watch,
             pack::pack_overview,
             pack::add_gear,
             pack::update_gear,

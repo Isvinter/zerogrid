@@ -39,6 +39,7 @@ struct ChoicePage: View {
                         identifier: "choice-send", send: { sendChosen(in: found) })
                 }
             }
+            .liveBar()
             .navigationTitle(Text(verbatim: kind.title(to: name)))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

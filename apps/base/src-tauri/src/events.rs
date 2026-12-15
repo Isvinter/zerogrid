@@ -108,6 +108,12 @@ impl AppListener for EventForwarder {
         );
     }
 
+    /// As `on_sync_tours`: always for the account the page shows. Nothing to
+    /// name: the page reads them again, and no place travels with the event.
+    fn on_live_positions(&self) {
+        self.emit(crate::live::POSITIONS_EVENT, ());
+    }
+
     fn on_error(&self, message: &str) {
         eprintln!("error: {message}");
         self.emit("app:error", message.to_owned());

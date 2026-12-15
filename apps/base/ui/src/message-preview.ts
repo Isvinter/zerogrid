@@ -140,7 +140,7 @@ export class MessagePreview {
     const bar = $("message-preview-bar");
     const view = this.open_?.message.attachment;
     bar.hidden = this.open_ === null;
-    if (this.open_ === null || !view || view.kind === "image" || view.kind === "unknown") return;
+    if (this.open_ === null || !view || view.kind === "image" || view.kind === "live" || view.kind === "unknown") return;
     const { message, name } = this.open_;
     const title = attachmentTitle(view);
     const taken = view.kind !== "point" && view.taken !== null;

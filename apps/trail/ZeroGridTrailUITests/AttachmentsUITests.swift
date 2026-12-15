@@ -325,16 +325,6 @@ final class AttachmentsUITests: XCTestCase {
 }
 
 private extension XCUIApplication {
-    /// Opens "+" and taps the entry `id` (`camera`, `images`, `here`, `point`, `tour`, `route`).
-    func plus(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
-        let plus = buttons["messages-plus"]
-        XCTAssertTrue(plus.waitForExistence(timeout: 5), "messages-plus", file: file, line: line)
-        plus.tap()
-        let entry = buttons["messages-plus-\(id)"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), "messages-plus-\(id)", file: file, line: line)
-        entry.tap()
-    }
-
     /// Scrolls towards the beginning of the conversation until `element` can be tapped.
     func scrollUp(to element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<6 where !(element.exists && element.isHittable) {

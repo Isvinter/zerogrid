@@ -53,7 +53,7 @@ targets:
         UILaunchScreen: {}
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        NSLocationWhenInUseUsageDescription: Zeigt deine Position auf der Karte, zeichnet Touren auf und führt dich auf der Route.
+        NSLocationWhenInUseUsageDescription: Zeigt deine Position auf der Karte, zeichnet Touren auf, führt dich auf der Route und sendet deine Position an Kontakte, die du auswählst, auch bei gesperrtem iPhone.
         # Recording and guidance go on while the screen is locked; the turn hints are spoken there too.
         UIBackgroundModes:
           - location

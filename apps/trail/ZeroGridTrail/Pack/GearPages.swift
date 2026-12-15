@@ -66,6 +66,7 @@ struct GearList: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        .liveBar()
         .navigationTitle(PackTexts.gearTitle)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await MainActor.run { pack.refresh() } }
@@ -193,6 +194,7 @@ struct GearForm: View {
                     .accessibilityIdentifier("gear-delete-confirm")
                 Button(PackTexts.cancel, role: .cancel) {}
             }
+            .liveBar()
             .navigationTitle(PackTexts.gearForm)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

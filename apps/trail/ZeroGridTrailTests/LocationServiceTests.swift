@@ -11,14 +11,26 @@ final class FakeLocationManager: LocationManaging {
     var distanceFilter: CLLocationDistance = 0
     var activityType = CLActivityType.automotiveNavigation
     var pausesLocationUpdatesAutomatically = true
-    var allowsBackgroundLocationUpdates = false
+    var allowsBackgroundLocationUpdates = false {
+        didSet { if oldValue && !allowsBackgroundLocationUpdates { backgroundEnds += 1 } }
+    }
     var showsBackgroundLocationIndicator = false
     private(set) var updating = false
+    private(set) var starts = 0
+    private(set) var stops = 0
+    /// How often it was no longer allowed to run in the background.
+    private(set) var backgroundEnds = 0
     private(set) var authorizationRequests = 0
 
     func requestWhenInUseAuthorization() { authorizationRequests += 1 }
-    func startUpdatingLocation() { updating = true }
-    func stopUpdatingLocation() { updating = false }
+    func startUpdatingLocation() {
+        updating = true
+        starts += 1
+    }
+    func stopUpdatingLocation() {
+        updating = false
+        stops += 1
+    }
 
     /// Delivers positions as the GPS would.
     func deliver(_ locations: [CLLocation]) {
@@ -128,6 +140,131 @@ final class LocationServiceTests: XCTestCase {
         service.require(.place)
         service.release(.place)
         XCTAssertTrue(manager.updating)
+    }
+
+    /// The live position goes on with the phone in the pocket, as a recording does.
+    func testLiveRunsInTheBackground() {
+        service.require(.live)
+        XCTAssertTrue(manager.updating)
+        XCTAssertTrue(manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(manager.showsBackgroundLocationIndicator)
+        manager.setAuthorization(.denied)
+        XCTAssertTrue(service.blocked)
+        service.release(.live)
+        XCTAssertFalse(service.blocked)
+        XCTAssertFalse(manager.updating)
+        XCTAssertFalse(manager.allowsBackgroundLocationUpdates)
+    }
+
+    /// About 10 m are enough for others; whoever needs the GPS beside it sets it as ever.
+    func testLiveAloneIsCoarser() {
+        XCTAssertEqual(LocationProfile.live.accuracy, kCLLocationAccuracyNearestTenMeters)
+        XCTAssertEqual(LocationProfile.live.distanceFilter, kCLDistanceFilterNone)
+        service.require(.live)
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters)
+        XCTAssertEqual(manager.distanceFilter, kCLDistanceFilterNone)
+        for demand in [LocationDemand.map, .recording, .guidance, .place] {
+            service.require(demand)
+            XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyBest, "\(demand)")
+            service.release(demand)
+            XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters, "\(demand)")
+        }
+        service.release(.live)
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyBest)
+    }
+
+    /// The filter of a rest would keep the positions back that others wait for.
+    func testLiveKeepsARestFromThrottling() {
+        service.require(.recording)
+        service.restProfile = .restStrong
+        service.require(.live)
+        XCTAssertEqual(service.currentProfile, .live)
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters)
+        XCTAssertEqual(manager.distanceFilter, kCLDistanceFilterNone)
+        for demand in [LocationDemand.guidance, .place] {
+            service.require(demand)
+            XCTAssertEqual(service.currentProfile, .standard, "\(demand)")
+            service.release(demand)
+        }
+        service.release(.live)
+        XCTAssertEqual(service.currentProfile, .restStrong)
+        XCTAssertEqual(manager.distanceFilter, 25)
+    }
+
+    /// A map nobody sees needs no better positions than others do; the GPS runs through.
+    func testAMapOffScreenDoesNotRaiseTheAccuracy() {
+        service.require(.map)
+        service.require(.live)
+        XCTAssertEqual(service.currentProfile, .standard)
+        service.mapOnScreen = false
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters)
+        XCTAssertEqual(manager.distanceFilter, kCLDistanceFilterNone)
+        XCTAssertTrue(service.isRequired(.map))
+        service.mapOnScreen = true
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyBest)
+        XCTAssertEqual([manager.starts, manager.stops, manager.backgroundEnds], [1, 0, 0])
+    }
+
+    /// Only the map counts less off screen; everyone else keeps the profile they have.
+    func testOthersKeepTheirProfileOffScreen() {
+        service.mapOnScreen = false
+        service.require(.map)
+        XCTAssertEqual(service.currentProfile, .standard)
+        service.require(.recording)
+        service.require(.live)
+        XCTAssertEqual(service.currentProfile, .standard)
+        service.restProfile = .restStrong
+        XCTAssertEqual(service.currentProfile, .live)
+        service.release(.live)
+        XCTAssertEqual(service.currentProfile, .restStrong)
+        service.require(.guidance)
+        XCTAssertEqual(service.currentProfile, .standard)
+    }
+
+    func testEndingLiveLeavesTheRecording() {
+        service.require(.recording)
+        service.require(.live)
+        service.release(.live)
+        XCTAssertTrue(service.isRequired(.recording))
+        XCTAssertTrue(manager.updating)
+        XCTAssertTrue(manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(manager.showsBackgroundLocationIndicator)
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyBest)
+    }
+
+    func testEndingTheRecordingLeavesLive() {
+        service.require(.recording)
+        service.require(.live)
+        service.release(.recording)
+        XCTAssertTrue(service.isRequired(.live))
+        XCTAssertTrue(manager.updating)
+        XCTAssertTrue(manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(manager.showsBackgroundLocationIndicator)
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters)
+    }
+
+    /// Nothing else has to run for it: the fixes go to the core all the same.
+    func testLiveAloneFeedsTheCore() throws {
+        let core = sandbox.host.core
+        // Only to see in the core that they came; nothing asks for the GPS for it.
+        _ = try core.startRecording(activity: "bike")
+        service.require(.live)
+        manager.deliver(FakeLocationManager.walk(count: 20))
+        service.drain()
+        XCTAssertGreaterThan(core.recordingStatus().distanceM, 100)
+        _ = try core.stopRecording()
+    }
+
+    /// Asking alone starts nothing, and only the first time there is something to ask.
+    func testAskingForThePermissionStartsNothing() {
+        service.askPermission()
+        XCTAssertEqual(manager.authorizationRequests, 0)
+        manager.authorizationStatus = .notDetermined
+        service = LocationService(core: sandbox.host.core, manager: manager)
+        service.askPermission()
+        XCTAssertEqual(manager.authorizationRequests, 1)
+        manager.setAuthorization(.authorizedWhenInUse)
+        XCTAssertFalse(manager.updating)
     }
 
     func testStandardProfileValues() {

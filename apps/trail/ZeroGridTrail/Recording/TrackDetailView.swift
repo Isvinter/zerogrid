@@ -128,6 +128,7 @@ struct TrackDetailView: View {
         ) {
             if let file = tracks.exportFile {
                 ShareSheet(items: [file]) { tracks.finishExport() }
+                    .liveBarAbove()
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
             }

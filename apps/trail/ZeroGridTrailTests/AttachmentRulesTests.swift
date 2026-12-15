@@ -68,6 +68,15 @@ final class AttachmentRulesTests: XCTestCase {
         XCTAssertEqual(titles(card), [])
     }
 
+    /// A line in the conversation says it, without a button.
+    func testALivePositionHasNoCard() {
+        for begins in [true, false] {
+            let live = message(.live(begins: begins, untilMs: nil, running: begins))
+            XCTAssertNil(AttachmentCard(live, wished: false, waitsForWifi: false))
+            XCTAssertNil(AttachmentCard.mapButton(live))
+        }
+    }
+
     /// What can be fetched or is on its way can be asked for; what is not at the server cannot.
     func testButtonsAreLockedWhereNothingCanCome() throws {
         for file in ["here", "loading", "not_fetched", "failed"] {
@@ -449,6 +458,17 @@ final class AttachmentRulesTests: XCTestCase {
         let low = MapMargins.clear(of: MapMargins(top: 0, left: 59, bottom: 21, right: 59), low: true)
         XCTAssertGreaterThanOrEqual(low.left, 59 + MapMargins.lowPanelWidth)
         XCTAssertLessThan(low.top + low.bottom, 150)
+    }
+
+    /// The bar of the live position stands under the title; on a low screen beside the map.
+    func testTheBarTakesRoomOnlyWhereItLiesOverTheMap() {
+        let safe = MapMargins(top: 59, left: 0, bottom: 34, right: 0)
+        let without = MapMargins.clear(of: safe, low: false)
+        let with = MapMargins.clear(of: safe, low: false, bar: 54)
+        XCTAssertEqual(with.top, without.top + 54)
+        XCTAssertEqual([with.left, with.bottom, with.right], [without.left, without.bottom, without.right])
+        XCTAssertEqual(
+            MapMargins.clear(of: safe, low: true, bar: 54).top, MapMargins.clear(of: safe, low: true).top)
     }
 
     /// Shown in the middle of the view, then under the middle of what the panels leave free.

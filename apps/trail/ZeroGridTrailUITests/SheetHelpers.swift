@@ -27,6 +27,15 @@ extension XCUIApplication {
         tab.tap()
     }
 
+    /// Opens the page "Statistik" from the tab "Touren".
+    func openStatistics(file: StaticString = #filePath, line: UInt = #line) {
+        openTab("tours", file: file, line: line)
+        let open = buttons["stats-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "Statistik", file: file, line: line)
+        open.tap()
+        XCTAssertTrue(buttons["stats-done"].waitForExistence(timeout: 5), "Fertig", file: file, line: line)
+    }
+
     /// Opens the page `id` of the settings (`settings-<id>`), from the tab "Einstellungen".
     func openSettingsPage(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         openTab("settings", file: file, line: line)

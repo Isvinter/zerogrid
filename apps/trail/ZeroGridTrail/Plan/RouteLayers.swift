@@ -69,6 +69,9 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
     var choosesLegs = false
     /// The section of a recorded line under the finger, and how far away; asked only while `choosesLegs`.
     var sectionHit: ((CGPoint) -> (section: SectionRef, distance: CGFloat)?)?
+    /// Something stands at this point that a tap means rather than a line below it; asked
+    /// only while `choosesLegs`. The tap then goes to `onTap`.
+    var standsOver: ((CGPoint) -> Bool)?
     /// A tap on a section of a recorded line.
     var onSectionTap: ((SectionRef) -> Void)?
     /// A leg and a section lie under the finger, about as near.
@@ -295,7 +298,7 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
         let point = tap.location(in: mapView)
         let at = mapView.convert(point, toCoordinateFrom: mapView)
         // Where the map is now: it may move before the tap counts.
-        let target = choosesLegs
+        let target = choosesLegs && standsOver?(point) != true
             ? Self.target(leg: leg(at: point), section: sectionHit?(point))
             : .map
         let time = CACurrentMediaTime()

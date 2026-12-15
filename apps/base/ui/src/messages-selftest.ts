@@ -6,7 +6,8 @@
  * Everything in Base is done with real mouse and keyboard events. The report
  * holds only `true`, an error code or the names of what did not hold per step,
  * and a few numbers: no address, code or password. What is about attachments
- * stands in `messages-selftest-attachments.ts`.
+ * stands in `messages-selftest-attachments.ts`, about the live position in
+ * `messages-selftest-live.ts`.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { isPermissionGranted } from "@tauri-apps/plugin-notification";
@@ -16,15 +17,16 @@ import {
   errorCode,
   openConnections,
   openView,
-  pagePng,
   sleep,
   text,
   until,
   untilCore,
+  windowPng,
 } from "./diagnostics";
 import { t } from "./i18n";
 import type { MapView } from "./map";
 import { attachmentSteps } from "./messages-selftest-attachments";
+import { beforeLiveAtStart, liveAtStart, liveSteps } from "./messages-selftest-live";
 import { $, all, newPassword, peer, peerMessages, peerSend, pressEnter, serverUser, typeInto } from "./messages-selftest-tools";
 import type { MessagesView } from "./messages-view";
 
@@ -42,6 +44,9 @@ export interface MessagesSelftestSetup {
   picture: string;
   shot: string;
 }
+
+/** The report and Ben's id while the page is loaded anew. */
+const KEPT_KEY = "selftest-messages";
 
 /** Who is signed in, as the account entry at the foot of the rail says; empty while it is hidden. */
 const menuName = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
@@ -90,8 +95,13 @@ export async function messagesSelfTest(
   setup: MessagesSelftestSetup,
   shot: boolean,
 ): Promise<void> {
-  const steps: Record<string, unknown> = {};
-  const report: Record<string, unknown> = { steps };
+  const kept = sessionStorage.getItem(KEPT_KEY);
+  sessionStorage.removeItem(KEPT_KEY);
+  const { report, ben: keptBen } = (kept === null ? { report: { steps: {} }, ben: "" } : JSON.parse(kept)) as {
+    report: Record<string, unknown>;
+    ben: string;
+  };
+  const steps = report.steps as Record<string, unknown>;
   const run = async (name: string, check: () => Promise<unknown>) => {
     try {
       steps[name] = await check();
@@ -99,6 +109,13 @@ export async function messagesSelfTest(
       steps[name] = errorCode(e);
     }
   };
+  const allGood = () => Object.values(steps).every((value) => value === true) && report.map_before === true;
+  if (kept !== null) {
+    await run("live_at_start", () => liveAtStart(keptBen));
+    report.ok = allGood();
+    await api.probeReport(report);
+    return;
+  }
   const [anna, ben, carla] = setup.accounts as [TestAccount, TestAccount, TestAccount];
   const annaPassword = newPassword();
   const benPassword = newPassword();
@@ -346,11 +363,7 @@ export async function messagesSelfTest(
       await until("at the end", () => box.scrollHeight - box.scrollTop - box.clientHeight < 2, 3000);
       if (shot && setup.shot === "thread") {
         await sleep(300);
-        const scrolled = box.scrollTop;
-        png = await pagePng((copy) => {
-          const inner = copy.querySelector<HTMLElement>("#messages-thread > *");
-          if (inner) inner.style.marginTop = `${-scrolled}px`;
-        });
+        png = await windowPng(view);
       }
       peerCount = (await peerMessages(annaId)).length;
       let asked = "";
@@ -408,6 +421,24 @@ export async function messagesSelfTest(
       signInAsBen: () => unlockAs(ben, benPassword),
     });
 
+    await liveSteps({
+      view,
+      messagesView,
+      run,
+      annaId,
+      benId,
+      benName: ben.name,
+      signedOut: gateShown,
+      signInAsAnna: async () => {
+        if (!gateShown()) await lock();
+        await unlockAs(anna, annaPassword);
+      },
+      signInAsBen: () => unlockAs(ben, benPassword),
+      shot: async (name) => {
+        if (shot && setup.shot === name) png = await windowPng(view);
+      },
+    });
+
     // Whether the system lets Base show notices; whether one appears is tried by hand (handover, part c).
     // What the brief asks and this test does not drive, and what covers it instead.
     report.not_driven = {
@@ -417,7 +448,16 @@ export async function messagesSelfTest(
       real_mouse_and_keyboard: "events of a script; right button with a real mouse by hand",
     };
     report.notification_permission = await isPermissionGranted().catch(() => "error");
-    report.ok = Object.values(steps).every((value) => value === true) && report.map_before === true;
+    if (!shot) {
+      await run("live_at_start", async () => {
+        await beforeLiveAtStart(annaId, benId);
+        sessionStorage.setItem(KEPT_KEY, JSON.stringify({ report, ben: benId }));
+        location.reload();
+        await new Promise(() => {});
+      });
+      // Only if it did not come to the new load.
+    }
+    report.ok = allGood();
   } catch (e) {
     report.ok = false;
     report.error = errorCode(e);

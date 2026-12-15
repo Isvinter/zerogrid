@@ -1,12 +1,13 @@
 //! Removing an account with everything it owns from this device.
 //!
-//! In this order: the round stops, the server forgets this device (if it can
-//! be reached, and only at the account's own address), then the rows go in
-//! one transaction with the account and the scope changes under the same
-//! lock, then the files that only those rows named. If it fails before the
-//! transaction, nothing is removed and it can be repeated. Once the rows are
-//! gone, a file that could not be deleted stays behind unnamed; nothing else
-//! of the account is left to repeat it for.
+//! In this order: the own live position ends, the round stops, the server
+//! forgets this device (if it can be reached, and only at the account's own
+//! address), then the rows go in one transaction with the account and the
+//! scope changes under the same lock, then the files that only those rows
+//! named. If it fails before the transaction, nothing is removed and it can
+//! be repeated. Once the rows are gone, a file that could not be deleted
+//! stays behind unnamed; nothing else of the account is left to repeat it
+//! for.
 
 use std::fs;
 
@@ -35,6 +36,7 @@ impl App {
             }
             user
         };
+        self.end_live_before_sign_out();
         // No round starts until the account is gone; a running one stops.
         let _hold = self.shared.sync.hold();
         let (row, address) = {
@@ -67,6 +69,7 @@ impl App {
                 true => Scope::Unowned,
                 false => Scope::Nobody,
             };
+            self.shared.forget_live(&mut inner, user);
             self.switch_scope(&mut inner, scope);
             // Only once no row names them.
             remove_media_files_named(data_dir, &media);
@@ -76,6 +79,7 @@ impl App {
                 self.shared.delete_package(track.id);
             }
         }
+        self.shared.live_changed();
         remove_partial_downloads(&data_dir.join(SYNC_DIR));
         Ok(())
     }

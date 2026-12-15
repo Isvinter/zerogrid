@@ -68,6 +68,7 @@ struct RemoteRoutesList: View {
                 }
             }
             .refreshable { await plan.loadRemoteRoutes() }
+            .liveBar()
             .navigationTitle("Vom Desktop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

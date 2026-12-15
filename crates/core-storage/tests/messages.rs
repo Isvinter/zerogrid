@@ -621,3 +621,49 @@ fn removing_an_account_removes_its_messages_only() {
     assert_eq!(db.chat_messages(chat()).unwrap().len(), 1);
     remove(path);
 }
+
+#[test]
+fn live_messages_of_others_only() {
+    let (mut db, path) = file_db("live-messages");
+    let live = r#"{"type":"live","share":"00000000-0000-0000-0000-000000000001"}"#;
+    let receive = |db: &mut Storage, id: u128, sender, sent_at, server_at, json: Option<&str>| {
+        let message = SyncMessage {
+            attachment_json: json.map(str::to_owned),
+            ..server_message(Uuid::from_u128(id), sender, alex(), sent_at, server_at)
+        };
+        db.put_server_message(&message, None).unwrap();
+    };
+    // Accepted too early; its sender's clock is ahead.
+    receive(&mut db, 1, kim(), 9_000, Some(99), Some(live));
+    // In the order of the server, though written the other way round.
+    receive(&mut db, 2, kim(), 50, Some(101), Some(live));
+    receive(&mut db, 3, chris(), 40, Some(100), Some(live));
+    // Text, something else that only names it, and what is no JSON.
+    receive(&mut db, 4, kim(), 200, Some(200), None);
+    let point = r#"{"type":"point","lat":1.0,"lon":2.0,"name":"live"}"#;
+    receive(&mut db, 5, kim(), 200, Some(200), Some(point));
+    receive(&mut db, 6, kim(), 200, Some(200), Some("live"));
+    // Deleted here, and an own one.
+    receive(&mut db, 7, kim(), 200, Some(200), Some(live));
+    db.delete_message(Uuid::from_u128(7), 300).unwrap();
+    db.add_message(&NewMessage {
+        id: Uuid::from_u128(8),
+        chat: chat(),
+        peer: kim(),
+        sent_at_ms: 200,
+        text: String::new(),
+        attachment_json: Some(live.into()),
+    })
+    .unwrap();
+
+    let found = |db: &Storage| -> Vec<u128> {
+        let rows = db.live_messages(100).unwrap().into_iter();
+        rows.map(|row| row.id.as_u128()).collect()
+    };
+    assert_eq!(found(&db), [3, 2]);
+    for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
+        db.set_scope(scope);
+        assert!(found(&db).is_empty(), "{scope:?}");
+    }
+    remove(path);
+}

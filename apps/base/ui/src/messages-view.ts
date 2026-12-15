@@ -12,11 +12,14 @@ import {
   type ChatSummary,
   type Contact,
   type LatLon,
+  type LivePosition,
   type MessageView,
   type PlacePoint,
 } from "./api";
 import { currentLocale, t } from "./i18n";
 import { ATTACHMENT_ICONS, MESSAGE_ICONS } from "./icons";
+import { untilText } from "./live";
+import { ageText, runningBegin, stale } from "./live-logic";
 import { el, imageLabel, leftOutText, renderAttachment, words, type AttachmentActions } from "./message-attachment";
 import { ChooseDialog, type Choice } from "./message-choose";
 import { MessageViewer } from "./message-viewer";
@@ -24,6 +27,9 @@ import { MessagesThread } from "./messages-thread";
 import { badge, canSend, initial, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+/** A longer time than this a timer does not take. */
+const TIMEOUT_MAX_MS = 2 ** 31 - 1;
 
 function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
@@ -52,6 +58,10 @@ export interface MessagesHost {
   pickPoint(send: (point: PlacePoint) => void, cancelled: () => void): void;
   /** The conversation is to be seen: whatever shows the map in its place ends, also what is still being read for it. */
   leaveMap(): void;
+  /** Where this person is who sends the live position, if known. */
+  live(peer: string): LivePosition | null;
+  /** Shows this person on the map in place of the conversation. */
+  lookLive(peer: string): void;
   /** The open conversation as it was just read. */
   threadRead(thread: MessageView[]): void;
   routeHere(point: LatLon): void;
@@ -93,6 +103,8 @@ export class MessagesView {
   private readonly conversation: MessagesThread;
   private readonly viewer: MessageViewer;
   private readonly chooser = new ChooseDialog();
+  /** Runs when the live position announced in the open conversation is over. */
+  private liveOver: number | undefined;
   /** Answers the questions before deleting in place of the dialog (self-tests). */
   autoConfirm: ((question: string) => boolean) | null = null;
   /** The picture "Bild …" takes in place of the dialog for files (self-tests). */
@@ -119,6 +131,12 @@ export class MessagesView {
     plus.title = t("messages.plus");
     plus.setAttribute("aria-label", t("messages.plus"));
     plus.addEventListener("click", () => this.togglePlus());
+    $("messages-live").querySelector(".messages-live-sign")!.innerHTML = ATTACHMENT_ICONS.live;
+    $("messages-live").title = t("messages.showPoint");
+    $("messages-live").insertAdjacentHTML("beforeend", ATTACHMENT_ICONS.map);
+    $("messages-live").addEventListener("click", () => {
+      if (this.peer !== null) this.deps.lookLive(this.peer);
+    });
     const input = $<HTMLTextAreaElement>("messages-input");
     input.placeholder = t("messages.placeholder");
     input.setAttribute("aria-label", t("messages.placeholder"));
@@ -195,6 +213,12 @@ export class MessagesView {
     this.conversation.focus(id, "look", "show-point");
   }
 
+  /** Back from the map with a person on it: the focus on the button that led there, or in the field. */
+  focusLive(): void {
+    const button = $<HTMLButtonElement>("messages-live");
+    (button.hidden || button.disabled ? $("messages-input") : button).focus({ preventScroll: true });
+  }
+
   /** Reads list, open conversation and counter again; draws the area if it is in sight. */
   async refresh(toEnd = false): Promise<void> {
     const number = ++this.loads;
@@ -251,6 +275,32 @@ export class MessagesView {
   private render(toEnd: boolean): void {
     this.renderList();
     this.renderPane(toEnd);
+    this.showLive();
+  }
+
+  /** Who sends the live position now: the signs in the list and the button at the name. */
+  showLive(): void {
+    for (const row of $("messages-chats").querySelectorAll<HTMLElement>("[data-chat]")) {
+      const sends = this.deps.live(row.dataset.chat ?? "") !== null;
+      (row.querySelector(".messages-live-mark") as HTMLElement).hidden = !sends;
+    }
+    window.clearTimeout(this.liveOver);
+    const now = Date.now();
+    const position = this.peer === null ? null : this.deps.live(this.peer);
+    const begin = runningBegin(this.thread, now);
+    const button = $<HTMLButtonElement>("messages-live");
+    const focused = document.activeElement === button;
+    button.hidden = position === null && begin === null;
+    button.disabled = position === null;
+    button.classList.toggle("old", position !== null && stale(position.at_ms, now));
+    const title = t("live.title");
+    $("messages-live-title").textContent = position === null ? title : `${title} · ${ageText(position.at_ms, now)}`;
+    $("messages-live-until").textContent = ` · ${position === null ? t("live.noPosition") : untilText(position.until_ms)}`;
+    if (focused && (button.hidden || button.disabled)) this.focusLive();
+    // Without a position nobody tells when its time is over.
+    if (position === null && begin !== null && begin.until_ms !== null) {
+      this.liveOver = window.setTimeout(() => this.showLive(), Math.min(begin.until_ms - now, TIMEOUT_MAX_MS));
+    }
   }
 
   /** What shows something of a message follows it, or closes if it is gone. */
@@ -299,6 +349,13 @@ export class MessagesView {
       if (chat.unread > 0) row.classList.add("unread");
       const text = row.querySelector(".zg-list-text") as HTMLElement;
       const top = text.firstElementChild as HTMLElement;
+      const mark = el("span", "messages-live-mark");
+      mark.innerHTML = ATTACHMENT_ICONS.live;
+      mark.title = t("live.sends");
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", t("live.sends"));
+      mark.hidden = true;
+      top.append(mark);
       top.append(el("span", "messages-chat-time", when(chat.last_at_ms, now)));
       const bottom = el("span", "messages-chat-line");
       bottom.append(el("span", "messages-chat-preview", preview(chat, words())));
@@ -363,12 +420,17 @@ export class MessagesView {
   }
 
   private item(message: MessageView, attachment: HTMLElement | null): HTMLElement {
+    const note = this.liveNote(message);
     const item = el("div", `messages-item ${message.from_me ? "mine" : "theirs"}`);
+    item.classList.toggle("note", note !== null);
     item.dataset.message = message.id;
     item.dataset.state = message.state.kind;
     item.tabIndex = -1;
     const line = el("div", "messages-line");
-    const bubble = el("div", "messages-bubble", attachment === null ? message.text : undefined);
+    const bubble =
+      note === null
+        ? el("div", "messages-bubble", attachment === null ? message.text : undefined)
+        : el("div", "messages-note", note);
     if (attachment !== null) {
       bubble.classList.toggle("has-image", message.attachment?.kind === "image");
       bubble.append(attachment);
@@ -408,9 +470,18 @@ export class MessagesView {
       meta.innerHTML = MESSAGE_ICONS.pending;
       meta.title = t("messages.pending");
     }
-    meta.append(clock(message.sent_at_ms));
-    item.append(meta);
+    // The line of a live position says the time itself.
+    if (note === null) meta.append(clock(message.sent_at_ms));
+    if (meta.hasChildNodes()) item.append(meta);
     return item;
+  }
+
+  /** "Kim: Live-Standort gestartet · 14:30, bis 15:30"; `null` for a message that begins or ends none. */
+  private liveNote(message: MessageView): string | null {
+    const view = message.attachment;
+    if (view?.kind !== "live") return null;
+    const values = { name: message.from_me ? t("messages.me") : this.openName(), time: clock(message.sent_at_ms) };
+    return view.begins ? t("live.started", { ...values, until: untilText(view.until_ms) }) : t("live.ended", values);
   }
 
   private showSendState(): void {

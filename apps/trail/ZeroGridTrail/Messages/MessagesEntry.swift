@@ -100,6 +100,8 @@ struct MessagesPresenter: ViewModifier {
     let openRoute: (String) -> Void
     /// Offers the way to a place.
     let routeHere: (CLLocationCoordinate2D) -> Void
+    /// Shows the person with this id on the map.
+    let showPerson: (String) -> Void
     /// Where to go once the pages went.
     @State private var wayOut: MessagesExit?
 
@@ -134,6 +136,7 @@ struct MessagesPresenter: ViewModifier {
         case .tour(let id)?: openTour(id)
         case .route(let id)?: openRoute(id)
         case .place(let at)?: routeHere(CLLocationCoordinate2D(latitude: at.lat, longitude: at.lon))
+        case .person(let user)?: showPerson(user)
         case nil: break
         }
     }

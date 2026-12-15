@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
-use crate::attachments::{AttachmentView, Carried, kind_of};
+use crate::attachments::{AttachmentView, Carried, preview_of, running_lives};
 use crate::sync::message_files::{on_disk, remove_unnamed};
 
 /// Someone of the server the account can write to, or could once.
@@ -39,7 +39,8 @@ pub struct ChatSummary {
     /// Empty if the last message has an attachment and no text.
     pub last_text: String,
     /// The type of what the last message carries: `image`, `point`, `route`,
-    /// `tour`, or `unknown` for one of a newer version.
+    /// `tour`, `live` (`live_end` for the message that one is over), or
+    /// `unknown` for one of a newer version.
     pub last_attachment: Option<String>,
     /// When the last message was written.
     pub last_at_ms: i64,
@@ -152,7 +153,7 @@ impl App {
             .map(|chat| ChatSummary {
                 peer: chat.peer,
                 name: names.get(&chat.peer).cloned().unwrap_or_default(),
-                last_attachment: chat.last.attachment_json.as_deref().map(kind_of),
+                last_attachment: chat.last.attachment_json.as_deref().map(preview_of),
                 last_text: chat.last.text,
                 last_at_ms: chat.last.sent_at_ms,
                 last_from_me: chat.last.sender == me,
@@ -181,12 +182,13 @@ impl App {
             true => on_disk(&self.shared.data_dir, me),
             false => HashSet::new(),
         };
+        let running = running_lives(&rows, now_ms());
         let views = rows.into_iter().map(|(row, carried)| MessageView {
             id: row.id,
             from_me: row.sender == me,
             state: state_of(me, &row),
             files_waiting: carried.as_ref().map_or(0, Carried::files_waiting),
-            attachment: carried.map(|carried| carried.view(&on_disk)),
+            attachment: carried.map(|carried| carried.view(&on_disk, running.contains(&row.id))),
             text: row.text,
             sent_at_ms: row.sent_at_ms,
         });

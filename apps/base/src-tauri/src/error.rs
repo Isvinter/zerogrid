@@ -95,6 +95,8 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::NotFetchedYet
         | AppError::MessageText
         | AppError::NoSuchContact
+        | AppError::LiveUnsupported
+        | AppError::LiveCancelled
         | AppError::AttachmentTooLarge
         | AppError::AttachmentNotHere
         | AppError::AttachmentDamaged
@@ -129,6 +131,8 @@ fn sync_code(e: &SyncError) -> &'static str {
         | SyncError::TooLarge
         | SyncError::Cancelled
         | SyncError::LocalFile
+        | SyncError::LiveEnded
+        | SyncError::NoRecipient
         | SyncError::DeviceFull => "server_error",
     }
 }

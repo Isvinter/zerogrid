@@ -731,6 +731,14 @@
         <span class="map-bar-text"><span class="map-bar-title" role="status" data-i18n="messages.point.pick"></span></span>
         <button id="point-pick-cancel" type="button" data-i18n="messages.cancel"></button>
       </header>
+      <header id="live-bar" class="map-bar" hidden>
+        <button id="live-back" class="zg-back" type="button"></button>
+        <span class="map-bar-text">
+          <span id="live-title" class="map-bar-title"></span>
+          <span id="live-facts" class="map-bar-facts"></span>
+        </span>
+        <button id="live-route" type="button" data-i18n="messages.routeHere"></button>
+      </header>
       <div id="map-wrap">
         <main id="map"></main>
         <div id="photo-viewer" class="floating" role="dialog" hidden>
@@ -792,6 +800,10 @@
           <header class="messages-head">
             <span id="messages-initial" class="messages-initial" aria-hidden="true"></span>
             <span id="messages-name" class="messages-head-name"></span>
+            <button id="messages-live" class="messages-live" type="button" hidden>
+              <span class="messages-live-sign"></span>
+              <span class="messages-live-text"><b id="messages-live-title"></b><span id="messages-live-until"></span></span>
+            </button>
             <button id="messages-clear" class="messages-quiet" type="button" data-i18n="messages.clear"></button>
           </header>
           <div id="messages-thread" tabindex="0" aria-live="polite"></div>

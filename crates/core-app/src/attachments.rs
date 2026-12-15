@@ -1,4 +1,5 @@
-//! What messages carry along: pictures, places, saved routes and tours. How
+//! What messages carry along: pictures, places, saved routes, tours, and the
+//! begin or end of a live position (see `live/mod.rs`). How
 //! they are sent, how a conversation shows them, and their files. The rounds
 //! carry them (`sync/message.rs`); where the files lie and when they go says
 //! `sync/message_files.rs`.
@@ -27,6 +28,7 @@ use uuid::Uuid;
 
 use crate::AppError;
 use crate::app::{App, now_ms};
+use crate::live::{LONGEST_MS, SILENT_LIMIT_MS};
 use crate::media::{fits, is_media_path};
 use crate::messages::{owner, recipient};
 use crate::sync::message_files::{self, Staged, message_of};
@@ -116,6 +118,16 @@ pub enum AttachmentView {
         /// How many of those could be added now. 0 while there is no own tour.
         can_add: u32,
     },
+    /// The sender began to send the own live position, or no longer does.
+    Live {
+        begins: bool,
+        /// When it ends by itself, by the clock of this device; `None` until
+        /// it is stopped, and for an end.
+        until_ms: Option<i64>,
+        /// Whether the live position that begins here goes on, as far as the
+        /// messages of the conversation say, see [`running_lives`].
+        running: bool,
+    },
     /// Of a newer version.
     Unknown,
 }
@@ -159,7 +171,7 @@ pub(crate) fn file_error(e: io::Error) -> AppError {
     }
 }
 
-fn to_json(value: &impl Serialize) -> Result<String, AppError> {
+pub(crate) fn to_json(value: &impl Serialize) -> Result<String, AppError> {
     serde_json::to_string(value).map_err(|e| StorageError::Corrupt(e.to_string()).into())
 }
 
@@ -543,6 +555,15 @@ pub(crate) fn kind_of(attachment_json: &str) -> String {
     kind.to_owned()
 }
 
+/// What the list of conversations calls a stored attachment: its type, but
+/// `live_end` for the message that a live position is over.
+pub(crate) fn preview_of(attachment_json: &str) -> String {
+    match serde_json::from_str::<Attachment>(attachment_json) {
+        Ok(Attachment::Live { begins: false, .. }) => "live_end".to_owned(),
+        _ => kind_of(attachment_json),
+    }
+}
+
 /// `on_disk`: the contents in the folder of the account. A row may name a
 /// file that is gone from there: it is fetched when asked, and one that
 /// never reached the server can no longer be sent.
@@ -619,11 +640,81 @@ fn taken(
     Ok(live.then_some(id))
 }
 
+/// The messages among `rows`, in the order of the conversation, whose live
+/// position still runs at `now_ms`: the last one each sender began there,
+/// unless the sender ended it or its time is over. Without an end it is over
+/// when the server gives up one it never hears of again.
+pub(crate) fn running_lives(rows: &[(MessageRow, Option<Carried>)], now_ms: i64) -> HashSet<Uuid> {
+    let mut begun = HashMap::new();
+    let mut ended = HashSet::new();
+    for (row, carried) in rows {
+        let attachment = carried.as_ref().and_then(|c| c.attachment.as_ref());
+        let Some(Attachment::Live {
+            share,
+            begins,
+            until_ms,
+        }) = attachment
+        else {
+            continue;
+        };
+        if *begins {
+            let until = until_ms.unwrap_or_else(|| {
+                let began_ms = carried.as_ref().map_or(row.sent_at_ms, |c| c.began_ms);
+                began_ms.saturating_add(SILENT_LIMIT_MS)
+            });
+            begun.insert(row.sender, (row.id, *share, until));
+        } else {
+            ended.insert((row.sender, *share));
+        }
+    }
+    begun
+        .into_iter()
+        .filter(|(sender, (_, share, until))| {
+            *until > now_ms && !ended.contains(&(*sender, *share))
+        })
+        .map(|(_, (message, ..))| message)
+        .collect()
+}
+
+/// When the live position that `row` begins began and ends, by the clock of
+/// this device. The sender's may be wrong, so of a message of another (not
+/// `own`) only how long it lasts counts, from when the server took it.
+fn live_times(row: &MessageRow, own: bool, until_ms: Option<i64>) -> (i64, Option<i64>) {
+    let Some(server_at_ms) = row.server_at_ms.filter(|_| !own) else {
+        return (row.sent_at_ms, until_ms);
+    };
+    let until_ms = until_ms.map(|until| {
+        let lasts = until.saturating_sub(row.sent_at_ms).clamp(0, LONGEST_MS);
+        server_at_ms.saturating_add(lasts)
+    });
+    (server_at_ms, until_ms)
+}
+
+/// How far back the messages are looked through for a live position that still
+/// runs, by when the server took them: longer than any can last, with room for
+/// clocks that differ.
+const LIVE_LOOK_BACK_MS: i64 = LONGEST_MS + SILENT_LIMIT_MS;
+
+/// Whether the live position of anybody else still runs at `now_ms`, as
+/// their messages to the scope's owner say it ([`running_lives`]).
+pub(crate) fn others_share(storage: &Storage, now_ms: i64) -> Result<bool, StorageError> {
+    let rows = storage.live_messages(now_ms.saturating_sub(LIVE_LOOK_BACK_MS))?;
+    let rows = rows.into_iter().map(|row| {
+        let carried = Carried::read(storage, &row)?;
+        Ok((row, carried))
+    });
+    let rows = rows.collect::<Result<Vec<_>, StorageError>>()?;
+    Ok(!running_lives(&rows, now_ms).is_empty())
+}
+
 /// What a message carries, as its rows say it: read under the lock of the
 /// app, shown ([`Carried::view`]) without it.
 pub(crate) struct Carried {
-    /// `None` for one of a newer version.
+    /// `None` for one of a newer version. The end of a live position is by
+    /// the clock of this device, see [`live_times`].
     attachment: Option<Attachment>,
+    /// Of a live position: when it began, by the same clock.
+    began_ms: i64,
     message: Uuid,
     files: Vec<MessageFile>,
     parts: Vec<PartRow>,
@@ -646,6 +737,7 @@ impl Carried {
         };
         let mut carried = Carried {
             attachment: serde_json::from_str(json).ok(),
+            began_ms: message.sent_at_ms,
             message: message.id,
             files: Vec::new(),
             parts: Vec::new(),
@@ -653,12 +745,16 @@ impl Carried {
             unknown: Vec::new(),
             waiting: 0,
         };
+        let own = owner(storage) == Some(message.sender);
+        if let Some(Attachment::Live { until_ms, .. }) = &mut carried.attachment {
+            (carried.began_ms, *until_ms) = live_times(message, own, *until_ms);
+        }
         let Some(attachment) = &carried.attachment else {
             return Ok(Some(carried));
         };
         if attachment.role().is_some() {
             carried.files = storage.message_files_of(message.id)?;
-            if owner(storage) == Some(message.sender) {
+            if own {
                 let waiting = carried.files.iter().filter(|file| !file.at_server);
                 carried.waiting = u32::try_from(waiting.count()).unwrap_or(u32::MAX);
             }
@@ -678,7 +774,7 @@ impl Carried {
                     }
                 }
             }
-            Attachment::Image { .. } | Attachment::Point { .. } => {}
+            Attachment::Image { .. } | Attachment::Point { .. } | Attachment::Live { .. } => {}
         }
         Ok(Some(carried))
     }
@@ -689,13 +785,21 @@ impl Carried {
         self.waiting
     }
 
-    /// As the conversation shows it; `on_disk` as for [`state_of`].
-    pub(crate) fn view(self, on_disk: &HashSet<[u8; 32]>) -> AttachmentView {
+    /// As the conversation shows it; `on_disk` as for [`state_of`], `running`
+    /// whether it is one of [`running_lives`].
+    pub(crate) fn view(self, on_disk: &HashSet<[u8; 32]>, running: bool) -> AttachmentView {
         let files: HashMap<Uuid, &MessageFile> =
             self.files.iter().map(|file| (file.item, file)).collect();
         let file = state_of(files.get(&self.message).copied(), on_disk);
         match self.attachment {
             None => AttachmentView::Unknown,
+            Some(Attachment::Live {
+                begins, until_ms, ..
+            }) => AttachmentView::Live {
+                begins,
+                until_ms,
+                running,
+            },
             Some(Attachment::Image { width, height, .. }) => AttachmentView::Image {
                 width,
                 height,
@@ -777,5 +881,105 @@ impl Carried {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 100 * 3_600_000;
+
+    /// A message of `sender` with the live position `share`.
+    fn live(
+        sender: u128,
+        share: u128,
+        begins: bool,
+        sent_at_ms: i64,
+        until_ms: Option<i64>,
+    ) -> (MessageRow, Option<Carried>) {
+        let attachment = Attachment::Live {
+            share: Uuid::from_u128(share),
+            begins,
+            until_ms,
+        };
+        let row = MessageRow {
+            id: Uuid::now_v7(),
+            chat: Uuid::from_u128(9),
+            sender: Uuid::from_u128(sender),
+            peer: None,
+            sent_at_ms,
+            server_at_ms: Some(sent_at_ms),
+            text: String::new(),
+            attachment_json: Some(to_json(&attachment).unwrap()),
+            problem: None,
+            part_problem: None,
+        };
+        let carried = Carried {
+            attachment: Some(attachment),
+            began_ms: sent_at_ms,
+            message: row.id,
+            files: Vec::new(),
+            parts: Vec::new(),
+            taken: None,
+            unknown: Vec::new(),
+            waiting: 0,
+        };
+        (row, Some(carried))
+    }
+
+    /// For each of `rows` whether it is said to run.
+    fn running(rows: &[(MessageRow, Option<Carried>)]) -> Vec<bool> {
+        let running = running_lives(rows, NOW);
+        rows.iter()
+            .map(|(row, _)| running.contains(&row.id))
+            .collect()
+    }
+
+    #[test]
+    fn times_of_others_count_from_the_server() {
+        const HOUR: i64 = 3_600_000;
+        let times = |own: bool, server_at_ms: Option<i64>, lasts: Option<i64>| {
+            let (mut row, _) = live(1, 1, true, NOW - 3 * HOUR, None);
+            row.server_at_ms = server_at_ms;
+            live_times(&row, own, lasts.map(|lasts| row.sent_at_ms + lasts))
+        };
+        let taken = Some(NOW);
+        assert_eq!(times(false, taken, Some(HOUR)), (NOW, Some(NOW + HOUR)));
+        assert_eq!(times(false, taken, None), (NOW, None));
+        // Neither for days nor from before it began.
+        let longest = Some(NOW + 24 * HOUR);
+        assert_eq!(times(false, taken, Some(90 * HOUR)), (NOW, longest));
+        assert_eq!(times(false, taken, Some(i64::MAX / 2)), (NOW, longest));
+        assert_eq!(times(false, taken, Some(-HOUR)), (NOW, Some(NOW)));
+        // One's own clock is this one.
+        let sent = NOW - 3 * HOUR;
+        assert_eq!(times(true, taken, Some(HOUR)), (sent, Some(sent + HOUR)));
+        assert_eq!(times(true, None, None), (sent, None));
+    }
+
+    #[test]
+    fn running_follows_the_messages() {
+        let sent = NOW - 60_000;
+        // It began, and its time is not over.
+        assert_eq!(running(&[live(1, 1, true, sent, Some(NOW + 1))]), [true]);
+        // Its time is over.
+        assert_eq!(running(&[live(1, 1, true, sent, Some(NOW))]), [false]);
+        // Without an end it runs twelve hours from the begin.
+        let silent = NOW - SILENT_LIMIT_MS;
+        assert_eq!(running(&[live(1, 1, true, silent + 1, None)]), [true]);
+        assert_eq!(running(&[live(1, 1, true, silent, None)]), [false]);
+        // It was ended, but not by the end of another one or by the other member.
+        let begins = || live(1, 1, true, sent, None);
+        let ends = |sender, share| live(sender, share, false, sent, None);
+        assert_eq!(running(&[begins(), ends(1, 1)]), [false, false]);
+        assert_eq!(running(&[ends(1, 1), begins()]), [false, false]);
+        assert_eq!(running(&[begins(), ends(1, 2)]), [true, false]);
+        assert_eq!(running(&[begins(), ends(2, 1)]), [true, false]);
+        // The same sender began another one later; each member has one of their own.
+        let later = live(1, 2, true, sent, None);
+        assert_eq!(running(&[begins(), later]), [false, true]);
+        let other = live(2, 2, true, sent, None);
+        assert_eq!(running(&[begins(), other]), [true, true]);
     }
 }

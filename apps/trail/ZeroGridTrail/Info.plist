@@ -34,7 +34,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lädt Karten und Routen von ZeroGrid Base im Heimnetz und sendet Touren dorthin.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Zeigt deine Position auf der Karte, zeichnet Touren auf und führt dich auf der Route.</string>
+	<string>Zeigt deine Position auf der Karte, zeichnet Touren auf, führt dich auf der Route und sendet deine Position an Kontakte, die du auswählst, auch bei gesperrtem iPhone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nimmt Sprachnotizen zu deiner Tour auf.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -5,7 +5,7 @@
 // `Words` (the page fills them from `messages.today`, `messages.yesterday` and
 // `messages.you`), like the locale of the date.
 
-import type { AttachmentFile, AttachmentKind, AttachmentView, ChatSummary, Contact, MessageView } from "./api";
+import type { AttachmentFile, AttachmentView, ChatSummary, Contact, MessageView, PreviewKind } from "./api";
 
 /** Words and locale the page passes in. */
 export interface Words {
@@ -16,7 +16,7 @@ export interface Words {
   /** BCP 47 code of the shown language, for dates and numbers. */
   locale: string;
   /** What a message without text carries, e.g. "📷 Bild". */
-  attachments: Record<AttachmentKind, string>;
+  attachments: Record<PreviewKind, string>;
   photos: Counted;
   notes: Counted;
 }
@@ -63,7 +63,7 @@ export function groupByDay(
 /** What a conversation ends with if its last message has no text. */
 function attachmentWord(kind: string | null | undefined, words: Words): string {
   if (!kind) return "";
-  const known = Object.hasOwn(words.attachments, kind) ? (kind as AttachmentKind) : "unknown";
+  const known = Object.hasOwn(words.attachments, kind) ? (kind as PreviewKind) : "unknown";
   return words.attachments[known];
 }
 

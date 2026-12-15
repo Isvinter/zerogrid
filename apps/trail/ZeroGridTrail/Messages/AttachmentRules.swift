@@ -43,14 +43,15 @@ struct AttachmentCard {
     private(set) var states: [State] = []
     private(set) var buttons: [Button] = []
 
-    /// Nil for text alone and for a picture. `wished`: it was asked for and waits for its
-    /// file. `waitsForWifi`: photos and notes are not fetched over this network.
+    /// Nil for text alone, for a picture and for a live position, which is a line of its own.
+    /// `wished`: it was asked for and waits for its file. `waitsForWifi`: photos and notes are
+    /// not fetched over this network.
     init?(_ message: MessageInfo, wished: Bool, waitsForWifi: Bool) {
         guard let attachment = message.attachment else { return nil }
         title = MessageTexts.title(attachment)
         facts = MessageTexts.facts(attachment)
         switch attachment {
-        case .image:
+        case .image, .live:
             return nil
         case .unknown:
             break
@@ -86,7 +87,7 @@ struct AttachmentCard {
         case .point: return routeHere
         case .route(_, _, _, _, _, let taken): return message.fromMe ? nil : takeOrReveal(taken)
         case .tour(_, _, _, _, _, _, _, _, _, _, _, _, let taken): return message.fromMe ? nil : takeOrReveal(taken)
-        case .image, .unknown, nil: return nil
+        case .image, .live, .unknown, nil: return nil
         }
     }
 
@@ -140,6 +141,8 @@ enum MessagesExit: Equatable {
     case route(String)
     /// A place on the map.
     case place(LatLon)
+    /// The account with this id, where it sends its live position from.
+    case person(String)
 
     /// Where a button of an attachment leads; nil if it stays in the conversation.
     init?(_ action: AttachmentCard.Action, of message: MessageInfo) {
@@ -418,6 +421,8 @@ enum ChatOver: Identifiable {
     case pictures(PictureBatch)
     case point(PointChoice.Place)
     case choice(ChoiceKind, [MessageChoice])
+    /// Starts the own live position.
+    case live
     /// The picture of a message, large.
     case image(MessageInfo)
     case look(MessageLook)
@@ -429,6 +434,7 @@ enum ChatOver: Identifiable {
         case .pictures: return "pictures"
         case .point: return "point"
         case .choice: return "choice"
+        case .live: return "live"
         case .image: return "image"
         case .look: return "look"
         }
@@ -438,7 +444,7 @@ enum ChatOver: Identifiable {
     var coversScreen: Bool {
         switch self {
         case .camera, .point, .image, .look: return true
-        case .picker, .pictures, .choice: return false
+        case .picker, .pictures, .choice, .live: return false
         }
     }
 }
@@ -510,14 +516,16 @@ struct MapMargins {
         CGPoint(x: (size.width - left + right) / 2, y: (size.height - top + bottom) / 2)
     }
 
-    /// What is shown keeps clear of the panels; `safe`: the safe area.
-    static func clear(of safe: MapMargins, low: Bool) -> MapMargins {
+    /// What is shown keeps clear of the panels; `safe`: the safe area, `bar`: how much the bar
+    /// of the live position takes under the title; on a low screen it stands beside the map.
+    static func clear(of safe: MapMargins, low: Bool, bar: CGFloat = 0) -> MapMargins {
         if low {
             return MapMargins(
                 top: safe.top + 30, left: safe.left + lowPanelWidth + 40, bottom: safe.bottom + 30,
                 right: safe.right + 30)
         }
-        return MapMargins(top: safe.top + 180, left: safe.left + 40, bottom: safe.bottom + 110, right: safe.right + 40)
+        return MapMargins(
+            top: safe.top + 180 + bar, left: safe.left + 40, bottom: safe.bottom + 110, right: safe.right + 40)
     }
 }
 

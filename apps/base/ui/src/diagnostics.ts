@@ -3217,9 +3217,22 @@ async function windowSnapshot(
   what: string,
   target: [number, number, number] | null,
 ): Promise<void> {
-  const map = view.map;
   await showForSnapshot(tours, what);
-  if (target) map.jumpTo({ center: [target[0], target[1]], zoom: target[2] });
+  if (target) view.map.jumpTo({ center: [target[0], target[1]], zoom: target[2] });
+  await api.snapshotSave(await windowPng(view));
+}
+
+/** A picture of the whole window as it is now: with the map copied in as a picture, or the conversation in its place. */
+export async function windowPng(view: MapView): Promise<number[]> {
+  const map = view.map;
+  if (map.getContainer().clientHeight === 0) {
+    // A conversation stands in its place: the copy begins at its top, so it is moved to where it is scrolled to.
+    const at = document.getElementById("messages-thread")?.scrollTop ?? 0;
+    return pagePng((copy) => {
+      const inner = copy.querySelector<HTMLElement>("#messages-thread > *");
+      if (inner) inner.style.marginTop = `${-at}px`;
+    });
+  }
   await sleep(500);
   await until("map drawn", () => map.loaded() && map.areTilesLoaded(), 30_000).catch(() => undefined);
   await sleep(1500);
@@ -3234,7 +3247,7 @@ async function windowSnapshot(
   const scrolled = (document.getElementById("sidebar") as HTMLElement).scrollTop;
   const drawMap = (context: CanvasRenderingContext2D) =>
     context.drawImage(mapPicture, mapBox.left, mapBox.top, mapBox.width, mapBox.height);
-  const png = await drawPng(document.body, innerWidth, innerHeight, 0, (copy) => {
+  return drawPng(document.body, innerWidth, innerHeight, 0, (copy) => {
     copy.style.background = "transparent";
     const top = copy.querySelector<HTMLElement>("#sidebar > *");
     if (top && scrolled > 0) top.style.marginTop = `${-scrolled}px`;
@@ -3243,7 +3256,6 @@ async function windowSnapshot(
       dialog.style.cssText = "position:fixed;inset:0;margin:auto;height:fit-content;z-index:1000";
     }
   }, 1, drawMap);
-  await api.snapshotSave(png);
 }
 
 async function startupProbe(view: MapView): Promise<void> {

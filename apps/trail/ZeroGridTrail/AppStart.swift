@@ -47,6 +47,9 @@ enum AppStart {
         /// `-messageAttachmentFakes`: as `-messageFakes`, with a second conversation with
         /// pictures, places, routes and tours.
         var messageAttachmentFakes = false
+        /// `-liveFakes`: as `-messageFakes`, and `kim` sends the live position; the own one
+        /// runs without a server.
+        var liveFakes = false
 
         /// `-accountFake`: the page "Konto" shows an account as signed in, without a server.
         var accountFake = false
@@ -61,7 +64,8 @@ enum AppStart {
             largePhoto = arguments.contains("-largePhoto")
             accountFake = arguments.contains("-accountFake")
             messageAttachmentFakes = arguments.contains("-messageAttachmentFakes")
-            messageFakes = messageAttachmentFakes || arguments.contains("-messageFakes")
+            liveFakes = arguments.contains("-liveFakes")
+            messageFakes = liveFakes || messageAttachmentFakes || arguments.contains("-messageFakes")
             if let flag = arguments.firstIndex(of: "-pairCode"), flag + 1 < arguments.count {
                 pairCode = arguments[flag + 1]
             }

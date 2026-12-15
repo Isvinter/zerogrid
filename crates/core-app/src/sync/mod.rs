@@ -50,12 +50,13 @@ pub(crate) use route::{read_plan_file, route_plan_file};
 pub(crate) use runner::Runner;
 pub use runner::SyncTiming;
 use runner::{Outcome, Then};
+pub(crate) use status::problem_of;
+use status::status_now;
 pub use status::{SyncPhase, SyncProblem, SyncStatus};
-use status::{problem_of, status_now};
 pub(crate) use store::AppStore;
 
 use crate::accounts::address_in;
-use crate::app::{Shared, now_ms};
+use crate::app::{Inner, Shared, now_ms};
 use crate::{App, AppError};
 
 /// What this version synchronises: 1 tours, 2 also routes, 3 also flights,
@@ -110,10 +111,12 @@ impl App {
     }
 
     /// The app is closing: cancels the running round, waits for it at most
-    /// five seconds and ends the thread of the synchronisation. Afterwards
-    /// nothing starts a round or a thread again. May be called more than
-    /// once and before the `App` is dropped, which does the same.
+    /// five seconds and ends the thread of the synchronisation and, without
+    /// waiting, that of the live position. Afterwards nothing starts a round
+    /// or a thread again. May be called more than once and before the `App`
+    /// is dropped, which does the same.
     pub fn sync_shutdown(&self) {
+        self.shared.live.close();
         self.shared.sync.close();
     }
 
@@ -221,28 +224,40 @@ fn ready(shared: &Shared) -> Result<Result<Ready, Option<SyncProblem>>, AppError
     let Scope::Owner(user) = inner.storage.scope() else {
         return Ok(Err(None));
     };
+    let (server, token) = match access_of(&inner, user)? {
+        Ok(access) => access,
+        Err(problem) => return Ok(Err(problem)),
+    };
+    Ok(Ok(Ready {
+        user,
+        server,
+        token,
+        fetch_all: inner.account_state.kind() == AppKind::Base,
+        mobile_data: mobile_data(&inner.storage)?,
+    }))
+}
+
+/// The server of `user` and the access to it, if that server is the one set.
+/// `Err(problem)`: no request at all; `None` without such an account.
+pub(crate) fn access_of(
+    inner: &Inner,
+    user: Uuid,
+) -> Result<Result<(String, String), Option<SyncProblem>>, AppError> {
     let Some(row) = inner.storage.account(user)? else {
         return Ok(Err(None));
     };
     let Some(token) = row.token else {
         return Ok(Err(Some(SyncProblem::SignedOut)));
     };
-    let kind = inner.account_state.kind();
     // The access goes to nobody but the server it was issued by.
-    let address = address_in(&inner.storage, kind)?;
+    let address = address_in(&inner.storage, inner.account_state.kind())?;
     if address.is_empty() {
         return Ok(Err(Some(SyncProblem::NoServerAddress)));
     }
     if address != row.server {
         return Ok(Err(Some(SyncProblem::OtherServer)));
     }
-    Ok(Ok(Ready {
-        user,
-        server: row.server,
-        token,
-        fetch_all: kind == AppKind::Base,
-        mobile_data: mobile_data(&inner.storage)?,
-    }))
+    Ok(Ok((row.server, token)))
 }
 
 /// One round of the runner, if one may run.
@@ -420,13 +435,17 @@ fn took_pack(report: &Report) -> bool {
 /// The server no longer knows this device: its access goes here too, unless
 /// it was replaced meanwhile by a new sign-in.
 fn drop_access(shared: &Shared, user: Uuid, token: &str) {
-    let mut inner = shared.inner();
-    if let Ok(Some(mut row)) = inner.storage.account(user)
-        && row.token.as_deref() == Some(token)
     {
-        row.token = None;
-        let _ = inner.storage.save_account(&row);
+        let mut inner = shared.inner();
+        if let Ok(Some(mut row)) = inner.storage.account(user)
+            && row.token.as_deref() == Some(token)
+        {
+            row.token = None;
+            let _ = inner.storage.save_account(&row);
+            shared.live_access_gone(&mut inner, user);
+        }
     }
+    shared.live_changed();
 }
 
 /// One round for the account `user` with its stored access, whoever is

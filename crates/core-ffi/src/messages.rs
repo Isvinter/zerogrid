@@ -31,7 +31,8 @@ pub struct ChatInfo {
     /// Empty if the last message has no text.
     pub last_text: String,
     /// The type of what the last message carries: `image`, `point`, `route`,
-    /// `tour`, or `unknown` for one of a newer version.
+    /// `tour`, `live` (`live_end` for the message that one is over), or
+    /// `unknown` for one of a newer version.
     pub last_attachment: Option<String>,
     /// When the last message was written, in milliseconds since the epoch.
     pub last_at_ms: i64,
@@ -194,8 +195,8 @@ impl CoreApp {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::Path;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use core_app::testing::{SyncTiming, set_sync_timing};
@@ -203,7 +204,7 @@ pub(crate) mod tests {
 
     use super::message_text_ok;
     use crate::account::tests::{Dir, PASSWORD, invite, open, server};
-    use crate::{CoreApp, CoreListener, GuidanceInfo, RecordingInfo, SyncInfo};
+    use crate::{CoreApp, CoreListener, GuidanceInfo, LiveInfo, RecordingInfo, SyncInfo};
 
     const WAIT: Duration = Duration::from_secs(10);
 
@@ -238,13 +239,26 @@ pub(crate) mod tests {
         });
     }
 
-    /// Counts what the core tells of messages.
+    /// Counts what the core tells of messages and of the positions of others,
+    /// and notes what it tells of the own live position.
     #[derive(Default)]
-    pub(crate) struct Counting(AtomicUsize);
+    pub(crate) struct Counting {
+        messages: AtomicUsize,
+        positions: AtomicUsize,
+        live: Mutex<Vec<(Option<LiveInfo>, String)>>,
+    }
 
     impl Counting {
         pub(crate) fn heard(&self) -> usize {
-            self.0.load(Ordering::SeqCst)
+            self.messages.load(Ordering::SeqCst)
+        }
+
+        pub(crate) fn positions(&self) -> usize {
+            self.positions.load(Ordering::SeqCst)
+        }
+
+        pub(crate) fn live(&self) -> Vec<(Option<LiveInfo>, String)> {
+            self.live.lock().unwrap().clone()
         }
     }
 
@@ -258,7 +272,13 @@ pub(crate) mod tests {
         fn on_routes_changed(&self, _routes: Vec<String>) {}
         fn on_pack_changed(&self) {}
         fn on_messages_changed(&self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.messages.fetch_add(1, Ordering::SeqCst);
+        }
+        fn on_live(&self, status: Option<LiveInfo>, ended: String) {
+            self.live.lock().unwrap().push((status, ended));
+        }
+        fn on_live_positions(&self) {
+            self.positions.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -275,6 +295,8 @@ pub(crate) mod tests {
         pub(crate) alex_id: String,
         pub(crate) kim_id: String,
         pub(crate) heard: Arc<Counting>,
+        /// What alex was told; `heard` is kim's.
+        pub(crate) alex_heard: Arc<Counting>,
     }
 
     /// Signed in, not in the foreground yet.
@@ -305,7 +327,8 @@ pub(crate) mod tests {
     fn pair_with(name: &str, timing: impl Fn(&CoreApp)) -> Pair {
         let dir = Dir::new(name);
         let server = server(&dir.sub("server"));
-        let alex = open(&dir.sub("alex"));
+        let alex_heard = Arc::new(Counting::default());
+        let alex = open_with(&dir.sub("alex"), alex_heard.clone());
         let heard = Arc::new(Counting::default());
         let kim = open_with(&dir.sub("kim"), heard.clone());
         timing(&alex);
@@ -324,6 +347,7 @@ pub(crate) mod tests {
             alex_id,
             kim_id,
             heard,
+            alex_heard,
         }
     }
 

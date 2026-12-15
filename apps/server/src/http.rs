@@ -39,8 +39,9 @@ use crate::files::Files;
 use crate::items::Items;
 use crate::library::{Library, LibraryError};
 use crate::limiter::Limiter;
+use crate::live::Live;
 use crate::waiters::Waiters;
-use crate::{http_accounts, http_sync};
+use crate::{http_accounts, http_live, http_sync};
 
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client has to send a request head, also while a connection idles.
@@ -160,6 +161,8 @@ pub(crate) struct App {
     pub(crate) limiter: Arc<Limiter>,
     /// Requests for changes that wait for something new.
     pub(crate) waiters: Waiters,
+    /// The live positions, in memory only.
+    pub(crate) live: Arc<Live>,
     key_hash: [u8; 32],
     log: Log,
     pub(crate) body_idle: Duration,
@@ -179,6 +182,7 @@ impl App {
             files: stores.map(|s| s.files),
             limiter: Arc::new(Limiter::new()),
             waiters: Waiters::default(),
+            live: Arc::new(Live::default()),
             key_hash,
             log,
             body_idle: Timeouts::default().body_idle,
@@ -200,6 +204,7 @@ pub(crate) async fn run(
     let library = app.library.clone();
     let files = app.files.clone();
     let waiters = app.waiters.clone();
+    let live = app.live.clone();
     let service = TowerToHyperService::new(router(app));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -223,7 +228,9 @@ pub(crate) async fn run(
                 let library = library.clone();
                 let files = files.clone();
                 let waiters = waiters.clone();
+                let live = live.clone();
                 tokio::task::spawn_blocking(move || {
+                    live.prune(Instant::now());
                     if let Err(e) = library.cleanup(SystemTime::now()) {
                         eprintln!("zerogrid-server: cleanup failed: {e}");
                     }
@@ -301,6 +308,7 @@ fn router(app: App) -> Router {
         .route_layer(middleware::from_fn_with_state(app.clone(), require_key));
     let device = http_accounts::device_routes()
         .merge(http_sync::routes())
+        .merge(http_live::routes())
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             http_accounts::require_device,
@@ -397,6 +405,7 @@ async fn status(State(app): State<App>) -> Response {
                 "sync": app.files.is_some(),
                 "messages": app.files.is_some(),
                 "attachments": app.files.is_some(),
+                "live": app.files.is_some(),
             }),
         ),
         Err(e) => library_error(e),

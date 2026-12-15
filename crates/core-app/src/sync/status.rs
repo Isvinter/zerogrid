@@ -50,7 +50,7 @@ pub struct SyncStatus {
 }
 
 /// The problem a failed round shows.
-pub(super) fn problem_of(error: &RoundError) -> SyncProblem {
+pub(crate) fn problem_of(error: &RoundError) -> SyncProblem {
     match error {
         RoundError::Store(e) if e.0 == DEVICE_FULL => SyncProblem::DeviceFull,
         RoundError::Store(_) => SyncProblem::Internal,
@@ -76,6 +76,8 @@ pub(super) fn problem_of(error: &RoundError) -> SyncProblem {
             | SyncError::ChecksumMismatch
             | SyncError::TooLarge
             | SyncError::Cancelled
+            | SyncError::LiveEnded
+            | SyncError::NoRecipient
             | SyncError::LocalFile => SyncProblem::Internal,
         },
     }

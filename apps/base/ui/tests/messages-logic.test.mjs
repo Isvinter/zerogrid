@@ -8,7 +8,7 @@ const words = {
   yesterday: "Gestern",
   you: "Du: ",
   locale: "de",
-  attachments: { image: "📷 Bild", point: "📍 Kartenpunkt", route: "Route", tour: "Tour", unknown: "Anhang" },
+  attachments: { image: "📷 Bild", point: "📍 Kartenpunkt", route: "Route", tour: "Tour", live: "📍 Live-Standort", live_end: "Live-Standort beendet", unknown: "Anhang" },
   photos: { one: "Foto", other: "Fotos" },
   notes: { one: "Notiz", other: "Notizen" },
 };
@@ -81,6 +81,10 @@ test("preview names the attachment of a message without text", () => {
   assert.equal(preview(with_("point"), words), "📍 Kartenpunkt");
   assert.equal(preview(with_("route"), words), "Route");
   assert.equal(preview(with_("tour", "", true), words), "Du: Tour");
+  assert.equal(preview(with_("live"), words), "📍 Live-Standort");
+  assert.equal(preview(with_("live", "", true), words), "Du: 📍 Live-Standort");
+  assert.equal(preview(with_("live_end"), words), "Live-Standort beendet");
+  assert.equal(preview(with_("live_end", "", true), words), "Du: Live-Standort beendet");
   assert.equal(preview(with_("unknown"), words), "Anhang");
   // A type this version does not know, also one named like a member of every object.
   assert.equal(preview(with_("constructor"), words), "Anhang");
