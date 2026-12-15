@@ -146,3 +146,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       da ist.“ Bei `kim` war der Punkt da noch („vor 2 min, bis 09:11“), ohne Zeile „beendet“. Trail
       geschlossen, Flugmodus aus, Trail geöffnet: bei `kim` (08:35) Knopf und Zeichen weg, „Stephan:
       Live-Standort beendet · 08:33“ angekommen.
+14. **Im Flugmodus beenden und sperren.**
+    - Ergebnis: **bestanden.** Gesendet (08:38, bis 09:38), Flugmodus an, „Beenden“, „Beendet. …“
+      abgewartet, gesperrt, Flugmodus im Kontrollzentrum aus, Trail nicht geöffnet. Bei `kim` war der
+      Punkt bei der ersten Prüfung, etwa 20 Sekunden danach, schon weg, „Stephan: Live-Standort
+      beendet · 08:39“ war da. Ohne Flugmodus (08:41 gesendet und beendet): der Satz „Beendet. …“
+      erschien nicht, bei `kim` beide Zeilen, kein Knopf.
