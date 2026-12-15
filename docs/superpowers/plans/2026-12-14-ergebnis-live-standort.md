@@ -265,3 +265,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
     - Beobachtung: Beendet der Treiber die App gleich nach dem Einschalten, bevor der Simulator
       eine Position hat, steht Kim am iPhone nur ausgegraut da, bis eine Position kommt. Das ist so
       zu erwarten.
+
+### Base daneben
+
+29. **Base nicht zu sehen.**
+    - Ergebnis: **bestanden** (unter Linux geprüft).
+30. **Base startet, während `kim` sendet.**
+    - Ergebnis: **bestanden** (unter Linux geprüft).
+31. **Abmelden in Base bei offenem Menü eines Punkts.**
+    - Ergebnis: **bestanden** (unter Linux geprüft).
