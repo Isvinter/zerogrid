@@ -175,3 +175,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       (b) Neu gesendet (11:48), Führung beendet: bei `kim` um 11:49 „gerade eben, bis 12:48“, die
       Aufzeichnung lief weiter. (c) Aufzeichnung gespeichert, das Senden lief weiter. Die Tour hat
       keine Lücke. Das Ortungszeichen ging erst nach dem letzten Ende aus.
+20. **Rast mit Drosselung.**
+    - Ergebnis: **bestanden.** „Rast nach“ auf den kleinsten Wert, „Drosseln bei Rast“ auf die stärkste
+      Stufe, aufgezeichnet und „1 Stunde“ an `kim` (11:53, bis 12:53), sitzen geblieben. Trail zeigte
+      die Rast (genauer Beginn nicht notiert, vor 12:06). Bei `kim` jede Minute von 11:54 bis 12:09:
+      immer „gerade eben“.
