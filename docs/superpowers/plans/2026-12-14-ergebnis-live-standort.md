@@ -211,3 +211,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       (dazwischen 12:53 bis 12:56 offen) sendete weiter. Aus Kern und Server nicht zu erklären, weil
       ein ersetztes Senden dort abgewiesen wird. Vielleicht kam die erste Meldung des zweiten nie beim
       Server an, bevor die App beendet war. Für Linux zum Nachsehen.
+25. **Empfänger gesperrt.**
+    - Ergebnis: **bestanden.** iPhone sendete nur an `kim`, `user disable kim` auf dem Server: das Senden
+      endete mit „Es ist niemand mehr da, der deinen Standort sehen kann.“ `kim` sendete zu der Zeit
+      (zweiter Simulator): am iPhone verschwanden Kims Punkt und Zeichen. `user enable kim`: beide
+      Simulatoren blieben angemeldet.
+    - Beobachtung: Der zweite Simulator merkte vom Sperren nichts. Er zeigte weiter „Du sendest deinen
+      Standort an Stephan, noch 45 min“, meldete nach dem Entsperren weiter, und am iPhone war Kims
+      Punkt wieder da. Der Server blendet ein gesperrtes Konto offenbar nur aus und beendet sein Senden
+      nicht. Ob das so gewollt ist, steht nicht in der Übergabe; für Linux zum Entscheiden.
