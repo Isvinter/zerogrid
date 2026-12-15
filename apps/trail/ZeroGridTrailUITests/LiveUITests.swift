@@ -120,6 +120,22 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(others.firstMatch.waitForExistence(timeout: 5), "two get it now")
     }
 
+    /// On an iPhone on its side the sheet covers the map at every step: there it shows the bar.
+    func testTheBarShowsOnAnIPhoneOnItsSide() {
+        let app = launch()
+        app.openMessages()
+        app.descendants(matching: .any)["messages-live"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["live-go"].waitForExistence(timeout: 5))
+        app.buttons["live-contact-1"].tap()
+        app.buttons["live-go"].tap()
+        XCTAssertTrue(app.buttons["live-go"].waitForNonExistence(timeout: 5))
+        app.buttons["messages-done"].tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        Thread.sleep(forTimeInterval: 2)
+        app.liveStop("on its side")
+    }
+
     /// Above the page of iOS that exports a tour, raised to the top, the bar stays clear of
     /// the status bar.
     func testTheBarAboveTheExportIsBelowTheStatusBar() throws {

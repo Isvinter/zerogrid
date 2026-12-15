@@ -147,9 +147,9 @@ struct TrailSheet: View {
     }
 
     /// The bar over the map is covered: at the top step, and on an iPhone on its side,
-    /// where a sheet covers the map also at the middle step.
+    /// where iOS 27 lets the sheet cover the whole screen at every step.
     private var coversLiveBar: Bool {
-        sheet.step == .full || (heightClass == .compact && sheet.step == .half)
+        sheet.step == .full || heightClass == .compact
     }
 
     /// "Öffnen" in a conversation. A tour that does not open: its notice shows on the map,

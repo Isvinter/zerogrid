@@ -63,6 +63,17 @@ Zwei Wünsche, die mit dem Meilenstein nichts zu tun haben:
    `LiveUITests.testTheBarAboveTheExportIsBelowTheStatusBar` (ohne die Änderung rot, „Beenden“ bei
    y = 5 und nicht antippbar). `LiveUITests`, `TracksUITests`, `AttachmentsUITests`: 8 + 28 bestanden.
 
+5. **Quer gehalten war „Beenden“ nicht zu sehen** (Schritt 27). `Sheet/TrailSheet.swift`,
+   `coversLiveBar`: Bei wenig Höhe (iPhone quer) zeigt das Blatt die Leiste jetzt bei jeder Stufe,
+   nicht nur bei halbem Blatt. Neuer Test `LiveUITests.testTheBarShowsOnAnIPhoneOnItsSide` (ohne die
+   Änderung rot, mit ihr grün, auf dem iPhone SE). Alle UI-Tests: 145, davon 23 übersprungen und 5
+   rot. Keiner davon kommt von dieser Änderung. `MediaEditUITests.testDeletePhotoAsks` und
+   `TracksUITests.testDetailListsSections` waren einzeln grün. `RecordingUITests.testSwitchActivityInBar`
+   wackelt wie früher, einmal grün, einmal rot. `RoutesUITests.testSaveButtonsReachableAtHalfStep`
+   ist auch mit dem App-Stand von `5e27a7f` rot, liegt also an Test oder Simulator.
+   `RegionsUITests.testTypedAddress` scheitert ohne `SHARE_URL`, weil `URL(string: "")` schon vor der
+   Prüfung zum Überspringen `nil` ergibt. Alle drei sind fürs Erste nur notiert.
+
 ## Beobachtungen für die Linux-Seite
 
 - **Ersetzen schreibt „beendet“ und „gestartet“ an alle, auch an die, die bleiben.** `begin_live`
@@ -236,3 +247,10 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       „Beenden“ ist da und verdeckt nichts; nicht in Kamera, Scannen und Rückfragen. Nur über dem
       Fenster von iOS beim Export einer Tour lag sie ganz oben auf WLAN- und Akkuzeichen; korrigiert,
       siehe „Nebenbei“, 4.
+27. **Große Schrift und kleines iPhone.**
+    - Ergebnis: **bestanden, mit einer Korrektur.** Am iPhone bei größter Schrift ist „Beenden“ ganz zu
+      lesen. Im Simulator mit iPhone SE hochkant passen Leiste, Suche und das Zeichen am Namen. Quer
+      gehalten war die Leiste nicht zu sehen: Bei iOS 27 füllt das Blatt quer bei jeder Stufe den
+      ganzen Bildschirm, auch zusammengeklappt, und die Leiste stand nur auf der verdeckten Karte;
+      korrigiert, siehe „Nebenbei“, 5. Das Querformat ist in Trail sonst noch nicht gebaut (die Karte
+      ist quer nie zu sehen); das ist eine eigene Aufgabe für später.
