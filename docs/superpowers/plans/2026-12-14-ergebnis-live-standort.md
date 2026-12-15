@@ -140,3 +140,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       danach wieder normal. Bei `kim` (alle 90 Sekunden): das Alter wuchs von „vor 2 min“ (08:13) bis
       „vor 12 min“ (08:23), um 08:25 „gerade eben“, danach „vor 1 min“. Keine neue Zeile. Den Sprung
       zur neuen Stelle sah `kim` im Simulator nicht, dort liegt für die Gegend keine Karte.
+13. **Im Flugmodus beenden.**
+    - Ergebnis: **bestanden.** Flugmodus an, „Beenden“ (08:33): Leiste weg, die Zeile „beendet“
+      wartete, an Stelle der Leiste „Beendet. Deine letzte Position ist noch sichtbar, bis wieder Netz
+      da ist.“ Bei `kim` war der Punkt da noch („vor 2 min, bis 09:11“), ohne Zeile „beendet“. Trail
+      geschlossen, Flugmodus aus, Trail geöffnet: bei `kim` (08:35) Knopf und Zeichen weg, „Stephan:
+      Live-Standort beendet · 08:33“ angekommen.
