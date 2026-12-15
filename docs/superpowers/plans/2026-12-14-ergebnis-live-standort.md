@@ -159,3 +159,13 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
     - Ergebnis: **bestanden.** „1 Stunde“ an `kim` (10:24, bis 11:24), aus dem WLAN hinaus und zurück
       (bis etwa 10:27). Die Leiste zeigte kurz „Kein Netz“ und lief dann von selbst weiter. Bei `kim`
       (jede Minute, 10:25 bis 10:27) stand der Knopf immer auf „gerade eben“.
+17. **App wegwischen und wieder öffnen.**
+    - Ergebnis, erster Teil: **bestanden.** Beim Senden (bis 11:24) weggewischt: Ortungszeichen aus.
+      Wieder geöffnet: Leiste von selbst da, bei `kim` um 10:29 „gerade eben, bis 11:24“.
+    - Zweiter Teil (erst nach Ablauf öffnen): folgt.
+18. **Server neu starten.**
+    - Ergebnis: **bestanden.** iPhone sendete (bis 11:24), `kim` sendete (10:30, City Run). Server um
+      etwa 10:32 neu gestartet. Bei `kim` stand um 10:32:36 „Live-Standort, Noch keine Position“
+      (ausgegraut), um 10:33:11 wieder „gerade eben, bis 11:24“; also unter einer Minute, das Ende
+      blieb. Die Leiste von `kim` lief durch („noch 58 min“, dann 57, 56). Am iPhone war Kims Punkt
+      kurz weg und kam von selbst wieder.
