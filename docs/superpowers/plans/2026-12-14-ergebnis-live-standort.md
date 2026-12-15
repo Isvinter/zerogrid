@@ -254,3 +254,14 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       ganzen Bildschirm, auch zusammengeklappt, und die Leiste stand nur auf der verdeckten Karte;
       korrigiert, siehe „Nebenbei“, 5. Das Querformat ist in Trail sonst noch nicht gebaut (die Karte
       ist quer nie zu sehen); das ist eine eigene Aufgabe für später.
+28. **Punkte auf der Karte.**
+    - Ergebnis: **in Trail bestanden, zum Teil offen.** `kim` (Simulator) fuhr auf der Teststrecke am
+      Achensee hin und her und sendete an das iPhone. Dort bewegte sich Kims Punkt. Die Karte ließ
+      sich mit dem Finger auf dem Punkt verschieben und aufziehen wie sonst. Über einer Route
+      öffnete ein Tipp auf den Punkt Kim, nicht die Route.
+    - Nicht geprüft: **VoiceOver** (wird bei Gelegenheit nachgeliefert). **Zwei Leute nah
+      beieinander** braucht ein zweites Konto, das sendet; beide Simulatoren sind `kim` und ergeben
+      nur einen Punkt. **Base** gehört auf die Linux-Seite.
+    - Beobachtung: Beendet der Treiber die App gleich nach dem Einschalten, bevor der Simulator
+      eine Position hat, steht Kim am iPhone nur ausgegraut da, bis eine Position kommt. Das ist so
+      zu erwarten.
