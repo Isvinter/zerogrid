@@ -1,4 +1,17 @@
 import SwiftUI
+import UIKit
+
+private struct WakeKey: EnvironmentKey {
+    static let defaultValue: WakeController? = nil
+}
+
+extension EnvironmentValues {
+    /// Registers for wake-ups; nil where there is nothing to register (`-messageFakes`).
+    var wake: WakeController? {
+        get { self[WakeKey.self] }
+        set { self[WakeKey.self] = newValue }
+    }
+}
 
 /// The row "Konto" on top of the settings. Greyed out until the server has an
 /// address, unless an account is already on the iPhone.
@@ -33,6 +46,7 @@ struct AccountEntry: View {
 /// can sign in again.
 struct AccountView: View {
     @ObservedObject var account: AccountController
+    @Environment(\.wake) private var wake
     /// The scanner of the settings; it takes the codes of Base too and sends
     /// them to "Verbindungen". Nil: only codes of accounts, used here.
     var scanner: CodeScanner?
@@ -217,6 +231,7 @@ struct AccountView: View {
             }
             SyncSection(sync: account.sync)
             FullPicturesSection(sync: account.sync)
+            if let wake { WakeSection(wake: wake) }
             signOutSection
         }
     }
@@ -353,5 +368,42 @@ private struct FullPicturesSection: View {
             Text(MessageTexts.fullPicturesHint)
         }
         .onAppear { sync.readFullPictures() }
+    }
+}
+
+/// "Mitteilungen bei neuen Nachrichten", for this iPhone; only if the account's
+/// server wakes this app. Turned off in the settings of the iPhone, the way there instead.
+private struct WakeSection: View {
+    @ObservedObject var wake: WakeController
+
+    var body: some View {
+        switch wake.row {
+        case .hidden:
+            EmptyView()
+        case .on, .off:
+            Section {
+                Toggle(WakeTexts.toggle, isOn: Binding(get: { wake.row == .on }, set: { wake.setWanted($0) }))
+                    .accessibilityIdentifier("wake-switch")
+            } footer: {
+                Text(WakeTexts.hint)
+            }
+        case .denied:
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(WakeTexts.toggle)
+                    Text(WakeTexts.denied)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("wake-denied")
+                Button(WakeTexts.openSettings) {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .accessibilityIdentifier("wake-settings")
+            }
+        }
     }
 }

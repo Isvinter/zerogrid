@@ -14,6 +14,7 @@ enum MessagesRoute: Hashable {
 /// controller closed (emptied, other account) all go the same way.
 struct MessagesPages: View {
     @ObservedObject var messages: MessagesController
+    @Environment(\.wake) private var wake
     let tools: MessageTools
     let done: () -> Void
     /// Closes the pages, then leads there.
@@ -33,6 +34,8 @@ struct MessagesPages: View {
         .onAppear {
             messages.setPagesShown(true)
             messages.refresh()
+            // The first time, iOS asks whether messages may be announced.
+            wake?.messagesOpened()
         }
         .onDisappear { messages.setPagesShown(false) }
     }

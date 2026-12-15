@@ -5,6 +5,9 @@ import UserNotifications
 
 @main
 struct ZeroGridTrailApp: App {
+    /// Takes Apple's token for wake-ups.
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
     init() {
         _ = AppStart.launched
         // Packages left over when the app ended while sharing one.
@@ -16,7 +19,7 @@ struct ZeroGridTrailApp: App {
             // The unit tests run inside the app and bring their own core.
             if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
                 // The accent of every control, also in the sheets presented from the tree.
-                RootView()
+                RootView(delegate: delegate)
                     .tint(ZG.Color.accent)
             }
         }
@@ -24,6 +27,8 @@ struct ZeroGridTrailApp: App {
 }
 
 private struct RootView: View {
+    let delegate: AppDelegate
+
     private enum Phase {
         case starting
         case ready(
@@ -35,6 +40,8 @@ private struct RootView: View {
     }
 
     @State private var phase = Phase.starting
+    /// Registers for wake-ups; nil with `-messageFakes`.
+    @State private var wake: WakeController?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -51,6 +58,8 @@ private struct RootView: View {
                 sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live, start: start)
                 // For the bar on every page, also on those presented over the map.
                 .environment(\.liveSight, LiveSight(live: live, messages: messages))
+                // For the switch on the page "Konto" and the question when the messages open.
+                .environment(\.wake, wake)
                 .onChange(of: scenePhase) { scene in
                     // The compass of the cone and the figures of the trip run only while the map is on screen.
                     controller.setMapVisible(scene == .active)
@@ -63,6 +72,8 @@ private struct RootView: View {
                     switch scene {
                     case .active:
                         sync.enteredForeground()
+                        // Back from the settings of the iPhone, or a registration to try again.
+                        wake?.becameActive()
                     case .background:
                         // A send that runs gets the time iOS grants in the background, then pauses.
                         transfer.enteredBackground()
@@ -287,9 +298,19 @@ private struct RootView: View {
             // Pictures still being prepared keep the synchronisation going in the background.
             messages.onSending = { [weak sync] on in sync?.sending(on) }
             sync.onMessagesChanged = { [weak messages] in messages?.messagesChanged() }
-            sync.onSettled = { [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages] in
+            // Wake-ups for this account; the fakes of the messages have no server to wake them.
+            let wake = start.options.messageFakes
+                ? nil
+                : WakeController(
+                    calls: WakeCalls(core: start.host.core), store: WakeStore(), system: SystemWake(),
+                    topic: Bundle.main.bundleIdentifier ?? "", sandbox: WakeController.sandbox)
+            sync.onSettled = { [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages, weak wake] in
                 // The server ended the access; each later round says so again.
-                if sync?.status?.problem == "signed_out", messages?.accessEnded() == true { closeSendTo() }
+                if sync?.status?.problem == "signed_out" {
+                    if messages?.accessEnded() == true { closeSendTo() }
+                    // Nothing of it may wake the phone any more, also if the server still tries.
+                    wake?.accessEnded()
+                }
                 tracks?.refresh()
                 plan?.refreshRoutes()
                 stats?.valuesMayBeStale()
@@ -298,7 +319,9 @@ private struct RootView: View {
                 messages?.settled()
             }
             account.onChanged = {
-                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live] in
+                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake] in
+                // No message of the previous account may wake the phone; the new one registers.
+                wake?.accountChanged()
                 // No position goes out for it any more, and nobody it saw stays on the map.
                 live?.reset()
                 // Nothing of the previous account may show on the statistics page.
@@ -319,6 +342,7 @@ private struct RootView: View {
                 sheet?.showTour()
             }
             let trip = TripController(core: start.host.core)
+            self.wake = wake
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
                 sheet, trip, stats, pack, messages, live)
@@ -326,6 +350,11 @@ private struct RootView: View {
             stats.valuesMayBeStale()
             // The conversations and the count on the way in.
             messages.refresh()
+            // A token that came early goes to it; then the registration is renewed, without a question.
+            if let wake {
+                delegate.attach(wake)
+                wake.started()
+            }
             // On screen already: `onChange(of: scenePhase)` only tells later changes, and the
             // change to `.active` may have come before the map screen was there to see it. The
             // `scenePhase` of this view may be that of when `start` began.

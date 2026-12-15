@@ -25,7 +25,7 @@ enum LiveTexts {
     static let sends = "Sendet den Live-Standort"
     /// The words of the conversation for its begin and its end.
     static let started = "Live-Standort gestartet"
-    static let ended = "Live-Standort beendet"
+    static let ended = AttachmentWords.liveEnded
     /// Somebody sends, but nothing arrived yet.
     static let noPosition = "Noch keine Position"
     /// As `LocationService.blockedHint`.
