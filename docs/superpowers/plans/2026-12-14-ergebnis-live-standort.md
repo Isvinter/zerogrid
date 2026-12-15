@@ -259,9 +259,15 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       Achensee hin und her und sendete an das iPhone. Dort bewegte sich Kims Punkt. Die Karte ließ
       sich mit dem Finger auf dem Punkt verschieben und aufziehen wie sonst. Über einer Route
       öffnete ein Tipp auf den Punkt Kim, nicht die Route.
-    - Nicht geprüft: **VoiceOver** (wird bei Gelegenheit nachgeliefert). **Zwei Leute nah
-      beieinander** braucht ein zweites Konto, das sendet; beide Simulatoren sind `kim` und ergeben
-      nur einen Punkt. **Base** gehört auf die Linux-Seite.
+    - **Zwei Leute nah beieinander:** bestanden. Ein zweites Konto (`Test`, dritter Simulator) sendete
+      ebenfalls an das iPhone und bewegte sich auf ein paar Metern in der Mitte von Kims Strecke. Kim
+      kam nah vorbei: Die Schilder überlappten nicht, und jeder Punkt öffnete beim Antippen die
+      richtige Person.
+    - Nicht geprüft: **VoiceOver** (wird bei Gelegenheit nachgeliefert). **Base** wurde unter Linux
+      geprüft (siehe 29–31).
+    - Beobachtung: Ein Simulator auf einem festen Punkt (`simctl location set`) liefert nach dem
+      ersten Wert keine neuen; dort wächst das Alter des Punkts dann, obwohl die App läuft. Ein
+      echtes iPhone liefert auch im Stehen neue Werte.
     - Beobachtung: Beendet der Treiber die App gleich nach dem Einschalten, bevor der Simulator
       eine Position hat, steht Kim am iPhone nur ausgegraut da, bis eine Position kommt. Das ist so
       zu erwarten.
