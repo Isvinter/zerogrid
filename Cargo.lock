@@ -915,6 +915,7 @@ name = "core-app"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "base64 0.23.1",
  "core-gpx",
  "core-location",
  "core-maps",
@@ -931,6 +932,7 @@ dependencies = [
  "hmac",
  "kamadak-exif",
  "png",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
