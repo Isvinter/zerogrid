@@ -1,0 +1,66 @@
+# Throwaway: does the iPhone reach the server through the tunnel from a notification extension?
+#   xcodegen generate && open WeckrufVersuch.xcodeproj
+name: WeckrufVersuch
+options:
+  bundleIdPrefix: de.zeibig.zerogrid.weckrufversuch
+  deploymentTarget:
+    iOS: "16.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: 29WG4SD523
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  WeckrufVersuch:
+    type: application
+    platform: iOS
+    sources: [App, Gemeinsam]
+    dependencies:
+      - target: WeckrufErweiterung
+    info:
+      path: build/App-Info.plist
+      properties:
+        CFBundleDisplayName: Weckruf-Versuch
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Prüft, ob der ZeroGrid-Server zu Hause antwortet.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: build/App.entitlements
+      properties:
+        aps-environment: development
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)de.zeibig.zerogrid.weckrufversuch.gemeinsam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.zeibig.zerogrid.weckrufversuch
+        TARGETED_DEVICE_FAMILY: "1"
+  WeckrufErweiterung:
+    type: app-extension
+    platform: iOS
+    sources: [Erweiterung, Gemeinsam]
+    info:
+      path: build/Erweiterung-Info.plist
+      properties:
+        CFBundleDisplayName: Weckruf-Erweiterung
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: build/Erweiterung.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)de.zeibig.zerogrid.weckrufversuch.gemeinsam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.zeibig.zerogrid.weckrufversuch.erweiterung
+        TARGETED_DEVICE_FAMILY: "1"
