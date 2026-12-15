@@ -185,3 +185,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       war die Leiste weg, der Hinweis „Ohne Standortzugriff …“ stand da. Bei `kim` um 12:21 kein Knopf,
       Zeile „beendet · 12:21“. Mit „Nie“ war „Senden“ ausgegraut. Nach dem Erlauben lief nichts von
       selbst weiter, das Senden musste neu gestartet werden (so gewollt: es war beendet).
+22. **„Einmal erlauben“.**
+    - Ergebnis: **bestanden.** Standort auf „Nächstes Mal fragen“, gesendet (12:27, bis 13:27), „Einmal
+      erlauben“, gesperrt. Bei `kim`: 12:28 „vor 2 min“, 12:29 „gerade eben“, 12:30 „vor 1 min“. Nach
+      wenigen Minuten wieder geöffnet: die Leiste lief weiter, iOS fragte nicht noch einmal. Die
+      Erlaubnis war in dieser Zeit also nicht abgelaufen.
