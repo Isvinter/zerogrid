@@ -78,6 +78,7 @@ struct PackEntryRow: View {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(ZG.Color.muted)
+                .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
     }
@@ -116,10 +117,12 @@ struct PackMessageLine: View {
 /// list opened from "Routen" and from "Packlisten" is the same page. The page of a
 /// list closes when the controller closes it (route gone, other account);
 /// only a route gone is told, once, after the page went. A list opened from
-/// "Packlisten" leads back there when the user closes it.
+/// "Packlisten" leads back there when the user closes it, but not when a tapped
+/// notice closes it: the conversation opens instead.
 struct PackPresenter: ViewModifier {
     @ObservedObject var pack: PackController
     @Binding var page: PackPage?
+    @Environment(\.openPages) private var pages
     /// Why the controller closed the page of the list, until it went.
     @State private var closedBy: PackClosed?
     @State private var routeGone = false
@@ -129,16 +132,21 @@ struct PackPresenter: ViewModifier {
     @State private var fromLists = false
     /// The page to show as soon as the one before went.
     @State private var next: PackPage?
+    /// The hop from "Packlisten" to a list on `OpenPages`, between the two pages: a tapped
+    /// notice then ends the hop instead of meeting the list coming up.
+    @State private var hop: UUID?
 
     func body(content: Content) -> some View {
         content
             .sheet(item: $page, onDismiss: dismissed) { shown in
                 // They only show: a tick is kept at once, editing and adding are pages of their own.
+                // Not `openPage(.look)`: a tapped notice closes them through `closeForGood`.
+                let look = PackLookPage(close: closeForGood) { appeared(shown) }
                 switch shown {
-                case .list: PackListPage(pack: pack).openPage(.look)
-                case .lists: PackListsPage(pack: pack, openList: openFromLists).openPage(.look)
-                case .gear: GearPage(pack: pack).openPage(.look)
-                case .modules: ModulesPage(pack: pack).openPage(.look)
+                case .list: PackListPage(pack: pack).modifier(look)
+                case .lists: PackListsPage(pack: pack, openList: openFromLists).modifier(look)
+                case .gear: GearPage(pack: pack).modifier(look)
+                case .modules: ModulesPage(pack: pack).modifier(look)
                 }
             }
             .onChange(of: page) { now in
@@ -147,8 +155,8 @@ struct PackPresenter: ViewModifier {
             .onChange(of: pack.closed) { reason in
                 guard let reason, PackPresenter.closesList(page: page, next: next) else { return }
                 closedBy = reason
-                next = nil
-                page = nil
+                // Closed for its reason, a list never leads back, also one that did not come up.
+                closeForGood()
             }
             .alert(PackTexts.routeGone, isPresented: $routeGone) {
                 Button("OK", role: .cancel) {}
@@ -160,7 +168,35 @@ struct PackPresenter: ViewModifier {
         pack.open(route: route, name: name)
         fromLists = true
         next = .list
+        if hop == nil, let pages { hop = pages.opened(.look) { closeForGood() } }
         page = nil
+    }
+
+    /// A tapped notice closes the page in front, or the hop to a list; or the controller
+    /// closes the list. No page comes after it, not "Packlisten" and not the list.
+    private func closeForGood() {
+        fromLists = false
+        // The page before the list is still going: `dismissed` ends the hop once it went.
+        let going = next != nil
+        next = nil
+        page = nil
+        // After it, the list may never come up to end the hop: it ends here.
+        if !going { endHop() }
+    }
+
+    /// The hop is over: the list came up, or it does not come.
+    private func endHop() {
+        guard let hop else { return }
+        self.hop = nil
+        pages?.closed(hop)
+    }
+
+    /// A page came up. The page before went by then: a reason it was closed for is no
+    /// longer due, as with a list closed before it showed, which never went. With the
+    /// binding already empty again the page only passes: its reason is still due.
+    private func appeared(_ page: PackPage) {
+        if page == .list { endHop() }
+        if self.page != nil { closedBy = nil }
     }
 
     /// A page went. The list's session ends here also when the user closed it;
@@ -172,6 +208,7 @@ struct PackPresenter: ViewModifier {
             page = opening
             return
         }
+        endHop()
         let reason = closedBy
         closedBy = nil
         let closing = shown
@@ -194,6 +231,32 @@ struct PackPresenter: ViewModifier {
     /// (route gone, other account), one opened at a route, or any other page.
     static func after(closing: PackPage, fromLists: Bool, reason: PackClosed?) -> PackPage? {
         closing == .list && fromLists && reason == nil ? .lists : nil
+    }
+}
+
+/// `openPage(.look)` for the packing pages: `OpenPages` closes the page through the
+/// presenter, which then knows not to show another page after it, instead of
+/// `dismiss`, which it could not tell from "Fertig" or a swipe.
+private struct PackLookPage: ViewModifier {
+    let close: () -> Void
+    /// The page came up.
+    let appeared: () -> Void
+    @Environment(\.openPages) private var pages
+    @State private var id: UUID?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                appeared()
+                guard id == nil, let pages else { return }
+                id = pages.opened(.look) { close() }
+            }
+            // Also while a cover over the whole screen hides it; it comes again with `onAppear`.
+            .onDisappear {
+                guard let id else { return }
+                self.id = nil
+                pages?.closed(id)
+            }
     }
 }
 

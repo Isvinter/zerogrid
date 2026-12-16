@@ -84,6 +84,8 @@ final class RecordingController: ObservableObject {
     @Published var notice: String?
     /// A failure worth telling the user, in German.
     @Published var message: String?
+    /// The error of the last renaming that failed in `save(name:)`, while the question is open.
+    private var renameError: String?
     /// A track was saved, renamed or discarded.
     var onTracksChanged: (() -> Void)?
     /// The recording is about to end: what still belongs to it goes in first.
@@ -349,11 +351,13 @@ final class RecordingController: ObservableObject {
             do {
                 try core.renameTrack(id: track.id, name: chosen)
             } catch {
-                message = "Der Name konnte nicht gespeichert werden: \(describe(error))"
+                let text = "Der Name konnte nicht gespeichert werden: \(describe(error))"
+                message = text
+                renameError = text
                 return
             }
         }
-        ended = nil
+        closeQuestion()
         onTracksChanged?()
     }
 
@@ -362,10 +366,18 @@ final class RecordingController: ObservableObject {
         guard let track = ended else { return }
         do {
             try core.deleteTrack(id: track.id)
-            ended = nil
+            closeQuestion()
             onTracksChanged?()
         } catch {
             message = "Der Track konnte nicht verworfen werden: \(describe(error))"
         }
+    }
+
+    /// "Track speichern?" is answered. The error of a renaming before goes with it; any other
+    /// message stays.
+    private func closeQuestion() {
+        if let renameError, message == renameError { message = nil }
+        renameError = nil
+        ended = nil
     }
 }

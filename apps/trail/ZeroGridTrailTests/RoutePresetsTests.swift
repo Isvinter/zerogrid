@@ -8,6 +8,8 @@ import XCTest
 final class RoutePresetsTests: XCTestCase {
     private let suite = "RoutePresetsTests"
     private var defaults: UserDefaults!
+    /// The last sport of the host app, which `choose(profile:)` writes: given back afterwards.
+    private var lastProfile: Any?
 
     /// As the core describes "Wandern".
     private let difficulty = OptionInfo(key: "max_hiking_difficulty", min: 1, max: 6, step: 1, default: 3)
@@ -17,10 +19,17 @@ final class RoutePresetsTests: XCTestCase {
     override func setUp() async throws {
         UserDefaults().removePersistentDomain(forName: suite)
         defaults = UserDefaults(suiteName: suite)!
+        lastProfile = UserDefaults.standard.object(forKey: PlanController.lastProfileKey)
+        UserDefaults.standard.removeObject(forKey: PlanController.lastProfileKey)
     }
 
     override func tearDown() async throws {
         UserDefaults().removePersistentDomain(forName: suite)
+        if let lastProfile {
+            UserDefaults.standard.set(lastProfile, forKey: PlanController.lastProfileKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: PlanController.lastProfileKey)
+        }
     }
 
     func testDefaultIsNotStored() {
@@ -97,11 +106,73 @@ final class RoutePresetsTests: XCTestCase {
 
     // MARK: The planner
 
+    private let a = CLLocationCoordinate2D(latitude: 47.575, longitude: 11.545)
+    private let b = CLLocationCoordinate2D(latitude: 47.578, longitude: 11.552)
+    private let c = CLLocationCoordinate2D(latitude: 47.581, longitude: 11.558)
+    private let d = CLLocationCoordinate2D(latitude: 47.584, longitude: 11.563)
+    /// As the core describes "MTB".
+    private let roads = OptionInfo(key: "use_roads", min: 0, max: 1, step: 0.1, default: 0.1)
+    private let trekkingRoads = OptionInfo(key: "use_roads", min: 0, max: 1, step: 0.1, default: 0.3)
+
     private func planner(_ sandbox: Sandbox, _ presets: RoutePresets) -> PlanController {
+        plannerOnMap(sandbox, presets).plan
+    }
+
+    private func plannerOnMap(_ sandbox: Sandbox, _ presets: RoutePresets) -> (plan: PlanController, map: MapController) {
         let location = LocationService(core: sandbox.host.core, manager: FakeLocationManager())
         let map = MapController(
             core: sandbox.host.core, location: location, bounds: nil, heading: FakeHeading(degrees: 0))
-        return PlanController(core: sandbox.host.core, map: map, presets: presets)
+        return (PlanController(core: sandbox.host.core, map: map, presets: presets), map)
+    }
+
+    private func wait(_ what: String, _ condition: @MainActor () -> Bool) async {
+        for _ in 0..<600 where !condition() {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(condition(), what)
+    }
+
+    private func values(_ leg: LegInput?) -> [String: Double] {
+        Dictionary((leg?.options ?? []).map { ($0.key, $0.value) }, uniquingKeysWith: { $1 })
+    }
+
+    /// Taps with "Wegpunkte setzen" on, as the user sets waypoints.
+    private func tap(_ map: MapController, _ points: CLLocationCoordinate2D...) {
+        for point in points { map.route.onTap?(point) }
+    }
+
+    /// A route of MTB with "use_roads" at 0.9 (the preset says 0.4), saved, so that it is the
+    /// loaded route, and then taken back with "Rückgängig" point by point.
+    private func emptiedLoadedRoute(_ plan: PlanController, _ map: MapController, _ presets: RoutePresets) async {
+        presets.set(0.4, for: roads, profile: "mtb")
+        plan.choose(profile: "mtb")
+        plan.set(option: "use_roads", to: 0.9)
+        plan.mode = .waypoints
+        tap(map, a, b)
+        XCTAssertEqual(plan.request.legs.count, 1)
+        plan.save(name: "Probe", asNew: true)
+        await wait("the route is saved and loaded") { plan.loaded != nil }
+        plan.undo()
+        plan.undo()
+        XCTAssertTrue(plan.request.waypoints.isEmpty)
+        XCTAssertNotNil(plan.loaded)
+        XCTAssertEqual(plan.options, ["use_roads": 0.9], "the form still shows the leg of the loaded route")
+    }
+
+    /// Two legs: MTB with "use_roads" at 0.9, then Trekking with its preset; the first chosen.
+    private func routeWithFirstLegChosen(_ plan: PlanController, _ map: MapController, _ presets: RoutePresets) {
+        presets.set(0.5, for: trekkingRoads, profile: "trekking")
+        plan.choose(profile: "mtb")
+        plan.set(option: "use_roads", to: 0.9)
+        plan.mode = .waypoints
+        tap(map, a, b, c)
+        plan.choose(profile: "trekking")
+        plan.mode = .sections
+        plan.selectLeg(0)
+        XCTAssertEqual(plan.selectedLeg, 0)
+        XCTAssertEqual(plan.profile, "mtb")
+        XCTAssertEqual(plan.options, ["use_roads": 0.9])
+        XCTAssertEqual(plan.request.legs.map(\.profile), ["mtb", "trekking"])
     }
 
     /// A new choice of the sport takes the preset; a changed preset reaches the form while
@@ -110,7 +181,6 @@ final class RoutePresetsTests: XCTestCase {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
         let presets = RoutePresets(defaults: defaults)
-        let roads = OptionInfo(key: "use_roads", min: 0, max: 1, step: 0.1, default: 0.1)
         presets.set(0.4, for: roads, profile: "mtb")
         let plan = planner(sandbox, presets)
 
@@ -121,8 +191,6 @@ final class RoutePresetsTests: XCTestCase {
         presets.set(0.3, for: mtbHills, profile: "mtb")
         XCTAssertEqual(plan.options, ["use_roads": 0.4, "use_hills": 0.3], "no waypoints yet: the form follows")
 
-        let a = CLLocationCoordinate2D(latitude: 47.575, longitude: 11.545)
-        let b = CLLocationCoordinate2D(latitude: 47.578, longitude: 11.552)
         XCTAssertTrue(plan.startRoute(from: a, to: b))
         let legs = plan.request.legs
         XCTAssertEqual(legs.count, 1)
@@ -134,5 +202,79 @@ final class RoutePresetsTests: XCTestCase {
 
         XCTAssertEqual(plan.options, ["use_roads": 0.4, "use_hills": 0.3])
         XCTAssertEqual(plan.request.legs, legs)
+    }
+
+    /// `-resetData` forgets the last sport, so that one test does not plan with the sport of another.
+    func testResetSettingsForgetsTheLastSport() {
+        UserDefaults.standard.set("mtb", forKey: PlanController.lastProfileKey)
+
+        PlanController.resetSettings()
+
+        XCTAssertNil(UserDefaults.standard.object(forKey: PlanController.lastProfileKey))
+    }
+
+    /// A loaded route emptied with "Rückgängig" was a route: a changed preset does not reach
+    /// the form, and "Route hierher" takes the preset, not the values of its old leg.
+    func testAnEmptiedLoadedRouteTakesThePresetForARouteHere() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let presets = RoutePresets(defaults: defaults)
+        let (plan, map) = plannerOnMap(sandbox, presets)
+        await emptiedLoadedRoute(plan, map, presets)
+
+        presets.set(0.3, for: roads, profile: "mtb")
+        XCTAssertEqual(plan.options, ["use_roads": 0.9], "the form of a loaded route does not follow a preset")
+
+        XCTAssertTrue(plan.startRoute(from: a, to: b))
+        XCTAssertEqual(plan.request.legs.count, 1)
+        XCTAssertEqual(plan.request.legs.first?.profile, "mtb")
+        XCTAssertEqual(values(plan.request.legs.first), ["use_roads": 0.3])
+    }
+
+    /// The same for "Hier starten" and "Neue Route ab hier".
+    func testAnEmptiedLoadedRouteTakesThePresetForABegunRoute() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let presets = RoutePresets(defaults: defaults)
+        let (plan, map) = plannerOnMap(sandbox, presets)
+        await emptiedLoadedRoute(plan, map, presets)
+
+        XCTAssertTrue(plan.beginRoute(at: a))
+        XCTAssertEqual(plan.options, ["use_roads": 0.4])
+        tap(map, b)
+        XCTAssertEqual(values(plan.request.legs.first), ["use_roads": 0.4])
+    }
+
+    /// "Route hierher" over a route with a chosen leg: the new route goes on with the sport of
+    /// the last leg and its preset, not with the chosen leg, which is no longer chosen.
+    func testARouteHereDropsTheChosenLeg() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let presets = RoutePresets(defaults: defaults)
+        let (plan, map) = plannerOnMap(sandbox, presets)
+        routeWithFirstLegChosen(plan, map, presets)
+
+        XCTAssertTrue(plan.startRoute(from: a, to: d))
+
+        XCTAssertNil(plan.selectedLeg)
+        XCTAssertEqual(plan.request.legs.map(\.profile), ["trekking"])
+        XCTAssertEqual(values(plan.request.legs.first), ["use_roads": 0.5])
+    }
+
+    /// A destination added to a route with a chosen leg: the new leg is made like the last one,
+    /// not with the values of the chosen leg, which is no longer chosen.
+    func testAnAddedTargetDropsTheChosenLeg() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let presets = RoutePresets(defaults: defaults)
+        let (plan, map) = plannerOnMap(sandbox, presets)
+        routeWithFirstLegChosen(plan, map, presets)
+
+        XCTAssertTrue(plan.appendTarget(d))
+
+        XCTAssertNil(plan.selectedLeg)
+        XCTAssertEqual(plan.request.legs.map(\.profile), ["mtb", "trekking", "trekking"])
+        XCTAssertEqual(values(plan.request.legs[0]), ["use_roads": 0.9], "the chosen leg keeps its values")
+        XCTAssertEqual(values(plan.request.legs[2]), ["use_roads": 0.5])
     }
 }

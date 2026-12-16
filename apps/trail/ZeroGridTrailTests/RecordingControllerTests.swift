@@ -176,6 +176,32 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertTrue(recording.message?.hasPrefix("Der Name konnte nicht gespeichert werden: ") == true)
     }
 
+    /// Saved after a failed renaming, here with the proposed name: its error goes with the question.
+    func testASaveAfterAFailedRenameTakesItsErrorAway() throws {
+        let (recording, location) = controller()
+        let track = try recordWalk(recording, location)
+        try sandbox.host.core.deleteTrack(id: track.id)
+        recording.save(name: "Herzogstand")
+        XCTAssertNotNil(recording.message)
+
+        recording.save(name: "")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertNil(recording.message)
+    }
+
+    /// A message that is not about the name stays when the track is saved.
+    func testASaveLeavesOtherMessages() throws {
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location)
+        recording.message = "Etwas anderes"
+
+        recording.save(name: "Herzogstand")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertEqual(recording.message, "Etwas anderes")
+    }
+
     /// The record button asks first; the activity started with is chosen next time.
     func testStartAsksAndRemembersTheActivity() {
         let (recording, location) = controller()

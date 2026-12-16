@@ -140,6 +140,7 @@ enum AppStart {
             RecordingController.resetSettings()
             MediaController.resetSettings()
             RoutePresets.resetSettings()
+            PlanController.resetSettings()
             try? files.removeItem(at: data)
             try? files.removeItem(at: documents.appendingPathComponent("Import"))
         }

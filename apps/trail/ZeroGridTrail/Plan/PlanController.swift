@@ -213,10 +213,17 @@ final class PlanController: ObservableObject {
     /// one straight), and its number of waypoints. Empty without a route.
     var onRouteDrawn: ((_ legs: [[CLLocationCoordinate2D]], _ waypoints: Int) -> Void)?
 
-    private static let lastProfileKey = "lastRouteProfile"
+    /// The sport chosen last, which "Route hierher" plans with.
+    nonisolated static let lastProfileKey = "lastRouteProfile"
     /// Runs once the route being computed is there, with the number of its
     /// computation; dropped if it fails or a newer request takes its place.
     private var afterPlanned: (number: Int, action: () -> Void)?
+
+    /// Forgets the sport chosen last; for `-resetData`, so that a test does not plan with
+    /// the sport of the one before.
+    nonisolated static func resetSettings(_ defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: lastProfileKey)
+    }
 
     init(core: CoreApp, map: MapController, presets: RoutePresets) {
         self.core = core
@@ -313,9 +320,10 @@ final class PlanController: ObservableObject {
     }
 
     /// A preset changed: the form follows only while nothing is planned, so that a route
-    /// that is there keeps its values.
+    /// that is there keeps its values; also a loaded route emptied with "Rückgängig", whose
+    /// last leg the form still shows.
     private func presetChanged(_ profile: String) {
-        guard profile == self.profile, request.waypoints.isEmpty, !replacing else { return }
+        guard profile == self.profile, request.waypoints.isEmpty, loaded == nil, !replacing else { return }
         takePreset()
     }
 
@@ -446,7 +454,10 @@ final class PlanController: ObservableObject {
     /// A new route from `from` to `to`, in place of the one on the map.
     func startRoute(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) -> Bool {
         guard !replacing else { return false }
-        let hadRoute = !request.waypoints.isEmpty
+        // A chosen leg is not what the new route is made of.
+        selectLeg(nil)
+        // A loaded route emptied with "Rückgängig" is one before, too.
+        let hadRoute = !request.waypoints.isEmpty || loaded != nil
         useRouteHereProfile()
         // The form showed the last leg of the route before.
         if hadRoute { takePreset() }
@@ -465,7 +476,10 @@ final class PlanController: ObservableObject {
     /// A new route that begins at `at`, in place of the one on the map.
     func beginRoute(at: CLLocationCoordinate2D) -> Bool {
         guard !replacing else { return false }
-        let hadRoute = !request.waypoints.isEmpty
+        // A chosen leg is not what the new route is made of.
+        selectLeg(nil)
+        // A loaded route emptied with "Rückgängig" is one before, too.
+        let hadRoute = !request.waypoints.isEmpty || loaded != nil
         useRouteHereProfile()
         // The form showed the last leg of the route before.
         if hadRoute { takePreset() }
@@ -515,6 +529,8 @@ final class PlanController: ObservableObject {
     /// `to` becomes the next destination of the route on the map.
     func appendTarget(_ to: CLLocationCoordinate2D) -> Bool {
         guard !replacing else { return false }
+        // The new leg is made like the last one, and a chosen leg keeps its values.
+        selectLeg(nil)
         useRouteHereProfile()
         request = planAddWaypoint(request: request, at: LatLon(lat: to.latitude, lon: to.longitude), leg: formLeg)
         compute()
