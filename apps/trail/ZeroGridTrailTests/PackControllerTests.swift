@@ -119,6 +119,13 @@ final class PackControllerTests: XCTestCase {
         XCTAssertNil(PackPresenter.after(closing: .gear, fromLists: true, reason: nil))
     }
 
+    func testAReasonToCloseCountsDuringTheHopToTheList() {
+        XCTAssertTrue(PackPresenter.closesList(page: .list, next: nil))
+        XCTAssertTrue(PackPresenter.closesList(page: nil, next: .list), "between Packlisten and the list")
+        XCTAssertFalse(PackPresenter.closesList(page: .lists, next: nil))
+        XCTAssertFalse(PackPresenter.closesList(page: nil, next: nil))
+    }
+
     func testAppearReadsOverviewAndLists() async {
         let core = FakePackCore()
         let pack = controller(core)

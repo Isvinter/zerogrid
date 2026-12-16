@@ -35,19 +35,19 @@ struct PackTab: View {
                 Button {
                     show(.lists)
                 } label: {
-                    entry(PackTexts.tabLists, value: pack.overview == nil ? "" : String(pack.lists.count))
+                    PackEntryRow(title: PackTexts.tabLists, value: pack.overview == nil ? "" : String(pack.lists.count))
                 }
                 .accessibilityIdentifier("pack-open-lists")
                 Button {
                     show(.gear)
                 } label: {
-                    entry(PackTexts.gearTitle, value: pack.overview.map { String($0.gear.count) } ?? "")
+                    PackEntryRow(title: PackTexts.gearTitle, value: pack.overview.map { String($0.gear.count) } ?? "")
                 }
                 .accessibilityIdentifier("pack-open-gear")
                 Button {
                     show(.modules)
                 } label: {
-                    entry(PackTexts.modulesTitle, value: pack.overview.map { String($0.modules.count) } ?? "")
+                    PackEntryRow(title: PackTexts.modulesTitle, value: pack.overview.map { String($0.modules.count) } ?? "")
                 }
                 .accessibilityIdentifier("pack-open-modules")
             }
@@ -57,9 +57,14 @@ struct PackTab: View {
         .onAppear { pack.appeared() }
         .onDisappear { pack.disappeared() }
     }
+}
 
-    /// A row that leads somewhere: its name, a value on the right and "›".
-    private func entry(_ title: String, value: String) -> some View {
+/// A row that leads somewhere: its name, a value on the right and "›".
+struct PackEntryRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
         HStack(spacing: ZG.Space.s2) {
             Text(title)
                 .foregroundStyle(ZG.Color.text)
@@ -140,8 +145,9 @@ struct PackPresenter: ViewModifier {
                 if let now { shown = now }
             }
             .onChange(of: pack.closed) { reason in
-                guard let reason, page == .list else { return }
+                guard let reason, PackPresenter.closesList(page: page, next: next) else { return }
                 closedBy = reason
+                next = nil
                 page = nil
             }
             .alert(PackTexts.routeGone, isPresented: $routeGone) {
@@ -170,10 +176,17 @@ struct PackPresenter: ViewModifier {
         closedBy = nil
         let closing = shown
         let back = closing.flatMap { PackPresenter.after(closing: $0, fromLists: fromLists, reason: reason) }
-        if closing == .list { fromLists = false }
+        // Also when the list was closed for its reason before it showed: the hop is over.
+        if closing == .list || reason != nil { fromLists = false }
         if page != .list, reason != nil || pack.openRoute != nil { pack.closeList() }
         if reason == .routeGone { routeGone = true }
         if page == nil { page = back }
+    }
+
+    /// The list's page is open or about to open (the hop from "Packlisten"): a reason to
+    /// close it counts then, and the list does not come up.
+    static func closesList(page: PackPage?, next: PackPage?) -> Bool {
+        page == .list || next == .list
     }
 
     /// The page to show after `closing` went: "Packlisten" after a list that came from

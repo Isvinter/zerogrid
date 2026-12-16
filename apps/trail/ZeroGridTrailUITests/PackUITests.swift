@@ -108,7 +108,7 @@ final class PackUITests: XCTestCase {
         app.buttons["modules-done"].tap()
         XCTAssertTrue(app.buttons["modules-done"].waitForNonExistence(timeout: 5))
         // The tab counts it.
-        app.waitForLabel(app.buttons["pack-open-modules"], containing: "1")
+        app.waitForLabel(app.buttons["pack-open-modules"], endingWith: ", 1")
 
         // A route, planned and saved as in the tests of the routes.
         app.lowerSheet()
@@ -213,7 +213,7 @@ final class PackUITests: XCTestCase {
         app.openTab("pack")
         let openLists = app.buttons["pack-open-lists"]
         XCTAssertTrue(openLists.waitForExistence(timeout: 5))
-        app.waitForLabel(openLists, containing: "1")
+        app.waitForLabel(openLists, endingWith: ", 1")
         openLists.tap()
         let summary = app.buttons["pack-list-1"]
         XCTAssertTrue(summary.waitForExistence(timeout: 5))
@@ -349,6 +349,13 @@ private extension XCUIApplication {
         _ element: XCUIElement, containing text: String, file: StaticString = #filePath, line: UInt = #line
     ) {
         wait(element, NSPredicate(format: "label CONTAINS %@", text), text, file: file, line: line)
+    }
+
+    /// Waits until the label of `element` ends with `text`: a row reads "Name, value".
+    func waitForLabel(
+        _ element: XCUIElement, endingWith text: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        wait(element, NSPredicate(format: "label ENDSWITH %@", text), text, file: file, line: line)
     }
 
     private func wait(

@@ -28,19 +28,9 @@ struct PackListsPage: View {
                     Button {
                         openList(summary.routeId, summary.routeName)
                     } label: {
-                        HStack(spacing: ZG.Space.s2) {
-                            Text(summary.routeName)
-                                .foregroundStyle(ZG.Color.text)
-                            Spacer(minLength: ZG.Space.s2)
-                            Text(PackTexts.shortProgress(packed: summary.packed, total: summary.total))
-                                .font(.callout)
-                                .monospacedDigit()
-                                .foregroundStyle(ZG.Color.muted)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(ZG.Color.muted)
-                        }
-                        .contentShape(Rectangle())
+                        PackEntryRow(
+                            title: summary.routeName,
+                            value: PackTexts.shortProgress(packed: summary.packed, total: summary.total))
                     }
                     .accessibilityIdentifier("pack-list-\(index + 1)")
                 }
