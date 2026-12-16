@@ -116,7 +116,7 @@ private struct RootView: View {
             let map = MapController(
                 core: start.host.core, location: location, bounds: start.bounds, zoom: start.options.startZoom ?? 11,
                 centre: start.options.startCenter, heading: heading)
-            let plan = PlanController(core: start.host.core, map: map)
+            let plan = PlanController(core: start.host.core, map: map, presets: RoutePresets())
             plan.failPlansAfter = start.options.failPlansAfter
             // Runs no round before it knows the network and the app is in the foreground.
             let sync = SyncController(

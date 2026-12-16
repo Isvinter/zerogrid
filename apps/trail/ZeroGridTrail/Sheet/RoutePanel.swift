@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// "Route" at the half step: the settings of the profile, the elevation
-/// profile, the legend, the figures, the stages and saving.
+/// "Route" at the half step: the settings of the profile (closed under "Wegewahl"), the
+/// elevation profile, the legend, the figures, the stages and saving.
 struct RoutePanel: View {
     @ObservedObject var plan: PlanController
+    @ObservedObject var presets: RoutePresets
     @Environment(\.colorScheme) private var colorScheme
+    /// Closed each time the page opens.
+    @State private var optionsOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -19,7 +22,9 @@ struct RoutePanel: View {
                     .font(.footnote)
                     .foregroundStyle(ZG.Color.muted)
             }
-            ProfileOptions(plan: plan)
+            if !plan.optionSpecs.isEmpty {
+                routeOptions
+            }
             if let result = plan.plan {
                 if hasElevation(result) {
                     ProfileChart(plan: result, cursor: plan.cursor) { plan.showCursor($0) }
@@ -41,6 +46,45 @@ struct RoutePanel: View {
             }
         }
         .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+    }
+
+    /// "Wegewahl", a row that opens to the sliders; "angepasst" beside it while the form
+    /// differs from the preset of its profile.
+    private var routeOptions: some View {
+        VStack(alignment: .leading, spacing: ZG.Space.s2) {
+            HStack(spacing: ZG.Space.s2) {
+                Button {
+                    optionsOpen.toggle()
+                } label: {
+                    HStack(spacing: ZG.Space.s2) {
+                        Text("Wegewahl")
+                            .foregroundStyle(ZG.Color.text)
+                        Image(systemName: optionsOpen ? "chevron.up" : "chevron.down")
+                            .font(.caption)
+                            .foregroundStyle(ZG.Color.muted)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("route-options")
+                .accessibilityValue(optionsOpen ? "aufgeklappt" : "")
+                if differs {
+                    MarkLabel("angepasst")
+                        .accessibilityIdentifier("route-options-changed")
+                }
+            }
+            if optionsOpen {
+                ProfileOptions(plan: plan)
+            }
+        }
+    }
+
+    /// The form differs from the preset of its profile; a missing value is the core's default.
+    private var differs: Bool {
+        let specs = plan.optionSpecs
+        return RoutePresets.differs(plan.options, preset: presets.options(for: plan.profile, specs: specs), specs: specs)
     }
 
     private func swatch(_ hex: String) -> some View {

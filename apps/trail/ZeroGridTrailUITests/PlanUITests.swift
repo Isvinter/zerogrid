@@ -494,6 +494,46 @@ final class PlanUITests: XCTestCase {
         app.waitForStatus("cursor gone", timeout: 5) { $0.values["cursor"] == nil && $0.int("waypoints") == 2 }
     }
 
+    // MARK: Presets of the choice of ways
+
+    /// A new route starts with the preset of its sport, so "angepasst" is not shown. A preset
+    /// reset afterwards leaves the open route as it is, which then differs from it.
+    func testPresetReachesANewRouteOnly() {
+        let app = XCUIApplication.planning(profile: "Wandern")
+        app.openSettingsPage("routePresets")
+        let preset = app.sliders["preset-hike-max_hiking_difficulty"]
+        XCTAssertTrue(preset.waitForExistence(timeout: 5))
+        preset.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertEqual(preset.value as? String, "T6")
+        app.lowerSheet()
+
+        app.setWaypoints(Array(places.prefix(2)))
+        app.waitForPlan(waypoints: 2)
+        app.raiseSheet(to: .half)
+        let options = app.buttons["route-options"]
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["route-options-changed"].exists)
+        let difficulty = app.sliders["option-max_hiking_difficulty"]
+        XCTAssertFalse(difficulty.exists, "closed when the page opens")
+        options.tap()
+        XCTAssertTrue(difficulty.waitForExistence(timeout: 5))
+        XCTAssertEqual(difficulty.value as? String, "T6")
+
+        app.openSettingsPage("routePresets")
+        let reset = app.buttons["preset-reset-hike"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        reset.tap()
+        XCTAssertFalse(reset.isEnabled)
+
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(app.staticTexts["route-options-changed"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["route-options-changed"].label, "angepasst")
+        options.tap()
+        XCTAssertTrue(difficulty.waitForExistence(timeout: 5))
+        XCTAssertEqual(difficulty.value as? String, "T6", "the open route keeps its value")
+        XCTAssertEqual(app.mapStatus.list("leg_profiles"), ["hike"])
+    }
+
     /// With the position known a held finger offers "Hier starten": the route begins there,
     /// and the switch "Wegpunkte setzen" turns on.
     func testStartHereWithThePositionKnown() {

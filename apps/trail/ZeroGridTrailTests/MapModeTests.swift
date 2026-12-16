@@ -20,7 +20,9 @@ final class MapModeTests: XCTestCase {
         let location = LocationService(core: sandbox.host.core, manager: FakeLocationManager())
         let map = MapController(
             core: sandbox.host.core, location: location, bounds: nil, heading: FakeHeading(degrees: 0))
-        return (PlanController(core: sandbox.host.core, map: map), map)
+        // Presets of their own, so that none of this iPhone's reach the tests.
+        let presets = RoutePresets(defaults: UserDefaults(suiteName: "MapModeTests")!)
+        return (PlanController(core: sandbox.host.core, map: map, presets: presets), map)
     }
 
     /// Review focus 2: after the start, with the mode never changed, taps choose lines and

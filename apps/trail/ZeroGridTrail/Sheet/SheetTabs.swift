@@ -45,7 +45,7 @@ struct SheetTabs: View {
                     // Its own stack, which scrolls its pages itself.
                     SettingsScreen(
                         sheet: sheet, regions: regions, transfer: transfer, map: map, recording: recording,
-                        trip: trip)
+                        trip: trip, profiles: plan.profiles, presets: plan.presets)
                 }
             }
             .padding(.horizontal, -12)

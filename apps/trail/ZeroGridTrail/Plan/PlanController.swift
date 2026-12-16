@@ -95,6 +95,8 @@ private final class Newest: @unchecked Sendable {
 final class PlanController: ObservableObject {
     private let core: CoreApp
     private let overlay: RouteOverlay
+    /// What a sport starts with; taken when the planning takes a sport anew, never into a route that is there.
+    let presets: RoutePresets
 
     /// The profiles of the core, in the order they are offered.
     @Published private(set) var profiles: [ProfileChoice]
@@ -216,12 +218,15 @@ final class PlanController: ObservableObject {
     /// computation; dropped if it fails or a newer request takes its place.
     private var afterPlanned: (number: Int, action: () -> Void)?
 
-    init(core: CoreApp, map: MapController) {
+    init(core: CoreApp, map: MapController, presets: RoutePresets) {
         self.core = core
         overlay = map.route
+        self.presets = presets
         let profiles = Self.profiles(of: core)
         self.profiles = profiles
         profile = profiles.first { $0.profile == "hike" }?.available == true ? "hike" : "manual"
+        takePreset()
+        presets.onChanged = { [weak self] profile in self?.presetChanged(profile) }
         overlay.onTap = { [weak self] at in
             guard let self else { return }
             if self.onMapTap?(at) == true { return }
@@ -290,7 +295,7 @@ final class PlanController: ObservableObject {
     func choose(profile: String) {
         guard !replacing, profile != self.profile else { return }
         self.profile = profile
-        options = [:]
+        takePreset()
         if profile != "manual", selectedLeg == nil { UserDefaults.standard.set(profile, forKey: Self.lastProfileKey) }
         formChanged()
     }
@@ -299,6 +304,19 @@ final class PlanController: ObservableObject {
         guard !replacing else { return }
         options[key] = value
         formChanged()
+    }
+
+    /// The form takes the preset of its profile: what differs from the core's defaults. Only
+    /// when the planning takes a sport anew; a leg shown in the form keeps its own values.
+    private func takePreset() {
+        options = presets.options(for: profile, specs: optionSpecs)
+    }
+
+    /// A preset changed: the form follows only while nothing is planned, so that a route
+    /// that is there keeps its values.
+    private func presetChanged(_ profile: String) {
+        guard profile == self.profile, request.waypoints.isEmpty, !replacing else { return }
+        takePreset()
     }
 
     /// The chosen leg follows the form; without one, the last leg does.
@@ -412,6 +430,7 @@ final class PlanController: ObservableObject {
         guard !replacing else { return }
         selectLeg(nil)
         request = planEmpty()
+        takePreset()
         loaded = nil
         pendingHint = nil
         op += 1
@@ -427,7 +446,10 @@ final class PlanController: ObservableObject {
     /// A new route from `from` to `to`, in place of the one on the map.
     func startRoute(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) -> Bool {
         guard !replacing else { return false }
+        let hadRoute = !request.waypoints.isEmpty
         useRouteHereProfile()
+        // The form showed the last leg of the route before.
+        if hadRoute { takePreset() }
         loaded = nil
         let leg = formLeg
         let first = planAddWaypoint(request: planEmpty(), at: LatLon(lat: from.latitude, lon: from.longitude), leg: leg)
@@ -443,7 +465,10 @@ final class PlanController: ObservableObject {
     /// A new route that begins at `at`, in place of the one on the map.
     func beginRoute(at: CLLocationCoordinate2D) -> Bool {
         guard !replacing else { return false }
+        let hadRoute = !request.waypoints.isEmpty
         useRouteHereProfile()
+        // The form showed the last leg of the route before.
+        if hadRoute { takePreset() }
         loaded = nil
         request = planAddWaypoint(request: planEmpty(), at: LatLon(lat: at.latitude, lon: at.longitude), leg: formLeg)
         pendingHint = nil
@@ -496,7 +521,7 @@ final class PlanController: ObservableObject {
         return true
     }
 
-    /// The form shows the last profile. The open route stays as it is.
+    /// The form shows the last profile, with its preset if that is a change. The open route stays as it is.
     private func useRouteHereProfile() {
         let available = { [profiles] (name: String?) -> Bool in
             name != nil && name != "manual" && profiles.contains { $0.profile == name && $0.available }
@@ -504,7 +529,7 @@ final class PlanController: ObservableObject {
         let last = UserDefaults.standard.string(forKey: Self.lastProfileKey)
         guard let chosen = available(last) ? last : available("hike") ? "hike" : nil, chosen != profile else { return }
         profile = chosen
-        options = [:]
+        takePreset()
     }
 
     /// The first leg that failed in a way a straight line can stand in for.

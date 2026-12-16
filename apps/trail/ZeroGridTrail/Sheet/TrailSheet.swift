@@ -212,7 +212,7 @@ struct TrailSheet: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
                     .listRowSeparator(.hidden)
             case .route:
-                RoutePanel(plan: plan)
+                RoutePanel(plan: plan, presets: plan.presets)
                     .listRowSeparator(.hidden)
             }
         }
