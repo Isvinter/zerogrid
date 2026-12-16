@@ -333,9 +333,26 @@ final class RecordingController: ObservableObject {
         }
     }
 
-    /// "Speichern": keeps the track as it is, named after its first activity.
-    func save() {
-        guard ended != nil else { return }
+    /// The name offered when saving: the one the track was given on ending; empty before.
+    var proposedName: String {
+        ended.map { Self.name(startedMs: $0.startedMs, activity: $0.activity) } ?? ""
+    }
+
+    /// "Speichern": keeps the track under `name`; blank, it is named as proposed. If
+    /// renaming fails, the question stays and `message` tells.
+    func save(name: String) {
+        guard let track = ended else { return }
+        let proposed = proposedName
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosen = trimmed.isEmpty ? proposed : trimmed
+        if chosen != proposed {
+            do {
+                try core.renameTrack(id: track.id, name: chosen)
+            } catch {
+                message = "Der Name konnte nicht gespeichert werden: \(describe(error))"
+                return
+            }
+        }
         ended = nil
         onTracksChanged?()
     }

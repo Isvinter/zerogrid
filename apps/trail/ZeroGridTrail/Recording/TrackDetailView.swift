@@ -43,7 +43,7 @@ struct TrackDetailView: View {
                 .accessibilityIdentifier("track-fetching")
             }
             VStack(spacing: 4) {
-                ForEach(rows, id: \.0) { row in
+                ForEach(pointsMissing ? summaryRows : TourFacts.rows(track), id: \.0) { row in
                     HStack {
                         Text(row.0)
                             .foregroundStyle(.secondary)
@@ -193,7 +193,8 @@ struct TrackDetailView: View {
     private var pointsMissing: Bool { TracksController.pointsMissing(track) }
     private var hasPhoto: Bool { track.media.contains { $0.kind == "photo" } }
 
-    private var rows: [(String, String)] {
+    /// What a tour shows while its points are still at the server: only what the summary has.
+    private var summaryRows: [(String, String)] {
         let summary = track.summary
         var rows = [
             ("Aktivität", Activity.name(summary.activity)),
