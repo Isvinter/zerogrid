@@ -1,0 +1,130 @@
+# Ergebnis des Gerätetests: Nachrichten, Meilenstein 5 (Weckruf über Apple)
+
+Stand: 2026-12-16 · Branch `feature/messages-wakeup`, geprüft ab `1eb5e45` · Übergabe
+`docs/superpowers/plans/2026-12-15-uebergabe-weckruf.md`
+
+Getestet auf dem Mac (Xcode 27.2, Simulator iPhone 17 mit iOS 27.2, iPhone 13 Pro Max).
+
+**Zusammenfassung:** Der unter Linux geschriebene Swift-Code baute samt der neuen Erweiterung
+`ZeroGridTrailWake` für das iPhone beim ersten Versuch, mit Signatur. Einen einzigen
+Übersetzungsfehler gab es, und nur in einem Test (siehe „Korrekturen“). Danach liefen alle Tests im
+ersten Lauf grün.
+
+## Build und Tests am Mac
+
+| Prüfung | Ergebnis |
+|---|---|
+| `apps/trail/scripts/build-core.sh` | Bestanden. `pushServer`, `pushRegister`, `pushUnregister`, `pushWanted`, `pushSetWanted` stehen in `outdoor_core.swift`. |
+| `xcodegen generate` | Ändert nichts: `Info.plist` der Erweiterung und beide `.entitlements` bleiben wie unter Linux geschrieben. |
+| Signatur (`xcodebuild … -allowProvisioningUpdates build` für das iPhone) | Bestanden, ohne Fehler. Trail: `aps-environment` = `development`, `keychain-access-groups` = `<team>.de.zeibig.zerogrid.trail.shared`. `ZeroGridTrailWake.appex` liegt unter `PlugIns`, mit derselben Gruppe im Schlüsselbund. |
+| Warnungen | Neu nur drei in `Wake/AppDelegate.swift`: Zeile 2 (`@preconcurrency` für `UserNotifications` vorgeschlagen), Zeilen 155 und 165 (`UNUserNotificationCenter` ist nicht `Sendable`, im Rückruf von `getDeliveredNotifications`). Nur notiert; Trail baut im Modus Swift 5. Die übrigen Warnungen sind die bekannten von `main`. |
+| `WakePreviewTests`, `WakeControllerTests`, `WakeNoticesTests`, `WakeTidyTests`, `OpenPagesTests` | 11 + 28 + 9 + 2 + 19 = 69 bestanden (nach der Korrektur). |
+| `AttachmentRulesTests`, `AttachmentTextsTests`, `MessageTextsTests`, `LiveTextsTests` | 40 + 14 + 15 + 12 = 81 bestanden. |
+| `MessagesUITests`, `AttachmentsUITests`, `LiveUITests`, `SettingsUITests` | 3 + 13 + 8 + 4 = 28 bestanden, im ersten Lauf. |
+| Unit-Tests (`ZeroGridTrailTests`) | 625 von 625 bestanden. |
+| Alle UI-Tests (`ZeroGridTrailUITests`) | 146 ausgeführt, 0 gescheitert, im ersten Lauf (etwa 1 h 38). Auch `MapModeUITests.testChooseSectionOnMap` und `RecordingUITests.testSwitchActivityInBar` wackelten diesmal nicht. |
+
+Keine Stelle aus „Worauf der erste Build am ehesten stößt“ brauchte eine Änderung: weder
+`assumeIsolated` noch `nonisolated(unsafe)` an `TapHold`, kein zu großer Körper.
+
+## Korrekturen
+
+1. `apps/trail/ZeroGridTrailTests/WakeNoticesTests.swift:83` (`WakeTidyTests.chat`): `error: missing
+   argument for parameter 'lastAttachment' in call`. Der Initialisierer ohne `lastAttachment` steht
+   als `private extension ChatInfo` in `MessagesControllerTests.swift` und gilt nur dort. Geändert:
+   `lastAttachment: nil` ergänzt. Commit `1ff5388`.
+
+## Server
+
+- Vor (a): `GET /api/v1/status` meldet `"live":true`, aber noch kein `wake`.
+- Schlüsselprobe nach (c) Schritt 4:
+
+## Prüfliste am Gerät
+
+Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Base** mit `alex`.
+
+### Einschalten
+
+1. **Frage beim ersten Öffnen (Simulator).**
+   - Ergebnis:
+2. **Erstes Öffnen auf dem iPhone.**
+   - Ergebnis:
+3. **Schalter einschalten, ohne dass iOS je gefragt wurde (Simulator).**
+   - Ergebnis:
+
+### Ankommen
+
+4. **Mobilfunk, gesperrt.**
+   - Ergebnis:
+5. **App weggewischt.**
+   - Ergebnis:
+6. **Heim-WLAN.**
+   - Ergebnis:
+7. **Tunnel aus.**
+   - Ergebnis:
+8. **Nach einem Neustart, vor dem ersten Entsperren.**
+   - Ergebnis:
+9. **Anhänge ohne Text.**
+   - Ergebnis:
+10. **Live-Standort.**
+   - Ergebnis:
+
+### Antippen
+
+11. **Trail offen im Hintergrund.**
+   - Ergebnis:
+12. **Trail ruhend.**
+   - Ergebnis:
+13. **Trail geschlossen.**
+   - Ergebnis:
+14. **Statistik, Packliste, Ausrüstung offen.**
+   - Ergebnis:
+15. **Kamera in einem anderen Gespräch.**
+   - Ergebnis:
+16. **Kamera über der Karte.**
+   - Ergebnis:
+17. **Laufende Sprachnotiz.**
+   - Ergebnis:
+18. **Rückfrage zum Löschen offen.**
+   - Ergebnis:
+
+### Trail vorn
+
+19. **Karte vorn.**
+   - Ergebnis:
+20. **Gespräch vorn.**
+   - Ergebnis:
+21. **Andere Seiten vorn.**
+   - Ergebnis:
+
+### Aufräumen
+
+22. **In Base gelesen.**
+   - Ergebnis:
+23. **„Neue Nachricht“ verschwindet.**
+   - Ergebnis:
+
+### Schalter und Konto
+
+24. **Schalter aus und an.**
+   - Ergebnis:
+25. **Abgelehnt in den iOS-Einstellungen.**
+   - Ergebnis:
+26. **Abmelden ohne Netz, danach schreiben (nur Simulator, `kim`).**
+   - Ergebnis:
+27. **Gesperrtes Konto (das Testkonto `kim`, nie dein eigenes).**
+   - Ergebnis:
+
+### Neben anderem
+
+28. **Führung wie bisher.**
+   - Ergebnis:
+29. **Senden bleibt schnell, wenn der Server Apple nicht erreicht.**
+   - Ergebnis:
+
+### Antippen über zwei besondere Seiten
+
+30. **„Live-Standort senden“ aus der Leiste offen.**
+   - Ergebnis:
+31. **GPX teilen offen.**
+   - Ergebnis:
