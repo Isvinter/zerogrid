@@ -15,8 +15,11 @@ final class PackUITests: XCTestCase {
         app.waitForStatus("map rendered") { $0.rendered }
 
         app.openTab("pack")
-        XCTAssertTrue(app.staticTexts["pack-lists-empty"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["pack-intro"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["pack-intro"].waitForExistence(timeout: 10))
+        app.buttons["pack-open-lists"].tap()
+        XCTAssertTrue(app.staticTexts["pack-lists-empty"].waitForExistence(timeout: 5))
+        app.buttons["pack-lists-done"].tap()
+        XCTAssertTrue(app.buttons["pack-lists-done"].waitForNonExistence(timeout: 5))
 
         app.buttons["pack-open-modules"].tap()
         let add = app.buttons["module-add"]
@@ -104,6 +107,8 @@ final class PackUITests: XCTestCase {
         XCTAssertTrue(module.label.contains("ohne: Pumpe"), module.label)
         app.buttons["modules-done"].tap()
         XCTAssertTrue(app.buttons["modules-done"].waitForNonExistence(timeout: 5))
+        // The tab counts it.
+        app.waitForLabel(app.buttons["pack-open-modules"], containing: "1")
 
         // A route, planned and saved as in the tests of the routes.
         app.lowerSheet()
@@ -206,15 +211,27 @@ final class PackUITests: XCTestCase {
         app.buttons["pack-done"].tap()
         XCTAssertTrue(app.buttons["pack-done"].waitForNonExistence(timeout: 5))
         app.openTab("pack")
+        let openLists = app.buttons["pack-open-lists"]
+        XCTAssertTrue(openLists.waitForExistence(timeout: 5))
+        app.waitForLabel(openLists, containing: "1")
+        openLists.tap()
         let summary = app.buttons["pack-list-1"]
         XCTAssertTrue(summary.waitForExistence(timeout: 5))
         app.waitForLabel(summary, containing: "0 von 3")
 
-        // Ticked from the tab's row, then removed: the tab has no list again.
+        // Ticked from the row on the page, then closed: back on "Packlisten".
         summary.tap()
         XCTAssertTrue(app.buttons["pack-done"].waitForExistence(timeout: 5))
         app.packItem("Helm").tap()
         app.waitForLabel(progress, "1 von 3 gepackt")
+        app.buttons["pack-done"].tap()
+        XCTAssertTrue(app.buttons["pack-done"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["pack-lists-done"].waitForExistence(timeout: 5))
+        app.waitForLabel(summary, containing: "1 von 3")
+
+        // Removed: the page has no list again.
+        summary.tap()
+        XCTAssertTrue(app.buttons["pack-done"].waitForExistence(timeout: 5))
         let delete = app.buttons["pack-delete"]
         app.revealInSheet(delete)
         delete.tap()
@@ -227,6 +244,8 @@ final class PackUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["pack-empty"].waitForExistence(timeout: 5))
         app.buttons["pack-done"].tap()
         XCTAssertTrue(app.staticTexts["pack-lists-empty"].waitForExistence(timeout: 5))
+        app.buttons["pack-lists-done"].tap()
+        XCTAssertTrue(app.buttons["pack-lists-done"].waitForNonExistence(timeout: 5))
     }
 }
 

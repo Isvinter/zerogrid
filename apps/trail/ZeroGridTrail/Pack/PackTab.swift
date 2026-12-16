@@ -4,21 +4,21 @@ import SwiftUI
 enum PackPage: String, Identifiable {
     /// The packing list of the route opened in `PackController`.
     case list
+    /// The stored packing lists with how far each is packed; a list opens from there.
+    case lists
     case gear
     case modules
 
     var id: String { rawValue }
 }
 
-/// "Packen": the stored packing lists with how far each is packed, and the
-/// ways to the gear and the modules. A list opens from its row here or from
-/// "Packliste" at a route in the tab "Routen".
+/// "Packen": the ways to the packing lists, the gear and the modules, each with
+/// its number. A list opens from the page "Packlisten" or from "Packliste" at a
+/// route in the tab "Routen".
 struct PackTab: View {
     @ObservedObject var pack: PackController
-    /// Opens the gear or the modules.
+    /// Opens the packing lists, the gear or the modules.
     let show: (PackPage) -> Void
-    /// Opens the packing list of a route (id, name).
-    let openList: (_ route: String, _ name: String) -> Void
 
     var body: some View {
         List {
@@ -31,29 +31,13 @@ struct PackTab: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("pack-intro")
             }
-            Section(PackTexts.tabLists) {
-                if pack.lists.isEmpty {
-                    if pack.overview == nil && pack.loading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Text(PackTexts.listsEmpty)
-                            .font(.callout)
-                            .foregroundStyle(ZG.Color.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("pack-lists-empty")
-                    }
-                }
-                ForEach(Array(pack.lists.enumerated()), id: \.element.routeId) { index, summary in
-                    Button {
-                        openList(summary.routeId, summary.routeName)
-                    } label: {
-                        entry(summary.routeName, value: PackTexts.shortProgress(packed: summary.packed, total: summary.total))
-                    }
-                    .accessibilityIdentifier("pack-list-\(index + 1)")
-                }
-            }
             Section {
+                Button {
+                    show(.lists)
+                } label: {
+                    entry(PackTexts.tabLists, value: pack.overview == nil ? "" : String(pack.lists.count))
+                }
+                .accessibilityIdentifier("pack-open-lists")
                 Button {
                     show(.gear)
                 } label: {
@@ -63,7 +47,7 @@ struct PackTab: View {
                 Button {
                     show(.modules)
                 } label: {
-                    entry(PackTexts.modulesTitle, value: "")
+                    entry(PackTexts.modulesTitle, value: pack.overview.map { String($0.modules.count) } ?? "")
                 }
                 .accessibilityIdentifier("pack-open-modules")
             }
@@ -124,15 +108,22 @@ struct PackMessageLine: View {
 }
 
 /// Presents the packing pages over the sheet, all from this one place: the
-/// list opened from "Routen" and from "Packen" is the same page. The page of a
+/// list opened from "Routen" and from "Packlisten" is the same page. The page of a
 /// list closes when the controller closes it (route gone, other account);
-/// only a route gone is told, once, after the page went.
+/// only a route gone is told, once, after the page went. A list opened from
+/// "Packlisten" leads back there when the user closes it.
 struct PackPresenter: ViewModifier {
     @ObservedObject var pack: PackController
     @Binding var page: PackPage?
     /// Why the controller closed the page of the list, until it went.
     @State private var closedBy: PackClosed?
     @State private var routeGone = false
+    /// The page shown last, which `dismissed` cannot ask the sheet for.
+    @State private var shown: PackPage?
+    /// The list is opened from the page "Packlisten", which has to go first.
+    @State private var fromLists = false
+    /// The page to show as soon as the one before went.
+    @State private var next: PackPage?
 
     func body(content: Content) -> some View {
         content
@@ -140,9 +131,13 @@ struct PackPresenter: ViewModifier {
                 // They only show: a tick is kept at once, editing and adding are pages of their own.
                 switch shown {
                 case .list: PackListPage(pack: pack).openPage(.look)
+                case .lists: PackListsPage(pack: pack, openList: openFromLists).openPage(.look)
                 case .gear: GearPage(pack: pack).openPage(.look)
                 case .modules: ModulesPage(pack: pack).openPage(.look)
                 }
+            }
+            .onChange(of: page) { now in
+                if let now { shown = now }
             }
             .onChange(of: pack.closed) { reason in
                 guard let reason, page == .list else { return }
@@ -154,14 +149,38 @@ struct PackPresenter: ViewModifier {
             }
     }
 
+    /// A list of the page "Packlisten" opens: that page goes, then the list comes.
+    private func openFromLists(_ route: String, _ name: String) {
+        pack.open(route: route, name: name)
+        fromLists = true
+        next = .list
+        page = nil
+    }
+
     /// A page went. The list's session ends here also when the user closed it;
-    /// the tab then shows its new state. A list opened again before this ran
+    /// the tab shows its new state. A list opened again before this ran
     /// keeps its new session.
     private func dismissed() {
+        if let opening = next {
+            next = nil
+            page = opening
+            return
+        }
         let reason = closedBy
         closedBy = nil
+        let closing = shown
+        let back = closing.flatMap { PackPresenter.after(closing: $0, fromLists: fromLists, reason: reason) }
+        if closing == .list { fromLists = false }
         if page != .list, reason != nil || pack.openRoute != nil { pack.closeList() }
         if reason == .routeGone { routeGone = true }
+        if page == nil { page = back }
+    }
+
+    /// The page to show after `closing` went: "Packlisten" after a list that came from
+    /// there and was closed by the user; nothing after a list that closed by itself
+    /// (route gone, other account), one opened at a route, or any other page.
+    static func after(closing: PackPage, fromLists: Bool, reason: PackClosed?) -> PackPage? {
+        closing == .list && fromLists && reason == nil ? .lists : nil
     }
 }
 

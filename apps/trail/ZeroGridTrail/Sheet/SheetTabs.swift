@@ -18,9 +18,9 @@ struct SheetTabs: View {
     let showStatistics: () -> Void
     /// Not observed here: the tab "Packen" observes it.
     let pack: PackController
-    /// Opens a page of the packing pages: the gear or the modules.
+    /// Opens a page of the packing pages: the lists, the gear or the modules.
     let showPack: (PackPage) -> Void
-    /// Opens the packing list of a route (id, name).
+    /// Opens the packing list of a route (id, name), from "Routen".
     let openPackList: (_ route: String, _ name: String) -> Void
 
     var body: some View {
@@ -40,7 +40,7 @@ struct SheetTabs: View {
                 case .maps:
                     MapsTab(regions: regions, sheet: sheet)
                 case .pack:
-                    PackTab(pack: pack, show: showPack, openList: openPackList)
+                    PackTab(pack: pack, show: showPack)
                 case .settings:
                     // Its own stack, which scrolls its pages itself.
                     SettingsScreen(
