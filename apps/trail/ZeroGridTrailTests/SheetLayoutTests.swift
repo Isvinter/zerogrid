@@ -4,11 +4,22 @@ import XCTest
 
 @MainActor
 final class SheetLayoutTests: XCTestCase {
+    /// "Route" is always there, also during a recording without a route: its sliders of the map.
     func testHalfPages() {
-        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: false, hasRoute: true), [.route])
-        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false, hasRoute: false), [.trip])
-        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false, hasRoute: true), [.trip, .route])
-        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: true, hasRoute: true), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: false), [.route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: true), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: true), [.trip, .route])
+    }
+
+    /// Below the top step the summary; at the top the guidance while it runs, else nothing.
+    func testTop() {
+        XCTAssertEqual(SheetLayout.top(step: .collapsed, guiding: false), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .collapsed, guiding: true), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .half, guiding: false), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .half, guiding: true), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .full, guiding: false), SheetTop.none)
+        XCTAssertEqual(SheetLayout.top(step: .full, guiding: true), .guide)
     }
 
     func testHalfPageFallsBackToTheFirst() {

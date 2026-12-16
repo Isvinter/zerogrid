@@ -1,16 +1,20 @@
 import SwiftUI
 
-/// "Route" at the half step: the settings of the profile (closed under "Wegewahl"), the
-/// elevation profile, the legend, the figures, the stages and saving.
+/// "Route" at the half step: the sliders of the map, the settings of the profile (closed under
+/// "Wegewahl"), the elevation profile, the legend, the figures, the stages and saving.
 struct RoutePanel: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var presets: RoutePresets
+    /// Not observed: `LookSliders` observes it, so that the page does not redraw with every fix.
+    let map: MapController
     @Environment(\.colorScheme) private var colorScheme
     /// Closed each time the page opens.
     @State private var optionsOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // Also without a route: "Relief" and "Hangneigung" are wanted on the way, too.
+            LookSliders(controller: map)
             if let notice = plan.notice {
                 Text(notice)
                     .font(.footnote)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Kartendarstellung": Sommer or Winter, Hell or Dunkel; the slope shading
+/// "Darstellung": Sommer or Winter, Hell or Dunkel; below, the slope shading
 /// with Winter, the relief with Dunkel. Hell and Dunkel stay a choice by hand.
 struct MapLookPage: View {
     @ObservedObject var controller: MapController
@@ -14,34 +14,18 @@ struct MapLookPage: View {
                         get: { controller.base },
                         set: { base in if base != controller.base { controller.show(base) } }),
                     identifier: { $0 == .summer ? "base-summer" : "base-winter" })
-                if controller.base == .winter {
-                    HStack {
-                        Text("Hangneigung")
-                            .font(.callout)
-                        Slider(value: $controller.slopeOpacity, in: 0...1)
-                            .accessibilityIdentifier("slope-opacity")
-                            .accessibilityLabel("Hangneigung")
-                    }
-                }
             }
             Section {
                 SegmentedBar(
                     [(false, "Hell"), (true, "Dunkel")],
                     selection: Binding(get: { controller.dark }, set: { controller.setDark($0) }),
                     identifier: { $0 ? "look-dark" : "look-light" })
-                if controller.dark {
-                    HStack {
-                        Text("Relief")
-                            .font(.callout)
-                        Slider(value: $controller.reliefStrength, in: 0...1)
-                            .accessibilityIdentifier("relief-strength")
-                            .accessibilityLabel("Relief")
-                    }
-                }
+                // The same sliders as on the page "Route" of the half step.
+                LookSliders(controller: controller)
             }
         }
         .listStyle(.plain)
-        .navigationTitle("Kartendarstellung")
+        .navigationTitle("Darstellung")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -70,7 +70,7 @@ extension XCUIApplication {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
-    /// Taps `id` (`base-winter`, `look-dark`, …) on the page "Kartendarstellung", opening it
+    /// Taps `id` (`base-winter`, `look-dark`, …) on the page "Darstellung", opening it
     /// first if needed, and lowers the sheet, so that the map shows.
     func tapMapLook(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = buttons[id]

@@ -9,19 +9,22 @@ final class GuideUITests: XCTestCase {
     }
 
     /// Needs routing data: the package of `isarwinkel-achensee` (`scripts/test.sh` names it).
-    private func launch(replay: String = "isarwinkel-deviation") throws -> XCUIApplication {
+    private func launch(
+        replay: String = "isarwinkel-deviation", route: String? = nil, arguments: [String] = []
+    ) throws -> XCUIApplication {
         guard let package = ProcessInfo.processInfo.environment["ISARWINKEL_PACKAGE"], !package.isEmpty else {
             throw XCTSkip("ISARWINKEL_PACKAGE is not set")
         }
         let app = XCUIApplication()
         app.launchArguments = [
-            "-selftest", "-resetData", "-importFixture", package, "-route", route,
+            "-selftest", "-resetData", "-importFixture", package, "-route", route ?? self.route,
             "-startCenter", "47.6803,11.5741", "-startZoom", "14",
         ]
         let bundle = Bundle(for: GuideUITests.self)
         if let track = bundle.url(forResource: replay, withExtension: "gpx", subdirectory: "replay") {
             app.launchArguments += ["-replayGPX", track.path]
         }
+        app.launchArguments += arguments
         app.launch()
         app.waitForStatus("route planned", timeout: 90) {
             $0.rendered && $0.int("waypoints") == 2 && $0.int("planning") == 0 && $0.int("distance_m") > 0
@@ -58,6 +61,51 @@ final class GuideUITests: XCTestCase {
         app.buttons["guide-stop"].tap()
         XCTAssertTrue(app.otherElements["guide-bar"].waitForNonExistence(timeout: 5))
         app.waitForStatus("guidance off") { $0.values["guide"] == "off" }
+    }
+
+    /// Drawn all the way up, the sheet shows the guidance in place of the summary and the
+    /// controls, without "Position folgen": the map is covered. Ended there, the bar goes.
+    func testGuideBarInTheRaisedSheet() throws {
+        let app = try launch()
+        app.buttons["guide-toggle"].tap()
+        XCTAssertTrue(app.otherElements["guide-bar"].waitForExistence(timeout: 10))
+        app.swipeLeft()
+        app.waitForStatus("not following") { $0.int("following") == 0 }
+        XCTAssertTrue(app.buttons["guide-follow"].exists)
+
+        app.raiseSheet(to: .full)
+        XCTAssertTrue(app.otherElements["guide-bar"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.otherElements.matching(identifier: "guide-bar").count, 1, "only the one in the sheet")
+        XCTAssertFalse(app.buttons["guide-follow"].exists)
+        XCTAssertFalse(app.buttons["plan-profile"].exists)
+        XCTAssertFalse(app.buttons["guide-toggle"].exists)
+        XCTAssertTrue(app.buttons["tab-routes"].exists)
+
+        app.buttons["guide-stop"].tap()
+        XCTAssertTrue(app.otherElements["guide-bar"].waitForNonExistence(timeout: 5))
+        app.waitForStatus("guidance off") { $0.values["guide"] == "off" }
+        XCTAssertEqual(app.sheetMarker.value as? String, "full")
+        XCTAssertFalse(app.staticTexts["guide-arrived"].exists, "ended by hand, nothing arrived")
+    }
+
+    /// Arriving while the sheet stands at the top: "Ziel erreicht" shows there, once, and goes
+    /// again without leaving an empty bar. The route ends where the walk of `isarwinkel-turn` ends.
+    func testArrivalInTheRaisedSheet() throws {
+        let app = try launch(
+            replay: "isarwinkel-turn", route: "47.6803,11.5741;47.682455,11.572833",
+            arguments: ["-replaySpeed", "4"])
+        app.buttons["guide-toggle"].tap()
+        XCTAssertTrue(app.otherElements["guide-bar"].waitForExistence(timeout: 10))
+        app.raiseSheet(to: .full)
+
+        let arrived = app.staticTexts["guide-arrived"]
+        XCTAssertTrue(arrived.waitForExistence(timeout: 90))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "guide-arrived").count, 1)
+        XCTAssertFalse(app.otherElements["guide-bar"].exists)
+        app.waitForStatus("guidance ended on arrival") { $0.values["guide"] == "off" }
+        XCTAssertTrue(arrived.waitForNonExistence(timeout: 15))
+        XCTAssertFalse(app.otherElements["guide-bar"].exists)
+        XCTAssertEqual(app.sheetMarker.value as? String, "full")
     }
 
     /// A walk along the route through its first turn, a left one: the field

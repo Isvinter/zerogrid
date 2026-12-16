@@ -132,14 +132,14 @@ struct OpenConnectionsButton: View {
 // Each row observes what it shows by itself, so that the overview does not
 // redraw with every fix of the GPS or every second of a trip.
 
-/// "Kartendarstellung": "Sommer · Hell".
+/// "Darstellung": "Sommer · Hell".
 private struct MapLookRow: View {
     @ObservedObject var map: MapController
 
     var body: some View {
         NavigationLink(value: SettingsPage.mapLook) {
             SettingsRow(
-                symbol: "map", title: "Kartendarstellung",
+                symbol: "map", title: "Darstellung",
                 value: "\(map.base == .winter ? "Winter" : "Sommer") · \(map.dark ? "Dunkel" : "Hell")")
         }
         .accessibilityIdentifier("settings-mapLook")

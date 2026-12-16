@@ -32,6 +32,10 @@ enum HalfPage: String {
     }
 }
 
+/// What stands above the content of the sheet: below the top step the summary with the
+/// controls; at the top step the guidance while it runs, else nothing.
+enum SheetTop { case summary, guide, none }
+
 /// What sits on the map besides the sheet.
 struct MapChrome: Equatable {
     /// The switch "Wegpunkte setzen".
@@ -47,11 +51,17 @@ struct MapChrome: Equatable {
 enum SheetLayout {
     static let collapsedHeight: CGFloat = 132
 
-    /// The pages of the half step: the trip while a recording or the guidance
-    /// runs, the route as far as there is one.
-    static func halfPages(recording: Bool, guiding: Bool, hasRoute: Bool) -> [HalfPage] {
-        if recording || guiding { return hasRoute ? [.trip, .route] : [.trip] }
-        return [.route]
+    /// The pages of the half step: the trip while a recording or the guidance runs, and always
+    /// the route, whose page also holds the sliders of the map.
+    static func halfPages(recording: Bool, guiding: Bool) -> [HalfPage] {
+        recording || guiding ? [.trip, .route] : [.route]
+    }
+
+    /// The top step leaves its room to the tabs; only the guidance stays, since the map is covered.
+    /// `guiding` also holds while "Ziel erreicht" shows.
+    static func top(step: SheetStep, guiding: Bool) -> SheetTop {
+        guard step == .full else { return .summary }
+        return guiding ? .guide : .none
     }
 
     /// `wanted` if it is there, else the first page.

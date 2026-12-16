@@ -36,11 +36,12 @@ final class SettingsUITests: XCTestCase {
         XCTAssertEqual(app.sheetMarker.value as? String, "full")
     }
 
-    /// "Winter" and "Dunkel" on "Kartendarstellung" change the map; Dunkel stays after a restart.
+    /// "Winter" and "Dunkel" on "Darstellung" change the map; Dunkel stays after a restart.
     func testMapLookAppliesToTheMap() {
         let app = XCUIApplication.selftest(withMini: true)
         app.waitForStatus("map rendered") { $0.rendered }
         app.openSettingsPage("mapLook")
+        XCTAssertTrue(app.navigationBars["Darstellung"].waitForExistence(timeout: 5))
         app.buttons["base-winter"].tap()
         app.buttons["look-dark"].tap()
         XCTAssertTrue(app.sliders["slope-opacity"].waitForExistence(timeout: 5))

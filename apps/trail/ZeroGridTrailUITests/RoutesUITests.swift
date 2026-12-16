@@ -178,8 +178,8 @@ final class RoutesUITests: XCTestCase {
         XCTAssertTrue(load.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["route-rename-1"].exists)
         XCTAssertTrue(app.buttons["route-delete-1"].exists)
-        XCTAssertEqual(totals.label, empty, "a tap on the row loads nothing")
-        XCTAssertEqual(app.mapStatus.int("waypoints"), 0)
+        // The top step has no totals; the status tells that nothing was loaded.
+        XCTAssertEqual(app.mapStatus.int("waypoints"), 0, "a tap on the row loads nothing")
         XCTAssertEqual(app.sheetMarker.value as? String, "full")
 
         load.tap()

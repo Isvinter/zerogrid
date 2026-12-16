@@ -81,10 +81,13 @@ struct MapScreen: View {
                         sendTo: { what in sheet.sendTo = what })
                 }
                 LocationBlockedNotice(location: controller.location)
-                if let turn = guide.info?.turn {
-                    TurnBanner(info: turn)
+                // At the top step they stand in the sheet, which covers the map.
+                if sheet.step != .full {
+                    if let turn = guide.info?.turn {
+                        TurnBanner(info: turn)
+                    }
+                    GuideBar(guide: guide)
                 }
-                GuideBar(guide: guide)
                 if let message = guide.message {
                     Notice(text: message, warning: true)
                         .onTapGesture { guide.message = nil }
