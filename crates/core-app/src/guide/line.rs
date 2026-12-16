@@ -3,9 +3,10 @@
 
 use core_routing::turns::{TURN_REACH_M, angle_at, kind_for_angle};
 use core_routing::{LatLon, Profile, TurnKind};
+use core_track::elevation_gain;
 use core_track::geo::haversine_m;
 
-use crate::plan::{LegSpec, RoutePlan};
+use crate::plan::{ELE_SMOOTH_M, ELE_THRESHOLD_M, LegSpec, RoutePlan};
 
 /// How the line of a leg came about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,9 @@ pub struct LegSpan {
     pub kind: LegKind,
     pub spec: LegSpec,
     pub time_s: Option<f64>,
+    /// Ascent of the leg as planned. A leg that failed counts 0, as in the
+    /// totals of the plan; `None` for a leg without elevation.
+    pub ascent_m: Option<f64>,
 }
 
 /// A position placed on the line.
@@ -67,6 +71,8 @@ pub struct RouteLine {
     /// Leg of the segment from point `i` to point `i + 1`.
     segment_leg: Vec<usize>,
     pub legs: Vec<LegSpan>,
+    /// Elevation samples of each leg, by distance along the line.
+    leg_ele: Vec<Vec<(f64, Option<f64>)>>,
     /// Distance from the start to each waypoint.
     pub waypoint_m: Vec<f64>,
     /// Distance from the start to each stage end.
@@ -81,6 +87,26 @@ pub struct RouteLine {
 
 /// Metres per degree of latitude on the mean Earth sphere.
 const M_PER_DEG: f64 = core_track::geo::EARTH_RADIUS_M * std::f64::consts::PI / 180.0;
+
+/// The elevation samples of leg `index` of `plan`, moved from the distances
+/// of the plan to the span `from_m..to_m` of the leg in the line.
+fn leg_samples(plan: &RoutePlan, index: usize, from_m: f64, to_m: f64) -> Vec<(f64, Option<f64>)> {
+    let own = || plan.elevation.iter().filter(|p| p.leg == index);
+    let (Some(first), Some(last)) = (own().next(), own().next_back()) else {
+        return Vec::new();
+    };
+    let sampled_m = last.distance_m - first.distance_m;
+    own()
+        .map(|p| {
+            let t = if sampled_m > 0.0 {
+                (p.distance_m - first.distance_m) / sampled_m
+            } else {
+                0.0
+            };
+            (from_m + t * (to_m - from_m), p.ele.map(f64::from))
+        })
+        .collect()
+}
 
 /// Offsets this close to the nearest one count as equally near in
 /// [`RouteLine::project_near`].
@@ -97,6 +123,7 @@ impl RouteLine {
             cum_m: Vec::new(),
             segment_leg: Vec::new(),
             legs: Vec::with_capacity(plan.legs.len()),
+            leg_ele: Vec::with_capacity(plan.legs.len()),
             waypoint_m: Vec::new(),
             stage_end_m: Vec::new(),
             length_m: 0.0,
@@ -150,7 +177,14 @@ impl RouteLine {
                     options: leg.options,
                 },
                 time_s: leg.time_s,
+                ascent_m: if leg.error.is_some() {
+                    Some(0.0)
+                } else {
+                    leg.ascent_m
+                },
             });
+            line.leg_ele
+                .push(leg_samples(plan, index, from_m, line.length_m));
         }
         if line.points.is_empty()
             && let Some(&first) = waypoints.first()
@@ -225,6 +259,47 @@ impl RouteLine {
         }
     }
 
+    /// Ascent still ahead from `from_m` along the line, with the planner's
+    /// method: the stored ascent of the legs after the current one plus the
+    /// gain over the rest of it. `None` if a leg ahead has no elevation.
+    #[must_use]
+    pub fn ascent_left_m(&self, from_m: f64) -> Option<f64> {
+        let Some(current) = self.legs.iter().position(|span| from_m < span.to_m) else {
+            return Some(0.0);
+        };
+        let mut left = 0.0;
+        for span in &self.legs[current + 1..] {
+            left += span.ascent_m?;
+        }
+        let span = &self.legs[current];
+        let whole = span.ascent_m?;
+        if from_m <= span.from_m {
+            return Some(left + whole);
+        }
+        let samples = &self.leg_ele[current];
+        let mut rest = Vec::with_capacity(samples.len() + 1);
+        let after = samples.partition_point(|&(d, _)| d <= from_m);
+        if let Some(&(next_m, next_ele)) = samples.get(after) {
+            // An interpolated sample at `from_m`, if one lies before it.
+            let start = match after.checked_sub(1).map(|i| samples[i]) {
+                Some((prev_m, Some(prev_ele))) if next_m > prev_m => {
+                    let t = (from_m - prev_m) / (next_m - prev_m);
+                    Some(prev_ele + t * (next_ele? - prev_ele))
+                }
+                _ => next_ele,
+            };
+            rest.push((from_m, start?));
+            for &(d, ele) in &samples[after..] {
+                rest.push((d, ele?));
+            }
+        }
+        if rest.len() < 2 {
+            return Some(left);
+        }
+        let (up, _) = elevation_gain(&rest, ELE_SMOOTH_M, ELE_THRESHOLD_M);
+        Some(left + up)
+    }
+
     /// Whether the line has no point at all (a plan without waypoints).
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -255,6 +330,7 @@ impl RouteLine {
             cum_m: Vec::with_capacity(points.len()),
             segment_leg: Vec::new(),
             legs: Vec::new(),
+            leg_ele: vec![Vec::new()],
             waypoint_m: Vec::new(),
             stage_end_m: Vec::new(),
             length_m: 0.0,
@@ -271,6 +347,7 @@ impl RouteLine {
             kind: LegKind::Routed,
             spec,
             time_s,
+            ascent_m: None,
         });
         line.waypoint_m = vec![0.0, line.length_m];
         line
@@ -424,6 +501,124 @@ mod tests {
     use super::*;
     use crate::guide::testing::*;
     use core_routing::Turn;
+
+    /// A plan of one leg per entry of `legs` going east from [`A`], each
+    /// `length_m` long, sampled every 25 m with elevation `ele(distance from
+    /// the start of the route)`; the leg's ascent is as the planner computes it.
+    fn climbing(lengths_m: &[f64], ele: impl Fn(f64) -> f32) -> RoutePlan {
+        let mut waypoints = vec![A];
+        let mut legs = Vec::new();
+        let mut elevation = Vec::new();
+        let mut start_m = 0.0;
+        for (index, &length_m) in lengths_m.iter().enumerate() {
+            let end = east(A, start_m + length_m);
+            let mut l = leg(Profile::Hike, vec![*waypoints.last().unwrap(), end]);
+            let steps = (length_m / 25.0).round() as usize;
+            let samples: Vec<(f64, f64)> = (0..=steps)
+                .map(|i| (25.0 * i as f64, f64::from(ele(start_m + 25.0 * i as f64))))
+                .collect();
+            l.ascent_m = Some(elevation_gain(&samples, ELE_SMOOTH_M, ELE_THRESHOLD_M).0);
+            elevation.extend((0..=steps).map(|i| crate::plan::RoutePoint {
+                distance_m: start_m + 25.0 * i as f64,
+                lat: A.lat,
+                lon: A.lon,
+                ele: Some(ele(start_m + 25.0 * i as f64)),
+                leg: index,
+            }));
+            legs.push(l);
+            waypoints.push(end);
+            start_m += length_m;
+        }
+        let mut plan = plan(waypoints, legs, Vec::new());
+        plan.elevation = elevation;
+        plan.total.ascent_m = Some(plan.legs.iter().filter_map(|l| l.ascent_m).sum());
+        plan
+    }
+
+    const A: LatLon = LatLon {
+        lat: 47.6,
+        lon: 11.7,
+    };
+
+    /// 100 m of climb over the first 1000 m, then down to 1000 m, up 60 m.
+    fn hill(d: f64) -> f32 {
+        if d <= 1000.0 {
+            (d / 10.0) as f32
+        } else if d <= 1500.0 {
+            100.0 - ((d - 1000.0) / 5.0) as f32
+        } else {
+            ((d - 1500.0) / 10.0) as f32
+        }
+    }
+
+    #[test]
+    fn ascent_left_is_the_total_at_the_start() {
+        let plan = climbing(&[1000.0, 1000.0], hill);
+        let line = RouteLine::from_plan(&plan);
+        let total = plan.total.ascent_m.unwrap();
+        assert!(total > 100.0);
+        assert_eq!(line.ascent_left_m(0.0), Some(total));
+        // At the start of the second leg only its own ascent is left.
+        assert_eq!(
+            line.ascent_left_m(line.legs[1].from_m),
+            plan.legs[1].ascent_m
+        );
+    }
+
+    #[test]
+    fn ascent_left_shrinks_to_zero() {
+        let plan = climbing(&[2500.0], |d| {
+            let up = (d / 25.0).min(40.0);
+            let down = ((d - 1000.0) / 25.0).max(0.0);
+            (up - down).max(0.0) as f32 * 2.5
+        });
+        let line = RouteLine::from_plan(&plan);
+        let mut last = line.ascent_left_m(0.0).unwrap();
+        assert!(last > 90.0, "{last}");
+        let mut at = 25.0;
+        while at <= line.length_m {
+            let left = line.ascent_left_m(at).unwrap();
+            assert!(left <= last + 1.0, "{left} after {last} at {at}");
+            if at >= 1100.0 {
+                assert!(left < 1.0, "{left} at {at}");
+            }
+            last = left;
+            at += 25.0;
+        }
+        assert_eq!(line.ascent_left_m(line.length_m), Some(0.0));
+    }
+
+    #[test]
+    fn ascent_left_needs_elevation() {
+        let mut plan = climbing(&[1000.0, 1000.0], hill);
+        plan.legs[1].ascent_m = None;
+        plan.elevation
+            .iter_mut()
+            .filter(|p| p.leg == 1)
+            .for_each(|p| {
+                p.ele = None;
+                p.distance_m += 0.0;
+            });
+        let line = RouteLine::from_plan(&plan);
+        assert_eq!(line.ascent_left_m(0.0), None);
+        assert_eq!(line.ascent_left_m(500.0), None);
+        // Past the leg without elevation nothing is missing.
+        assert_eq!(line.ascent_left_m(line.length_m), Some(0.0));
+    }
+
+    #[test]
+    fn ascent_left_treats_a_failed_leg_as_the_totals() {
+        let mut plan = climbing(&[1000.0], hill);
+        let b = plan.request.waypoints[1];
+        plan.request.waypoints.push(north(b, 1000.0));
+        plan.legs.push(failed_leg());
+        plan.request.legs.push(plan.request.legs[0]);
+        let line = RouteLine::from_plan(&plan);
+        let own = plan.legs[0].ascent_m.unwrap();
+        assert_eq!(line.ascent_left_m(0.0), Some(own));
+        assert_eq!(line.ascent_left_m(line.legs[1].from_m), Some(0.0));
+        assert_eq!(line.ascent_left_m(1500.0), Some(0.0));
+    }
 
     #[test]
     fn from_plan_places_waypoints_and_stage_ends() {

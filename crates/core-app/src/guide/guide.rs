@@ -153,6 +153,8 @@ pub struct GuideStatus {
     pub way_back: Option<WayBack>,
     pub to_stage_end: Option<Remaining>,
     pub to_destination: Remaining,
+    /// Ascent still ahead of the progress on the route, also while off it.
+    pub ascent_left_m: Option<f64>,
     /// The hint for the next turn, only while on the route.
     pub turn: Option<TurnHint>,
     /// Counts up with every hint told; Trail tells the user when it grows.
@@ -468,6 +470,7 @@ impl Guide {
             way_back: self.way_back.as_ref().map(|wb| wb.way.clone()),
             to_stage_end,
             to_destination,
+            ascent_left_m: self.line.ascent_left_m(self.along_m),
             turn: self
                 .turn
                 .clone()
@@ -790,6 +793,38 @@ mod tests {
                 (340.0, 45.0, 20.0),
             ],
         )
+    }
+
+    #[test]
+    fn off_route_ascent_counts_from_the_last_progress() {
+        let router = FakeRouter::default();
+        let mid = east(A, 1000.0);
+        let mut plan = plan(
+            vec![A, mid, east(A, 2000.0)],
+            vec![
+                leg(Profile::Hike, vec![A, mid]),
+                leg(Profile::Hike, vec![mid, east(A, 2000.0)]),
+            ],
+            Vec::new(),
+        );
+        plan.elevation = (0..=80)
+            .map(|i| crate::plan::RoutePoint {
+                distance_m: 25.0 * f64::from(i),
+                lat: A.lat,
+                lon: A.lon,
+                ele: Some((25.0 * f64::from(i)).min(1000.0) as f32 / 10.0),
+                leg: usize::from(i >= 40),
+            })
+            .collect();
+        plan.legs[0].ascent_m = Some(100.0);
+        plan.legs[1].ascent_m = Some(0.0);
+        let mut guide = Guide::new(RouteLine::from_plan(&plan), GuideParams::default());
+        let before = walk(&mut guide, &router, along(0.0, 300.0, 0.0));
+        let left = before.ascent_left_m.unwrap();
+        assert!((left - 70.0).abs() < 3.0, "{left}");
+        let off = deviate(&mut guide, &router);
+        assert_ne!(off.phase, GuidePhase::OnRoute);
+        assert_eq!(off.ascent_left_m, before.ascent_left_m);
     }
 
     #[test]

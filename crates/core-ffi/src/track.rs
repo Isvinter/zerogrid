@@ -100,6 +100,10 @@ pub struct TrackView {
     pub segments: Vec<Vec<LatLon>>,
     pub descent_m: Option<f64>,
     pub max_ele_m: Option<f64>,
+    /// Distance divided by time in motion; `None` without statistics or when 0.
+    pub avg_moving_speed_mps: Option<f64>,
+    /// The fastest speed; `None` without statistics or when 0.
+    pub max_speed_mps: Option<f64>,
     pub elapsed_s: f64,
     /// The sections, in the order of `segments`.
     pub sections: Vec<TrackSection>,
@@ -294,6 +298,8 @@ impl CoreApp {
                 .collect(),
             descent_m: stats.map(|s| s.descent_m),
             max_ele_m: stats.and_then(|s| s.max_ele_m),
+            avg_moving_speed_mps: stats.map(|s| s.avg_moving_speed_mps).filter(|&v| v > 0.0),
+            max_speed_mps: stats.map(|s| s.max_speed_mps).filter(|&v| v > 0.0),
             elapsed_s: stats.map_or(0.0, |s| s.total_time_s),
             sections: detail.sections.iter().map(TrackSection::from).collect(),
             media: detail.media.iter().map(media_item).collect(),

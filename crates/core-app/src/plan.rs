@@ -20,9 +20,9 @@ use crate::app::{App, Shared};
 const PROFILE_STEP_M: f64 = 25.0;
 /// Smoothing window for ascent and descent. Terrain models are smooth
 /// compared to GPS elevation, a short window is enough.
-const ELE_SMOOTH_M: f64 = 50.0;
+pub(crate) const ELE_SMOOTH_M: f64 = 50.0;
 /// Changes of direction smaller than this do not count as ascent or descent.
-const ELE_THRESHOLD_M: f64 = 3.0;
+pub(crate) const ELE_THRESHOLD_M: f64 = 3.0;
 /// A position older than this no longer says where the user is.
 pub const MAX_POSITION_AGE_S: f64 = 120.0;
 /// Format of [`RoutePlan`] as saved; plans without it are older.
