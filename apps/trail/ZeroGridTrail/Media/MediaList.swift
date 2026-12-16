@@ -41,7 +41,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
 /// The photos and notes of one section of a track, or of the whole tour
-/// (`section == nil`). With `editing` ("Abschnitte bearbeiten", this section
+/// (`section == nil`). With `editing` ("Wegpunkte setzen" off, this section
 /// chosen): add a note, put in pictures, change and delete. A photo whose
 /// file is not on this iPhone shows what became of it instead.
 struct MediaList: View {
@@ -125,7 +125,7 @@ struct MediaList: View {
     }
 }
 
-/// A note or a voice note: its text, playing, and in "Abschnitte bearbeiten"
+/// A note or a voice note: its text, playing, and with "Wegpunkte setzen" off
 /// changing, turning into text and deleting.
 private struct NoteRow: View {
     @ObservedObject var tracks: TracksController

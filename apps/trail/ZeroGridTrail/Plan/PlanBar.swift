@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The controls of the planning: the profile for the last and all new legs,
 /// the guidance, undo and clear, and starting a recording. What a tap on the
-/// map does, the switch on the map says.
+/// map does, the switch "Wegpunkte setzen" says.
 struct PlanBar: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var guide: GuideController
@@ -74,7 +74,7 @@ struct PlanBar: View {
     }
 
     /// Undo and clear change the waypoints of the route: off without any, also with a track
-    /// open. In "Abschnitte bearbeiten" they stay on for the legs of a route.
+    /// open. With "Wegpunkte setzen" off they stay on for the legs of a route.
     private var editsWaypoints: Bool {
         !plan.request.waypoints.isEmpty
     }

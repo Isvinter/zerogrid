@@ -192,8 +192,10 @@ final class LiveUITests: XCTestCase {
         XCTAssertFalse(app.buttons["point-send-to"].exists, "where somebody is is not sent on")
     }
 
+    /// Also with "Wegpunkte setzen" on.
     func testATapOnAPersonSetsNoWaypoint() {
         let app = launch()
+        app.setWaypointMode(true)
         app.openMessages()
         app.showKim()
         app.tapPerson()

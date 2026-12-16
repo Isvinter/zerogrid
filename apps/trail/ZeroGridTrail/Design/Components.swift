@@ -177,7 +177,7 @@ private struct ZGButtonBody: View {
     }
 }
 
-/// A row of segments of which one is chosen, like the switch of the map mode.
+/// A row of segments of which one is chosen.
 struct SegmentedBar<Value: Hashable>: View {
     let items: [(Value, String)]
     @Binding var selection: Value

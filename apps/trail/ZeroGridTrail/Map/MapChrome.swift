@@ -26,11 +26,14 @@ struct MediaRow: View {
     }
 }
 
-/// At the right above the sheet: the messages, the camera (without a recording) and the own
-/// position. The messages stand on top, clear of the row of the media during a recording.
+/// At the right above the sheet: "Wegpunkte setzen", the messages, the camera (without a
+/// recording) and the own position. The switch and the messages stand on top, clear of the row
+/// of the media during a recording.
 struct MapSideColumn: View {
     @ObservedObject var controller: MapController
     @ObservedObject var media: MediaController
+    /// Not observed: the switch observes it.
+    let plan: PlanController
     /// Not observed: the button observes it for its count.
     let messages: MessagesController
     let chrome: MapChrome
@@ -38,6 +41,9 @@ struct MapSideColumn: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: ZG.Space.s3) {
+            if chrome.waypointToggle {
+                WaypointToggle(plan: plan)
+            }
             if chrome.messages {
                 MessagesEntryButton(messages: messages, open: openMessages)
             }

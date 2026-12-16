@@ -103,6 +103,7 @@ final class GuideUITests: XCTestCase {
     func testFirstWaypointGuidesThere() throws {
         let app = try launchWithoutRoute()
         let card = app.otherElements["map-point"]
+        app.setWaypointMode(true)
 
         app.place(0.3, 0.45).tap()
         app.waitForStatus("first point") { $0.int("waypoints") == 1 }
@@ -126,6 +127,7 @@ final class GuideUITests: XCTestCase {
     /// The first point offers the way from the own position; afterwards taps add points.
     func testFirstPointOffersTheWayFromThePosition() throws {
         let app = try launchWithoutRoute()
+        app.setWaypointMode(true)
         locate(app)
         app.place(0.3, 0.45).tap()
         XCTAssertTrue(app.staticTexts["Von meinem Standort hierher?"].waitForExistence(timeout: 5))

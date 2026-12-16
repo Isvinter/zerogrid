@@ -80,6 +80,16 @@ extension XCUIApplication {
         lowerSheet(file: file, line: line)
     }
 
+    /// Turns "Wegpunkte setzen" on or off by the switch on the map, only if it is not so
+    /// already, and waits until the map has that mode. The switch must be on the screen.
+    func setWaypointMode(_ on: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let toggle = buttons["waypoint-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Wegpunkte setzen", file: file, line: line)
+        if toggle.value as? String != (on ? "an" : "aus") { toggle.tap() }
+        let mode = on ? "waypoints" : "sections"
+        waitForStatus("mode \(mode)", file: file, line: line) { $0.values["mode"] == mode }
+    }
+
     /// Opens the row of route `n` in the tab "Routen" and taps "Laden"; the sheet goes down.
     func loadRoute(_ n: Int, file: StaticString = #filePath, line: UInt = #line) {
         openTab("routes", file: file, line: line)

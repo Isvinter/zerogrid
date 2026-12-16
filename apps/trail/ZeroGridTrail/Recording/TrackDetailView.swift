@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One recorded track, while the map shows it: its numbers, its sections
 /// with their photos and notes, and renaming, sharing as GPX and deleting.
-/// Photos and notes are changed in "Abschnitte bearbeiten" only.
+/// Photos and notes are changed only while "Wegpunkte setzen" is off.
 struct TrackDetailView: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
@@ -223,7 +223,7 @@ struct DeleteTourAlert: ViewModifier {
 }
 
 /// One section of a track: its activity, its time and numbers. A tap chooses it
-/// (and switches to "Abschnitte bearbeiten"); there the activity is a menu, not for a rest.
+/// (and turns "Wegpunkte setzen" off); then the activity is a menu, not for a rest.
 private struct SectionRow: View {
     @ObservedObject var tracks: TracksController
     let section: TrackSection

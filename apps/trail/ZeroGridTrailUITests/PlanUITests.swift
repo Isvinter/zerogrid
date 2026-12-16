@@ -39,8 +39,9 @@ extension XCUIApplication {
         grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: distance)))
     }
 
-    /// Taps the places one after the other, in "Wegpunkte setzen" as after the start.
-    func setWaypoints(_ places: [(Double, Double)]) {
+    /// Turns "Wegpunkte setzen" on and taps the places one after the other.
+    func setWaypoints(_ places: [(Double, Double)], file: StaticString = #filePath, line: UInt = #line) {
+        setWaypointMode(true, file: file, line: line)
         for (x, y) in places {
             place(x, y).tap()
         }
@@ -77,13 +78,15 @@ final class PlanUITests: XCTestCase {
         XCTAssertEqual(status.int("failed_legs"), 0)
     }
 
-    /// "Wegpunkte setzen" after the start; "Abschnitte bearbeiten" sets nothing.
-    func testTapInSectionsModeSetsNothing() {
+    /// "Wegpunkte setzen" is off after the start: taps set nothing, and the hint says how to
+    /// begin. On, a tap sets a point.
+    func testTapsSetWaypointsOnlyWhileOn() {
         let app = XCUIApplication.planning()
-        XCTAssertEqual(app.mapStatus.values["mode"], "waypoints")
-        XCTAssertTrue(app.buttons["mode-waypoints"].isSelected)
+        XCTAssertEqual(app.mapStatus.values["mode"], "sections")
+        XCTAssertEqual(app.buttons["waypoint-toggle"].value as? String, "aus")
+        let totals = app.staticTexts["plan-totals"]
+        XCTAssertEqual(totals.label, "Halte den Finger auf die Karte oder schalte „Wegpunkte setzen“ ein.")
 
-        app.buttons["mode-sections"].tap()
         app.place(0.3, 0.38).tap()
         app.place(0.7, 0.45).tap()
 
@@ -91,9 +94,10 @@ final class PlanUITests: XCTestCase {
         let status = app.mapStatus
         XCTAssertEqual(status.int("waypoints"), 0)
         XCTAssertEqual(status.values["mode"], "sections")
-        XCTAssertTrue(app.staticTexts["plan-totals"].label.hasPrefix("Tippen auf eine Linie"))
 
-        app.buttons["mode-waypoints"].tap()
+        app.setWaypointMode(true)
+        XCTAssertEqual(app.buttons["waypoint-toggle"].value as? String, "an")
+        XCTAssertEqual(totals.label, "Tippen auf die Karte setzt einen Wegpunkt.")
         app.place(0.5, 0.6).tap()
         app.waitForPlan(waypoints: 1)
     }
@@ -216,7 +220,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
 
         app.place(firstLegMiddle.0, firstLegMiddle.1).tap()
         app.waitForStatus("leg 0 selected") { $0.values["selected_leg"] == "0" }
@@ -229,8 +233,8 @@ final class PlanUITests: XCTestCase {
         XCTAssertEqual(status.values["selected_leg"], "0")
     }
 
-    /// In "Wegpunkte setzen" a tap on the line sets a point, as anywhere else: a way back
-    /// may run on the same path. Switching back to it lets go of a chosen leg.
+    /// With "Wegpunkte setzen" on a tap on the line sets a point, as anywhere else: a way back
+    /// may run on the same path. Turning it on again lets go of a chosen leg.
     func testTapOnLegInWaypointsModeSetsPoint() {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
@@ -242,10 +246,10 @@ final class PlanUITests: XCTestCase {
         XCTAssertEqual(status.values["selected_leg"], "-")
 
         // The new point lies where the first tap was: choose the second leg.
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
         app.place(secondLegMiddle.0, secondLegMiddle.1).tap()
         app.waitForStatus("leg 1 selected") { $0.values["selected_leg"] == "1" }
-        app.buttons["mode-waypoints"].tap()
+        app.setWaypointMode(true)
         let picking = app.waitForStatus("waypoints mode") { $0.int("picking") == 1 }
         XCTAssertEqual(picking.values["selected_leg"], "-")
     }
@@ -255,7 +259,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
         app.place(firstLegMiddle.0, firstLegMiddle.1).tap()
         app.waitForStatus("leg 0 selected") { $0.values["selected_leg"] == "0" }
 
@@ -274,7 +278,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
 
         app.place(secondLegMiddle.0, secondLegMiddle.1).tap()
         app.waitForStatus("leg 1 selected") { $0.values["selected_leg"] == "1" }
@@ -295,7 +299,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         let before = app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
 
         app.place(firstLegMiddle.0, firstLegMiddle.1).doubleTap()
 
@@ -314,7 +318,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning(arguments: ["-failPlansAfter", "2"])
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
         app.place(firstLegMiddle.0, firstLegMiddle.1).tap()
         app.waitForStatus("leg 0 selected") { $0.values["selected_leg"] == "0" }
 
@@ -339,7 +343,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         let before = app.waitForPlan(waypoints: 3).int("distance_m")
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
 
         app.place(firstLegMiddle.0, firstLegMiddle.1).tap()
         let summary = app.staticTexts["leg-summary"]
@@ -360,7 +364,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
         // `mini` has no routing data: the hiking leg fails.
         app.chooseProfile("Wandern")
         app.waitForStatus("last leg dashed") { $0.int("planning") == 0 && $0.int("dashed") == 1 }
@@ -390,7 +394,7 @@ final class PlanUITests: XCTestCase {
         let app = XCUIApplication.planning()
         app.setWaypoints(Array(places.prefix(3)))
         app.waitForPlan(waypoints: 3)
-        app.buttons["mode-sections"].tap()
+        app.setWaypointMode(false)
         app.place(firstLegMiddle.0, firstLegMiddle.1).tap()
         XCTAssertTrue(app.buttons["leg-close"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["leg-close"].label, "Auswahl aufheben")
@@ -451,6 +455,7 @@ final class PlanUITests: XCTestCase {
     func testSheetShowsTotals() {
         let app = XCUIApplication.planning()
         let totals = app.staticTexts["plan-totals"]
+        app.setWaypointMode(true)
         XCTAssertEqual(totals.label, "Tippen auf die Karte setzt einen Wegpunkt.")
 
         app.setWaypoints(Array(places.prefix(3)))

@@ -34,7 +34,8 @@ enum HalfPage: String {
 
 /// What sits on the map besides the sheet.
 struct MapChrome: Equatable {
-    let modeSwitch: Bool
+    /// The switch "Wegpunkte setzen".
+    let waypointToggle: Bool
     let mediaRow: Bool
     let camera: Bool
     let locationButton: Bool
@@ -61,7 +62,7 @@ enum SheetLayout {
     static func chrome(step: SheetStep, searchOpen: Bool, recording: Bool, voiceRunning: Bool) -> MapChrome {
         let open = step != .full && !searchOpen
         return MapChrome(
-            modeSwitch: open,
+            waypointToggle: open,
             mediaRow: recording && (open || voiceRunning),
             camera: !recording && open,
             locationButton: step != .full,

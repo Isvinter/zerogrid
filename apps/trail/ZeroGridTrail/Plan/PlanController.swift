@@ -3,9 +3,10 @@ import Foundation
 
 /// What a tap on the map does.
 enum MapMode: String {
-    /// "Wegpunkte setzen": every tap sets a waypoint.
+    /// "Wegpunkte setzen" is on: every tap sets a waypoint, and waypoints can be dragged.
     case waypoints
-    /// "Abschnitte bearbeiten": a tap chooses a leg of the route or a section of a track.
+    /// The normal state, with the switch off: a tap chooses a leg of the route or a section
+    /// of a track, and sections can be changed.
     case sections
 }
 
@@ -115,18 +116,17 @@ final class PlanController: ObservableObject {
     /// of the last leg and of new legs.
     @Published private(set) var profile: String
     @Published private(set) var options: [String: Double] = [:]
-    /// What a tap on the map does; "Wegpunkte setzen" after every start of the app.
-    /// Changes only with the switch on the map.
-    @Published var mode = MapMode.waypoints {
+    /// What a tap on the map does; "Wegpunkte setzen" is off after every start of the app.
+    /// Changes with the switch on the map, and goes off when a section is chosen in a list.
+    @Published var mode = MapMode.sections {
         didSet {
             guard mode != oldValue else { return }
-            overlay.choosesLegs = mode == .sections
             if mode == .waypoints { selectLeg(nil) }
-            onModeChanged?(mode)
+            applyMode()
         }
     }
-    /// In "Wegpunkte setzen" a tap on the map sets a waypoint, also on the route's own
-    /// line or a track (a way back on the same path); legs are chosen in "Abschnitte bearbeiten".
+    /// With "Wegpunkte setzen" on a tap on the map sets a waypoint, also on the route's own
+    /// line or a track (a way back on the same path); with it off legs are chosen.
     var picking: Bool { mode == .waypoints }
     /// A computation is running.
     @Published private(set) var planning = false
@@ -199,8 +199,9 @@ final class PlanController: ObservableObject {
     var failPlansAfter: Int?
     /// A tap on the map, asked first: true if it was taken, e.g. by a search hit.
     var onMapTap: ((CLLocationCoordinate2D) -> Bool)?
-    /// A tap beside every line in "Abschnitte bearbeiten".
+    /// A tap beside every line while "Wegpunkte setzen" is off.
     var onFreeTap: (() -> Void)?
+    /// The mode changed, or `applyMode` told it.
     var onModeChanged: ((MapMode) -> Void)?
     /// A tap that set a waypoint; whether it was the first of the route.
     var onPickedTap: ((CLLocationCoordinate2D, Bool) -> Void)?
@@ -236,12 +237,21 @@ final class PlanController: ObservableObject {
             }
         }
         overlay.onLegTap = { [weak self] index in self?.chooseLeg(index) }
+        // The menu opens whether "Wegpunkte setzen" is on or off.
         overlay.onWaypointTap = { [weak self] index in
-            guard let self, self.picking, self.request.waypoints.indices.contains(index) else { return }
+            guard let self, self.request.waypoints.indices.contains(index) else { return }
             self.menuWaypoint = index
         }
         overlay.onWaypointMove = { [weak self] index, to in self?.moveWaypoint(index, to: to) }
         routes = (try? core.savedRoutes()) ?? []
+    }
+
+    /// Gives the mode to the overlay and to `onModeChanged`. `didSet` does not run for the
+    /// value the controller starts with: the app calls this once it has wired `onModeChanged`.
+    func applyMode() {
+        overlay.choosesLegs = mode == .sections
+        overlay.movesWaypoints = mode == .waypoints
+        onModeChanged?(mode)
     }
 
     private static func profiles(of core: CoreApp) -> [ProfileChoice] {

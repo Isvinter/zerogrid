@@ -47,7 +47,9 @@ final class TracksUITests: XCTestCase {
 
     func testDetailListsSections() {
         let app = XCUIApplication.recordingSections()
-        // Outside "Abschnitte bearbeiten" the activities are no menus.
+        // While "Wegpunkte setzen" is on the activities are no menus.
+        app.setWaypointMode(true)
+        XCTAssertTrue(app.staticTexts["section-0-name"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["section-0-name"].label, "Wandern")
         XCTAssertFalse(app.buttons["section-0-activity"].exists)
         let rest = app.staticTexts["section-1-title"]
@@ -59,7 +61,6 @@ final class TracksUITests: XCTestCase {
 
     func testChangeSectionActivity() {
         let app = XCUIApplication.recordingSections()
-        app.buttons["mode-sections"].tap()
         XCTAssertTrue(app.staticTexts["Wandern"].exists, "the activity of the track is the first one's")
         app.buttons["section-0-activity"].tap()
         app.buttons["section-0-mtb"].tap()
@@ -72,7 +73,6 @@ final class TracksUITests: XCTestCase {
 
     func testRestSectionHasNoActivityMenu() {
         let app = XCUIApplication.recordingSections()
-        app.buttons["mode-sections"].tap()
         XCTAssertTrue(app.buttons["section-0-activity"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["section-1-title"].exists)
         XCTAssertFalse(app.buttons["section-1-activity"].exists)

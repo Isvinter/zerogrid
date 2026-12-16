@@ -206,13 +206,15 @@ private struct RootView: View {
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
-            // "Abschnitte bearbeiten": taps on the lines choose legs of the route and sections of the tracks.
+            // "Wegpunkte setzen" off: taps on the lines choose legs of the route and sections of the tracks.
             map.route.sectionHit = { [weak map] point in map?.tracks.hit(at: point) }
             map.route.onSectionTap = { [weak tracks] section in tracks?.select(section) }
             map.route.onAmbiguousTap = { [weak plan] leg, section in
                 plan?.ambiguousTap = .init(leg: leg, section: section)
             }
             plan.onModeChanged = { [weak tracks] mode in tracks?.setEditing(mode == .sections) }
+            // The mode of the start, "Wegpunkte setzen" off, reaches the overlay and the tracks.
+            plan.applyMode()
             plan.onFreeTap = { [weak tracks] in tracks?.select(nil) }
             plan.onLegChosen = { [weak tracks] in
                 if tracks?.selectedSection != nil { tracks?.select(nil) }

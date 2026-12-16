@@ -13,7 +13,8 @@ final class TracksController: ObservableObject {
     /// The built package, while the share sheet shows it.
     @Published private(set) var exportFile: URL?
     @Published var message: String?
-    /// "Abschnitte bearbeiten" is on: sections can be chosen and changed.
+    /// "Wegpunkte setzen" is off: sections can be chosen and changed. The app tells the mode
+    /// right after the start, when the switch is off.
     @Published private(set) var editing = false
     /// The section chosen on the map or in the list.
     @Published private(set) var selectedSection: SectionRef?
@@ -33,7 +34,7 @@ final class TracksController: ObservableObject {
     var transcriber: Transcribing = SystemTranscriber()
     var permissions: PermissionAsking = SystemPermissions()
     static let noOnDeviceMessage = "Umwandeln geht für Deutsch auf diesem iPhone nur mit Netz. Das Audio bleibt."
-    /// A row was tapped outside "Abschnitte bearbeiten": the mode is to change.
+    /// A row was tapped while "Wegpunkte setzen" is on: it is to go off.
     var onWantsEditing: (() -> Void)?
     /// A section was chosen: a chosen leg of the route goes.
     var onSectionChosen: (() -> Void)?
@@ -201,7 +202,7 @@ final class TracksController: ObservableObject {
         Set(view.sections.filter(\.rest).map { Int($0.index) })
     }
 
-    /// "Abschnitte bearbeiten" on or off; off, the choice goes.
+    /// Sections can be changed or not ("Wegpunkte setzen" off or on); not, the choice goes.
     func setEditing(_ on: Bool) {
         editing = on
         overlay?.showsSections = on

@@ -2,7 +2,7 @@ import CoreLocation
 import XCTest
 @testable import ZeroGridTrail
 
-/// What a tap in "Abschnitte bearbeiten" chooses, and the choice of a section.
+/// What a tap chooses while "Wegpunkte setzen" is off, the mode after the start, and the choice of a section.
 @MainActor
 final class MapModeTests: XCTestCase {
     private var sandbox: Sandbox!
@@ -13,6 +13,48 @@ final class MapModeTests: XCTestCase {
 
     override func tearDown() async throws {
         sandbox.remove()
+    }
+
+    /// A planner on a map of its own, as the app makes them.
+    private func planner() -> (plan: PlanController, map: MapController) {
+        let location = LocationService(core: sandbox.host.core, manager: FakeLocationManager())
+        let map = MapController(
+            core: sandbox.host.core, location: location, bounds: nil, heading: FakeHeading(degrees: 0))
+        return (PlanController(core: sandbox.host.core, map: map), map)
+    }
+
+    /// Review focus 2: after the start, with the mode never changed, taps choose lines and
+    /// waypoints stay where they are.
+    func testSectionsAreChosenFromTheStart() {
+        let (plan, map) = planner()
+        var heard: [MapMode] = []
+        plan.onModeChanged = { heard.append($0) }
+
+        plan.applyMode()
+
+        XCTAssertEqual(plan.mode, .sections)
+        XCTAssertFalse(plan.picking)
+        XCTAssertTrue(map.route.choosesLegs)
+        XCTAssertFalse(map.route.movesWaypoints)
+        XCTAssertEqual(heard, [.sections])
+    }
+
+    /// With "Wegpunkte setzen" on, taps set points and waypoints can be dragged; off again, not.
+    func testWaypointModeLetsWaypointsMove() {
+        let (plan, map) = planner()
+        var heard: [MapMode] = []
+        plan.onModeChanged = { heard.append($0) }
+        plan.applyMode()
+
+        plan.mode = .waypoints
+        XCTAssertTrue(plan.picking)
+        XCTAssertFalse(map.route.choosesLegs)
+        XCTAssertTrue(map.route.movesWaypoints)
+
+        plan.mode = .sections
+        XCTAssertTrue(map.route.choosesLegs)
+        XCTAssertFalse(map.route.movesWaypoints)
+        XCTAssertEqual(heard, [.sections, .waypoints, .sections])
     }
 
     func testNothingNearIsATapOnTheMap() {
@@ -43,7 +85,7 @@ final class MapModeTests: XCTestCase {
         XCTAssertEqual(marks.map(\.rest), [true, false])
     }
 
-    /// Choosing outside "Abschnitte bearbeiten" asks for the mode; leaving it lets go of the choice.
+    /// Choosing while "Wegpunkte setzen" is on asks to turn it off; turning it on lets go of the choice.
     func testChoiceNeedsEditing() {
         let tracks = TracksController(
             core: sandbox.host.core, overlay: nil, recordingChanges: sandbox.host.recordingChanges)

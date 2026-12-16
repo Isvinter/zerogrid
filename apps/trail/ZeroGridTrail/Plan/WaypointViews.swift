@@ -36,6 +36,8 @@ final class WaypointView: MLNAnnotationView {
     private var grip = CGPoint.zero
 
     var onTap: ((WaypointAnnotation) -> Void)?
+    /// Whether a drag may move the waypoint now; asked as the finger starts to move.
+    var movable: () -> Bool = { false }
     /// Called while the view is dragged, with its centre in the map view.
     var onDrag: ((WaypointAnnotation, CGPoint) -> Void)?
     var onDrop: ((WaypointAnnotation, CGPoint) -> Void)?
@@ -79,6 +81,14 @@ final class WaypointView: MLNAnnotationView {
         accessibilityIdentifier = "waypoint-\(waypoint.index + 1)"
         accessibilityLabel = waypoint.endsStage
             ? "Wegpunkt \(waypoint.index + 1), Etappenende" : "Wegpunkt \(waypoint.index + 1)"
+    }
+
+    /// While waypoints do not move the drag fails here, rather than `pan` being switched off:
+    /// the map's own drag waits for it to fail and must go on, also when the finger starts
+    /// on a waypoint.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === pan { return movable() }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     @objc private func tapped() {

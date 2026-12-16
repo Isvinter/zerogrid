@@ -1,36 +1,79 @@
 import XCTest
 
-/// The switch between "Wegpunkte setzen" and "Abschnitte bearbeiten", and sections chosen on the map.
+/// The switch "Wegpunkte setzen", and sections chosen on the map.
 final class MapModeUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    /// On the map after the start, during a recording and with a track open.
+    /// On the map and off after the start, during a recording and with a track open.
     func testSwitchIsAlwaysVisible() {
         let app = XCUIApplication.replaying()
         app.waitForStatus("map rendered") { $0.rendered }
-        XCTAssertTrue(app.buttons["mode-waypoints"].isSelected)
-        XCTAssertTrue(app.buttons["mode-sections"].isHittable)
+        let toggle = app.buttons["waypoint-toggle"]
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertEqual(toggle.value as? String, "aus")
+        XCTAssertEqual(toggle.label, "Wegpunkte setzen")
+        XCTAssertEqual(app.mapStatus.values["mode"], "sections")
 
         app.recordWalk()
         app.lowerSheet()
-        XCTAssertTrue(app.buttons["mode-sections"].isHittable)
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertEqual(toggle.value as? String, "aus")
 
         // All the way up the sheet covers the map: the switch goes, and comes back below.
         app.raiseSheet(to: .full)
-        XCTAssertFalse(app.buttons["mode-waypoints"].exists)
+        XCTAssertFalse(toggle.exists)
         app.lowerSheet()
-        XCTAssertTrue(app.buttons["mode-waypoints"].waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
 
         app.openTour(1)
-        XCTAssertTrue(app.buttons["mode-sections"].isHittable)
-        app.buttons["mode-sections"].tap()
-        app.waitForStatus("sections mode") { $0.values["mode"] == "sections" }
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertEqual(toggle.value as? String, "aus")
+        app.setWaypointMode(true)
+        XCTAssertEqual(toggle.value as? String, "an")
     }
 
-    /// "Rückgängig" and "Leeren" change waypoints: off without any, in both modes; with a route
-    /// they stay on in "Abschnitte bearbeiten", for its legs.
+    /// Review focus 2: right after the start, with the switch never touched, neither taps
+    /// nor a drag set a waypoint.
+    func testTapsSetNothingWhileOff() {
+        let app = XCUIApplication.planning()
+        for (x, y) in [(0.3, 0.38), (0.7, 0.45), (0.5, 0.6), (0.25, 0.55), (0.75, 0.62)] {
+            app.place(x, y).tap()
+        }
+        app.place(0.5, 0.5).press(forDuration: 0.1, thenDragTo: app.place(0.4, 0.35))
+
+        Thread.sleep(forTimeInterval: 1)
+        let status = app.mapStatus
+        XCTAssertEqual(status.int("waypoints"), 0)
+        XCTAssertEqual(status.values["mode"], "sections")
+    }
+
+    /// With the switch off a finger on a waypoint moves the map, not the point; a tap on it
+    /// still opens its menu.
+    func testWaypointStaysWhileOff() {
+        let app = XCUIApplication.planning()
+        app.setWaypoints([(0.4, 0.4)])
+        app.waitForStatus("one waypoint") { $0.int("waypoints") == 1 }
+        app.setWaypointMode(false)
+        let before = app.mapStatus
+
+        let point = app.place(0.4, 0.4)
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 60, dy: 90)))
+
+        let moved = app.waitForStatus("the map moved") { $0.values["waypoint_xy"] != before.values["waypoint_xy"] }
+        XCTAssertEqual(moved.values["start"], before.values["start"])
+        XCTAssertEqual(moved.int("waypoints"), 1)
+
+        // The map may still glide a little after the finger.
+        Thread.sleep(forTimeInterval: 1)
+        app.tapStatusPoint("waypoint_xy", 0)
+        XCTAssertTrue(app.buttons["Entfernen"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.mapStatus.values["start"], before.values["start"])
+    }
+
+    /// "Rückgängig" and "Leeren" change waypoints: off without any, whether the switch is on or
+    /// off; with a route they stay on with the switch off, for its legs.
     func testUndoAndClearOnlyForWaypoints() {
         let app = XCUIApplication.planning()
         let undo = app.buttons["plan-undo"]
@@ -44,8 +87,7 @@ final class MapModeUITests: XCTestCase {
         XCTAssertTrue(undo.isEnabled)
         XCTAssertTrue(clear.isEnabled)
 
-        app.buttons["mode-sections"].tap()
-        app.waitForStatus("sections mode") { $0.values["mode"] == "sections" }
+        app.setWaypointMode(false)
         XCTAssertTrue(undo.isEnabled)
         undo.tap()
         app.waitForStatus("waypoint undone") { $0.int("waypoints") == 0 }
@@ -53,13 +95,14 @@ final class MapModeUITests: XCTestCase {
         XCTAssertFalse(clear.exists)
     }
 
-    /// In "Wegpunkte setzen" a tap on a track sets a waypoint (a way back on the same path).
+    /// With "Wegpunkte setzen" on a tap on a track sets a waypoint (a way back on the same path).
     func testTapOnTrackSetsWaypoint() {
         let app = XCUIApplication.replaying()
         app.waitForStatus("map rendered") { $0.rendered }
         app.recordWalk()
         app.openTour(1)
         app.waitForStatus("track on the map") { $0.values["track_section_xy"] != nil }
+        app.setWaypointMode(true)
         // The map glides to the track first.
         Thread.sleep(forTimeInterval: 2)
 
@@ -73,7 +116,7 @@ final class MapModeUITests: XCTestCase {
         let app = XCUIApplication.recordingSections()
         app.waitForStatus("track on the map") { ($0.values["track_section_xy"] ?? "").split(separator: ";").count == 3 }
         Thread.sleep(forTimeInterval: 2)
-        app.buttons["mode-sections"].tap()
+        XCTAssertEqual(app.mapStatus.values["mode"], "sections")
 
         app.tapStatusPoint("track_section_xy", 2)
         app.waitForStatus("last section chosen") { $0.values["section"] == "track:2" }
@@ -84,8 +127,8 @@ final class MapModeUITests: XCTestCase {
         app.waitForStatus("first section chosen") { $0.values["section"] == "track:0" }
         XCTAssertEqual(app.descendants(matching: .any)["section-0"].value as? String, "gewählt")
 
-        // Back to "Wegpunkte setzen": the choice goes.
-        app.buttons["mode-waypoints"].tap()
+        // "Wegpunkte setzen" on: the choice goes.
+        app.setWaypointMode(true)
         app.waitForStatus("nothing chosen") { $0.values["section"] == "-" }
     }
 
@@ -95,7 +138,6 @@ final class MapModeUITests: XCTestCase {
         app.waitForStatus("map rendered") { $0.rendered }
         app.startRecording("hike")
         app.waitForStatus("recorded line") { $0.values["recording_xy"] != nil }
-        app.buttons["mode-sections"].tap()
 
         app.tapStatusPoint("recording_xy", 0)
         app.waitForStatus("section of the recording chosen") { $0.values["section"] == "recording:0" }

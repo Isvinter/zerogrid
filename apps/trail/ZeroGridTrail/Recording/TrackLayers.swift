@@ -26,7 +26,7 @@ enum SectionRef: Hashable {
 /// Recorded lines on the map: the recording that runs, and a stored track
 /// being looked at. Points that come in while the app is in the background
 /// are kept and drawn once it is back, so the map is not redrawn unseen.
-/// In "Abschnitte bearbeiten" the borders of the sections and the rests show
+/// While "Wegpunkte setzen" is off the borders of the sections and the rests show
 /// as points, and the chosen section stands out.
 @MainActor
 final class TrackOverlay {
@@ -218,7 +218,7 @@ final class TrackOverlay {
             bounds.ne.latitude = max(bounds.ne.latitude, point.latitude)
             bounds.ne.longitude = max(bounds.ne.longitude, point.longitude)
         }
-        // Below the search field and the mode switch, above the sheet at the half step.
+        // Below the search field, above the sheet at the half step.
         let padding = UIEdgeInsets(top: 210, left: 50, bottom: mapView.bounds.height * 0.5 + 30, right: 50)
         mapView.setVisibleCoordinateBounds(bounds, edgePadding: padding, animated: true, completionHandler: nil)
     }
