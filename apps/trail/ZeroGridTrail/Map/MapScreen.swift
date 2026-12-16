@@ -118,8 +118,10 @@ struct MapScreen: View {
                 if let permission = media.blocked {
                     PermissionNotice(permission: permission) { media.blocked = nil }
                 }
-                if let message = tracks.message {
+                // At the top step the sheet shows it itself.
+                if let message = tracks.message, !SheetLayout.tracksMessageInSheet(step: sheet.step) {
                     Notice(text: message, warning: true)
+                        .accessibilityIdentifier("tracks-message")
                         .onTapGesture { tracks.message = nil }
                 }
                 if let leg = plan.straightLineLeg {

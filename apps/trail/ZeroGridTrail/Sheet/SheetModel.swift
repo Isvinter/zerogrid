@@ -79,6 +79,12 @@ enum SheetLayout {
             messages: step != .full)
     }
 
+    /// The notice of the tours stands in the sheet at its top step, which covers the map;
+    /// below it, on the map. Never in both.
+    static func tracksMessageInSheet(step: SheetStep) -> Bool {
+        step == .full
+    }
+
     /// The step shows the chosen tour, unless a link drew the tabs up over it.
     static func showsTour(selected: Bool, overTour: Bool) -> Bool {
         selected && !overTour

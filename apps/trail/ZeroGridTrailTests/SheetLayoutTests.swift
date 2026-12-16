@@ -116,6 +116,14 @@ final class SheetLayoutTests: XCTestCase {
         XCTAssertEqual(model.step, .collapsed)
     }
 
+    /// A notice of the tours (e.g. photos that could not be deleted) stands where it can be
+    /// seen: in the sheet at its top step, which covers the map; on the map below it. Never both.
+    func testTracksMessageInTheSheetOnlyAtTheTop() {
+        XCTAssertFalse(SheetLayout.tracksMessageInSheet(step: .collapsed))
+        XCTAssertFalse(SheetLayout.tracksMessageInSheet(step: .half))
+        XCTAssertTrue(SheetLayout.tracksMessageInSheet(step: .full))
+    }
+
     func testShowsTour() {
         XCTAssertTrue(SheetLayout.showsTour(selected: true, overTour: false))
         XCTAssertFalse(SheetLayout.showsTour(selected: true, overTour: true))

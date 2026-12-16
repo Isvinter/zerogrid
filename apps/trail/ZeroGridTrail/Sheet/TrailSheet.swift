@@ -61,6 +61,12 @@ struct TrailSheet: View {
                     sheet.messagesShown = true
                 }
             }
+            // The notice of the tours, which the map would show below the covering sheet.
+            if let message = tracks.message, SheetLayout.tracksMessageInSheet(step: sheet.step) {
+                Notice(text: message, warning: true)
+                    .accessibilityIdentifier("tracks-message")
+                    .onTapGesture { tracks.message = nil }
+            }
             switch SheetLayout.top(step: sheet.step, guiding: guide.info != nil || guide.arrived) {
             case .summary:
                 SheetSummary(plan: plan, guide: guide, recording: recording, trip: trip)
