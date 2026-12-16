@@ -247,9 +247,10 @@ private struct PackLookPage: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
+                // On `OpenPages` first: `appeared` may end the hop, and a notice that waits
+                // must then find this page instead of nothing in its way.
+                if id == nil, let pages { id = pages.opened(.look) { close() } }
                 appeared()
-                guard id == nil, let pages else { return }
-                id = pages.opened(.look) { close() }
             }
             // Also while a cover over the whole screen hides it; it comes again with `onAppear`.
             .onDisappear {

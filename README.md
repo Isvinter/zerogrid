@@ -1744,7 +1744,7 @@ Hell/Dunkel, Hangneigung, Relief), **Wegewahl** (je Sportart mit Reglern dieselb
 beim Planen und „Zurücksetzen“ auf die Standardwerte; in der Übersicht „Standard“ oder etwa
 „Angepasst: MTB, Wandern“), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung**
 (Rast nach, Rastumkreis, Drosseln bei Rast, Fotos auch in der Mediathek sichern),
-**Unterwegs-Daten** und **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
+**Unterwegs-Daten**, und ganz unten **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
 mit je einem Satz und einem Zustand: **Server** („Für unterwegs: gleicht Touren mit deinem Konto
 ab und bietet Karten zum Laden an.“) und **Base zu Hause** („Im selben WLAN: lädt Karten und
 Routen direkt vom Rechner und schickt Touren hin – ohne Server.“). Der eine Scan-Knopf nimmt jeden
