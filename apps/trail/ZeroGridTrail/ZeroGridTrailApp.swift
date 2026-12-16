@@ -225,6 +225,10 @@ private struct RootView: View {
             plan.onRouteChanged = { [weak routeHere] in routeHere?.objectWillChange.send() }
             // Off the route: the route is planned anew from there, the old one goes.
             guide.onReroute = { [weak plan] from, next in plan?.reroute(from: from, toWaypoint: next) }
+            // The cards have no "Hier starten" while the guidance runs.
+            routeHere.guiding = { [weak guide] in guide?.active == true }
+            routeHere.watchGuiding(guide.$info.map { $0 != nil }.eraseToAnyPublisher())
+            routeHere.onStartHere = { [weak plan] in plan?.mode = .waypoints }
             routeHere.onGuide = { [weak plan, weak guide] in
                 plan?.whenPlanned { guide?.startIfIdle() }
             }

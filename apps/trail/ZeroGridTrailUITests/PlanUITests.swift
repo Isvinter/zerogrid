@@ -493,4 +493,22 @@ final class PlanUITests: XCTestCase {
         app.buttons["plan-undo"].tap()
         app.waitForStatus("cursor gone", timeout: 5) { $0.values["cursor"] == nil && $0.int("waypoints") == 2 }
     }
+
+    /// With the position known a held finger offers "Hier starten": the route begins there,
+    /// and the switch "Wegpunkte setzen" turns on.
+    func testStartHereWithThePositionKnown() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.buttons["center-location"].tap()
+        XCTAssertTrue(app.staticTexts["location-accuracy"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.mapStatus.values["mode"], "sections")
+        app.place(0.5, 0.45).press(forDuration: 1)
+        let start = app.buttons["plan-from-here"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertEqual(start.label, "Hier starten")
+        XCTAssertTrue(app.buttons["route-here"].exists)
+        start.tap()
+        app.waitForStatus("route begun there") { $0.int("waypoints") == 1 && $0.values["mode"] == "waypoints" }
+        XCTAssertTrue(app.otherElements["map-point"].waitForNonExistence(timeout: 5))
+    }
 }

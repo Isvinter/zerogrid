@@ -111,7 +111,7 @@ private struct SendPlaceButton: View {
 }
 
 /// What a chosen place may become. With the position known a route from
-/// there, also with the guidance; without, a route that begins at the place.
+/// there, also with the guidance; always a route that begins at the place.
 /// With a route on the map, also its next destination.
 struct TargetActions: View {
     @ObservedObject var flow: RouteHereFlow
@@ -130,7 +130,8 @@ struct TargetActions: View {
                     .foregroundStyle(.orange)
                     .accessibilityIdentifier("route-here-message")
             }
-            if location.knowsPosition {
+            let known = location.knowsPosition
+            if known {
                 HStack {
                     Button("Route hierher") { flow.routeHere(to: at) }
                         .buttonStyle(ZGButtonStyle())
@@ -141,9 +142,10 @@ struct TargetActions: View {
                     if flow.busy { ProgressView() }
                 }
                 .disabled(flow.busy)
-            } else if !placed {
-                Button(appends ? "Neue Route ab hier" : "Route planen") { flow.planFrom(at) }
-                    .buttonStyle(ZGButtonStyle(.primary))
+            }
+            if let title = RouteHereFlow.startTitle(placed: placed, hasRoute: flow.hasRoute, guiding: flow.guiding()) {
+                Button(title) { flow.startHere(at, placed: placed) }
+                    .buttonStyle(known ? ZGButtonStyle() : ZGButtonStyle(.primary))
                     .accessibilityIdentifier("plan-from-here")
             }
             if appends {
