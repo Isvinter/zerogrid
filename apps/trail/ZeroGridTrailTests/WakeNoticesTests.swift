@@ -80,7 +80,7 @@ final class WakeNoticesTests: XCTestCase {
 @MainActor
 final class WakeTidyTests: XCTestCase {
     private func chat(_ peer: String, unread: UInt32) -> ChatInfo {
-        ChatInfo(peer: peer, name: peer, lastText: "", lastAtMs: 0, lastFromMe: false, unread: unread)
+        ChatInfo(peer: peer, name: peer, lastText: "", lastAttachment: nil, lastAtMs: 0, lastFromMe: false, unread: unread)
     }
 
     func testTidiesOnlyInFront() {
