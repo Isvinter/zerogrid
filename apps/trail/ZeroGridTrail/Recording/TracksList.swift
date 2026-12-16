@@ -6,7 +6,9 @@ import SwiftUI
 final class TracksController: ObservableObject {
     @Published private(set) var tracks: [TrackSummary] = []
     /// The track being looked at, with the GPX file to share.
-    @Published private(set) var selected: TrackView?
+    @Published private(set) var selected: TrackView? {
+        didSet { keepChoice(from: oldValue) }
+    }
     @Published private(set) var shareFile: URL?
     /// "Tour exportieren": the package is being built.
     @Published private(set) var exporting = false
@@ -26,6 +28,12 @@ final class TracksController: ObservableObject {
     @Published private(set) var transcribing: Set<String> = []
     /// A photo or note to delete, once the user agrees.
     @Published var confirmDelete: MediaItem?
+    /// "Auswählen" in the open tour: a tap on a photo chooses it instead of opening it.
+    @Published private(set) var choosingPhotos = false
+    /// The photos of the open tour chosen to be deleted.
+    @Published private(set) var chosenPhotos: Set<String> = []
+    /// "3 löschen" was tapped: the question shows before the chosen photos go.
+    @Published var confirmDeletePhotos = false
     /// The speech recognition was refused: the hint says where to allow it.
     @Published var blocked: MediaPermission?
     /// "Zählt in meiner Statistik" as the finger set it, while the core stores it for this tour.
@@ -49,6 +57,8 @@ final class TracksController: ObservableObject {
     var storeCounts: @Sendable (_ id: String, _ on: Bool) -> (stored: Result<Void, Error>, counts: Bool?)
     /// Builds the package of a tour at a path; slow for a long tour, so off the main thread.
     var buildTour: @Sendable (_ id: String, _ path: String, _ utcOffsetMin: Int32) throws -> Void
+    /// Deletes one chosen photo and Trail's copy of its file; replaced in the tests.
+    var deleteMedia: (String) throws -> Void
 
     private let core: CoreApp
     private let overlay: TrackOverlay?
@@ -66,6 +76,7 @@ final class TracksController: ObservableObject {
             return (stored, (try? core.trackDetail(id: id))?.summary.counts)
         }
         buildTour = { [core] id, path, offset in try core.exportTour(id: id, path: path, utcOffsetMin: offset) }
+        deleteMedia = { [core] id in try core.deleteMedia(id: id) }
         // A finished recording is a new track; its sections are no longer chosen.
         watch = recordingChanges.map(\.phase).removeDuplicates().filter { $0 == "idle" }.sink { [weak self] _ in
             guard let self else { return }
@@ -310,6 +321,14 @@ final class TracksController: ObservableObject {
         return nil
     }
 
+    /// Whether the tour of a photo or note has an account (`sync` not empty):
+    /// deleting it goes to every device of the account.
+    func withAccount(media id: String) -> Bool {
+        guard let track = find(id)?.1 else { return false }
+        let view = [selected, recordingView].compactMap { $0 }.first { $0.summary.id == track }
+        return !(view?.summary.sync.isEmpty ?? true)
+    }
+
     /// The photos and notes of `track` changed: what shows it is read anew.
     func mediaChanged(track: String) {
         onChanged?()
@@ -386,6 +405,83 @@ final class TracksController: ObservableObject {
         } catch {
             message = "Das konnte nicht gelöscht werden: \(describe(error))"
         }
+    }
+
+    // MARK: Choosing photos
+
+    /// The photos of the open tour, over all its sections.
+    private var photosOfTour: Set<String> {
+        Set(selected?.media.filter { $0.kind == "photo" }.map(\.id) ?? [])
+    }
+
+    /// "Auswählen": nothing is chosen yet.
+    func startChoosing() {
+        guard selected != nil else { return }
+        chosenPhotos = []
+        confirmDeletePhotos = false
+        choosingPhotos = true
+    }
+
+    /// A tap on a photo of the open tour while choosing: chosen, or no longer.
+    func toggle(photo id: String) {
+        guard choosingPhotos, photosOfTour.contains(id) else { return }
+        if chosenPhotos.contains(id) {
+            chosenPhotos.remove(id)
+        } else {
+            chosenPhotos.insert(id)
+        }
+    }
+
+    /// "Fertig", after deleting, and with the tour closed or another opened.
+    func endChoosing() {
+        choosingPhotos = false
+        chosenPhotos = []
+        confirmDeletePhotos = false
+    }
+
+    /// "3 löschen": the question, unless none of the chosen photos is left.
+    func askDeleteChosen() {
+        dropGonePhotos()
+        confirmDeletePhotos = !chosenPhotos.isEmpty
+    }
+
+    /// The question was answered with "Löschen": each chosen photo that is still in
+    /// the tour goes, with Trail's copy of its file (never the picture in the library);
+    /// the tour is read once afterwards. Those that fail stay, and a notice counts them.
+    func deleteChosen() {
+        dropGonePhotos()
+        let ids = chosenPhotos
+        let track = selected?.summary.id
+        endChoosing()
+        guard let track, !ids.isEmpty else { return }
+        var failed = 0
+        for id in ids {
+            do {
+                try deleteMedia(id)
+            } catch {
+                failed += 1
+            }
+        }
+        mediaChanged(track: track)
+        if failed > 0 { message = PhotoTexts.failed(failed) }
+    }
+
+    /// Chosen photos no longer in the open tour (deleted elsewhere) are no longer chosen.
+    private func dropGonePhotos() {
+        let kept = chosenPhotos.intersection(photosOfTour)
+        if kept != chosenPhotos { chosenPhotos = kept }
+        if kept.isEmpty { confirmDeletePhotos = false }
+    }
+
+    /// The open tour was read again, closed or replaced by another: the choice
+    /// keeps only what is still in it, or ends with another tour or none.
+    private func keepChoice(from old: TrackView?) {
+        guard choosingPhotos else { return }
+        guard let id = selected?.summary.id, id == old?.summary.id else {
+            endChoosing()
+            return
+        }
+        dropGonePhotos()
     }
 
     /// "In Text umwandeln": on the device only; the audio stays.

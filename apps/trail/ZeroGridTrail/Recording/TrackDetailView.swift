@@ -2,7 +2,8 @@ import SwiftUI
 
 /// One recorded track, while the map shows it: its numbers, its sections
 /// with their photos and notes, and renaming, sharing as GPX and deleting.
-/// Photos and notes are changed only while "Wegpunkte setzen" is off.
+/// Photos and notes are changed only while "Wegpunkte setzen" is off; photos
+/// are chosen and deleted either way.
 struct TrackDetailView: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
@@ -59,8 +60,17 @@ struct TrackDetailView: View {
             // With one section and nothing to it, its numbers are those above.
             if track.sections.count > 1 || tracks.editing || !track.media.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Abschnitte")
-                        .font(.subheadline.weight(.semibold))
+                    HStack {
+                        Text("Abschnitte")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
+                        if hasPhoto && !tracks.choosingPhotos {
+                            Button("Auswählen") { tracks.startChoosing() }
+                                .font(.footnote.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("photos-choose")
+                        }
+                    }
                     wholeTour
                     ForEach(track.sections, id: \.index) { section in
                         let index = Int(section.index)
@@ -181,6 +191,7 @@ struct TrackDetailView: View {
     }
 
     private var pointsMissing: Bool { TracksController.pointsMissing(track) }
+    private var hasPhoto: Bool { track.media.contains { $0.kind == "photo" } }
 
     private var rows: [(String, String)] {
         let summary = track.summary

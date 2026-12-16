@@ -66,7 +66,8 @@ final class MediaEditUITests: XCTestCase {
 
         element(app, "photo-0-0").tap()
         XCTAssertTrue(element(app, "photo-full").waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["photo-delete"].exists)
+        // Deleting a photo needs no chosen section.
+        XCTAssertTrue(app.buttons["photo-delete"].exists)
         app.buttons["photo-close"].tap()
         XCTAssertTrue(element(app, "photo-full").waitForNonExistence(timeout: 5))
     }
@@ -103,6 +104,49 @@ final class MediaEditUITests: XCTestCase {
         alert.buttons["Löschen"].tap()
         XCTAssertTrue(element(app, "photo-0-0").waitForNonExistence(timeout: 5))
         app.waitForStatus("file gone") { $0.int("media_files") == 1 }
+    }
+
+    /// "Auswählen": two photos of two sections chosen and deleted together, after the question;
+    /// the voice note stays.
+    func testDeleteSeveralPhotos() {
+        let app = trackWithMedia()
+        chooseSection(app, 2)
+        app.buttons["insert-image-2"].tap()
+        let choose = app.buttons["picker-choose"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        choose.tap()
+        XCTAssertTrue(element(app, "photo-2-0").waitForExistence(timeout: 5))
+
+        app.buttons["photos-choose"].tap()
+        let delete = app.buttons["photos-delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        XCTAssertFalse(delete.isEnabled, "nothing chosen yet")
+        element(app, "photo-0-0").tap()
+        element(app, "photo-2-0").tap()
+        XCTAssertEqual(element(app, "photo-0-0").value as? String, "gewählt")
+        XCTAssertEqual(element(app, "photo-2-0").value as? String, "gewählt")
+        XCTAssertTrue(element(app, "photo-full").waitForNonExistence(timeout: 1), "a tap chooses, it does not open")
+        XCTAssertEqual(delete.label, "2 löschen")
+
+        // "Abbrechen" keeps both and the choice.
+        delete.tap()
+        let alert = app.alerts["2 Fotos löschen?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts["Bilder in deiner Mediathek werden nicht gelöscht."].exists)
+        alert.buttons["Abbrechen"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element(app, "photo-0-0").exists)
+        XCTAssertEqual(delete.label, "2 löschen")
+
+        delete.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Löschen"].tap()
+        XCTAssertTrue(element(app, "photo-0-0").waitForNonExistence(timeout: 5))
+        XCTAssertFalse(element(app, "photo-2-0").exists)
+        XCTAssertTrue(element(app, "note-0-0").exists, "the voice note stays")
+        XCTAssertFalse(app.buttons["photos-done"].exists, "the choice ended")
+        XCTAssertFalse(app.buttons["photos-choose"].exists, "no photo left")
+        app.waitForStatus("photo files gone") { $0.int("media_files") == 1 }
     }
 
     /// The transcribed text can be changed; it stays marked as transcribed.

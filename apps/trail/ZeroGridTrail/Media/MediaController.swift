@@ -383,7 +383,7 @@ enum MediaFakes {
 }
 
 /// The camera, the sheet "Notiz", a photo full screen, the photo library and
-/// the question before deleting, presented from the sheet of the map, since the
+/// the questions before deleting, presented from the sheet of the map, since the
 /// map already presents that sheet.
 struct MediaPresenter: ViewModifier {
     @ObservedObject var media: MediaController
@@ -417,7 +417,10 @@ struct MediaPresenter: ViewModifier {
                 .openPage(.input)
             }
             .fullScreenCover(item: $media.viewing) { photo in
-                PhotoViewer(photo: photo) {
+                PhotoViewer(
+                    photo: photo,
+                    question: PhotoTexts.question(count: 1, account: tracks.withAccount(media: photo.item.id))
+                ) {
                     media.viewing = nil
                 } delete: {
                     media.viewing = nil
@@ -447,6 +450,24 @@ struct MediaPresenter: ViewModifier {
                     .accessibilityIdentifier("media-delete-confirm")
                 Button("Abbrechen", role: .cancel) {}
             }
+            // "3 löschen" in the open tour; only what is still chosen goes.
+            .alert(
+                chosenQuestion.title,
+                isPresented: Binding(
+                    get: { tracks.confirmDeletePhotos && !tracks.chosenPhotos.isEmpty },
+                    set: { if !$0 { tracks.confirmDeletePhotos = false } })
+            ) {
+                Button("Löschen", role: .destructive) { tracks.deleteChosen() }
+                    .accessibilityIdentifier("photos-delete-confirm")
+                Button("Abbrechen", role: .cancel) {}
+            } message: {
+                Text(chosenQuestion.message)
+            }
+    }
+
+    private var chosenQuestion: (title: String, message: String) {
+        PhotoTexts.question(
+            count: tracks.chosenPhotos.count, account: !(tracks.selected?.summary.sync.isEmpty ?? true))
     }
 }
 

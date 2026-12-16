@@ -80,12 +80,17 @@ struct TrailSheet: View {
         .padding(.horizontal, 12)
         .padding(.top, 22)
         .frame(maxHeight: .infinity, alignment: .top)
-        // A voice note that runs keeps its row while the sheet covers the map, so that "Stopp" stays in reach.
+        // A voice note that runs keeps its row while the sheet covers the map, so that "Stopp" stays in
+        // reach: lowest, below the bar of the chosen photos.
         .safeAreaInset(edge: .bottom) {
-            if sheet.step == .full && fullStepChrome.mediaRow {
-                MediaRow(media: media)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, ZG.Space.s2)
+            let voiceRow = sheet.step == .full && fullStepChrome.mediaRow
+            if choosingPhotosShown || voiceRow {
+                VStack(spacing: ZG.Space.s2) {
+                    if choosingPhotosShown { PhotoChoiceBar(tracks: tracks) }
+                    if voiceRow { MediaRow(media: media) }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, ZG.Space.s2)
             }
         }
         .overlay(alignment: .top) { stepMarker }
@@ -230,6 +235,12 @@ struct TrailSheet: View {
         }
         .listStyle(.plain)
         .padding(.horizontal, -12)
+    }
+
+    /// "Auswählen" runs in the tour the sheet shows, at its middle or its top step.
+    private var choosingPhotosShown: Bool {
+        tracks.choosingPhotos && sheet.step != .collapsed
+            && SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour)
     }
 
     /// At the full step only a voice note that runs keeps the row of the media.

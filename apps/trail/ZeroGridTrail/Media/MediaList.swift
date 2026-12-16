@@ -43,7 +43,8 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 /// The photos and notes of one section of a track, or of the whole tour
 /// (`section == nil`). With `editing` ("Wegpunkte setzen" off, this section
 /// chosen): add a note, put in pictures, change and delete. A photo whose
-/// file is not on this iPhone shows what became of it instead.
+/// file is not on this iPhone shows what became of it instead. While photos
+/// of the open tour are chosen, a tap on a photo chooses it.
 struct MediaList: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
@@ -57,6 +58,8 @@ struct MediaList: View {
     private var key: String { section.map(String.init) ?? "tour" }
     private var photos: [MediaItem] { items.filter { $0.kind == "photo" } }
     private var notes: [MediaItem] { items.filter { $0.kind != "photo" } }
+    /// "Auswählen" runs for the tour these photos belong to.
+    private var choosing: Bool { tracks.choosingPhotos && tracks.selected?.summary.id == trackId }
 
     var body: some View {
         if !items.isEmpty || editing {
@@ -65,23 +68,41 @@ struct MediaList: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
+                                let chosen = choosing && tracks.chosenPhotos.contains(item.id)
                                 if item.fileState != "here" {
                                     PendingFile(sync: sync, item: item)
+                                        .disabled(choosing)
                                         .frame(minWidth: MediaThumbnail.size, minHeight: MediaThumbnail.size)
                                         .frame(maxWidth: 140)
                                         .padding(.horizontal, 4)
                                         .tileBackground(in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay(alignment: .topTrailing) { if chosen { ChosenMark() } }
+                                        // While choosing, the whole tile takes the tap; "Jetzt laden" waits.
+                                        .overlay {
+                                            if choosing {
+                                                Color.clear
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture { tracks.toggle(photo: item.id) }
+                                            }
+                                        }
                                         .accessibilityElement(children: .contain)
                                         .accessibilityIdentifier("photo-\(key)-\(index)")
+                                        .accessibilityValue(chosen ? "gewählt" : "")
                                 } else if let url = tracks.fileURL(item) {
                                     Button {
-                                        media.viewing = ViewedPhoto(item: item, url: url, editing: editing)
+                                        if choosing {
+                                            tracks.toggle(photo: item.id)
+                                        } else {
+                                            media.viewing = ViewedPhoto(item: item, url: url)
+                                        }
                                     } label: {
                                         MediaThumbnail(url: url)
+                                            .overlay(alignment: .topTrailing) { if chosen { ChosenMark() } }
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityIdentifier("photo-\(key)-\(index)")
                                     .accessibilityLabel("Foto \(time(item))")
+                                    .accessibilityValue(chosen ? "gewählt" : "")
                                 }
                             }
                         }
