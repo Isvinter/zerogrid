@@ -67,6 +67,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.maplibre)
     implementation(libs.okhttp)
+    implementation(libs.valhalla.mobile)
+    implementation(libs.valhalla.models.config)
     implementation(variantOf(libs.jna.aar) { artifactType("aar") })
 
     testImplementation(libs.junit)

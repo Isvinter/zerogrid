@@ -1,0 +1,48 @@
+#!/bin/bash
+# Runs the device tests on the emulator `trail`. Starts it headless if none runs and stops
+# only one it started itself. Every adb call names the emulator by serial, so a phone that is
+# attached is never touched. Extra arguments go to Gradle, e.g.
+#   scripts/test.sh -Pandroid.testInstrumentationRunnerArguments.class=de.zeibig.zerogrid.trail.ValhallaEngineTest
+set -euo pipefail
+
+android="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$android/../.." && pwd)"
+source "$android/scripts/env.sh"
+
+package_name=isarwinkel-achensee
+package_dir="$root/data/regions/$package_name"
+package_on_device="/data/local/tmp/$package_name"
+
+emulators() { adb devices | awk '$2 == "device" && $1 ~ /^emulator-/ { print $1 }'; }
+
+serial="$(emulators | head -n 1)"
+started_pid=""
+if [ -z "$serial" ]; then
+  port=5584
+  serial="emulator-$port"
+  emulator -avd trail -port "$port" -no-window -no-audio -no-snapshot -no-boot-anim \
+    >"${TMPDIR:-/tmp}/trail-emulator.log" 2>&1 &
+  started_pid=$!
+fi
+cleanup() {
+  if [ -n "$started_pid" ]; then
+    adb -s "$serial" emu kill >/dev/null 2>&1 || true
+    wait "$started_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+adb -s "$serial" wait-for-device
+until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+
+# The tests that need real routing data skip when the package is not on the emulator.
+if [ -f "$package_dir/routing.tar" ]; then
+  if ! adb -s "$serial" shell test -f "$package_on_device/routing.tar"; then
+    adb -s "$serial" push "$package_dir" /data/local/tmp/ >/dev/null
+  fi
+else
+  echo "warning: $package_dir is missing; tests with real routing data will skip" >&2
+fi
+
+cd "$android"
+ANDROID_SERIAL="$serial" ./gradlew connectedDebugAndroidTest "$@"
