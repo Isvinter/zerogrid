@@ -1,10 +1,15 @@
 package de.zeibig.zerogrid.trail
 
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.annotation.VisibleForTesting
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,6 +36,8 @@ class MainActivity : ComponentActivity() {
     private var host by mutableStateOf<CoreHost?>(null)
     private var options = AppStart.Options()
     private var bounds: List<Double>? = null
+    private val trialState = TrialState()
+    private var trial: Trial? = null
 
     /** For the device tests: the map, and whether the last frame drew everything. */
     @VisibleForTesting var map: MapLibreMap? = null
@@ -42,11 +49,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         options = AppStart.options(this, intent)
+        if (showsTrial(this)) trial = Trial(applicationContext, trialState)
         lifecycleScope.launch {
             // Opening the core and installing a region read and write files.
             val started = withContext(Dispatchers.IO) {
-                AppStart.run(applicationContext, options, Dispatchers.Main).also { bounds = it.core.overview().bounds }
+                AppStart.run(applicationContext, options, Dispatchers.Main).also { started ->
+                    trial?.prepare(started)
+                    bounds = started.core.overview().bounds
+                }
             }
             // MapLibre insists on the main thread.
             installMapNetwork(applicationContext, started.core)
@@ -54,17 +66,32 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val ready = host
-            if (ready != null) {
-                TrailMapView(Modifier.fillMaxSize()) { map, view -> onMap(ready, map, view) }
+            val trial = trial
+            // The status bar is not drawn under: the system bars are insets of the trial page.
+            Column(Modifier.fillMaxSize().then(if (trial != null) Modifier.statusBarsPadding() else Modifier)) {
+                if (ready != null) {
+                    TrailMapView(Modifier.weight(1f)) { map, view -> onMap(ready, map, view) }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (trial != null) TrialPanel(trialState) { measureAgain(trial) }
             }
         }
+    }
+
+    private fun measureAgain(trial: Trial) {
+        lifecycleScope.launch(Dispatchers.Default) { trial.measureRoute() }
     }
 
     private fun onMap(host: CoreHost, map: MapLibreMap, view: MapView) {
         this.map = map
         mapView = view
         val density = resources.displayMetrics.density
-        view.addOnDidFinishRenderingMapListener { fully -> fullyRendered = fully }
+        val mapStarted = SystemClock.elapsedRealtime()
+        view.addOnDidFinishRenderingMapListener { fully ->
+            if (fully && trialState.map.isEmpty()) trial?.mapDrawn((SystemClock.elapsedRealtime() - mapStarted) / 1000.0)
+            fullyRendered = fully
+        }
         view.addOnStyleImageMissingListener { name ->
             Icons.bitmap(name, density)?.let { map.style?.addImage(name, it) }
         }
@@ -72,6 +99,7 @@ class MainActivity : ComponentActivity() {
             val style = withContext(Dispatchers.IO) { MapStyle(assets, host.core).json(MapBase.SUMMER, dark = false) }
             map.setStyle(Style.Builder().fromJson(style))
             start(map)
+            trial?.let { launch(Dispatchers.Default) { it.measureRoute() } }
         }
     }
 

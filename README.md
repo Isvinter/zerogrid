@@ -1898,6 +1898,97 @@ wählen und seine Sportart ändern.
   werden nicht gelöscht.“ Ein einzelnes Foto löscht man auch in der großen Ansicht. Scheitert das
   Löschen bei einem Teil, nennt eine Meldung die Zahl der nicht gelöschten.
 
+## Android
+
+Die Android-App (`apps/trail-android/`, Kotlin, Jetpack Compose und MapLibre Native) ist im
+Aufbau; bisher zeichnet sie die Karte offline aus installierten Regionen und plant Routen mit
+Valhalla (valhalla-mobile 0.6.4) und dem Rust-Kern. Sie braucht keine Google-Dienste. Mindestens
+Android 13 (API 33), Bau gegen API 36; die Bibliotheken sind für 16-KB-Seiten ausgerichtet.
+Gebaut wird für `arm64-v8a` (Handys) und `x86_64` (Emulator).
+
+**Werkzeuge:** JDK 21 oder neuer, Rust mit `rustup target add aarch64-linux-android
+x86_64-linux-android`, dazu das Android SDK mit Plattform 36, Build-Tools 36.0.0, NDK und
+Emulator. SDK, Emulator-Abbild (`trail`) und Gradle-Cache liegen nicht auf der Systemplatte,
+sondern unter `/mnt/data_ssd/Coding/zerogrid/android/` (`sdk`, `avd`, `gradle`);
+`apps/trail-android/scripts/env.sh` setzt die Pfade, jedes Skript lädt es selbst. Für eigene
+Befehle: `source apps/trail-android/scripts/env.sh`. Der Ort lässt sich mit der
+Umgebungsvariable `ZEROGRID_ANDROID_ROOT` ändern. Die SDK-Lizenzen nimmt man einmal an, und das
+neue Kommandozeilenwerkzeug `android` immer mit `--no-metrics` aufrufen, damit nichts an Google
+gesendet wird:
+
+```bash
+source apps/trail-android/scripts/env.sh
+sdkmanager --licenses            # Lizenzen lesen und mit y annehmen
+android --no-metrics <Befehl>    # das neue Werkzeug nie ohne --no-metrics
+```
+
+**Bauen:**
+
+```bash
+cd apps/trail-android
+scripts/build-core.sh            # Rust-Kern für Android und diesen Rechner, Kotlin-Bindung
+./gradlew assembleDebug          # Debug-Bau (Kennung de.zeibig.zerogrid.trail.debug)
+./gradlew lintDebug assembleRelease
+```
+
+Erzeugtes (`build/`, `jniLibs`, die Bindung) liegt nicht im Repository. Die Stile und Schriften
+der Karte werden beim Bau aus `styles/` und `assets/map/fonts/` kopiert.
+
+**Testen:** `scripts/test.sh` startet den Emulator `trail` ohne Fenster (läuft schon einer, nimmt
+es den), schiebt das Kartenpaket `data/regions/isarwinkel-achensee` hinzu und führt die
+Gerätetests aus; `./gradlew testDebugUnitTest` testet ohne Gerät. Ein angeschlossenes Handy
+rühren die Skripte nicht an, denn sie sprechen den Emulator über seine Kennung an.
+
+**Schlüssel:** Das Handy nimmt ein Update nur an, wenn es mit demselben Schlüssel signiert ist wie
+die installierte App. Den Schlüssel macht man einmal selbst, damit kein Passwort durch einen Chat
+oder ein Skript läuft. Er liegt außerhalb des Repositorys:
+
+```bash
+mkdir -p ~/.config/zerogrid/android
+keytool -genkeypair -keystore ~/.config/zerogrid/android/trail.jks \
+  -alias trail -keyalg RSA -keysize 4096 -validity 10000
+```
+
+`keytool` fragt nach dem Passwort und nach Name und Ort; die Antworten zu Name und Ort sind
+beliebig. Dann legt man `~/.config/zerogrid/android/keystore.properties` an, mit denselben
+Passwörtern (bei einem PKCS12-Speicher ist `keyPassword` gleich `storePassword`):
+
+```properties
+storeFile=trail.jks
+storePassword=<Passwort>
+keyAlias=trail
+keyPassword=<Passwort>
+```
+
+Danach `chmod 600 ~/.config/zerogrid/android/keystore.properties ~/.config/zerogrid/android/trail.jks`.
+Ein anderer Ordner lässt sich mit der Umgebungsvariable `ZEROGRID_ANDROID_KEYS` wählen; ein
+relatives `storeFile` gilt von diesem Ordner aus. Ohne diese Dateien baut Release unsigniert
+(`app-release-unsigned.apk`) und `install-phone.sh` bricht ab.
+
+**Wichtig: eine zweite Kopie.** Geht der Schlüssel oder sein Passwort verloren, lässt sich die App
+auf dem Handy nie wieder aktualisieren; man müsste sie deinstallieren, und mit ihr gingen alle
+Daten darin verloren. Der ganze Ordner `~/.config/zerogrid/android/` gehört deshalb zusätzlich an
+einen zweiten Ort (etwa einen USB-Stick oder einen Passwortmanager), nie ins Repository. Die
+Versionsnummer (`versionCode`) ist die Zahl der Commits, jeder Bau geht also über den vorigen.
+
+**Aufs Handy:**
+
+1. Am Handy: **Einstellungen → Über das Telefon → Softwareinformationen**, siebenmal auf
+   „Build-Nummer“ tippen, dann **Einstellungen → Entwickleroptionen → USB-Debugging** einschalten.
+   Bei Samsung steht hier auch **Automatische Sperre**: aus, solange man installiert, damit das
+   Handy nicht mitten im Vorgang sperrt; danach wieder an.
+2. Handy per Kabel anstecken, die Frage „USB-Debugging zulassen?“ bestätigen.
+3. Am Rechner: `apps/trail-android/scripts/install-phone.sh`. Es baut den Kern und die signierte
+   App, schiebt das Kartenpaket nach `/data/local/tmp/isarwinkel-achensee`, installiert die App
+   über eine vorhandene (deinstalliert nie, löscht keine Daten) und startet sie. Es nimmt das
+   eine angeschlossene Handy, keinen Emulator; bei keinem, mehreren oder einem noch nicht
+   freigegebenen Handy sagt es, was zu tun ist. Eine Kennung als Argument wählt ein bestimmtes
+   Gerät (`adb devices` zeigt sie).
+
+Die Prüfseite, die die App dabei zeigt, ist nur für den ersten Versuch gedacht: sie meldet Kern,
+Karte, Route und Seitengröße. Die App kopiert das Paket aus `/data/local/tmp` selbst in ihren
+Ordner; kann sie den Pfad nicht lesen, steht das samt Pfad auf der Seite.
+
 ## Entwickeln
 
 ```sh
