@@ -52,6 +52,21 @@ Keine Stelle aus „Worauf der erste Build am ehesten stößt“ brauchte eine �
   und wurde durch einen neuen ersetzt). `/status` meldet `"wake":true`, `"wake_topic":"de.zeibig.zerogrid.trail"`.
 - Schlüsselprobe nach (c) Schritt 4:
 
+## Beobachtungen für die Linux-Seite
+
+- **Nach dem Abmelden ohne Netz weckt der Server weiter** (Schritt 26). Apple stellte im Simulator
+  trotz `unregisterForRemoteNotifications()` zu; die Erweiterung zeigte richtig nur „Neue
+  Nachricht“. Solange der Server vom Abmelden nichts weiß, bleibt die Anmeldung dort stehen. Zu
+  klären: Erfährt der Server es später (etwa wenn Trail wieder Netz hat, im Zustand „Nicht mehr
+  mit dem Server verbunden“)? Und gilt das Abmelden bei Apple auf einem echten iPhone sofort? Ohne
+  das kommt „Neue Nachricht“ auf ein abgemeldetes Trail, bis der Server es erfährt.
+- **Hinweis statt Banner bei vorn liegender Karte** (Schritt 17): Die Übergabe erwartete beim
+  Sprechen einer Notiz ein Banner, Trail zeigt dort richtig nur den Hinweis. Ein Tipp auf den Hinweis
+  öffnet das Gespräch sofort, auch über einer laufenden Notiz (bewusster Tipp, kein Fehler).
+- Ein Antippen, das wegen eines offenen Formulars wartet, zeigt nichts an (Schritt 14); beim ersten
+  Mal sah das wie ein Fehler aus. Vielleicht später ein kleiner Hinweis („Gespräch öffnet sich nach
+  dem Schließen“).
+
 ## Prüfliste am Gerät
 
 Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Base** mit `alex`.
@@ -216,7 +231,21 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Knopf führte zu den Mitteilungen von Trail. Wieder eingeschaltet: der Schalter war zurück.
      Weggewischt, gesperrt, „Test 25“ (14:42:54): Mitteilung „kim“ / „Test 25“.
 26. **Abmelden ohne Netz, danach schreiben (nur Simulator, `kim`).**
-   - Ergebnis:
+   - Ergebnis: **nicht bestanden, Ursache offen.** Ohne Netz im Simulator abgemeldet (WLAN des Macs
+     aus, **Konto** → „Abmelden“ → „Behalten“; danach „Nicht mehr mit dem Server verbunden“), Mac
+     wieder online, Trail geschlossen (der Treiber beendet die App). Das iPhone schrieb an Kim
+     (14:50 und 14:51): Im Simulator erschien um 14:51:03 ein Banner **„ZeroGrid“ / „Neue
+     Nachricht“**. Name und Text fehlten (der Schlüssel der Erweiterung war also gelöscht), aber
+     Apple stellte zu, obwohl Trail beim Abmelden `unregisterForRemoteNotifications()` aufruft
+     (`WakeController.silence()`), und der Server weckte weiter, weil er vom Abmelden nichts
+     erfahren hatte. Ein erster Durchgang (14:45 bis 14:47) zählt nicht, weil die Nachricht erst
+     danach kam.
+     Gegenprobe: `kim` mit Passwort wieder angemeldet (14:53), ohne neue Frage, der Schalter an.
+     „Test 26b“ vom iPhone: um 14:54:37 im Simulator „Stephan“ / „Test 26b“. Der Simulator bekommt
+     also echte Mitteilungen; der Befund oben ist keine Lücke des Simulators im Allgemeinen.
+     Offen: ob ein echtes iPhone nach `unregisterForRemoteNotifications()` ebenso noch zustellt
+     (am iPhone nicht geprüft, weil dort dein eigenes Konto angemeldet ist). Siehe „Beobachtungen
+     für die Linux-Seite“.
 27. **Gesperrtes Konto (das Testkonto `kim`, nie dein eigenes).**
    - Ergebnis:
 
