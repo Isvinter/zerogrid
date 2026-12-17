@@ -117,7 +117,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
    - Ergebnis: **bestanden.** Trail mit der Karte vorn, dann Home-Bildschirm. „Test 11“ (13:26:15),
      Banner angetippt: Trail kam nach vorn mit dem offenen Gespräch mit Kim, „Test 11“ stand darin.
 12. **Trail ruhend.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Trail mit der Karte im Hintergrund, iPhone gesperrt, gut 10 Minuten
+     gewartet. „Test 12“ (13:42:37), Mitteilung auf dem gesperrten Bildschirm angetippt und
+     entsperrt: das Gespräch mit Kim, „Test 12“ darin.
 13. **Trail geschlossen.**
    - Ergebnis:
 14. **Statistik, Packliste, Ausrüstung offen.**
