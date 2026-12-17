@@ -193,9 +193,16 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Aufräumen
 
 22. **In Base gelesen.**
-   - Ergebnis:
+   - Ergebnis: **abgewandelt bestanden; „in Base gelesen“ nicht geprüft.** Base am Linux-Rechner ist
+     mit einem anderen Testkonto angemeldet, nicht mit `alex`; es dafür umzustellen, lohnte nicht.
+     Stattdessen: Trail weggewischt, gesperrt, „Test 22a“ (14:32:12) und „Test 22b“ (14:32:22):
+     zwei Mitteilungen. Trail geöffnet, das Gespräch mit Kim geöffnet (gelesen), zurück zur Karte;
+     nach ein paar Sekunden waren beide Mitteilungen aus der Mitteilungszentrale verschwunden. Dass
+     ein Lesen auf einem anderen Gerät ebenso aufräumt, ist am Gerät offen.
 23. **„Neue Nachricht“ verschwindet.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Mobilfunk, Tunnel aus, weggewischt, gesperrt, „Test 23“ (14:35:00):
+     „ZeroGrid“ / „Neue Nachricht“, nicht angetippt. Tunnel wieder an, Trail über das Symbol
+     geöffnet, Karte vorn, „Nachrichten“ nicht geöffnet: Die Mitteilung war weg.
 
 ### Schalter und Konto
 
