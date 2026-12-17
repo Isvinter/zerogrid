@@ -247,7 +247,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      (am iPhone nicht geprüft, weil dort dein eigenes Konto angemeldet ist). Siehe „Beobachtungen
      für die Linux-Seite“.
 27. **Gesperrtes Konto (das Testkonto `kim`, nie dein eigenes).**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** `kim` am Server gesperrt (`user disable kim`), Trail im Simulator
+     geschlossen. Das iPhone schrieb „Test 27“: dort „Nicht gesendet – Empfänger nicht
+     erreichbar“; im Simulator in zwei Minuten keine Mitteilung. `kim` entsperrt (`user enable kim`),
+     auf dem iPhone zweimal „Erneut versuchen“: im Simulator um 15:05:41 „Stephan“ / „Test 27“.
+     Danach im Simulator **Konto** → „Jetzt abgleichen“: „✓ abgeglichen gerade eben“, beide
+     „Test 27“ stehen im Gespräch.
 
 ### Neben anderem
 
