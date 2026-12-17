@@ -85,7 +85,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Ton, nach Face ID „kim“ und „Test 6“. Die Erweiterung erreicht den Server also auch im lokalen
      Netz.
 7. **Tunnel aus.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Mobilfunk, Tunnel von Hand aus, gesperrt. „Test 7“ (12:53:38): nach
+     etwa 10 Sekunden „ZeroGrid“ mit „Neue Nachricht“. Antippen öffnete Trail mit der Liste der
+     Gespräche.
 8. **Nach einem Neustart, vor dem ersten Entsperren.**
    - Ergebnis:
 9. **Anhänge ohne Text.**
