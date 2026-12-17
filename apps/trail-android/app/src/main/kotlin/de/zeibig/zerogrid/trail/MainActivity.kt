@@ -53,16 +53,21 @@ class MainActivity : ComponentActivity() {
         options = AppStart.options(this, intent)
         if (showsTrial(this)) trial = Trial(applicationContext, trialState)
         lifecycleScope.launch {
-            // Opening the core and installing a region read and write files.
-            val started = withContext(Dispatchers.IO) {
-                AppStart.run(applicationContext, options, Dispatchers.Main).also { started ->
-                    trial?.prepare(started)
-                    bounds = started.core.overview().bounds
+            try {
+                // Opening the core and installing a region read and write files.
+                val started = withContext(Dispatchers.IO) {
+                    AppStart.run(applicationContext, options, Dispatchers.Main).also { started ->
+                        trial?.prepare(started)
+                        bounds = started.core.overview().bounds
+                    }
                 }
+                // MapLibre insists on the main thread.
+                installMapNetwork(applicationContext, started.core)
+                host = started
+            } catch (e: Throwable) {
+                // The trial page shows the reason; other builds fail as before.
+                trial?.failed(e) ?: throw e
             }
-            // MapLibre insists on the main thread.
-            installMapNetwork(applicationContext, started.core)
-            host = started
         }
         setContent {
             val ready = host

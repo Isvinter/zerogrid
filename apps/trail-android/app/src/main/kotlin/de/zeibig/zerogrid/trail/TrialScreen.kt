@@ -50,7 +50,6 @@ class TrialState {
 }
 
 class Trial(private val app: Context, private val state: TrialState) {
-    private val engine = ValhallaMobileEngine(app)
     private var host: CoreHost? = null
 
     init {
@@ -64,12 +63,21 @@ class Trial(private val app: Context, private val state: TrialState) {
     fun prepare(host: CoreHost) {
         this.host = host
         try {
+            // Built here: loading the native libraries may fail, and the page has to say so.
+            val engine = ValhallaMobileEngine(app)
             host.core.setValhallaEngine(engine)
             if (host.core.overview().regions.isEmpty()) install(host)
             state.core = "Kern: ok (Valhalla ${engine.version()})"
         } catch (e: Throwable) {
-            state.core = "Kern: Fehler, ${e.message ?: e}"
+            failed(e)
         }
+    }
+
+    /** The start failed before the map could come up; errors like UnsatisfiedLinkError are Throwables, not Exceptions. */
+    fun failed(e: Throwable) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        android.util.Log.e("TrailTrial", "start failed", e)
+        state.core = "Kern: Fehler, ${e.message ?: e}"
     }
 
     private fun install(host: CoreHost) {
