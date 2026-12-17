@@ -124,10 +124,66 @@ final class MapUITests: XCTestCase {
         XCTAssertEqual(status.int("failed"), 0)
     }
 
-    /// Switches the base on "Kartendarstellung" and waits, with the sheet lowered, for the map.
+    /// Switches the base on "Darstellung" and waits, with the sheet lowered, for the map.
     private func switchTo(_ base: String, in app: XCUIApplication) -> MapStatus {
         app.tapMapLook("base-\(base)")
         return app.waitForStatus("\(base) map rendered") { $0.values["base"] == "topo-\(base)" && $0.rendered }
+    }
+
+    /// At the top step the sheet leaves its room to the tabs: neither the totals nor the controls.
+    func testTopStepLeavesTheRowsToTheTabs() {
+        let app = XCUIApplication.selftest(withMini: true)
+        app.waitForStatus("map rendered") { $0.rendered }
+        XCTAssertTrue(app.staticTexts["plan-totals"].exists)
+        XCTAssertTrue(app.buttons["record"].exists)
+
+        app.raiseSheet(to: .full)
+        XCTAssertTrue(app.buttons["tab-routes"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["plan-totals"].exists)
+        XCTAssertFalse(app.buttons["record"].exists)
+        XCTAssertFalse(app.buttons["plan-profile"].exists)
+
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(app.staticTexts["plan-totals"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["record"].exists)
+    }
+
+    /// During a recording without a route the page "Route" stands beside "Unterwegs".
+    func testRoutePageWhileRecordingWithoutRoute() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.startRecording()
+        XCTAssertTrue(app.staticTexts["recording-distance"].waitForExistence(timeout: 10))
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(app.buttons["half-trip"].waitForExistence(timeout: 5))
+        let route = app.buttons["half-route"]
+        XCTAssertTrue(route.exists)
+        route.tap()
+        XCTAssertTrue(route.isSelected)
+        XCTAssertEqual(app.mapStatus.int("waypoints"), 0)
+    }
+
+    /// With "Dunkel" the page "Route" of the half step has "Relief" at its top, also without a
+    /// route, with the same value as the page "Darstellung".
+    func testReliefSliderOnTheHalfStep() {
+        let app = XCUIApplication.selftest(withMini: true, zoom: 13)
+        app.waitForStatus("map rendered") { $0.rendered }
+        let slider = app.sliders["relief-strength"]
+        app.raiseSheet(to: .half)
+        XCTAssertFalse(slider.exists, "only with Dunkel")
+
+        app.tapMapLook("look-dark")
+        app.waitForStatus("dark map rendered") { $0.values["dark"] == "1" && $0.rendered }
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.sliders["slope-opacity"].exists, "only with Winter")
+        slider.adjust(toNormalizedSliderPosition: 0.7)
+        app.waitForStatus("relief shown", timeout: 5) { $0.values["relief"] == "1" }
+        let value = slider.value as? String
+
+        app.openSettingsPage("mapLook")
+        XCTAssertTrue(app.navigationBars["Darstellung"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sliders["relief-strength"].value as? String, value, "one value at both places")
     }
 
     func testLightStaysDefault() {

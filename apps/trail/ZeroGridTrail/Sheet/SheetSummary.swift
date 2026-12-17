@@ -75,7 +75,8 @@ struct SheetSummary: View {
             Text(totalsText)
                 .font(plan.plan == nil ? .callout : .headline)
                 .monospacedDigit()
-                .lineLimit(1)
+                // The hint without a route may take two lines.
+                .lineLimit(plan.plan == nil ? 2 : 1)
                 .minimumScaleFactor(0.7)
                 .accessibilityIdentifier("plan-totals")
             if plan.planning {
@@ -90,7 +91,7 @@ struct SheetSummary: View {
         guard let total = plan.plan?.total else {
             return plan.picking
                 ? "Tippen auf die Karte setzt einen Wegpunkt."
-                : "Tippen auf eine Linie wählt ein Teilstück oder einen Abschnitt."
+                : "Halte den Finger auf die Karte oder schalte „Wegpunkte setzen“ ein."
         }
         var parts = [Format.distance(total.distanceM)]
         if let ascent = total.ascentM { parts.append("↑ \(Format.elevation(ascent))") }

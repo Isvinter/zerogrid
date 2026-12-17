@@ -30,8 +30,8 @@ final class GuideControllerTests: XCTestCase {
     ) -> GuidanceInfo {
         GuidanceInfo(
             phase: phase, alongM: 0, nextWaypoint: next, deviation: deviation, wayBack: [], wayBackM: 650,
-            toStageEndM: nil, toStageEndS: nil, toDestinationM: 1000, toDestinationS: nil, turn: turn,
-            turnSeq: turnSeq, hasTurns: hasTurns, offNetwork: offNetwork, offNetworkSeq: offNetworkSeq)
+            toStageEndM: nil, toStageEndS: nil, toDestinationM: 1000, toDestinationS: nil, ascentLeftM: nil,
+            turn: turn, turnSeq: turnSeq, hasTurns: hasTurns, offNetwork: offNetwork, offNetworkSeq: offNetworkSeq)
     }
 
     static let forest = OffNetworkInfo(
@@ -152,6 +152,18 @@ final class GuideControllerTests: XCTestCase {
         XCTAssertEqual(GuideBar.lines(info), ["Etappe: 12,30 km · 0:48 h", "Ziel: 1,00 km · 5:10 h"])
         info.phase = "on_route"
         XCTAssertNil(GuideBar.wayBackText(info, waypoints: 6))
+    }
+
+    /// The ascent left stands in the line of the destination only, between distance and time.
+    func testBarLinesWithTheAscentLeft() {
+        var info = Self.info(deviation: 0)
+        info.toDestinationS = 310 * 60
+        XCTAssertEqual(GuideBar.lines(info), ["Ziel: 1,00 km · 5:10 h"], "without heights as before")
+        info.ascentLeftM = 412
+        XCTAssertEqual(GuideBar.lines(info), ["Ziel: 1,00 km · ↑ 412 m · 5:10 h"])
+        info.toStageEndM = 12_300
+        info.toStageEndS = 48 * 60
+        XCTAssertEqual(GuideBar.lines(info), ["Etappe: 12,30 km · 0:48 h", "Ziel: 1,00 km · ↑ 412 m · 5:10 h"])
     }
 
     /// The pale part of the route ends where the user is.

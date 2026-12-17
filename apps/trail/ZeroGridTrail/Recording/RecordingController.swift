@@ -84,6 +84,8 @@ final class RecordingController: ObservableObject {
     @Published var notice: String?
     /// A failure worth telling the user, in German.
     @Published var message: String?
+    /// The error of the last renaming that failed in `save(name:)`, while the question is open.
+    private var renameError: String?
     /// A track was saved, renamed or discarded.
     var onTracksChanged: (() -> Void)?
     /// The recording is about to end: what still belongs to it goes in first.
@@ -333,10 +335,29 @@ final class RecordingController: ObservableObject {
         }
     }
 
-    /// "Speichern": keeps the track as it is, named after its first activity.
-    func save() {
-        guard ended != nil else { return }
-        ended = nil
+    /// The name offered when saving: the one the track was given on ending; empty before.
+    var proposedName: String {
+        ended.map { Self.name(startedMs: $0.startedMs, activity: $0.activity) } ?? ""
+    }
+
+    /// "Speichern": keeps the track under `name`; blank, it is named as proposed. If
+    /// renaming fails, the question stays and `message` tells.
+    func save(name: String) {
+        guard let track = ended else { return }
+        let proposed = proposedName
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosen = trimmed.isEmpty ? proposed : trimmed
+        if chosen != proposed {
+            do {
+                try core.renameTrack(id: track.id, name: chosen)
+            } catch {
+                let text = "Der Name konnte nicht gespeichert werden: \(describe(error))"
+                message = text
+                renameError = text
+                return
+            }
+        }
+        closeQuestion()
         onTracksChanged?()
     }
 
@@ -345,10 +366,18 @@ final class RecordingController: ObservableObject {
         guard let track = ended else { return }
         do {
             try core.deleteTrack(id: track.id)
-            ended = nil
+            closeQuestion()
             onTracksChanged?()
         } catch {
             message = "Der Track konnte nicht verworfen werden: \(describe(error))"
         }
+    }
+
+    /// "Track speichern?" is answered. The error of a renaming before goes with it; any other
+    /// message stays.
+    private func closeQuestion() {
+        if let renameError, message == renameError { message = nil }
+        renameError = nil
+        ended = nil
     }
 }

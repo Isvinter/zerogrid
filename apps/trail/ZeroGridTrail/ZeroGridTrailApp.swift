@@ -1,3 +1,4 @@
+import Combine
 import CoreLocation
 import SwiftUI
 import UIKit
@@ -83,6 +84,7 @@ private struct RootView: View {
                         sync.enteredForeground()
                         // Back from the settings of the iPhone, or a registration to try again.
                         wake?.becameActive()
+                        account?.finishSignOuts()
                         // "Neue Nachricht" goes once Trail is in front; read conversations may have come.
                         tidy?.run()
                     case .background:
@@ -116,7 +118,7 @@ private struct RootView: View {
             let map = MapController(
                 core: start.host.core, location: location, bounds: start.bounds, zoom: start.options.startZoom ?? 11,
                 centre: start.options.startCenter, heading: heading)
-            let plan = PlanController(core: start.host.core, map: map)
+            let plan = PlanController(core: start.host.core, map: map, presets: RoutePresets())
             plan.failPlansAfter = start.options.failPlansAfter
             // Runs no round before it knows the network and the app is in the foreground.
             let sync = SyncController(
@@ -206,13 +208,15 @@ private struct RootView: View {
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
-            // "Abschnitte bearbeiten": taps on the lines choose legs of the route and sections of the tracks.
+            // "Wegpunkte setzen" off: taps on the lines choose legs of the route and sections of the tracks.
             map.route.sectionHit = { [weak map] point in map?.tracks.hit(at: point) }
             map.route.onSectionTap = { [weak tracks] section in tracks?.select(section) }
             map.route.onAmbiguousTap = { [weak plan] leg, section in
                 plan?.ambiguousTap = .init(leg: leg, section: section)
             }
             plan.onModeChanged = { [weak tracks] mode in tracks?.setEditing(mode == .sections) }
+            // The mode of the start, "Wegpunkte setzen" off, reaches the overlay and the tracks.
+            plan.applyMode()
             plan.onFreeTap = { [weak tracks] in tracks?.select(nil) }
             plan.onLegChosen = { [weak tracks] in
                 if tracks?.selectedSection != nil { tracks?.select(nil) }
@@ -223,6 +227,10 @@ private struct RootView: View {
             plan.onRouteChanged = { [weak routeHere] in routeHere?.objectWillChange.send() }
             // Off the route: the route is planned anew from there, the old one goes.
             guide.onReroute = { [weak plan] from, next in plan?.reroute(from: from, toWaypoint: next) }
+            // The cards have no "Hier starten" while the guidance runs.
+            routeHere.guiding = { [weak guide] in guide?.active == true }
+            routeHere.watchGuiding(guide.$info.map { $0 != nil }.eraseToAnyPublisher())
+            routeHere.onStartHere = { [weak plan] in plan?.mode = .waypoints }
             routeHere.onGuide = { [weak plan, weak guide] in
                 plan?.whenPlanned { guide?.startIfIdle() }
             }
@@ -395,6 +403,7 @@ private struct RootView: View {
             location.mapOnScreen = onScreen
             if onScreen {
                 sync.enteredForeground()
+                account.finishSignOuts()
                 map.setMapVisible(true)
                 trip.setVisible(true)
                 messages.setAppActive(true)

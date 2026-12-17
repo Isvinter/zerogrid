@@ -64,9 +64,11 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
     }
     /// A tap on the line of a leg, with its index; only while `choosesLegs`.
     var onLegTap: ((Int) -> Void)?
-    /// Whether a tap on a line chooses its leg or section ("Abschnitte bearbeiten");
+    /// Whether a tap on a line chooses its leg or section ("Wegpunkte setzen" off);
     /// otherwise it is a tap on the map.
     var choosesLegs = false
+    /// Whether a finger on a waypoint drags it ("Wegpunkte setzen" on); otherwise it moves the map.
+    var movesWaypoints = false
     /// The section of a recorded line under the finger, and how far away; asked only while `choosesLegs`.
     var sectionHit: ((CGPoint) -> (section: SectionRef, distance: CGFloat)?)?
     /// Something stands at this point that a tap means rather than a line below it; asked
@@ -266,10 +268,12 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
 
     private func newWaypointView() -> WaypointView {
         let view = WaypointView(reuseIdentifier: WaypointView.reuseIdentifier)
-        // A finger on a waypoint drags the waypoint, not the map.
+        // A finger on a waypoint drags the waypoint, not the map; while waypoints do not move,
+        // the drag fails at once and the map moves.
         for other in mapView.gestureRecognizers ?? [] where other is UIPanGestureRecognizer {
             other.require(toFail: view.pan)
         }
+        view.movable = { [weak self] in self?.movesWaypoints == true }
         view.onTap = { [weak self] waypoint in self?.onWaypointTap?(waypoint.index) }
         view.onDrag = { [weak self] waypoint, centre in
             guard let self else { return }
@@ -322,7 +326,7 @@ final class RouteOverlay: NSObject, UIGestureRecognizerDelegate {
     /// Closer together than this, a leg and a section are both meant: the user is asked.
     static let ambiguousGap: CGFloat = 8
 
-    /// What a tap in "Abschnitte bearbeiten" chooses.
+    /// What a tap chooses while "Wegpunkte setzen" is off.
     enum TapTarget: Equatable {
         case leg(Int)
         case section(SectionRef)

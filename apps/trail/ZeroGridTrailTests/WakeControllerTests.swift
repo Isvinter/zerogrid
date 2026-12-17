@@ -442,6 +442,37 @@ final class WakeControllerTests: XCTestCase {
         XCTAssertEqual(system.registered, 1)
     }
 
+    func testSwitchOffOfflineReachesTheServerLater() async {
+        let controller = await registered()
+        core.fail("unregister", "unreachable")
+        controller.setWanted(false)
+        await wait("tried at the server") { self.log.count("core.unregister") == 1 }
+        await settle()
+        controller.becameActive()
+        await wait("told later") { self.log.count("core.unregister") == 2 }
+        await settle()
+        // Told: the next return asks nobody.
+        controller.becameActive()
+        await settle()
+        XCTAssertEqual(log.count("core.unregister"), 2)
+        XCTAssertEqual(controller.row, .off)
+        XCTAssertEqual(core.keys.count, 1)
+        XCTAssertNil(store.access)
+    }
+
+    func testSwitchOffOfflineReachesTheServerAtTheNextStart() async {
+        let controller = await registered()
+        core.fail("unregister", "unreachable")
+        controller.setWanted(false)
+        await wait("tried at the server") { self.log.count("core.unregister") == 1 }
+        let next = self.controller()
+        next.started()
+        await wait("told at the start") { self.log.count("core.unregister") == 2 }
+        await settle()
+        XCTAssertEqual(next.row, .off)
+        XCTAssertEqual(core.keys.count, 1)
+    }
+
     func testSwitchOffWhileRegisteringRegistersAfreshWhenOn() async {
         system.state = .granted
         let gate = core.hold("register")

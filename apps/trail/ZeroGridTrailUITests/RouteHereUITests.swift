@@ -9,6 +9,7 @@ final class RouteHereUITests: XCTestCase {
     /// Without a position a tap sets the first waypoint at once; no card asks.
     func testWithoutPositionTapsSetWaypoints() {
         let app = XCUIApplication.planning()
+        app.setWaypointMode(true)
         app.place(0.3, 0.38).tap()
         app.waitForStatus("first point") { $0.int("waypoints") == 1 && $0.int("picking") == 1 }
         XCTAssertFalse(app.otherElements["map-point"].exists)

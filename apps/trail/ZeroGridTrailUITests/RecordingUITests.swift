@@ -40,6 +40,14 @@ extension XCUIApplication {
     }
 }
 
+extension XCUIElement {
+    /// Replaces the text of a field that has the focus.
+    func clearAndType(_ text: String) {
+        let current = value as? String ?? ""
+        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + text)
+    }
+}
+
 final class RecordingUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -67,14 +75,17 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(distance.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["recording-pause"].exists)
         XCTAssertTrue(app.staticTexts["Track speichern?"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["save-track-name"].label.contains(" Rad · "))
+        let name = app.textFields["save-track-name"]
+        XCTAssertTrue((name.value as? String ?? "").hasSuffix(" Rad"), "\(String(describing: name.value))")
+        name.tap()
+        name.clearAndType("Herzogstand")
         app.buttons["track-save"].tap()
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
 
         app.openTab("tours")
         let row = app.buttons["track-row-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.contains("Rad"), row.label)
+        XCTAssertTrue(row.label.contains("Herzogstand"), row.label)
     }
 
     /// "Verwerfen" asks first, then the track is gone.
@@ -168,7 +179,7 @@ final class RecordingUITests: XCTestCase {
         app.buttons["recording-stop"].tap()
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["activity-hike"].exists, "no activity chips when saving")
-        XCTAssertTrue(app.staticTexts["save-track-name"].label.contains(" MTB · "))
+        XCTAssertTrue((app.textFields["save-track-name"].value as? String ?? "").hasSuffix(" MTB"))
         app.buttons["track-save"].tap()
     }
 

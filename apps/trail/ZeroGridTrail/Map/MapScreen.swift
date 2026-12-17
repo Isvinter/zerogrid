@@ -35,7 +35,7 @@ struct MapScreen: View {
     /// How long the sheet takes to come up at the start; a page presented before is dropped.
     private static let sheetSettles = 0.5
 
-    /// The search takes the room of the switch while it shows more than its field.
+    /// The search takes the room of the switch "Wegpunkte setzen" while it shows more than its field.
     private var searchIsOpen: Bool { search.inUse }
 
     /// A recording or the guidance runs: the tiles of the trip count.
@@ -75,19 +75,19 @@ struct MapScreen: View {
                 if sheet.step != .full {
                     MessageHintRow(messages: messages, open: openChat)
                 }
-                if chrome.modeSwitch {
-                    MapModeSwitch(plan: plan)
-                }
                 if let point = routeHere.point {
                     MapPointCard(
                         flow: routeHere, location: controller.location, point: point,
                         sendTo: { what in sheet.sendTo = what })
                 }
                 LocationBlockedNotice(location: controller.location)
-                if let turn = guide.info?.turn {
-                    TurnBanner(info: turn)
+                // At the top step they stand in the sheet, which covers the map.
+                if sheet.step != .full {
+                    if let turn = guide.info?.turn {
+                        TurnBanner(info: turn)
+                    }
+                    GuideBar(guide: guide)
                 }
-                GuideBar(guide: guide)
                 if let message = guide.message {
                     Notice(text: message, warning: true)
                         .onTapGesture { guide.message = nil }
@@ -118,8 +118,10 @@ struct MapScreen: View {
                 if let permission = media.blocked {
                     PermissionNotice(permission: permission) { media.blocked = nil }
                 }
-                if let message = tracks.message {
+                // At the top step the sheet shows it itself.
+                if let message = tracks.message, !SheetLayout.tracksMessageInSheet(step: sheet.step) {
                     Notice(text: message, warning: true)
+                        .accessibilityIdentifier("tracks-message")
                         .onTapGesture { tracks.message = nil }
                 }
                 if let leg = plan.straightLineLeg {
@@ -159,7 +161,7 @@ struct MapScreen: View {
                 GeometryReader { geometry in
                     VStack(alignment: .trailing, spacing: ZG.Space.s3) {
                         MapSideColumn(
-                            controller: controller, media: media, messages: messages, chrome: chrome,
+                            controller: controller, media: media, plan: plan, messages: messages, chrome: chrome,
                             openMessages: { sheet.messagesShown = true })
                         // At the full step the sheet itself carries the row while a voice note runs.
                         if chrome.mediaRow && sheet.step != .full {
@@ -477,42 +479,8 @@ private struct SelfTestStatus: View {
     }
 }
 
-/// On the map, always: what a tap does. "Wegpunkte setzen" sets waypoints,
-/// "Abschnitte bearbeiten" chooses legs of the route and sections of a track.
-struct MapModeSwitch: View {
-    @ObservedObject var plan: PlanController
-
-    var body: some View {
-        HStack(spacing: 0) {
-            segment(.waypoints, title: "Wegpunkte", symbol: "mappin.and.ellipse", label: "Wegpunkte setzen")
-            segment(.sections, title: "Abschnitte", symbol: "scissors", label: "Abschnitte bearbeiten")
-        }
-        .frame(maxWidth: 360)
-        .panelBackground(in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func segment(_ mode: MapMode, title: String, symbol: String, label: String) -> some View {
-        let selected = plan.mode == mode
-        return Button {
-            plan.mode = mode
-        } label: {
-            Label(title, systemImage: symbol)
-                .font(.callout.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? ZG.Color.onAccent : Color.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .background(selected ? ZG.Color.accent : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-        }
-        .accessibilityIdentifier("mode-\(mode.rawValue)")
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 /// The chosen section of the recording that runs, with its photos and notes,
-/// which can be changed here ("Abschnitte bearbeiten" is on while it shows).
+/// which can be changed here ("Wegpunkte setzen" is off while it shows).
 private struct RecordingSectionCard: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController

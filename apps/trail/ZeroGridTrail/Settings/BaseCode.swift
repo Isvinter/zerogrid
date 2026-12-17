@@ -70,6 +70,7 @@ enum SettingsPage: Hashable {
     case account
     case connections
     case mapLook
+    case routePresets
     case navigation
     case recording
     case tripTiles

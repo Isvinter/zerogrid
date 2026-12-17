@@ -30,6 +30,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::app::{Inner, now_ms};
+use crate::farewell::{self, Farewell};
 use crate::{App, AppError};
 
 /// Argon2id cost of the local check value, the same as the server's: memory
@@ -639,12 +640,12 @@ impl App {
         Ok(overview)
     }
 
-    /// Trail: tells the server to forget this device (best effort) and drops
-    /// the access here. With `keep_entries` the entries stay, and only the
-    /// same account can sign in again; without, the account is removed from
-    /// the device with everything it owns, see
-    /// [`App::remove_account_from_device`]. The own live position ends
-    /// first, and a running round stops.
+    /// Trail: tells the server to forget this device (later, if it cannot be
+    /// reached: [`App::finish_sign_outs`]) and drops the access here. With
+    /// `keep_entries` the entries stay, and only the same account can sign in
+    /// again; without, the account is removed from the device with everything
+    /// it owns, see [`App::remove_account_from_device`]. The own live position
+    /// ends first, and a running round stops.
     pub fn sign_out_device(&self, keep_entries: bool) -> Result<(), AppError> {
         if !keep_entries {
             return self.remove_account_from_device();
@@ -661,13 +662,12 @@ impl App {
             (row, address_in(&inner.storage, inner.account_state.kind)?)
         };
         // Not to an address the access was not issued for.
-        if let Some(token) = &row.token
-            && row.server == address
-            && let Ok(client) = AccountClient::new(&row.server)
-        {
-            let _ = client.remove_device(token, row.device_id);
-        }
-        self.change_account(row.user_id, |row| row.token = None)
+        let token = row.token.as_ref().filter(|_| row.server == address);
+        let unheard = token.and_then(|token| Farewell::say(&row.server, row.device_id, token));
+        self.change_account(row.user_id, |row| row.token = None)?;
+        // The device is signed out already: a failure here does not undo it.
+        let _ = farewell::note(&mut self.shared.inner(), unheard);
+        Ok(())
     }
 
     /// The open account with its access; [`AppError::NotSignedIn`] without.

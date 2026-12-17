@@ -47,22 +47,27 @@ struct ProfileOptions: View {
     var body: some View {
         VStack(spacing: 6) {
             ForEach(plan.optionSpecs, id: \.key) { spec in
-                OptionSlider(spec: spec, committed: plan.value(of: spec)) { plan.set(option: spec.key, to: $0) }
-                    // A new profile or a loaded route starts the slider afresh.
-                    .id("\(plan.profile)-\(spec.key)-\(plan.value(of: spec))")
+                OptionSlider(spec: spec, committed: plan.value(of: spec), identifier: "option-\(spec.key)") {
+                    plan.set(option: spec.key, to: $0)
+                }
+                // A new profile or a loaded route starts the slider afresh.
+                .id("\(plan.profile)-\(spec.key)-\(plan.value(of: spec))")
             }
         }
     }
 }
 
-/// Shows the value while the finger moves; the route is computed when it lifts.
-private struct OptionSlider: View {
+/// Shows the value while the finger moves; `commit` runs when it lifts. Takes `committed`
+/// only when it is made: give it an `id` that changes with the value from outside.
+struct OptionSlider: View {
     let spec: OptionInfo
+    let identifier: String
     let commit: (Double) -> Void
     @State private var value: Double
 
-    init(spec: OptionInfo, committed: Double, commit: @escaping (Double) -> Void) {
+    init(spec: OptionInfo, committed: Double, identifier: String, commit: @escaping (Double) -> Void) {
         self.spec = spec
+        self.identifier = identifier
         self.commit = commit
         _value = State(initialValue: committed)
     }
@@ -80,7 +85,7 @@ private struct OptionSlider: View {
             Slider(value: $value, in: spec.min...spec.max, step: spec.step) { editing in
                 if !editing { commit(value) }
             }
-            .accessibilityIdentifier("option-\(spec.key)")
+            .accessibilityIdentifier(identifier)
             .accessibilityLabel(PlanTexts.option(spec.key))
             .accessibilityValue(Format.option(spec.key, value))
         }

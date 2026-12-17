@@ -233,8 +233,8 @@ final class AttachmentsUITests: XCTestCase {
         XCTAssertTrue(sent.waitForNonExistence(timeout: 10), "closes by itself")
     }
 
-    /// A finger held on the map offers the place and sets no waypoint, in both modes; the
-    /// place goes to Kim.
+    /// A finger held on the map offers the place and sets no waypoint, with "Wegpunkte setzen"
+    /// off and on; the place goes to Kim.
     func testSendsAPlaceFromTheMap() {
         let app = XCUIApplication.planning(arguments: ["-messageFakes"])
         app.place(0.5, 0.45).press(forDuration: 1)
@@ -253,10 +253,10 @@ final class AttachmentsUITests: XCTestCase {
 
         app.buttons["point-close"].tap()
         XCTAssertTrue(sendTo.waitForNonExistence(timeout: 5))
-        app.buttons["mode-sections"].tap()
-        app.waitForStatus("sections") { $0.values["mode"] == "sections" }
+        app.setWaypointMode(true)
         app.place(0.5, 0.45).press(forDuration: 1)
-        XCTAssertTrue(sendTo.waitForExistence(timeout: 5), "also in the other mode")
+        XCTAssertTrue(sendTo.waitForExistence(timeout: 5), "also with the switch on")
+        app.waitForStatus("no waypoint from the finger with the switch on") { $0.int("waypoints") == 0 }
     }
 
     /// With the search open a held finger offers nothing and sets nothing.

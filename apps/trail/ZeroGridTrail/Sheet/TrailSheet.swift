@@ -14,7 +14,8 @@ extension SheetStep {
 
 /// The area below the map that can be pulled up, in three steps: the summary
 /// and the controls; the trip figures or the route; and the tabs with the
-/// saved routes, the tours, the maps, the packing lists and the settings.
+/// saved routes, the tours, the maps, the packing lists and the settings,
+/// with only the guidance above them while it runs.
 struct TrailSheet: View {
     @ObservedObject var plan: PlanController
     @ObservedObject var regions: RegionsController
@@ -27,7 +28,7 @@ struct TrailSheet: View {
     @ObservedObject var recording: RecordingController
     /// Not observed: only the views that show its figures redraw with them, once a second.
     let trip: TripController
-    /// Not observed: the page "Kartendarstellung" observes it.
+    /// Not observed: the page "Darstellung" and `LookSliders` observe it.
     let map: MapController
     /// Not observed: the statistics page observes it.
     let stats: StatsController
@@ -60,7 +61,24 @@ struct TrailSheet: View {
                     sheet.messagesShown = true
                 }
             }
-            SheetSummary(plan: plan, guide: guide, recording: recording, trip: trip)
+            // The notice of the tours, which the map would show below the covering sheet.
+            if let message = tracks.message, SheetLayout.tracksMessageInSheet(step: sheet.step) {
+                Notice(text: message, warning: true)
+                    .accessibilityIdentifier("tracks-message")
+                    .onTapGesture { tracks.message = nil }
+            }
+            switch SheetLayout.top(step: sheet.step, guiding: guide.info != nil || guide.arrived) {
+            case .summary:
+                SheetSummary(plan: plan, guide: guide, recording: recording, trip: trip)
+            case .guide:
+                // The map with its bar is covered here.
+                if let turn = guide.info?.turn {
+                    TurnBanner(info: turn)
+                }
+                GuideBar(guide: guide, inSheet: true)
+            case .none:
+                EmptyView()
+            }
             if sheet.step != .collapsed {
                 stepContent
             }
@@ -68,12 +86,17 @@ struct TrailSheet: View {
         .padding(.horizontal, 12)
         .padding(.top, 22)
         .frame(maxHeight: .infinity, alignment: .top)
-        // A voice note that runs keeps its row while the sheet covers the map, so that "Stopp" stays in reach.
+        // A voice note that runs keeps its row while the sheet covers the map, so that "Stopp" stays in
+        // reach: lowest, below the bar of the chosen photos.
         .safeAreaInset(edge: .bottom) {
-            if sheet.step == .full && fullStepChrome.mediaRow {
-                MediaRow(media: media)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, ZG.Space.s2)
+            let voiceRow = sheet.step == .full && fullStepChrome.mediaRow
+            if choosingPhotosShown || voiceRow {
+                VStack(spacing: ZG.Space.s2) {
+                    if choosingPhotosShown { PhotoChoiceBar(tracks: tracks) }
+                    if voiceRow { MediaRow(media: media) }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, ZG.Space.s2)
             }
         }
         .overlay(alignment: .top) { stepMarker }
@@ -165,7 +188,7 @@ struct TrailSheet: View {
         }
     }
 
-    /// What the half and the full step show below the summary.
+    /// What the half and the full step show below the summary or the guidance.
     @ViewBuilder private var stepContent: some View {
         if SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour),
             let track = tracks.selected
@@ -195,9 +218,9 @@ struct TrailSheet: View {
         }
     }
 
-    /// "Unterwegs" while a recording or the guidance runs, "Route" as far as there is one.
+    /// "Unterwegs" while a recording or the guidance runs, and "Route".
     @ViewBuilder private var halfStep: some View {
-        let pages = SheetLayout.halfPages(recording: recording.active, guiding: guide.active, hasRoute: plan.plan != nil)
+        let pages = SheetLayout.halfPages(recording: recording.active, guiding: guide.active)
         let page = SheetLayout.halfPage(wanted: sheet.half, pages: pages)
         if pages.count > 1 {
             SegmentedBar(
@@ -212,12 +235,18 @@ struct TrailSheet: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
                     .listRowSeparator(.hidden)
             case .route:
-                RoutePanel(plan: plan)
+                RoutePanel(plan: plan, presets: plan.presets, map: map)
                     .listRowSeparator(.hidden)
             }
         }
         .listStyle(.plain)
         .padding(.horizontal, -12)
+    }
+
+    /// "Auswählen" runs in the tour the sheet shows, at its middle or its top step.
+    private var choosingPhotosShown: Bool {
+        tracks.choosingPhotos && sheet.step != .collapsed
+            && SheetLayout.showsTour(selected: tracks.selected != nil, overTour: sheet.overTour)
     }
 
     /// At the full step only a voice note that runs keeps the row of the media.

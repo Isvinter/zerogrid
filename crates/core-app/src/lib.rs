@@ -6,6 +6,7 @@ mod accounts;
 mod app;
 mod attachments;
 mod error;
+mod farewell;
 mod flights;
 mod guide;
 mod live;

@@ -62,16 +62,30 @@ struct SaveTrackPanel: View {
     @ObservedObject var recording: RecordingController
     let track: TrackSummary
     @State private var confirmingDiscard = false
+    /// Kept while asking whether to discard.
+    @State private var name: String
+    @FocusState private var typing: Bool
+
+    init(recording: RecordingController, track: TrackSummary) {
+        self.recording = recording
+        self.track = track
+        _name = State(initialValue: recording.proposedName)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(confirmingDiscard ? "Track verwerfen?" : "Track speichern?")
                 .font(.headline)
-            Text("\(RecordingController.name(startedMs: track.startedMs, activity: track.activity)) · "
-                + Format.distance(track.distanceM))
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.done)
+                .focused($typing)
+                .onSubmit { typing = false }
+                .accessibilityIdentifier("save-track-name")
+            Text(Format.distance(track.distanceM))
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .accessibilityIdentifier("save-track-name")
+                .accessibilityIdentifier("save-track-distance")
             if confirmingDiscard {
                 if recording.endedMediaCount > 0 {
                     Text("Verwerfen löscht auch \(recording.endedMediaCount) Fotos und Notizen.")
@@ -93,7 +107,7 @@ struct SaveTrackPanel: View {
                         .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("track-discard")
                     Spacer()
-                    Button("Speichern") { recording.save() }
+                    Button("Speichern") { recording.save(name: name) }
                         .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("track-save")
                 }

@@ -2,8 +2,11 @@ import SwiftUI
 
 /// Over the map while guiding: what is left to the end of the stage and to
 /// the destination, the way back when off the route, and following the position.
+/// The same at the top of the raised sheet, there without following: the map is covered.
 struct GuideBar: View {
     @ObservedObject var guide: GuideController
+    /// At the top of the raised sheet instead of over the map.
+    var inSheet = false
 
     var body: some View {
         if let info = guide.info {
@@ -45,7 +48,7 @@ struct GuideBar: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
-                if !guide.following {
+                if !guide.following && !inSheet {
                     Button {
                         guide.following = true
                     } label: {
@@ -82,19 +85,21 @@ struct GuideBar: View {
         }
     }
 
-    /// "Etappe: 12,35 km · 0:48 h" when the route has stages, and "Ziel: …".
+    /// "Etappe: 12,35 km · 0:48 h" when the route has stages, and "Ziel: 7,30 km · ↑ 412 m · 1:42 h";
+    /// the ascent left only for the destination and only with heights.
     static func lines(_ info: GuidanceInfo) -> [String] {
         var lines: [String] = []
         if let stage = info.toStageEndM {
-            lines.append("Etappe: " + rest(stage, info.toStageEndS))
+            lines.append("Etappe: " + rest(stage, ascent: nil, info.toStageEndS))
         }
-        lines.append((lines.isEmpty ? "" : "Ziel: ") + rest(info.toDestinationM, info.toDestinationS))
-        if lines.count == 1 { lines[0] = "Ziel: " + lines[0] }
+        lines.append("Ziel: " + rest(info.toDestinationM, ascent: info.ascentLeftM, info.toDestinationS))
         return lines
     }
 
-    private static func rest(_ metres: Double, _ seconds: Double?) -> String {
-        [Format.distance(metres), seconds.map(Format.hours)].compactMap { $0 }.joined(separator: " · ")
+    private static func rest(_ metres: Double, ascent: Double?, _ seconds: Double?) -> String {
+        [Format.distance(metres), ascent.map { "↑ \(Format.elevation($0))" }, seconds.map(Format.hours)]
+            .compactMap { $0 }
+            .joined(separator: " · ")
     }
 
     /// "Weg zurück zu Wegpunkt 4: 650 m" or "Weg zurück zum Ziel: 650 m".

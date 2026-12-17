@@ -155,6 +155,8 @@ final class AccountController: ObservableObject {
     private let deviceName: String
     /// Counts what changed the status; an older reading than the newest is dropped.
     private var reads = 0
+    /// A server is being told of an earlier sign-out.
+    private var finishing = false
 
     /// For the UI tests: shown instead of what the core says.
     private let standIn: AccountStatus?
@@ -193,6 +195,19 @@ final class AccountController: ObservableObject {
         guard !checking else { return }
         checking = true
         read { core in try core.accountCheck() } then: { [weak self] in self?.checking = false }
+    }
+
+    /// At the start and in the foreground: a sign-out without a network is told to the
+    /// server now, which otherwise goes on waking this iPhone. Nothing shows of it.
+    func finishSignOuts() {
+        guard standIn == nil, !finishing else { return }
+        finishing = true
+        let core = core
+        Task {
+            // Not through: the next return to the foreground tries again.
+            _ = await Task.detached(priority: .utility) { try? core.accountFinishSignOuts() }.value
+            finishing = false
+        }
     }
 
     private func read(

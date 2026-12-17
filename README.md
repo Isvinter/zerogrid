@@ -1529,15 +1529,18 @@ im Heimnetz an Base.
 
 **Das Blatt:** Unten liegt ein Blatt in drei Stufen, das sich hochziehen lässt. **Unten** steht
 eine Zeile (zwei bei der Aufzeichnung: Art und Dauer, darunter Strecke, Aufstieg und Tempo; sonst
-die Summen der Route) mit Profil, Führen, Rückgängig, Leeren und „Aufzeichnen“. **Halb** zeigt
-„Unterwegs“ (sechs Kacheln, Pause und Beenden), solange aufgezeichnet oder geführt wird, und
-„Route“ (Profil-Optionen, Höhenprofil, Zahlen, Etappen, Speichern); gibt es beides, wählt ein
-Umschalter. **Ganz oben** stehen fünf Reiter: **Routen**, **Touren**, **Karten**, **Packen** und
-**Einstellungen**. Über dem Blatt liegen rechts der Knopf der Nachrichten, der Kamera- und der
-Standort-Knopf; bei laufender Aufzeichnung steht statt der Kamera die Reihe
-**Foto · Sprachnotiz · Text**, die mit dem Blatt wandert und
-bei ganz hochgezogenem Blatt oder offener Suche verschwindet (eine laufende Sprachnotiz bleibt
-sichtbar, damit „Stopp“ erreichbar ist).
+die Summen der Route oder ein Hinweis) mit Profil, Führen, Rückgängig, Leeren und „Aufzeichnen“.
+**Halb** zeigt darunter „Unterwegs“ (sechs Kacheln, Pause und Beenden), solange aufgezeichnet
+oder geführt wird, und immer „Route“ (Relief und Hangneigung, Wegewahl, Höhenprofil, Zahlen,
+Etappen, Speichern), auch bei einer Aufzeichnung ohne Route; gibt es beides, wählt ein
+Umschalter. **Ganz oben** gehört das Blatt den fünf Reitern **Routen**, **Touren**, **Karten**,
+**Packen** und **Einstellungen**; die Zeile mit Werten und Knöpfen fehlt dort, auch während einer
+Aufzeichnung und über einer offenen Tour. Solange geführt wird, steht über den Reitern die
+Führungsleiste mit denselben Angaben wie auf der Karte und dem Beenden. Über dem Blatt liegen
+rechts „Wegpunkte setzen“, der Knopf der Nachrichten, der Kamera- und der Standort-Knopf; bei
+laufender Aufzeichnung steht statt der Kamera die Reihe **Foto · Sprachnotiz · Text**, die mit dem
+Blatt wandert und bei ganz hochgezogenem Blatt oder offener Suche verschwindet (eine laufende
+Sprachnotiz bleibt sichtbar, damit „Stopp“ erreichbar ist; ganz oben steht sie unten im Blatt).
 
 **Unterwegs-Daten:** Sechs Kacheln, die Aufzeichnung oder Führung zeigt: Tempo, Ø Tempo, Höhe,
 Aufstieg, Abstieg, Strecke, Zeit, Zeit in Bewegung, „Noch bis Ziel“, „Ankunft etwa“ und Uhrzeit
@@ -1577,14 +1580,16 @@ der Touren, ohne Netz. Trail zeigt nur Touren, keine Flüge.
   und Zeiten alter Touren leicht ändern. Touren, deren Punkte noch nicht vom Server geholt sind,
   warten.
 
-**Packen:** Der vierte Reiter zeigt die Packlisten des Kontos (je Route „3 von 28“), darunter
-**Ausrüstung** und **Module**, mit denselben Regeln und Wörtern wie in Base (siehe
-[Ausrüstung](#ausrüstung) und [Packliste](#packliste)); gerechnet wird im Rust-Kern, alles geht
-ohne Netz. Ohne Module erklärt der Reiter, dass zuerst Gegenstände und Module nötig sind, und
-führt dorthin.
+**Packen:** Der vierte Reiter hat drei Zeilen mit Zahl: **Packlisten**, **Ausrüstung** und
+**Module**, mit denselben Regeln und Wörtern wie in Base (siehe [Ausrüstung](#ausrüstung) und
+[Packliste](#packliste)); gerechnet wird im Rust-Kern, alles geht ohne Netz. „Packlisten“ öffnet
+eine Seite mit den Packlisten des Kontos (je Route „3 von 28“). Ohne Module erklärt der Reiter,
+dass zuerst Gegenstände und Module nötig sind, und führt dorthin.
 
 - **Packliste einer Route:** im Reiter „Routen“ die Route aufklappen und „Packliste“ tippen; eine
-  Liste, die es schon gibt, öffnet auch ihre Zeile im Reiter „Packen“. Oben Sportarten (die der
+  Liste, die es schon gibt, öffnet auch ihre Zeile auf der Seite „Packlisten“, und „Fertig“ oder
+  Wegwischen führt dorthin zurück. Schließt eine angetippte Mitteilung die Liste, öffnet sich das
+  Gespräch statt der Packlisten. Oben Sportarten (die der
   Route mit einem kleinen Kartenzeichen), Dauer und Module, dann Gewicht, „ohne: …“ (höchstens
   drei Namen, nicht aufklappbar) und „n von m gepackt“. Ein Tipp auf eine Zeile hakt ab; nach
   links wischen (oder lange drücken) bietet „Streichen“, „Gestrichene zeigen (n)“ holt mit
@@ -1679,7 +1684,8 @@ zeigt nur an.
   ist noch sichtbar, bis wieder Netz da ist.“ Eine Aufzeichnung läuft davon unberührt.
 - **Live-Standort der anderen:** wie in Base (siehe [Abgleich](#abgleich)): ein Punkt mit Name und Alter auf
   der Karte, solange die App vorn ist, und ein fester Knopf am Namen im Gespräch. Antippen des Punkts bietet
-  „Route hierher“ und „Hierher führen“.
+  „Route hierher“, „Hierher führen“ und „Hier starten“ bzw. „Neue Route ab hier“ (siehe „Routen
+  planen auf dem iPhone“ weiter unten).
 - **App verlassen:** Eigene Nachrichten und ihre Dateien gehen in der Zeit weiter hinaus, die iOS
   gewährt (etwa eine halbe Minute); der Rest beim nächsten Öffnen.
 - **Konto:** Nach einem Kontowechsel schließen die Seiten, und nichts vom alten Konto bleibt
@@ -1732,11 +1738,13 @@ bezahlten Entwicklerkonto, nicht mit einem „Personal Team“. Die Dateien `Inf
 `xcodegen generate` daran ändert, gilt.
 
 **Einstellungen:** Der fünfte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
-„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit sieben Seiten, oben wie in Sky und
-Base **Konto** und **Verbindungen**, dann **Kartendarstellung** (Sommer/Winter, Hell/Dunkel,
-Hangneigung, Relief), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung** (Rast
-nach, Rastumkreis, Drosseln bei Rast, Fotos auch in der Mediathek sichern), **Unterwegs-Daten**
-und **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
+„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit acht Seiten, oben wie in Sky und
+Base **Konto** und **Verbindungen**, dann unter „Diese App“ **Darstellung** (Sommer/Winter,
+Hell/Dunkel, Hangneigung, Relief), **Wegewahl** (je Sportart mit Reglern dieselben Regler wie
+beim Planen und „Zurücksetzen“ auf die Standardwerte; in der Übersicht „Standard“ oder etwa
+„Angepasst: MTB, Wandern“), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung**
+(Rast nach, Rastumkreis, Drosseln bei Rast, Fotos auch in der Mediathek sichern),
+**Unterwegs-Daten**, und ganz unten **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
 mit je einem Satz und einem Zustand: **Server** („Für unterwegs: gleicht Touren mit deinem Konto
 ab und bietet Karten zum Laden an.“) und **Base zu Hause** („Im selben WLAN: lädt Karten und
 Routen direkt vom Rechner und schickt Touren hin – ohne Server.“). Der eine Scan-Knopf nimmt jeden
@@ -1821,26 +1829,46 @@ Dann die App beenden (im App-Umschalter wegwischen) und neu starten: Sie prüft 
 installiert die Region und entfernt den Ordner. Schlägt die Prüfung fehl, meldet die App das, und der Ordner bleibt liegen.
 
 **Routen planen auf dem iPhone:** Unten liegt ein Bereich, der sich in drei Stufen hochziehen
-lässt. Der Schalter **„Wegpunkte / Abschnitte“** direkt unter der Suche sagt, was ein Tipp auf
-die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
+lässt. Ein Tipp auf die Karte ändert die Route nur, wenn der runde Knopf **„Wegpunkte setzen“**
+(Stecknadel, rechts über dem Blatt, über dem Knopf der Nachrichten) an ist; an ist er in der
+Akzentfarbe gefüllt. Nach jedem Start ist er aus. Ganz hochgezogen und bei offener Suche fehlt er.
 
-- **„Wegpunkte“:** Jeder Tipp setzt einen Wegpunkt, auch auf der Route oder einem Track (etwa
-  für den Rückweg auf demselben Weg). Beim ersten Punkt bietet die App mit bekannter Position
-  „Route hierher“ und „Hierher führen“ an.
-- **„Abschnitte“:** Ein Tipp auf die Route wählt ein Teilstück (eigene Sportart, „In der Mitte
-  teilen“), ein Tipp auf einen Track einen Abschnitt; Tippen daneben hebt die Wahl auf.
-- **Langer Druck** auf eine freie Stelle öffnet in beiden Modi „Punkt auf der Karte“ mit „Punkt
-  senden an …“ und, mit bekannter Position, „Route hierher“ und „Hierher führen“. Er setzt keinen
-  Wegpunkt. Solange die Suche benutzt wird, gibt es ihn nicht.
-- Einen Wegpunkt **ziehen** verschiebt ihn, in beiden Modi. **Tippen** auf einen Wegpunkt öffnet
-  ein Menü mit „Etappenende hier“ (nur innere Punkte) und „Entfernen“.
-- Das **Sportart-Menü** und die Regler gelten für das letzte und alle neuen Teilstücke.
-  ↶ nimmt den letzten Punkt weg, ⌫ leert die Planung und beginnt eine neue Route.
+- **Aus:** Ein Tipp auf die Route wählt ein Teilstück (eigene Sportart, „In der Mitte teilen“),
+  ein Tipp auf einen Track einen Abschnitt, ein Tipp auf einen Menschen mit Live-Standort öffnet
+  seine Karte; Tippen daneben hebt die Wahl auf und tut sonst nichts. Ohne Route sagt das Blatt
+  „Halte den Finger auf die Karte oder schalte „Wegpunkte setzen“ ein.“
+- **An:** Jeder Tipp setzt einen Wegpunkt, auch auf der Route oder einem Track (etwa für den
+  Rückweg auf demselben Weg); ohne Route sagt das Blatt „Tippen auf die Karte setzt einen
+  Wegpunkt.“ Beim ersten Punkt bietet die App mit bekannter Position „Route hierher“, „Hierher
+  führen“ und „Hier starten“ an; „Hier starten“ schließt nur die Karte, und man tippt weiter.
+  Wählt man einen Abschnitt in der Liste einer Tour, geht der Knopf aus.
+- **Langer Druck** auf eine freie Stelle öffnet „Punkt auf der Karte“ mit „Punkt senden an …“,
+  „Hier starten“ und, mit bekannter Position, „Route hierher“ und „Hierher führen“, ob der Knopf
+  an oder aus ist.
+  Er setzt keinen Wegpunkt. Solange die Suche benutzt wird, gibt es ihn nicht.
+- **„Hier starten“** auf der Karte eines Ortes (langer Druck, Suchtreffer, Mensch), mit und ohne
+  bekannte Position, beginnt dort eine neue Route und schaltet „Wegpunkte setzen“ ein. Gibt es
+  schon eine Route, heißt der Knopf „Neue Route ab hier“ und ersetzt sie ohne Rückfrage, wie
+  „Route hierher“. Solange geführt wird, fehlt er.
+- Einen Wegpunkt **ziehen** verschiebt ihn, nur wenn „Wegpunkte setzen“ an ist. **Tippen** auf
+  einen Wegpunkt öffnet immer ein Menü mit „Etappenende hier“ (nur innere Punkte), „Ab hier
+  führen“ (mit berechneter Route) und „Entfernen“.
+- Das **Sportart-Menü** und die Regler gelten für das letzte und alle neuen Teilstücke, ist ein
+  Teilstück gewählt, für dieses. ↶ nimmt den letzten Punkt weg, ⌫ leert die Planung und beginnt
+  eine neue Route.
+- **Wegewahl:** Nimmt die Planung eine Sportart neu an (Wechsel der Sportart, neue Route, „Route
+  hierher“, „Hier starten“), bekommt das Teilstück die Voreinstellung aus **Einstellungen →
+  Wegewahl**, soweit sie von den Standardwerten abweicht. Die Route trägt diese Werte selbst: Eine
+  geänderte Voreinstellung ändert keine gespeicherte, geladene oder gerade geplante Route.
 - Ein Teilstück, das sich nicht berechnen lässt, ist rot gestrichelt und zählt in der
   Statistik nicht mit. Oben steht der Grund.
-- Halb hochgezogen zeigt der Bereich (Seite „Route“) Regler, Höhenprofil, Statistik und
-  Etappen. Ein Finger auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich
-  die Route ändert.
+- Halb hochgezogen zeigt der Bereich (Seite „Route“) oben die Regler „Relief“ (nur bei
+  „Dunkel“) und „Hangneigung“ (nur bei „Winter“), auch ohne Route, mit demselben Wert wie unter
+  **Einstellungen → Darstellung**. Darunter die zugeklappte Zeile „Wegewahl“ mit den Reglern für
+  Belag, Steigungen, Straßen und Wanderschwierigkeit (mit „angepasst“, wenn ein Wert von der
+  Voreinstellung abweicht; bei „Manuell“ fehlt sie), dann Höhenprofil, Statistik und Etappen. Ein
+  Finger auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich die Route
+  ändert.
 - **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
   speichern“** legt eine neue an. Ganz hochgezogen steht der Reiter „Routen“: Tippen klappt eine
   Route auf („Laden“, „Packliste“, „Umbenennen“, „Löschen“, darunter „Senden an …“),
@@ -1849,13 +1877,26 @@ die Karte tut; nach jedem Start steht er auf „Wegpunkte“.
 
 **Touren aufzeichnen:** „Aufzeichnen“ in der unteren Stufe des Blatts fragt nach der Sportart und
 startet. In der halben Stufe wechselt die Auswahl über den Kacheln die Sportart; jeder Wechsel
-beginnt einen Abschnitt. „Pause“ und „Beenden“ stehen unter den Kacheln; „Beenden“ fragt nur nach
-„Speichern“ oder „Verwerfen“. Bleibt man 5 min innerhalb von 50 m, beginnt ein Rast-Abschnitt, und
+beginnt einen Abschnitt. „Pause“ und „Beenden“ stehen unter den Kacheln. Nach „Beenden“ zeigt
+„Track speichern?“ ein Feld mit dem Namen, gefüllt mit dem Vorschlag (etwa „2026-12-12 09:14
+Wandern“); „Speichern“ übernimmt ihn ohne Leerzeichen am Rand, ein leeres Feld nimmt den
+Vorschlag. Gespeichert ist der Track schon vorher; scheitert das Umbenennen, bleibt die Frage
+offen und sagt es. „Verwerfen“ fragt noch einmal nach. Bleibt man 5 min innerhalb von 50 m, beginnt ein Rast-Abschnitt, und
 das GPS wird gedrosselt („Stark“, „Mäßig“ oder „Aus“; nie während der Führung); „Drosseln bei
 Rast“, „Rast nach“ und „Rastumkreis“ stehen unter **Einstellungen → Aufzeichnung**. Im Track
-(Reiter „Touren“) stehen die Abschnitte; im Modus „Abschnitte“ sind
+(Reiter „Touren“) stehen die Abschnitte; ist „Wegpunkte setzen“ aus, sind
 Grenzen und Rasten auf der Karte eingezeichnet, ein Abschnitt lässt sich dort oder in der Liste
 wählen und seine Sportart ändern.
+
+- **Werte einer Tour:** Aktivität, Start, Distanz, „Gesamt / in Bewegung“, „Aufstieg / Abstieg“,
+  „Ø / Höchsttempo“ (Ø ist Distanz durch Zeit in Bewegung) und „Höchster Punkt“. Fehlt ein Wert
+  eines Paares, steht dort „–“; fehlen beide, fehlt die Zeile.
+- **Fotos löschen:** In der offenen Tour steht bei den Fotos „Auswählen“, sobald sie eines hat.
+  Dann wählt ein Tipp Fotos an und ab, über alle Abschnitte hinweg, auch solche, deren Datei nicht
+  auf dem iPhone ist; unten stehen „Fertig“ und etwa „3 löschen“. Die Rückfrage nennt die Zahl, mit
+  Konto „Mit Konto werden sie auf allen Geräten gelöscht.“, und immer „Bilder in deiner Mediathek
+  werden nicht gelöscht.“ Ein einzelnes Foto löscht man auch in der großen Ansicht. Scheitert das
+  Löschen bei einem Teil, nennt eine Meldung die Zahl der nicht gelöschten.
 
 ## Entwickeln
 

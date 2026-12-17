@@ -111,6 +111,21 @@ final class PackControllerTests: XCTestCase {
 
     // MARK: Reading
 
+    func testWhereAClosedListLeads() {
+        XCTAssertEqual(PackPresenter.after(closing: .list, fromLists: true, reason: nil), .lists)
+        XCTAssertNil(PackPresenter.after(closing: .list, fromLists: false, reason: nil), "opened at a route")
+        XCTAssertNil(PackPresenter.after(closing: .list, fromLists: true, reason: .routeGone))
+        XCTAssertNil(PackPresenter.after(closing: .list, fromLists: true, reason: .accountChanged))
+        XCTAssertNil(PackPresenter.after(closing: .gear, fromLists: true, reason: nil))
+    }
+
+    func testAReasonToCloseCountsDuringTheHopToTheList() {
+        XCTAssertTrue(PackPresenter.closesList(page: .list, next: nil))
+        XCTAssertTrue(PackPresenter.closesList(page: nil, next: .list), "between Packlisten and the list")
+        XCTAssertFalse(PackPresenter.closesList(page: .lists, next: nil))
+        XCTAssertFalse(PackPresenter.closesList(page: nil, next: nil))
+    }
+
     func testAppearReadsOverviewAndLists() async {
         let core = FakePackCore()
         let pack = controller(core)

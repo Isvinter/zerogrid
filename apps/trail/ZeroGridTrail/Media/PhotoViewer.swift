@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// A photo of a track being looked at; with `editing`, it can be deleted.
+/// A photo of a track being looked at; it can always be deleted.
 struct ViewedPhoto: Identifiable {
     let item: MediaItem
     let url: URL
-    let editing: Bool
 
     var id: String { item.id }
 }
@@ -13,6 +12,8 @@ struct ViewedPhoto: Identifiable {
 /// is on this iPhone; one that cannot be read says so.
 struct PhotoViewer: View {
     let photo: ViewedPhoto
+    /// "Foto löschen?" and what deleting it reaches, as for photos chosen in the tour.
+    let question: (title: String, message: String)
     let close: () -> Void
     let delete: () -> Void
     /// Opens "Senden an …", over this cover.
@@ -59,11 +60,9 @@ struct PhotoViewer: View {
                     Button("Schließen", action: close)
                         .accessibilityIdentifier("photo-close")
                 }
-                if photo.editing {
-                    ToolbarItem(placement: .destructiveAction) {
-                        Button("Löschen", role: .destructive) { asking = true }
-                            .accessibilityIdentifier("photo-delete")
-                    }
+                ToolbarItem(placement: .destructiveAction) {
+                    Button("Löschen", role: .destructive) { asking = true }
+                        .accessibilityIdentifier("photo-delete")
                 }
             }
             .toolbarBackground(.visible, for: .navigationBar)
@@ -78,9 +77,11 @@ struct PhotoViewer: View {
             image = await Task.detached { UIImage(contentsOfFile: url.path) }.value
             unreadable = image == nil
         }
-        .alert("Foto löschen?", isPresented: $asking) {
+        .alert(question.title, isPresented: $asking) {
             Button("Löschen", role: .destructive, action: delete)
             Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text(question.message)
         }
     }
 }

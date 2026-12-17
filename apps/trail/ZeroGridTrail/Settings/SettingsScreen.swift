@@ -13,6 +13,9 @@ struct SettingsScreen: View {
     let map: MapController
     let recording: RecordingController
     let trip: TripController
+    /// The profiles of the planner, for "Wegewahl".
+    let profiles: [ProfileChoice]
+    let presets: RoutePresets
 
     var body: some View {
         NavigationStack(path: $sheet.settingsPath) {
@@ -28,6 +31,7 @@ struct SettingsScreen: View {
                 }
                 Section("Diese App") {
                     MapLookRow(map: map)
+                    RoutePresetsRow(profiles: profiles, presets: presets)
                     NavigationRow()
                     RecordingRow(recording: recording)
                     TripTilesRow(trip: trip)
@@ -50,6 +54,8 @@ struct SettingsScreen: View {
                     ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
                 case .mapLook:
                     MapLookPage(controller: map)
+                case .routePresets:
+                    RoutePresetsPage(profiles: profiles, presets: presets)
                 case .navigation:
                     NavigationPage()
                 case .recording:
@@ -126,17 +132,37 @@ struct OpenConnectionsButton: View {
 // Each row observes what it shows by itself, so that the overview does not
 // redraw with every fix of the GPS or every second of a trip.
 
-/// "Kartendarstellung": "Sommer · Hell".
+/// "Darstellung": "Sommer · Hell".
 private struct MapLookRow: View {
     @ObservedObject var map: MapController
 
     var body: some View {
         NavigationLink(value: SettingsPage.mapLook) {
             SettingsRow(
-                symbol: "map", title: "Kartendarstellung",
+                symbol: "map", title: "Darstellung",
                 value: "\(map.base == .winter ? "Winter" : "Sommer") · \(map.dark ? "Dunkel" : "Hell")")
         }
         .accessibilityIdentifier("settings-mapLook")
+    }
+}
+
+/// "Wegewahl": "Standard", or the sports whose preset differs from the core's defaults.
+private struct RoutePresetsRow: View {
+    let profiles: [ProfileChoice]
+    @ObservedObject var presets: RoutePresets
+
+    var body: some View {
+        NavigationLink(value: SettingsPage.routePresets) {
+            SettingsRow(
+                symbol: "slider.horizontal.3", title: "Wegewahl", value: RoutePresets.summary(changed))
+        }
+        .accessibilityIdentifier("settings-routePresets")
+    }
+
+    private var changed: [String] {
+        profiles
+            .filter { !presets.options(for: $0.profile, specs: $0.options).isEmpty }
+            .map { PlanTexts.profile($0.profile) }
     }
 }
 

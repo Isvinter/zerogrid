@@ -4,11 +4,22 @@ import XCTest
 
 @MainActor
 final class SheetLayoutTests: XCTestCase {
+    /// "Route" is always there, also during a recording without a route: its sliders of the map.
     func testHalfPages() {
-        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: false, hasRoute: true), [.route])
-        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false, hasRoute: false), [.trip])
-        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false, hasRoute: true), [.trip, .route])
-        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: true, hasRoute: true), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: false), [.route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: false), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: false, guiding: true), [.trip, .route])
+        XCTAssertEqual(SheetLayout.halfPages(recording: true, guiding: true), [.trip, .route])
+    }
+
+    /// Below the top step the summary; at the top the guidance while it runs, else nothing.
+    func testTop() {
+        XCTAssertEqual(SheetLayout.top(step: .collapsed, guiding: false), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .collapsed, guiding: true), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .half, guiding: false), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .half, guiding: true), .summary)
+        XCTAssertEqual(SheetLayout.top(step: .full, guiding: false), SheetTop.none)
+        XCTAssertEqual(SheetLayout.top(step: .full, guiding: true), .guide)
     }
 
     func testHalfPageFallsBackToTheFirst() {
@@ -19,19 +30,21 @@ final class SheetLayoutTests: XCTestCase {
     func testChrome() {
         XCTAssertEqual(
             SheetLayout.chrome(step: .collapsed, searchOpen: false, recording: true, voiceRunning: false),
-            MapChrome(modeSwitch: true, mediaRow: true, camera: false, locationButton: true, messages: true))
+            MapChrome(waypointToggle: true, mediaRow: true, camera: false, locationButton: true, messages: true))
         XCTAssertTrue(
             SheetLayout.chrome(step: .half, searchOpen: false, recording: false, voiceRunning: false).camera)
+        XCTAssertTrue(
+            SheetLayout.chrome(step: .half, searchOpen: false, recording: false, voiceRunning: false).waypointToggle)
         XCTAssertEqual(
             SheetLayout.chrome(step: .full, searchOpen: false, recording: true, voiceRunning: false),
-            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: false, messages: false))
+            MapChrome(waypointToggle: false, mediaRow: false, camera: false, locationButton: false, messages: false))
         XCTAssertTrue(
             SheetLayout.chrome(step: .full, searchOpen: false, recording: true, voiceRunning: true).mediaRow)
         XCTAssertTrue(
             SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: true, voiceRunning: true).mediaRow)
         XCTAssertEqual(
             SheetLayout.chrome(step: .collapsed, searchOpen: true, recording: false, voiceRunning: false),
-            MapChrome(modeSwitch: false, mediaRow: false, camera: false, locationButton: true, messages: true))
+            MapChrome(waypointToggle: false, mediaRow: false, camera: false, locationButton: true, messages: true))
     }
 
     /// The way to the messages stands where the button of the own position does: at the lower
@@ -101,6 +114,14 @@ final class SheetLayoutTests: XCTestCase {
         model.collapse()
         XCTAssertEqual(model.tab, .tours)
         XCTAssertEqual(model.step, .collapsed)
+    }
+
+    /// A notice of the tours (e.g. photos that could not be deleted) stands where it can be
+    /// seen: in the sheet at its top step, which covers the map; on the map below it. Never both.
+    func testTracksMessageInTheSheetOnlyAtTheTop() {
+        XCTAssertFalse(SheetLayout.tracksMessageInSheet(step: .collapsed))
+        XCTAssertFalse(SheetLayout.tracksMessageInSheet(step: .half))
+        XCTAssertTrue(SheetLayout.tracksMessageInSheet(step: .full))
     }
 
     func testShowsTour() {

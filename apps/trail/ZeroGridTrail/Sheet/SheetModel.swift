@@ -32,9 +32,14 @@ enum HalfPage: String {
     }
 }
 
+/// What stands above the content of the sheet: below the top step the summary with the
+/// controls; at the top step the guidance while it runs, else nothing.
+enum SheetTop { case summary, guide, none }
+
 /// What sits on the map besides the sheet.
 struct MapChrome: Equatable {
-    let modeSwitch: Bool
+    /// The switch "Wegpunkte setzen".
+    let waypointToggle: Bool
     let mediaRow: Bool
     let camera: Bool
     let locationButton: Bool
@@ -46,11 +51,17 @@ struct MapChrome: Equatable {
 enum SheetLayout {
     static let collapsedHeight: CGFloat = 132
 
-    /// The pages of the half step: the trip while a recording or the guidance
-    /// runs, the route as far as there is one.
-    static func halfPages(recording: Bool, guiding: Bool, hasRoute: Bool) -> [HalfPage] {
-        if recording || guiding { return hasRoute ? [.trip, .route] : [.trip] }
-        return [.route]
+    /// The pages of the half step: the trip while a recording or the guidance runs, and always
+    /// the route, whose page also holds the sliders of the map.
+    static func halfPages(recording: Bool, guiding: Bool) -> [HalfPage] {
+        recording || guiding ? [.trip, .route] : [.route]
+    }
+
+    /// The top step leaves its room to the tabs; only the guidance stays, since the map is covered.
+    /// `guiding` also holds while "Ziel erreicht" shows.
+    static func top(step: SheetStep, guiding: Bool) -> SheetTop {
+        guard step == .full else { return .summary }
+        return guiding ? .guide : .none
     }
 
     /// `wanted` if it is there, else the first page.
@@ -61,11 +72,17 @@ enum SheetLayout {
     static func chrome(step: SheetStep, searchOpen: Bool, recording: Bool, voiceRunning: Bool) -> MapChrome {
         let open = step != .full && !searchOpen
         return MapChrome(
-            modeSwitch: open,
+            waypointToggle: open,
             mediaRow: recording && (open || voiceRunning),
             camera: !recording && open,
             locationButton: step != .full,
             messages: step != .full)
+    }
+
+    /// The notice of the tours stands in the sheet at its top step, which covers the map;
+    /// below it, on the map. Never in both.
+    static func tracksMessageInSheet(step: SheetStep) -> Bool {
+        step == .full
     }
 
     /// The step shows the chosen tour, unless a link drew the tabs up over it.

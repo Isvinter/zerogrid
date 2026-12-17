@@ -70,7 +70,7 @@ extension XCUIApplication {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
-    /// Taps `id` (`base-winter`, `look-dark`, …) on the page "Kartendarstellung", opening it
+    /// Taps `id` (`base-winter`, `look-dark`, …) on the page "Darstellung", opening it
     /// first if needed, and lowers the sheet, so that the map shows.
     func tapMapLook(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = buttons[id]
@@ -78,6 +78,16 @@ extension XCUIApplication {
         XCTAssertTrue(button.waitForExistence(timeout: 5), id, file: file, line: line)
         button.tap()
         lowerSheet(file: file, line: line)
+    }
+
+    /// Turns "Wegpunkte setzen" on or off by the switch on the map, only if it is not so
+    /// already, and waits until the map has that mode. The switch must be on the screen.
+    func setWaypointMode(_ on: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let toggle = buttons["waypoint-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Wegpunkte setzen", file: file, line: line)
+        if toggle.value as? String != (on ? "an" : "aus") { toggle.tap() }
+        let mode = on ? "waypoints" : "sections"
+        waitForStatus("mode \(mode)", file: file, line: line) { $0.values["mode"] == mode }
     }
 
     /// Opens the row of route `n` in the tab "Routen" and taps "Laden"; the sheet goes down.

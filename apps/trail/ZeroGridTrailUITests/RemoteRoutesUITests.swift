@@ -73,6 +73,7 @@ final class RemoteRoutesUITests: XCTestCase {
         // Load it, add a point, save: the iPhone's version is its own now.
         app.loadRoute(1)
         let loaded = app.waitForStatus("route loaded") { $0.int("waypoints") == 2 && $0.int("planning") == 0 }
+        app.setWaypointMode(true)
         app.place(0.5, 0.3).tap()
         app.waitForPlan(waypoints: 3)
         app.pullSheet(by: -250)
@@ -105,6 +106,7 @@ final class RemoteRoutesUITests: XCTestCase {
 
         app.loadRoute(1)
         let loaded = app.waitForStatus("route loaded") { $0.int("waypoints") == 2 && $0.int("planning") == 0 }
+        app.setWaypointMode(true)
         app.place(0.5, 0.3).tap()
         let edited = app.waitForPlan(waypoints: 3)
         XCTAssertEqual(edited.int("route_rev"), loaded.int("route_rev"), "nothing was saved")

@@ -42,7 +42,7 @@ extension MapPoint {
 
 /// From a chosen place, a search hit or a tap on the map, to a route. With the
 /// position known: "Route hierher" (from there) and "Hierher führen" (and the
-/// guidance). Without: "Route planen", which begins the route at the place.
+/// guidance). Both: "Hier starten", which begins the route at the place.
 /// With a route on the map the place may also become its next destination.
 /// Afterwards further taps add points until "Fertig".
 @MainActor
@@ -61,6 +61,10 @@ final class RouteHereFlow: ObservableObject {
     var onPoint: ((CLLocationCoordinate2D?) -> Void)?
     /// Whose card shows, or nil if none or that of a place.
     var onPerson: ((String?) -> Void)?
+    /// "Hier starten" began the route, or closed the card of its first point: the user sets the next points.
+    var onStartHere: (() -> Void)?
+    /// Whether the guidance runs; it hides "Hier starten" and "Neue Route ab hier".
+    var guiding: () -> Bool = { false }
 
     static let noPosition = "Dein Standort ist nicht bekannt."
     static let otherMap = "Dein Standort liegt nicht auf derselben Karte wie das Ziel."
@@ -68,12 +72,30 @@ final class RouteHereFlow: ObservableObject {
     private let host: RouteHereHost
     /// Counts the places, so that a late answer about an earlier one does nothing.
     private var run = 0
+    private var guidingWatch: AnyCancellable?
 
     init(host: RouteHereHost) {
         self.host = host
     }
 
     var hasRoute: Bool { host.hasRoute }
+
+    /// A start or an end of the guidance changes the cards: they read `guiding` anew. Of the
+    /// values that come, only changes count, not each GPS point.
+    func watchGuiding(_ active: AnyPublisher<Bool, Never>) {
+        guidingWatch = active.removeDuplicates().dropFirst().sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    /// The title of "Hier starten" on a card, or nil if the card has none. At a placed point
+    /// the first waypoint is there; during the guidance the route may not be touched; with a
+    /// route on the map a new one begins.
+    static func startTitle(placed: Bool, hasRoute: Bool, guiding: Bool) -> String? {
+        if placed { return "Hier starten" }
+        if guiding { return nil }
+        return hasRoute ? "Neue Route ab hier" : "Hier starten"
+    }
 
     /// The card of a place: a tap on the map away from search hits (`placed` if it set the
     /// first waypoint), a long press, or a place of a message. False: no card shows now.
@@ -129,9 +151,14 @@ final class RouteHereFlow: ObservableObject {
         finish(guide: false) { host.appendTarget(at) }
     }
 
-    /// "Route planen" without a position: the route begins here.
-    func planFrom(_ at: CLLocationCoordinate2D) {
-        finish(guide: false) { host.beginRoute(at: at) }
+    /// "Hier starten": the route begins here and the user sets the next points. A `placed` point
+    /// is the start already; the card only goes.
+    func startHere(_ at: CLLocationCoordinate2D, placed: Bool) {
+        finish(guide: false) {
+            let begun = placed || host.beginRoute(at: at)
+            if begun { onStartHere?() }
+            return begun
+        }
     }
 
     private func fromPosition(to at: CLLocationCoordinate2D, guide: Bool) {

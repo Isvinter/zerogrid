@@ -41,8 +41,8 @@ final class DeviationAlertTests: XCTestCase {
     private func info(next: UInt32?, wayBack: Double? = 650) -> GuidanceInfo {
         GuidanceInfo(
             phase: "off_route", alongM: 0, nextWaypoint: next, deviation: 1, wayBack: [], wayBackM: wayBack,
-            toStageEndM: nil, toStageEndS: nil, toDestinationM: 5000, toDestinationS: nil, turn: nil,
-            turnSeq: 0, hasTurns: true, offNetwork: nil, offNetworkSeq: 0)
+            toStageEndM: nil, toStageEndS: nil, toDestinationM: 5000, toDestinationS: nil, ascentLeftM: nil,
+            turn: nil, turnSeq: 0, hasTurns: true, offNetwork: nil, offNetworkSeq: 0)
     }
 
     func testBackgroundDeviationSchedulesOneNotification() {

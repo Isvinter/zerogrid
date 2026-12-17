@@ -131,15 +131,24 @@ impl CoreApp {
         self.account_status()
     }
 
-    /// Tells the server to forget this phone (if it can be reached) and drops
-    /// the access here. With `keep_entries` the entries and the account
-    /// stay: the status is `disconnected`, and a later sign-in of the same
+    /// Tells the server to forget this phone (if it cannot be reached, with
+    /// `account_finish_sign_outs`) and drops the access here. With
+    /// `keep_entries` the entries and the account stay: the status is `disconnected`, and a later sign-in of the same
     /// user connects it again. Without, the account is removed from the phone
     /// with all its tours, photos, notes and routes, and the status is
     /// `no_account` (not while recording: `recording_active`). Ask first,
     /// with `account_unsynced`. A running round stops.
     pub fn account_sign_out(&self, keep_entries: bool) -> Result<(), CoreError> {
         Ok(self.app.sign_out_device(keep_entries)?)
+    }
+
+    /// Tells the server of an earlier signing out it could not be told of
+    /// then, so that it forgets this phone and stops waking it. True if
+    /// nothing is left to tell; otherwise call it again later. Call it at the
+    /// start and in the foreground, off the main thread: it blocks until the
+    /// server answered or failed, and asks nobody if nothing is open.
+    pub fn account_finish_sign_outs(&self) -> Result<bool, CoreError> {
+        Ok(self.app.finish_sign_outs()?)
     }
 
     /// Asks the server whether this phone's access still holds, for the page

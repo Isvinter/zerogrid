@@ -24,6 +24,9 @@ pub struct GuidanceInfo {
     pub to_stage_end_s: Option<f64>,
     pub to_destination_m: f64,
     pub to_destination_s: Option<f64>,
+    /// Ascent still ahead of the progress, `None` for a route without full
+    /// elevation.
+    pub ascent_left_m: Option<f64>,
     /// The hint for the next turn, only while on the route.
     pub turn: Option<TurnInfo>,
     /// Counts up with every hint told; Trail tells the user when it grows.
@@ -125,6 +128,7 @@ pub(crate) fn guidance_info(status: &GuideStatus) -> GuidanceInfo {
         to_stage_end_s: status.to_stage_end.and_then(|r| r.time_s),
         to_destination_m: status.to_destination.distance_m,
         to_destination_s: status.to_destination.time_s,
+        ascent_left_m: status.ascent_left_m,
         turn: status.turn.as_ref().map(turn_info),
         turn_seq: status.turn_seq,
         has_turns: status.has_turns,
@@ -178,6 +182,7 @@ mod tests {
                 distance_m: 712.0,
                 time_s: None,
             },
+            ascent_left_m: Some(412.0),
             turn,
             turn_seq: 2,
             has_turns: true,
@@ -211,6 +216,7 @@ mod tests {
         );
         assert_eq!(info.turn_seq, 2);
         assert!(info.has_turns);
+        assert_eq!(info.ascent_left_m, Some(412.0));
     }
 
     #[test]

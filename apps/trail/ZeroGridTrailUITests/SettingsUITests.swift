@@ -17,6 +17,7 @@ final class SettingsUITests: XCTestCase {
             ("account-entry", "account-login"),
             ("settings-connections", "pair-scan"),
             ("settings-mapLook", "base-summer"),
+            ("settings-routePresets", "preset-reset-hike"),
             ("settings-navigation", "deviation-sound"),
             ("settings-recording", "rest-dwell"),
             ("settings-tripTiles", "trip-choice-speed"),
@@ -35,11 +36,12 @@ final class SettingsUITests: XCTestCase {
         XCTAssertEqual(app.sheetMarker.value as? String, "full")
     }
 
-    /// "Winter" and "Dunkel" on "Kartendarstellung" change the map; Dunkel stays after a restart.
+    /// "Winter" and "Dunkel" on "Darstellung" change the map; Dunkel stays after a restart.
     func testMapLookAppliesToTheMap() {
         let app = XCUIApplication.selftest(withMini: true)
         app.waitForStatus("map rendered") { $0.rendered }
         app.openSettingsPage("mapLook")
+        XCTAssertTrue(app.navigationBars["Darstellung"].waitForExistence(timeout: 5))
         app.buttons["base-winter"].tap()
         app.buttons["look-dark"].tap()
         XCTAssertTrue(app.sliders["slope-opacity"].waitForExistence(timeout: 5))
@@ -56,6 +58,38 @@ final class SettingsUITests: XCTestCase {
         again.launchArguments = ["-selftest"]
         again.launch()
         again.waitForStatus("dark after the restart") { $0.rendered && $0.values["dark"] == "1" }
+    }
+
+    /// "Wegewahl" names the sports whose preset differs; "Zurücksetzen" brings back "Standard".
+    func testRoutePresetsNameTheChangedSports() {
+        let app = XCUIApplication.selftest(withMini: true)
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.openTab("settings")
+        let row = app.descendants(matching: .any)["settings-routePresets"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Standard"), row.label)
+        row.tap()
+
+        let slider = app.sliders["preset-hike-max_hiking_difficulty"]
+        let reset = app.buttons["preset-reset-hike"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        XCTAssertEqual(slider.value as? String, "T3")
+        XCTAssertFalse(reset.isEnabled, "nothing to reset at the defaults")
+        slider.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertEqual(slider.value as? String, "T6")
+        XCTAssertTrue(reset.isEnabled)
+        app.settingsBack()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Angepasst: Wandern"), row.label)
+
+        row.tap()
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        reset.tap()
+        XCTAssertEqual(slider.value as? String, "T3")
+        XCTAssertFalse(reset.isEnabled)
+        app.settingsBack()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Standard"), row.label)
     }
 
     /// The tiles chosen on "Unterwegs-Daten" are the ones a trip shows; six at most;

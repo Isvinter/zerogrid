@@ -583,3 +583,35 @@ fn export_bad_id_has_code() {
         "track_id"
     );
 }
+
+#[test]
+fn track_detail_carries_speeds() {
+    let (data, _) = setup("speeds");
+    let core = open(&data);
+    core.start_recording("hike".into()).unwrap();
+    // The fixes move 6.7 m/s; their reported speed says so too.
+    for i in 0..20 {
+        core.handle_fix(FixInput {
+            speed_mps: Some(7.0),
+            ..fix(i)
+        });
+    }
+    let id = core.stop_recording().unwrap().unwrap().id;
+    let view = core.track_detail(id).unwrap();
+    let avg = view.avg_moving_speed_mps.unwrap();
+    let expected = view.summary.distance_m / view.summary.moving_s;
+    assert!(
+        (avg - expected).abs() <= expected * 0.01,
+        "{avg} vs {expected}"
+    );
+    assert!(view.max_speed_mps.unwrap() >= avg, "{view:?}");
+
+    // A tour without points, only a note, has no speeds.
+    core.start_recording("hike".into()).unwrap();
+    core.add_recording_media("text".into(), "typed".into(), None, Some("Gipfel".into()))
+        .unwrap();
+    let id = core.stop_recording().unwrap().unwrap().id;
+    let view = core.track_detail(id).unwrap();
+    assert_eq!(view.avg_moving_speed_mps, None);
+    assert_eq!(view.max_speed_mps, None);
+}

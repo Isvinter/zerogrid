@@ -77,7 +77,7 @@ enum PackTexts {
 
     // MARK: - Words of the pages (Base's where Base has them)
 
-    /// The tab and its parts.
+    /// The tab and its parts; "Packlisten" is also the title of its page.
     static let tabLists = "Packlisten"
     static let listsEmpty = "Noch keine Packliste. Öffne eine über „Packliste“ an einer Route im Reiter Routen."
     static let gearTitle = "Ausrüstung"

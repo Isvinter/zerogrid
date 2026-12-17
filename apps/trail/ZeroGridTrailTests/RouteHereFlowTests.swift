@@ -211,10 +211,75 @@ final class RouteHereFlowTests: XCTestCase {
         let host = FakeHost()
         let (flow, counts) = flow(host)
         flow.offer(target)
-        flow.planFrom(target)
+        flow.startHere(target, placed: false)
         XCTAssertEqual(host.begun.first?.latitude, target.latitude)
         XCTAssertNil(flow.point)
         XCTAssertEqual(counts.done, 1)
+    }
+
+    func testStartTitle() {
+        let title = RouteHereFlow.startTitle
+        XCTAssertEqual(title(true, true, true), "Hier starten")
+        XCTAssertNil(title(false, true, true))
+        XCTAssertNil(title(false, false, true))
+        XCTAssertEqual(title(false, true, false), "Neue Route ab hier")
+        XCTAssertEqual(title(false, false, false), "Hier starten")
+    }
+
+    func testStartHereBeginsTheRouteAndTurnsWaypointsOn() {
+        let host = FakeHost()
+        host.position = fix
+        let (flow, counts) = flow(host)
+        var on = 0
+        flow.onStartHere = { on += 1 }
+        flow.offer(target)
+        flow.startHere(target, placed: false)
+        XCTAssertEqual(host.begun.count, 1)
+        XCTAssertNil(flow.point)
+        XCTAssertEqual(counts.done, 1)
+        XCTAssertEqual(on, 1)
+    }
+
+    func testStartHereAtAPlacedPointOnlyClosesTheCard() {
+        let host = FakeHost()
+        host.position = fix
+        let (flow, counts) = flow(host)
+        var on = 0
+        flow.onStartHere = { on += 1 }
+        flow.offer(target, placed: true)
+        XCTAssertNotNil(flow.point)
+        flow.startHere(target, placed: true)
+        XCTAssertTrue(host.begun.isEmpty)
+        XCTAssertNil(flow.point)
+        XCTAssertEqual(on, 1)
+        XCTAssertEqual(counts.done, 1)
+    }
+
+    func testStartHereWhileReplacingDoesNothing() {
+        let host = FakeHost()
+        host.isReplacingRoute = true
+        let (flow, counts) = flow(host)
+        var on = 0
+        flow.onStartHere = { on += 1 }
+        flow.startHere(target, placed: false)
+        XCTAssertTrue(host.begun.isEmpty)
+        XCTAssertEqual(on, 0)
+        XCTAssertEqual(counts.done, 0)
+    }
+
+    func testStartHereRefusedByThePlanningDoesNotTurnWaypointsOn() {
+        let host = FakeHost()
+        host.acceptsRoute = false
+        let (flow, counts) = flow(host)
+        var on = 0
+        flow.onStartHere = { on += 1 }
+        flow.startHere(target, placed: false)
+        XCTAssertEqual(on, 0)
+        XCTAssertEqual(counts.done, 0)
+    }
+
+    func testGuidingDefaultsToFalse() {
+        XCTAssertFalse(RouteHereFlow(host: FakeHost()).guiding())
     }
 
     func testAppendAddsTheTarget() {
@@ -245,7 +310,7 @@ final class RouteHereFlowTests: XCTestCase {
         let (flow, counts) = flow(host)
         flow.offer(target)
         XCTAssertNil(flow.point)
-        flow.planFrom(target)
+        flow.startHere(target, placed: false)
         XCTAssertTrue(host.begun.isEmpty)
         XCTAssertEqual(counts.done, 0)
     }

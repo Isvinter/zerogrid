@@ -2,7 +2,8 @@ import SwiftUI
 
 /// One recorded track, while the map shows it: its numbers, its sections
 /// with their photos and notes, and renaming, sharing as GPX and deleting.
-/// Photos and notes are changed in "Abschnitte bearbeiten" only.
+/// Photos and notes are changed only while "Wegpunkte setzen" is off; photos
+/// are chosen and deleted either way.
 struct TrackDetailView: View {
     @ObservedObject var tracks: TracksController
     @ObservedObject var media: MediaController
@@ -42,7 +43,7 @@ struct TrackDetailView: View {
                 .accessibilityIdentifier("track-fetching")
             }
             VStack(spacing: 4) {
-                ForEach(rows, id: \.0) { row in
+                ForEach(pointsMissing ? summaryRows : TourFacts.rows(track), id: \.0) { row in
                     HStack {
                         Text(row.0)
                             .foregroundStyle(.secondary)
@@ -59,8 +60,17 @@ struct TrackDetailView: View {
             // With one section and nothing to it, its numbers are those above.
             if track.sections.count > 1 || tracks.editing || !track.media.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Abschnitte")
-                        .font(.subheadline.weight(.semibold))
+                    HStack {
+                        Text("Abschnitte")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
+                        if hasPhoto && !tracks.choosingPhotos {
+                            Button("Auswählen") { tracks.startChoosing() }
+                                .font(.footnote.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("photos-choose")
+                        }
+                    }
                     wholeTour
                     ForEach(track.sections, id: \.index) { section in
                         let index = Int(section.index)
@@ -181,8 +191,10 @@ struct TrackDetailView: View {
     }
 
     private var pointsMissing: Bool { TracksController.pointsMissing(track) }
+    private var hasPhoto: Bool { track.media.contains { $0.kind == "photo" } }
 
-    private var rows: [(String, String)] {
+    /// What a tour shows while its points are still at the server: only what the summary has.
+    private var summaryRows: [(String, String)] {
         let summary = track.summary
         var rows = [
             ("Aktivität", Activity.name(summary.activity)),
@@ -223,7 +235,7 @@ struct DeleteTourAlert: ViewModifier {
 }
 
 /// One section of a track: its activity, its time and numbers. A tap chooses it
-/// (and switches to "Abschnitte bearbeiten"); there the activity is a menu, not for a rest.
+/// (and turns "Wegpunkte setzen" off); then the activity is a menu, not for a rest.
 private struct SectionRow: View {
     @ObservedObject var tracks: TracksController
     let section: TrackSection
