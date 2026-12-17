@@ -1,0 +1,12 @@
+# Passed to uniffi-bindgen with --config; only the Kotlin bindings read it.
+[crates.outdoor_core.bindings.kotlin]
+package_name = "de.zeibig.zerogrid.core"
+cdylib_name = "outdoor_core"
+
+# `message` is taken by Throwable.
+[crates.outdoor_core.bindings.kotlin.rename]
+"CoreError.Failed.message" = "reason"
+"CoreError.ClaimNeeded.message" = "reason"
+"CoreError.TooManyAttempts.message" = "reason"
+"CoreError.PlanNotShown.message" = "reason"
+"EngineFailure.Failed.message" = "reason"

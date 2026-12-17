@@ -14,3 +14,12 @@ __pycache__/
 
 # Apple keys (.p8) never go into the repository
 *.p8
+
+# Android app: generated or private
+/apps/trail-android/**/build/
+/apps/trail-android/.gradle/
+/apps/trail-android/.kotlin/
+/apps/trail-android/local.properties
+/apps/trail-android/app/src/main/jniLibs/
+*.jks
+keystore.properties
