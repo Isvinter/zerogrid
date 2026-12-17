@@ -259,7 +259,14 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 28. **Führung wie bisher.**
    - Ergebnis:
 29. **Senden bleibt schnell, wenn der Server Apple nicht erreicht.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Am Server Port 443 nach außen gesperrt (`nft`, 10 Minuten).
+     iPhone im Heim-WLAN, Gespräch mit Kim offen. `kim` schrieb „Test 29a/b/c“ (15:11:31, :40, :49):
+     Im Simulator stand „Wartet auf den Server“ schon beim ersten Blick (nach 1 bis 2 Sekunden)
+     nicht mehr; auf dem iPhone kamen alle drei so schnell wie sonst. Trail auf dem iPhone
+     weggewischt, gesperrt, „Test 29d“ (15:13:15): keine Mitteilung. Im Protokoll danach
+     `a wake-up was given up after 4 tries: timeout`, ohne Kennzeichen. Weg wieder offen,
+     „Test 29e“ (15:19:00): Mitteilung sofort. Die späte Mitteilung für „Test 29d“ kam nicht (wie
+     erwartet, da erst nach dem Aufgeben geöffnet).
 
 ### Antippen über zwei besondere Seiten
 
