@@ -227,7 +227,13 @@ final class WakeController: ObservableObject {
         }
         retry = false
         show()
-        guard server != nil, self.wanted, permission == .granted else { return }
+        guard server != nil else { return }
+        guard self.wanted else {
+            // Turned off without a network, the server may not know it yet.
+            unregisterAtServer()
+            return
+        }
+        guard permission == .granted else { return }
         if let token { await register(token) }
         // Apple's token may have changed; the same one again is not registered twice.
         system.register()
@@ -285,10 +291,18 @@ final class WakeController: ObservableObject {
         retry = false
     }
 
-    /// Tells the server, if it can be reached; fine without an access.
+    /// Tells the server; fine without an access, where `AccountController.finishSignOuts`
+    /// does it. While the switch is off, a failure is tried again in the foreground.
     private func unregisterAtServer() {
+        let generation = generation
         let calls = calls
-        queue.async { try? calls.unregister() }
+        queue.async {
+            guard (try? calls.unregister()) == nil else { return }
+            Task { @MainActor in
+                guard generation == self.generation, !self.wanted else { return }
+                self.retry = true
+            }
+        }
     }
 
     private func show() {

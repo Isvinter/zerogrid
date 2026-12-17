@@ -84,6 +84,7 @@ private struct RootView: View {
                         sync.enteredForeground()
                         // Back from the settings of the iPhone, or a registration to try again.
                         wake?.becameActive()
+                        account?.finishSignOuts()
                         // "Neue Nachricht" goes once Trail is in front; read conversations may have come.
                         tidy?.run()
                     case .background:
@@ -402,6 +403,7 @@ private struct RootView: View {
             location.mapOnScreen = onScreen
             if onScreen {
                 sync.enteredForeground()
+                account.finishSignOuts()
                 map.setMapVisible(true)
                 trip.setVisible(true)
                 messages.setAppActive(true)

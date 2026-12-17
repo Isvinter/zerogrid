@@ -1,12 +1,11 @@
 # Übergabe Trail: Verbesserungen aus der Praxis, an den Mac
 
-Stand: 2026-12-16 · Branch `feature/trail-praxisrunde` (setzt auf `feature/messages-wakeup` auf) ·
+Stand: 2026-12-17 · Branch `feature/trail-praxisrunde` (mit `main` ab `58a3f1c`, also mit dem Weckruf) ·
 Plan `docs/superpowers/plans/2026-12-16-trail-praxisrunde.md` · Entwurf
 `docs/superpowers/specs/2026-12-16-trail-praxisrunde-design.md`
 
-**Reihenfolge:** Zuerst wird der Weckruf (`feature/messages-wakeup`) am Gerät getestet und gemergt.
-Danach kommt `main` in diesen Branch, dann folgen Mac-Bau, Gerätetest, PR und Merge. Wer diesen
-Branch vorher baut, baut den Weckruf mit.
+**Reihenfolge:** Der Weckruf ist getestet und in `main`, `main` ist in diesem Branch. Jetzt folgen
+Mac-Bau und Gerätetest, erst danach der Merge.
 
 **Wichtig: Der Swift-Code wurde unter Linux geschrieben und nie gebaut.** Kein XCTest und kein
 UI-Test lief, keine Seite wurde angesehen. Übersetzungsfehler beheben und jede Korrektur notieren
@@ -22,12 +21,14 @@ und Sky müssen nicht neu gebaut werden.
 
 | Prüfung | Ergebnis |
 |---|---|
-| `cargo test --workspace` | 3049 bestanden, 0 gescheitert, 4 übersprungen |
+| `cargo test --workspace` | 3051 bestanden, 0 gescheitert, 4 übersprungen |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ohne Befund |
 | `cargo fmt --check` | ohne Befund |
 | `swiftc -parse` über alle Swift-Dateien von Trail | ohne Ausgabe |
 
-Die Rust-Prüfungen liefen auf `d16cc33`; danach änderte sich am Rust-Code nichts mehr. `swiftc
+| `WakeControllerTests` gegen Attrappen | 30 bestanden |
+
+Alle Prüfungen liefen am 2026-12-17 auf dem Stand mit `main` und dem Nachholen der Abmeldung. `swiftc
 -parse` findet Syntaxfehler, aber keine Typfehler und keine falschen Namen. Jede Aufgabe und der
 ganze Branch wurden außerdem gegen die echten Definitionen gelesen. Das ist keine Übersetzung.
 
@@ -47,9 +48,13 @@ ganze Branch wurden außerdem gegen die echten Definitionen gelesen. Das ist kei
 - **Tourdaten** in zusammengefassten Zeilen, mit Durchschnitts- und Höchsttempo.
 - **Name beim Speichern** einer Aufnahme änderbar.
 - **Packen:** „Packlisten“ als eigene Seite, alle drei Zeilen mit Zahl.
+- **Abmelden ohne Netz** (Befund aus Schritt 26 des Weckrufs): Trail merkt sich, dass der Server
+  davon noch nichts weiß, und holt es nach, sobald Trail wieder nach vorn kommt und ihn erreicht.
+  Dasselbe gilt für den ausgeschalteten Schalter „Mitteilungen bei neuen Nachrichten“. Bis dahin
+  liegt der alte Zugang noch auf dem iPhone, höchstens 90 Tage, und dient nur diesem Abmelden.
 
 **An der Schnittstelle:** `GuidanceInfo.ascentLeftM` (nach `toDestinationS`),
-`TrackView.avgMovingSpeedMps` und `maxSpeedMps` (nach `maxEleM`).
+`TrackView.avgMovingSpeedMps` und `maxSpeedMps` (nach `maxEleM`), `accountFinishSignOuts()`.
 
 ## Schritte auf dem Mac
 
@@ -99,3 +104,14 @@ ganze Branch wurden außerdem gegen die echten Definitionen gelesen. Das ist kei
     Mitteilung tippen: Das Gespräch öffnet sich, „Packlisten“ drängt sich nicht davor.
 12. Vier Knöpfe am Kartenrand verdecken bei halbem Blatt nichts Wichtiges, auch mit offener
     Ortskarte.
+13. **Abmelden ohne Netz, nur im Simulator mit `kim`, nie mit dem eigenen Konto.** `kim` hat
+    Mitteilungen erlaubt. WLAN des Macs aus, unter **Konto** „Abmelden“ → „Behalten“. WLAN wieder
+    an, Trail im Simulator schließen und neu öffnen, zehn Sekunden warten, wieder schließen. Vom
+    iPhone an `kim` schreiben: Im Simulator kommt **nichts**, auch nicht „Neue Nachricht“. Danach
+    `kim` mit Passwort neu anmelden, noch einmal schreiben: Die Mitteilung kommt mit Namen und Text.
+14. **Schalter ohne Netz aus, wieder im Simulator mit `kim`.** WLAN des Macs aus, den Schalter unter
+    **Konto** ausschalten, WLAN an, Trail schließen und neu öffnen, zehn Sekunden warten, schließen.
+    Vom iPhone schreiben: Im Simulator kommt nichts. Schalter wieder an: Die nächste Nachricht kommt
+    mit Mitteilung.
+15. **Noch offen vom Weckruf (Schritt 28), unterwegs:** Mit Führung die Route verlassen. Hinweise und
+    Ansagen kommen wie früher, auch wenn zwischendurch eine Nachricht eintrifft.

@@ -4,8 +4,11 @@
 
 mod common;
 
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{open, temp_dir};
@@ -975,4 +978,112 @@ fn no_secret_in_errors_and_debug() {
         assert!(!out.contains(&code), "{out}");
         assert!(!out.contains(link_code), "{out}");
     }
+}
+
+/// Passes connections on to `target` (`http://…`) while `open`, else hangs up.
+fn gate(target: &str, open: &Arc<AtomicBool>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let target = target
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_owned();
+    let open = Arc::clone(open);
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            if !open.load(Ordering::SeqCst) {
+                continue;
+            }
+            let server = TcpStream::connect(&target).unwrap();
+            for (mut from, mut to) in [
+                (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                (server, client),
+            ] {
+                let open = Arc::clone(&open);
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 4096];
+                    while let Ok(n @ 1..) = from.read(&mut buffer) {
+                        // Also a connection kept from before is cut.
+                        if !open.load(Ordering::SeqCst) || to.write_all(&buffer[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = from.shutdown(Shutdown::Both);
+                    let _ = to.shutdown(Shutdown::Both);
+                });
+            }
+        }
+    });
+    address
+}
+
+#[test]
+fn signing_out_offline_reaches_the_server_later() {
+    for keep_entries in [true, false] {
+        let world = World::new(&format!("farewell-{keep_entries}"));
+        let server = world.server("server");
+        let online = Arc::new(AtomicBool::new(true));
+        let address = gate(&server.url(), &online);
+        let trail = || {
+            let app = world.app();
+            app.set_app_kind(AppKind::Trail);
+            app
+        };
+        let app = trail();
+        app.set_server_source(&address).unwrap();
+        let code = server.invite("alex");
+        app.sign_in(invite(&code, PASSWORD), "iPhone", true)
+            .unwrap();
+        let session = server.second_device("alex", PASSWORD);
+        let known = || server.device_names(&session).contains(&"iPhone".to_owned());
+        // Nothing open: nobody is asked.
+        assert!(app.finish_sign_outs().unwrap());
+        assert!(known());
+
+        online.store(false, Ordering::SeqCst);
+        app.sign_out_device(keep_entries).unwrap();
+        assert!(!app.finish_sign_outs().unwrap());
+        assert!(known());
+        drop(app);
+
+        // Kept over a restart, and told once the server can be reached.
+        let app = trail();
+        app.resume_account().unwrap();
+        online.store(true, Ordering::SeqCst);
+        assert!(app.finish_sign_outs().unwrap());
+        assert!(!known());
+        let asked = server.account_requests().len();
+        assert!(app.finish_sign_outs().unwrap());
+        assert_eq!(server.account_requests().len(), asked);
+    }
+}
+
+#[test]
+fn a_late_farewell_leaves_the_new_sign_in_alone() {
+    let world = World::new("farewell-again");
+    let server = world.server("server");
+    let online = Arc::new(AtomicBool::new(true));
+    let app = world.app();
+    app.set_app_kind(AppKind::Trail);
+    app.set_server_source(&gate(&server.url(), &online))
+        .unwrap();
+    let code = server.invite("alex");
+    app.sign_in(invite(&code, PASSWORD), "iPhone", true)
+        .unwrap();
+    online.store(false, Ordering::SeqCst);
+    app.sign_out_device(true).unwrap();
+    online.store(true, Ordering::SeqCst);
+
+    let way = SignIn::Password {
+        login: "alex".into(),
+        password: PASSWORD.into(),
+    };
+    app.sign_in(way, "iPhone neu", false).unwrap();
+    assert!(app.finish_sign_outs().unwrap());
+    let session = server.second_device("alex", PASSWORD);
+    let names = server.device_names(&session);
+    assert!(names.contains(&"iPhone neu".to_owned()));
+    assert!(!names.contains(&"iPhone".to_owned()));
+    assert!(app.accounts().unwrap().current.unwrap().connected);
+    app.account_devices().unwrap();
 }
