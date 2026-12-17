@@ -178,11 +178,17 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Trail vorn
 
 19. **Karte vorn.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Karte vorn, Blatt unten: „Test 19“ (14:21:37), keine Mitteilung von
+     iOS, nur der Hinweis „kim: Test 19“ unter der Suche. Blatt ganz hochgezogen: „Test 19b“
+     (14:22:53), wieder keine Mitteilung von iOS, nur der Hinweis in Trail.
 20. **Gespräch vorn.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Gespräch mit Kim offen, „Test 20“ (14:24:15): keine Mitteilung, die
+     Nachricht erschien im Gespräch.
 21. **Andere Seiten vorn.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Je ein Banner ohne Ton mit der Statistik („Test 21a“, 14:25:23), dem
+     Gespräch mit Lea („Test 21b“, 14:26:45) und der Liste der Gespräche („Test 21c“, 14:27:29)
+     vorn. Mit **Einstellungen → Konto** im Blatt („Test 21d“, 14:28:20): kein Banner, nur der
+     Hinweis in Trail.
 
 ### Aufräumen
 
