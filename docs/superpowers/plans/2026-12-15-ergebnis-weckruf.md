@@ -34,6 +34,17 @@ Keine Stelle aus „Worauf der erste Build am ehesten stößt“ brauchte eine �
    als `private extension ChatInfo` in `MessagesControllerTests.swift` und gilt nur dort. Geändert:
    `lastAttachment: nil` ergänzt. Commit `1ff5388`.
 
+2. `apps/trail/ZeroGridTrail/Messages/MessagesPages.swift`, `destination(_:)`: **Der Entwurf eines
+   Gesprächs wanderte in ein anderes** (Prüfliste, Schritt 15). Ein angetippter Weckruf tauscht
+   den Pfad von `[.chat(lea)]` gleich auf `[.chat(kim)]`; SwiftUI behielt dieselbe `ChatPage` an
+   derselben Stelle und änderte nur `peer`. Der Entwurf in `@State text` wird nur in `.onAppear`
+   geladen, das dabei nicht noch einmal lief: Leas Text stand in Kims Feld und ging beim Senden an
+   Kim. Geändert: `ChatPage(…).id(peer)`, so dass jedes Gespräch eine eigene Seite mit eigenem
+   Zustand bekommt. Vorher kam dieser Wechsel nicht vor (der Hinweis auf der Karte öffnet ein
+   Gespräch nur, wenn keines offen ist). Am Gerät geprüft; ein UI-Test dafür fehlt, weil sich ein
+   Antippen einer Mitteilung dort nicht nachstellen lässt. Danach `MessagesUITests`,
+   `AttachmentsUITests`, `LiveUITests`: 3 + 13 + 8 = 24 bestanden.
+
 ## Server
 
 - Vor (a): `GET /api/v1/status` meldet `"live":true`, aber noch kein `wake`.
@@ -136,13 +147,33 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      sich „Ausrüstung“, und das Gespräch mit Kim öffnete sich. (Beim ersten Versuch wurde das
      Formular nicht geschlossen; das Verschwinden des Banners sah zuerst wie ein Fehler aus.)
 15. **Kamera in einem anderen Gespräch.**
-   - Ergebnis:
+   - Ergebnis: **bestanden nach einer Korrektur** (siehe „Korrekturen“, 2). Gespräch mit Lea, „+“ →
+     „Kamera“, „Test 15“ (13:59:51): Banner ohne Ton; angetippt blieb die Kamera offen. Bild
+     aufgenommen: die Seite vor dem Senden mit dem Bild, das Gespräch mit Kim kam noch nicht. An Lea
+     gesendet: erst jetzt das Gespräch mit Kim. Das Bild kam bei Lea an.
+     **Entwurf:** Mit einem Entwurf im Feld von Lea öffnete das Antippen das Gespräch mit Kim, aber
+     **der Entwurf wanderte mit** in Kims Feld und ging, unbemerkt, an Kim („Gestrüpp“, die
+     Autokorrektur des Entwurfs für Lea). Nach der Korrektur („Test 15e“, 14:08:40): Kims Feld leer,
+     zurück bei Lea stand der Entwurf noch da.
 16. **Kamera über der Karte.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Kamera-Knopf über der Karte, ohne Aufzeichnung. „Test 16“ (14:10:04),
+     Banner angetippt: Die Kamera blieb. Kamera geschlossen: das Gespräch mit Kim öffnete sich.
 17. **Laufende Sprachnotiz.**
-   - Ergebnis:
+   - Ergebnis: **bestanden, auf anderem Weg als beschrieben.** Mit der Karte vorn gibt es kein Banner
+     von iOS, nur den Hinweis „kim: …“ in Trail (wie Schritt 19); so stand es auch hier
+     („Test 17“, 14:11:30). Ein Tipp auf diesen Hinweis öffnete das Gespräch über der laufenden
+     Notiz; das ist ein bewusster Tipp in der App und wartet nicht, kein Fehler. Die Notiz lief dabei
+     weiter und ließ sich nach dem Schließen des Gesprächs mit einem Tipp beenden. Die Übergabe
+     beschreibt hier ein Banner, das es so nicht geben kann.
+     Der eigentliche Fall: Aufzeichnung läuft, Sprachnotiz mit einem Tipp gestartet, dann zum
+     Home-Bildschirm, ohne zu sperren. „Test 17b“ (14:18:33): Banner von iOS, angetippt: Trail kam
+     nach vorn, die Notiz lief weiter, nichts öffnete sich. „Stopp“: Jetzt öffnete sich das
+     Gespräch mit Kim.
 18. **Rückfrage zum Löschen offen.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Gespräch mit Lea, lange gedrückt → „Bei mir löschen“, Rückfrage
+     offen, dann Home-Bildschirm. „Test 18“ (14:20:09), Banner angetippt: Trail vorn, die Rückfrage
+     blieb, sonst nichts. „Abbrechen“: das Gespräch mit Kim öffnete sich; bei Lea wurde nichts
+     gelöscht.
 
 ### Trail vorn
 
