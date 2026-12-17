@@ -74,8 +74,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Hintergrund, gesperrt. `kim` (Simulator) schrieb „Test 4“ (12:43:11) und „Test 4b“ (12:45:56).
      Beide Male kam die Mitteilung sofort, mit Ton. Gesperrt stand dort „ZeroGrid Trail“ und
      „Mitteilung“ („Vorschauen zeigen“ stand auf „Wenn entsperrt“); sobald Face ID erkannte, ohne
-     Wischen, „kim“ oben und „Test 4b“ darunter. Der Name kommt klein geschrieben, wie `kim` im
-     Kontakt von `alex` heißt.
+     Wischen, „kim“ oben und „Test 4b“ darunter. Der Name stand klein geschrieben („kim“, nicht „Kim“), vermutlich wie im
+     Kontakt von `alex`; nicht nachgesehen.
 5. **App weggewischt.**
    - Ergebnis:
 6. **Heim-WLAN.**
