@@ -37,6 +37,8 @@ Keine Stelle aus „Worauf der erste Build am ehesten stößt“ brauchte eine �
 ## Server
 
 - Vor (a): `GET /api/v1/status` meldet `"live":true`, aber noch kein `wake`.
+- Am 2026-12-17 mit einem neuen Schlüssel ausgerollt (der vom Versuch war nicht mehr auffindbar
+  und wurde durch einen neuen ersetzt). `/status` meldet `"wake":true`, `"wake_topic":"de.zeibig.zerogrid.trail"`.
 - Schlüsselprobe nach (c) Schritt 4:
 
 ## Prüfliste am Gerät
@@ -46,7 +48,14 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Einschalten
 
 1. **Frage beim ersten Öffnen (Simulator).**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Vorher war Trail im Simulator gelöscht und neu installiert: `test.sh`
+     setzt nur die Daten zurück, die Erlaubnis für Mitteilungen von früheren Läufen (Navigation)
+     blieb stehen, und beim ersten Versuch fragte deshalb niemand. Frisch installiert: Beim Start,
+     beim Eintragen des Servers und beim Anmelden von `kim` (Passwort) fragte iOS nicht. Unter
+     **Konto** stand der Schalter „Mitteilungen bei neuen Nachrichten“ schon vor der Frage, an.
+     Erst beim Öffnen von „Nachrichten“ (11:29) kam „„ZeroGrid Trail“ möchte dir Mitteilungen
+     senden“ mit „Nicht erlauben“ / „Erlauben“; „Erlauben“. Danach keine weitere Frage, der Schalter
+     steht an. Den Satz darunter hat der Treiber nicht erfasst (unter dem Rand der Liste).
 2. **Erstes Öffnen auf dem iPhone.**
    - Ergebnis:
 3. **Schalter einschalten, ohne dass iOS je gefragt wurde (Simulator).**
