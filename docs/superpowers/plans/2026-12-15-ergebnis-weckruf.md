@@ -121,7 +121,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      gewartet. „Test 12“ (13:42:37), Mitteilung auf dem gesperrten Bildschirm angetippt und
      entsperrt: das Gespräch mit Kim, „Test 12“ darin.
 13. **Trail geschlossen.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Trail weggewischt, gesperrt, „Test 13a“ (13:44:05): auf dem gesperrten
+     Bildschirm angetippt, entsperrt; Trail startete und öffnete das Gespräch mit Kim, „Test 13a“
+     darin. Direkt nach dem Wegwischen, ohne Sperren, „Test 13b“ (13:45:26), Banner sofort
+     angetippt: wieder das Gespräch mit Kim. Mobilfunk mit Tunnel aus, weggewischt, gesperrt,
+     „Test 13c“ (13:47:15): nach etwa 10 Sekunden „ZeroGrid“ / „Neue Nachricht“, angetippt und
+     entsperrt: Trail startete mit der Liste der Gespräche.
 14. **Statistik, Packliste, Ausrüstung offen.**
    - Ergebnis:
 15. **Kamera in einem anderen Gespräch.**
