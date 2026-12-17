@@ -14,6 +14,12 @@ impl CoreApp {
         Ok(self.app.push_server(topic)?)
     }
 
+    /// What `push_server` found last, without asking the server: for a start
+    /// without a network. `None` without an access. Call it off the main thread.
+    pub fn push_server_known(&self) -> Result<Option<String>, CoreError> {
+        Ok(self.app.push_server_known()?)
+    }
+
     /// Has the server wake this phone with Apple's `token`, replacing an
     /// earlier registration; `wrong_topic` if the server wakes another app,
     /// `not_signed_in` without an access. Call it off the main thread.
@@ -62,6 +68,7 @@ mod tests {
         let topic = "de.zeibig.zerogrid.trail".to_owned();
         let error = app.push_server(topic.clone()).unwrap_err();
         assert_eq!(error.code(), "not_signed_in");
+        assert_eq!(app.push_server_known().unwrap(), None);
         let error = app
             .push_register("ab".repeat(32), true, topic, "cd".repeat(32))
             .unwrap_err();

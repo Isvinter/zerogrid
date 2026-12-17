@@ -85,6 +85,22 @@ export function claimWhat(counts: OwnedCounts): string {
   return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")}${and}${parts[parts.length - 1]}`;
 }
 
+/**
+ * Whether the entries may go to the account `name`; null: the one of the
+ * invitation. A single entry goes without its number, in the singular.
+ */
+export function claimQuestion(counts: OwnedCounts, name: string | null): string {
+  const kinds = ["tours", "routes", "flights", "gear", "modules"] as const;
+  const total = kinds.reduce((sum, kind) => sum + counts[kind], 0);
+  const single = total === 1 ? kinds.find((kind) => counts[kind] === 1) : undefined;
+  if (single) {
+    const what = t(`account.claim.${single}.single`);
+    return name === null ? t("account.claim.single.invite", { what }) : t("account.claim.single", { what, name });
+  }
+  const what = claimWhat(counts);
+  return name === null ? t("account.claim.invite", { what }) : t("account.claim", { what, name });
+}
+
 // --- questions ---------------------------------------------------------------
 
 /** The answer the open question waits for, if one is open. */
@@ -447,9 +463,7 @@ export class AccountGate {
       info = await attempt(false);
     } catch (e) {
       if (!isCommandError(e) || e.code !== "claim_needed" || !e.claim) throw e;
-      const what = claimWhat(e.claim);
-      const question = name === null ? t("account.claim.invite", { what }) : t("account.claim", { what, name });
-      if (!(await askAccount(question, t("account.claim.yes")))) return;
+      if (!(await askAccount(claimQuestion(e.claim, name), t("account.claim.yes")))) return;
       info = await attempt(true);
     }
     this.host.unlocked(null, info.user_id);

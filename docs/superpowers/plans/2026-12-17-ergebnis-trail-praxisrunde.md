@@ -45,6 +45,29 @@ Nur im Test, nicht in der App:
 2. **Text:** „Konto übernehmen?“ bei einer Tour: „Die 1 Tour auf diesem iPhone gehören künftig zum
    Konto ‚kim‘.“ Richtig wäre die Einzahl („Die Tour … gehört …“).
 
+## Nachtrag: Branch `fix/trail-wake-row-offline`
+
+Geprüft auf dem Mac am 2026-12-17 ab `aee7e5c`. Behebt beide Beobachtungen oben.
+
+| Prüfung | Ergebnis |
+|---|---|
+| `apps/trail/scripts/build-core.sh`, `xcodegen generate` | Bestanden. |
+| Unit-Tests (`ZeroGridTrailTests`) | 677 von 677 bestanden, ohne Übersetzungsfehler. UI-Tests bewusst nicht. |
+| Build für das iPhone | Bestanden; als Update installiert. |
+| Base (`apps/base/ui`) | Nicht geprüft; Base läuft nicht auf dem Mac. |
+
+Simulator mit `kim`, Nachrichten vom iPhone:
+
+1. WLAN des Macs aus (22:17:51), Trail frisch gestartet: Der Schalter „Mitteilungen bei neuen
+   Nachrichten“ ist **da**, Wert an (vorher fehlte er hier). Abgleich: „Server nicht erreichbar“.
+2. Schalter ohne Netz aus (22:18:25), ohne Fehler. WLAN an (22:18:54).
+3. Trail mit Netz geöffnet: „✓ abgeglichen gerade eben“, Schalter weiter aus.
+4. „Test F1“: drei Minuten kein Banner. Das Ausschalten wurde also nachgeholt.
+5. Schalter mit Netz an (22:23:50), „Test F2“ (22:24:53): Banner „Stephan, Test F2“.
+
+**Bestanden.** Die Einzahl bei „Konto übernehmen?“ ist durch `AccountTextsTests` abgedeckt, am
+Gerät nicht eigens angesehen.
+
 ## Prüfliste für das iPhone
 
 1.–12. **Bestanden** (2026-12-17): Wegpunkt-Knopf, Wischen über einen Wegpunkt, „Hier starten“,

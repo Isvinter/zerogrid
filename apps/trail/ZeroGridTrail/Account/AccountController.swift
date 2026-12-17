@@ -57,7 +57,8 @@ enum AccountTexts {
     }
 
     /// „Die 3 Touren und 1 Route auf diesem iPhone gehören künftig zum Konto ‚alex‘.“
-    /// Counts of 0 are left out.
+    /// Counts of 0 are left out; a single entry goes without its number:
+    /// „Die Tour auf diesem iPhone gehört künftig zum Konto ‚alex‘.“
     static func claim(
         tours: UInt64, routes: UInt64, flights: UInt64, gear: UInt64, modules: UInt64, owner: Owner
     ) -> String {
@@ -78,6 +79,21 @@ enum AccountTexts {
         case .named(let name): account = "zum Konto ‚\(name)‘"
         case .invitation: account = "zum Konto dieser Einladung"
         case .code: account = "zum Konto dieses Codes"
+        }
+        if tours + routes + flights + gear + modules == 1 {
+            let one: String
+            if tours == 1 {
+                one = "Die Tour"
+            } else if routes == 1 {
+                one = "Die Route"
+            } else if flights == 1 {
+                one = "Der Flug"
+            } else if gear == 1 {
+                one = "Der Gegenstand"
+            } else {
+                one = "Das Modul"
+            }
+            return "\(one) auf diesem iPhone gehört künftig \(account)."
         }
         return "Die \(what) auf diesem iPhone gehören künftig \(account)."
     }

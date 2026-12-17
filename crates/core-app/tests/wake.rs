@@ -133,6 +133,45 @@ fn the_server_is_named_only_if_it_wakes_this_app() {
 }
 
 #[test]
+fn the_last_answer_is_known_without_the_server() {
+    let world = start("known", true);
+    let (phone, address) = world.phone("alex");
+    // Not asked yet.
+    assert_eq!(phone.push_server_known().unwrap(), None);
+    phone.push_server(TOPIC.into()).unwrap();
+    let before = world.requests();
+    assert_eq!(phone.push_server_known().unwrap(), Some(address.clone()));
+    assert_eq!(world.requests(), before);
+
+    // Kept over a start, and while the server is away.
+    drop(phone);
+    let World {
+        server,
+        _apple,
+        dir,
+    } = world;
+    drop(server);
+    let phone = open(&dir.join("alex"));
+    phone.set_app_kind(core_app::AppKind::Trail);
+    phone.resume_account().unwrap();
+    assert!(phone.push_server(TOPIC.into()).is_err());
+    assert_eq!(phone.push_server_known().unwrap(), Some(address));
+
+    // It belongs to the account's server: nothing without an access.
+    phone.sign_out_device(true).unwrap();
+    assert_eq!(phone.push_server_known().unwrap(), None);
+}
+
+#[test]
+fn a_server_that_stops_waking_is_forgotten() {
+    let world = start("forgotten", true);
+    let (phone, _) = world.phone("alex");
+    phone.push_server(TOPIC.into()).unwrap();
+    phone.push_server("de.example.other".into()).unwrap();
+    assert_eq!(phone.push_server_known().unwrap(), None);
+}
+
+#[test]
 fn register_and_unregister_reach_the_server() {
     let world = start("register", true);
     let (phone, _) = world.phone("alex");

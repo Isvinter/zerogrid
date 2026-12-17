@@ -16,6 +16,8 @@ use crate::{App, AppError};
 
 /// Whether this device wants to be woken, "0" for no.
 const WAKE_KEY: &str = "chat.wake";
+/// The server that last said it wakes this app, empty if it does not.
+const SERVER_KEY: &str = "chat.wake_server";
 /// A request of this module takes at most this long.
 const CALL_LIMIT: Duration = Duration::from_secs(20);
 
@@ -40,7 +42,29 @@ impl App {
         let (server, client) = self.wake_client()?.ok_or(AppError::NotSignedIn)?;
         let status = client.status().map_err(AppError::Sync)?;
         let wakes = status.wake && status.wake_topic.as_deref() == Some(topic.as_str());
+        let known = if wakes { server.as_str() } else { "" };
+        {
+            let storage = &mut self.shared.inner().storage;
+            if storage.setting(SERVER_KEY)?.as_deref() != Some(known) {
+                storage.set_setting(SERVER_KEY, known, now_ms())?;
+            }
+        }
         Ok(wakes.then_some(server))
+    }
+
+    /// What [`App::push_server`] found last, without asking: the address of
+    /// the server of the account if it woke this app then. `None` without an
+    /// access, and for a server that was not asked yet.
+    pub fn push_server_known(&self) -> Result<Option<String>, AppError> {
+        let inner = self.shared.inner();
+        let Some(user) = owner(&inner.storage) else {
+            return Ok(None);
+        };
+        let Ok((server, _)) = access_of(&inner, user)? else {
+            return Ok(None);
+        };
+        let known = inner.storage.setting(SERVER_KEY)?;
+        Ok(known.filter(|known| *known == server))
     }
 
     /// Has the server wake this device with Apple's `token`; replaces an
