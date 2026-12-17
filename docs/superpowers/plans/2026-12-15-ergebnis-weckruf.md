@@ -75,6 +75,12 @@ Keine Stelle aus „Worauf der erste Build am ehesten stößt“ brauchte eine �
   Mal sah das wie ein Fehler aus. Vielleicht später ein kleiner Hinweis („Gespräch öffnet sich nach
   dem Schließen“).
 
+- **Nachtrag zu Schritt 26 (2026-12-17):** Auf dem echten iPhone ohne Netz den Schalter unter
+  **Konto** ausgeschaltet (derselbe Weg bei Apple wie beim Abmelden), Trail weggewischt, Netz wieder
+  an, `kim` schrieb: Es kam **keine** Mitteilung. Der Befund zeigte sich also nur im Simulator.
+  Ursache auf unserer Seite: Trail sagt dem Server nur einmal Bescheid, beim Abmelden wie beim
+  Ausschalten, und holt es ohne Netz nicht nach. Das wird in der nächsten Trail-Runde behoben.
+
 ## Prüfliste am Gerät
 
 Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Base** mit `alex`.
