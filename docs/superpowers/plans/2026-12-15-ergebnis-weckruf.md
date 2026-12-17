@@ -77,7 +77,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Wischen, „kim“ oben und „Test 4b“ darunter. Der Name stand klein geschrieben („kim“, nicht „Kim“), vermutlich wie im
      Kontakt von `alex`; nicht nachgesehen.
 5. **App weggewischt.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Wie 4 (Mobilfunk, „Bei Bedarf“, gesperrt), Trail vorher weggewischt.
+     „Test 5“ (12:48:56): sofort, mit Ton; gesperrt „ZeroGrid Trail“ / „Mitteilung“, nach Face ID
+     „kim“ und „Test 5“.
 6. **Heim-WLAN.**
    - Ergebnis:
 7. **Tunnel aus.**
