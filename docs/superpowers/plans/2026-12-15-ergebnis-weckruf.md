@@ -271,6 +271,11 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Antippen über zwei besondere Seiten
 
 30. **„Live-Standort senden“ aus der Leiste offen.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Live-Standort vom iPhone an Lea, Karte vorn, Tipp auf die
+      Leiste: „Live-Standort senden“ offen. „Test 30b“ (15:22:09; „Test 30a“ verpasst), Banner
+      angetippt: Die Seite blieb, nichts schloss oder öffnete sich. „Abbrechen“: das Gespräch mit Kim.
+      Mit der Statistik offen und darüber „Live-Standort senden“ aus der Leiste, „Test 30c“
+      (15:24:28): Beide Seiten blieben. Nach „Abbrechen“ schloss sich die Statistik von selbst, und
+      das Gespräch mit Kim öffnete sich.
 31. **GPX teilen offen.**
    - Ergebnis:
