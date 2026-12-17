@@ -49,6 +49,9 @@ struct MessagesPages: View {
             }
         case .chat(let peer):
             ChatPage(messages: messages, peer: peer, tools: tools, sync: tools.sync, leave: leave)
+                // A tapped notice swaps one conversation for another in place: without its own
+                // identity the page kept its state, and the draft of one went to the other.
+                .id(peer)
         }
     }
 
