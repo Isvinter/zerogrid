@@ -97,7 +97,13 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      Erweiterung vor dem ersten Entsperren **mit** Netz verhält („Neue Nachricht“), ließ sich so
      nicht prüfen.
 9. **Anhänge ohne Text.**
-   - Ergebnis:
+   - Ergebnis: **bestanden** (gesperrt, Trail im Hintergrund). `kim` sandte ein Bild aus dem
+     Simulator ohne Text (13:07:41): „kim“ mit „📷 Bild“. Dann einen Punkt von der Karte, als
+     „Treffpunkt“ benannt, ohne Text (13:08:18): „kim“ mit „📍 Kartenpunkt“; der Name des Punkts
+     stand nicht da. Route und Tour hat `kim` im frisch installierten Simulator nicht: Dafür schickte
+     `alex` je eine an ein weiteres Testkonto, und von dort ging sie ohne Text zurück an `alex`;
+     beide kamen mit „Route“ und „Tour“ an. Ein Bild **mit** Text wurde nicht eigens geschickt
+     (Text kommt wie in 4 bis 6).
 10. **Live-Standort.**
    - Ergebnis:
 
