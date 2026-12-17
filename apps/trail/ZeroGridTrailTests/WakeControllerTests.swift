@@ -21,6 +21,7 @@ private final class FakeWakeCore: @unchecked Sendable {
     private var _server: String? = "http://10.0.0.1:8080/"
     private var _wakes = true
     private var _wanted = true
+    private var _known: String?
     private var gates: [(name: String, gate: DispatchSemaphore, claimed: Bool)] = []
     private var failures: [String: [Error]] = [:]
     /// The keys of the registrations, in their order.
@@ -44,6 +45,11 @@ private final class FakeWakeCore: @unchecked Sendable {
     var wakes: Bool {
         get { lock.withLock { _wakes } }
         set { lock.withLock { _wakes = newValue } }
+    }
+    /// What the server answered last, as the core keeps it.
+    var known: String? {
+        get { lock.withLock { _known } }
+        set { lock.withLock { _known = newValue } }
     }
     var keys: [String] { lock.withLock { _keys } }
 
@@ -89,6 +95,7 @@ private final class FakeWakeCore: @unchecked Sendable {
                     return self._wakes && topic == Self.topic ? self._server : nil
                 }
             },
+            known: { try self.call("known") { self._signedIn ? self._known : nil } },
             register: { token, sandbox, topic, key in
                 try self.call("register", "\(token) \(sandbox) \(topic)") {
                     try self.access()
@@ -384,6 +391,75 @@ final class WakeControllerTests: XCTestCase {
         controller.becameActive()
         await wait("registered") { self.core.keys.count == 1 }
         XCTAssertEqual(controller.row, .on)
+    }
+
+    // MARK: Started without a network
+
+    func testStartOfflineShowsTheSwitchAsKnown() async {
+        system.state = .granted
+        core.known = server
+        core.fail("server", "unreachable")
+        let controller = controller()
+        controller.started()
+        await wait("shown") { controller.row == .on }
+        await settle()
+        XCTAssertEqual(log.count("core.register"), 0)
+        controller.becameActive()
+        await wait("registered later") { self.core.keys.count == 1 }
+        XCTAssertEqual(controller.row, .on)
+    }
+
+    func testSwitchOffAfterAStartOfflineReachesTheServerLater() async {
+        system.state = .granted
+        core.known = server
+        store = FakeStore(log: log, access: WakeAccess(server: server, previewKey: String(repeating: "a", count: 64)))
+        core.fail("server", "unreachable")
+        core.fail("unregister", "unreachable")
+        let controller = controller()
+        controller.started()
+        await wait("shown") { controller.row == .on }
+        controller.setWanted(false)
+        XCTAssertEqual(controller.row, .off)
+        XCTAssertNil(store.access)
+        await wait("tried at the server") { self.log.count("core.unregister") == 1 }
+        await settle()
+        controller.becameActive()
+        await wait("told later") { self.log.count("core.unregister") == 2 }
+        await settle()
+        XCTAssertEqual(controller.row, .off)
+        XCTAssertEqual(core.keys.count, 0)
+    }
+
+    func testStartOfflineShowsTheSwitchOff() async {
+        system.state = .granted
+        core.known = server
+        try? core.calls.setWanted(false)
+        core.fail("server", "unreachable")
+        let controller = controller()
+        controller.started()
+        await wait("shown") { controller.row == .off }
+        XCTAssertEqual(system.registered, 0)
+    }
+
+    func testOpeningMessagesOfflineDoesNotAsk() async {
+        core.known = server
+        core.fail("server", "unreachable")
+        let controller = controller()
+        controller.messagesOpened()
+        await wait("shown") { controller.row == .on }
+        await settle()
+        XCTAssertEqual(system.asked, 0)
+    }
+
+    func testEndedAccessStaysHiddenOffline() async {
+        let controller = await registered()
+        core.known = server
+        controller.accessEnded()
+        core.fail("server", "signed_out")
+        controller.started()
+        await wait("asked") { self.log.count("core.server") == 2 }
+        await settle()
+        XCTAssertEqual(controller.row, .hidden)
     }
 
     func testTwoTokensAtOnceShareTheKey() async {

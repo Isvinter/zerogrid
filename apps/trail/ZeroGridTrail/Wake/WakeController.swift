@@ -8,6 +8,8 @@ struct WakeCalls {
     /// topic; the address of the account's server if it wakes this app, nil if
     /// not; `not_signed_in` without an access.
     var server: (String) throws -> String?
+    /// What `server` found last, without asking; nil if not known.
+    var known: () throws -> String?
     /// token (hex), sandbox, topic, preview key
     var register: (String, Bool, String, String) throws -> Void
     var unregister: () throws -> Void
@@ -19,6 +21,7 @@ extension WakeCalls {
     init(core: CoreApp) {
         self.init(
             server: { try core.pushServer(topic: $0) },
+            known: { try core.pushServerKnown() },
             register: { try core.pushRegister(token: $0, sandbox: $1, topic: $2, previewKey: $3) },
             unregister: { try core.pushUnregister() },
             wanted: { try core.pushWanted() },
@@ -83,7 +86,8 @@ final class WakeController: ObservableObject {
     /// Changes whenever what was asked before no longer counts: another account,
     /// the access ended, the switch turned off.
     private var generation = 0
-    /// The account's server if it wakes this app; nil if not or not known.
+    /// The account's server if it wakes this app, without a network as it said last;
+    /// nil if not or not known.
     private var server: String?
     private var wanted = true
     /// As read last.
@@ -195,8 +199,14 @@ final class WakeController: ObservableObject {
         let generation = generation
         let wantedCall = wantedCalls
         let (calls, topic) = (calls, topic)
-        let (found, wanted) = await background { (Result { try calls.server(topic) }, try? calls.wanted()) }
+        let (found, known, wanted) = await background {
+            let found = Result { try calls.server(topic) }
+            var known: String?
+            if case .failure = found { known = (try? calls.known()) ?? nil }
+            return (found, known, try? calls.wanted())
+        }
         guard generation == self.generation else { return }
+        if let wanted, wantedCall == wantedCalls { self.wanted = wanted }
         switch found {
         case .failure(let error) where Self.code(error) == "not_signed_in":
             // The keychain, Apple's registration and the notices outlive the app (or a
@@ -206,13 +216,17 @@ final class WakeController: ObservableObject {
             show()
             return
         case .failure:
-            // No answer: tried again in the foreground.
+            // No answer: tried again in the foreground. Until then the switch shows
+            // as the server answered last, so that it can be turned off offline.
             retry = true
+            guard server == nil, let known, !ended else { return }
+            server = known
+            permission = await system.permission()
+            show()
             return
         case .success(let address):
             server = address
         }
-        if let wanted, wantedCall == wantedCalls { self.wanted = wanted }
         permission = await system.permission()
         guard generation == self.generation else { return }
         if ask, permission == .unknown, server != nil, self.wanted, !asking {
