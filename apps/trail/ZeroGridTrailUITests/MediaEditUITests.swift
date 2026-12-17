@@ -140,10 +140,10 @@ final class MediaEditUITests: XCTestCase {
 
         delete.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["Löschen"].tap()
+        alert.buttons["Löschen"].firstMatch.tap()
         XCTAssertTrue(element(app, "photo-0-0").waitForNonExistence(timeout: 5))
         XCTAssertFalse(element(app, "photo-2-0").exists)
-        XCTAssertTrue(element(app, "note-0-0").exists, "the voice note stays")
+        XCTAssertTrue(element(app, "note-0-0-play").exists, "the voice note stays")
         XCTAssertFalse(app.buttons["photos-done"].exists, "the choice ended")
         XCTAssertFalse(app.buttons["photos-choose"].exists, "no photo left")
         app.waitForStatus("photo files gone") { $0.int("media_files") == 1 }
