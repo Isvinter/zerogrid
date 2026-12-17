@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the device tests on the emulator `trail`. Starts it headless if none runs and stops
-# only one it started itself. Every adb call names the emulator by serial, so a phone that is
+# only one it started itself. At the end it runs scripts/process-death-check.sh. Every adb call names the emulator by serial, so a phone that is
 # attached is never touched. Extra arguments go to Gradle, e.g.
 #   scripts/test.sh -Pandroid.testInstrumentationRunnerArguments.class=de.zeibig.zerogrid.trail.ValhallaEngineTest
 set -euo pipefail
@@ -46,3 +46,12 @@ fi
 
 cd "$android"
 ANDROID_SERIAL="$serial" ./gradlew connectedDebugAndroidTest "$@"
+
+# processDeathKeepsCamera cannot run inside the instrumentation (it would die with the process it
+# kills), so it is driven from here with the debug app and the fixture `mini`.
+if adb -s "$serial" shell test -d /data/local/tmp/mini; then :; else
+  adb -s "$serial" push "$root/fixtures/regions/mini" /data/local/tmp/ >/dev/null
+fi
+ANDROID_SERIAL="$serial" ./gradlew installDebug -q
+scripts/process-death-check.sh "$serial"
+adb -s "$serial" uninstall de.zeibig.zerogrid.trail.debug >/dev/null

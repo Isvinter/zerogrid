@@ -20,9 +20,9 @@ import org.junit.Test
 import org.maplibre.android.MapLibre
 
 /**
- * The map draws from the core's tiles alone. The instrumentation runs inside the app's process,
- * so the app cannot be restarted from here; instead the map is created for the first time in
- * this process while airplane mode is already on (no other test of this class makes a map).
+ * The map draws from the core's tiles alone, with airplane mode on while it is made. The
+ * instrumentation runs inside the app's process, so whether MapLibre was connected before the app
+ * touched it is only logged: another test of the process may have made a map earlier.
  */
 class MapOfflineTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -49,15 +49,6 @@ class MapOfflineTest {
     }
 
     @Test fun mapRendersInAirplaneMode() {
-        // The fixture comes with the test APK; the app moves the files it installs, so it gets a copy.
-        val fixture = File(app.cacheDir, "fixture/mini")
-        fixture.deleteRecursively()
-        fixture.mkdirs()
-        val assets = instrumentation.context.assets
-        for (name in assets.list("mini")!!) {
-            assets.open("mini/$name").use { input -> File(fixture, name).outputStream().use { input.copyTo(it) } }
-        }
-        assertTrue(File(fixture, "manifest.json").isFile)
 
         shell("cmd connectivity airplane-mode enable")
         try {
@@ -69,16 +60,13 @@ class MapOfflineTest {
             }
             Log.i("MapOfflineTest", "MapLibre.isConnected() offline, before the app switched it on: $connectedByDefault")
 
-            val intent = Intent(app, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("resetData", "true")
-                .putExtra("importFixture", fixture.path)
-                .putExtra("startCenter", "47.575,11.55")
-                .putExtra("startZoom", "12")
+            // Opening the core installs the map's network hook; the map itself is made only now.
+            TestSupport.freshApp("mini")
+            val intent = TestSupport.launchIntent(47.575, 11.55, 12.0)
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 var activity: MainActivity? = null
                 scenario.onActivity { activity = it }
-                waitFor("the map to draw completely", 20) { activity!!.fullyRendered }
+                waitFor("the map to draw completely", 20) { activity!!.controller.rendered.value }
                 assertFalse(online())
 
                 var features = -1

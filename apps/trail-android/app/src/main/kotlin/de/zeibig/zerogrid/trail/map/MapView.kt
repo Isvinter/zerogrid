@@ -1,5 +1,6 @@
 package de.zeibig.zerogrid.trail.map
 
+import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -14,10 +15,11 @@ import org.maplibre.android.maps.MapView
 
 /**
  * The map, with the lifecycle of the screen handed on to MapLibre.
- * `onMap` is called once the map is ready, on the main thread.
+ * `onMap` is called once the map is ready, on the main thread. [savedState] is what
+ * `MapView.onSaveInstanceState` wrote before, from which the camera comes back.
  */
 @Composable
-fun TrailMapView(modifier: Modifier = Modifier, onMap: (MapLibreMap, MapView) -> Unit) {
+fun TrailMapView(modifier: Modifier = Modifier, savedState: Bundle? = null, onMap: (MapLibreMap, MapView) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember { MapView(context).also { view -> view.getMapAsync { onMap(it, view) } } }
@@ -29,7 +31,7 @@ fun TrailMapView(modifier: Modifier = Modifier, onMap: (MapLibreMap, MapView) ->
             while (step != target) {
                 when {
                     target > step -> when (step) {
-                        0 -> mapView.onCreate(null)
+                        0 -> mapView.onCreate(savedState)
                         1 -> mapView.onStart()
                         2 -> mapView.onResume()
                     }
@@ -59,5 +61,6 @@ fun TrailMapView(modifier: Modifier = Modifier, onMap: (MapLibreMap, MapView) ->
             goTo(0)
         }
     }
+    // The view is made once for the screen; a screen that is created anew makes another.
     AndroidView(factory = { mapView }, modifier = modifier)
 }

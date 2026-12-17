@@ -2,6 +2,7 @@ package de.zeibig.zerogrid.trail.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -38,7 +39,10 @@ fun ZGTheme(dark: Boolean, content: @Composable () -> Unit) {
         error = zg.danger,
     )
     CompositionLocalProvider(LocalZG provides zg) {
-        MaterialTheme(colorScheme = material, content = content)
+        MaterialTheme(colorScheme = material) {
+            // Plain Text takes its colour from here; without it the dark theme would draw black on black.
+            CompositionLocalProvider(LocalContentColor provides zg.text, content = content)
+        }
     }
 }
 

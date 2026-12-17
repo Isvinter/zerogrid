@@ -97,14 +97,15 @@ class TileInterceptor(
 }
 
 /**
- * Makes MapLibre fetch its tiles and glyphs from the core. Call before the first map exists.
+ * Makes MapLibre fetch its tiles and glyphs from the core. Call before the first map exists, once per process.
  * `tiles.invalid` is no real host: the interceptor answers before anything reaches the
  * network stack, which is also why Android's policy on cleartext traffic never comes into play.
  */
-fun installMapNetwork(context: Context, core: CoreApp) {
+fun installMapNetwork(context: Context, core: () -> CoreApp) {
     val assets = context.applicationContext.assets
     val interceptor = TileInterceptor(
-        tile = { core.tile(it) },
+        // Asked at every tile: a test may open the core anew.
+        tile = { core().tile(it) },
         font = { name ->
             try {
                 assets.open(name).use { it.readBytes() }

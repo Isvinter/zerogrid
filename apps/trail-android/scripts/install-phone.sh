@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the core and the signed release APK, installs it over the app on the attached phone
-# (never uninstalls, never clears data), pushes the trial region and starts the app.
+# (never uninstalls, never clears data), pushes the trial region and starts the app on the page "Geräteprüfung".
 # Usage: scripts/install-phone.sh [serial]   (without a serial: the one attached phone)
 set -euo pipefail
 
@@ -46,5 +46,5 @@ if ! out="$(adb -s "$serial" install -r "$apk" 2>&1)"; then
   echo "$out" >&2
   fail "Die Installation ist fehlgeschlagen. Die App wird nie deinstalliert, damit keine Daten verloren gehen; bei \"INSTALL_FAILED_UPDATE_INCOMPATIBLE\" stammt die installierte App von einem anderen Schlüssel."
 fi
-adb -s "$serial" shell am start -n de.zeibig.zerogrid.trail/.MainActivity >/dev/null
+adb -s "$serial" shell am start -n de.zeibig.zerogrid.trail/.MainActivity --es trial true >/dev/null
 echo "Installiert und gestartet auf $serial."

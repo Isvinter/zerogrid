@@ -39,10 +39,9 @@ class MapLook(private val store: LookStore) {
         store.dark = dark
     }
 
-    /** Remembers the slider's value; call [apply] to show it. */
-    fun setRelief(strength: Double) {
-        reliefStrength.value = strength
-        store.reliefStrength = strength
+    /** Remembers the value the relief slider stands at. */
+    fun saveRelief() {
+        store.reliefStrength = reliefStrength.value
     }
 
     /** Gives a loaded style the slope and the relief as the sliders stand. */

@@ -1,123 +1,143 @@
 package de.zeibig.zerogrid.trail
 
 import android.os.Bundle
-import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.lifecycleScope
-import de.zeibig.zerogrid.trail.core.CoreHost
-import de.zeibig.zerogrid.trail.map.Icons
-import de.zeibig.zerogrid.trail.map.MapBase
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import de.zeibig.zerogrid.trail.design.LocalZG
+import de.zeibig.zerogrid.trail.design.ZGTheme
+import de.zeibig.zerogrid.trail.map.MapController
+import de.zeibig.zerogrid.trail.map.MapScreen
 import de.zeibig.zerogrid.trail.map.MapStyle
-import de.zeibig.zerogrid.trail.map.TrailMapView
-import de.zeibig.zerogrid.trail.map.installMapNetwork
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.camera.CameraUpdateFactory
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.geometry.LatLngBounds
+import de.zeibig.zerogrid.trail.sheet.SheetModel
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
+
+/** What a screen keeps through its own recreation: the sheet and the map's controller. */
+class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
+    val sheet = SheetModel()
+    val map = MapController(
+        styles = { base, dark -> MapStyle(app.assets, ready.host.core).json(base, dark) },
+        look = app.look,
+        bounds = ready.bounds,
+        scope = viewModelScope,
+        density = app.resources.displayMetrics.density,
+        logCamera = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
+    )
+}
 
 class MainActivity : ComponentActivity() {
-    private var host by mutableStateOf<CoreHost?>(null)
-    private var options = AppStart.Options()
-    private var bounds: List<Double>? = null
-    private val trialState = TrialState()
-    private var trial: Trial? = null
+    private val app get() = application as TrailApp
 
-    /** For the device tests: the map, and whether the last frame drew everything. */
+    private val model by viewModels<ScreenModel> {
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                ScreenModel(app, app.state.value as StartState.Ready) as T
+        }
+    }
+
+    /** For the device tests: the map of this screen, once it is there. */
     @VisibleForTesting var map: MapLibreMap? = null
         private set
     @VisibleForTesting var mapView: MapView? = null
         private set
-    @Volatile @VisibleForTesting var fullyRendered = false
-        private set
+
+    /** For the device tests; only when the start is done. */
+    @VisibleForTesting val sheet get() = model.sheet
+    @VisibleForTesting val controller get() = model.map
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        options = AppStart.options(this, intent)
-        if (showsTrial(this)) trial = Trial(applicationContext, trialState)
-        lifecycleScope.launch {
-            try {
-                // Opening the core and installing a region read and write files.
-                val started = withContext(Dispatchers.IO) {
-                    AppStart.run(applicationContext, options, Dispatchers.Main).also { started ->
-                        trial?.prepare(started)
-                        bounds = started.core.overview().bounds
-                    }
-                }
-                // MapLibre insists on the main thread.
-                installMapNetwork(applicationContext, started.core)
-                host = started
-            } catch (e: Throwable) {
-                // The trial page shows the reason; other builds fail as before.
-                trial?.failed(e) ?: throw e
-            }
-        }
+        // The bar at the bottom is no darker than the map; the buttons of the 3-button bar stay readable.
+        window.isNavigationBarContrastEnforced = false
+        app.start(AppStart.options(this, intent))
+        // Trial page: remove after the trial on the S23
+        if (savedInstanceState == null && AppStart.opensTrial(intent)) TrialHook.open.value = true
+        val camera = AppStart.camera(this, intent)
+        val saved = savedInstanceState?.getBundle(MAP_STATE)
         setContent {
-            val ready = host
-            val trial = trial
-            // The status bar is not drawn under: the system bars are insets of the trial page.
-            Column(Modifier.fillMaxSize().then(if (trial != null) Modifier.statusBarsPadding() else Modifier)) {
-                if (ready != null) {
-                    TrailMapView(Modifier.weight(1f)) { map, view -> onMap(ready, map, view) }
-                } else {
-                    Spacer(Modifier.weight(1f))
+            val dark by app.look.dark.collectAsState()
+            ZGTheme(dark) {
+                SystemBars(dark)
+                val start by app.state.collectAsState()
+                when (val state = start) {
+                    is StartState.Ready -> MapScreen(
+                        sheet = model.sheet,
+                        map = model.map,
+                        attribution = state.attribution,
+                        savedState = saved,
+                        startCamera = { it.startCamera(camera.centre, camera.zoom) },
+                        onMapView = { map, view -> this.map = map; mapView = view },
+                        onTrial = { TrialHook.open.value = true },
+                    )
+                    is StartState.Failed -> StartFailed(state.message)
+                    StartState.Starting -> Box(Modifier.fillMaxSize().background(LocalZG.current.ground))
                 }
-                if (trial != null) TrialPanel(trialState) { measureAgain(trial) }
+                // Trial page: remove after the trial on the S23
+                val ready = start is StartState.Ready
+                TrialOverlay(start, if (ready) model.map.firstRenderedAfter else null) { bounds ->
+                    if (ready) model.map.reloadRegions(bounds)
+                }
             }
         }
     }
 
-    private fun measureAgain(trial: Trial) {
-        lifecycleScope.launch(Dispatchers.Default) { trial.measureRoute() }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        mapView?.let { view -> outState.putBundle(MAP_STATE, Bundle().also(view::onSaveInstanceState)) }
     }
 
-    private fun onMap(host: CoreHost, map: MapLibreMap, view: MapView) {
-        this.map = map
-        mapView = view
-        val density = resources.displayMetrics.density
-        val mapStarted = SystemClock.elapsedRealtime()
-        view.addOnDidFinishRenderingMapListener { fully ->
-            if (fully && trialState.map.isEmpty()) trial?.mapDrawn((SystemClock.elapsedRealtime() - mapStarted) / 1000.0)
-            fullyRendered = fully
-        }
-        view.addOnStyleImageMissingListener { name ->
-            Icons.bitmap(name, density)?.let { map.style?.addImage(name, it) }
-        }
-        lifecycleScope.launch {
-            val style = withContext(Dispatchers.IO) { MapStyle(assets, host.core).json(MapBase.SUMMER, dark = false) }
-            map.setStyle(Style.Builder().fromJson(style))
-            start(map)
-            trial?.let { launch(Dispatchers.Default) { it.measureRoute() } }
-        }
+    override fun onLowMemory() {
+        super.onLowMemory()
+        mapView?.onLowMemory()
     }
 
-    /** The camera at the start: as asked for by the test, else over the installed regions. */
-    private fun start(map: MapLibreMap) {
-        val center = options.startCenter
-        val box = bounds
-        when {
-            center != null ->
-                map.cameraPosition = CameraPosition.Builder().target(LatLng(center.first, center.second))
-                    .zoom(options.startZoom ?: 12.0).build()
-            box != null && box.size == 4 ->
-                map.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.from(box[3], box[2], box[1], box[0]), 32))
+    companion object {
+        private const val MAP_STATE = "map"
+    }
+}
+
+/** The system bars' icons follow the theme: dark icons on the light map, light ones on the dark. */
+@Composable
+private fun SystemBars(dark: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as android.app.Activity).window
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
         }
+    }
+}
+
+/** The start failed: the reason, in German, instead of a crash. */
+@Composable
+private fun StartFailed(message: String) {
+    Box(Modifier.fillMaxSize().background(LocalZG.current.ground).statusBarsPadding(), contentAlignment = Alignment.Center) {
+        Text(message, fontSize = 16.sp, modifier = Modifier.padding(24.dp).testTag("start-failed"))
     }
 }

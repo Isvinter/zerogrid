@@ -35,7 +35,8 @@ class MapLookTest {
         look.apply(layers)
         assertEquals(true, layers.visible["hillshade"])
         assertEquals(0.8, layers.exaggeration["hillshade"]!!, 1e-9)
-        look.setRelief(0.5)
+        look.reliefStrength.value = 0.5
+        look.saveRelief()
         look.applyRelief(layers)
         assertEquals(0.475, layers.exaggeration["hillshade"]!!, 1e-9)
     }
@@ -70,7 +71,8 @@ class MapLookTest {
         val store = Store()
         val first = MapLook(store)
         first.setDark(true)
-        first.setRelief(0.4)
+        first.reliefStrength.value = 0.4
+        first.saveRelief()
         first.slopeOpacity.value = 0.2
         val second = MapLook(store)
         assertTrue(second.dark.value)

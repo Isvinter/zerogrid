@@ -1,39 +1,65 @@
 package de.zeibig.zerogrid.trail
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.zeibig.zerogrid.core.LatLon
 import de.zeibig.zerogrid.core.LegInput
 import de.zeibig.zerogrid.core.OptionValue
-import de.zeibig.zerogrid.core.PlanInput
 import de.zeibig.zerogrid.core.planAddWaypoint
 import de.zeibig.zerogrid.core.planEmpty
 import de.zeibig.zerogrid.trail.core.CoreHost
 import de.zeibig.zerogrid.trail.core.ValhallaMobileEngine
+import de.zeibig.zerogrid.trail.design.LocalZG
+import de.zeibig.zerogrid.trail.design.SettingsRow
+import de.zeibig.zerogrid.trail.design.ZG
+import de.zeibig.zerogrid.trail.design.ZGButton
+import de.zeibig.zerogrid.trail.design.ZGButtonKind
 import java.io.File
 import java.util.Locale
 import java.util.zip.ZipFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-// Temporary page for the first run on a real phone; the map screen replaces it.
+// Trial page: remove after the trial on the S23.
+// The page "Geräteprüfung" for the first run on a real phone. Its wiring is the row in the page
+// "Über ZeroGrid" (`TrialRow`), the start extra `trial` (`AppStart.opensTrial`, set in
+// `MainActivity`) and `TrialOverlay` in `MainActivity`; deleting this file and those three lines removes it.
 
-/** The trial page is for release builds; debug builds keep the bare map the device tests use. */
-fun showsTrial(context: Context) = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0
+/** Whether the page is open; the row, the start extra and the page itself share it. */
+object TrialHook {
+    val open = MutableStateFlow(false)
+}
 
 /** What `scripts/install-phone.sh` pushes to the phone. */
 const val TRIAL_PACKAGE = "/data/local/tmp/isarwinkel-achensee"
@@ -51,6 +77,9 @@ class TrialState {
 
 class Trial(private val app: Context, private val state: TrialState) {
     private var host: CoreHost? = null
+    /** The map's bounds changed because a region was installed here. */
+    var installed = false
+        private set
 
     init {
         state.system = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
@@ -60,12 +89,9 @@ class Trial(private val app: Context, private val state: TrialState) {
     }
 
     /** Blocking. Installs the package from the phone's temp folder if no region is installed yet. */
-    fun prepare(host: CoreHost) {
+    fun prepare(host: CoreHost, engine: ValhallaMobileEngine) {
         this.host = host
         try {
-            // Built here: loading the native libraries may fail, and the page has to say so.
-            val engine = ValhallaMobileEngine(app)
-            host.core.setValhallaEngine(engine)
             if (host.core.overview().regions.isEmpty()) install(host)
             state.core = "Kern: ok (Valhalla ${engine.version()})"
         } catch (e: Throwable) {
@@ -73,7 +99,7 @@ class Trial(private val app: Context, private val state: TrialState) {
         }
     }
 
-    /** The start failed before the map could come up; errors like UnsatisfiedLinkError are Throwables, not Exceptions. */
+    /** The start failed before the page could measure; errors like UnsatisfiedLinkError are Throwables, not Exceptions. */
     fun failed(e: Throwable) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         android.util.Log.e("TrailTrial", "start failed", e)
@@ -92,13 +118,10 @@ class Trial(private val app: Context, private val state: TrialState) {
             copy.deleteRecursively()
             source.copyRecursively(copy, overwrite = true)
             host.core.installLocalRegion(copy.path)
+            installed = true
         } catch (e: Throwable) {
             state.map = "Karte: Das Paket unter $TRIAL_PACKAGE ließ sich nicht installieren, ${e.message ?: e}"
         }
-    }
-
-    fun mapDrawn(seconds: Double) {
-        state.map = "Karte: gezeichnet nach ${decimal(seconds, 1)} s"
     }
 
     /** Blocking: routes the reference hike through the core and Valhalla. */
@@ -125,6 +148,10 @@ class Trial(private val app: Context, private val state: TrialState) {
         } finally {
             state.busy = false
         }
+    }
+
+    fun mapDrawn(seconds: Double) {
+        state.map = "Karte: gezeichnet nach ${decimal(seconds, 1)} s"
     }
 
     private fun decimal(value: Double, digits: Int) = String.format(Locale.GERMAN, "%.${digits}f", value)
@@ -162,12 +189,54 @@ class Trial(private val app: Context, private val state: TrialState) {
     }
 }
 
+/** The row in "Über ZeroGrid" that opens the page. */
 @Composable
-fun TrialPanel(state: TrialState, onAgain: () -> Unit) {
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
+fun TrialRow(onClick: () -> Unit) {
+    SettingsRow("Geräteprüfung", "", onClick, Modifier.testTag("settings-trial"))
+}
+
+/** The page over the whole screen; shows when [TrialHook] says so. [onRegionsChanged] gets the new bounds after an install. */
+@Composable
+fun TrialOverlay(start: StartState, firstRendered: StateFlow<Double?>?, onRegionsChanged: (List<Double>?) -> Unit) {
+    val open by TrialHook.open.collectAsState()
+    if (!open) return
+    val context = LocalContext.current
+    val state = remember { TrialState() }
+    val trial = remember { Trial(context.applicationContext, state) }
+    val scope = rememberCoroutineScope()
+    val drawn = firstRendered?.collectAsState()?.value
+    LaunchedEffect(drawn) { drawn?.let { trial.mapDrawn(it) } }
+    BackHandler { TrialHook.open.value = false }
+    LaunchedEffect(start) {
+        when (start) {
+            is StartState.Ready -> withContext(Dispatchers.IO) {
+                trial.prepare(start.host, start.engine)
+                if (trial.installed) {
+                    val bounds = start.host.core.overview().bounds
+                    withContext(Dispatchers.Main) { onRegionsChanged(bounds) }
+                }
+                trial.measureRoute()
+            }
+            is StartState.Failed -> state.core = "Kern: Fehler, ${start.message}"
+            StartState.Starting -> {}
+        }
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(LocalZG.current.ground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("trial-page"),
+        verticalArrangement = Arrangement.spacedBy(ZG.Space.s2),
+    ) {
+        Text("Geräteprüfung", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         listOf(state.system, state.core, state.map, state.route, state.pages, state.version).forEach { line ->
             Text(line.ifEmpty { "…" })
         }
-        Button(onClick = onAgain, enabled = !state.busy) { Text("Nochmal messen") }
+        ZGButton(onClick = { scope.launch(Dispatchers.Default) { trial.measureRoute() } }, enabled = !state.busy && start is StartState.Ready) { Text("Nochmal messen") }
+        ZGButton(onClick = { TrialHook.open.value = false }) { Text("Schließen") }
     }
 }
