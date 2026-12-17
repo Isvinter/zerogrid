@@ -53,6 +53,9 @@ pub enum SyncError {
     /// No recipient of a live sharing can see it any more.
     #[error("none of the recipients can see it")]
     NoRecipient,
+    /// The app id is not the one the server wakes.
+    #[error("the server wakes another app")]
+    WrongTopic,
     /// Stopped because the caller asked for it.
     #[error("stopped on request")]
     Cancelled,

@@ -14,6 +14,7 @@ enum MessagesRoute: Hashable {
 /// controller closed (emptied, other account) all go the same way.
 struct MessagesPages: View {
     @ObservedObject var messages: MessagesController
+    @Environment(\.wake) private var wake
     let tools: MessageTools
     let done: () -> Void
     /// Closes the pages, then leads there.
@@ -33,6 +34,8 @@ struct MessagesPages: View {
         .onAppear {
             messages.setPagesShown(true)
             messages.refresh()
+            // The first time, iOS asks whether messages may be announced.
+            wake?.messagesOpened()
         }
         .onDisappear { messages.setPagesShown(false) }
     }
@@ -46,6 +49,9 @@ struct MessagesPages: View {
             }
         case .chat(let peer):
             ChatPage(messages: messages, peer: peer, tools: tools, sync: tools.sync, leave: leave)
+                // A tapped notice swaps one conversation for another in place: without its own
+                // identity the page kept its state, and the draft of one went to the other.
+                .id(peer)
         }
     }
 
@@ -96,6 +102,7 @@ struct MessagesList: View {
         .liveBar()
         .sheet(isPresented: $startingLive) {
             LiveStartSheet(live: live, messages: messages, peer: nil, close: { startingLive = false })
+                .openPage(.input)
         }
         .navigationTitle(MessageTexts.title)
         .navigationBarTitleDisplayMode(.large)

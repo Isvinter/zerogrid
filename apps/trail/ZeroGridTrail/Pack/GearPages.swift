@@ -75,6 +75,7 @@ struct GearList: View {
             GearForm(
                 pack: pack, id: edit.entryId,
                 gear: edit.entryId.flatMap { id in pack.overview?.gear.first { $0.id == id } })
+                .openPage(.input)
         }
     }
 

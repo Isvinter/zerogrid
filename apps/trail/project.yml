@@ -28,6 +28,8 @@ targets:
     platform: iOS
     sources:
       - ZeroGridTrail
+      # Also compiled into the notification extension.
+      - Shared
       # The Swift side of the core's bindings, written by scripts/build-core.sh.
       - Generated/outdoor_core.swift
       # Map styles and glyphs are shared with the desktop app.
@@ -44,6 +46,7 @@ targets:
         product: MapLibre
       - package: ValhallaMobile
         product: Valhalla
+      - target: ZeroGridTrailWake
     info:
       path: ZeroGridTrail/Info.plist
       properties:
@@ -71,9 +74,43 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+    # Wake-ups through Apple; the keychain group hands the preview key to the extension.
+    entitlements:
+      path: ZeroGridTrail/ZeroGridTrail.entitlements
+      properties:
+        aps-environment: development
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)de.zeibig.zerogrid.trail.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.zeibig.zerogrid.trail
+  # Puts name and text into a notice of a new message; without the core and MapLibre.
+  ZeroGridTrailWake:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ZeroGridTrailWake
+      - Shared
+    info:
+      path: ZeroGridTrailWake/Info.plist
+      properties:
+        CFBundleDisplayName: ZeroGrid Trail
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The server is plain HTTP in the home network or through the tunnel.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: ZeroGridTrailWake/ZeroGridTrailWake.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)de.zeibig.zerogrid.trail.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.zeibig.zerogrid.trail.wake
   ZeroGridTrailTests:
     type: bundle.unit-test
     platform: iOS

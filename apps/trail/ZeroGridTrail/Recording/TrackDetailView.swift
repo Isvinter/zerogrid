@@ -131,6 +131,7 @@ struct TrackDetailView: View {
                     .liveBarAbove()
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
+                    .openPage(.input)
             }
         }
         .alert("Track umbenennen", isPresented: $renaming) {

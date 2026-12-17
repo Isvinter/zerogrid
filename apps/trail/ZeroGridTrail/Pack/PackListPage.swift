@@ -48,6 +48,7 @@ struct PackListPage: View {
             }
             .sheet(isPresented: $adding) {
                 PackAddPage(pack: pack)
+                    .openPage(.input)
             }
             .confirmationDialog(
                 PackTexts.resetQuestion(resetting ?? 0),
@@ -398,6 +399,7 @@ struct PackAddPage: View {
                     // The piece stays in the gear also if adding it fails; it is offered here then.
                     add(id, count: chosen)
                 }
+                .openPage(.input)
             }
         }
         .onAppear { pack.refresh() }

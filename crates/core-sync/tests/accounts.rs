@@ -35,6 +35,7 @@ impl Server {
             min_free_mb: 0,
             data: accounts.then(|| dir.path().join("data")),
             public_url: None,
+            apple: None,
         };
         Server {
             running: testing::spawn(config).unwrap(),

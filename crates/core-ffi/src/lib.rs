@@ -29,6 +29,7 @@ mod stats;
 mod sync;
 mod track;
 mod transfer;
+mod wake;
 
 pub use account::{AccountStatus, ScannedCode};
 pub use attachments::{
@@ -295,6 +296,7 @@ fn sync_code(e: &SyncError) -> &'static str {
         SyncError::Disabled => "disabled",
         SyncError::NotFound => "server_not_found",
         SyncError::Unsupported => "server_unsupported",
+        SyncError::WrongTopic => "wrong_topic",
         // The account calls never end like this; the sync round names them itself.
         SyncError::Server(_)
         | SyncError::NoSync

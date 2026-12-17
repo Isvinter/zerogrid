@@ -223,6 +223,7 @@ pub fn server(name: &str) -> (RunningServer, String) {
         min_free_mb: 0,
         data: None,
         public_url: None,
+        apple: None,
     };
     (spawn(config).unwrap(), key)
 }
@@ -274,6 +275,7 @@ pub fn accounts_server(name: &str) -> RunningServer {
         min_free_mb: 0,
         data: Some(dir.join("data")),
         public_url: None,
+        apple: None,
     };
     spawn(config).unwrap()
 }

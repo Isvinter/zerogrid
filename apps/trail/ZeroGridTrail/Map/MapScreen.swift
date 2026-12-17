@@ -25,6 +25,15 @@ struct MapScreen: View {
     /// Not observed: the bar and the message pages observe it.
     let live: LiveController
     let start: AppStart.Ready
+    /// Not observed: asked when a notice of a message comes or is tapped.
+    let pages: OpenPages
+    /// Hears of the notices of messages.
+    let delegate: AppDelegate
+    /// An account is signed in on this iPhone.
+    let signedIn: () -> Bool
+
+    /// How long the sheet takes to come up at the start; a page presented before is dropped.
+    private static let sheetSettles = 0.5
 
     /// The search takes the room of the switch while it shows more than its field.
     private var searchIsOpen: Bool { search.inUse }
@@ -206,6 +215,12 @@ struct MapScreen: View {
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled()
                 .preferredColorScheme(controller.dark ? .dark : .light)
+                // The pages a tapped notice opens are presented from it.
+                .onAppear(perform: noticesReady)
+        }
+        // A tapped notice may have waited for the voice note.
+        .onChange(of: media.voiceRecording) { running in
+            if !running { pages.recheck() }
         }
         .preferredColorScheme(controller.dark ? .dark : .light)
     }
@@ -238,6 +253,41 @@ struct MapScreen: View {
     private func openChat(_ peer: String) {
         messages.open(peer: peer)
         sheet.messagesShown = true
+    }
+
+    /// The list of conversations over the sheet; a draft stays.
+    private func openList() {
+        if messages.openPeer != nil { messages.closeChat() }
+        sheet.messagesShown = true
+    }
+
+    /// From now on taps on notices open here, once the sheet stands.
+    private func noticesReady() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.sheetSettles) { [self] in
+            delegate.attachNotices(open: openTapped, presents: presentsNotice)
+        }
+    }
+
+    /// A tapped notice of a message: once no page is in the way, its conversation, or
+    /// the list. An account signed out meanwhile has nothing to show.
+    private func openTapped(_ tap: WakeTap) {
+        pages.whenFree { [self] in
+            // A turn later: the page that closed for it may still be finishing.
+            DispatchQueue.main.async { [self] in
+                guard signedIn() else { return }
+                switch tap {
+                case .chat(let peer): openChat(peer)
+                case .list: openList()
+                }
+            }
+        }
+    }
+
+    /// Whether a notice of `peer` shows while Trail is in front. A conversation can be
+    /// seen only with no page over it, the hint only with no page at all.
+    private func presentsNotice(_ peer: String?) -> Bool {
+        WakeNotices.presents(
+            peer: peer, openPeer: pages.coversChat ? nil : messages.openPeer, hintVisible: !pages.coversHint)
     }
 }
 

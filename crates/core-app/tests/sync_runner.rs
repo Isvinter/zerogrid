@@ -227,6 +227,7 @@ impl World {
             min_free_mb: 0,
             data: Some(self.dir.join("server/data")),
             public_url: None,
+            apple: None,
         }
     }
 

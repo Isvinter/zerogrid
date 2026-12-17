@@ -799,6 +799,7 @@ fn spawn(dir: &TempDir, data: Option<PathBuf>) -> RunningServer {
         min_free_mb: 0,
         data,
         public_url: None,
+        apple: None,
     })
     .unwrap()
 }

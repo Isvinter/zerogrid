@@ -61,6 +61,9 @@ pub struct Pushed {
     pub outcomes: Vec<PushOutcome>,
     /// The users that got a new entry, the caller included.
     pub touched: BTreeSet<Uuid>,
+    /// Recipient and id of each message that is new in the account of
+    /// another user: the ones to wake.
+    pub messages: Vec<(Uuid, Uuid)>,
 }
 
 /// The items of all users in the server's database.
@@ -493,9 +496,18 @@ impl Items {
         let mut pushed = Pushed {
             outcomes: Vec::with_capacity(items.len()),
             touched: BTreeSet::new(),
+            messages: Vec::new(),
         };
         for item in items {
             let (outcome, touched) = push_one(&tx, user, item, now_ms)?;
+            if item.kind == KIND_MESSAGE {
+                // A message touches others only when it reaches them new: a
+                // deletion or a repeat touches the caller at most.
+                let others = touched.iter().filter(|&&other| other != user);
+                pushed
+                    .messages
+                    .extend(others.map(|&recipient| (recipient, item.id)));
+            }
             pushed.outcomes.push(outcome);
             pushed.touched.extend(touched);
         }

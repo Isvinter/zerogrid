@@ -38,6 +38,8 @@ uuid.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+ring.workspace = true
 rusqlite.workspace = true
 zip.workspace = true
 png.workspace = true

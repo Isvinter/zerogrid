@@ -11,12 +11,14 @@ mod http;
 mod http_accounts;
 mod http_live;
 mod http_sync;
+mod http_wake;
 pub mod items;
 pub mod library;
 mod limiter;
 mod live;
 pub mod ops;
 mod waiters;
+mod wake;
 
 pub use config::{Config, ConfigError, KeyError, new_key};
 pub use http::serve;
@@ -28,6 +30,7 @@ pub mod testing {
     use std::net::SocketAddr;
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
+    use std::time::Duration;
 
     use tokio::sync::oneshot;
 
@@ -37,8 +40,12 @@ pub mod testing {
     use crate::http::{self, App, Log, Stores};
     use crate::items::Items;
     use crate::library::Library;
+    use crate::wake::{self, Wakes};
 
     pub use crate::http::Timeouts;
+    pub use fake_apple::{ApnsRequest, FakeAnswer, FakeApple};
+
+    mod fake_apple;
 
     /// Stops the server when dropped.
     pub struct RunningServer {
@@ -46,6 +53,7 @@ pub mod testing {
         pub url: String,
         library: Arc<Library>,
         stores: Option<Stores>,
+        wakes: Option<Arc<Wakes>>,
         log: Arc<Mutex<Vec<String>>>,
         stop: Option<oneshot::Sender<()>>,
         thread: Option<JoinHandle<io::Result<()>>>,
@@ -53,7 +61,8 @@ pub mod testing {
 
     /// Opens the library of `config` and serves it on a free port of the
     /// address in `config.listen`, with its own Tokio runtime. Request lines
-    /// are kept in memory instead of printed.
+    /// and problems of waking are kept in memory instead of printed. With `config.apple`, wake-ups
+    /// go to its `hosts`, such as a `FakeApple`.
     pub fn spawn(config: Config) -> io::Result<RunningServer> {
         spawn_with(config, Timeouts::default())
     }
@@ -72,6 +81,7 @@ pub mod testing {
     fn spawn_on(config: Config, timeouts: Timeouts, port: u16) -> io::Result<RunningServer> {
         let library = Arc::new(http::open_library(&config)?);
         let stores = http::open_data(&config)?;
+        let apns = wake::open(&config)?;
         let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), port))?;
         listener.set_nonblocking(true)?;
         let url = format!("http://{}/", listener.local_addr()?);
@@ -84,9 +94,11 @@ pub mod testing {
         let app = App::new(
             library.clone(),
             stores.clone(),
+            apns,
             http::key_hash(&config.upload_key),
             Log::Memory(log.clone()),
         );
+        let wakes = app.wakes.clone();
         let thread = std::thread::Builder::new()
             .name("zerogrid-server".into())
             .spawn(move || {
@@ -102,6 +114,7 @@ pub mod testing {
             url,
             library,
             stores,
+            wakes,
             log,
             stop: Some(stop),
             thread: Some(thread),
@@ -128,7 +141,7 @@ pub mod testing {
             self.stores.as_ref().map(|s| s.files.clone())
         }
 
-        /// The request lines logged so far.
+        /// The request lines and problems of waking logged so far.
         pub fn log_lines(&self) -> Vec<String> {
             self.log
                 .lock()
@@ -138,6 +151,14 @@ pub mod testing {
 
         /// Stops the server and waits until it is gone.
         pub fn stop(self) {}
+    }
+
+    /// The pauses before the second, third and fourth try of a wake-up,
+    /// instead of 5 s, 30 s and 4 min.
+    pub fn set_wake_retries(server: &RunningServer, pauses: [Duration; 3]) {
+        if let Some(wakes) = &server.wakes {
+            wakes.set_retries(pauses);
+        }
     }
 
     impl Drop for RunningServer {

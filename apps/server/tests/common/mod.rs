@@ -63,6 +63,7 @@ impl TestServer {
             min_free_mb: 0,
             data: None,
             public_url: None,
+            apple: None,
         };
         let server = testing::spawn(config.clone()).unwrap();
         TestServer {

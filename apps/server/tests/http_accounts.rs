@@ -44,6 +44,7 @@ fn start_with(accounts: bool, timeouts: Timeouts) -> Server {
         min_free_mb: 0,
         data: accounts.then(|| dir.path().join("data")),
         public_url: None,
+        apple: None,
     };
     let running = testing::spawn_with(config.clone(), timeouts).unwrap();
     Server {

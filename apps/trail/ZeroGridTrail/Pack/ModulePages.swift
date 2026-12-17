@@ -76,6 +76,7 @@ struct ModuleList: View {
             ModuleForm(
                 pack: pack, id: edit.entryId,
                 module: edit.entryId.flatMap { id in pack.overview?.modules.first { $0.id == id } })
+                .openPage(.input)
         }
     }
 

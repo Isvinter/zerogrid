@@ -686,7 +686,7 @@ file target/x86_64-unknown-linux-musl/release/zerogrid-server   # static-pie lin
 ```
 
 Die Datei liegt im Cargo-Zielordner unter `x86_64-unknown-linux-musl/release/` (hier etwa
-2,7 MB). Ohne `--target` entsteht eine normale Datei für den eigenen Rechner. Schlägt der Bau
+10 MB; darin auch TLS für den Weg zu Apple, ohne OpenSSL). Ohne `--target` entsteht eine normale Datei für den eigenen Rechner. Schlägt der Bau
 an `ring` fehl, hilft `CC_x86_64_unknown_linux_musl=musl-gcc` vor dem `cargo build`; bei der
 Prüfung dieses Meilensteins war das nicht nötig.
 
@@ -703,6 +703,7 @@ TOML-Datei, Vorlage `apps/server/server.example.toml`; Pfad mit `--config`:
 | `min_free_mb` | Platz, der auf dem Datenträger frei bleiben muss | `1024` |
 | `data` | Ordner der Konten-Datenbank (wird angelegt); ohne ihn gibt es keine Konten | – (aus) |
 | `public_url` | Adresse, unter der die Apps den Server erreichen, z. B. `http://10.8.0.1:8770`; kommt in die Einladungslinks | – |
+| `[apple]` | Abschnitt für den Weckruf von Trail über Apple: `key_file`, `key_id`, `team_id`, `topic` (siehe [Weckruf über Apple](#weckruf-über-apple)) | – (aus) |
 
 Der Schlüssel in der Vorlage ist absichtlich zu kurz; der Server startet damit nicht. Einen
 echten gibt der Server aus:
@@ -943,10 +944,98 @@ Gespräch, ohne Ort.
   kann (`no_recipient`).
 
 **Vor dem Ausrollen dieser Version `data` sichern:** Beim ersten Start hebt der Server die
-Datenbank auf Schema 4 (nur neue Tabellen). Eine ältere Version des Servers startet
-danach mit diesem `data` nicht mehr („database schema 4 is newer than this program knows“);
-zurück geht es nur mit der Sicherung. (Der Live-Standort ändert an der Datenbank nichts: Von einem
-Server mit Anhängen aus braucht es dafür keine Sicherung, und zurück geht es auch ohne.)
+Datenbank auf Schema 5 (nur neue Tabellen, für den [Weckruf](#weckruf-über-apple)). Eine ältere
+Version des Servers startet danach mit diesem `data` nicht mehr („database schema 5 is newer than
+this program knows“); zurück geht es nur mit der Sicherung. Das gilt auch, wenn `[apple]` gar nicht
+eingetragen ist. Eine ältere Version startet außerdem nicht mit einem `server.toml`, in dem
+`[apple]` steht.
+
+### Weckruf über Apple
+
+Mit dem Abschnitt `[apple]` weckt der Server das iPhone des Empfängers, wenn eine Nachricht für ihn
+ankommt, auch wenn Trail geschlossen und das iPhone gesperrt ist. Über Apple geht dabei kein Inhalt:
+Trail holt Name und Text selbst beim Server, durchs VPN (siehe [iOS](#ios), „Mitteilungen“). Ohne
+den Abschnitt läuft der Server wie vorher, ohne Weckruf. Er braucht `data`.
+
+```toml
+[apple]
+key_file = "/etc/zerogrid/AuthKey_XXXXXXXXXX.p8"
+key_id = "XXXXXXXXXX"
+team_id = "XXXXXXXXXX"
+topic = "de.zeibig.zerogrid.trail"
+```
+
+**Schlüssel anlegen:** im Apple-Entwicklerkonto (bezahlte Mitgliedschaft) unter „Certificates,
+Identifiers & Profiles → Keys“ einen neuen Schlüssel mit „Apple Push Notifications service (APNs)“.
+Apple bietet die Datei `AuthKey_<Schlüssel-ID>.p8` **nur einmal** zum Herunterladen an: an einem
+sicheren Ort aufheben, nie ins Repository (`.gitignore` schließt `*.p8` aus) und nicht nach `data`.
+`key_id` ist die Schlüssel-ID (steht auch im Dateinamen), `team_id` die Team-ID des Kontos
+(„Membership details“), `topic` die App-Kennung von Trail. Ein Schlüssel kann für Test- und
+Produktionsumgebung zugleich gelten; ob er es tut, zeigt die Probe unten. Am Server gehört er nach `/etc/zerogrid/`, lesbar nur für root und den Dienst:
+
+```bash
+sudo install -m 0640 -o root -g zerogrid AuthKey_XXXXXXXXXX.p8 /etc/zerogrid/
+```
+
+Fehlt ein Eintrag, startet der Server nicht und nennt ihn (`missing entry "apple.key_id"`). Ist die
+Datei nicht lesbar oder kein Schlüssel von Apple, startet er ebenfalls nicht und nennt nur den Pfad
+(`cannot read the Apple key …` bzw. `… is not an Apple key …`), nie den Inhalt; die Zeile
+`listening on …` steht dabei noch davor. Die Befehle `user …` lesen den Schlüssel nicht und gehen
+auch dann. Ob der Schlüssel bei Apple gilt, zeigt eine Probe mit `curl` (Beispiel in
+`docs/superpowers/plans/2026-12-15-uebergabe-weckruf.md`, Schritt 4). Der Server baut die Verbindung
+zu Apple selbst auf (HTTPS, Port 443 nach außen); die Firewall-Vorlage lässt das zu.
+
+**Was Apple erfährt:** dass und wann eine Nachricht für ein bestimmtes iPhone kam. Der Weckruf trägt
+immer denselben Titel „ZeroGrid“ und Text „Neue Nachricht“, dazu eine Zufallszahl, die nur der Server
+einer Nachricht zuordnen kann. Kein Name, kein Text, kein Konto, kein Gespräch, kein Ort, auch kein
+Kennzeichen, an dem Apple sähe, welche Mitteilungen zu einem Gespräch gehören.
+
+**Wann geweckt wird:** wenn eine Nachricht neu in das Konto eines anderen Mitglieds gelegt wird, auch
+bei Beginn und vorzeitigem Ende eines Live-Standorts. Nicht bei wiederholter Sendung, Lesestand,
+Löschen, nachkommenden Dateien und Tourfotos, nicht auf den eigenen anderen Geräten, nicht für
+gesperrte Konten. Das Wecken läuft nebenher: Der Absender wartet nie auf Apple, und ein Fehler dort
+hält keine Nachricht auf. Höchstens 8 Anfragen gehen zugleich hinaus, jede mit 20 Sekunden Zeit. Ist
+Apple überlastet oder nicht erreichbar, versucht es der Server nach 5 Sekunden, 30 Sekunden und
+4 Minuten noch einmal und gibt dann auf; dann steht `a wake-up was given up after 4 tries: <Grund>`
+im Protokoll, höchstens einmal je Stunde. `<Grund>` ist Status und Grund von Apple (etwa
+`503 ServiceUnavailable`), `no connection` oder `timeout`. Ein ungültiges oder abgemeldetes
+Kennzeichen vergisst er, mit der Zeile `Apple no longer knows a device: <Status> <Grund>; its
+registration is forgotten` (jedes Mal). Lehnt Apple ab (etwa wegen eines falschen Schlüssels), steht
+`Apple refused a wake-up: <Status> <Grund>` im Protokoll, höchstens einmal je Stunde, mit einer
+eigenen Uhr: Eine aufgegebene Zeile verdeckt keine Ablehnung. Das Kennzeichen des Geräts steht in
+keiner dieser Zeilen. Warten mehr als
+1000 Nachrichten auf ihren Weckruf, entfallen weitere. Wartende Weckrufe überleben keinen Neustart.
+
+**Die Vorschau:** Der Server merkt sich 7 Tage, welche Zufallszahl zu welcher Nachricht gehört. Mit
+ihr und dem Vorschau-Schlüssel des Geräts (32 zufällige Byte, die Trail selbst erzeugt; am Server
+liegt nur der Hash) bekommt Trail Kennung und Anzeigenamen des Absenders, die Kennung des Gesprächs,
+den Text (höchstens 500 Zeichen) und die Art des Anhangs (`image`, `point`, `route`, `tour`, `live`,
+`live_end`). Keine Koordinaten, keine Namen von Touren oder Orten. Falscher Schlüssel, fremde oder
+abgelaufene Zahl, gelöschte Nachricht und gesperrtes Konto geben alle dieselbe Antwort `404`
+`not_found`. Der Vorschau-Schlüssel öffnet nichts anderes und reist nur im Kopf `Authorization`,
+nie in der Adresse.
+
+- `GET /api/v1/status` meldet `"wake": true` und mit `"wake_topic"` die App-Kennung, für die der
+  Server weckt. Trail fragt nur nach der Erlaubnis, wenn sie zu seiner eigenen passt.
+- `PUT /api/v1/push` (mit dem Zugang eines Geräts) meldet das Gerät an:
+  `{"token","sandbox","topic","preview_key"}` (Kennzeichen von Apple als 32 bis 200 Hex-Zeichen,
+  Testumgebung ja/nein, App-Kennung, Vorschau-Schlüssel als 64 Hex-Zeichen). Je Gerät gibt es eine
+  Meldung, eine neue ersetzt sie; meldet ein anderes Gerät dasselbe Kennzeichen, verliert das frühere
+  seines. Antworten: `204`; ohne `[apple]` `404` `not_found`; kein Gerät der Art Trail `403`
+  `forbidden`; andere App-Kennung `409` `wrong_topic`; falsche Form `400` `bad_request`.
+- `DELETE /api/v1/push` nimmt die Meldung zurück: `204`, auch ohne Meldung und ohne `[apple]`. Wird das Gerät abgemeldet oder
+  entfernt, geht sie mit.
+- `GET /api/v1/push/preview/<zahl>` mit `Authorization: Bearer <Vorschau-Schlüssel>`: die Vorschau
+  als `{"from","name","chat","text","attachment"}`.
+
+**TestFlight und fremde Entwicklerkonten:** Aus Xcode installiert nutzt Trail Apples Testumgebung,
+aus TestFlight die Produktion; Trail erkennt das selbst und meldet es mit. Geprüft ist bisher nur die
+Testumgebung. Ein Freund, der Trail mit seinem eigenen Entwicklerkonto baut, bekommt keinen Weckruf:
+Sein Trail hat eine andere App-Kennung, und der Schlüssel gilt nur für die eigene. Trail sieht das an
+`wake_topic` und zeigt dann keinen Schalter; alles andere geht. Für den Weckruf bräuchte er Trail über
+TestFlight. Mit einem kostenlosen Entwicklerkonto lässt sich Trail nach heutigem Wissen gar nicht
+signieren, solange `aps-environment` in `project.yml` steht; dann müsste er diese Berechtigung dort
+herausnehmen.
 
 ### Konten in Base
 
@@ -1527,9 +1616,40 @@ zeigt nur an.
   nur im eigenen Konto). Entwürfe bleiben je Gespräch, solange die App läuft.
 - **Ankunft:** Bei offener App kommt eine Nachricht über die offen gehaltene Anfrage in etwa einer
   Sekunde an; eine fremde zeigt 8 Sekunden einen Hinweis „Kim: …“ unter der Suche (bei ganz
-  hochgezogenem Blatt oben im Blatt), Antippen öffnet das Gespräch. Kein Ton und keine
-  Systembenachrichtigung, solange die App geschlossen ist. Gelesen ist ein Gespräch nur, solange es
-  offen und die App vorn ist; der Lesestand geht an die anderen Geräte des Kontos.
+  hochgezogenem Blatt oben im Blatt), Antippen öffnet das Gespräch. Gelesen ist ein Gespräch nur,
+  solange es offen und die App vorn ist; der Lesestand geht an die anderen Geräte des Kontos.
+- **Mitteilungen:** Weckt der Server über Apple (siehe [Weckruf über Apple](#weckruf-über-apple)),
+  kommt eine neue Nachricht auch bei geschlossener App und gesperrtem iPhone als Mitteilung: oben der
+  Name, darunter der Text; ohne Text die Art des Anhangs wie in der Liste („📷 Bild“,
+  „📍 Kartenpunkt“, „Route“, „Tour“, „📍 Live-Standort“, „Live-Standort beendet“). Die Erweiterung
+  `ZeroGridTrailWake` holt beides beim Server, höchstens 3 Sekunden je Versuch und 15 Sekunden
+  insgesamt; erreicht sie ihn nicht, steht dort „ZeroGrid“ und „Neue Nachricht“. Serveradresse und
+  Vorschau-Schlüssel liest sie aus einem gemeinsamen Schlüsselbund, lesbar nach dem ersten
+  Entsperren und nur auf diesem iPhone; den Kern und die Datenbank benutzt sie nicht. Ob der Text bei
+  gesperrtem Bildschirm zu sehen ist, regelt „Vorschauen zeigen“ in den iOS-Einstellungen.
+  - **Erlaubnis:** Trail fragt beim ersten Öffnen von „Nachrichten“, nie beim Start, und nur, wenn der
+    Server für Trail weckt. Hat Trail die Erlaubnis schon (von der Navigation), meldet es sich ohne
+    Frage an, danach bei jedem Start neu.
+  - **Schalter:** **Einstellungen → Konto → „Mitteilungen bei neuen Nachrichten“**, je Gerät,
+    voreingestellt an; darunter „Apple erfährt nur, dass und wann eine Nachricht kam.“ Aus nimmt die
+    Meldung am Server zurück. Wurde iOS noch nie gefragt, fragt das Einschalten. Hat iOS die
+    Erlaubnis nicht, steht dort „In den iPhone-Einstellungen ausgeschaltet“ mit „Einstellungen
+    öffnen“. Weckt der Server nicht für Trail, fehlt die Zeile.
+  - **Antippen** öffnet das Gespräch, bei „Neue Nachricht“ die Liste, auch wenn Trail dabei erst
+    startet. Seiten, die nur etwas zeigen (Statistik, Packliste, Ausrüstung, Module, „Routen von
+    Base“, ein Foto oder Bild groß, die Kartenseite einer Nachricht), schließen sich. Seiten mit
+    Eingabe, Kamera, Fotoauswahl, eine laufende Sprachnotiz und jede offene Rückfrage halten das
+    Gespräch zurück, bis man sie schließt; so geht nichts verloren. Aus einem anderen Gespräch wird
+    gewechselt, sein Entwurf bleibt.
+  - **Trail vorn:** keine Mitteilung, wenn das Gespräch offen ist oder der Hinweis zu sehen sein kann
+    (Karte und Blatt); verdeckt eine andere Seite ihn, ein Banner ohne Ton. Mitteilungen der Führung
+    bleiben wie bisher.
+  - **Aufräumen,** solange Trail vorn ist: Mitteilungen eines Gesprächs verschwinden, wenn es gelesen
+    ist (auch in Base) und Trail das nach ihrem Eintreffen bei einem Abgleich erfahren hat;
+    „Neue Nachricht“ verschwindet, sobald Trail vorn ist.
+  - **Abmelden, Kontowechsel, entzogener Zugang:** Trail löscht den Eintrag im Schlüsselbund und
+    seine Mitteilungen und meldet sich bei Apple ab, auch ohne Netz. Ein Start ohne Konto tut
+    dasselbe, denn der Schlüsselbund überlebt das Löschen der App.
 - **Anhänge senden:** Das „+“ neben dem Feld bietet „Kamera“,
   „Bilder …“ (höchstens 10 auf einmal), „Mein Standort“, „Punkt von der Karte“, „Tour …“ und
   „Route …“. Bilder zeigt Trail vor dem Senden noch einmal; jedes wird eine eigene Nachricht, der
@@ -1601,9 +1721,15 @@ Route und Tour; `-accountFake` zeigt die Seite „Konto“ angemeldet, ohne Serv
 Live-Standorts (`LiveUITests`) nehmen `-liveFakes` (schließt `-messageFakes` ein): Kim sendet, und der eigene
 Live-Standort läuft ohne Server. Gesperrtes iPhone, Netz und Ende prüft man von Hand.
 
-Signiert wird mit dem „Personal Team“ aus `project.yml` (Profil gilt 7 Tage). Auf dem iPhone
-muss der Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut
-werden.
+Signiert wird mit dem Team aus `project.yml` (`DEVELOPMENT_TEAM`). Auf dem iPhone muss der
+Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut werden. Zwei
+Ziele werden signiert: die App (`de.zeibig.zerogrid.trail`, mit „Push Notifications“ und „Keychain
+Sharing“) und die Erweiterung für die Mitteilungen (`de.zeibig.zerogrid.trail.wake`, mit „Keychain
+Sharing“), beide mit der Gruppe `de.zeibig.zerogrid.trail.shared`. Xcode meldet die beiden Kennungen
+mit „Automatically manage signing“ selbst bei Apple an. „Push Notifications“ gibt es nur mit einem
+bezahlten Entwicklerkonto, nicht mit einem „Personal Team“. Die Dateien `Info.plist` und
+`.entitlements` beider Ziele schreibt `xcodegen` aus `project.yml`; sie sind eingecheckt, und was
+`xcodegen generate` daran ändert, gilt.
 
 **Einstellungen:** Der fünfte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
 „Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit sieben Seiten, oben wie in Sky und

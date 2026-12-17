@@ -30,6 +30,7 @@ mod tour_import;
 mod tour_values;
 mod transfer;
 mod trip;
+mod wake;
 
 pub use accounts::{AccountInfo, AccountsOverview, SessionState, SignIn, Unlocked};
 pub use app::{

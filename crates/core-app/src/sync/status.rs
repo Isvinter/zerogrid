@@ -78,6 +78,7 @@ pub(crate) fn problem_of(error: &RoundError) -> SyncProblem {
             | SyncError::Cancelled
             | SyncError::LiveEnded
             | SyncError::NoRecipient
+            | SyncError::WrongTopic
             | SyncError::LocalFile => SyncProblem::Internal,
         },
     }

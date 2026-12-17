@@ -30,3 +30,18 @@ min_free_mb = 1024
 # The address the apps reach this server at. It is put into the invite links
 # printed by `zerogrid-server user add`, so that a phone needs no typing.
 # public_url = "http://10.8.0.1:8770"
+
+# Wake-ups of Trail through Apple's push service: a new message wakes the
+# recipient's iPhone with a notice that holds no content (the phone then asks
+# this server for name and text). Needs `data`. Without this section there is
+# no wake-up. The key file is the .p8 of a key for "Apple Push Notifications
+# service (APNs)" from the Apple developer account; Apple names it
+# AuthKey_<key_id>.p8. Keep it outside `data` and readable only by root and
+# the service (owner root, group zerogrid, mode 0640). If the file cannot be
+# read, the server does not start and names the path. All four entries are
+# needed; `topic` is the bundle id of Trail.
+# [apple]
+# key_file = "/etc/zerogrid/AuthKey_XXXXXXXXXX.p8"
+# key_id = "XXXXXXXXXX"
+# team_id = "XXXXXXXXXX"
+# topic = "de.zeibig.zerogrid.trail"

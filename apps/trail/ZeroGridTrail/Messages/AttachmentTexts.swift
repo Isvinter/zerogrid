@@ -9,13 +9,13 @@ import Foundation
 extension MessageTexts {
     // MARK: - Words
 
-    static let image = "📷 Bild"
-    static let point = "📍 Kartenpunkt"
-    static let route = "Route"
-    static let tour = "Tour"
-    static let live = "📍 Live-Standort"
+    static let image = AttachmentWords.image
+    static let point = AttachmentWords.point
+    static let route = AttachmentWords.route
+    static let tour = AttachmentWords.tour
+    static let live = AttachmentWords.live
     /// An attachment of a newer version, and what is said about it.
-    static let attachment = "Anhang"
+    static let attachment = AttachmentWords.attachment
     static let newer = "Diese Version von Trail kann ihn nicht zeigen."
     /// A point without a name.
     static let unnamedPoint = "Kartenpunkt"
@@ -85,17 +85,10 @@ extension MessageTexts {
 
     // MARK: - What it is
 
-    /// The word for a kind of attachment as the core names it (`ChatInfo.lastAttachment`).
+    /// The word for a kind of attachment as the core names it (`ChatInfo.lastAttachment`);
+    /// the notification extension uses the same words.
     static func word(_ kind: String) -> String {
-        switch kind {
-        case "image": return image
-        case "point": return point
-        case "route": return route
-        case "tour": return tour
-        case "live": return live
-        case "live_end": return LiveTexts.ended
-        default: return attachment
-        }
+        AttachmentWords.word(kind)
     }
 
     /// The name of what is sent or was; what has none is called by what it is.

@@ -23,7 +23,7 @@ use crate::error::SyncError;
 use crate::items::sha_hex;
 use crate::items::{BeginFile, Changes, FileState, Item, PushItems, PushOutcome, PushResult};
 use crate::text::normalize_address;
-use crate::wire::{API, Contact, ErrorBody, LiveReport, LiveSeen, Status, code};
+use crate::wire::{API, Contact, ErrorBody, LiveReport, LiveSeen, PushDevice, Status, code};
 
 /// A request that waits for something new may take this much longer than
 /// its wait before it counts as lost.
@@ -129,6 +129,19 @@ impl SyncClient {
     /// The positions others share with this account right now.
     pub fn live_seen(&self) -> Result<Vec<LiveSeen>, SyncError> {
         self.json("GET", "api/v1/live", Payload::Empty, true)
+    }
+
+    /// Asks the server to wake this device through Apple when a message
+    /// comes; replaces an earlier registration of the device. `WrongTopic`
+    /// when the server wakes another app, `NotFound` when it wakes none.
+    pub fn push_register(&self, device: &PushDevice) -> Result<(), SyncError> {
+        let body = to_json(device)?;
+        self.answered_204("PUT", "api/v1/push", Payload::Json(&body))
+    }
+
+    /// Stops waking this device; no error if it was not registered.
+    pub fn push_unregister(&self) -> Result<(), SyncError> {
+        self.answered_204("DELETE", "api/v1/push", Payload::Empty)
     }
 
     /// One page of the changes after `since`; the caller goes on with `next`
@@ -364,6 +377,28 @@ impl SyncClient {
             204 => Ok(()),
             200..=299 => Err(SyncError::NotAServer),
             404 => Err(missing_route(&bytes)),
+            _ => Err(refusal(status, &bytes)),
+        }
+    }
+
+    /// A call answered with `204`, where a `404` is a refusal like any other.
+    fn answered_204(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Payload<'_>,
+    ) -> Result<(), SyncError> {
+        let (status, bytes) = call(
+            &self.agent,
+            &self.address,
+            method,
+            path,
+            Some(&self.token),
+            payload,
+        )?;
+        match status {
+            204 => Ok(()),
+            200..=299 => Err(SyncError::NotAServer),
             _ => Err(refusal(status, &bytes)),
         }
     }
