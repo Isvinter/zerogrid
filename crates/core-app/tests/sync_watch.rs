@@ -119,13 +119,15 @@ fn bytes(line: &str) -> u64 {
     line.rsplit(' ').nth(1).unwrap().parse().unwrap()
 }
 
-/// Waits until a request of the watcher ran its full time without news:
-/// right after it, the next one is open.
+/// Waits until a request of the watcher ran its full time without news and
+/// the next one is open at the server.
 fn wait_for_a_full_wait(world: &World, start: usize, wait: Duration) {
     let full = u64::try_from(wait.as_millis()).unwrap() * 9 / 10;
     wait_until("a full wait", || {
         waits_since(world, start).iter().any(|l| took_ms(l) >= full)
     });
+    // On a busy machine the watcher needs a moment to ask again.
+    wait_until("the next wait", || world.server.accounts_waiting() > 0);
 }
 
 #[test]
@@ -237,23 +239,24 @@ fn a_signed_out_account_is_not_synced_by_an_old_wait() {
     wait_for_a_full_wait(&world, start, wait);
 
     // kim's next wait is open while this device signs out.
+    let open = world.server.log_lines().len();
     watched.sign_out_device(true).unwrap();
     wait_until("the round after the sign-out", || {
         watched.sync_status().unwrap().problem == Some(SyncProblem::SignedOut)
     });
     std::thread::sleep(Duration::from_millis(300));
-    let (told, before) = (heard.count(), world.server.log_lines().len());
+    let told = heard.count();
     world.round(&world.b);
     world.b.send_message(kim, "Hallo").unwrap();
     world.round(&world.b);
     // kim's old wait comes back: refused, the device is gone.
     wait_until("kim's wait answered", || {
-        !waits_since(&world, before).is_empty()
+        !waits_since(&world, open).is_empty()
     });
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(heard.count(), told, "a round ran after the sign-out");
     // Nothing more goes out with kim's old access.
-    let waits = waits_since(&world, before);
+    let waits = waits_since(&world, open);
     assert_eq!(waits.len(), 1, "{waits:#?}");
 }
 

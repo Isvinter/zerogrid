@@ -47,6 +47,11 @@ impl Waiters {
         }
     }
 
+    /// For how many accounts a request waits now.
+    pub(crate) fn accounts(&self) -> usize {
+        self.lock().users.len()
+    }
+
     /// Registers now, at the call, not at the first poll: the future returns
     /// once `wake` is called for `user` after this call, or `close` at any
     /// time.

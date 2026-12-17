@@ -40,6 +40,7 @@ pub mod testing {
     use crate::http::{self, App, Log, Stores};
     use crate::items::Items;
     use crate::library::Library;
+    use crate::waiters::Waiters;
     use crate::wake::{self, Wakes};
 
     pub use crate::http::Timeouts;
@@ -54,6 +55,7 @@ pub mod testing {
         library: Arc<Library>,
         stores: Option<Stores>,
         wakes: Option<Arc<Wakes>>,
+        waiters: Waiters,
         log: Arc<Mutex<Vec<String>>>,
         stop: Option<oneshot::Sender<()>>,
         thread: Option<JoinHandle<io::Result<()>>>,
@@ -99,6 +101,7 @@ pub mod testing {
             Log::Memory(log.clone()),
         );
         let wakes = app.wakes.clone();
+        let waiters = app.waiters.clone();
         let thread = std::thread::Builder::new()
             .name("zerogrid-server".into())
             .spawn(move || {
@@ -115,6 +118,7 @@ pub mod testing {
             library,
             stores,
             wakes,
+            waiters,
             log,
             stop: Some(stop),
             thread: Some(thread),
@@ -147,6 +151,12 @@ pub mod testing {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone()
+        }
+
+        /// For how many accounts a request is held open now, until something
+        /// new arrives for them.
+        pub fn accounts_waiting(&self) -> usize {
+            self.waiters.accounts()
         }
 
         /// Stops the server and waits until it is gone.
