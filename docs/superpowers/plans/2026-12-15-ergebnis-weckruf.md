@@ -70,7 +70,12 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Ankommen
 
 4. **Mobilfunk, gesperrt.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** iPhone im Mobilfunk (WLAN aus), WireGuard „Bei Bedarf“, Trail im
+     Hintergrund, gesperrt. `kim` (Simulator) schrieb „Test 4“ (12:43:11) und „Test 4b“ (12:45:56).
+     Beide Male kam die Mitteilung sofort, mit Ton. Gesperrt stand dort „ZeroGrid Trail“ und
+     „Mitteilung“ („Vorschauen zeigen“ stand auf „Wenn entsperrt“); sobald Face ID erkannte, ohne
+     Wischen, „kim“ oben und „Test 4b“ darunter. Der Name kommt klein geschrieben, wie `kim` im
+     Kontakt von `alex` heißt.
 5. **App weggewischt.**
    - Ergebnis:
 6. **Heim-WLAN.**
