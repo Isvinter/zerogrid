@@ -1,6 +1,6 @@
 # Trail für Android
 
-Stand: 2026-12-17 · Entwurf, noch nicht freigegeben
+Stand: 2026-12-17 · vom Nutzer freigegeben
 
 ## Worum es geht
 
