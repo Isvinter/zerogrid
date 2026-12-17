@@ -6,6 +6,13 @@ coroutines = "1.11.0"
 jna = "5.19.1"
 junit = "4.13.2"
 activityCompose = "1.13.0"
+maplibre = "13.8.0"
+# The version MapLibre itself brings; its POM only lists it for runtime, we need it to compile.
+okhttp = "4.12.0"
+# 2.11.x needs compileSdk 37; this is the newest that builds against 36.
+lifecycle = "2.10.0"
+testExt = "1.3.0"
+testRunner = "1.7.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -16,6 +23,11 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 # The AAR carries the native part for the phone; the unit tests run on this machine with the plain jar.
 jna-aar = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+maplibre = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "testExt" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
