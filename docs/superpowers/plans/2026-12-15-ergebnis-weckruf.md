@@ -207,9 +207,14 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Schalter und Konto
 
 24. **Schalter aus und an.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Schalter aus, weggewischt, gesperrt, „Test 24a“ (14:37:52): keine
+     Mitteilung (30 Sekunden gewartet). Schalter wieder an, weggewischt, gesperrt, „Test 24b“
+     (14:39:48): Mitteilung „kim“ / „Test 24b“.
 25. **Abgelehnt in den iOS-Einstellungen.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Mitteilungen von Trail in den Einstellungen von iOS ausgeschaltet:
+     unter **Konto** „In den iPhone-Einstellungen ausgeschaltet“ und „Einstellungen öffnen“; der
+     Knopf führte zu den Mitteilungen von Trail. Wieder eingeschaltet: der Schalter war zurück.
+     Weggewischt, gesperrt, „Test 25“ (14:42:54): Mitteilung „kim“ / „Test 25“.
 26. **Abmelden ohne Netz, danach schreiben (nur Simulator, `kim`).**
    - Ergebnis:
 27. **Gesperrtes Konto (das Testkonto `kim`, nie dein eigenes).**
