@@ -57,9 +57,15 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      senden“ mit „Nicht erlauben“ / „Erlauben“; „Erlauben“. Danach keine weitere Frage, der Schalter
      steht an. Den Satz darunter hat der Treiber nicht erfasst (unter dem Rand der Liste).
 2. **Erstes Öffnen auf dem iPhone.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Update über die vorhandene App (`devicectl device install app`).
+     Beim Öffnen von „Nachrichten“ fragte iOS nicht: Trail hatte die Erlaubnis schon von der
+     Navigation. Unter **Konto** steht der Schalter mit dem Satz „Apple erfährt nur, dass und wann
+     eine Nachricht kam.“
 3. **Schalter einschalten, ohne dass iOS je gefragt wurde (Simulator).**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Trail im Simulator gelöscht (`simctl uninstall`), neu installiert,
+     `kim` mit Passwort angemeldet, „Nachrichten“ nicht geöffnet. Unter **Konto** stand der Schalter
+     an, ohne Frage. Ausgeschaltet (11:39): keine Frage, Schalter aus. Wieder eingeschaltet: sofort
+     „„ZeroGrid Trail“ möchte dir Mitteilungen senden“; „Erlauben“. Der Schalter blieb an.
 
 ### Ankommen
 
