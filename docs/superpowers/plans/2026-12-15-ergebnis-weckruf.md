@@ -105,7 +105,11 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      beide kamen mit „Route“ und „Tour“ an. Ein Bild **mit** Text wurde nicht eigens geschickt
      (Text kommt wie in 4 bis 6).
 10. **Live-Standort.**
-   - Ergebnis:
+   - Ergebnis: **bestanden**, ohne den Ablauf von selbst. `kim` sandte „1 Stunde“ an `alex`
+     (13:21:20) und beendete nach 35 Sekunden mit „Beenden“ (13:21:55). Auf dem gesperrten iPhone
+     kamen beide sofort: „kim“ mit „📍 Live-Standort“ und „kim“ mit „Live-Standort beendet“. Dass
+     beim Ablauf von selbst keine Mitteilung kommt, wurde am Gerät nicht abgewartet (am Server
+     geprüft: nur Beginn und vorzeitiges Ende wecken).
 
 ### Antippen
 
