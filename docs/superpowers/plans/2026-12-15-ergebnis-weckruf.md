@@ -89,7 +89,13 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      etwa 10 Sekunden „ZeroGrid“ mit „Neue Nachricht“. Antippen öffnete Trail mit der Liste der
      Gespräche.
 8. **Nach einem Neustart, vor dem ersten Entsperren.**
-   - Ergebnis:
+   - Ergebnis: **gar nichts, wie erlaubt, aber ohne Netz.** Nach dem Neustart verlangt das iPhone
+     erst den Code des Geräts, bevor die SIM-PIN eingegeben werden kann; das WLAN verband sich vor
+     dem ersten Entsperren auch nicht (kein Symbol). Ohne jedes Netz kam auf „Test 8“ (13:02:03)
+     nichts. Nach dem Entsperren (Code, SIM-PIN) kam die Mitteilung „kim“ / „Test 8“ mit Name und
+     Text, ohne dass Trail geöffnet war; in Trail stand die Nachricht im Gespräch. Wie sich die
+     Erweiterung vor dem ersten Entsperren **mit** Netz verhält („Neue Nachricht“), ließ sich so
+     nicht prüfen.
 9. **Anhänge ohne Text.**
    - Ergebnis:
 10. **Live-Standort.**
