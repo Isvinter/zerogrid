@@ -128,7 +128,13 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      „Test 13c“ (13:47:15): nach etwa 10 Sekunden „ZeroGrid“ / „Neue Nachricht“, angetippt und
      entsperrt: Trail startete mit der Liste der Gespräche.
 14. **Statistik, Packliste, Ausrüstung offen.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Trail vorn, je ein Banner **ohne Ton**; angetippt schloss sich die
+     Seite von selbst und das Gespräch mit Kim öffnete sich: Statistik („Test 14a“, 13:49:19),
+     Packliste („Test 14b“, 13:50:38), Ausrüstung („Test 14c“, 13:52:22). Mit offenem Formular
+     eines Gegenstands in „Ausrüstung“ („Test 14d“, 13:54:04): Das Banner verschwand beim Antippen,
+     sonst geschah nichts, das Formular blieb offen. Erst nach dem Schließen des Formulars schloss
+     sich „Ausrüstung“, und das Gespräch mit Kim öffnete sich. (Beim ersten Versuch wurde das
+     Formular nicht geschlossen; das Verschwinden des Banners sah zuerst wie ein Fehler aus.)
 15. **Kamera in einem anderen Gespräch.**
    - Ergebnis:
 16. **Kamera über der Karte.**
