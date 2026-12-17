@@ -119,6 +119,34 @@ class RenderTest(unittest.TestCase):
         self.assertRegex(swift, rf"static let accent = dynamic\(light: 0x{light}(FF)?, dark: 0x{oled}(FF)?\)")
 
 
+class KotlinTest(unittest.TestCase):
+    def test_kotlin_has_every_role_in_both_themes(self):
+        kotlin = make_tokens.render_kotlin(TOKENS)
+        for name, theme in (("light", "light"), ("dark", "oled")):
+            block = re.search(rf"val {name} = ZGColors\((.*?)\n    \)", kotlin, re.S)
+            self.assertIsNotNone(block, name)
+            for role in make_tokens.ROLES:
+                value = TOKENS["themes"][theme][role]
+                expected = (
+                    "Color(0x00000000)"
+                    if value == "transparent"
+                    else f"Color(0xFF{value.lstrip('#').upper()})"
+                )
+                self.assertIn(f"{role} = {expected}", block.group(1), f"{name}/{role}")
+        for group, scope in (("radius", "Radius"), ("space", "Space"), ("font", "FontSize")):
+            for key, value in TOKENS[group].items():
+                prefix = "s" if group == "space" else ""
+                self.assertIn(f"val {prefix}{key} = {value}.dp" if group != "font" else f"val {key} = {value}.sp", kotlin)
+
+    def test_kotlin_says_it_is_generated(self):
+        self.assertIn("generated from design/tokens.json", make_tokens.render_kotlin(TOKENS).splitlines()[0])
+
+    def test_kotlin_is_an_output(self):
+        outputs = make_tokens.outputs(TOKENS)
+        path = "apps/trail-android/app/src/main/kotlin/de/zeibig/zerogrid/trail/design/Tokens.kt"
+        self.assertEqual(outputs[path], make_tokens.render_kotlin(TOKENS))
+
+
 class CheckTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
