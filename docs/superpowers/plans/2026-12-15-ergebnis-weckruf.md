@@ -10,6 +10,14 @@ Getestet auf dem Mac (Xcode 27.2, Simulator iPhone 17 mit iOS 27.2, iPhone 13 Pr
 Übersetzungsfehler gab es, und nur in einem Test (siehe „Korrekturen“). Danach liefen alle Tests im
 ersten Lauf grün.
 
+Am Gerät (2026-12-17): 28 von 31 Schritten bestanden, davon 22 abgewandelt (in Base nicht als
+`alex` angemeldet) und 17 auf anderem Weg (die Übergabe erwartete ein Banner, wo Trail richtig
+den Hinweis zeigt). **Ein Fehler gefunden und behoben:** Ein Antippen wechselte von einem offenen
+Gespräch in ein anderes und nahm dabei den Entwurf mit (Schritt 15, „Korrekturen“, 2). **Nicht
+bestanden, Ursache offen:** Schritt 26, nach dem Abmelden ohne Netz kam im Simulator noch „Neue
+Nachricht“ (siehe „Beobachtungen für die Linux-Seite“). Schritt 8 ohne Netz vor dem ersten
+Entsperren nur teilweise prüfbar. **Offen:** Schritt 28 (Führung), unterwegs auf dem iPhone.
+
 ## Build und Tests am Mac
 
 | Prüfung | Ergebnis |
@@ -257,7 +265,8 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
 ### Neben anderem
 
 28. **Führung wie bisher.**
-   - Ergebnis:
+   - Ergebnis: **noch nicht geprüft.** Braucht eine geführte Route mit Abweichung; `kim` im
+      Simulator hat weder Route noch Karte. Wird auf dem iPhone unterwegs nachgeholt.
 29. **Senden bleibt schnell, wenn der Server Apple nicht erreicht.**
    - Ergebnis: **bestanden.** Am Server Port 443 nach außen gesperrt (`nft`, 10 Minuten).
      iPhone im Heim-WLAN, Gespräch mit Kim offen. `kim` schrieb „Test 29a/b/c“ (15:11:31, :40, :49):
@@ -278,4 +287,6 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
       (15:24:28): Beide Seiten blieben. Nach „Abbrechen“ schloss sich die Statistik von selbst, und
       das Gespräch mit Kim öffnete sich.
 31. **GPX teilen offen.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Tour geöffnet, „Als GPX teilen“, Teilen-Blatt offen, dann
+      Home-Bildschirm. „Test 31“ (15:26:19), Mitteilung angetippt: Trail kam nach vorn, das
+      Teilen-Blatt blieb, sonst nichts. Blatt weggewischt: das Gespräch mit Kim öffnete sich.
