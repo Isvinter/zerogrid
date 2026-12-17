@@ -81,7 +81,9 @@ Aufbau: **iPhone** mit Trail und `alex`, **Simulator** mit Trail und `kim`, **Ba
      „Test 5“ (12:48:56): sofort, mit Ton; gesperrt „ZeroGrid Trail“ / „Mitteilung“, nach Face ID
      „kim“ und „Test 5“.
 6. **Heim-WLAN.**
-   - Ergebnis:
+   - Ergebnis: **bestanden.** Im Heim-WLAN, Tunnel aus, gesperrt. „Test 6“ (12:51:31): sofort, mit
+     Ton, nach Face ID „kim“ und „Test 6“. Die Erweiterung erreicht den Server also auch im lokalen
+     Netz.
 7. **Tunnel aus.**
    - Ergebnis:
 8. **Nach einem Neustart, vor dem ersten Entsperren.**
