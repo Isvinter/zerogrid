@@ -665,7 +665,9 @@ impl App {
         let token = row.token.as_ref().filter(|_| row.server == address);
         let unheard = token.and_then(|token| Farewell::say(&row.server, row.device_id, token));
         self.change_account(row.user_id, |row| row.token = None)?;
-        farewell::note(&mut self.shared.inner(), unheard)
+        // The device is signed out already: a failure here does not undo it.
+        let _ = farewell::note(&mut self.shared.inner(), unheard);
+        Ok(())
     }
 
     /// The open account with its access; [`AppError::NotSignedIn`] without.
