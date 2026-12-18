@@ -7,6 +7,10 @@
 mod airspace;
 mod airspace_update;
 mod audio;
+// `allow(dead_code)`: the store is only used by its tests until the Tauri commands
+// call it (next step of the thermal points); remove the attribute then.
+#[allow(dead_code)]
+mod hotspot_store;
 mod maps;
 mod send;
 mod session_marker;
