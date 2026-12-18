@@ -1900,11 +1900,36 @@ wählen und seine Sportart ändern.
 
 ## Android
 
-Die Android-App (`apps/trail-android/`, Kotlin, Jetpack Compose und MapLibre Native) ist im
-Aufbau; bisher zeichnet sie die Karte offline aus installierten Regionen und plant Routen mit
-Valhalla (valhalla-mobile 0.6.4) und dem Rust-Kern. Sie braucht keine Google-Dienste. Mindestens
-Android 13 (API 33), Bau gegen API 36; die Bibliotheken sind für 16-KB-Seiten ausgerichtet.
-Gebaut wird für `arm64-v8a` (Handys) und `x86_64` (Emulator).
+Die Android-App (`apps/trail-android/`, Kotlin, Jetpack Compose und MapLibre Native) ist in
+Stufe 1 gebaut: die Karte. Sie braucht keine Google-Dienste (keine Abhängigkeit aus
+`com.google.android.gms`, `com.google.firebase`, `com.google.mlkit`). Mindestens Android 13
+(API 33), Bau gegen API 36; die Bibliotheken sind für 16-KB-Seiten ausgerichtet. Gebaut wird für
+`arm64-v8a` (Handys) und `x86_64` (Emulator). Der Versuch auf dem echten Handy (Samsung Galaxy
+S23) steht noch aus; die Prüfliste dafür steht in
+`docs/superpowers/plans/2026-12-18-uebergabe-trail-android-1.md`. Die weiteren Stufen sind
+Radfahren (2), Nachrichten (3), Touren (4), Statistik und Packen (5) und Push (6); Entwurf:
+`docs/superpowers/specs/2026-12-17-trail-android-design.md`.
+
+**Bedienung (Stufe 1):**
+
+- **Karte** offline aus den installierten Kartenpaketen: Sommer, Winter, Hell, Dunkel, Relief,
+  Hangneigung und Höhenlinien. Das Blatt unten hat drei Höhen und die Reiter „Karten“ und
+  „Optionen“; Reiter von Stufen, die es noch nicht gibt, fehlen.
+- **Optionen → Darstellung** stellt die Karte ein; **Verbindungen** nimmt die Adresse von Base
+  oder eines Servers an, getippt oder per QR-Code (Kamera; fremde Codes geben einen Hinweis,
+  gekoppelt wird dabei nichts); **Über ZeroGrid** zeigt die Version.
+- **Karten:** Pakete von Base (im selben WLAN, ohne Server) oder vom Server laden,
+  aktualisieren, ausblenden, einblenden und löschen. Der Download läuft als Vordergrunddienst
+  mit Mitteilung („Abbrechen“) weiter, auch bei gesperrtem Bildschirm, und setzt nach einem
+  Abbruch dort fort, wo er war.
+- **Eigene Position** mit Blickrichtung (Kegel); ohne Standortfreigabe oder mit nur „ungefährem
+  Standort“ gibt die App einen Hinweis. Die Höhe über dem Meer ist die geoidbezogene von Android (ab Android 14, nötigenfalls
+  umgerechnet); der Rohwert über dem Ellipsoid wäre in den Alpen 45 bis 50 m zu hoch und wird
+  nie gezeigt.
+- **Suche** nach Orten, Adressen und Kategorien, ohne Netz, und die Karte zu einem Ort. Sie
+  braucht ein Kartenpaket mit Suchindex (siehe Testen).
+- Die Routenplanung (Valhalla 0.6.4 ist eingebunden) hat noch keine Oberfläche; sie kommt mit
+  Stufe 2.
 
 **Werkzeuge:** JDK 21 oder neuer, Rust mit `rustup target add aarch64-linux-android
 x86_64-linux-android`, dazu das Android SDK mit Plattform 36, Build-Tools 36.0.0, NDK und
@@ -1936,9 +1961,28 @@ der Karte werden beim Bau aus `styles/` und `assets/map/fonts/` kopiert.
 
 **Testen:** `scripts/test.sh` startet den Emulator `trail` ohne Fenster (läuft schon einer, nimmt
 es den), schiebt das Kartenpaket `data/regions/isarwinkel-achensee` hinzu und führt die
-Gerätetests aus; `./gradlew testDebugUnitTest` testet ohne Gerät (dafür vorher `scripts/build-core.sh`, das auch
-`share-serve` baut, oder nur `cargo build -p core-share --bin share-serve`). Ein angeschlossenes Handy
-rühren die Skripte nicht an, denn sie sprechen den Emulator über seine Kennung an.
+Gerätetests aus. Es braucht dafür:
+
+- den Emulator und das Abbild `trail` (siehe Werkzeuge),
+- `share-serve`: `scripts/test.sh` baut es selbst (`cargo build -p core-share --bin share-serve`)
+  und startet zwei Kopien auf den Ports 8766 und 8767 des Rechners; ist einer der Ports belegt,
+  bricht es ab,
+- das Kartenpaket `data/regions/isarwinkel-achensee` (`scripts/build-region.sh`, siehe
+  Offline-Karten) und für die Suchtests **ein Paket mit Suchindex** (`search.sqlite`). Ein
+  Paket, das vor der Suche gebaut wurde, hat keinen; die Suchtests werden dann übersprungen,
+  nicht als Fehler gezählt. Den Index fügt man einem vorhandenen Paket so hinzu (am Rechner, im
+  Ordner des Repositorys; das dauert und lädt Daten, `--steps` lässt alles andere unberührt):
+
+  ```bash
+  scripts/build-region.sh isarwinkel-achensee --steps osm,search,manifest
+  ```
+
+`./gradlew testDebugUnitTest` testet ohne Gerät (dafür vorher `scripts/build-core.sh`, das auch
+`share-serve` baut). Vor einem Commit läuft außerdem das Übliche des Repositorys: `cargo fmt`,
+`cargo clippy`, `cargo test`, `python3 scripts/make-tokens.py --check` (die Gestaltungswerte der
+App, `Tokens.kt`, sind daraus erzeugt) und `./gradlew lintDebug assembleRelease`. Ein
+angeschlossenes Handy rühren die Skripte nicht an, denn sie sprechen den Emulator über seine
+Kennung an.
 
 **Schlüssel:** Das Handy nimmt ein Update nur an, wenn es mit demselben Schlüssel signiert ist wie
 die installierte App. Den Schlüssel macht man einmal selbst, damit kein Passwort durch einen Chat
@@ -1986,9 +2030,31 @@ Versionsnummer (`versionCode`) ist die Zahl der Commits, jeder Bau geht also üb
    freigegebenen Handy sagt es, was zu tun ist. Eine Kennung als Argument wählt ein bestimmtes
    Gerät (`adb devices` zeigt sie).
 
-Die Prüfseite, die die App dabei zeigt, ist nur für den ersten Versuch gedacht: sie meldet Kern,
-Karte, Route und Seitengröße. Die App kopiert das Paket aus `/data/local/tmp` selbst in ihren
-Ordner; kann sie den Pfad nicht lesen, steht das samt Pfad auf der Seite.
+Die Prüfseite „Geräteprüfung“ (unter „Über ZeroGrid“, oder gleich beim Start mit
+`--es trial true`) ist nur für den ersten Versuch gedacht: sie meldet Kern, Karte, Route und
+Seitengröße. Die App kopiert das Paket aus `/data/local/tmp` selbst in ihren Ordner; kann sie den
+Pfad nicht lesen, steht das samt Pfad auf der Seite. Nach dem Versuch wird sie entfernt.
+
+**WireGuard auf Android:** Unterwegs erreicht das Handy den Server (und Base) nur durch das VPN
+des Heimnetzes. Der Zugang wird wie für das iPhone angelegt, am Server (als root, siehe „Geräte
+zulassen und sperren“ unter ZeroGrid Server):
+
+```bash
+sudo zerogrid-vpn-peer add handy-alex     # zeigt den Zugang als QR-Code
+```
+
+Am Handy: die WireGuard-App (aus F-Droid oder dem Play Store), **+ → QR-Code scannen**, dem
+Tunnel einen Namen geben und einschalten. Dann in der WireGuard-App den Tunnel öffnen und im
+Android-Menü **Einstellungen → Verbindungen → Weitere Verbindungseinstellungen → VPN →
+WireGuard** (die Wege heißen je nach Hersteller etwas anders):
+
+- **Durchgehend aktives VPN: an.** So bleibt der Tunnel auch nach einem Neustart und im
+  Hintergrund.
+- **Verbindungen ohne VPN blockieren: aus.** Sonst hat das Handy zu Hause und überall, wo der
+  Tunnel nicht steht, kein Netz.
+
+Anders als beim iPhone gibt es kein „Bei Bedarf aktivieren“ nach WLAN; mit Durchgehend aktiv
+läuft der Tunnel auch zu Hause, was den Server erreichbar hält und nur etwas mehr Akku kostet.
 
 ## Entwickeln
 

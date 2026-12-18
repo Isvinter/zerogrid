@@ -380,7 +380,7 @@ Base zeigt nur noch den Kopplungscode als QR-Code. Trail auf Android koppelt nic
 
 ## Stand nach Aufgabe 4
 
-(wird nach dem Versuch auf dem S23 eingetragen)
+(Stand 2026-12-18: Der Versuch auf dem S23 ist noch nicht gemacht; die Aufgaben 5–11 sind schon gebaut. Das Ergebnis des Versuchs wird nach der Prüfliste in `docs/superpowers/plans/2026-12-18-uebergabe-trail-android-1.md` hier eingetragen.)
 
 ## Entscheidungen im Plan, die der Entwurf offen lässt
 
