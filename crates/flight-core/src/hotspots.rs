@@ -58,23 +58,20 @@ pub struct Position {
     pub altitude_m: f64,
 }
 
-/// Glide ratio over ground towards `bearing_deg`, capped at [`MAX_REACH_RATIO`].
+/// Glide ratio over ground towards `bearing` (degrees), capped at [`MAX_REACH_RATIO`].
 /// `None`: no progress against the wind, outside the cone, or values that are not finite.
-pub fn ratio_towards(model: &GlideModel, bearing_deg: f64) -> Option<f64> {
+pub fn ratio_towards(model: &GlideModel, bearing: f64) -> Option<f64> {
     let ratio = match *model {
         GlideModel::Wind { performance, drift } => {
             let (air, sink) = (performance.airspeed_mps, performance.sink_mps);
-            let all_finite = [air, sink, drift.east_mps, drift.north_mps, bearing_deg]
+            let all_finite = [air, sink, drift.east_mps, drift.north_mps, bearing]
                 .iter()
                 .all(|v| v.is_finite());
             if !all_finite || sink <= 0.0 || air <= 0.0 {
                 return None;
             }
             // Unit vector (east, north) of the wanted direction.
-            let (east, north) = (
-                bearing_deg.to_radians().sin(),
-                bearing_deg.to_radians().cos(),
-            );
+            let (east, north) = (bearing.to_radians().sin(), bearing.to_radians().cos());
             // Wind along the direction (positive = tailwind) and across it.
             let along = drift.east_mps * east + drift.north_mps * north;
             let across = drift.east_mps * north - drift.north_mps * east;
@@ -94,7 +91,7 @@ pub fn ratio_towards(model: &GlideModel, bearing_deg: f64) -> Option<f64> {
                 return None;
             }
             // Smallest angle between the two bearings, 0 to 180 degrees.
-            let diff = ((bearing_deg - course_deg + 180.0).rem_euclid(360.0) - 180.0).abs();
+            let diff = ((bearing - course_deg + 180.0).rem_euclid(360.0) - 180.0).abs();
             if !diff.is_finite() || diff > NO_WIND_CONE_DEG {
                 return None;
             }
@@ -113,6 +110,9 @@ pub fn arrival_height_m(
     model: &GlideModel,
     terrain: &dyn Terrain,
 ) -> Option<f64> {
+    if !from.altitude_m.is_finite() {
+        return None;
+    }
     let distance = distance_m(
         from.latitude_deg,
         from.longitude_deg,
@@ -148,6 +148,306 @@ pub fn arrival_height_m(
     }
     // The last step is the point itself; the caller checks its reserve.
     height_above_ground(distance)
+}
+
+/// Points with a lower probability (0 to 1) are not worth a detour.
+pub const MIN_PROBABILITY: f64 = 0.15;
+/// Closer points (m) are about where the glider already is: nothing to fly towards.
+pub const MIN_DISTANCE_M: f64 = 300.0;
+/// Farther points (m) are beyond any glide that matters, and the reach would be a guess.
+pub const MAX_DISTANCE_M: f64 = 15_000.0;
+/// A point closer than this (m) to a thermal noted in this flight is the same lift;
+/// „Zurück zum Bart“ already leads there.
+pub const OWN_THERMAL_RADIUS_M: f64 = 500.0;
+/// Flying this close (m) past a point means it was tried.
+pub const PASSED_RADIUS_M: f64 = 150.0;
+/// Circling closer than this (m) to a point means it was tried, even in weak lift.
+pub const CIRCLED_RADIUS_M: f64 = 300.0;
+/// A tried point is no candidate for this long (s, 10 min).
+pub const TICKED_OFF_S: f64 = 600.0;
+/// Another point replaces the shown one only at this share of its distance or less,
+/// i.e. at least 20 % closer, so two points at about the same distance do not alternate.
+pub const SWITCH_CLOSER_FACTOR: f64 = 0.8;
+/// No calm switch earlier than this (s) after the last change of the shown point.
+pub const SWITCH_MIN_S: f64 = 10.0;
+/// A shown point that became unreachable stays out this long (s) against flicker at
+/// the reserve.
+pub const DROPPED_OUT_S: f64 = 30.0;
+/// Circling notes closer than this (m) to an earlier one not yet used are merged into it,
+/// so a long climb without a choice in between does not pile up notes. Small against
+/// [`CIRCLED_RADIUS_M`].
+const CIRCLING_MERGE_M: f64 = 50.0;
+
+/// What the chooser needs for one choice. `'a` is a lifetime: the input only borrows the
+/// list of points, it does not copy it.
+pub struct ChooserInput<'a> {
+    pub now_s: f64,
+    pub position: Position,
+    /// None: no glide model right now (then nothing is shown).
+    pub model: Option<GlideModel>,
+    pub reserve_m: f64,
+    pub hotspots: &'a [Hotspot],
+}
+
+/// The point to show, with its ground distance (m) and arrival height above the ground (m).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chosen {
+    pub hotspot: Hotspot,
+    pub distance_m: f64,
+    pub arrival_height_m: f64,
+}
+
+/// A place with the time (s) something began there.
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    latitude_deg: f64,
+    longitude_deg: f64,
+    since_s: f64,
+}
+
+/// Picks the thermal point to show: the nearest reachable one, kept calm. Remembers what
+/// it needs between choices (shown point, ticked-off points, own thermals); the fields
+/// are private, only the methods below change them.
+#[derive(Debug, Clone, Default)]
+pub struct HotspotChooser {
+    /// Ground positions of the thermals noted in this flight.
+    own_thermals: Vec<(f64, f64)>,
+    /// Circling noted since the last choice; turned into ticked-off points there,
+    /// because only `choose` knows the points.
+    circling: Vec<Mark>,
+    /// Tried points (by their position) and since when.
+    ticked_off: Vec<Mark>,
+    /// Shown points that became unreachable, and since when.
+    dropped_out: Vec<Mark>,
+    /// The point shown after the last choice.
+    shown: Option<Hotspot>,
+    /// When the shown point last changed (a point appeared or replaced another).
+    last_switch_s: Option<f64>,
+}
+
+impl HotspotChooser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A thermal of this flight was noted here (ground position of the circle). Kept for the flight.
+    pub fn note_own_thermal(&mut self, latitude_deg: f64, longitude_deg: f64) {
+        if latitude_deg.is_finite() && longitude_deg.is_finite() {
+            self.own_thermals.push((latitude_deg, longitude_deg));
+        }
+    }
+
+    /// The glider is circling here now (any circling, also in weak lift).
+    pub fn note_circling(&mut self, now_s: f64, latitude_deg: f64, longitude_deg: f64) {
+        if !(now_s.is_finite() && latitude_deg.is_finite() && longitude_deg.is_finite()) {
+            return;
+        }
+        // `iter_mut` walks the list with the right to change each entry.
+        for mark in self.circling.iter_mut() {
+            let apart = distance_m(
+                mark.latitude_deg,
+                mark.longitude_deg,
+                latitude_deg,
+                longitude_deg,
+            );
+            if apart < CIRCLING_MERGE_M {
+                mark.since_s = mark.since_s.max(now_s);
+                return;
+            }
+        }
+        self.circling.push(Mark {
+            latitude_deg,
+            longitude_deg,
+            since_s: now_s,
+        });
+    }
+
+    /// The point to show now, or `None`. Call at most about once a second: it checks the
+    /// ground along the glide path (expensive) for the nearest points until one is
+    /// reachable, plus the point shown so far.
+    pub fn choose(&mut self, input: &ChooserInput, terrain: &dyn Terrain) -> Option<Chosen> {
+        let now = input.now_s;
+        let here = input.position;
+        let usable = [
+            now,
+            here.latitude_deg,
+            here.longitude_deg,
+            here.altitude_m,
+            input.reserve_m,
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        if !usable {
+            // Rather no point than a wrong one.
+            self.shown = None;
+            return None;
+        }
+
+        self.tick_off(now, &here, input.hotspots);
+        // `retain_mut` keeps only the entries for which the closure says `true`.
+        self.ticked_off
+            .retain_mut(|m| still_running(&mut m.since_s, now, TICKED_OFF_S));
+        self.dropped_out
+            .retain_mut(|m| still_running(&mut m.since_s, now, DROPPED_OUT_S));
+
+        let Some(model) = input.model else {
+            self.shown = None;
+            return None;
+        };
+
+        // Cheap conditions first, then nearest first. A tuple `(distance, point)`.
+        let mut candidates: Vec<(f64, Hotspot)> = input
+            .hotspots
+            .iter()
+            .filter_map(|h| {
+                let d = distance_m(
+                    here.latitude_deg,
+                    here.longitude_deg,
+                    h.latitude_deg,
+                    h.longitude_deg,
+                );
+                let ok = h.probability.is_finite()
+                    && h.probability >= MIN_PROBABILITY
+                    && d.is_finite()
+                    && (MIN_DISTANCE_M..=MAX_DISTANCE_M).contains(&d)
+                    && !contains(&self.ticked_off, h)
+                    && !contains(&self.dropped_out, h)
+                    && !self.own_thermals.iter().any(|&(lat, lon)| {
+                        distance_m(lat, lon, h.latitude_deg, h.longitude_deg) < OWN_THERMAL_RADIUS_M
+                    });
+                ok.then_some((d, *h))
+            })
+            .collect();
+        // `total_cmp` orders floating point numbers without failing (all are finite here).
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        // `Some(chosen)` if the point arrives at or above the reserve.
+        let reach = |distance_m: f64, hotspot: Hotspot| -> Option<Chosen> {
+            let arrival = arrival_height_m(&here, &hotspot, &model, terrain)?;
+            (arrival >= input.reserve_m).then_some(Chosen {
+                hotspot,
+                distance_m,
+                arrival_height_m: arrival,
+            })
+        };
+
+        // The point shown so far, if it is still a candidate. Unreachable: out at once,
+        // and out for a while.
+        let previous = self.shown.take();
+        let mut previous_unreachable = false;
+        let kept = previous.and_then(|p| {
+            let &(d, h) = candidates.iter().find(|(_, h)| same_point(h, &p))?;
+            let chosen = reach(d, h);
+            previous_unreachable = chosen.is_none();
+            chosen
+        });
+        if let (Some(p), true) = (previous, previous_unreachable) {
+            mark(&mut self.dropped_out, &p, now);
+        }
+
+        // The nearest reachable candidate; the ground check stops at the first one.
+        let nearest = candidates.iter().find_map(|&(d, h)| match previous {
+            Some(p) if same_point(&h, &p) => kept,
+            _ => reach(d, h),
+        });
+
+        let chosen = match (kept, nearest) {
+            (Some(k), Some(n))
+                if !same_point(&k.hotspot, &n.hotspot)
+                    && n.distance_m <= SWITCH_CLOSER_FACTOR * k.distance_m
+                    && self.switch_allowed(now) =>
+            {
+                self.last_switch_s = Some(now);
+                Some(n)
+            }
+            (Some(k), _) => Some(k),
+            // Nothing shown (or it just dropped out): the nearest one at once.
+            (None, Some(n)) => {
+                self.last_switch_s = Some(now);
+                Some(n)
+            }
+            (None, None) => None,
+        };
+        self.shown = chosen.map(|c| c.hotspot);
+        chosen
+    }
+
+    /// Forgets everything (takeoff, landing, switched off).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Ticks off the points circled near since the last choice and those passed now.
+    fn tick_off(&mut self, now: f64, here: &Position, hotspots: &[Hotspot]) {
+        // `std::mem::take` moves the list out and leaves an empty one in its place.
+        let circling = std::mem::take(&mut self.circling);
+        for h in hotspots {
+            for c in &circling {
+                let d = distance_m(
+                    c.latitude_deg,
+                    c.longitude_deg,
+                    h.latitude_deg,
+                    h.longitude_deg,
+                );
+                if d < CIRCLED_RADIUS_M {
+                    mark(&mut self.ticked_off, h, c.since_s);
+                }
+            }
+            let d = distance_m(
+                here.latitude_deg,
+                here.longitude_deg,
+                h.latitude_deg,
+                h.longitude_deg,
+            );
+            if d <= PASSED_RADIUS_M {
+                mark(&mut self.ticked_off, h, now);
+            }
+        }
+    }
+
+    /// Whether a calm switch may happen now (not within [`SWITCH_MIN_S`] of the last one).
+    fn switch_allowed(&mut self, now: f64) -> bool {
+        match self.last_switch_s.as_mut() {
+            Some(since) => !still_running(since, now, SWITCH_MIN_S),
+            None => true,
+        }
+    }
+}
+
+/// Two points are the same if latitude and longitude are equal.
+fn same_point(a: &Hotspot, b: &Hotspot) -> bool {
+    a.latitude_deg == b.latitude_deg && a.longitude_deg == b.longitude_deg
+}
+
+fn contains(marks: &[Mark], h: &Hotspot) -> bool {
+    marks
+        .iter()
+        .any(|m| m.latitude_deg == h.latitude_deg && m.longitude_deg == h.longitude_deg)
+}
+
+/// Notes `h` in `marks` from `since_s` on; if it is there already, the later time counts.
+fn mark(marks: &mut Vec<Mark>, h: &Hotspot, since_s: f64) {
+    match marks
+        .iter_mut()
+        .find(|m| m.latitude_deg == h.latitude_deg && m.longitude_deg == h.longitude_deg)
+    {
+        Some(m) => m.since_s = m.since_s.max(since_s),
+        None => marks.push(Mark {
+            latitude_deg: h.latitude_deg,
+            longitude_deg: h.longitude_deg,
+            since_s,
+        }),
+    }
+}
+
+/// Whether a period of `length_s` that began at `since_s` still runs at `now_s` (finite).
+/// If time went backwards, the period starts again now, so it never lasts longer than
+/// `length_s` after the jump. `&mut f64`: the function may change the caller's value.
+fn still_running(since_s: &mut f64, now_s: f64, length_s: f64) -> bool {
+    if now_s < *since_s {
+        *since_s = now_s;
+    }
+    now_s - *since_s < length_s
 }
 
 #[cfg(test)]
@@ -360,6 +660,343 @@ mod tests {
         assert_eq!(
             arrival_height_m(&start(), &to, &m, &TestGround(|_| Some(1000.0))),
             None
+        );
+    }
+
+    #[test]
+    fn a_start_height_that_is_not_a_number_gives_nothing() {
+        let from = Position {
+            altitude_m: f64::NAN,
+            ..start()
+        };
+        let m = wind_model(0.0, 0.0, 1.25);
+        let ground = TestGround(|_| Some(1000.0));
+        assert_eq!(
+            arrival_height_m(&from, &point_north(4000.0), &m, &ground),
+            None
+        );
+        // Also when the point is right at the start.
+        assert_eq!(
+            arrival_height_m(&from, &point_north(0.0), &m, &ground),
+            None
+        );
+    }
+
+    // ---- Choosing the shown point ----
+    // Unless a test says otherwise: flat ground at 1000 m, no wind, glide ratio 8,
+    // reserve 150 m, glider at 2000 m.
+
+    /// Latitude and longitude `north` and `east` metres from the start (negative: south, west).
+    fn offset(north: f64, east: f64) -> (f64, f64) {
+        let (lat, lon) = destination(LAT, LON, if north < 0.0 { 180.0 } else { 0.0 }, north.abs());
+        destination(lat, lon, if east < 0.0 { 270.0 } else { 90.0 }, east.abs())
+    }
+
+    fn spot(north: f64, east: f64) -> Hotspot {
+        let (latitude_deg, longitude_deg) = offset(north, east);
+        Hotspot {
+            latitude_deg,
+            longitude_deg,
+            probability: 0.5,
+        }
+    }
+
+    fn glider(north: f64, east: f64, altitude_m: f64) -> Position {
+        let (latitude_deg, longitude_deg) = offset(north, east);
+        Position {
+            latitude_deg,
+            longitude_deg,
+            altitude_m,
+        }
+    }
+
+    fn input(now_s: f64, position: Position, hotspots: &[Hotspot]) -> ChooserInput<'_> {
+        ChooserInput {
+            now_s,
+            position,
+            model: Some(wind_model(0.0, 0.0, 1.25)),
+            reserve_m: 150.0,
+            hotspots,
+        }
+    }
+
+    fn flat() -> TestGround<impl Fn(f64) -> Option<f64> + Send + Sync> {
+        TestGround(|_| Some(1000.0))
+    }
+
+    /// Chooses with a fresh chooser at 2000 m above the start.
+    fn choose_once(hotspots: &[Hotspot]) -> Option<Chosen> {
+        HotspotChooser::new().choose(&input(0.0, glider(0.0, 0.0, 2000.0), hotspots), &flat())
+    }
+
+    #[test]
+    fn the_nearest_reachable_point_is_chosen() {
+        let points = [spot(4000.0, 0.0), spot(-2000.0, 0.0), spot(0.0, 7000.0)];
+        let chosen = choose_once(&points).expect("a point");
+        assert_eq!(chosen.hotspot, points[1]);
+        assert!((chosen.distance_m - 2000.0).abs() < 1.0, "{chosen:?}");
+        assert!((chosen.arrival_height_m - 750.0).abs() < 1.0, "{chosen:?}");
+    }
+
+    #[test]
+    fn weak_far_near_and_unreachable_points_are_no_candidates() {
+        let with_probability = |p: f64| Hotspot {
+            probability: p,
+            ..spot(2000.0, 0.0)
+        };
+        assert_eq!(choose_once(&[with_probability(0.14)]), None);
+        assert!(choose_once(&[with_probability(0.15)]).is_some());
+
+        assert_eq!(choose_once(&[spot(250.0, 0.0)]), None);
+        // The limits themselves count; a millimetre inside against rounding in the distance.
+        assert!(choose_once(&[spot(300.001, 0.0)]).is_some());
+
+        // High enough to reach 15 km on flat ground: 4000 - 15000 / 8 - 1000 = 1125 m.
+        let high = |hotspots: &[Hotspot]| {
+            HotspotChooser::new().choose(&input(0.0, glider(0.0, 0.0, 4000.0), hotspots), &flat())
+        };
+        assert_eq!(high(&[spot(15_500.0, 0.0)]), None);
+        assert!(high(&[spot(14_999.999, 0.0)]).is_some());
+
+        // Point in 4 km: arrival = start height - 500 - 1000.
+        let at_height = |altitude_m: f64| {
+            HotspotChooser::new().choose(
+                &input(0.0, glider(0.0, 0.0, altitude_m), &[spot(4000.0, 0.0)]),
+                &flat(),
+            )
+        };
+        assert_eq!(at_height(1649.0), None);
+        // 150 m exactly, plus a millimetre against rounding in the distance.
+        assert!(at_height(1650.001).is_some());
+    }
+
+    #[test]
+    fn without_a_model_nothing_is_chosen() {
+        let points = [spot(2000.0, 0.0)];
+        let mut no_model = input(0.0, glider(0.0, 0.0, 2000.0), &points);
+        no_model.model = None;
+        assert_eq!(HotspotChooser::new().choose(&no_model, &flat()), None);
+    }
+
+    #[test]
+    fn a_point_at_an_own_thermal_is_no_candidate() {
+        let points = [spot(2000.0, 0.0)];
+        let (lat, lon) = offset(2000.0, 400.0);
+        let mut chooser = HotspotChooser::new();
+        chooser.note_own_thermal(lat, lon);
+        let start = input(0.0, glider(0.0, 0.0, 2000.0), &points);
+        assert_eq!(chooser.choose(&start, &flat()), None);
+
+        let (lat, lon) = offset(2000.0, 600.0);
+        let mut chooser = HotspotChooser::new();
+        chooser.note_own_thermal(lat, lon);
+        assert!(chooser.choose(&start, &flat()).is_some());
+    }
+
+    #[test]
+    fn the_shown_point_stays_until_another_is_20_percent_closer() {
+        let a = spot(2000.0, 0.0);
+        let b_near = spot(-1700.0, 0.0);
+        let b_closer = spot(0.0, 1590.0);
+        let here = glider(0.0, 0.0, 2000.0);
+        let mut chooser = HotspotChooser::new();
+        let shown = |c: Option<Chosen>| c.expect("a point").hotspot;
+
+        assert_eq!(shown(chooser.choose(&input(0.0, here, &[a]), &flat())), a);
+        assert_eq!(
+            shown(chooser.choose(&input(1.0, here, &[a, b_near]), &flat())),
+            a
+        );
+        // 20 % closer, but only 5 s after A appeared.
+        assert_eq!(
+            shown(chooser.choose(&input(5.0, here, &[a, b_closer]), &flat())),
+            a
+        );
+        assert_eq!(
+            shown(chooser.choose(&input(10.0, here, &[a, b_closer]), &flat())),
+            b_closer
+        );
+    }
+
+    #[test]
+    fn two_points_at_about_the_same_distance_do_not_alternate() {
+        let points = [spot(0.0, 2000.0), spot(0.0, -2000.0)];
+        let mut chooser = HotspotChooser::new();
+        let mut switches = 0;
+        let mut last = None;
+        for second in 0..60 {
+            // 30 m east or west: one point 1.5 % closer, the other 1.5 % farther.
+            let east = if second % 2 == 0 { 30.0 } else { -30.0 };
+            let here = glider(0.0, east, 2000.0);
+            let chosen = chooser
+                .choose(&input(second as f64, here, &points), &flat())
+                .expect("a point")
+                .hotspot;
+            if last.is_some_and(|l| l != chosen) {
+                switches += 1;
+            }
+            last = Some(chosen);
+        }
+        assert!(switches <= 1, "{switches} switches");
+    }
+
+    #[test]
+    fn a_point_below_the_reserve_goes_at_once_and_stays_out_for_30_s() {
+        // Point in 4 km: arrival = height - 1500.
+        let points = [spot(4000.0, 0.0)];
+        let mut chooser = HotspotChooser::new();
+        let mut at = |now_s: f64, altitude_m: f64| {
+            chooser.choose(
+                &input(now_s, glider(0.0, 0.0, altitude_m), &points),
+                &flat(),
+            )
+        };
+        assert!(at(0.0, 2000.0).is_some());
+        assert_eq!(at(10.0, 1649.0), None);
+        assert_eq!(at(30.0, 1700.0), None);
+        assert_eq!(at(39.0, 1700.0), None);
+        assert_eq!(at(40.0, 1700.0).expect("back").hotspot, points[0]);
+    }
+
+    #[test]
+    fn when_the_shown_point_drops_out_the_next_takes_over_at_once() {
+        // A in 2 km north on a hill of 1599 m, B in 3 km south on flat ground.
+        let hill = TestGround(|n: f64| Some(if n > 1990.0 { 1599.0 } else { 1000.0 }));
+        let (a, b, c) = (spot(2000.0, 0.0), spot(-3000.0, 0.0), spot(0.0, 2300.0));
+        let mut chooser = HotspotChooser::new();
+        let mut at = |now_s: f64, altitude_m: f64, points: &[Hotspot]| {
+            chooser
+                .choose(&input(now_s, glider(0.0, 0.0, altitude_m), points), &hill)
+                .map(|c| c.hotspot)
+        };
+        // A arrives at 2000 - 250 - 1599 = 151 m.
+        assert_eq!(at(0.0, 2000.0, &[a, b]), Some(a));
+        // 1 s later A arrives at 141 m, below the reserve: B at once, the 10 s do not hold it back.
+        assert_eq!(at(1.0, 1990.0, &[a, b]), Some(b));
+        // B counts as just switched to: C (23 % closer) waits 10 s from B's start.
+        assert_eq!(at(5.0, 1990.0, &[a, b, c]), Some(b));
+        assert_eq!(at(11.0, 1990.0, &[a, b, c]), Some(c));
+    }
+
+    #[test]
+    fn passing_a_point_within_150_m_ticks_it_off_for_10_minutes() {
+        // At 3000 m both points are within reach from everywhere in this test.
+        let points = [spot(2000.0, 0.0), spot(-6000.0, 0.0)];
+        let mut chooser = HotspotChooser::new();
+        let mut at = |now_s: f64, position: Position| {
+            chooser
+                .choose(&input(now_s, position, &points), &flat())
+                .map(|c| c.hotspot)
+        };
+        assert_eq!(at(0.0, glider(0.0, 0.0, 3000.0)), Some(points[0]));
+        // Fly past 200 m beside it: not ticked off.
+        assert_eq!(at(100.0, glider(2000.0, 200.0, 3000.0)), Some(points[1]));
+        assert_eq!(at(110.0, glider(0.0, 0.0, 3000.0)), Some(points[0]));
+        // Fly past 100 m beside it: ticked off, also once far away again.
+        let _ = at(200.0, glider(2000.0, 100.0, 3000.0));
+        assert_eq!(at(210.0, glider(0.0, 0.0, 3000.0)), Some(points[1]));
+        assert_eq!(at(799.0, glider(0.0, 0.0, 3000.0)), Some(points[1]));
+        // 10 minutes after passing it counts again (and is 20 % closer than the other).
+        assert_eq!(at(800.0, glider(0.0, 0.0, 3000.0)), Some(points[0]));
+    }
+
+    #[test]
+    fn circling_within_300_m_ticks_it_off() {
+        let points = [spot(2000.0, 0.0)];
+        let here = glider(0.0, 0.0, 2000.0);
+
+        let (lat, lon) = offset(2000.0, 350.0);
+        let mut chooser = HotspotChooser::new();
+        chooser.note_circling(0.0, lat, lon);
+        assert!(
+            chooser
+                .choose(&input(1.0, here, &points), &flat())
+                .is_some()
+        );
+
+        let (lat, lon) = offset(2000.0, 250.0);
+        let mut chooser = HotspotChooser::new();
+        chooser.note_circling(0.0, lat, lon);
+        assert_eq!(chooser.choose(&input(1.0, here, &points), &flat()), None);
+        assert_eq!(chooser.choose(&input(599.0, here, &points), &flat()), None);
+        assert!(
+            chooser
+                .choose(&input(600.0, here, &points), &flat())
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn reset_forgets_ticked_off_points_and_own_thermals() {
+        let points = [spot(2000.0, 0.0), spot(-3000.0, 0.0)];
+        let mut chooser = HotspotChooser::new();
+        let (lat, lon) = offset(2000.0, 100.0);
+        chooser.note_own_thermal(lat, lon);
+        let (lat, lon) = offset(-3000.0, 100.0);
+        chooser.note_circling(0.0, lat, lon);
+        let here = glider(0.0, 0.0, 2000.0);
+        assert_eq!(chooser.choose(&input(1.0, here, &points), &flat()), None);
+        chooser.reset();
+        let chosen = chooser.choose(&input(2.0, here, &points), &flat());
+        assert_eq!(chosen.expect("a point").hotspot, points[0]);
+    }
+
+    #[test]
+    fn non_finite_points_are_skipped() {
+        let good = spot(3000.0, 0.0);
+        let bad = [
+            Hotspot {
+                latitude_deg: f64::NAN,
+                ..spot(1000.0, 0.0)
+            },
+            Hotspot {
+                longitude_deg: f64::INFINITY,
+                ..spot(1000.0, 0.0)
+            },
+            Hotspot {
+                probability: f64::NAN,
+                ..spot(1000.0, 0.0)
+            },
+        ];
+        assert_eq!(choose_once(&bad), None);
+        let mut all = bad.to_vec();
+        all.push(good);
+        assert_eq!(choose_once(&all).expect("a point").hotspot, good);
+    }
+
+    #[test]
+    fn odd_time_and_position_do_not_panic() {
+        let points = [spot(2000.0, 0.0)];
+        let here = glider(0.0, 0.0, 2000.0);
+        let mut chooser = HotspotChooser::new();
+        assert!(
+            chooser
+                .choose(&input(100.0, here, &points), &flat())
+                .is_some()
+        );
+        // Time stands still, jumps back, is not a number, jumps far ahead.
+        for now_s in [100.0, 100.0, 5.0, f64::NAN, f64::INFINITY, 1e12] {
+            let c = chooser.choose(&input(now_s, here, &points), &flat());
+            if let Some(c) = c {
+                assert!(c.distance_m.is_finite() && c.arrival_height_m.is_finite());
+            }
+        }
+        // A position that is not a number gives nothing.
+        let lost = Position {
+            latitude_deg: f64::NAN,
+            ..here
+        };
+        assert_eq!(
+            chooser.choose(&input(1e12 + 1.0, lost, &points), &flat()),
+            None
+        );
+        // A NaN circling or own thermal note does not tick anything off.
+        chooser.note_circling(f64::NAN, f64::NAN, 0.0);
+        chooser.note_own_thermal(f64::NAN, f64::NAN);
+        assert!(
+            chooser
+                .choose(&input(1e12 + 2.0, here, &points), &flat())
+                .is_some()
         );
     }
 }
