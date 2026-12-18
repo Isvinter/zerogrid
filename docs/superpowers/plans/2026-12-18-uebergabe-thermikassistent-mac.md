@@ -44,7 +44,8 @@ iPhone; der Flug kann danach kommen.
   (ein Wiedereindrehen in der Haltezeit ist bis 270° nur vorläufig); ohne Windschätzung nimmt
   der Assistent die Drift aus seinem eigenen letzten Kreis (Pfeil in 4 und 6 m/s Wind höchstens
   2,2° neben dem Kern, auch in der Engine, solange die Kachel Wind noch leer ist); bei GPS-Ausfall
-  oder 2D-Fix verschwindet der Pfeil nach 3 s und das Bild nach der Haltezeit, danach beginnt
+  oder 2D-Fix verschwindet der Pfeil (bei Ausfall nach 3 s, bei 2D-Fix sofort) und das Bild
+  nach der Haltezeit, danach beginnt
   der Assistent von vorn. Regeln: `docs/ALGORITHMEN.md`, Abschnitt 12.
 - **Desktop-Selbsttest** nur auf Linux (WebKitGTK), in Wegwerf-Ordnern, mit 150 s, 300 s,
   150 s dunkel und 450 s, jeweils ohne Skriptfehler. Der erste Bart des simulierten Flugs ist
