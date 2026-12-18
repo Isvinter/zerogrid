@@ -49,6 +49,7 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | UI-Runde, Meilenstein 1 (Grundlage): gemeinsame Werte und Bausteine aus `design/` (`ui/design/tokens.css`, `components.css`, erzeugt von `scripts/make-tokens.py`), Einstellungen beginnen mit „Konto“ und „Verbindungen“ als Unterseiten, ein Scan-Knopf für alle Codes (`scan_code`), ein Kopplungscode setzt auch die Adresse von Base. Spec: `docs/superpowers/specs/2026-12-07-ui-runde-design.md`, Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-1-grundlage.md` | gebaut, mit Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles; mit `VARIO_SMOKE_PAIR` gegen `share-serve --pair`: Code ersetzt die Adresse, Aufheben lässt sie stehen; mit `VARIO_SMOKE_ACCOUNT` gegen einen Wegwerf-Server); iOS-Build, Kamera und Aussehen auf dem iPhone noch nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-grundlage-mac.md` |
 | – | UI-Runde, Meilenstein 2 (Sky): Instrumente mit fester Assistenzzeile (`#assist`: fehlende Berechtigung, unterbrochene Aufzeichnung, Landepunkt) und Kacheln im neuen Aussehen; Einstellungen als Übersicht mit neun Unterseiten und „Standardwerte“ je Unterseite; Flüge, Regionen und Luftraumdateien als Zeilen, die beim Antippen aufklappen (`.zg-list-row`); Statuszeile auf „Flüge“; Standortpunkt mit Kegel für den Kurs; Reiterleiste und Überlagerungen der Karte im neuen Aussehen. Rechenbares in `ui/logic.js` mit Tests (`node --test`). Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-2-sky.md` | gebaut, mit `node --test`, Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles, dunkel, mit `VARIO_SMOKE_PAIR`, `VARIO_SMOKE_ACCOUNT`, `VARIO_SMOKE_SERVER` mit Region); das Aussehen nur als Bild aus Chromium mit Platzhalterdaten angesehen, nicht in WebKit; der Landepunkt in der Assistenzzeile nur mit gesetztem Wert (ohne Region gibt es keinen); iOS-Build und alles am iPhone noch nicht geprüft, nicht im Flug. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-sky-mac.md` |
 | – | Statistik der Flüge (Statistik, Meilenstein 3): Knopf „Statistik“ auf „Flüge“ öffnet eine Unterseite mit Kacheln, Aktivität (Flugzeit oder Zahl der Flüge), Rekorden und Meilensteinen; gerechnet in `src-tauri/src/stats.rs` aus den IGC-Dateien des Geräts mit `core-stats`, Zeiträume und Texte in `ui/logic.js`. Spec: `docs/superpowers/specs/2026-12-10-statistik-design.md`, Plan: `docs/superpowers/plans/2026-12-10-statistik-meilenstein-3-sky.md` | gebaut, mit Unit-Tests (`cargo test -p vario-app`, `node --test`) und dem Desktop-Selbsttest nur auf Linux (WebKitGTK) geprüft, das Aussehen nur als Bild, teils aus Chromium mit Platzhalterdaten; späte Antwort, Fehler und leerer Zustand im Selbsttest über eine Prüfstelle erzwungen; am 11.12.2026 auf macOS (Unit-Tests, Selbsttest mit 30 s und 450 s, iOS-Build) und auf dem iPhone geprüft: 10 von 13 Prüfungen bestanden, am Code nichts geändert; offen: ein laufender Flug mit erkanntem Start zählt mit (am Boden nicht prüfbar), die Statistik nach einem Abgleich, der einen Flug bringt oder löscht, und der leere Zustand am Gerät (nur im Selbsttest); nicht im echten Flug geprüft. Ergebnis: `docs/superpowers/plans/2026-12-10-ergebnis-statistik-sky-mac.md` |
+| – | Thermikassistent: Kreisbild des letzten Kreises statt der Kacheln Tempo, Kurs und Gleitzahl (Punkte nach Steigen, Pfeil zum Steig-Schwerpunkt, Flugrichtung oben), Assistenzzeile „Verlagern“ / „Zentriert · Ø +1,4“ / „Bart +1,8 · 240 m“, Bärte des Flugs als Punkte auf der Karte, Unterseite „Thermikassistent“ (Ein/Aus, „Kreisansicht bleibt“ 10/20/30/60 s, „Zurück zum Bart“ Aus/2/5/10 min). Rechnung in `flight-core` (`thermal`, `thermal_memory`), Verzug aus der Dämpfung in `vario-engine`; der erste Bart des Desktop-Flugs ist ein Steigfeld (`sensor-sim`, `Thermal`). Spec: `docs/superpowers/specs/2026-12-18-thermikassistent-design.md`, Plan: `docs/superpowers/plans/2026-12-18-thermikassistent.md` | gebaut, mit Unit-Tests gegen synthetische Flüge mit Bart, `node --test` und dem Desktop-Selbsttest nur auf Linux (WebKitGTK) geprüft (150 s, 300 s, dunkel, 450 s: Bild, Verlagern, versteckte Kacheln, Haltezeit, „Zurück zum Bart“, Kartenpunkt); das Aussehen nur als Bild aus Chromium und im Selbsttest; iOS-Build, WebKit am iPhone, Karte mit Glyphen und alles im echten Flug noch nicht geprüft (Verzug von Barometer und GPS am Gerät unbekannt). Übergabe: `docs/superpowers/plans/2026-12-18-uebergabe-thermikassistent-mac.md` |
 
 Den Status hier nach jeder Freigabe aktualisieren.
 
@@ -179,6 +180,17 @@ VARIO_SMOKE_TEST=1 cargo run -p vario-app
 # Startplatz bis 60 s nach der Landung dauert gut 20 min (1240 s). Der Bericht nennt
 # die Flugphase und ob die gespeicherten Flüge einen erkannten Start haben.
 VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 cargo run -p vario-app
+# Thermikassistent: Der erste Bart des Desktop-Flugs (Kreisen von 50 s bis 250 s) ist ein
+# Steigfeld mit dem Kern 20 m östlich der Kreismitte. Die Zeile `thermal: view … | shift … |
+# hold … | back … | tiles hidden … | map points <n> | circle svg dots <n>` sagt, was im Flug zu
+# sehen war. Ab 150 s schlägt der Lauf fehl (Exit 1), wenn Kreisbild, „Verlagern“ oder die
+# versteckten Kacheln fehlen; ab 300 s auch Haltezeit, „Zurück zum Bart“ und ein Kartenpunkt.
+# Jeder Lauf prüft die drei Zeilen des Assistenten mit gesetztem Zustand (`assist thermal: …`,
+# `assist thermal as expected: ja`) und schaltet ihn unter „Thermikassistent“ aus und wieder
+# ein (`assistant: …`). Ausschalten vergisst die Bärte: `assist:` im Schlussbericht zeigt
+# danach keinen Bart mehr, `thermal:` behält, was vorher zu sehen war.
+cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=150 target/debug/vario-app
+cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=300 target/debug/vario-app
 # Region per WLAN laden: Freigabe von ZeroGrid Base nachstellen (share-serve;
 # --seed-region verschiebt den Ordner, also eine Kopie
 # angeben) und den Selbsttest mit leerem HOME dagegen laufen lassen, damit der echte
@@ -228,13 +240,14 @@ cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_OPE
 Offline-Kartenregionen liegen im Ordner `maps` (Desktop: Datenordner der App; zum Testen
 reicht dort ein Symlink auf eine Region von ZeroGrid Base). Der Desktop-Simulator fliegt über
 dem Brauneck, also in deren Testregion.
-Die Einstellungen sind eine Übersicht aus neun Zeilen mit ihrem aktuellen Wert („Konto“,
-„Verbindungen“; Fliegen: „Vario und Ton“, „Luftraumwarnung“, „Start und Landung“; Karte: „Karten
+Die Einstellungen sind eine Übersicht aus zehn Zeilen mit ihrem aktuellen Wert („Konto“,
+„Verbindungen“; Fliegen: „Vario und Ton“, „Luftraumwarnung“, „Start und Landung“,
+„Thermikassistent“; Karte: „Karten
 und Darstellung“, „Thermikkarte“, „Luftraumdaten“; „Sensoren und Protokoll“). Jede öffnet ihre
 Unterseite (`showSettings(sub)` und `SETTINGS_PAGES` in `app.js`, `#settings-<name>`,
 `#sub-<name>`), „‹ Einstellungen“ führt zurück; die offene Unterseite wird nicht gemerkt. Die
 Werte der Zeilen schreibt `showRowValues()` aus `SkyLogic.rowValues`. „Standardwerte“ gibt es auf
-„Vario und Ton“, „Luftraumwarnung“ und „Start und Landung“ und setzt nur die Werte der eigenen
+„Vario und Ton“, „Luftraumwarnung“, „Start und Landung“ und „Thermikassistent“ und setzt nur die Werte der eigenen
 Seite zurück (`SkyLogic.resetPage`). Jeder Selbsttest prüft das (`settings rows: …` bis
 `row values: …`).
 Listen (Flüge, Regionen unter „Karten und Darstellung“, Luftraumdateien unter „Luftraumdaten“)
@@ -247,10 +260,26 @@ gemerkt in `maps/.disabled.json` von `core-maps`, bleibt über Neustart und Aktu
 Karte und das Gelände nutzen sie dann nicht. Ein laufender Download zeigt Fortschritt und
 „Abbrechen“ in der Zeile.
 Die Seite „Instrumente“ hat zwischen Vario und Kacheln die Assistenzzeile (`#assist`, immer 56 px
-hoch): der Platz für den Thermikassistenten. Bis dahin zeigt sie das Wichtigste nach
-`SkyLogic.assistLine`: fehlende Berechtigung (mit „Einstellungen“), unterbrochene Aufzeichnung
-(mit „OK“), den Hinweis „Standort nur beim Verwenden“, sonst Richtung (Pfeil relativ zum Kurs) und
-Entfernung zum Landepunkt, sonst nichts. Die ausführlichen Kästen `#permissions` und
+hoch). Sie zeigt das Wichtigste nach `SkyLogic.assistLine`, in dieser Rangfolge: fehlende
+Berechtigung (mit „Einstellungen“), unterbrochene Aufzeichnung (mit „OK“), den Hinweis „Standort
+nur beim Verwenden“; solange gekreist wird der Thermikassistent („Verlagern“ mit Pfeil relativ
+zur Flugrichtung durch die Luft, keine Meterzahl; „Zentriert · Ø +1,4“; oder leer); nach dem
+Kreisen „Zurück zum Bart“ („Bart +1,8 · 240 m“, Pfeil relativ zum Kurs, ab 50 m, bis die
+eingestellte Zeit um ist); sonst Richtung (Pfeil relativ zum Kurs) und Entfernung zum
+Landepunkt, sonst nichts. Der Pfeil ist ein gezeichneter Pfeil mit Schaft (`#assist-arrow`, ein
+`<span>` mit Inline-SVG), weil das alte ▲ schräg gedreht wie eine andere Richtung aussah. Beim
+Kreisen und in der Haltezeit danach („Kreisansicht bleibt“) ersetzt das Kreisbild
+(`#circle-view`, `renderThermal` in `app.js`, gerechnet in `SkyLogic.circlePicture`) die
+Kacheln Tempo, Kurs und Gleitzahl (`.tiles.circling`, `.not-circling`); Höhe und Wind bleiben.
+Das Bild ist nur `--ink` auf `--paper`: Punkte je Fix, groß bei starkem Steigen, hohl bei
+Sinken, Pfeil von der Mitte zum Steig-Schwerpunkt, das eigene Dreieck, Flugrichtung oben. Weil
+es den Platz der Kacheln nimmt, liegen „Stopp“, die Zeile der Aufzeichnung und die Infozeile
+dann unter dem sichtbaren Teil von „Instrumente“ und brauchen ein Scrollen. Mit hoher Dämpfung
+(„Vario und Ton“) werden die Unterschiede im Steigen rund um den Kreis flach, und die
+Zentrierhilfe sagt nur noch „Zentriert“ (bei 10 s Dämpfung im Simulator 0,30 m/s Unterschied,
+nötig sind 0,5 m/s; `docs/ALGORITHMEN.md`, Abschnitt 12). Die Bärte des Flugs stehen als Punkte
+mit dem mittleren Steigen auf der Karte (`FlightMap.setThermals`); die Zahl nur, wo der
+Kartenstil Glyphen hat. Die ausführlichen Kästen `#permissions` und
 `#interrupted` stehen nur noch bei gestopptem Vario unter den Kacheln. „Instrumente“ und die Karte
 behalten Skys kontraststarke Farben (`--ink` auf `--paper`, 7:1); „Flüge“, „Einstellungen“, die
 Reiter und „Start“ nehmen die gemeinsamen Werte (`--zg-*`).
@@ -275,8 +304,8 @@ nennt in `stats page: vario=…`, ob es noch läuft; in jedem Lauf, in dem er vo
 davor schon „Stopp“ gedrückt (`vario=stopped`): Die Statistik liest dann die fertige Datei.
 Was den Flug beschreibt, nimmt der Selbsttest vorher auf, noch während das Vario läuft
 (`keep_flight` in `smoke.rs`, direkt vor dem ersten Schritt, der stoppt: Flugliste, Koppeln oder
-Konto): Die Zeilen `airspace warning`, `warned on map`, `glide/wind/landing`, `marker`, `assist`
-und `flight phase` des Schlussberichts zeigen diesen Stand im Flug, die Seite „Instrumente“
+Konto): Die Zeilen `airspace warning`, `warned on map`, `glide/wind/landing`, `marker`, `assist`,
+`flight phase` und `thermal` des Schlussberichts zeigen diesen Stand im Flug, die Seite „Instrumente“
 steht zweimal darin („(instruments page in flight, before the stop)“ und „(instruments page at
 the end)“). Alles andere (Flugliste, `takeoff detected`, die übrigen Seiten) ist der Stand am Ende.
 Eine Datei, die über das Konto kam und nicht von Sky geschrieben wurde, zählt mit ihrer ganzen

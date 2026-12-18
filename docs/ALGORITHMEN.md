@@ -678,3 +678,127 @@ Beide gelten immer über alles, unabhängig vom gewählten Zeitraum.
   oder vom Nachbartag kann die Reihenfolge darum um die Zeitverschiebung danebenliegen).
   Überschreitet ein solcher Flug eine Stufe, hat sie kein Datum. „noch x“ rechnet der Kern
   (`remaining`).
+
+## 12. Thermikassistent (`flight-core`, Module `thermal`, `thermal_memory`)
+
+Der Assistent hilft, den Kreis im besten Steigen zu halten: Beim Kreisen zeigt Sky ein Bild
+des letzten Kreises (ein Punkt je GPS-Fix, Größe nach Steigen) und einen Pfeil, wohin der
+Kreis verlagert werden sollte. Nach dem Kreisen merkt er sich den Bart („Zurück zum Bart“,
+Punkte auf der Karte). Er arbeitet nur in der Phase „in der Luft“, nur eingeschaltet und nur
+mit 3D-Fixen und einem Steigwert des Varios (`vario-engine`, `update_thermal`). Die Zeit kommt
+nur aus den Messwerten. Spezifikation: `docs/superpowers/specs/2026-12-18-thermikassistent-design.md`.
+
+### Kreiszustand mit Pausen (`ThermalAssistant::push`)
+
+- **Drehen:** Ein Fix zählt als Drehen, wenn sich der Kurs über Grund seit dem vorigen Fix mit
+  mindestens **4°/s** ändert (`MIN_TURN_RATE_DEG_S`); schwächere Fixe sind eine Pause. Ein Kreis
+  mit 20 s dreht 18°/s, ein Aufrichten zum Verlagern fast 0°/s.
+- **Kreisen** beginnt, wenn ein Turn in eine Richtung zusammen **270°** erreicht
+  (`CIRCLING_DEG`): Dreiviertel eines Kreises, damit ein Kurvenwechsel oder eine Umrundung
+  eines Hindernisses kein Bild öffnet, ein echtes Einkreisen aber vor dem ersten ganzen Kreis.
+- **Netto gezählt:** Zurückdrehen zieht ab (Pendeln um eine Böe ergibt zusammen nichts). Eine
+  **Pause** ist die Zeit ohne neues Maximum der Drehung; bis **8 s** (`MAX_PAUSE_S`) bleibt das
+  Kreisen erhalten: lang genug zum Aufrichten und Verlagern (genau das empfiehlt der Assistent),
+  kurz genug, dass das Verlassen des Barts das Kreisen bald beendet.
+- **Richtungswechsel:** Dreht der Schirm **60°** oder mehr gegen die Kreisrichtung zurück
+  (`RETURN_DEG`), endet der Turn; das Zurückdrehen ist ein neuer Turn in die andere Richtung,
+  und das Kreisen geht sofort in der neuen Richtung weiter (die Haltezeit braucht nur 60°,
+  `RESUME_DEG`). Eine Empfehlung kommt erst wieder nach einem ganzen Kreis in der neuen
+  Richtung; das Fenster reicht nie vor den Beginn des neuen Turns.
+- **GPS-Lücke:** Liegen zwei Fixe mit Kurs mehr als **3 s** auseinander (`MAX_GAP_S`), ist die
+  Kursänderung dazwischen unbekannt. Solange eine solche Lücke im letzten Kreis liegt, gibt es
+  keine Empfehlung (kein Pfeil, kein „Zentriert“).
+- **Haltezeit:** Endet das Kreisen, bleibt das Bild eingefroren für die eingestellte Zeit
+  („Kreisansicht bleibt“, 10/20/30/60 s, Vorgabe 20 s): die Punkte des letzten Kreises, kein
+  Pfeil; das eigene Dreieck und die Flugrichtung folgen dem Schirm, die eingefrorene Mitte zieht
+  mit dem Wind weiter. So springt die Ansicht beim Wiedereinkreisen nicht hin und her. Dreht
+  der Pilot in der Haltezeit 60° (in eine der beiden Richtungen), gilt sofort wieder Kreisen.
+
+### Fenster, Windversatz, Verzug (`ThermalAssistant::compute`)
+
+- **Fenster:** der letzte ganze Kreis, rückwärts vom neuesten Fix bis **360°** Kursänderung,
+  höchstens **60 s** (`MAX_CIRCLE_S`; langsamere Kreise ergeben nie einen ganzen) und nie vor
+  dem Beginn des Turns. Der Fix, der die 360° voll machen würde, bleibt draußen, damit keine
+  Stelle doppelt zählt. Nach jedem neuen Fix neu gerechnet; nach einem Verlagern mischt das
+  Fenster alte und neue Punkte, die Empfehlung geht so über einen Kreis ruhig in die neue über.
+- **Orte** in Metern um den neuesten Fix (flache Erde, genau genug für einige hundert Meter).
+- **Verzug des Varios:** Ein Steigwert, gelesen zur Zeit `t`, wurde zur Zeit `t − Verzug`
+  geflogen. Jeder Punkt liegt darum am Ort zur Zeit `t − Verzug` (zwischen zwei Fixen linear
+  gelesen) und wird mit dem Wind um `Drift · (jetzt − (t − Verzug))` in das Luftmassen-System
+  von jetzt getragen: Der Bart zieht mit dem Wind, die Luft, in der vor 20 s gemessen wurde, ist
+  jetzt 20 s · Wind weiter. Ohne Windschätzung wird nichts verschoben; jede Schätzung hilft,
+  auch eine mit einem Stern (ohne verschmieren die Punkte eines Kreises im Wind um bis zu eine
+  Minute Drift).
+- **Größe des Verzugs** (`climb_lag_s` in `crates/vario-engine/src/processor.rs`): die
+  Phasenverschiebung der Dämpfung (ein exponentielles Mittel mit der Zeitkonstante d =
+  eingestellte Dämpfung) auf einem typischen Kreis von 20 s (`TYPICAL_CIRCLE_S`): Steigen und
+  Sinken wechseln einmal je Kreis, wie eine Welle mit ω = 2π / 20 s, und ein exponentielles
+  Mittel verschiebt sie um `atan(ω·d)/ω`. Das ist für kurze Dämpfung etwa d, aber nie mehr als
+  ein Viertelkreis (5 s): 0,49 s bei 0,5 s Dämpfung, 1,79 s bei 2 s (im Simulator gemessen:
+  0,48 s und 1,76 s), 3,2 s bei 5 s, 4,0 s bei 10 s. Höchstens 10 s werden angenommen
+  (`MAX_CLIMB_LAG_S`). Der rohe Steigwert des Vario-Filters hat im Simulator keinen messbaren
+  Verzug (0,00 s): Er rückt mit jedem Beschleunigungswert (50 je Sekunde) vor. Kreise von 15
+  bis 30 s statt 20 s drehen die Empfehlung bei 2 s Dämpfung um bis zu etwa 3°, bei 10 s um bis
+  zu etwa 20°.
+- **Kreismitte** = Mittel der Orte; **Radius** = mittlerer Abstand der Punkte von der Mitte.
+- **Schwerpunkt:** Jeder Punkt zählt mit seinem Steigen über dem schwächsten Wert des Kreises.
+  **Versatz** = Schwerpunkt minus Kreismitte. Er ist nie größer als der Radius und bei
+  gleichmäßigem Gefälle etwa der halbe Radius: Er sagt, wohin, nicht verlässlich, wie weit.
+  Darum zeigt Sky keine Meterzahl; die Pfeillänge im Bild sagt nur „wenig“ oder „deutlich“.
+
+### Empfehlung
+
+- **Keine:** ohne ganzen Kreis, mit einer Lücke im Kreis, mit weniger als 2 Punkten und in der
+  Haltezeit.
+- **„Zentriert“:** Unterschied zwischen stärkstem und schwächstem Steigen im Kreis unter
+  **0,5 m/s** (`MIN_CLIMB_SPREAD_MPS`; darunter ist das Steigen rundum etwa gleich, kleinere
+  Unterschiede sind Rauschen und Böen) oder Versatz unter **15 %** des Radius
+  (`MIN_SHIFT_RATIO`; so wenig lohnt kein Verlagern). Die Zeile nennt dazu das mittlere Steigen
+  des letzten Kreises: „Zentriert · Ø +1,4“.
+- **„Verlagern“** mit Pfeil (relativ zur Flugrichtung durch die Luft, wie im Bild), sonst.
+- **Starke Dämpfung glättet:** Mit hoher Dämpfung („Vario und Ton“) werden die Unterschiede im
+  Steigen rund um den Kreis flach. Bei 10 s Dämpfung lässt der Bart des Simulators (3 m/s im
+  Kern) nur 0,30 m/s Unterschied übrig, weniger als die 0,5 m/s, die eine Empfehlung braucht;
+  die Zeile sagt dann „Zentriert“. Für den Piloten heißt das: **Mit einer hohen Dämpfung gibt
+  die Zentrierhilfe keine Empfehlung.**
+- **Flugrichtung („oben“ im Bild):** Bewegung über Grund minus Wind, ohne Wind der Kurs über
+  Grund. Im Wind weichen beide beim Kreisen um 30° und mehr voneinander ab.
+
+### Bärte und ihr Versatz (`ThermalMemory`)
+
+- Jedes Mal, wenn der Turn weitere 360° voll macht, meldet der Assistent einen ganzen Kreis
+  (`CircleSummary`): Ort = Steig-Schwerpunkt, Höhe (Druckhöhe des Varios: deren Unterschiede
+  sind genau), mittleres Steigen.
+- **Ein Bart** entsteht aus einem Kreis mit mindestens **0,5 m/s** mittlerem Steigen
+  (`MIN_MEAN_CLIMB_MPS`; schwächere Kreise sind Nullschieber, nicht wert, dorthin
+  zurückzufliegen). Kreise bis **120 s** nach dem letzten gezählten gehören zum selben Bart
+  (`NEW_THERMAL_S`, dieselbe Regel wie beim Wind); danach beginnt ein neuer. Gemerkt werden der
+  Ort des letzten Kreises, seine Höhe und das mittlere Steigen über den ganzen Bart
+  (Höhengewinn durch die Zeit vom ersten bis zum letzten Kreis; mit nur einem Kreis dessen
+  Mittel).
+- **Versatz:** Mit jedem Fix zieht der gemerkte Ort mit dem geschätzten Wind weiter
+  (`advance`), weil der Bart mit der Luft wandert.
+- **Vergessen:** nach **30 min** (`MAX_AGE_S`: dann hat sich die Luft geändert), höchstens
+  **20** Bärte (`MAX_THERMALS`, der älteste fällt heraus). Bei Start, Landung und Ausschalten
+  wird alles vergessen; nichts wird gespeichert.
+- **„Zurück zum Bart“** (Assistenzzeile, „Bart +1,8 · 240 m“ mit Pfeil relativ zum Kurs über
+  Grund): der zuletzt gekreiste Bart, sobald nicht mehr gekreist wird (also schon in der
+  Haltezeit), bis die eingestellte Zeit seit seinem letzten Kreis um ist („Zurück zum Bart“
+  Aus/2/5/10 min, Vorgabe 5 min), und erst ab **50 m** Entfernung (`MIN_BACK_DISTANCE_M`;
+  näher ist man da).
+- **Karte:** jeder Bart als schwarzer Punkt mit weißem Rand und dem mittleren Steigen als Zahl,
+  am mit dem Wind versetzten Ort; er verblasst mit dem Alter (bis 25 % Deckkraft) und
+  verschwindet nach 30 min. Die Zahl erscheint nur, wo der Kartenstil Glyphen hat; der
+  Ersatzstil zeigt Punkte ohne Zahl.
+
+### Nur im Simulator geprüft
+
+Alles oben ist mit Unit-Tests gegen synthetische Flüge mit einem Bart als Steigfeld geprüft
+(`sensor-sim`, `Thermal`: Glockenkurve um einen Kern im Luftmassen-System) und im
+Desktop-Selbsttest mit dem ersten Bart von `long_flight()` (Kern 20 m östlich der Kreismitte,
+2 m/s). Unbekannt und erst im echten Flug zu klären: der eigene Verzug des Barometers im
+Telefon (der Filter spielt späte Werte nach, aber der Sensor kann intern glätten), wie spät das
+Telefon seine GPS-Fixe liefert (ein auf die Messzeit zurückdatierter Fix trifft auf einen
+später gelesenen Steigwert, das wirkt gegen den Verzug), ob der Pfeil im echten Bart mit der
+Dämpfung des Piloten in die richtige Richtung zeigt, und ob 20 s Haltezeit und 5 min „Zurück
+zum Bart“ passen.

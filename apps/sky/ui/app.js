@@ -10,6 +10,21 @@ window.addEventListener("error", (event) => window.scriptErrors.push(String(even
 window.addEventListener("unhandledrejection", (event) =>
   window.scriptErrors.push(String(event.reason)),
 );
+// What the thermal assistant showed during the flight: set by render and renderThermal,
+// never reset (the smoke test reports it once at the end). `tilesHidden`: the tiles of
+// speed, course and glide ratio were really hidden behind the circle picture on the
+// instruments page; `mapPoints` and `dots` are the most thermal points on the map and
+// dots in the picture seen at once.
+const thermalSeen = {
+  view: false,
+  shift: false,
+  centred: false,
+  hold: false,
+  back: false,
+  tilesHidden: false,
+  mapPoints: 0,
+  dots: 0,
+};
 
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
@@ -163,6 +178,8 @@ function render(status) {
   renderThermal(status?.thermal ?? null);
   renderThermalPoints(status?.thermal?.thermals ?? []);
   showAssist();
+  thermalSeen.back ||= $("assist").dataset.kind === "back";
+  thermalSeen.mapPoints = Math.max(thermalSeen.mapPoints, FlightMap.thermalPointCount());
 
   renderRecording(status?.recording ?? null, status?.flight ?? null);
   renderWarnings(status?.airspaceWarnings ?? []);
@@ -278,7 +295,6 @@ function circleMarkup(picture) {
   return parts.join("");
 }
 
-/** The thermal assistant of a status (`status.thermal`): shows or hides the circle picture. */
 let thermalPointsKey = ""; // what the map shows, see SkyLogic.thermalPointsKey
 
 /** Sets the thermal points of the flight on the map, but only when something visible changed. */
@@ -289,6 +305,21 @@ function renderThermalPoints(points) {
   FlightMap.setThermals(points);
 }
 
+/** For the smoke test: the circle picture stands in the place of three tiles, altitude and wind stay. */
+function tilesHiddenByCircle() {
+  const tiles = document.querySelector("#page-instruments .tiles");
+  const shown = (element) => element.offsetParent !== null;
+  return (
+    tiles.classList.contains("circling") &&
+    [...tiles.querySelectorAll(".not-circling")].every((tile) => !shown(tile)) &&
+    shown($("altitude").parentElement) &&
+    shown($("wind").parentElement) &&
+    // An <svg> has no offsetParent: it is displayed when it takes up room.
+    $("circle-view").getBoundingClientRect().height > 0
+  );
+}
+
+/** The thermal assistant of a status (`status.thermal`): shows or hides the circle picture. */
 function renderThermal(thermal) {
   lastThermal = thermal ?? null;
   const view = lastThermal?.view ?? null;
@@ -305,7 +336,17 @@ function renderThermal(thermal) {
     return;
   }
   if (Number.isFinite(view.radiusM)) shownRadius = SkyLogic.smoothRadius(shownRadius, view.radiusM);
-  const markup = circleMarkup(SkyLogic.circlePicture(view, CIRCLE_SIZE, shownRadius));
+  const picture = SkyLogic.circlePicture(view, CIRCLE_SIZE, shownRadius);
+  thermalSeen.view = true;
+  thermalSeen.shift ||= view.advice === "shift";
+  thermalSeen.centred ||= view.advice === "centred";
+  thermalSeen.hold ||= view.circling === false;
+  thermalSeen.dots = Math.max(thermalSeen.dots, picture.dots.length);
+  // Reads the layout, so only until it was seen once, and only where it can be seen.
+  if (!thermalSeen.tilesHidden && activePage === "instruments") {
+    thermalSeen.tilesHidden = tilesHiddenByCircle();
+  }
+  const markup = circleMarkup(picture);
   // Called five times a second: touch the page only when the picture changed.
   if (svg.dataset.shown !== markup) {
     svg.dataset.shown = markup;
