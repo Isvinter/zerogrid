@@ -94,6 +94,7 @@ pub fn maybe_run(app: &AppHandle) {
         }
         std::thread::sleep(run_time() / 2);
         check_instruments(&window);
+        check_banner_with_circle(&window);
         // Visit the map so that errors in creating it are caught as well.
         let _ = window.eval("document.querySelector('[data-page=map]').click()");
         std::thread::sleep(run_time() / 2);
@@ -243,6 +244,7 @@ const FLIGHT_LINES_JS: &str = r##"
             thermal: ["view", "shift", "hold", "back"]
               .map((key) => key + " " + (thermalSeen[key] ? "ja" : "nein"))
               .concat("tiles hidden " + (thermalSeen.tilesHidden ? "ja" : "nein"),
+                      "tiles back " + (thermalSeen.tilesBack ? "ja" : "nein"),
                       "map points " + thermalSeen.mapPoints,
                       "circle svg dots " + thermalSeen.dots).join(" | "),
           });"##;
@@ -478,6 +480,9 @@ static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 pub fn smoke_note(text: String) {
     if enabled() && !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         println!("{text}");
+        if let Some(clear) = banner_clear(&text) {
+            BANNER_CLEAR.store(clear, Ordering::Relaxed);
+        }
     }
 }
 
@@ -752,6 +757,89 @@ fn check_instruments(window: &tauri::WebviewWindow) {
           { text: "instruments check failed: " + error }));"##,
     );
     wait_for_note(Duration::from_secs(10), "instruments report");
+}
+
+/// The airspace warning over the circle picture: with a made-up circling status and a
+/// made-up warning shown (a title, a detail line, "+1 weitere" and the button, as a real
+/// warning has them), the banner must cover none of the circle picture, the altitude and
+/// wind tiles and the vario number. Reports `banner with circle: clear ja|nein`; `nein`
+/// fails the run (see `smoke_report`). Everything it changed is put back at once, and the
+/// next status sets the real state again.
+fn check_banner_with_circle(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(() => {
+          const banner = $("warning");
+          const texts = ["warning-title", "warning-detail", "warning-more"];
+          const saved = {
+            hidden: banner.hidden,
+            className: banner.className,
+            warning: document.body.classList.contains("warning"),
+            texts: texts.map((id) => $(id).textContent),
+            button: $("warning-acknowledge").hidden,
+            thermal: lastThermal,
+            radius: shownRadius,
+            seen: { ...thermalSeen },
+          };
+          // 20 dots on a circle of 25 m, the lift strongest to the east.
+          const dots = Array.from({ length: 20 }, (_, i) => {
+            const angle = (i * 18 * Math.PI) / 180;
+            return { eastM: 25 * Math.sin(angle), northM: 25 * Math.cos(angle),
+              climbRateMps: 1 + Math.sin(angle) };
+          });
+          renderThermal({ view: { circling: true, headingDeg: 0, radiusM: 25, dots, ownEastM: 0,
+            ownNorthM: -25, advice: "shift", shiftEastM: 8, shiftNorthM: 0, meanClimbMps: 1 },
+            back: null, thermals: [] });
+          // As `renderWarnings` shows a warning, with the room to scroll it needs.
+          banner.hidden = false;
+          banner.className = "";
+          document.body.classList.add("warning");
+          $("warning-title").textContent = "CTR München";
+          $("warning-detail").textContent = "in 1,2 km · 300 m darunter";
+          $("warning-more").textContent = "+1 weitere";
+          $("warning-acknowledge").hidden = false;
+          const rect = (element) => element.getBoundingClientRect();
+          const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          const bannerRect = rect(banner);
+          const parts = { circle: $("circle-view"), altitude: $("altitude").parentElement,
+            wind: $("wind").parentElement, vario: $("climb") };
+          const shown = tilesHiddenByCircle();
+          const hit = Object.entries(parts)
+            .filter(([, element]) => meets(bannerRect, rect(element)))
+            .map(([name]) => name);
+          const sizes = Object.entries(parts)
+            .map(([name, element]) => name + " " + Math.round(rect(element).top) + "-" +
+              Math.round(rect(element).bottom)).join(", ");
+          // Put everything back.
+          banner.hidden = saved.hidden;
+          banner.className = saved.className;
+          document.body.classList.toggle("warning", saved.warning);
+          texts.forEach((id, i) => { $(id).textContent = saved.texts[i]; });
+          $("warning-acknowledge").hidden = saved.button;
+          renderThermal(saved.thermal);
+          shownRadius = saved.radius;
+          Object.assign(thermalSeen, saved.seen);
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "banner with circle: clear " + (shown && hit.length === 0 ? "ja" : "nein") +
+            " | picture shown " + shown + " | covers " + (hit.join(", ") || "nothing") +
+            " | banner " + Math.round(bannerRect.top) + "-" + Math.round(bannerRect.bottom) +
+            " | " + sizes + " | window " + innerWidth + "×" + innerHeight +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })();"##,
+    );
+    wait_for_note(Duration::from_secs(10), "banner report");
+}
+
+/// Set by `smoke_note` from the line `banner with circle: clear ja|nein`; the final
+/// report fails unless it said `ja`.
+static BANNER_CLEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `Some(true)` for `banner with circle: clear ja`, `Some(false)` for `… nein`, `None`
+/// if the text has no such line.
+fn banner_clear(text: &str) -> Option<bool> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("banner with circle: clear "))
+        .map(|rest| rest.starts_with("ja"))
 }
 
 /// Goes through "Einstellungen → Konto / Verbindungen" while the flight runs: the two
@@ -1621,15 +1709,26 @@ pub fn smoke_report(app: AppHandle, text: String) {
         );
         println!("--- end ---");
         let missing = thermal_missing(&text, run_time().as_secs());
-        if missing.is_empty() {
-            finish(&app, 0);
-        } else {
+        let banner_clear = BANNER_CLEAR.load(Ordering::Relaxed);
+        if !missing.is_empty() {
             eprintln!(
                 "smoke test: the thermal assistant did not show: {}",
                 missing.join(", ")
             );
-            finish(&app, 1);
         }
+        if !banner_clear {
+            eprintln!(
+                "smoke test: the warning banner and the circle picture overlap (or were not checked)"
+            );
+        }
+        finish(
+            &app,
+            if missing.is_empty() && banner_clear {
+                0
+            } else {
+                1
+            },
+        );
     }
 }
 
@@ -1638,7 +1737,8 @@ pub fn smoke_report(app: AppHandle, text: String) {
 /// and the hidden tiles.
 const THERMAL_SHOWN_FROM_S: u64 = 150;
 /// From this many seconds on, the picture must also have been held after the circling
-/// (which ends at 250 s), the way back to the thermal shown and the thermal put on the map.
+/// (which ends at 250 s), the tiles must have come back after the hold, the way back to
+/// the thermal shown and the thermal put on the map.
 const THERMAL_LEFT_FROM_S: u64 = 300;
 
 /// What the `thermal:` line of the final report lacks for a run of `run_s` seconds; empty
@@ -1662,7 +1762,7 @@ fn thermal_missing(report: &str, run_s: u64) -> Vec<String> {
     };
     let mut wanted = vec!["view", "shift", "tiles hidden"];
     if run_s >= THERMAL_LEFT_FROM_S {
-        wanted.extend(["hold", "back"]);
+        wanted.extend(["hold", "tiles back", "back"]);
     }
     let mut missing: Vec<String> = wanted
         .into_iter()
@@ -1681,7 +1781,7 @@ mod tests {
     use super::*;
 
     const SEEN_ALL: &str = "flight phase: airborne\nthermal: view ja | shift ja | hold ja | back ja | \
-                            tiles hidden ja | map points 1 | circle svg dots 20\n";
+                            tiles hidden ja | tiles back ja | map points 1 | circle svg dots 20\n";
 
     #[test]
     fn a_short_run_needs_no_thermal() {
@@ -1697,12 +1797,24 @@ mod tests {
     #[test]
     fn what_was_not_seen_is_named() {
         let report = "thermal: view ja | shift nein | hold nein | back ja | tiles hidden nein | \
-                      map points 0 | circle svg dots 0";
+                      tiles back nein | map points 0 | circle svg dots 0";
         assert_eq!(thermal_missing(report, 150), ["shift", "tiles hidden"]);
         assert_eq!(
             thermal_missing(report, 300),
-            ["shift", "tiles hidden", "hold", "map points"]
+            ["shift", "tiles hidden", "hold", "tiles back", "map points"]
         );
         assert_eq!(thermal_missing("", 150), ["the thermal line"]);
+    }
+
+    #[test]
+    fn the_banner_line_is_read() {
+        let note =
+            "banner with circle: clear ja | picture shown true | covers nothing\nscript errors: []";
+        assert_eq!(banner_clear(note), Some(true));
+        assert_eq!(
+            banner_clear("banner with circle: clear nein | covers wind"),
+            Some(false)
+        );
+        assert_eq!(banner_clear("assist now: empty"), None);
     }
 }

@@ -74,9 +74,10 @@ fn run(stop: &AtomicBool) {
 ///
 /// The heights come from the test region's elevation tiles (`dem.pmtiles`, zoom 13),
 /// looked up once with a throwaway program: ground 1470.9 m at the launch, 719.6 m
-/// where the final glide (87.1 s) touches down at 47.6542 N 11.5703 E. The phone is
-/// 1 m above the ground. Profile and wind were chosen so that the glider stays above
-/// the terrain all the way.
+/// where the final glide (87.1 s) touches down at 47.6542 N 11.5703 E. The phone starts
+/// 1 m above the ground of the launch (1471.9 m); the flight ends at 719.38 m, 0.22 m
+/// below the ground of the tile there, well within its accuracy. Profile and wind were
+/// chosen so that the glider stays above the terrain all the way.
 ///
 /// The first thermal is a real field of lift (a [`Thermal`]), so that the thermal
 /// assistant has something to centre on: its core lies 20 m east of the circles'
