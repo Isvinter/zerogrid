@@ -1,9 +1,18 @@
 package de.zeibig.zerogrid.trail.map
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +23,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import de.zeibig.zerogrid.trail.design.ZGButton
+import de.zeibig.zerogrid.trail.location.LocationButton
+import de.zeibig.zerogrid.trail.location.PositionController
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -43,6 +60,8 @@ import org.maplibre.android.maps.MapView
 fun MapScreen(
     sheet: SheetModel,
     map: MapController,
+    position: PositionController,
+    askPermission: () -> Unit,
     attribution: List<String>,
     savedState: Bundle?,
     startCamera: (MapController) -> Unit,
@@ -54,6 +73,29 @@ fun MapScreen(
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
     val dark by map.dark.collectAsState()
     val message by map.message.collectAsState()
+    val step by sheet.step.collectAsState()
+    val locating by position.locating.collectAsState()
+    val accuracy by position.accuracy.collectAsState()
+    val hint by position.hint.collectAsState()
+    val context = LocalContext.current
+    // The dot, the compass and the GPS of the map belong to the time the screen is on.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, position) {
+        position.askPermission = askPermission
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> position.setMapVisible(true)
+                Lifecycle.Event.ON_STOP -> position.setMapVisible(false)
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            position.askPermission = null
+            position.setMapVisible(false)
+        }
+    }
     // The logo and the attribution button stay above the collapsed sheet, as the licence asks.
     LaunchedEffect(statusBar, navigationBar, density) {
         with(density) {
@@ -86,21 +128,62 @@ fun MapScreen(
                 .height(with(density) { statusBar.toDp() } + 12.dp)
                 .background(Brush.verticalGradient(listOf(scrim.copy(alpha = 0.6f), scrim.copy(alpha = 0f)))),
         )
-        message?.let { text ->
-            Text(
-                text,
-                color = LocalZG.current.danger,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(12.dp)
-                    .panelBackground(RoundedCornerShape(ZG.Radius.tile))
-                    .clickable { map.message.value = null }
-                    .padding(12.dp)
-                    .testTag("map-message"),
-            )
+        Column(
+            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            message?.let { text ->
+                Text(
+                    text,
+                    color = LocalZG.current.danger,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .panelBackground(RoundedCornerShape(ZG.Radius.tile))
+                        .clickable { map.message.value = null }
+                        .padding(12.dp)
+                        .testTag("map-message"),
+                )
+            }
+            hint?.let { shown ->
+                Column(
+                    Modifier
+                        .panelBackground(RoundedCornerShape(ZG.Radius.tile))
+                        .clickable { position.dismissHint() }
+                        .padding(12.dp)
+                        .testTag("location-hint"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(shown.text, fontSize = 14.sp)
+                    if (shown.canOpenSettings) {
+                        ZGButton(
+                            onClick = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            },
+                            compact = true,
+                            modifier = Modifier.testTag("location-settings"),
+                        ) { Text("Einstellungen öffnen") }
+                    }
+                }
+            }
         }
         TrailSheet(sheet, map, attribution, onTrial)
+        // Above the sheet, moving with it up to the half step.
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val navigationBarDp = with(density) { navigationBar.toDp() }
+            val inset by animateDpAsState(
+                SheetLayout.bottomInset(step, maxHeight.value.toInt(), 0).dp + navigationBarDp,
+                tween(200, easing = FastOutSlowInEasing),
+                label = "location button",
+            )
+            LocationButton(
+                accuracy = accuracy,
+                on = locating,
+                onClick = position::toggle,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = inset),
+            )
+        }
     }
 }

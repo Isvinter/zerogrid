@@ -30,6 +30,16 @@ object SheetLayout {
 
     /** A little under half the screen. */
     fun halfHeight(screenHeight: Int): Int = (screenHeight * 0.45).roundToInt()
+
+    /**
+     * From the bottom of the screen to the lower edge of what stands above the sheet (the location
+     * button), in dp. Up to the half step it rises with the sheet, above that it stays. The bar at the
+     * bottom is counted like in the sheet's own heights.
+     */
+    fun bottomInset(step: SheetStep, screenHeight: Int, navigationBar: Int): Int = when (step) {
+        SheetStep.COLLAPSED -> COLLAPSED_HEIGHT + 10 + navigationBar
+        SheetStep.HALF, SheetStep.FULL -> halfHeight(screenHeight) + 10 + navigationBar
+    }
 }
 
 /** Where the sheet stands and what it shows. The steps are set by dragging and by the buttons. */

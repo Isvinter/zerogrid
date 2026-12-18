@@ -1,9 +1,11 @@
 package de.zeibig.zerogrid.trail
 
+import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.background
@@ -28,6 +30,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZGTheme
+import de.zeibig.zerogrid.trail.location.PositionController
+import de.zeibig.zerogrid.trail.location.SystemHeading
 import de.zeibig.zerogrid.trail.map.MapController
 import de.zeibig.zerogrid.trail.map.MapScreen
 import de.zeibig.zerogrid.trail.map.MapStyle
@@ -46,6 +50,20 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
         density = app.resources.displayMetrics.density,
         logCamera = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
     )
+    val position = PositionController(
+        service = ready.location,
+        map = map,
+        compass = SystemHeading(app) {
+            // The dot's place tells where north lies for the compass.
+            ready.location.last.value?.let { SystemHeading.declinationAt(it.lat, it.lon, it.altitude ?: 0.0, System.currentTimeMillis()) }
+        },
+        scope = viewModelScope,
+    )
+
+    override fun onCleared() {
+        // The screen is gone for good: no demand and no compass stay behind.
+        position.setMapVisible(false)
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -65,9 +83,15 @@ class MainActivity : ComponentActivity() {
     @VisibleForTesting var mapView: MapView? = null
         private set
 
+    /** Android's dialog for the location permission; its answer is read from the system, not from the result. */
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        (app.state.value as? StartState.Ready)?.let { model.position.permissionChanged() }
+    }
+
     /** For the device tests; only when the start is done. */
     @VisibleForTesting val sheet get() = model.sheet
     @VisibleForTesting val controller get() = model.map
+    @VisibleForTesting val position get() = model.position
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +114,11 @@ class MainActivity : ComponentActivity() {
                     is StartState.Ready -> MapScreen(
                         sheet = model.sheet,
                         map = model.map,
+                        position = model.position,
+                        askPermission = {
+                            app.locationSource.markAsked()
+                            locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        },
                         attribution = state.attribution,
                         savedState = saved,
                         startCamera = { it.startCamera(camera.centre, camera.zoom) },

@@ -2,7 +2,12 @@ package de.zeibig.zerogrid.trail.map
 
 import android.graphics.RectF
 import android.os.SystemClock
+import androidx.compose.ui.graphics.toArgb
 import de.zeibig.zerogrid.trail.core.describe
+import de.zeibig.zerogrid.trail.design.ZG
+import de.zeibig.zerogrid.trail.location.Location
+import de.zeibig.zerogrid.trail.location.PositionDot
+import de.zeibig.zerogrid.trail.location.PositionMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,7 +56,7 @@ class MapController(
     private val density: Float,
     /** Write where the camera stands to the log whenever it rests; the device checks read it. Debug builds only. */
     private val logCamera: Boolean = false,
-) {
+) : PositionMap {
     private val _base = MutableStateFlow(MapBase.SUMMER)
     val base: StateFlow<MapBase> = _base.asStateFlow()
     val dark: StateFlow<Boolean> = look.dark
@@ -79,6 +84,9 @@ class MapController(
     /** West, south, east, north of the active regions; null if there is none. */
     var bounds: List<Double>? = bounds
         private set
+
+    /** The own position; it puts itself into every style that is loaded. */
+    val dot = PositionDot(density) { (if (look.dark.value) ZG.dark else ZG.light).accent.toArgb() }
 
     private var map: MapLibreMap? = null
     private var view: MapView? = null
@@ -150,6 +158,7 @@ class MapController(
         map = null
         view = null
         style = null
+        dot.detach()
         loadTicket++
     }
 
@@ -169,6 +178,13 @@ class MapController(
         val map = map ?: return
         val update = CameraUpdateFactory.newLatLngZoom(target, zoom.coerceAtMost(MapCamera.MAX_ZOOM))
         if (animated) map.animateCamera(update) else map.moveCamera(update)
+    }
+
+    override fun showPosition(location: Location?, heading: Double?) = dot.show(location, heading)
+
+    override fun centre(lat: Double, lon: Double, minZoom: Double) {
+        val zoom = map?.cameraPosition?.zoom ?: return
+        moveTo(LatLng(lat, lon), maxOf(zoom, minZoom), animated = true)
     }
 
     /**
@@ -233,6 +249,7 @@ class MapController(
                 map.setStyle(Style.Builder().fromJson(json)) { loaded ->
                     if (ticket != loadTicket) return@setStyle
                     style = loaded
+                    dot.attach(loaded)
                     styleLoads++
                     look.apply(StyleLayers(loaded))
                 }
@@ -258,6 +275,15 @@ class MapController(
     /** Whether the map draws the relief at the moment. */
     fun reliefVisibleOnMap(): Boolean =
         style?.getLayer(MapLook.RELIEF_LAYER)?.visibility?.value == Property.VISIBLE
+
+    /** Where the map draws the own position right now: the dot is in the style and the map renders it there; null if not. */
+    fun dotDrawnAt(): LatLng? {
+        val map = map ?: return null
+        val shown = dot.takeIf { it.onMap }?.place ?: return null
+        val point = map.projection.toScreenLocation(LatLng(shown.lat, shown.lon))
+        val drawn = map.queryRenderedFeatures(point, PositionDot.DOT)
+        return if (drawn.isNotEmpty()) LatLng(shown.lat, shown.lon) else null
+    }
 
     /** How many contour lines the map shows at the moment; zero as well where the regions bring none. */
     fun contoursOnMap(): Int {

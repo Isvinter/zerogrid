@@ -20,6 +20,12 @@ object TestSupport {
         }
     }
 
+    /** Runs a shell command as the shell user and returns what it prints. */
+    fun shellOutput(command: String): String =
+        instrumentation.uiAutomation.executeShellCommand(command).use {
+            ParcelFileDescriptor.AutoCloseInputStream(it).use { stream -> stream.readBytes().decodeToString() }
+        }
+
     /** Polls [condition] until it holds; fails with [what] after [seconds]. No fixed sleeps. */
     fun waitFor(what: String, seconds: Int, condition: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + seconds * 1000L

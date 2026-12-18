@@ -7,6 +7,8 @@ import de.zeibig.zerogrid.core.CoreApp
 import de.zeibig.zerogrid.trail.core.CoreHost
 import de.zeibig.zerogrid.trail.core.ValhallaMobileEngine
 import de.zeibig.zerogrid.trail.core.describe
+import de.zeibig.zerogrid.trail.location.LocationService
+import de.zeibig.zerogrid.trail.location.SystemLocationSource
 import de.zeibig.zerogrid.trail.map.LookStore
 import de.zeibig.zerogrid.trail.map.MapLook
 import de.zeibig.zerogrid.trail.map.installMapNetwork
@@ -29,6 +31,8 @@ sealed interface StartState {
     class Ready(
         val host: CoreHost,
         val engine: ValhallaMobileEngine,
+        /** The one GPS of the process, on this core. */
+        val location: LocationService,
         val bounds: List<Double>?,
         val attribution: List<String>,
     ) : StartState
@@ -66,6 +70,9 @@ class TrailApp : Application() {
     // Built at the start, not here: loading the native libraries may fail, and the screen has to say so.
     private var engine: ValhallaMobileEngine? = null
 
+    /** The GPS of the phone; one for the process, whatever core it feeds. */
+    val locationSource: SystemLocationSource by lazy { SystemLocationSource(this) }
+
     /** The first call of a process starts; later ones, such as a recreated activity's, change nothing. */
     @Synchronized fun start(options: AppStart.Options) {
         if (started) return
@@ -78,7 +85,10 @@ class TrailApp : Application() {
      * may be open meanwhile.
      */
     @VisibleForTesting fun restartForTest(options: AppStart.Options) = runBlocking(Dispatchers.Default) {
-        (_state.value as? StartState.Ready)?.host?.core?.close()
+        (_state.value as? StartState.Ready)?.let {
+            it.location.close()
+            it.host.core.close()
+        }
         openCore = null
         _state.value = StartState.Starting
         started = true
@@ -91,7 +101,8 @@ class TrailApp : Application() {
             val engine = engine ?: ValhallaMobileEngine(this@TrailApp).also { engine = it }
             val host = AppStart.run(this@TrailApp, options, engine, Dispatchers.Main)
             val overview = host.core.overview()
-            StartState.Ready(host, engine, overview.bounds, overview.attribution)
+            val location = LocationService(host.core, locationSource, scope)
+            StartState.Ready(host, engine, location, overview.bounds, overview.attribution)
         }
         // MapLibre insists on the main thread.
         withContext(Dispatchers.Main) {

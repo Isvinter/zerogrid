@@ -11,6 +11,14 @@ class SheetModelTest {
         assertEquals(132, SheetLayout.COLLAPSED_HEIGHT)
     }
 
+    @Test fun theButtonRisesWithTheSheetUpToHalf() {
+        // 10 above the collapsed sheet, 10 above the half step, which the full one does not pass.
+        assertEquals(132 + 10, SheetLayout.bottomInset(SheetStep.COLLAPSED, 844, 0))
+        assertEquals(132 + 10 + 24, SheetLayout.bottomInset(SheetStep.COLLAPSED, 844, 24))
+        assertEquals(380 + 10, SheetLayout.bottomInset(SheetStep.HALF, 844, 0))
+        assertEquals(380 + 10 + 24, SheetLayout.bottomInset(SheetStep.FULL, 844, 24))
+    }
+
     @Test fun startsCollapsedOnTheMaps() {
         val sheet = SheetModel()
         assertEquals(SheetStep.COLLAPSED, sheet.step.value)

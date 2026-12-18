@@ -52,6 +52,31 @@ ANDROID_SERIAL="$serial" ./gradlew connectedDebugAndroidTest "$@"
 if adb -s "$serial" shell test -d /data/local/tmp/mini; then :; else
   adb -s "$serial" push "$root/fixtures/regions/mini" /data/local/tmp/ >/dev/null
 fi
-ANDROID_SERIAL="$serial" ./gradlew installDebug -q
+ANDROID_SERIAL="$serial" ./gradlew installDebug installDebugAndroidTest -q
 scripts/process-death-check.sh "$serial"
-adb -s "$serial" uninstall de.zeibig.zerogrid.trail.debug >/dev/null
+
+# LocationPermissionTest needs the app without the exact position, and taking a permission away
+# kills the app's process, which the instrumentation cannot survive. So the permission is taken
+# away here and the class runs on its own; each of its two tests runs in its own state and skips
+# in the other. A run counts when exactly one test ran (status 0) and none failed (-1, -2).
+pkg=de.zeibig.zerogrid.trail.debug
+permission_run() { # <test that must run>
+  local out
+  out="$(adb -s "$serial" shell am instrument -w -r -e class de.zeibig.zerogrid.trail.LocationPermissionTest \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner")"
+  if [ "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0' <<<"$out")" != 1 ] || grep -qE '^INSTRUMENTATION_STATUS_CODE: -[12]' <<<"$out" \
+    || ! grep -q "test=$1" <<<"$out"; then
+    echo "LocationPermissionTest: $1 did not pass" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "LocationPermissionTest: $1 passed"
+}
+adb -s "$serial" shell pm revoke "$pkg" android.permission.ACCESS_FINE_LOCATION
+adb -s "$serial" shell pm revoke "$pkg" android.permission.ACCESS_COARSE_LOCATION
+permission_run refusedPermissionSaysSoAndOffersTheSettings
+adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION
+permission_run approximatePermissionAsksForTheExactOne
+
+adb -s "$serial" uninstall "$pkg.test" >/dev/null
+adb -s "$serial" uninstall "$pkg" >/dev/null
