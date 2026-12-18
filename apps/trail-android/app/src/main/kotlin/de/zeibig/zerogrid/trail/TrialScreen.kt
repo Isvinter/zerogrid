@@ -195,9 +195,9 @@ fun TrialRow(onClick: () -> Unit) {
     SettingsRow("Geräteprüfung", "", onClick, Modifier.testTag("settings-trial"))
 }
 
-/** The page over the whole screen; shows when [TrialHook] says so. [onRegionsChanged] gets the new bounds after an install. */
+/** The page over the whole screen; shows when [TrialHook] says so. */
 @Composable
-fun TrialOverlay(start: StartState, firstRendered: StateFlow<Double?>?, onRegionsChanged: (List<Double>?) -> Unit) {
+fun TrialOverlay(start: StartState, firstRendered: StateFlow<Double?>?) {
     val open by TrialHook.open.collectAsState()
     if (!open) return
     val context = LocalContext.current
@@ -211,10 +211,8 @@ fun TrialOverlay(start: StartState, firstRendered: StateFlow<Double?>?, onRegion
         when (start) {
             is StartState.Ready -> withContext(Dispatchers.IO) {
                 trial.prepare(start.host, start.engine)
-                if (trial.installed) {
-                    val bounds = start.host.core.overview().bounds
-                    withContext(Dispatchers.Main) { onRegionsChanged(bounds) }
-                }
+                // The region came in behind the region manager's back; it reads again and the map follows.
+                if (trial.installed) start.regions.rescan()
                 trial.measureRoute()
             }
             is StartState.Failed -> state.core = "Kern: Fehler, ${start.message}"

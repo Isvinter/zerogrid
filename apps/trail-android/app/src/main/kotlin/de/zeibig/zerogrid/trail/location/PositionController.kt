@@ -130,6 +130,8 @@ class PositionController(
     fun permissionChanged() {
         service.permissionChanged()
         if (service.permission.value == LocationPermission.PRECISE) {
+            // A hint about the permission is out of date now; the one about a missing fix is not.
+            if (hint.value?.text.let { it == NO_PERMISSION_HINT || it == LocationService.APPROXIMATE_HINT }) hint.value = null
             if (centreWhenLocated && !_locating.value) begin()
         } else if (_locating.value) {
             // Taken away in the settings while shown.

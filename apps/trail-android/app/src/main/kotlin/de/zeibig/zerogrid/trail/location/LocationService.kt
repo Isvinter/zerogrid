@@ -71,11 +71,6 @@ class LocationService(
     private val _permission = MutableStateFlow(source.permission)
     val permission: StateFlow<LocationPermission> = _permission.asStateFlow()
 
-    private val _hint = MutableStateFlow<String?>(null)
-
-    /** Why the GPS does not run although somebody needs it, in German; null if nothing is wrong. */
-    val hint: StateFlow<String?> = _hint.asStateFlow()
-
     private val demands = mutableSetOf<LocationDemand>()
 
     /** The core may compute on a fix; that stays off the main thread, in the order the fixes came. */
@@ -119,7 +114,6 @@ class LocationService(
     }
 
     private fun update() {
-        _hint.value = if (demands.isNotEmpty() && _permission.value == LocationPermission.APPROXIMATE) APPROXIMATE_HINT else null
         if (demands.isNotEmpty() && mayLocate) {
             // A source the system refuses is not running; the next change tries again.
             if (!_running.value && source.start(LocationProfile.STANDARD)) _running.value = true

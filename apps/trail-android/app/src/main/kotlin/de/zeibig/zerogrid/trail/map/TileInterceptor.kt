@@ -74,7 +74,8 @@ class TileInterceptor(
         return try {
             val tile = tile(encodedPath)
             if (tile == null) Answer(204, NONE, ByteArray(0)) else Answer(200, tile.mime, tile.data)
-        } catch (error: CoreException) {
+        } catch (error: Exception) {
+            // Whatever the core's call throws must not kill the OkHttp thread, and with it the app.
             if (error is CoreException.Failed && error.code == "tile_path") Answer(400, NONE, ByteArray(0))
             else Answer(500, NONE, ByteArray(0))
         }

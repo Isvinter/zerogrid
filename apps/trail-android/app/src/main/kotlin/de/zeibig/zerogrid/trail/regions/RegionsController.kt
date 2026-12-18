@@ -64,16 +64,15 @@ class CoreRegions(private val core: CoreApp) : RegionCore {
 }
 
 /** How far a download is, in bytes; [total] is 0 until the core has said. */
-data class Download(val done: ULong = 0uL, val total: ULong = 0uL) {
-    val percent: Int get() = if (total > 0uL) minOf(done * 100uL / total, 100uL).toInt() else 0
-}
+data class Download(val done: ULong = 0uL, val total: ULong = 0uL)
 
 /**
  * The regions on the phone and those the desktop or the server offer, as the screen sees them.
  * The core compares the catalogs, keeps the states and does the work; this says which change the
  * user asked for and shows the outcome. One per process: a download goes on when the screen is
  * gone. It is also the [MapSources] of the page "Verbindungen". Every call into the core runs on
- * [io], never on the thread that asks.
+ * [io], never on the thread that asks; the one exception is stopping a download ([cancel],
+ * [cancelAll]), which only sets a flag in the core and must take effect at once.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RegionsController(
@@ -278,6 +277,17 @@ class RegionsController(
     /** Stops every download. */
     fun cancelAll() {
         for (id in _downloads.value.keys) cancel(id)
+    }
+
+    /**
+     * Reads the installed regions anew, for a region that came in behind this controller's back
+     * (the trial page of the first phone test). The engine lets go of their tiles and the map follows.
+     */
+    fun rescan() {
+        scope.launch(changes) {
+            runCatching { core.overview() }.onSuccess { overview -> overview.regions.forEach { letGo(it.id) } }
+            reload()
+        }
     }
 
     fun delete(id: String) = change(before = { letGo(id) }, work = { core.deleteRegion(id) }, after = { letGo(id) })

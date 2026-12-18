@@ -117,6 +117,16 @@ class TileInterceptorTest {
         getPath("fonts/%2E%2E/styles/topo-summer.json").use { assertEquals(0, it.body!!.bytes().size) }
     }
 
+    @Test fun anyFailureOfTheCoreIs500() {
+        val broken = TileInterceptor(tile = { throw IllegalStateException("boom") }, font = { null })
+        assertEquals(500, broken.answer("/basemap/1/2/3").status)
+        val client = OkHttpClient.Builder().addInterceptor(broken).build()
+        client.newCall(Request.Builder().url(TileInterceptor.BASE + "basemap/1/2/3").build()).execute().use {
+            assertEquals(500, it.code)
+        }
+        assertEquals(1, broken.failed.get())
+    }
+
     @Test fun otherHostsAreRefused() {
         get("http://example.org/x").use { response ->
             assertEquals(403, response.code)

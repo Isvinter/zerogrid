@@ -163,9 +163,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // Trial page: remove after the trial on the S23
                 val ready = start is StartState.Ready
-                TrialOverlay(start, if (ready) model.map.firstRenderedAfter else null) { bounds ->
-                    if (ready) model.map.reloadRegions(bounds)
-                }
+                TrialOverlay(start, if (ready) model.map.firstRenderedAfter else null)
             }
         }
     }

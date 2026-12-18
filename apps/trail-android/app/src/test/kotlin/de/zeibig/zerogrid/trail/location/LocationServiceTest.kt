@@ -123,12 +123,7 @@ class LocationServiceTest {
         service.require(LocationDemand.MAP)
         assertFalse(service.running.value)
         assertFalse(source.updating)
-        assertEquals(
-            "Trail braucht den genauen Standort – in den Einstellungen unter Standort „Genauer Standort“ einschalten.",
-            service.hint.value,
-        )
         service.release(LocationDemand.MAP)
-        assertNull("no demand, nothing to say", service.hint.value)
     }
 
     @Test fun withoutThePermissionNothingStarts() {
@@ -136,7 +131,6 @@ class LocationServiceTest {
         service.permissionChanged()
         service.require(LocationDemand.MAP)
         assertFalse(service.running.value)
-        assertNull(service.hint.value)
         service.release(LocationDemand.MAP)
         assertEquals(0, source.starts)
     }

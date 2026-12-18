@@ -185,6 +185,19 @@ class PositionControllerTest {
         )
     }
 
+    @Test fun hintGoesWhenThePermissionComesBackThroughTheSettings() = runTest {
+        source.permission_ = LocationPermission.NOT_ASKED
+        service.permissionChanged()
+        val position = controller()
+        position.askPermission = {}
+        position.toggle()
+        position.permissionAnswered()
+        assertTrue(position.hint.value!!.canOpenSettings)
+        source.permission_ = LocationPermission.PRECISE
+        position.permissionChanged()
+        assertNull(position.hint.value)
+    }
+
     @Test fun backFromTheScreenWhileTheDialogIsOpenSaysNothing() = runTest {
         source.permission_ = LocationPermission.NOT_ASKED
         service.permissionChanged()

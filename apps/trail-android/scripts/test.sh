@@ -65,8 +65,21 @@ serve() { # <port> <seed> [extra share-serve arguments...]
 serve 8766 mini
 serve 8767 mini-contours --throttle 50
 
-adb -s "$serial" wait-for-device
-until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+# Waits at most five minutes for the boot, and says so if the emulator started here has died meanwhile.
+timeout 300 adb -s "$serial" wait-for-device || { echo "no emulator came up within five minutes" >&2; exit 1; }
+boot_waited=0
+until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+  if [ -n "$started_pid" ] && ! kill -0 "$started_pid" 2>/dev/null; then
+    echo "the emulator stopped while it was starting; see ${TMPDIR:-/tmp}/trail-emulator.log" >&2
+    exit 1
+  fi
+  boot_waited=$((boot_waited + 1))
+  if [ "$boot_waited" -gt 150 ]; then
+    echo "the emulator did not finish booting within five minutes" >&2
+    exit 1
+  fi
+  sleep 2
+done
 
 # The tests that need real routing data skip when the package is not on the emulator.
 if [ -f "$package_dir/routing.tar" ]; then

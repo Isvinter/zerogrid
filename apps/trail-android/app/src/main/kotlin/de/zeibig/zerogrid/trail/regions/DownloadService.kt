@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import de.zeibig.zerogrid.trail.MainActivity
@@ -33,6 +34,14 @@ import kotlinx.coroutines.launch
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watching = false
+    private val wake by lazy {
+        val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZeroGridTrail:download")
+            .apply { setReferenceCounted(false) }
+        DownloadWake(object : WakeHold {
+            override fun acquire(timeoutMs: Long) = lock.acquire(timeoutMs)
+            override fun release() { if (lock.isHeld) lock.release() }
+        })
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,7 +76,10 @@ class DownloadService : Service() {
     @OptIn(FlowPreview::class)
     private fun watch(regions: RegionsController) {
         scope.launch {
-            regions.downloads.collect { if (it.isEmpty()) stop() }
+            regions.downloads.collect {
+                wake.downloadsChanged(it)
+                if (it.isEmpty()) stop()
+            }
         }
         // At most one change a second.
         scope.launch {
@@ -80,6 +92,7 @@ class DownloadService : Service() {
         val regions = (application as TrailApp).regions()
         regions?.cancelAll()
         regions?.error?.value = RegionTexts.STOPPED_BY_ANDROID
+        wake.stop()
         stop()
     }
 
@@ -90,6 +103,7 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        wake.stop()
         super.onDestroy()
     }
 

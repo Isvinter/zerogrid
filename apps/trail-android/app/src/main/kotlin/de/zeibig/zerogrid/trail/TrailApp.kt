@@ -14,7 +14,6 @@ import de.zeibig.zerogrid.trail.map.MapLook
 import de.zeibig.zerogrid.trail.map.installMapNetwork
 import de.zeibig.zerogrid.trail.regions.CoreRegions
 import de.zeibig.zerogrid.trail.regions.RegionsController
-import de.zeibig.zerogrid.trail.settings.MapSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,10 +36,7 @@ sealed interface StartState {
         val location: LocationService,
         /** The regions and their downloads; one for the process, so that a download outlives the screen. */
         val regions: RegionsController,
-    ) : StartState {
-        /** Where the maps come from. */
-        val sources: MapSources get() = regions
-    }
+    ) : StartState
 
     /** [message] is German and carries the reason. */
     class Failed(val message: String) : StartState

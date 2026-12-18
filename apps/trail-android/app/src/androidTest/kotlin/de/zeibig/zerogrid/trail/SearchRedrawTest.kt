@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import java.io.File
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -52,7 +53,7 @@ class SearchRedrawTest {
             TestSupport.waitFor("the first row of the list on the screen", 30) { node("search-hit-0") != null }
             var results = false
             scenario.onActivity { results = it.search.results.value?.hits?.isNotEmpty() == true }
-            assert(results)
+            assertTrue("the search shows no results", results)
         }
     }
 }
