@@ -1,6 +1,5 @@
 package de.zeibig.zerogrid.trail.sheet
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,7 +77,6 @@ fun TrailSheet(
     val density = LocalDensity.current
     val navigationBar = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
     val statusBar = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
-    BackHandler(enabled = step != SheetStep.COLLAPSED) { sheet.back() }
     BoxWithConstraints(modifier.fillMaxSize()) {
         // A height detent does not count the bar at the bottom, so every step stands that much higher.
         val heights = mapOf(

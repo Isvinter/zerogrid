@@ -82,11 +82,16 @@ class SheetModel {
         _step.value = SheetStep.COLLAPSED
     }
 
+    /** What comes before the sheet in the back gesture (the search); true if it took it. */
+    var beforeBack: (() -> Boolean)? = null
+
     /**
-     * The back gesture: a page of the options goes back to the overview, an open sheet goes down.
-     * False at the lowest step: the system closes the app.
+     * The back gesture, the one place for all of it: first the search (card, list, field), then a
+     * page of the options goes back to the overview, an open sheet goes down.
+     * False at the lowest step with nothing open: the system closes the app.
      */
     fun back(): Boolean {
+        if (beforeBack?.invoke() == true) return true
         if (_step.value == SheetStep.FULL && _tab.value == SheetTab.SETTINGS && _settingsPath.value.isNotEmpty()) {
             _settingsPath.value = _settingsPath.value.dropLast(1)
             return true

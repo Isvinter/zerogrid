@@ -1,5 +1,6 @@
 package de.zeibig.zerogrid.trail.map
 
+import android.graphics.PointF
 import android.graphics.RectF
 import android.os.SystemClock
 import androidx.compose.ui.graphics.toArgb
@@ -8,6 +9,7 @@ import de.zeibig.zerogrid.trail.design.ZG
 import de.zeibig.zerogrid.trail.location.Location
 import de.zeibig.zerogrid.trail.location.PositionDot
 import de.zeibig.zerogrid.trail.location.PositionMap
+import de.zeibig.zerogrid.trail.search.SearchOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,12 +83,21 @@ class MapController(
     /** The user moved the map by hand. */
     var onUserMove: (() -> Unit)? = null
 
+    /** The map was tapped, and no search dot was under the finger. */
+    var onMapTap: (() -> Unit)? = null
+
+    /** A search dot was tapped; its index. */
+    var onDotTap: ((Int) -> Unit)? = null
+
     /** West, south, east, north of the active regions; null if there is none. */
     var bounds: List<Double>? = bounds
         private set
 
     /** The own position; it puts itself into every style that is loaded. */
     val dot = PositionDot(density) { (if (look.dark.value) ZG.dark else ZG.light).accent.toArgb() }
+
+    /** The search hits; they put themselves into every style that is loaded. */
+    val search = SearchOverlay(density) { MapCamera.start(bounds).let { (lat, lon) -> de.zeibig.zerogrid.core.LatLon(lat, lon) } }
 
     private var map: MapLibreMap? = null
     private var view: MapView? = null
@@ -127,8 +138,21 @@ class MapController(
         attributionLeft = null
         attachedAt = SystemClock.elapsedRealtime()
         map.setMaxZoomPreference(MapCamera.MAX_ZOOM)
+        search.attach(map, view)
         map.addOnCameraMoveStartedListener { reason ->
-            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) onUserMove?.invoke()
+            val byGesture = reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE
+            if (byGesture) onUserMove?.invoke()
+            search.cameraMoveStarted(byGesture)
+        }
+        map.addOnMapClickListener { place ->
+            val dot = search.dotAt(map.projection.toScreenLocation(place).let { PointF(it.x, it.y) })
+            if (dot != null) {
+                onDotTap?.invoke(dot)
+                true
+            } else {
+                onMapTap?.invoke()
+                false
+            }
         }
         // The styles ask for the pictograms by name; the first request draws and adds them.
         view.addOnStyleImageMissingListener { name ->
@@ -159,6 +183,7 @@ class MapController(
         view = null
         style = null
         dot.detach()
+        search.detach()
         loadTicket++
     }
 
@@ -195,6 +220,7 @@ class MapController(
         ornamentTop = top
         ornamentBottom = bottom
         ornamentSide = side
+        search.fitBottomDp = bottom / density.toDouble() + 50
         applyOrnaments()
     }
 
@@ -248,10 +274,12 @@ class MapController(
                 if (ticket != loadTicket || map !== this@MapController.map) return@launch
                 // setStyle clears the old style at once; the dot must not touch it until the new one is in.
                 dot.detach()
+                search.detachStyle()
                 map.setStyle(Style.Builder().fromJson(json)) { loaded ->
                     if (ticket != loadTicket) return@setStyle
                     style = loaded
                     dot.attach(loaded)
+                    search.attachStyle(loaded)
                     styleLoads++
                     look.apply(StyleLayers(loaded))
                 }

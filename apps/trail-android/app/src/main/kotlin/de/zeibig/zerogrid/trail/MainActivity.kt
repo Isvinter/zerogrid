@@ -40,6 +40,8 @@ import de.zeibig.zerogrid.trail.location.SystemHeading
 import de.zeibig.zerogrid.trail.map.MapController
 import de.zeibig.zerogrid.trail.map.MapScreen
 import de.zeibig.zerogrid.trail.map.MapStyle
+import de.zeibig.zerogrid.trail.search.SearchBackend
+import de.zeibig.zerogrid.trail.search.SearchController
 import de.zeibig.zerogrid.trail.sheet.SheetModel
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
@@ -64,7 +66,15 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
         scope = viewModelScope,
     )
 
+    /** The search with its own thread for the core; its dots and camera moves go through the map's overlay. */
+    val search = SearchController(SearchBackend.of(ready.host.core), map.search, viewModelScope)
+
     init {
+        // A move of the map that is not the search's own ends the area searched; a dot is a hit.
+        map.search.onOtherMove = { search.mapMoved() }
+        map.onDotTap = search::tappedDot
+        // The back gesture asks the search first, then the sheet.
+        sheet.beforeBack = search::backGesture
         // What the regions screen installs, deletes or hides reaches the map here.
         viewModelScope.launch { ready.regions.reloads.collect { map.reloadRegions(it) } }
     }
@@ -72,6 +82,7 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
     override fun onCleared() {
         // The screen is gone for good: no demand and no compass stay behind.
         position.setMapVisible(false)
+        search.release()
     }
 }
 
@@ -101,6 +112,7 @@ class MainActivity : ComponentActivity() {
     @VisibleForTesting val sheet get() = model.sheet
     @VisibleForTesting val controller get() = model.map
     @VisibleForTesting val position get() = model.position
+    @VisibleForTesting val search get() = model.search
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,6 +144,7 @@ class MainActivity : ComponentActivity() {
                         sheet = model.sheet,
                         map = model.map,
                         position = model.position,
+                        search = model.search,
                         canAskAgain = { shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) },
                         askPermission = {
                             locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))

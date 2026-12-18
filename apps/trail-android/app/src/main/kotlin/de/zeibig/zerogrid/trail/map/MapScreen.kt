@@ -20,7 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,6 +51,8 @@ import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZG
 import de.zeibig.zerogrid.trail.design.panelBackground
 import de.zeibig.zerogrid.trail.regions.RegionsController
+import de.zeibig.zerogrid.trail.search.SearchBar
+import de.zeibig.zerogrid.trail.search.SearchController
 import de.zeibig.zerogrid.trail.sheet.SheetLayout
 import de.zeibig.zerogrid.trail.sheet.SheetModel
 import de.zeibig.zerogrid.trail.sheet.SheetStep
@@ -54,6 +61,9 @@ import de.zeibig.zerogrid.trail.sheet.TrailSheet
 import androidx.compose.foundation.shape.RoundedCornerShape
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
+
+/** The height of the closed search panel in dp: the field and the panel's padding. */
+private const val SEARCH_FIELD_HEIGHT = 64
 
 /**
  * The main screen: the map under the system bars, the sheet over its lower part. [savedState]
@@ -64,6 +74,7 @@ fun MapScreen(
     sheet: SheetModel,
     map: MapController,
     position: PositionController,
+    search: SearchController,
     askPermission: () -> Unit,
     canAskAgain: () -> Boolean,
     attribution: List<String>,
@@ -84,6 +95,21 @@ fun MapScreen(
     val accuracy by position.accuracy.collectAsState()
     val hint by position.hint.collectAsState()
     val context = LocalContext.current
+    val searchOpen by search.open.collectAsState()
+    val searchResults by search.results.collectAsState()
+    val searchSelected by search.selected.collectAsState()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // The back gesture of the search and the sheet is one: SheetModel.back asks the search first.
+    BackHandler(enabled = searchOpen || searchResults != null || searchSelected != null || step != SheetStep.COLLAPSED) { sheet.back() }
+    // A tap on the map puts the keyboard away.
+    DisposableEffect(map, focus, keyboard) {
+        map.onMapTap = {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+        onDispose { map.onMapTap = null }
+    }
     // The dot, the compass and the GPS of the map belong to the time the screen is on.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, position) {
@@ -109,7 +135,8 @@ fun MapScreen(
     LaunchedEffect(statusBar, navigationBar, density) {
         with(density) {
             map.setOrnamentInsets(
-                top = statusBar + 8.dp.roundToPx(),
+                // The compass stands below the search field, which fills the top.
+                top = statusBar + 12.dp.roundToPx() + SEARCH_FIELD_HEIGHT.dp.roundToPx() + 8.dp.roundToPx(),
                 bottom = navigationBar + SheetLayout.COLLAPSED_HEIGHT.dp.roundToPx() + 8.dp.roundToPx(),
                 side = 8.dp.roundToPx(),
             )
@@ -138,9 +165,11 @@ fun MapScreen(
                 .background(Brush.verticalGradient(listOf(scrim.copy(alpha = 0.6f), scrim.copy(alpha = 0f)))),
         )
         Column(
-            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp),
+            // The keyboard does not cover the list and the card; the sheet below stays where it is.
+            Modifier.align(Alignment.TopCenter).statusBarsPadding().imePadding().padding(12.dp).widthIn(max = 480.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            SearchBar(search)
             message?.let { text ->
                 Text(
                     text,

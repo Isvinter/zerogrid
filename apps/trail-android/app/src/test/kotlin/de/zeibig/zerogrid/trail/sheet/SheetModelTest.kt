@@ -85,4 +85,16 @@ class SheetModelTest {
         assertTrue(sheet.back())
         assertEquals(SheetStep.COLLAPSED, sheet.step.value)
     }
+
+    @Test fun theSearchTakesTheBackGestureBeforeTheSheet() {
+        val sheet = SheetModel()
+        var open = true
+        sheet.beforeBack = { open.also { open = false } }
+        sheet.open(SheetTab.MAPS)
+        assertTrue(sheet.back())
+        assertEquals("the sheet stays while the search takes it", SheetStep.FULL, sheet.step.value)
+        assertTrue(sheet.back())
+        assertEquals(SheetStep.COLLAPSED, sheet.step.value)
+        assertFalse(sheet.back())
+    }
 }
