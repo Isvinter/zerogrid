@@ -50,6 +50,22 @@ const SkyLogic = (() => {
   // One decimal with a comma, a plus sign and a real minus sign.
   const signedComma = (value) => (value < 0 ? "−" : "+") + comma(Math.abs(value), 1);
 
+  /** The label of a thermal point on the map, for example "+1,8". */
+  const thermalLabel = (meanClimbMps) => signedComma(meanClimbMps);
+
+  /**
+   * A key of the thermal points that only changes when something visible does: the count
+   * and per point the position to about 10 m (4 decimals of a degree), the climb to one
+   * decimal and the age to 10 s. The points move a little with every status while there
+   * is wind; the map is only set again when this key changes.
+   */
+  function thermalPointsKey(points) {
+    if (!points || points.length === 0) return "0";
+    const parts = points.map((p) =>
+      [p.latitudeDeg.toFixed(4), p.longitudeDeg.toFixed(4), p.meanClimbMps.toFixed(1), Math.round(p.ageS / 10)].join(","));
+    return `${points.length}|${parts.join(";")}`;
+  }
+
   /** The bearing from the glider's fix to a point, as seen along its course; null without a course. */
   function arrowToward(fix, latitudeDeg, longitudeDeg) {
     if (!fix || !Number.isFinite(fix.courseDeg)) return null;
@@ -418,7 +434,7 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
-  return { bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, circlePicture, smoothRadius, rowValues, resetPage, sendView,
+  return { thermalLabel, thermalPointsKey, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
   };

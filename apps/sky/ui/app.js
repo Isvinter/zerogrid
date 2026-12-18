@@ -161,6 +161,7 @@ function render(status) {
   lastLanding = status?.landing ?? null;
   lastCourseFix = fix ?? null;
   renderThermal(status?.thermal ?? null);
+  renderThermalPoints(status?.thermal?.thermals ?? []);
   showAssist();
 
   renderRecording(status?.recording ?? null, status?.flight ?? null);
@@ -278,6 +279,16 @@ function circleMarkup(picture) {
 }
 
 /** The thermal assistant of a status (`status.thermal`): shows or hides the circle picture. */
+let thermalPointsKey = ""; // what the map shows, see SkyLogic.thermalPointsKey
+
+/** Sets the thermal points of the flight on the map, but only when something visible changed. */
+function renderThermalPoints(points) {
+  const key = SkyLogic.thermalPointsKey(points);
+  if (key === thermalPointsKey) return;
+  thermalPointsKey = key;
+  FlightMap.setThermals(points);
+}
+
 function renderThermal(thermal) {
   lastThermal = thermal ?? null;
   const view = lastThermal?.view ?? null;

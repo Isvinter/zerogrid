@@ -292,3 +292,20 @@ test("the overview row and the defaults of the assistant page", () => {
     assert.deepEqual([reset.assistantEnabled, reset.circleViewHoldS, reset.thermalReturnMin], [false, 60, 10]);
   }
 });
+
+test("thermal label: comma, sign, real minus", () => {
+  assert.equal(L.thermalLabel(1.84), "+1,8");
+  assert.equal(L.thermalLabel(0.5), "+0,5");
+  assert.equal(L.thermalLabel(-0.26), "−0,3");
+});
+
+test("thermal points key: stable below the rounding, changes above it, empty equals null", () => {
+  const p = { latitudeDeg: 47.12341, longitudeDeg: 11.56781, meanClimbMps: 1.84, ageS: 61 };
+  const key = L.thermalPointsKey([p]);
+  assert.equal(L.thermalPointsKey([{ ...p, latitudeDeg: 47.12343, ageS: 63, meanClimbMps: 1.83 }]), key);
+  assert.notEqual(L.thermalPointsKey([{ ...p, latitudeDeg: 47.1236 }]), key);
+  assert.notEqual(L.thermalPointsKey([{ ...p, meanClimbMps: 1.9 }]), key);
+  assert.notEqual(L.thermalPointsKey([{ ...p, ageS: 75 }]), key);
+  assert.notEqual(L.thermalPointsKey([p, p]), key);
+  assert.equal(L.thermalPointsKey([]), L.thermalPointsKey(null));
+});
