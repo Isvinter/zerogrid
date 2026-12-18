@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use flight_core::geo;
 use flight_core::hotspots::Hotspot;
@@ -41,6 +41,9 @@ const ERROR_PAUSE: Duration = Duration::from_secs(10 * 60);
 /// Two points closer than this in latitude and longitude (degrees, about 1 cm) are the
 /// same point, even if they arrive in two rectangles.
 const SAME_POINT_DEG: f64 = 1e-7;
+/// No rectangle around a position closer to a pole than this (degrees latitude): there the
+/// east-west extent of ±30 km grows without bound (it divides by the cosine of the latitude).
+const MAX_AROUND_LATITUDE_DEG: f64 = 89.0;
 
 /// A rectangle in degrees. Does not handle sections across the 180° meridian.
 // `Serialize`/`Deserialize`: serde can turn it into JSON and back (for the stock file).
@@ -80,13 +83,17 @@ impl Bounds {
             && (self.west..=self.east).contains(&point.longitude_deg)
     }
 
-    /// Finite and not empty; anything else is never requested.
+    /// Finite, inside ±90° / ±180° and not empty; anything else is never requested,
+    /// stored or written (serde_json would write NaN as `null`, and the file would no
+    /// longer load).
     fn is_valid(&self) -> bool {
-        [self.south, self.west, self.north, self.east]
-            .iter()
-            .all(|value| value.is_finite())
+        // NaN fails every comparison, so these checks also reject NaN.
+        -90.0 <= self.south
             && self.south < self.north
+            && self.north <= 90.0
+            && -180.0 <= self.west
             && self.west < self.east
+            && self.east <= 180.0
     }
 }
 
@@ -130,14 +137,19 @@ fn parse_feature(feature: &serde_json::Value) -> Option<Hotspot> {
     let longitude_deg = coordinates.first()?.as_f64()?;
     let latitude_deg = coordinates.get(1)?.as_f64()?;
     let probability = feature.get("properties")?.get("probability")?.as_f64()?;
-    let valid = (-90.0..=90.0).contains(&latitude_deg)
-        && (-180.0..=180.0).contains(&longitude_deg)
-        && (0.0..=1.0).contains(&probability);
-    valid.then_some(Hotspot {
+    Some(Hotspot {
         latitude_deg,
         longitude_deg,
         probability,
     })
+    .filter(is_valid_point)
+}
+
+/// Inside ±90° / ±180° with a probability in 0..=1 (`contains` is false for NaN).
+fn is_valid_point(point: &Hotspot) -> bool {
+    (-90.0..=90.0).contains(&point.latitude_deg)
+        && (-180.0..=180.0).contains(&point.longitude_deg)
+        && (0.0..=1.0).contains(&point.probability)
 }
 
 /// What must hold before any request.
@@ -182,11 +194,22 @@ pub struct HotspotStore {
     state: Mutex<State>,
     /// Calls of `fetch.get`.
     requests: AtomicU64,
+    /// How long a request took, given when it started. `Instant::elapsed` in the app; tests
+    /// put in a fixed duration instead of sleeping. `dyn Fn`: any function or closure.
+    elapsed_since: Box<dyn Fn(Instant) -> Duration + Send + Sync>,
 }
 
 impl HotspotStore {
     /// A store on `dir`; loads what is stored there.
     pub fn new(dir: PathBuf, fetch: Box<dyn Fetch>) -> Self {
+        Self::with_stopwatch(dir, fetch, Box::new(|started| started.elapsed()))
+    }
+
+    fn with_stopwatch(
+        dir: PathBuf,
+        fetch: Box<dyn Fetch>,
+        elapsed_since: Box<dyn Fn(Instant) -> Duration + Send + Sync>,
+    ) -> Self {
         let state = State {
             layers: load_layers(&dir),
             ..State::default()
@@ -196,6 +219,7 @@ impl HotspotStore {
             fetch,
             state: Mutex::new(state),
             requests: AtomicU64::new(0),
+            elapsed_since,
         }
     }
 
@@ -211,17 +235,22 @@ impl HotspotStore {
         let bounds = Bounds::around(latitude_deg, longitude_deg, AROUND_HALF_SIDE_M);
         let center = [latitude_deg, longitude_deg];
         let now_s = unix_s(now);
+        // Never for a broken position (NaN, infinite) or one near a pole.
+        let usable = latitude_deg.abs() <= MAX_AROUND_LATITUDE_DEG
+            && longitude_deg.is_finite()
+            && bounds.is_valid();
         // Needed unless a fresh rectangle around a position less than 10 km away exists.
         let needed = |layer: Option<&Layer>| {
-            !layer.is_some_and(|layer| {
-                layer.rects.iter().any(|rect| {
-                    rect.is_fresh(now_s)
-                        && rect.center.is_some_and(|[lat, lon]| {
-                            geo::distance_m(lat, lon, latitude_deg, longitude_deg)
-                                <= REFETCH_DISTANCE_M
-                        })
+            usable
+                && !layer.is_some_and(|layer| {
+                    layer.rects.iter().any(|rect| {
+                        rect.is_fresh(now_s)
+                            && rect.center.is_some_and(|[lat, lon]| {
+                                geo::distance_m(lat, lon, latitude_deg, longitude_deg)
+                                    <= REFETCH_DISTANCE_M
+                            })
+                    })
                 })
-            })
         };
         self.request(key, bounds, Some(center), gate, now, needed)
     }
@@ -345,6 +374,7 @@ impl HotspotStore {
         // The guard clears `busy` when it goes out of scope, also on a panic.
         let _busy = Busy(&self.state);
         self.requests.fetch_add(1, Ordering::Relaxed);
+        let started = Instant::now();
         let answer = self
             .fetch
             .get(&hotspots_url(key, &bounds))
@@ -354,15 +384,15 @@ impl HotspotStore {
         let points = match answer {
             Ok(points) => points,
             Err(error) => {
-                // Counted from the start of the request (the time passed in); the
-                // request itself takes at most a few seconds.
+                // Counted from when the error arrived, not from the request start (a
+                // timeout alone takes up to 8 s), as the tile cache does.
                 let pause = match error {
                     FetchError::Offline => OFFLINE_PAUSE,
                     // `Other` (also an unreadable answer) is treated like an HTTP error,
                     // so a broken answer is not asked for again every 2 s.
                     FetchError::Http(_) | FetchError::Other(_) => ERROR_PAUSE,
                 };
-                state.pause_until = Some(now + pause);
+                state.pause_until = Some(now + (self.elapsed_since)(started) + pause);
                 return Outcome::Failed(error);
             }
         };
@@ -417,9 +447,32 @@ impl Layer {
     /// Stores a fetched rectangle with its points (also when there are none, so it counts
     /// as fetched). Returns how many points were new; a known point takes the newer
     /// probability.
+    /// A rectangle with a broken value is not stored at all (nor its points).
     fn add(&mut self, rect: Rect, points: Vec<Hotspot>) -> usize {
-        // Older rectangles inside the new one say nothing more; drop them.
-        self.rects.retain(|old| !rect.bounds.contains(&old.bounds));
+        if !rect.is_valid() {
+            return 0;
+        }
+        let now_s = rect.fetched_unix_s;
+        // The newest rectangle around a position stays even when stale, so `info` can
+        // still say when the surroundings were fetched last (unless the new one is such).
+        let last_around = self
+            .rects
+            .iter()
+            .filter(|old| old.center.is_some())
+            .map(|old| old.fetched_unix_s)
+            .max()
+            .filter(|_| rect.center.is_none());
+        self.rects.retain(|old| {
+            let stale = !old.is_fresh(now_s);
+            let keep_as_last_around =
+                old.center.is_some() && Some(old.fetched_unix_s) == last_around;
+            // Only a rectangle of the same kind replaces one inside it: a large viewed
+            // section must not remove the rectangle around the position, or the next
+            // `fetch_around` there would ask again.
+            let same_kind = old.center.is_some() == rect.center.is_some();
+            let replaced = same_kind && rect.bounds.contains(&old.bounds);
+            !(replaced || (stale && !keep_as_last_around))
+        });
         self.rects.push(rect);
         let mut all: Vec<Hotspot> = self.points.as_ref().clone();
         let mut new_points = 0;
@@ -457,6 +510,13 @@ struct Rect {
 }
 
 impl Rect {
+    fn is_valid(&self) -> bool {
+        self.bounds.is_valid()
+            && self.center.is_none_or(|[lat, lon]| {
+                (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
+            })
+    }
+
     fn is_fresh(&self, now_s: i64) -> bool {
         now_s - self.fetched_unix_s < FRESH_FOR_S
     }
@@ -510,10 +570,12 @@ fn load_layers(dir: &Path) -> HashMap<String, Layer> {
                 longitude_deg,
                 probability,
             })
+            .filter(is_valid_point)
             .collect();
         sort_strongest_first(&mut points);
         let layer = Layer {
-            rects: file.rects,
+            // A rectangle with a value out of range (edited by hand?) is skipped alone.
+            rects: file.rects.into_iter().filter(Rect::is_valid).collect(),
             points: Arc::new(points),
         };
         layers.insert(name.to_string(), layer);
@@ -631,7 +693,12 @@ mod tests {
     fn store(name: &str, reply: Result<Vec<u8>, FetchError>) -> (HotspotStore, Arc<Fake>, PathBuf) {
         let dir = temp_dir(name);
         let fake = Fake::new(reply);
-        let store = HotspotStore::new(dir.clone(), Box::new(fake.clone()));
+        // Requests take no time by the stopwatch, so pauses end exactly on the second.
+        let store = HotspotStore::with_stopwatch(
+            dir.clone(),
+            Box::new(fake.clone()),
+            Box::new(|_| Duration::ZERO),
+        );
         (store, fake, dir)
     }
 
@@ -1156,5 +1223,227 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(100));
         assert_eq!(running.join().unwrap(), Outcome::Fetched { new_points: 3 });
         assert_eq!(fake.calls(), 1);
+    }
+
+    fn rects(s: &HotspotStore, k: LayerKey) -> Vec<Rect> {
+        lock(&s.state)
+            .layers
+            .get(&k.as_string())
+            .map(|layer| layer.rects.clone())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_large_view_keeps_the_rectangle_around_the_position() {
+        let (s, fake, _dir) = store("largekeeps", Ok(three_points()));
+        let k = key("jul_10");
+        s.fetch_around(k, LAT, LON, OPEN, t0());
+        let fetched = s.info().position_fetched_unix_s;
+        // At zoom 9 a phone shows about 80 × 120 km: more than the ±30 km around.
+        let large = Bounds {
+            south: 46.0,
+            west: 7.0,
+            north: 47.5,
+            east: 9.0,
+        };
+        assert!(large.contains(&Bounds::around(LAT, LON, AROUND_HALF_SIDE_M)));
+        assert!(matches!(
+            s.fetch_view(k, &large, 9.0, OPEN, after(10)),
+            Outcome::Fetched { .. }
+        ));
+        assert_eq!(s.info().position_fetched_unix_s, fetched);
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(20)),
+            Outcome::NotNeeded
+        );
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[test]
+    fn no_request_for_a_broken_or_polar_position() {
+        let (s, fake, _dir) = store("badposition", Ok(three_points()));
+        let k = key("jul_10");
+        let positions = [
+            (f64::NAN, LON),
+            (LAT, f64::NAN),
+            (f64::INFINITY, LON),
+            (LAT, f64::NEG_INFINITY),
+            (89.99, LON),
+            (-89.99, LON),
+            // ±30 km would reach over the 180° meridian.
+            (LAT, 179.9),
+        ];
+        for (i, (lat, lon)) in positions.into_iter().enumerate() {
+            assert_eq!(
+                s.fetch_around(k, lat, lon, OPEN, after(10 * i as u64)),
+                Outcome::NotNeeded,
+                "{lat} {lon}"
+            );
+        }
+        let broken_view = Bounds {
+            south: f64::NAN,
+            ..small_view()
+        };
+        assert_eq!(
+            s.fetch_view(k, &broken_view, 12.0, OPEN, after(100)),
+            Outcome::NotNeeded
+        );
+        assert_eq!(fake.calls(), 0);
+    }
+
+    #[test]
+    fn a_rectangle_with_a_broken_value_is_never_stored() {
+        let mut layer = Layer::default();
+        let point = Hotspot {
+            latitude_deg: LAT,
+            longitude_deg: LON,
+            probability: 0.3,
+        };
+        let broken = [
+            Rect {
+                bounds: Bounds {
+                    south: f64::NAN,
+                    ..small_view()
+                },
+                fetched_unix_s: 0,
+                center: None,
+            },
+            Rect {
+                bounds: Bounds {
+                    east: 200.0,
+                    ..small_view()
+                },
+                fetched_unix_s: 0,
+                center: None,
+            },
+            Rect {
+                bounds: small_view(),
+                fetched_unix_s: 0,
+                center: Some([f64::INFINITY, LON]),
+            },
+        ];
+        for rect in broken {
+            assert_eq!(layer.add(rect, vec![point]), 0);
+        }
+        assert!(layer.rects.is_empty());
+        assert!(layer.points.is_empty());
+
+        // From a file: the broken rectangle and point are skipped, the good ones stay.
+        let dir = temp_dir("brokenrect");
+        std::fs::write(
+            dir.join("jul_10.json"),
+            br#"{"rects":[
+                {"bounds":{"south":-100.0,"west":7.0,"north":46.0,"east":8.0},"fetchedUnixS":1800000000,"center":null},
+                {"bounds":{"south":46.0,"west":7.0,"north":47.0,"east":8.0},"fetchedUnixS":1800000000,"center":null}
+            ],"points":[[46.7,7.9,0.3],[95.0,7.9,0.3],[46.6,7.8,1.5]]}"#,
+        )
+        .unwrap();
+        let fake = Fake::new(Ok(three_points()));
+        let s = HotspotStore::new(dir, Box::new(fake));
+        assert_eq!(rects(&s, key("jul_10")).len(), 1);
+        assert_eq!(s.points(key("jul_10")).len(), 1);
+    }
+
+    /// A store whose requests take `took` (by the stopwatch, without sleeping).
+    fn timed_store(
+        name: &str,
+        reply: Result<Vec<u8>, FetchError>,
+        took: Duration,
+    ) -> (HotspotStore, Arc<Fake>) {
+        let fake = Fake::new(reply);
+        let s = HotspotStore::with_stopwatch(
+            temp_dir(name),
+            Box::new(fake.clone()),
+            Box::new(move |_| took),
+        );
+        (s, fake)
+    }
+
+    #[test]
+    fn the_pause_counts_from_the_answer() {
+        let k = key("jul_10");
+        // A timeout after 8 s: the 30 s pause ends 38 s after the request began.
+        let (s, fake) = timed_store(
+            "pauseoffline",
+            Err(FetchError::Offline),
+            Duration::from_secs(8),
+        );
+        s.fetch_around(k, LAT, LON, OPEN, t0());
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(37)),
+            Outcome::Waiting
+        );
+        fake.set_reply(Ok(three_points()));
+        assert!(matches!(
+            s.fetch_around(k, LAT, LON, OPEN, after(38)),
+            Outcome::Fetched { .. }
+        ));
+        assert_eq!(fake.calls(), 2);
+
+        let (s, fake) = timed_store(
+            "pausehttp",
+            Err(FetchError::Http(503)),
+            Duration::from_secs(5),
+        );
+        s.fetch_around(k, LAT, LON, OPEN, t0());
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(604)),
+            Outcome::Waiting
+        );
+        fake.set_reply(Ok(three_points()));
+        assert!(matches!(
+            s.fetch_around(k, LAT, LON, OPEN, after(605)),
+            Outcome::Fetched { .. }
+        ));
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[test]
+    fn stale_rectangles_go_but_their_points_stay() {
+        let (s, fake, dir) = store("prune", Ok(three_points()));
+        let k = key("jul_10");
+        s.fetch_around(k, LAT, LON, OPEN, t0());
+        fake.set_reply(Ok(answer(&[(45.05, 6.1, 0.25)])));
+        let elsewhere = Bounds {
+            south: 45.0,
+            west: 6.0,
+            north: 45.1,
+            east: 6.2,
+        };
+        s.fetch_view(k, &elsewhere, 10.0, OPEN, after(10));
+        assert_eq!(rects(&s, k).len(), 2);
+
+        // 40 days later a view somewhere else: the old view goes; the old rectangle
+        // around the position stays as the newest one around a position.
+        fake.set_reply(Ok(answer(&[(44.05, 5.1, 0.6)])));
+        let third = Bounds {
+            south: 44.0,
+            west: 5.0,
+            north: 44.1,
+            east: 5.2,
+        };
+        let later = after(40 * DAY);
+        s.fetch_view(k, &third, 10.0, OPEN, later);
+        let kept = rects(&s, k);
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().any(|rect| rect.center.is_some()));
+        assert!(kept.iter().all(|rect| rect.bounds != elsewhere));
+        assert_eq!(s.info().position_fetched_unix_s, Some(1_800_000_000));
+
+        // A new fetch around a position replaces the stale one.
+        fake.set_reply(Ok(answer(&[])));
+        s.fetch_around(k, 45.5, 6.5, OPEN, after(40 * DAY + 10));
+        let kept = rects(&s, k);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            s.info().position_fetched_unix_s,
+            Some(1_800_000_000 + 40 * DAY as i64 + 10)
+        );
+        // No point was deleted, also not on disk.
+        assert_eq!(s.points(k).len(), 5);
+        drop(s);
+        let again = HotspotStore::new(dir, Box::new(fake));
+        assert_eq!(rects(&again, k).len(), 2);
+        assert_eq!(again.points(k).len(), 5);
     }
 }
