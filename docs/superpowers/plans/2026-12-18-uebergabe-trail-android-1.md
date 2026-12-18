@@ -33,24 +33,28 @@ Alles an **zwei** Geräten: dem Rechner (Linux, Terminal im Ordner des Repositor
 
 ### Teil 1: Schlüssel und erste Installation
 
-1. **Rechner, einmal: der Schlüssel.** Genau wie im README unter „Android → Schlüssel“:
+1. **Rechner, einmal: der Schlüssel.** Im Terminal des Rechners diesen Block einfügen. Er macht
+   ein zufälliges Passwort, zeigt es nie an, schreibt beide Dateien nur für dich lesbar (Modus
+   600) und ändert nichts, wenn es schon einen Schlüssel gibt. Am Ende steht „Schlüssel ist
+   fertig“:
 
    ```bash
-   mkdir -p ~/.config/zerogrid/android
-   keytool -genkeypair -keystore ~/.config/zerogrid/android/trail.jks \
-     -alias trail -keyalg RSA -keysize 4096 -validity 10000
+   K=~/.config/zerogrid/android
+   [ -e "$K/trail.jks" ] && echo "Schlüssel gibt es schon, nichts geändert" || (
+     umask 077; mkdir -p "$K"; export PW=$(openssl rand -hex 24)
+     keytool -genkeypair -keystore "$K/trail.jks" -alias trail -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=ZeroGrid Trail" -storepass:env PW &&
+     printf 'storeFile=trail.jks\nstorePassword=%s\nkeyAlias=trail\nkeyPassword=%s\n' "$PW" "$PW" > "$K/keystore.properties" &&
+     keytool -list -keystore "$K/trail.jks" -storepass:env PW && echo "Schlüssel ist fertig" )
    ```
 
-   Dann `~/.config/zerogrid/android/keystore.properties` mit `storeFile=trail.jks`,
-   `storePassword`, `keyAlias=trail`, `keyPassword` anlegen (derselbe Wert wie das Passwort) und
-   `chmod 600 ~/.config/zerogrid/android/keystore.properties ~/.config/zerogrid/android/trail.jks`.
-   **Den ganzen Ordner `~/.config/zerogrid/android/` sofort an einen zweiten Ort kopieren** (USB-Stick
-   oder Passwortmanager). Geht der Schlüssel verloren, lässt sich die App nur nach dem Löschen
-   neu installieren, und mit ihr gehen ihre Daten verloren.
+   **Den ganzen Ordner `~/.config/zerogrid/android/` sofort auf einen zweiten Ort kopieren**
+   (USB-Stick): beide Dateien zusammen genügen, damit jeder Updates signieren kann. Geht der
+   Schlüssel verloren, lässt sich die App nur nach dem Löschen neu installieren, und mit ihr gehen
+   ihre Daten verloren.
 2. **Handy: Entwickleroptionen.** Einstellungen → Über das Telefon → Softwareinformationen, siebenmal
    auf „Build-Nummer“ tippen. Dann Einstellungen → Entwickleroptionen → **USB-Debugging** an.
-3. **Handy: „Automatische Sperre“ aus.** Samsung kann die Installation sonst abbrechen, auch per
-   Kabel (Einstellungen → Sicherheit und Datenschutz → Weitere Sicherheitseinstellungen →
+3. **Handy: „Automatische Sperre“ aus.** Sie verbietet, Apps vom Computer aus zu installieren, auch per
+   Kabel; das Skript scheitert sonst (Einstellungen → Sicherheit und Datenschutz → Weitere Sicherheitseinstellungen →
    Automatische Sperre; die Menüs heißen je nach Version leicht anders). **Nach der Installation
    wieder an.**
 4. **Handy per Kabel an den Rechner**, am Handy „USB-Debugging zulassen?“ mit OK bestätigen. Am
@@ -67,15 +71,21 @@ Die Seite ist unter „Über ZeroGrid“ (und beim Start durch das Skript) zu se
 vorlesen oder fotografieren und mitteilen:**
 
 - die Zeile mit dem System (Android-Version, Hersteller, Modell),
-- „Seitengröße: …/… KB“ (erwartet 16/16 oder 4/16; wichtig ist, dass die Bibliotheken 16 KB
-  melden),
+- „Seitengröße: …/… KB“ (auf dem S23 erwartet 4/16: das Handy hat 4-KB-Seiten, die Bibliotheken
+  der App sind 16 KB ausgerichtet; wichtig ist, dass die zweite Zahl 16 ist),
 - „Kern: ok (Valhalla 3.9.1)“,
 - „Karte: gezeichnet nach … s“ (Zeit, bis die erste Kachel da ist),
-- „Route: …“ (die Referenzroute, erwartet rund 12 350 m; wie auf dem iPhone 12 353 m),
+- „Route: …“ (die Referenzroute, erwartet rund 12,35 km; die Seite schreibt Kilometer, auf dem
+  iPhone waren es 12 353 m),
 - die Versionszeile.
 
 **Bestanden**, wenn Kern, Karte und Route ohne „Fehler“ dastehen. Sonst: stehen lassen, die Zeilen
 mitteilen. Dann wird nichts weitergebaut. (Die Seite wird nach dem Versuch wieder entfernt.)
+
+Hat die Geräteprüfung das Kartenpaket installiert, schließt man sie mit „Schließen“. Zeigt die
+App danach die Karte, aber mitten darin steht trotzdem der Knopf „Karten laden“ (oder der Reiter
+Karten sagt „Noch keine Region geladen“), bitte mitteilen: das wäre ein Fehler, der nicht mehr
+vorkommen soll.
 
 ### Teil 2b: VPN (Schritt 6 der Aufgabe 4)
 
@@ -93,6 +103,13 @@ Nötig, damit der Server auch unterwegs erreichbar ist (Punkt 4 der Prüfliste).
 ### Teil 3: Prüfliste für das S23
 
 Vorbereitung: Kartenpaket auf dem Rechner (Base oder der Server) bereit, Handy im Heim-WLAN.
+
+**Vor Punkt 2: die Region vom Handy löschen.** Die Geräteprüfung hat `isarwinkel-achensee` aus
+`/data/local/tmp` schon installiert, und der Reiter Karten bietet nur Regionen an, die nicht
+installiert sind. Am Handy also: Karten → die Region antippen → **Löschen** (die App fragt vorher
+nach, bestätigen). Danach steht sie unter „Karte laden“ wieder, sobald Base oder der Server sie
+anbietet. Das gilt auch für Punkt 3, 4 und 10.
+
 **Für Punkt 5 braucht die Suche ein Paket mit Suchindex.** Das Paket
 `data/regions/isarwinkel-achensee` ist vor der Suche gebaut worden und hat keinen. Soll es einen
 bekommen, am Rechner (dauert, lädt Daten; Entscheidung des Nutzers):
@@ -107,29 +124,40 @@ Danach das Paket neu laden (Punkt 2 oder 3). Ohne Index geht die Prüfliste bis 
    dem Handy am Kabel. Die App wird über die erste installiert, nichts wird gelöscht; Kartenpaket
    und Einstellungen sind danach noch da.
 2. **Karte laden per QR-Code oder Adresse** im Heim-WLAN: Optionen → Verbindungen, entweder
-   „QR-Code scannen“ (der Code aus Base: dort „Gerät verbinden“ öffnen, die Kamera auf den QR-Code halten) oder die Adresse tippen. Dann Karten → Laden. **Beim Laden Trail verlassen
-   (Home-Taste) und den Bildschirm sperren**: die Mitteilung mit Fortschritt bleibt, das Laden
+   „QR-Code in Base scannen“ (der Code aus Base: dort „Gerät verbinden“ öffnen, die Kamera auf den
+   QR-Code halten) oder die Adresse tippen. Dann Karten → die Region antippen → Laden. **Mitteilungen
+   erlauben, wenn Android fragt** (das Laden geht auch ohne, nur zeigt Android dann keine
+   Mitteilung mit Fortschritt). **Beim Laden Trail verlassen (Home-Taste) und den Bildschirm sperren**: die Mitteilung mit Fortschritt bleibt, das Laden
    wird fertig. Auch der Akku-Hinweis von Android („Akku“-Einstellungen der App) darf es nicht
    anhalten; wenn doch, aufschreiben, welche Einstellung.
 3. **Abbrechen und fortsetzen; Flugmodus mitten im Laden.** Laden starten, „Abbrechen“; erneut
    laden: es setzt dort fort, wo es war (der Fortschritt springt nicht auf null). Dann noch
-   einmal laden und mitten im Laden den Flugmodus einschalten: eine Fehlermeldung statt eines
-   Absturzes; Flugmodus aus, „Erneut versuchen“ führt zu Ende.
+   einmal laden und mitten im Laden den Flugmodus einschalten: die Zeile sagt „Laden fehlgeschlagen – Verbindung unterbrochen“ statt
+   eines Absturzes; Flugmodus aus, die Region noch einmal antippen und **„Laden“** tippen: es führt
+   zu Ende. („Erneut versuchen“ gibt es nur, wenn die Liste der Pakete nicht gelesen werden konnte.)
 4. **Mobilfunk durch das VPN (kleines Paket).** WLAN aus, mobile Daten und WireGuard an. Adresse
-   des Servers wie in Base, ein kleines Paket laden. Dabei läuft das Laden durch den Tunnel.
+   des Servers wie in Base, dann das kleinste Paket laden, das der Server anbietet (die Größe
+   steht in der Zeile, vor „Stand“, zum Beispiel „120 MB · Stand …“). Dabei läuft das Laden durch
+   den Tunnel.
+
+4a. **Zu Hause im WLAN mit eingeschaltetem Tunnel.** Das Handy im Heim-WLAN, WireGuard an
+    (Durchgehend aktiv): ist der Server erreichbar, und lässt sich eine Karte laden? Ob der
+    Router das von innen erlaubt, ist offen. Geht es nicht, den Tunnel zu Hause von Hand
+    ausschalten (die Karten kommen dann aus Base im WLAN) und das aufschreiben.
 5. **Flugmodus, App neu starten:** Karte, **Suche** (ein Ort, eine Adresse, eine Kategorie wie
-   „Café“), eigene Position. Alles geht ohne Netz. (Suche nur mit Suchindex, siehe oben.)
+   „Apotheke“; es gibt Unterkunft, Essen, Lebensmittel, Apotheke, Tankstelle, Camping, Parken und Sehenswertes), eigene Position. Alles geht ohne Netz. (Suche nur mit Suchindex, siehe oben.)
 6. **Aussehen:** Sommer, Winter, Hell, Dunkel, Relief, Hangneigung, Höhenlinien nacheinander.
    Die Zeichen vor den Zeilen in den Optionen (⇄ ◐ ⓘ) sehen gleichmäßig aus. Verschieben und
-   Zoomen der Karte ist flüssig.
+   Zoomen der Karte ist flüssig. Am rechten Rand der Karte der Geräteprüfung fehlte im Emulator
+   ein Streifen von etwa 3 mm ohne Schummerung (Hillshade): nachsehen, ob das echte Handy ihn
+   auch zeigt.
 7. **Position draußen:**
    - Der Kegel zeigt in die richtige Richtung, auch wenn die Karte gedreht ist, und flach in der
      Hand ebenso wie aufrecht.
-   - Die Höhe über dem Meer ist plausibel (Isarwinkel rund 700 bis 900 m, Achensee rund 930 m);
-     Androids Rohwert wäre 45 bis 50 m zu hoch.
    - **Nur „ungefährer Standort“** erlauben (der Dialog bietet „Ungefähr“ an): die App zeigt den Hinweis „Trail braucht den genauen Standort – in den Einstellungen unter
-     Standort „Genauer Standort“ einschalten.“ Mit „Nur diesmal“ erlauben, App schließen, am
-     nächsten Tag öffnen: sie fragt erneut.
+     Standort „Genauer Standort“ einschalten.“ Dann „Nur diesmal“ wählen, die App in der
+     Übersicht der letzten Apps schließen, kurz warten, die App öffnen und den Positionsknopf
+     tippen: Android fragt erneut, oder die App verweist auf die Einstellungen.
    - Eine Stunde mit der Position an: wie viel Akku ist weg (Einstellungen → Akku → Nutzung)?
 8. **QR-Code scannen, mit der echten Kamera:**
    - Der Kopplungscode aus Base: die Adresse steht danach da, in Base ist **kein** neues Gerät
@@ -160,6 +188,11 @@ Prüfseite „Geräteprüfung“ (`TrialScreen.kt`, die Zeile unter „Über Zer
 - Der Schlüssel (Teil 1) und der Versuch (Teil 2) sind nicht gemacht.
 - Das Kartenpaket hat keinen Suchindex (siehe Teil 3); ob es neu gebaut wird, entscheidet der Nutzer.
 - Hinweise aus den Prüfungen der Aufgaben, die nur ein echtes Handy zeigt: Kompass (gedrehte Karte,
-  flach und aufrecht), Höhe, Dialog für den ungefähren Standort, Akku, echte Kamera, Glyphen,
+  flach und aufrecht), Dialog für den ungefähren Standort, Akku, echte Kamera, Glyphen,
   Flüssigkeit, Laden bei gesperrtem Bildschirm, „Akku“-Einstellungen. Sie stehen alle in Teil 3.
 - Android 16 und Samsung One UI sind unbekannt; Einstellungsmenüs können anders heißen.
+- Die App hat noch kein eigenes Symbol (Icon); das kommt später.
+- **Vor dem Merge:** Die vorläufige Prüfseite muss weg: `TrialScreen.kt`, die Zeile
+  „Geräteprüfung“ unter „Über ZeroGrid“, der Startparameter `trial` (`AppStart.opensTrial`, die
+  Zeile in `MainActivity`), `--es trial true` in `apps/trail-android/scripts/install-phone.sh` und
+  der Absatz über die Geräteprüfung im README (Abschnitt „Android“).

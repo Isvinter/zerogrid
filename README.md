@@ -1923,9 +1923,9 @@ Radfahren (2), Nachrichten (3), Touren (4), Statistik und Packen (5) und Push (6
   mit Mitteilung („Abbrechen“) weiter, auch bei gesperrtem Bildschirm, und setzt nach einem
   Abbruch dort fort, wo er war.
 - **Eigene Position** mit Blickrichtung (Kegel); ohne Standortfreigabe oder mit nur „ungefährem
-  Standort“ gibt die App einen Hinweis. Die Höhe über dem Meer ist die geoidbezogene von Android (ab Android 14, nötigenfalls
-  umgerechnet); der Rohwert über dem Ellipsoid wäre in den Alpen 45 bis 50 m zu hoch und wird
-  nie gezeigt.
+  Standort“ gibt die App einen Hinweis. Die Höhe über dem Meer zeigt Stufe 1 nirgends; die App
+  nimmt sie aber schon in der richtigen Form (die geoidbezogene von Android, nicht den Rohwert
+  über dem Ellipsoid, der in den Alpen 45 bis 50 m zu hoch wäre) für spätere Stufen auf.
 - **Suche** nach Orten, Adressen und Kategorien, ohne Netz, und die Karte zu einem Ort. Sie
   braucht ein Kartenpaket mit Suchindex (siehe Testen).
 - Die Routenplanung (Valhalla 0.6.4 ist eingebunden) hat noch keine Oberfläche; sie kommt mit
@@ -1985,18 +1985,26 @@ angeschlossenes Handy rühren die Skripte nicht an, denn sie sprechen den Emulat
 Kennung an.
 
 **Schlüssel:** Das Handy nimmt ein Update nur an, wenn es mit demselben Schlüssel signiert ist wie
-die installierte App. Den Schlüssel macht man einmal selbst, damit kein Passwort durch einen Chat
-oder ein Skript läuft. Er liegt außerhalb des Repositorys:
+die installierte App. Den Schlüssel macht man einmal selbst, er liegt außerhalb des Repositorys.
+Am Rechner (Linux, im Terminal) genügt dieser Block. Er macht ein zufälliges Passwort, zeigt es
+nie an, schreibt beide Dateien nur für den eigenen Benutzer lesbar (Modus 600) und ändert
+nichts, wenn es schon einen Schlüssel gibt:
 
 ```bash
-mkdir -p ~/.config/zerogrid/android
-keytool -genkeypair -keystore ~/.config/zerogrid/android/trail.jks \
-  -alias trail -keyalg RSA -keysize 4096 -validity 10000
+K=~/.config/zerogrid/android
+[ -e "$K/trail.jks" ] && echo "Schlüssel gibt es schon, nichts geändert" || (
+  umask 077; mkdir -p "$K"; export PW=$(openssl rand -hex 24)
+  keytool -genkeypair -keystore "$K/trail.jks" -alias trail -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=ZeroGrid Trail" -storepass:env PW &&
+  printf 'storeFile=trail.jks\nstorePassword=%s\nkeyAlias=trail\nkeyPassword=%s\n' "$PW" "$PW" > "$K/keystore.properties" &&
+  keytool -list -keystore "$K/trail.jks" -storepass:env PW && echo "Schlüssel ist fertig" )
 ```
 
-`keytool` fragt nach dem Passwort und nach Name und Ort; die Antworten zu Name und Ort sind
-beliebig. Dann legt man `~/.config/zerogrid/android/keystore.properties` an, mit denselben
-Passwörtern (bei einem PKCS12-Speicher ist `keyPassword` gleich `storePassword`):
+Danach den ganzen Ordner `~/.config/zerogrid/android/` auf einen zweiten Ort kopieren (etwa
+einen USB-Stick): beide Dateien zusammen genügen, damit jeder Updates signieren kann.
+
+Wer den Schlüssel anders macht, legt `~/.config/zerogrid/android/keystore.properties` selbst an
+(bei einem PKCS12-Speicher ist `keyPassword` gleich `storePassword`) und schützt die Dateien mit
+`chmod 600`:
 
 ```properties
 storeFile=trail.jks
@@ -2005,10 +2013,11 @@ keyAlias=trail
 keyPassword=<Passwort>
 ```
 
-Danach `chmod 600 ~/.config/zerogrid/android/keystore.properties ~/.config/zerogrid/android/trail.jks`.
 Ein anderer Ordner lässt sich mit der Umgebungsvariable `ZEROGRID_ANDROID_KEYS` wählen; ein
 relatives `storeFile` gilt von diesem Ordner aus. Ohne diese Dateien baut Release unsigniert
-(`app-release-unsigned.apk`) und `install-phone.sh` bricht ab.
+(`app-release-unsigned.apk`) und `install-phone.sh` bricht ab. Fehlt in der Datei einer der vier
+Einträge oder die Schlüsseldatei selbst, bricht nur der Release-Bau ab und nennt die Datei und
+den fehlenden Eintrag (nie einen Wert); Debug-Bau und Tests gehen weiter.
 
 **Wichtig: eine zweite Kopie.** Geht der Schlüssel oder sein Passwort verloren, lässt sich die App
 auf dem Handy nie wieder aktualisieren; man müsste sie deinstallieren, und mit ihr gingen alle
@@ -2020,8 +2029,10 @@ Versionsnummer (`versionCode`) ist die Zahl der Commits, jeder Bau geht also üb
 
 1. Am Handy: **Einstellungen → Über das Telefon → Softwareinformationen**, siebenmal auf
    „Build-Nummer“ tippen, dann **Einstellungen → Entwickleroptionen → USB-Debugging** einschalten.
-   Bei Samsung steht hier auch **Automatische Sperre**: aus, solange man installiert, damit das
-   Handy nicht mitten im Vorgang sperrt; danach wieder an.
+   Bei Samsung gibt es außerdem **Automatische Sperre** (je nach Version unter **Einstellungen →
+   Sicherheit und Datenschutz → Weitere Sicherheitseinstellungen**).
+   Sie verbietet, Apps vom Computer aus zu installieren; solange man installiert, ausschalten,
+   danach wieder an.
 2. Handy per Kabel anstecken, die Frage „USB-Debugging zulassen?“ bestätigen.
 3. Am Rechner: `apps/trail-android/scripts/install-phone.sh`. Es baut den Kern und die signierte
    App, schiebt das Kartenpaket nach `/data/local/tmp/isarwinkel-achensee`, installiert die App
@@ -2040,7 +2051,7 @@ des Heimnetzes. Der Zugang wird wie für das iPhone angelegt, am Server (als roo
 zulassen und sperren“ unter ZeroGrid Server):
 
 ```bash
-sudo zerogrid-vpn-peer add handy-alex     # zeigt den Zugang als QR-Code
+sudo zerogrid-vpn-peer add handy-s23      # zeigt den Zugang als QR-Code
 ```
 
 Am Handy: die WireGuard-App (aus F-Droid oder dem Play Store), **+ → QR-Code scannen**, dem
@@ -2053,8 +2064,13 @@ WireGuard** (die Wege heißen je nach Hersteller etwas anders):
 - **Verbindungen ohne VPN blockieren: aus.** Sonst hat das Handy zu Hause und überall, wo der
   Tunnel nicht steht, kein Netz.
 
+Der Tunnel trägt nur die Adresse des Servers; alles andere geht wie sonst ins Netz. Deshalb
+bleibt „Verbindungen ohne VPN blockieren“ aus. Base zu Hause erreicht das Handy im Heim-WLAN,
+nicht durch den Tunnel.
+
 Anders als beim iPhone gibt es kein „Bei Bedarf aktivieren“ nach WLAN; mit Durchgehend aktiv
-läuft der Tunnel auch zu Hause, was den Server erreichbar hält und nur etwas mehr Akku kostet.
+läuft der Tunnel auch zu Hause. Ob der Router das von innen erlaubt, ist noch nicht erprobt (die
+Prüfliste hat dafür einen Punkt); geht es nicht, schaltet man den Tunnel zu Hause von Hand aus.
 
 ## Entwickeln
 
