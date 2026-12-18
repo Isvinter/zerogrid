@@ -62,6 +62,7 @@ fun MapScreen(
     map: MapController,
     position: PositionController,
     askPermission: () -> Unit,
+    canAskAgain: () -> Boolean,
     attribution: List<String>,
     savedState: Bundle?,
     startCamera: (MapController) -> Unit,
@@ -82,10 +83,12 @@ fun MapScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, position) {
         position.askPermission = askPermission
+        position.canAskAgain = canAskAgain
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> position.setMapVisible(true)
-                Lifecycle.Event.ON_STOP -> position.setMapVisible(false)
+                // A recreation (rotation of the system's look, language) stops the activity too; the GPS and the dot go on through it.
+                Lifecycle.Event.ON_STOP -> if ((context as? android.app.Activity)?.isChangingConfigurations != true) position.setMapVisible(false)
                 else -> {}
             }
         }
@@ -93,7 +96,8 @@ fun MapScreen(
         onDispose {
             lifecycle.removeObserver(observer)
             position.askPermission = null
-            position.setMapVisible(false)
+            position.canAskAgain = { false }
+            // No release here: the ViewModel's end does it, so that a recreation keeps the GPS.
         }
     }
     // The logo and the attribution button stay above the collapsed sheet, as the licence asks.

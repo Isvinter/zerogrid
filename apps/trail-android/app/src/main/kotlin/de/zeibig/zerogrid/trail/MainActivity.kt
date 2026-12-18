@@ -30,6 +30,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZGTheme
+import de.zeibig.zerogrid.trail.location.DeclinationCache
 import de.zeibig.zerogrid.trail.location.PositionController
 import de.zeibig.zerogrid.trail.location.SystemHeading
 import de.zeibig.zerogrid.trail.map.MapController
@@ -50,13 +51,12 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
         density = app.resources.displayMetrics.density,
         logCamera = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
     )
+    private val declination = DeclinationCache()
     val position = PositionController(
         service = ready.location,
         map = map,
-        compass = SystemHeading(app) {
-            // The dot's place tells where north lies for the compass.
-            ready.location.last.value?.let { SystemHeading.declinationAt(it.lat, it.lon, it.altitude ?: 0.0, System.currentTimeMillis()) }
-        },
+        // The fix tells where north lies for the compass.
+        compass = SystemHeading(app) { declination.at(ready.location.last.value) },
         scope = viewModelScope,
     )
 
@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
 
     /** Android's dialog for the location permission; its answer is read from the system, not from the result. */
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        (app.state.value as? StartState.Ready)?.let { model.position.permissionChanged() }
+        (app.state.value as? StartState.Ready)?.let { model.position.permissionAnswered() }
     }
 
     /** For the device tests; only when the start is done. */
@@ -115,8 +115,8 @@ class MainActivity : ComponentActivity() {
                         sheet = model.sheet,
                         map = model.map,
                         position = model.position,
+                        canAskAgain = { shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) },
                         askPermission = {
-                            app.locationSource.markAsked()
                             locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                         },
                         attribution = state.attribution,

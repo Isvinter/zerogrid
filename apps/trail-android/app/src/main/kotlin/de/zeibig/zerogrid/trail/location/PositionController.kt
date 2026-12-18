@@ -46,6 +46,9 @@ class PositionController(
     /** Shows Android's dialog for the permission; set by the screen. */
     var askPermission: (() -> Unit)? = null
 
+    /** Whether Android would show its dialog again after a refusal (`shouldShowRequestPermissionRationale`); set by the screen. */
+    var canAskAgain: () -> Boolean = { false }
+
     /** The user asked for the position and it is not known yet: centre as soon as it is. */
     private var centreWhenLocated = false
     private var waiting: Job? = null
@@ -71,12 +74,13 @@ class PositionController(
     private fun startLocating() {
         hint.value = null
         when (service.permission.value) {
+            // Always ask: after a single refusal, a "Nur diesmal" that ran out or a revoke Android shows the dialog again,
+            // and where it does not it answers at once, which [permissionAnswered] turns into the hint with the settings.
             LocationPermission.NOT_ASKED -> {
                 centreWhenLocated = true
                 askPermission?.invoke()
             }
-            LocationPermission.DENIED -> hint.value = LocationHint(NO_PERMISSION_HINT, canOpenSettings = true)
-            LocationPermission.APPROXIMATE -> hint.value = LocationHint(LocationService.APPROXIMATE_HINT, canOpenSettings = true)
+            LocationPermission.APPROXIMATE -> hint.value = permissionHint(LocationPermission.APPROXIMATE, canAskAgain())
             LocationPermission.PRECISE -> begin()
         }
     }
@@ -122,25 +126,23 @@ class PositionController(
         map.centre(location.lat, location.lon, CENTRE_ZOOM)
     }
 
-    /** The answer to the dialog, or a change in the settings: look at the permission anew. */
+    /** The permission may have changed (the screen comes back from the settings): look at it anew. */
     fun permissionChanged() {
         service.permissionChanged()
-        when (service.permission.value) {
-            LocationPermission.PRECISE -> if (centreWhenLocated && !_locating.value) begin()
-            LocationPermission.NOT_ASKED -> {}
-            else -> {
-                if (_locating.value) {
-                    // Taken away in the settings while shown.
-                    stopLocating()
-                } else if (centreWhenLocated) {
-                    centreWhenLocated = false
-                    hint.value = if (service.permission.value == LocationPermission.APPROXIMATE) {
-                        LocationHint(LocationService.APPROXIMATE_HINT, canOpenSettings = true)
-                    } else {
-                        LocationHint(NO_PERMISSION_HINT, canOpenSettings = true)
-                    }
-                }
-            }
+        if (service.permission.value == LocationPermission.PRECISE) {
+            if (centreWhenLocated && !_locating.value) begin()
+        } else if (_locating.value) {
+            // Taken away in the settings while shown.
+            stopLocating()
+        }
+    }
+
+    /** The dialog was answered (or Android answered at once): go on if allowed, else say why not. */
+    fun permissionAnswered() {
+        permissionChanged()
+        if (centreWhenLocated && !_locating.value) {
+            centreWhenLocated = false
+            hint.value = permissionHint(service.permission.value, canAskAgain())
         }
     }
 
@@ -220,4 +222,15 @@ class PositionController(
         const val NO_FIX_AFTER_MS = 10_000L
         const val CENTRE_ZOOM = 14.0
     }
+}
+
+/**
+ * What to tell after the permission was asked for and is still not (fully) given; null if it is. [canAskAgain] is
+ * Android's `shouldShowRequestPermissionRationale`: true after a first refusal, when the next tap shows the dialog
+ * again, false once it is refused for good or the system answered without a dialog. Only then the settings help.
+ */
+fun permissionHint(permission: LocationPermission, canAskAgain: Boolean): LocationHint? = when (permission) {
+    LocationPermission.PRECISE -> null
+    LocationPermission.APPROXIMATE -> LocationHint(LocationService.APPROXIMATE_HINT, canOpenSettings = true)
+    LocationPermission.NOT_ASKED -> LocationHint(PositionController.NO_PERMISSION_HINT, canOpenSettings = !canAskAgain)
 }

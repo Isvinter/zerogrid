@@ -134,7 +134,7 @@ class PositionControllerTest {
         assertFalse(compass.running)
     }
 
-    @Test fun firstTapAsksForThePermission() = runTest {
+    @Test fun tapWithoutThePermissionAsksForItEveryTime() = runTest {
         source.permission_ = LocationPermission.NOT_ASKED
         service.permissionChanged()
         val position = controller()
@@ -146,7 +146,7 @@ class PositionControllerTest {
         assertFalse(source.updating)
 
         source.permission_ = LocationPermission.PRECISE
-        position.permissionChanged()
+        position.permissionAnswered()
         assertTrue(position.locating.value)
         assertTrue(source.updating)
         source.deliver(fix())
@@ -154,26 +154,47 @@ class PositionControllerTest {
         assertEquals(1, map.centred.size)
     }
 
-    @Test fun refusedAtTheDialogGivesTheHintWithTheSettings() = runTest {
+    @Test fun refusedOnceAsksAgainAtTheNextTap() = runTest {
+        source.permission_ = LocationPermission.NOT_ASKED
+        service.permissionChanged()
+        val position = controller()
+        var asked = 0
+        position.askPermission = { asked++ }
+        position.canAskAgain = { true }
+        position.toggle()
+        position.permissionAnswered()
+        assertFalse(position.locating.value)
+        assertEquals(LocationHint(PositionController.NO_PERMISSION_HINT, canOpenSettings = false), position.hint.value)
+        position.toggle()
+        assertEquals("the dialog comes again", 2, asked)
+        assertNull("the hint goes with the new tap", position.hint.value)
+    }
+
+    @Test fun refusedForGoodGivesTheHintWithTheSettings() = runTest {
         source.permission_ = LocationPermission.NOT_ASKED
         service.permissionChanged()
         val position = controller()
         position.askPermission = {}
+        position.canAskAgain = { false }
         position.toggle()
-        source.permission_ = LocationPermission.DENIED
-        position.permissionChanged()
+        position.permissionAnswered()
         assertFalse(position.locating.value)
         assertEquals(
             LocationHint("Position nicht verfügbar – Standortzugriff in den Einstellungen erlauben.", canOpenSettings = true),
             position.hint.value,
         )
-        // Tapping again says it again, without a dialog.
-        position.hint.value = null
-        var asked = 0
-        position.askPermission = { asked++ }
+    }
+
+    @Test fun backFromTheScreenWhileTheDialogIsOpenSaysNothing() = runTest {
+        source.permission_ = LocationPermission.NOT_ASKED
+        service.permissionChanged()
+        val position = controller()
+        position.askPermission = {}
         position.toggle()
-        assertEquals(0, asked)
-        assertNotNull(position.hint.value)
+        // The screen stops and starts again behind the dialog; the answer has not come.
+        position.setMapVisible(false)
+        position.setMapVisible(true)
+        assertNull(position.hint.value)
     }
 
     @Test fun approximateAtTheDialogSaysWhatIsNeeded() = runTest {
@@ -183,7 +204,7 @@ class PositionControllerTest {
         position.askPermission = {}
         position.toggle()
         source.permission_ = LocationPermission.APPROXIMATE
-        position.permissionChanged()
+        position.permissionAnswered()
         assertFalse(position.locating.value)
         assertFalse(source.updating)
         assertEquals(LocationService.APPROXIMATE_HINT, position.hint.value!!.text)
@@ -195,7 +216,7 @@ class PositionControllerTest {
         position.toggle()
         source.deliver(fix())
         runCurrent()
-        source.permission_ = LocationPermission.DENIED
+        source.permission_ = LocationPermission.NOT_ASKED
         position.permissionChanged()
         assertFalse(position.locating.value)
         assertFalse(source.updating)

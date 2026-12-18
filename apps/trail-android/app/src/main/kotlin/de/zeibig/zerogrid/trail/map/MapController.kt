@@ -246,6 +246,8 @@ class MapController(
                 val json = withContext(Dispatchers.IO) { styles(base, dark) }
                 // A newer request or another map took over while the style was made.
                 if (ticket != loadTicket || map !== this@MapController.map) return@launch
+                // setStyle clears the old style at once; the dot must not touch it until the new one is in.
+                dot.detach()
                 map.setStyle(Style.Builder().fromJson(json)) { loaded ->
                     if (ticket != loadTicket) return@setStyle
                     style = loaded

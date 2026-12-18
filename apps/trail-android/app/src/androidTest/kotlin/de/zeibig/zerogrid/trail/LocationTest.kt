@@ -16,6 +16,14 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.maplibre.android.geometry.LatLng
+import android.graphics.Bitmap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.atan2
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.maps.Style
+import de.zeibig.zerogrid.trail.location.Location
 
 /**
  * The own position with real input: the button is tapped, the GPS is a test provider (see [MockGps]),
@@ -118,6 +126,7 @@ class LocationTest {
         launch().use { scenario ->
             tapButton()
             scenario.waitForDot()
+            val starts = TestSupport.app.locationSource.starts
             scenario.recreate()
             TestSupport.waitFor("the map of the new screen", 30) {
                 scenario.read { it.runCatching { map != null && controller.rendered.value }.getOrDefault(false) }
@@ -125,6 +134,7 @@ class LocationTest {
             scenario.waitForDot()
             assertTrue(scenario.read { it.position.locating.value })
             assertTrue(requestsPositions())
+            assertEquals("the GPS went on through the recreation", starts, TestSupport.app.locationSource.starts)
         }
     }
 
@@ -159,6 +169,102 @@ class LocationTest {
             Thread.sleep(500)
             assertEquals("the full step does not push it further", half.top, compose.onNodeWithTag("center-location").fetchSemanticsNode().boundsInWindow.top, 1f)
             assertNotNull(scenario.read { it.position })
+        }
+    }
+
+    private fun place(lat: Double, lon: Double) =
+        Location(lat, lon, altitude = null, timeMs = System.currentTimeMillis(), accuracyM = 5f, speedMps = null, bearingDeg = null)
+
+    @Test fun aPositionWhileANewStyleLoadsDoesNotCrash() {
+        launch().use { scenario ->
+            scenario.onActivity { it.controller.dot.show(place(here.latitude, here.longitude), 10.0) }
+            scenario.waitForDot()
+            scenario.onActivity { activity ->
+                // setStyle clears the old style at once; the callback of the new one comes later.
+                activity.map!!.setStyle(Style.Builder().fromJson("""{"version":8,"sources":{},"layers":[]}"""))
+                activity.controller.dot.show(place(here.latitude, here.longitude), 20.0)
+                activity.controller.dot.onMap
+            }
+        }
+    }
+
+    @Test fun fixesAndHeadingsDuringAStyleReloadAreKeptForTheNewStyle() {
+        launch().use { scenario ->
+            val later = LatLng(here.latitude + 0.002, here.longitude)
+            scenario.onActivity { it.controller.dot.show(place(here.latitude, here.longitude), 10.0) }
+            scenario.waitForDot()
+            val before = scenario.read { it.controller.styleLoads }
+            scenario.onActivity { it.controller.setDark(true) }
+            // A fix and a compass step every few milliseconds, as fast as they can come, until the style is in.
+            var step = 0
+            while (scenario.read { it.controller.styleLoads } == before) {
+                scenario.onActivity { it.controller.dot.show(place(later.latitude, later.longitude), (step++ % 36) * 10.0) }
+                Thread.sleep(2)
+            }
+            scenario.waitForDot()
+            assertEquals("the last fix of the window is shown", later.latitude, scenario.dot()!!.latitude, 1e-6)
+        }
+    }
+
+    /** What the map draws now, as a picture; null if it cannot be had. */
+    private fun ActivityScenario<MainActivity>.snapshot(): Bitmap? {
+        var picture: Bitmap? = null
+        val done = CountDownLatch(1)
+        onActivity { it.map!!.snapshot { bitmap -> picture = bitmap; done.countDown() } }
+        return if (done.await(10, TimeUnit.SECONDS)) picture else null
+    }
+
+    /**
+     * The direction the cone points to on the screen, degrees clockwise from the top, read from the pixels: the cone is the
+     * only pale green near the dot (the dot itself is the full accent, the rim white, the map there empty).
+     */
+    private fun ActivityScenario<MainActivity>.coneAngle(): Double? {
+        val picture = snapshot() ?: return null
+        val centre = read { it.map!!.projection.toScreenLocation(here) }
+        val ratio = picture.width.toFloat() / read { it.mapView!!.width }
+        var sumX = 0.0
+        var sumY = 0.0
+        var count = 0
+        val reach = (60 * TestSupport.instrumentation.targetContext.resources.displayMetrics.density * ratio).toInt()
+        val cx = (centre.x * ratio).toInt()
+        val cy = (centre.y * ratio).toInt()
+        for (y in (cy - reach).coerceAtLeast(0)..(cy + reach).coerceAtMost(picture.height - 1)) {
+            for (x in (cx - reach).coerceAtLeast(0)..(cx + reach).coerceAtMost(picture.width - 1)) {
+                val c = picture.getPixel(x, y)
+                val r = android.graphics.Color.red(c)
+                val g = android.graphics.Color.green(c)
+                if (g - r > 15 && g > 150) {
+                    sumX += x - cx
+                    sumY += y - cy
+                    count++
+                }
+            }
+        }
+        if (count < 50) return null
+        return (Math.toDegrees(atan2(sumX / count, -(sumY / count))) + 360) % 360
+    }
+
+    @Test fun theConePointsToTheSameCompassDirectionOnARotatedMap() {
+        launch().use { scenario ->
+            scenario.onActivity {
+                it.map!!.moveCamera(CameraUpdateFactory.newLatLngZoom(here, 15.0))
+                it.controller.dot.show(place(here.latitude, here.longitude), 90.0)
+            }
+            scenario.waitForDot()
+            // (map turned to, heading) -> where the cone points on the screen: heading minus the map's turn.
+            for ((bearing, heading) in listOf(0.0 to 90.0, 90.0 to 90.0, 90.0 to 0.0, 270.0 to 45.0, 180.0 to 350.0)) {
+                scenario.onActivity {
+                    val camera = it.map!!.cameraPosition
+                    it.map!!.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera).bearing(bearing).build()))
+                    it.controller.dot.show(place(here.latitude, here.longitude), heading)
+                }
+                val expected = ((heading - bearing) % 360 + 360) % 360
+                var seen: Double? = null
+                TestSupport.waitFor("the cone to point $expected degrees on the screen (map turned $bearing, heading $heading)", 20) {
+                    seen = scenario.coneAngle()
+                    seen?.let { angle -> Math.abs(((angle - expected + 540) % 360) - 180) < 12 } == true
+                }
+            }
         }
     }
 }

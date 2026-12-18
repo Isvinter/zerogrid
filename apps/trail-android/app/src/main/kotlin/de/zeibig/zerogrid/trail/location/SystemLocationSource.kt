@@ -19,7 +19,6 @@ import java.util.concurrent.Executors
  */
 class SystemLocationSource(private val context: Context) : LocationSource {
     private val manager = context.getSystemService(LocationManager::class.java)
-    private val prefs = context.getSharedPreferences("location", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
 
     /** Fixes come here, in order. */
@@ -36,15 +35,8 @@ class SystemLocationSource(private val context: Context) : LocationSource {
         get() = when {
             granted(Manifest.permission.ACCESS_FINE_LOCATION) -> LocationPermission.PRECISE
             granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> LocationPermission.APPROXIMATE
-            // Android does not tell "never asked" from "refused"; the screen notes it when it asks.
-            prefs.getBoolean(ASKED, false) -> LocationPermission.DENIED
             else -> LocationPermission.NOT_ASKED
         }
-
-    /** The dialog is about to be shown. */
-    fun markAsked() {
-        prefs.edit().putBoolean(ASKED, true).apply()
-    }
 
     private fun granted(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -80,23 +72,25 @@ class SystemLocationSource(private val context: Context) : LocationSource {
         }
     }
 
-    override fun start(profile: LocationProfile) {
-        if (listening) return
+    /** How often the system was asked to deliver positions; for the device tests. */
+    @Volatile var starts = 0
+        private set
+
+    override fun start(profile: LocationProfile): Boolean {
+        if (listening) return true
         val request = LocationRequest.Builder(profile.intervalMs).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build()
         try {
             manager.requestLocationUpdates(provider, request, worker, listener)
             listening = true
+            starts++
         } catch (e: SecurityException) {
             sink?.failed(e)
         }
+        return listening
     }
 
     override fun stop() {
         listening = false
         manager.removeUpdates(listener)
-    }
-
-    private companion object {
-        const val ASKED = "asked"
     }
 }

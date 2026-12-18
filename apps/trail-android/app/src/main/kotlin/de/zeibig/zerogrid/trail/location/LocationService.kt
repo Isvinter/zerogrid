@@ -15,12 +15,12 @@ import kotlinx.coroutines.withContext
 enum class LocationDemand { MAP, RECORDING, GUIDANCE, PLACE, LIVE }
 
 enum class LocationPermission {
+    /** Not granted: never asked, refused, or taken back. Whether asking again shows a dialog is up to Android. */
     NOT_ASKED,
     PRECISE,
 
     /** The user chose "Ungefähr" in Android's dialog; Trail needs the exact position. */
     APPROXIMATE,
-    DENIED,
 }
 
 /** How the GPS is set. */
@@ -42,7 +42,8 @@ interface LocationSink {
 interface LocationSource {
     var sink: LocationSink?
     val permission: LocationPermission
-    fun start(profile: LocationProfile)
+    /** True if it listens now; false if the system refused. */
+    fun start(profile: LocationProfile): Boolean
     fun stop()
 }
 
@@ -120,10 +121,8 @@ class LocationService(
     private fun update() {
         _hint.value = if (demands.isNotEmpty() && _permission.value == LocationPermission.APPROXIMATE) APPROXIMATE_HINT else null
         if (demands.isNotEmpty() && mayLocate) {
-            if (!_running.value) {
-                source.start(LocationProfile.STANDARD)
-                _running.value = true
-            }
+            // A source the system refuses is not running; the next change tries again.
+            if (!_running.value && source.start(LocationProfile.STANDARD)) _running.value = true
         } else if (_running.value) {
             source.stop()
             _running.value = false

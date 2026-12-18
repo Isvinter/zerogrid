@@ -44,6 +44,11 @@ else
   echo "warning: $package_dir is missing; tests with real routing data will skip" >&2
 fi
 
+# A fresh install: what an earlier run left behind (permissions refused for good) would change what the tests meet.
+for leftover in de.zeibig.zerogrid.trail.debug de.zeibig.zerogrid.trail.debug.test; do
+  adb -s "$serial" uninstall "$leftover" >/dev/null 2>&1 || true
+done
+
 cd "$android"
 ANDROID_SERIAL="$serial" ./gradlew connectedDebugAndroidTest "$@"
 
@@ -58,8 +63,11 @@ scripts/process-death-check.sh "$serial"
 # LocationPermissionTest needs the app without the exact position, and taking a permission away
 # kills the app's process, which the instrumentation cannot survive. So the permission is taken
 # away here and the class runs on its own; each of its two tests runs in its own state and skips
-# in the other. A run counts when exactly one test ran (status 0) and none failed (-1, -2).
+# in the other. The app is installed anew first: after two refusals Android no longer shows its
+# dialog, and the test walks through both. A run counts when exactly one test ran (status 0) and none failed (-1, -2).
 pkg=de.zeibig.zerogrid.trail.debug
+adb -s "$serial" uninstall "$pkg" >/dev/null
+ANDROID_SERIAL="$serial" ./gradlew installDebug installDebugAndroidTest -q
 permission_run() { # <test that must run>
   local out
   out="$(adb -s "$serial" shell am instrument -w -r -e class de.zeibig.zerogrid.trail.LocationPermissionTest \
@@ -74,7 +82,7 @@ permission_run() { # <test that must run>
 }
 adb -s "$serial" shell pm revoke "$pkg" android.permission.ACCESS_FINE_LOCATION
 adb -s "$serial" shell pm revoke "$pkg" android.permission.ACCESS_COARSE_LOCATION
-permission_run refusedPermissionSaysSoAndOffersTheSettings
+permission_run refusedPermissionIsAskedForAgainUntilItIsRefusedForGood
 adb -s "$serial" shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION
 permission_run approximatePermissionAsksForTheExactOne
 

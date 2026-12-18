@@ -32,7 +32,7 @@ class PositionDot(private val density: Float, private val accent: () -> Int) {
     val place: Location? get() = location
 
     /** The dot is in the style of the map now and has a place. For the device tests. */
-    val onMap: Boolean get() = style?.getLayer(DOT) != null && location != null
+    val onMap: Boolean get() = usable()?.getLayer(DOT) != null && location != null
 
     /** The map's style is loaded: put the source and the layers into it. */
     fun attach(style: Style) {
@@ -72,7 +72,10 @@ class PositionDot(private val density: Float, private val accent: () -> Int) {
         render()
     }
 
-    /** The map is gone; nothing touches it any more. */
+    /**
+     * The map is gone, or its style is being replaced; nothing touches the old style any more. What the dot
+     * is to show stays, so that the next [attach] draws it.
+     */
     fun detach() {
         style = null
     }
@@ -84,8 +87,14 @@ class PositionDot(private val density: Float, private val accent: () -> Int) {
         render()
     }
 
+    /**
+     * The style, if it may be touched: `setStyle` clears the old one at once, and a cleared style throws
+     * on every access until the new one's callback has run [attach].
+     */
+    private fun usable(): Style? = style?.takeIf { it.isFullyLoaded }
+
     private fun render() {
-        val style = style ?: return
+        val style = usable() ?: return
         val source = style.getSourceAs<GeoJsonSource>(SOURCE) ?: return
         val place = location
         if (place == null) {

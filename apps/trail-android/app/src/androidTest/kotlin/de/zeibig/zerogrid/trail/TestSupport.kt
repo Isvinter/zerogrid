@@ -26,6 +26,17 @@ object TestSupport {
             ParcelFileDescriptor.AutoCloseInputStream(it).use { stream -> stream.readBytes().decodeToString() }
         }
 
+    /** Taps the first of the buttons [viewIds] that the window with the focus (the system's permission dialog) has; waits for one. */
+    fun clickInDialog(vararg viewIds: String, seconds: Int = 20) {
+        waitFor("a dialog button of ${viewIds.toList()}", seconds) {
+            val root = instrumentation.uiAutomation.rootInActiveWindow
+            viewIds.any { id ->
+                root?.findAccessibilityNodeInfosByViewId(id).orEmpty().firstOrNull()
+                    ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+        }
+    }
+
     /** Polls [condition] until it holds; fails with [what] after [seconds]. No fixed sleeps. */
     fun waitFor(what: String, seconds: Int, condition: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + seconds * 1000L

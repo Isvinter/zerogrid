@@ -28,9 +28,14 @@ class FakeSource(var permission_: LocationPermission = LocationPermission.PRECIS
     var updating = false
         private set
 
-    override fun start(profile: LocationProfile) {
+    /** False: the system refuses (a SecurityException in the real source). */
+    var canStart = true
+
+    override fun start(profile: LocationProfile): Boolean {
+        if (!canStart) return false
         updating = true
         starts++
+        return true
     }
 
     override fun stop() {
@@ -126,16 +131,25 @@ class LocationServiceTest {
         assertNull("no demand, nothing to say", service.hint.value)
     }
 
-    @Test fun deniedAndNotAskedDoNotStart() {
-        for (permission in listOf(LocationPermission.DENIED, LocationPermission.NOT_ASKED)) {
-            source.permission_ = permission
-            service.permissionChanged()
-            service.require(LocationDemand.MAP)
-            assertFalse("$permission", service.running.value)
-            assertNull("$permission", service.hint.value)
-            service.release(LocationDemand.MAP)
-        }
+    @Test fun withoutThePermissionNothingStarts() {
+        source.permission_ = LocationPermission.NOT_ASKED
+        service.permissionChanged()
+        service.require(LocationDemand.MAP)
+        assertFalse(service.running.value)
+        assertNull(service.hint.value)
+        service.release(LocationDemand.MAP)
         assertEquals(0, source.starts)
+    }
+
+    @Test fun aSourceThatCannotStartIsNotRunning() {
+        source.canStart = false
+        service.require(LocationDemand.MAP)
+        assertFalse(service.running.value)
+        assertFalse(service.knowsPosition)
+        // The demand stays; once the source can, the next change starts it.
+        source.canStart = true
+        service.permissionChanged()
+        assertTrue(service.running.value)
     }
 
     @Test fun startsOnceThePermissionIsGiven() {
@@ -152,7 +166,7 @@ class LocationServiceTest {
     @Test fun stopsWhenThePermissionGoes() {
         service.require(LocationDemand.MAP)
         source.deliver(FakeSource.walk(1, clock)[0])
-        source.permission_ = LocationPermission.DENIED
+        source.permission_ = LocationPermission.NOT_ASKED
         service.permissionChanged()
         assertFalse(service.running.value)
         assertFalse(source.updating)

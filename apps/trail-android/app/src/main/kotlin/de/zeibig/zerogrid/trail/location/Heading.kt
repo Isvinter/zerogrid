@@ -18,6 +18,7 @@ object HeadingCone {
     fun degrees(trueHeading: Double, accuracyDeg: Double): Double? =
         if (accuracyDeg >= 0 && accuracyDeg <= MAX_ACCURACY) trueHeading else null
 
+    // Not used for drawing: the cone layer is aligned with the map, so MapLibre rotates it with the map.
     /** How far the cone turns on the screen, clockwise in degrees, 0 until 360, on a map turned by [mapDirection]. */
     fun rotation(heading: Double, mapDirection: Double): Double {
         val turn = (heading - mapDirection) % 360
@@ -72,6 +73,21 @@ interface HeadingProvider {
     var onHeading: ((Double?) -> Unit)?
     fun start()
     fun stop()
+}
+
+/** The declination at a fix, worked out once per fix: the sensor reports many times a second, a fix once a second. */
+class DeclinationCache {
+    private var place: Location? = null
+    private var declination: Float? = null
+
+    fun at(location: Location?): Float? {
+        if (location == null) return null
+        if (location !== place) {
+            place = location
+            declination = SystemHeading.declinationAt(location.lat, location.lon, location.altitude ?: 0.0, location.timeMs)
+        }
+        return declination
+    }
 }
 
 /**
