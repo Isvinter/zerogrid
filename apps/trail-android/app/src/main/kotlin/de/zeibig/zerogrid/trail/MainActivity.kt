@@ -74,7 +74,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // The bar at the bottom is no darker than the map; the buttons of the 3-button bar stay readable.
         window.isNavigationBarContrastEnforced = false
-        app.start(AppStart.options(this, intent))
+        // A task restored after the process died brings its first intent back; its start options
+        // (reset, import) must not run again over the data of the meantime.
+        app.start(if (savedInstanceState == null) AppStart.options(this, intent) else AppStart.Options())
         // Trial page: remove after the trial on the S23
         if (savedInstanceState == null && AppStart.opensTrial(intent)) TrialHook.open.value = true
         val camera = AppStart.camera(this, intent)

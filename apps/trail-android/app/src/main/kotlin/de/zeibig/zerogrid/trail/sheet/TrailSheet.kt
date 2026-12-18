@@ -97,21 +97,26 @@ fun TrailSheet(
                 .fillMaxWidth()
                 .height(with(density) { height.value.toDp() })
                 .panelBackground(RoundedCornerShape(topStart = ZG.Radius.sheet, topEnd = ZG.Radius.sheet))
+                // The whole sheet is the drag target, so that no touch on it reaches the map behind;
+                // what scrolls or slides inside takes its own drags first.
+                .draggable(
+                    rememberDraggableState { delta ->
+                        scope.launch {
+                            height.snapTo((height.value - delta).coerceIn(pixels.getValue(SheetStep.COLLAPSED), pixels.getValue(SheetStep.FULL)))
+                        }
+                    },
+                    Orientation.Vertical,
+                    onDragStopped = { velocity ->
+                        // A fling goes on a little way before it counts.
+                        val target = nearest(height.value - velocity * 0.15f)
+                        sheet.setStep(target)
+                        scope.launch { height.animateTo(pixels.getValue(target)) }
+                    },
+                )
                 .testTag("sheet")
                 .semantics { stateDescription = step.describe() },
         ) {
             Handle(
-                onDrag = { delta ->
-                    scope.launch {
-                        height.snapTo((height.value - delta).coerceIn(pixels.getValue(SheetStep.COLLAPSED), pixels.getValue(SheetStep.FULL)))
-                    }
-                },
-                onDragStopped = { velocity ->
-                    // A fling goes on a little way before it counts.
-                    val target = nearest(height.value - velocity * 0.15f)
-                    sheet.setStep(target)
-                    scope.launch { height.animateTo(pixels.getValue(target)) }
-                },
                 onTap = {
                     sheet.setStep(
                         when (step) {
@@ -140,19 +145,13 @@ fun TrailSheet(
     }
 }
 
-/** The grip at the top: drag it, or tap it to go up a step. */
+/** The grip at the top: tap it to go up a step (the sheet drags from anywhere). */
 @Composable
-private fun Handle(
-    onDrag: (Float) -> Unit,
-    onDragStopped: (Float) -> Unit,
-    onTap: () -> Unit,
-    step: SheetStep,
-) {
+private fun Handle(onTap: () -> Unit, step: SheetStep) {
     Box(
         Modifier
             .fillMaxWidth()
             .height(32.dp)
-            .draggable(rememberDraggableState(onDrag), Orientation.Vertical, onDragStopped = { onDragStopped(it) })
             .clickable(role = Role.Button, onClick = onTap)
             .semantics { contentDescription = "Blatt, ${step.describe()}" }
             .testTag("sheet-handle"),
@@ -185,8 +184,8 @@ private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String
             modifier = Modifier.fillMaxWidth().testTag("sheet-tabs"),
         )
         when (tab) {
-            // Stage 1: the list of the regions comes with the stage that installs them.
-            SheetTab.MAPS -> Text("Karten", modifier = Modifier.testTag("maps-tab"))
+            // Stage 1: empty; the list of the regions comes with the stage that installs them.
+            SheetTab.MAPS -> Box(Modifier.fillMaxSize().testTag("maps-tab"))
             SheetTab.SETTINGS -> SettingsTab(sheet, map, attribution, onTrial)
         }
     }

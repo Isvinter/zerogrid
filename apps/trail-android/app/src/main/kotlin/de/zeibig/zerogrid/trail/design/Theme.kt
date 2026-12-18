@@ -48,16 +48,15 @@ fun ZGTheme(dark: Boolean, content: @Composable () -> Unit) {
 
 /**
  * The background of a panel over the map, with a thin edge. Dark is solid black: on OLED black
- * costs no power. Light is the surface, a little see-through (Android has no cheap blur).
+ * costs no power. Light is the surface too: opaque on Android, since without the iPhone's blur a
+ * see-through panel lets map labels and the MapLibre logo show behind its controls.
  */
 @Composable
 fun Modifier.panelBackground(shape: Shape): Modifier {
     val zg = LocalZG.current
-    val fill = if (zg === ZG.dark) zg.surface else zg.surface.copy(alpha = PANEL_LIGHT_ALPHA)
+    val fill = zg.surface
     return this
         .clip(shape)
         .background(fill, shape)
         .border(THIN, zg.line, shape)
 }
-
-private const val PANEL_LIGHT_ALPHA = 0.92f

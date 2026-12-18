@@ -162,6 +162,41 @@ class MapScreenTest {
         }
     }
 
+    @Test fun theSheetCatchesTouchesOnItsEmptyParts() {
+        TestSupport.freshApp("mini")
+        launch().use { scenario ->
+            val before = scenario.camera()
+            // The empty strip under "Karten" and "Optionen" in the collapsed step, and the area at its bottom.
+            val bounds = compose.onNodeWithTag("sheet").fetchSemanticsNode().boundsInWindow
+            val x = bounds.center.x
+            for (y in listOf(bounds.bottom - 70f, bounds.bottom - 20f)) {
+                TestSupport.swipe(x - 200f, y, x + 200f, y)
+                TestSupport.swipe(x, y, x, y - 40f)
+            }
+            Thread.sleep(500)
+            val after = scenario.camera()
+            assertEquals(before.target!!.latitude, after.target!!.latitude, 1e-9)
+            assertEquals(before.target!!.longitude, after.target!!.longitude, 1e-9)
+            assertEquals(before.zoom, after.zoom, 1e-9)
+        }
+    }
+
+    @Test fun recreationWhileAStyleLoadsLeavesAWorkingMap() {
+        TestSupport.freshApp("mini")
+        launch().use { scenario ->
+            val loads = scenario.read { it.controller.styleLoads }
+            // The style for the dark map is made off the main thread; the screen goes away meanwhile.
+            scenario.onActivity { it.controller.setDark(true) }
+            scenario.recreate()
+            TestSupport.waitFor("the map of the new screen", 30) {
+                scenario.read { it.runCatching { map != null && controller.styleLoads > loads && controller.rendered.value }.getOrDefault(false) }
+            }
+            assertTrue(scenario.read { it.controller.dark.value })
+            assertEquals(0, scenario.read { it.controller.loadFailures })
+            assertNull(scenario.read { it.controller.message.value })
+        }
+    }
+
     @Test fun backGestureWalksTheSheetDown() {
         TestSupport.freshApp("mini")
         launch().use { scenario ->

@@ -39,6 +39,12 @@ sleep 1; wait_for "the camera to rest" 20 resting
 moved="$(last_camera)"
 [ "$moved" != "$before_swipe" ] || { echo "the swipe did not move the map" >&2; exit 1; }
 
+# Data written now must survive the restart: a restored task brings its first intent back,
+# whose resetData must not run again over it.
+adb_ shell run-as "$pkg" sh -c "'echo kept > files/outdoor/marker'"
+[ "$(adb_ shell run-as "$pkg" cat files/outdoor/marker | tr -d '\r')" = kept ] || { echo "could not write the marker" >&2; exit 1; }
+adb_ shell run-as "$pkg" ls files/outdoor/regions | grep -q mini || { echo "the fixture region was not installed" >&2; exit 1; }
+
 old_pid="$(adb_ shell pidof "$pkg" | tr -d '\r')"
 adb_ shell input keyevent KEYCODE_HOME
 wait_for "the app to stop" 20 stopped
@@ -54,10 +60,15 @@ restored="$(last_camera)"
 new_pid="$(adb_ shell pidof "$pkg" | tr -d '\r')"
 [ "$new_pid" != "$old_pid" ] || { echo "the process was not killed" >&2; exit 1; }
 
+[ "$(adb_ shell run-as "$pkg" cat files/outdoor/marker 2>/dev/null | tr -d '\r')" = kept ] \
+  || { echo "processDeathKeepsCamera: FAILED, the data was reset by the restart" >&2; exit 1; }
+adb_ shell run-as "$pkg" ls files/outdoor/regions | grep -q mini \
+  || { echo "processDeathKeepsCamera: FAILED, the region is gone after the restart" >&2; exit 1; }
+
 # Same latitude and longitude to 4 decimals, same zoom to 3.
 norm() { awk '{ printf "%.4f %.4f %.3f", $1, $2, $3 }' <<<"$1"; }
 if [ "$(norm "$moved")" = "$(norm "$restored")" ]; then
-  echo "processDeathKeepsCamera: ok (pid $old_pid -> $new_pid, camera $restored)"
+  echo "processDeathKeepsCamera: ok (pid $old_pid -> $new_pid, camera $restored, marker and region kept)"
 else
   echo "processDeathKeepsCamera: FAILED, before the kill: $moved, after: $restored" >&2
   exit 1

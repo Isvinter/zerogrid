@@ -46,7 +46,7 @@ fun MapScreen(
     attribution: List<String>,
     savedState: Bundle?,
     startCamera: (MapController) -> Unit,
-    onMapView: (MapLibreMap, MapView) -> Unit,
+    onMapView: (MapLibreMap?, MapView?) -> Unit,
     onTrial: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -65,7 +65,14 @@ fun MapScreen(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        TrailMapView(Modifier.fillMaxSize(), savedState) { mapLibre, view ->
+        TrailMapView(
+            Modifier.fillMaxSize(),
+            savedState,
+            onGone = {
+                map.detach()
+                onMapView(null, null)
+            },
+        ) { mapLibre, view ->
             map.attach(mapLibre, view)
             if (savedState == null) startCamera(map)
             onMapView(mapLibre, view)

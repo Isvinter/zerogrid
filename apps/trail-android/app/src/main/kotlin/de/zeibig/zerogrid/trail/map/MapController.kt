@@ -185,8 +185,8 @@ class MapController(
     private fun applyOrnaments() {
         val ui = map?.uiSettings ?: return
         ui.setLogoMargins(ornamentSide, 0, 0, ornamentBottom)
-        // The button stands right of the logo, where the library puts it by default.
-        ui.setAttributionMargins(attributionLeft ?: ui.attributionMarginLeft.also { attributionLeft = it }, 0, 0, ornamentBottom)
+        // The button stands right of the logo, where the library puts it by default, moved as far as the logo is.
+        ui.setAttributionMargins((attributionLeft ?: ui.attributionMarginLeft.also { attributionLeft = it }) + ornamentSide, 0, 0, ornamentBottom)
         ui.setCompassMargins(0, ornamentTop, ornamentSide, 0)
     }
 

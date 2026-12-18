@@ -16,10 +16,16 @@ import org.maplibre.android.maps.MapView
 /**
  * The map, with the lifecycle of the screen handed on to MapLibre.
  * `onMap` is called once the map is ready, on the main thread. [savedState] is what
- * `MapView.onSaveInstanceState` wrote before, from which the camera comes back.
+ * `MapView.onSaveInstanceState` wrote before, from which the camera comes back. [onGone] is called
+ * before the map is destroyed, so that nothing keeps using it.
  */
 @Composable
-fun TrailMapView(modifier: Modifier = Modifier, savedState: Bundle? = null, onMap: (MapLibreMap, MapView) -> Unit) {
+fun TrailMapView(
+    modifier: Modifier = Modifier,
+    savedState: Bundle? = null,
+    onGone: () -> Unit = {},
+    onMap: (MapLibreMap, MapView) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember { MapView(context).also { view -> view.getMapAsync { onMap(it, view) } } }
@@ -51,13 +57,14 @@ fun TrailMapView(modifier: Modifier = Modifier, savedState: Bundle? = null, onMa
                 Lifecycle.Event.ON_RESUME -> goTo(3)
                 Lifecycle.Event.ON_PAUSE -> goTo(2)
                 Lifecycle.Event.ON_STOP -> goTo(1)
-                Lifecycle.Event.ON_DESTROY -> goTo(0)
+                Lifecycle.Event.ON_DESTROY -> { onGone(); goTo(0) }
                 else -> {}
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            onGone()
             goTo(0)
         }
     }
