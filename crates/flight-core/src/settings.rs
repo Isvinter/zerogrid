@@ -22,6 +22,14 @@ pub struct VarioSettings {
     pub tone_after_takeoff: bool,
     /// Speed over ground that starts a flight where the terrain is unknown, in m/s.
     pub takeoff_speed_mps: f64,
+    /// The thermal assistant: circle picture, "back to the thermal", thermals on the map.
+    pub assistant_enabled: bool,
+    /// Seconds the circle picture stays after circling ended. One of
+    /// [`CIRCLE_VIEW_HOLDS_S`].
+    pub circle_view_hold_s: f64,
+    /// Minutes "back to the thermal" is shown after its last circle; 0 turns it off.
+    /// One of [`THERMAL_RETURNS_MIN`].
+    pub thermal_return_min: f64,
 }
 
 /// Allowed takeoff speeds in m/s (about 4 to 54 km/h).
@@ -29,6 +37,13 @@ pub const TAKEOFF_SPEED_RANGE_MPS: std::ops::RangeInclusive<f64> = 1.0..=15.0;
 
 /// The glide windows the user can choose from, in seconds.
 pub const GLIDE_WINDOWS_S: [f64; 4] = [10.0, 20.0, 30.0, 60.0];
+
+/// The times the circle picture can stay after circling ended, in seconds.
+pub const CIRCLE_VIEW_HOLDS_S: [f64; 4] = [10.0, 20.0, 30.0, 60.0];
+
+/// The times "back to the thermal" can be shown after the last circle, in minutes;
+/// 0 turns it off.
+pub const THERMAL_RETURNS_MIN: [f64; 4] = [0.0, 2.0, 5.0, 10.0];
 
 impl Default for VarioSettings {
     fn default() -> Self {
@@ -40,6 +55,9 @@ impl Default for VarioSettings {
             glide_window_s: 20.0,
             tone_after_takeoff: true,
             takeoff_speed_mps: crate::flight_phase::DEFAULT_TAKEOFF_SPEED_MPS,
+            assistant_enabled: true,
+            circle_view_hold_s: 20.0,
+            thermal_return_min: 5.0,
         }
     }
 }
@@ -56,6 +74,10 @@ pub enum SettingsError {
     GlideWindowInvalid,
     #[error("the takeoff speed must be between 1 and 15 m/s")]
     TakeoffSpeedInvalid,
+    #[error("the circle picture hold time must be 10, 20, 30 or 60 seconds")]
+    CircleViewHoldInvalid,
+    #[error("the time for back to the thermal must be 0, 2, 5 or 10 minutes")]
+    ThermalReturnInvalid,
     #[error("settings must be finite numbers")]
     NotFinite,
     #[error("line {line} of the settings file is not `name = value`")]
@@ -72,6 +94,8 @@ impl VarioSettings {
             self.damping_s,
             self.glide_window_s,
             self.takeoff_speed_mps,
+            self.circle_view_hold_s,
+            self.thermal_return_min,
         ];
         if values.iter().any(|value| !value.is_finite()) {
             return Err(SettingsError::NotFinite);
@@ -91,6 +115,12 @@ impl VarioSettings {
         if !TAKEOFF_SPEED_RANGE_MPS.contains(&self.takeoff_speed_mps) {
             return Err(SettingsError::TakeoffSpeedInvalid);
         }
+        if !CIRCLE_VIEW_HOLDS_S.contains(&self.circle_view_hold_s) {
+            return Err(SettingsError::CircleViewHoldInvalid);
+        }
+        if !THERMAL_RETURNS_MIN.contains(&self.thermal_return_min) {
+            return Err(SettingsError::ThermalReturnInvalid);
+        }
         Ok(())
     }
 }
@@ -104,6 +134,9 @@ const KEY_DAMPING: &str = "damping_s";
 const KEY_GLIDE_WINDOW: &str = "glide_window_s";
 const KEY_TONE_AFTER_TAKEOFF: &str = "tone_after_takeoff";
 const KEY_TAKEOFF_SPEED: &str = "takeoff_speed_mps";
+const KEY_ASSISTANT: &str = "assistant_enabled";
+const KEY_CIRCLE_VIEW_HOLD: &str = "circle_view_hold_s";
+const KEY_THERMAL_RETURN: &str = "thermal_return_min";
 
 impl VarioSettings {
     /// The settings as the text of a settings file. Read it back with
@@ -112,14 +145,18 @@ impl VarioSettings {
         format!(
             "# ZeroGrid Sky settings\n\
              {KEY_CLIMB} = {}\n{KEY_SINK} = {}\n{KEY_VOLUME} = {}\n{KEY_DAMPING} = {}\n\
-             {KEY_GLIDE_WINDOW} = {}\n{KEY_TONE_AFTER_TAKEOFF} = {}\n{KEY_TAKEOFF_SPEED} = {}\n",
+             {KEY_GLIDE_WINDOW} = {}\n{KEY_TONE_AFTER_TAKEOFF} = {}\n{KEY_TAKEOFF_SPEED} = {}\n\
+             {KEY_ASSISTANT} = {}\n{KEY_CIRCLE_VIEW_HOLD} = {}\n{KEY_THERMAL_RETURN} = {}\n",
             self.climb_threshold_mps,
             self.sink_threshold_mps,
             self.volume,
             self.damping_s,
             self.glide_window_s,
             self.tone_after_takeoff,
-            self.takeoff_speed_mps
+            self.takeoff_speed_mps,
+            self.assistant_enabled,
+            self.circle_view_hold_s,
+            self.thermal_return_min
         )
     }
 
@@ -150,6 +187,11 @@ impl VarioSettings {
                     settings.tone_after_takeoff = value.parse().map_err(|_| malformed)?;
                 }
                 KEY_TAKEOFF_SPEED => settings.takeoff_speed_mps = number()?,
+                KEY_ASSISTANT => {
+                    settings.assistant_enabled = value.parse().map_err(|_| malformed)?;
+                }
+                KEY_CIRCLE_VIEW_HOLD => settings.circle_view_hold_s = number()?,
+                KEY_THERMAL_RETURN => settings.thermal_return_min = number()?,
                 _ => {}
             }
         }
@@ -172,8 +214,41 @@ mod tests {
             glide_window_s: 60.0,
             tone_after_takeoff: false,
             takeoff_speed_mps: 5.5,
+            assistant_enabled: false,
+            circle_view_hold_s: 60.0,
+            thermal_return_min: 0.0,
         };
         assert_eq!(VarioSettings::from_text(&settings.to_text()), Ok(settings));
+    }
+
+    #[test]
+    fn a_file_without_the_assistant_values_loads_with_their_defaults() {
+        // Text as the version before the thermal assistant wrote it: 7 keys.
+        let old = "# ZeroGrid Sky settings\n\
+                   climb_threshold_mps = 0.35\nsink_threshold_mps = -3.1\nvolume = 0.45\n\
+                   damping_s = 1.25\nglide_window_s = 60\ntone_after_takeoff = false\n\
+                   takeoff_speed_mps = 5.5\n";
+        let parsed = VarioSettings::from_text(old).unwrap();
+        assert!(parsed.assistant_enabled);
+        assert_eq!(parsed.circle_view_hold_s, 20.0);
+        assert_eq!(parsed.thermal_return_min, 5.0);
+        assert_eq!(parsed.volume, 0.45);
+    }
+
+    #[test]
+    fn other_hold_and_return_times_are_rejected() {
+        assert_eq!(
+            VarioSettings::from_text("circle_view_hold_s = 25.0"),
+            Err(SettingsError::CircleViewHoldInvalid)
+        );
+        assert_eq!(
+            VarioSettings::from_text("thermal_return_min = 3.0"),
+            Err(SettingsError::ThermalReturnInvalid)
+        );
+        assert_eq!(
+            VarioSettings::from_text("assistant_enabled = maybe"),
+            Err(SettingsError::Malformed { line: 1 })
+        );
     }
 
     #[test]
