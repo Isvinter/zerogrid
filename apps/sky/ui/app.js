@@ -45,7 +45,8 @@ const compass = (degrees) => COMPASS[Math.round(degrees / 45) % 8];
 // The subpages of the settings, in the order of their rows: row `settings-<name>`,
 // page `sub-<name>`.
 const SETTINGS_PAGES = [
-  "account", "connections", "vario", "warning", "takeoff", "maps", "thermal", "airspace", "sensors",
+  "account", "connections", "vario", "warning", "takeoff", "assistant", "maps", "thermal", "airspace",
+  "sensors",
 ];
 
 /** The settings show their overview (`null`) or exactly one of SETTINGS_PAGES. */
@@ -159,6 +160,7 @@ function render(status) {
   FlightMap.setLanding(status?.landing ?? null);
   lastLanding = status?.landing ?? null;
   lastCourseFix = fix ?? null;
+  renderThermal(status?.thermal ?? null);
   showAssist();
 
   renderRecording(status?.recording ?? null, status?.flight ?? null);
@@ -168,16 +170,16 @@ function render(status) {
 
 // ---- Assist row ----
 //
-// One line of fixed height between the vario and the tiles: the place of the thermal
-// assistant. Until it exists the line shows the most important of a missing permission,
-// an interrupted recording and the landing point (SkyLogic.assistLine). The long boxes
-// below the tiles say the same in full, but only on the ground: in flight the tiles
-// keep their place.
+// One line of fixed height between the vario and the tiles. It shows the most important
+// of a missing permission, an interrupted recording, the thermal assistant and the
+// landing point (SkyLogic.assistLine). The long boxes below the tiles say the same in
+// full, but only on the ground: in flight the tiles keep their place.
 
 let lastPermissions = null; // the answer of "permissions", or null
 let interruptedShown = false; // the last recording ended unexpectedly, not yet dismissed
 let lastLanding = null; // the landing point of the last status, or null
 let lastCourseFix = null; // the fix of the last status, or null
+let lastThermal = null; // the thermal assistant of the last status (`status.thermal`), or null
 
 function showAssist() {
   const line = SkyLogic.assistLine({
@@ -185,6 +187,7 @@ function showAssist() {
     interrupted: interruptedShown,
     landing: lastLanding,
     fix: lastCourseFix,
+    thermal: lastThermal,
   });
   const row = $("assist");
   // Called five times a second: touch the page only when something changed.
@@ -209,6 +212,95 @@ $("assist-button").addEventListener("click", () => {
     invoke("open_settings").catch((error) => console.warn("open_settings", error));
   }
 });
+
+// ---- Thermal assistant: the circle picture ----
+//
+// While Rust reports a view of the last circle, the picture takes the place of the tiles
+// speed, course and glide ratio. Rust says what to show and when; here it is only drawn.
+
+// The picture's coordinates: viewBox "0 0 200 200" of #circle-view.
+const CIRCLE_SIZE = 200;
+// The arrow head in picture units: length along the arrow, half of its width.
+const ARROW_HEAD_LENGTH = 18;
+const ARROW_HEAD_HALF_WIDTH = 10;
+// The own position: a triangle pointing up (the direction of flight), picture units.
+const OWN_HALF_WIDTH = 8;
+const OWN_HEIGHT = 18;
+
+let shownRadius = null; // the smoothed radius of the picture in metres; null while hidden
+
+const svgNumber = (value) => value.toFixed(1);
+const svgPoints = (corners) => corners.map((corner) => corner.map(svgNumber).join(",")).join(" ");
+
+/** The SVG content of a picture from SkyLogic.circlePicture. Numbers only, no text. */
+function circleMarkup(picture) {
+  const parts = picture.dots.map(
+    (dot) =>
+      `<circle class="dot${dot.hollow ? " hollow" : ""}" cx="${svgNumber(dot.x)}" ` +
+      `cy="${svgNumber(dot.y)}" r="${svgNumber(dot.r)}"/>`,
+  );
+  const arrow = picture.arrow;
+  if (arrow) {
+    const length = Math.hypot(arrow.x2 - arrow.x1, arrow.y2 - arrow.y1);
+    if (length > 1) {
+      // Unit vector along the arrow and across it; a short arrow is only its head.
+      const ux = (arrow.x2 - arrow.x1) / length;
+      const uy = (arrow.y2 - arrow.y1) / length;
+      const head = Math.min(ARROW_HEAD_LENGTH, length);
+      const baseX = arrow.x2 - ux * head;
+      const baseY = arrow.y2 - uy * head;
+      if (length > head) {
+        parts.push(
+          `<line class="shift" x1="${svgNumber(arrow.x1)}" y1="${svgNumber(arrow.y1)}" ` +
+            `x2="${svgNumber(baseX)}" y2="${svgNumber(baseY)}"/>`,
+        );
+      }
+      const corners = [
+        [arrow.x2, arrow.y2],
+        [baseX - uy * ARROW_HEAD_HALF_WIDTH, baseY + ux * ARROW_HEAD_HALF_WIDTH],
+        [baseX + uy * ARROW_HEAD_HALF_WIDTH, baseY - ux * ARROW_HEAD_HALF_WIDTH],
+      ];
+      parts.push(`<polygon class="shift-head" points="${svgPoints(corners)}"/>`);
+    }
+  }
+  const middle = CIRCLE_SIZE / 2;
+  parts.push(`<circle class="middle" cx="${middle}" cy="${middle}" r="4"/>`);
+  const own = picture.own;
+  if (own) {
+    const corners = [
+      [own.x, own.y - OWN_HEIGHT / 2],
+      [own.x + OWN_HALF_WIDTH, own.y + OWN_HEIGHT / 2],
+      [own.x - OWN_HALF_WIDTH, own.y + OWN_HEIGHT / 2],
+    ];
+    parts.push(`<polygon class="own" points="${svgPoints(corners)}"/>`);
+  }
+  return parts.join("");
+}
+
+/** The thermal assistant of a status (`status.thermal`): shows or hides the circle picture. */
+function renderThermal(thermal) {
+  lastThermal = thermal ?? null;
+  const view = lastThermal?.view ?? null;
+  const svg = $("circle-view");
+  const visible = view !== null;
+  // An <svg> has no `hidden` property (only HTML elements do): use the attribute.
+  if (svg.hasAttribute("hidden") === visible) {
+    svg.toggleAttribute("hidden", !visible);
+    document.querySelector("#page-instruments .tiles").classList.toggle("circling", visible);
+    $("instruments-main").classList.toggle("circling", visible);
+  }
+  if (!visible) {
+    shownRadius = null;
+    return;
+  }
+  if (Number.isFinite(view.radiusM)) shownRadius = SkyLogic.smoothRadius(shownRadius, view.radiusM);
+  const markup = circleMarkup(SkyLogic.circlePicture(view, CIRCLE_SIZE, shownRadius));
+  // Called five times a second: touch the page only when the picture changed.
+  if (svg.dataset.shown !== markup) {
+    svg.dataset.shown = markup;
+    svg.innerHTML = markup;
+  }
+}
 
 // ---- Glide ratio and wind (estimated in Rust; shown here) ----
 
@@ -1982,6 +2074,11 @@ function showSettingValues() {
   toneAfterTakeoff.textContent = settings.toneAfterTakeoff
     ? "Ton erst ab Start: an"
     : "Ton erst ab Start: aus";
+  $("set-circle-hold").value = String(settings.circleViewHoldS);
+  $("set-thermal-return").value = String(settings.thermalReturnMin);
+  const assistant = $("set-assistant");
+  assistant.classList.toggle("on", settings.assistantEnabled);
+  assistant.textContent = settings.assistantEnabled ? "Thermikassistent: an" : "Thermikassistent: aus";
   showRowValues();
 }
 
@@ -2020,12 +2117,29 @@ $("set-tone-after-takeoff").addEventListener("click", () => {
   applySettings({ ...settings, toneAfterTakeoff: !settings.toneAfterTakeoff }, "takeoff-message");
 });
 
-// "Standardwerte" stands on two pages and resets the values of its own page only.
+// The values of "Thermikassistent"; their messages stand on that page.
+$("set-assistant").addEventListener("click", () => {
+  applySettings({ ...settings, assistantEnabled: !settings.assistantEnabled }, "assistant-message");
+});
+$("set-circle-hold").addEventListener("change", () => {
+  applySettings({ ...settings, circleViewHoldS: Number($("set-circle-hold").value) }, "assistant-message");
+});
+$("set-thermal-return").addEventListener("change", () => {
+  applySettings({ ...settings, thermalReturnMin: Number($("set-thermal-return").value) }, "assistant-message");
+});
+
+// "Standardwerte" stands on several pages and resets the values of its own page only.
 $("reset-settings").addEventListener("click", async () => {
   applySettings(SkyLogic.resetPage("vario", settings, await invoke("default_settings")));
 });
 $("reset-takeoff").addEventListener("click", async () => {
   applySettings(SkyLogic.resetPage("takeoff", settings, await invoke("default_settings")), "takeoff-message");
+});
+$("reset-assistant").addEventListener("click", async () => {
+  applySettings(
+    SkyLogic.resetPage("assistant", settings, await invoke("default_settings")),
+    "assistant-message",
+  );
 });
 
 function showTestTone() {
