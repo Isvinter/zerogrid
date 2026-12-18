@@ -8,6 +8,7 @@ const ALLOWED = { location: "always", preciseLocation: true, motion: "authorized
 const SETTINGS = {
   climbThresholdMps: 0.2, sinkThresholdMps: -2.5, volume: 0.8, dampingS: 1.5,
   toneAfterTakeoff: true, takeoffSpeedKmh: 15, glideWindowS: 20,
+  assistantEnabled: true, circleViewHoldS: 20, thermalReturnMin: 5,
 };
 
 test("bearing: north, east, across the date line", () => {
@@ -104,6 +105,7 @@ test("row values", () => {
     maps: "Flugkarte · Dunkel · 3 Regionen",
     thermal: "Sommer · Mittags",
     airspace: "2 Dateien · 412 Lufträume",
+    assistant: "Ein",
   });
   const other = L.rowValues({
     settings: { ...SETTINGS, toneAfterTakeoff: false },
@@ -124,20 +126,24 @@ test("row values", () => {
 });
 
 test("row values before anything is loaded", () => {
-  assert.deepEqual(L.rowValues({}), { vario: "", warning: "", takeoff: "", maps: "", thermal: "", airspace: "" });
+  assert.deepEqual(L.rowValues({}), { vario: "", warning: "", takeoff: "", maps: "", thermal: "", airspace: "", assistant: "" });
 });
 
 test("reset per page", () => {
   const current = {
     climbThresholdMps: 1, sinkThresholdMps: -4, volume: 0.1, dampingS: 3,
     toneAfterTakeoff: false, takeoffSpeedKmh: 30, glideWindowS: 60,
+    assistantEnabled: false, circleViewHoldS: 60, thermalReturnMin: 10,
   };
   const before = JSON.stringify(current);
   assert.deepEqual(L.resetPage("vario", current, SETTINGS), {
-    ...SETTINGS, toneAfterTakeoff: false, takeoffSpeedKmh: 30, glideWindowS: 60,
+    ...current, climbThresholdMps: 0.2, sinkThresholdMps: -2.5, volume: 0.8, dampingS: 1.5,
   });
   assert.deepEqual(L.resetPage("takeoff", current, SETTINGS), {
     ...current, toneAfterTakeoff: true, takeoffSpeedKmh: 15, glideWindowS: 20,
+  });
+  assert.deepEqual(L.resetPage("assistant", current, SETTINGS), {
+    ...current, assistantEnabled: true, circleViewHoldS: 20, thermalReturnMin: 5,
   });
   assert.deepEqual(L.resetPage("nothing", current, SETTINGS), current);
   assert.notEqual(L.resetPage("nothing", current, SETTINGS), current);
@@ -176,5 +182,113 @@ test("sendView: a synchronised flight is not 'nicht gesendet' and leaves the bat
 test("sendView: what a direct send left behind stays visible", () => {
   for (const status of ["sent", "confirm_in_base", "deleted_in_base"]) {
     assert.equal(L.sendView({ status, in_batch: false }, "synced").showStatus, true);
+  }
+});
+
+// ---- The thermal assistant ----
+const CIRCLING = { circling: true, headingDeg: 0, advice: "shift", shiftEastM: 10, shiftNorthM: 10, meanClimbMps: 1.4 };
+
+test("the assist line advises a shift relative to the heading", () => {
+  assert.deepEqual(L.assistLine({ thermal: { view: CIRCLING, back: null } }),
+    { kind: "thermal", text: "Verlagern", button: null, arrowDeg: 45 });
+  assert.equal(L.assistLine({ thermal: { view: { ...CIRCLING, headingDeg: 90 }, back: null } }).arrowDeg, 315);
+});
+
+test("centred shows the mean climb, no advice shows nothing", () => {
+  const centred = L.assistLine({ thermal: { view: { ...CIRCLING, advice: "centred", meanClimbMps: 1.44 }, back: null } });
+  assert.equal(centred.text, "Zentriert · Ø +1,4");
+  assert.equal(centred.arrowDeg, null);
+  assert.equal(centred.kind, "thermal");
+  const sinking = L.assistLine({ thermal: { view: { ...CIRCLING, advice: "centred", meanClimbMps: -0.26 }, back: null } });
+  assert.equal(sinking.text, "Zentriert · Ø −0,3");
+  const none = L.assistLine({ thermal: { view: { ...CIRCLING, advice: "none", meanClimbMps: null }, back: null } });
+  assert.equal(none.kind, "thermal");
+  assert.equal(none.text, "");
+  assert.equal(none.arrowDeg, null);
+});
+
+test("during the hold time the line goes back to the thermal, then the landing point", () => {
+  const back = { latitudeDeg: 47.002, longitudeDeg: 11, distanceM: 238, meanClimbMps: 1.84 };
+  const fix = { latitudeDeg: 47, longitudeDeg: 11, courseDeg: 90 };
+  const thermal = { view: { ...CIRCLING, circling: false }, back };
+  assert.deepEqual(L.assistLine({ thermal, fix }),
+    { kind: "back", text: "Bart +1,8 · 240 m", button: null, arrowDeg: 270 });
+  assert.equal(L.assistLine({ thermal, fix: { ...fix, courseDeg: null } }).arrowDeg, null);
+  const landing = { latitudeDeg: 47.001, longitudeDeg: 11, distanceM: 111 };
+  assert.equal(L.assistLine({ thermal: { view: null, back }, fix }).kind, "back");
+  assert.equal(L.assistLine({ thermal: { view: null, back: null }, landing, fix }).kind, "landing");
+});
+
+test("permission, interruption and the location hint still come first", () => {
+  const thermal = { view: CIRCLING, back: null };
+  const denied = { ...ALLOWED, location: "denied" };
+  assert.equal(L.assistLine({ thermal, permission: denied }).kind, "permission");
+  assert.equal(L.assistLine({ thermal, interrupted: true }).kind, "interrupted");
+  assert.equal(L.assistLine({ thermal, permission: { ...ALLOWED, location: "whenInUse" } }).kind, "hint");
+});
+
+test("a missing thermal changes nothing", () => {
+  const landing = { latitudeDeg: 47, longitudeDeg: 11, distanceM: 850 };
+  const expected = L.assistLine({ landing });
+  assert.equal(expected.kind, "landing");
+  assert.deepEqual(L.assistLine({ landing, thermal: null }), expected);
+  assert.deepEqual(L.assistLine({ landing, thermal: undefined }), expected);
+  assert.deepEqual(L.assistLine({ thermal: null }), { kind: "empty", text: "", button: null, arrowDeg: null });
+});
+
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.01, `${actual} is not ${expected}`);
+const VIEW = {
+  circling: true, headingDeg: 90, radiusM: 25, dots: [{ eastM: 25, northM: 0, climbRateMps: 2 }],
+  ownEastM: 0, ownNorthM: 0, advice: "none", shiftEastM: null, shiftNorthM: null, meanClimbMps: null,
+};
+
+test("the picture turns the heading up and scales to the radius", () => {
+  const picture = L.circlePicture(VIEW, 200, 25);
+  near(picture.dots[0].x, 100);
+  near(picture.dots[0].y, 18);
+  assert.equal(picture.dots[0].r, 8);
+  assert.equal(picture.dots[0].hollow, false);
+  const dots = (climb) => L.circlePicture({ ...VIEW, dots: [{ eastM: 0, northM: 0, climbRateMps: climb }] }, 200, 25).dots[0];
+  assert.equal(dots(9).r, 13);
+  assert.deepEqual([dots(-1).hollow, dots(-1).r], [true, 3]);
+  assert.equal(picture.arrow, null);
+  const shifted = L.circlePicture({ ...VIEW, advice: "shift", shiftEastM: 10, shiftNorthM: 0 }, 200, 25);
+  near(shifted.arrow.x1, 100);
+  near(shifted.arrow.y1, 100);
+  near(shifted.arrow.x2, 100);
+  near(shifted.arrow.y2, 67.2);
+});
+
+test("own position outside the picture is left out", () => {
+  assert.notEqual(L.circlePicture(VIEW, 200, 25).own, null);
+  assert.equal(L.circlePicture({ ...VIEW, ownEastM: 500 }, 200, 25).own, null);
+});
+
+test("an empty or degenerate view draws nothing and no NaN", () => {
+  const empty = L.circlePicture({ ...VIEW, dots: [], radiusM: 0 }, 200, 0);
+  assert.deepEqual(empty.dots, []);
+  assert.equal(empty.arrow, null);
+  assert.ok(Number.isFinite(empty.own.x) && Number.isFinite(empty.own.y));
+  const odd = L.circlePicture({ ...VIEW, radiusM: 0, advice: "shift", shiftEastM: 1, shiftNorthM: 1 }, 200, 0);
+  assert.deepEqual(odd.dots, []);
+  assert.equal(odd.arrow, null);
+  const bad = L.circlePicture({ ...VIEW, dots: [{ eastM: NaN, northM: 0, climbRateMps: 1 }] }, 200, 25);
+  assert.deepEqual(bad.dots, []);
+  assert.deepEqual(L.circlePicture(null, 200, 25), { dots: [], arrow: null, own: null });
+});
+
+test("the radius follows gently", () => {
+  assert.equal(L.smoothRadius(null, 30), 30);
+  assert.equal(L.smoothRadius(20, 30), 21);
+});
+
+test("the overview row and the defaults of the assistant page", () => {
+  assert.equal(L.rowValues({ settings: SETTINGS }).assistant, "Ein");
+  assert.equal(L.rowValues({ settings: { ...SETTINGS, assistantEnabled: false } }).assistant, "Aus");
+  const current = { ...SETTINGS, assistantEnabled: false, circleViewHoldS: 60, thermalReturnMin: 10, volume: 0.1 };
+  assert.deepEqual(L.resetPage("assistant", current, SETTINGS), { ...SETTINGS, volume: 0.1 });
+  for (const page of ["vario", "takeoff"]) {
+    const reset = L.resetPage(page, current, SETTINGS);
+    assert.deepEqual([reset.assistantEnabled, reset.circleViewHoldS, reset.thermalReturnMin], [false, 60, 10]);
   }
 });

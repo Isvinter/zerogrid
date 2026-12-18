@@ -47,30 +47,116 @@ const SkyLogic = (() => {
     return { text: text + more, hint };
   }
 
+  // One decimal with a comma, a plus sign and a real minus sign.
+  const signedComma = (value) => (value < 0 ? "−" : "+") + comma(Math.abs(value), 1);
+
+  /** The bearing from the glider's fix to a point, as seen along its course; null without a course. */
+  function arrowToward(fix, latitudeDeg, longitudeDeg) {
+    if (!fix || !Number.isFinite(fix.courseDeg)) return null;
+    const bearing = bearingDeg(
+      { latitude: fix.latitudeDeg, longitude: fix.longitudeDeg },
+      { latitude: latitudeDeg, longitude: longitudeDeg },
+    );
+    return Math.round(relativeDeg(bearing, fix.courseDeg));
+  }
+
+  /**
+   * The thermal assistant's part of the line, or null. While the view is circling it
+   * advises; after circling (the hold time) the way back to the thermal takes over.
+   */
+  function thermalLine(thermal, fix, line) {
+    const view = thermal?.view;
+    if (view?.circling) {
+      if (view.advice === "shift") {
+        const east = view.shiftEastM;
+        const north = view.shiftNorthM;
+        let arrow = null;
+        if (Number.isFinite(east) && Number.isFinite(north) && Number.isFinite(view.headingDeg)) {
+          // atan2(east, north) is the compass direction of the shift.
+          arrow = Math.round(relativeDeg(wrap(Math.atan2(east, north) / RAD), view.headingDeg));
+        }
+        return line("thermal", "Verlagern", null, arrow);
+      }
+      if (view.advice === "centred") {
+        const mean = Number.isFinite(view.meanClimbMps) ? ` · Ø ${signedComma(view.meanClimbMps)}` : "";
+        return line("thermal", "Zentriert" + mean);
+      }
+      return line("thermal", "");
+    }
+    const back = thermal?.back;
+    if (back && Number.isFinite(back.distanceM)) {
+      const climb = Number.isFinite(back.meanClimbMps) ? ` ${signedComma(back.meanClimbMps)}` : "";
+      const text = `Bart${climb} · ${distanceText(back.distanceM)}`;
+      return line("back", text, null, arrowToward(fix, back.latitudeDeg, back.longitudeDeg));
+    }
+    return null;
+  }
+
   /**
    * The one line between the vario and the tiles: the most important of a missing
-   * permission, an interrupted recording, a recommendation, the landing point, nothing.
+   * permission, an interrupted recording, a recommendation, the thermal assistant, the
+   * landing point, nothing.
    */
   function assistLine(state) {
-    const { permission = null, interrupted = false, landing = null, fix = null } = state ?? {};
+    const { permission = null, interrupted = false, landing = null, fix = null, thermal = null } = state ?? {};
     const line = (kind, text, button = null, arrowDeg = null) => ({ kind, text, button, arrowDeg });
     const problem = permissionShort(permission);
     if (problem && !problem.hint) return line("permission", problem.text, "Einstellungen");
     if (interrupted) return line("interrupted", "Letzte Aufzeichnung wurde unerwartet beendet", "OK");
     if (problem) return line("hint", problem.text, "Einstellungen");
+    const assist = thermalLine(thermal, fix, line);
+    if (assist) return assist;
     if (landing && Number.isFinite(landing.distanceM)) {
-      let arrow = null;
-      if (fix && Number.isFinite(fix.courseDeg)) {
-        const bearing = bearingDeg(
-          { latitude: fix.latitudeDeg, longitude: fix.longitudeDeg },
-          { latitude: landing.latitudeDeg, longitude: landing.longitudeDeg },
-        );
-        arrow = Math.round(relativeDeg(bearing, fix.courseDeg));
-      }
+      const arrow = arrowToward(fix, landing.latitudeDeg, landing.longitudeDeg);
       return line("landing", "Landepunkt " + distanceText(landing.distanceM), null, arrow);
     }
     return line("empty", "");
   }
+
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+  /**
+   * The circle picture in pixels of a square `size`: the centre of the circle in the
+   * middle, turned so that the heading points up. `shownRadiusM` (the smoothed radius)
+   * sets the scale; 9 % of the size stay free at the edge. No NaN, whatever comes in.
+   */
+  function circlePicture(view, size, shownRadiusM) {
+    const picture = { dots: [], arrow: null, own: null };
+    if (!view || !Number.isFinite(size) || size <= 0 || !Number.isFinite(shownRadiusM)) return picture;
+    const middle = size / 2;
+    const heading = (Number.isFinite(view.headingDeg) ? view.headingDeg : 0) * RAD;
+    const scale = (middle - 0.09 * size) / Math.max(shownRadiusM, 10);
+    // East/north metres from the centre to pixels: "forward" is along the heading.
+    const place = (east, north) => {
+      const forward = east * Math.sin(heading) + north * Math.cos(heading);
+      const right = east * Math.cos(heading) - north * Math.sin(heading);
+      return { x: middle + right * scale, y: middle - forward * scale };
+    };
+    const ownEast = view.ownEastM;
+    const ownNorth = view.ownNorthM;
+    if (Number.isFinite(ownEast) && Number.isFinite(ownNorth)) {
+      const own = place(ownEast, ownNorth);
+      if (own.x >= 0 && own.x <= size && own.y >= 0 && own.y <= size) picture.own = own;
+    }
+    if (shownRadiusM <= 0 || (Number.isFinite(view.radiusM) && view.radiusM <= 0)) return picture;
+    for (const dot of view.dots ?? []) {
+      if (!Number.isFinite(dot.eastM) || !Number.isFinite(dot.northM)) continue;
+      const climb = Number.isFinite(dot.climbRateMps) ? dot.climbRateMps : 0;
+      const spot = place(dot.eastM, dot.northM);
+      const hollow = climb <= 0;
+      const r = hollow ? size * 0.015 : size * (0.015 + 0.0125 * clamp(climb, 0, 4));
+      picture.dots.push({ x: spot.x, y: spot.y, r, hollow });
+    }
+    if (view.advice === "shift" && Number.isFinite(view.shiftEastM) && Number.isFinite(view.shiftNorthM)) {
+      const end = place(view.shiftEastM, view.shiftNorthM);
+      picture.arrow = { x1: middle, y1: middle, x2: end.x, y2: end.y };
+    }
+    return picture;
+  }
+
+  /** The radius shown: the first value as it is, then a tenth of the way to each new one. */
+  const smoothRadius = (previous, next) =>
+    previous === null || previous === undefined ? next : previous + 0.1 * (next - previous);
 
   const SEASONS = {
     auto: "Automatisch", all: "Ganzes Jahr", jan: "Winter", apr: "Frühling", jul: "Sommer", oct: "Herbst",
@@ -78,14 +164,13 @@ const SkyLogic = (() => {
   const DAY_TIMES = {
     auto: "Automatisch", all: "Ganzer Tag", morning: "Morgens", midday: "Mittags", evening: "Abends",
   };
-  // One decimal with a comma, a plus sign and a real minus sign.
-  const signedComma = (value) => (value < 0 ? "−" : "+") + comma(Math.abs(value), 1);
 
   /** What the rows of the settings overview say under their titles; "" while unknown. */
   function rowValues(state) {
     const { settings, warning, mapStyle, mapLook, regions, thermal, airspaceFiles } = state ?? {};
-    const values = { vario: "", warning: "", takeoff: "", maps: "", thermal: "", airspace: "" };
+    const values = { vario: "", warning: "", takeoff: "", maps: "", thermal: "", airspace: "", assistant: "" };
     if (settings) {
+      values.assistant = settings.assistantEnabled ? "Ein" : "Aus";
       values.vario =
         `Steigen ab ${signedComma(settings.climbThresholdMps)} · Sinken ab ${signedComma(settings.sinkThresholdMps)}`;
       values.takeoff = settings.toneAfterTakeoff ? "Ton erst ab Start" : "Ton sofort";
@@ -117,6 +202,7 @@ const SkyLogic = (() => {
   const PAGE_FIELDS = {
     vario: ["climbThresholdMps", "sinkThresholdMps", "volume", "dampingS"],
     takeoff: ["toneAfterTakeoff", "takeoffSpeedKmh", "glideWindowS"],
+    assistant: ["assistantEnabled", "circleViewHoldS", "thermalReturnMin"],
   };
 
   /** A copy of `current` with only the values of `page` taken from `defaults`. */
@@ -332,7 +418,7 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
-  return { bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, rowValues, resetPage, sendView,
+  return { bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
   };
