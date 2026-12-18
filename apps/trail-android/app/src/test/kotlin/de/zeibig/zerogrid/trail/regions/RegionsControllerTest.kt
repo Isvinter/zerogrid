@@ -103,7 +103,8 @@ class RegionsControllerTest {
         until("the region to be hidden for good") { rig.host.core.overview().regions.any { it.id == "mini" && !it.enabled } }
         assertEquals(listOf("mini"), rig.controller.installed.value.map { it.id })
         assertEquals(false, rig.controller.installed.value.single().enabled)
-        assertNull(rig.controller.bounds.value)
+        // The map's bounds follow the reload that comes after the core's change, so wait for it.
+        until("the map to let go of the hidden region") { rig.controller.bounds.value == null }
         rig.controller.setEnabled("mini", true)
         until("the region to show again") { rig.controller.bounds.value != null }
         assertTrue(File(rig.host.regionsDir, "mini").isDirectory)
