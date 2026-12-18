@@ -31,8 +31,9 @@ const MAX_GAP_S: f64 = 3.0;
 /// just jiggling (correcting a gust) and does not end anything.
 const RETURN_DEG: f64 = 60.0;
 /// Course change (degrees, either direction) that brings back the circling while the
-/// picture is held after circling. Same value as `TURNING_DEG` in `wind.rs`: the course of a
-/// glider circling in strong wind still swings by more than this.
+/// picture is held after circling, as a provisional turn (see [`Turn::provisional`]). Same
+/// value as `TURNING_DEG` in `wind.rs`: the course of a glider circling in strong wind
+/// still swings by more than this.
 const RESUME_DEG: f64 = 60.0;
 /// Longest window (seconds) for the last circle; slower turns never make a full circle.
 const MAX_CIRCLE_S: f64 = 60.0;
@@ -147,7 +148,8 @@ pub struct ThermalAssistant {
     fixes: VecDeque<Fix>,
     /// The turn in progress, if any.
     turn: Option<Turn>,
-    /// Whether the turn in progress counts as circling.
+    /// Whether the turn in progress counts as circling (a full circling, not a provisional
+    /// turn: see [`Turn::provisional`]).
     circling: bool,
     /// The picture computed at the newest fix while circling.
     picture: Option<Picture>,
@@ -186,6 +188,13 @@ struct Turn {
     last_progress_s: f64,
     /// Net course change at which the next [`CircleSummary`] is due.
     next_summary_deg: f64,
+    /// A turn of at least [`RESUME_DEG`] begun during the hold (also the counter-turn of a
+    /// reversal): it counts as circling, so the assist line does not flicker, but shows the
+    /// frozen picture of the hold without advice until it has turned [`CIRCLING_DEG`].
+    /// Ending before that, it leaves no trace: the hold goes on with its own end time and
+    /// is never started or extended by it. So S-turns or soaring after a circle cannot
+    /// keep the picture up.
+    provisional: bool,
 }
 
 /// The view plus where its centre was, to place the own position while it is frozen.
@@ -293,19 +302,24 @@ impl ThermalAssistant {
         if !after_gap && rate.abs() >= MIN_TURN_RATE_DEG_S {
             self.strong_turn(t, previous_s, turn_deg);
         }
-        if let Some(turn) = &self.turn {
-            // During the hold a shorter turn brings the circling back.
-            let needed = if self.hold.is_some() {
-                RESUME_DEG
-            } else {
-                CIRCLING_DEG
-            };
-            if !self.circling && turn.net_deg >= needed - EPS_DEG {
+        // Before the turn is looked at: a hold whose time is over cannot take a new
+        // provisional turn.
+        self.expire_hold(t);
+        // `as_mut` borrows the turn inside the `Option` for changing it in place.
+        if let Some(turn) = self.turn.as_mut()
+            && !self.circling
+        {
+            if turn.net_deg >= CIRCLING_DEG - EPS_DEG {
+                // A real circle (also a provisional turn that got this far): the picture
+                // is the new window from now on.
+                turn.provisional = false;
                 self.circling = true;
                 self.hold = None;
+            } else if self.hold.is_some() && turn.net_deg >= RESUME_DEG - EPS_DEG {
+                // During the hold a shorter turn already counts, provisionally.
+                turn.provisional = true;
             }
         }
-        self.expire_hold(t);
 
         let heading_deg = heading_deg(speed, course, drift);
         if self.circling {
@@ -319,18 +333,36 @@ impl ThermalAssistant {
         None
     }
 
-    /// `true` while circling (not during the hold time).
+    /// `true` while circling, also during a provisional turn (not during the hold time).
     pub fn is_circling(&self) -> bool {
-        self.circling
+        self.circling || self.is_provisional()
     }
 
-    /// The picture, or `None` while it is not shown.
+    /// The picture, or `None` while it is not shown. During a provisional turn it is the
+    /// frozen picture of the hold, marked as circling, without advice and mean climb.
     pub fn view(&self) -> Option<CircleView> {
         if self.circling {
             self.picture.as_ref().map(|p| p.view.clone())
+        } else if self.is_provisional() {
+            self.hold.as_ref().map(|h| CircleView {
+                circling: true,
+                advice: Advice::None,
+                mean_climb_mps: None,
+                ..h.picture.view.clone()
+            })
         } else {
             self.hold.as_ref().map(|h| h.picture.view.clone())
         }
+    }
+
+    /// How long the picture stays after circling ended (seconds).
+    pub fn view_hold_s(&self) -> f64 {
+        self.view_hold_s
+    }
+
+    /// A provisional turn is in progress (see [`Turn::provisional`]).
+    fn is_provisional(&self) -> bool {
+        self.turn.is_some_and(|turn| turn.provisional)
     }
 
     /// Forgets everything (takeoff, landing, switched off).
@@ -393,16 +425,19 @@ impl ThermalAssistant {
         if back_deg >= RETURN_DEG - EPS_DEG {
             // The turn back is a turn of its own in the other direction: it starts at the
             // fix where the old turn had turned furthest and already has `back_deg` behind
-            // it. Ending the old turn starts the hold, and the hold's shorter threshold
-            // (RESUME_DEG, below in `push`) makes it circling again at once: no flicker
-            // in the assist line, but no advice until a full circle the new way.
+            // it. Ending a circling turn starts the hold, and the hold's shorter threshold
+            // (RESUME_DEG, in `push`) makes the new turn a provisional circling at once:
+            // no flicker in the assist line, the frozen picture, no advice until it has
+            // turned 270°. Ending a provisional turn changes nothing about the hold.
             let start_s = turn.last_progress_s;
             self.end_turn(t);
             self.turn = Some(Turn::new(diff.signum(), back_deg, start_s, t));
         }
     }
 
-    /// Ends the turn; if it was circling, the picture is frozen for the hold time.
+    /// Ends the turn; if it was circling, the picture is frozen for the hold time. A
+    /// provisional turn ends without a trace: the hold it interrupted goes on unchanged
+    /// (and `expire_hold` drops it at once if its time is over).
     fn end_turn(&mut self, t: f64) {
         self.turn = None;
         if self.circling {
@@ -418,7 +453,12 @@ impl ThermalAssistant {
         }
     }
 
+    /// Drops the hold once its time is over, unless a provisional turn still shows its
+    /// picture: then the hold ends with that turn.
     fn expire_hold(&mut self, t: f64) {
+        if self.is_provisional() {
+            return;
+        }
         if self
             .hold
             .as_ref()
@@ -613,6 +653,7 @@ impl Turn {
             start_s,
             last_progress_s: now_s,
             next_summary_deg: 360.0,
+            provisional: false,
         }
     }
 }
@@ -1242,18 +1283,101 @@ mod tests {
         assert_ne!(circling_view(&a).advice, Advice::None);
         // 54° back: still the right circle.
         feed(&mut a, &path.out[circle..circle + 3], None);
-        assert_ne!(circling_view(&a).advice, Advice::None);
-        // 72° back: a left turn now, circling at once, but no advice and no mean yet.
+        let right = circling_view(&a);
+        assert_ne!(right.advice, Advice::None);
+        // 72° back: a left turn now, circling at once (provisionally), but no advice and
+        // no mean yet.
         a.push(path.out[circle + 3], None);
         assert!(a.is_circling());
         let view = circling_view(&a);
         assert_eq!(view.advice, Advice::None, "{view:?}");
         assert_eq!(view.mean_climb_mps, None, "{view:?}");
-        assert_eq!(
-            view.dots.len(),
-            5,
-            "only the left turn, from 40 s on: {view:?}"
-        );
+        // The picture is the frozen one of the right circle (before the final fix wave it
+        // was the short arc of the left turn, 5 dots from 40 s on).
+        assert_eq!(view.dots, right.dots, "{view:?}");
+    }
+
+    /// After a full right circle: S-turns of 90° (5 s at 18°/s, then 7 s straight), one
+    /// every 12 s, alternating, from 40 s to 160 s.
+    fn circle_then_s_turns() -> (Path, usize) {
+        let mut path = Path::new(0.0, 0.0);
+        path.fly(40.0, 18.0);
+        let circle = path.out.len();
+        let mut sign = -1.0;
+        while path.time_s < 160.0 {
+            path.fly(5.0, 18.0 * sign).fly(7.0, 0.0);
+            sign = -sign;
+        }
+        (path, circle)
+    }
+
+    #[test]
+    fn s_turns_after_a_circle_let_the_picture_go_for_good() {
+        let (path, circle) = circle_then_s_turns();
+        let mut a = ThermalAssistant::new(20.0);
+        feed(&mut a, &path.out[..circle], None);
+        assert!(a.is_circling());
+        let mut gone_s = None;
+        for sample in &path.out[circle..] {
+            a.push(*sample, None);
+            let t = sample.time_s;
+            match (a.view(), gone_s) {
+                (None, None) => gone_s = Some(t),
+                (Some(view), Some(gone)) => panic!("back at {t} s (gone at {gone} s): {view:?}"),
+                _ => {}
+            }
+            if gone_s.is_some() {
+                assert!(!a.is_circling(), "{t}");
+            }
+        }
+        let gone = gone_s.expect("the picture goes");
+        // The circle ended at 40 s: hold time 20 s + pause 8 s + one beat 12 s.
+        assert!(gone <= 40.0 + 20.0 + 8.0 + 12.0, "gone at {gone} s");
+    }
+
+    #[test]
+    fn a_provisional_turn_that_ends_leaves_the_original_picture() {
+        let mut path = Path::new(0.0, 0.0);
+        // The circling ends at 49 s (9 s without turning further); the hold lasts to 69 s.
+        path.fly(40.0, 18.0).fly(9.0, 0.0);
+        let mut a = ThermalAssistant::new(20.0);
+        feed(&mut a, &path.out, None);
+        let held = a.view().expect("held view");
+        assert!(!held.circling);
+
+        // 120° to the left: provisional circling with the frozen picture.
+        let start = path.out.len();
+        path.fly(6.0, -20.0);
+        feed(&mut a, &path.out[start..], None);
+        assert!(a.is_circling());
+        let during = circling_view(&a);
+        assert_eq!(during.dots, held.dots, "{during:?}");
+        assert_eq!(during.radius_m, held.radius_m);
+        assert_eq!(during.advice, Advice::None);
+        assert_eq!(during.mean_climb_mps, None);
+
+        // Straight on: the left turn ends at 64 s; the original hold goes on.
+        let start = path.out.len();
+        path.fly(9.0, 0.0);
+        feed(&mut a, &path.out[start..], None);
+        assert_eq!(path.out.last().unwrap().time_s, 64.0);
+        assert!(!a.is_circling());
+        let after = a.view().expect("still held");
+        assert!(!after.circling);
+        assert_eq!(after.dots, held.dots, "dot for dot");
+        assert_eq!(after.radius_m, held.radius_m);
+        assert_eq!(after.advice, Advice::None);
+        assert_eq!(after.mean_climb_mps, held.mean_climb_mps);
+
+        // With its original end time: still there at 69 s, gone at 70 s.
+        let start = path.out.len();
+        path.fly(5.0, 0.0);
+        feed(&mut a, &path.out[start..], None);
+        assert!(a.view().is_some());
+        let start = path.out.len();
+        path.fly(1.0, 0.0);
+        feed(&mut a, &path.out[start..], None);
+        assert_eq!(a.view(), None);
     }
 
     #[test]
