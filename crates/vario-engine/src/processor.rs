@@ -540,6 +540,10 @@ pub struct Processor {
     test_alert: Option<Alert>,
     /// Circle picture and advice; fed once per fix while in the air.
     thermal: ThermalAssistant,
+    /// Time of the last fix fed to the thermal assistant (a 3D fix in the air); `None`
+    /// before the first one of a flight. Its age decides what the picture still shows
+    /// while the GPS is lost or only 2D.
+    thermal_fix_s: Option<f64>,
     /// The thermals of the current flight.
     thermal_memory: ThermalMemory,
     /// The thermal assistant is switched on.
@@ -585,6 +589,7 @@ impl Processor {
             warnings: Vec::new(),
             test_alert: None,
             thermal,
+            thermal_fix_s: None,
             thermal_memory: ThermalMemory::new(),
             assistant_enabled: settings.assistant_enabled,
             thermal_return_min: settings.thermal_return_min,
@@ -812,6 +817,7 @@ impl Processor {
     /// Forgets the circle picture and the thermals (takeoff, landing, switched off).
     fn reset_thermals(&mut self) {
         self.thermal.reset();
+        self.thermal_fix_s = None;
         self.thermal_memory.reset();
     }
 
@@ -994,9 +1000,24 @@ impl Processor {
             return;
         };
         let now_s = fix.time.as_secs();
-        // Any estimate helps, even one with a single star: without it the dots of a
-        // circle in wind smear out by up to a minute of drift.
-        let drift = self.wind.estimate(now_s).map(Drift::from);
+        // Back after a longer time without a usable fix than the picture is held: the
+        // picture is gone (see `thermal_info`), so the assistant starts from nothing; the
+        // thermals stay.
+        if self
+            .thermal_fix_s
+            .is_some_and(|last_s| now_s - last_s > self.thermal.view_hold_s())
+        {
+            self.thermal.reset();
+        }
+        self.thermal_fix_s = Some(now_s);
+        // Any estimate helps, even one with a single star (without one the assistant takes
+        // the drift from its own circle). Filtered here once, so that the memory and the
+        // assistant get the same: a drift with NaN in it would spoil every place.
+        let drift = self
+            .wind
+            .estimate(now_s)
+            .map(Drift::from)
+            .filter(|d| d.east_mps.is_finite() && d.north_mps.is_finite());
         let sample = ThermalSample {
             time_s: now_s,
             latitude_deg: fix.latitude_deg,
@@ -1016,13 +1037,38 @@ impl Processor {
     }
 
     /// What the thermal assistant shows: nothing while switched off or not in the air.
+    ///
+    /// While the last fix is older than [`glide::MAX_GAP_S`] or only 2D, the assistant
+    /// gets nothing new: the picture is frozen as in the hold (not circling, no advice)
+    /// and there is no way back to the thermal, rather than an arrow that no longer holds
+    /// while the pilot keeps turning. Once the last fix the assistant got is older than
+    /// the hold time, the picture is gone. The thermals on the map stay.
     fn thermal_info(&self) -> Option<ThermalInfo> {
         if !self.assistant_enabled || self.phase.phase() != Phase::Airborne {
             return None;
         }
+        // Seconds since the last fix fed to the assistant: the age of the newest fix plus
+        // how much older the fed one is (they differ while the fixes are 2D).
+        let fed_age_s = match (self.fix_age_s, self.last_fix_time_s, self.thermal_fix_s) {
+            (Some(age_s), Some(last_s), Some(fed_s)) => Some(age_s + last_s - fed_s),
+            _ => None,
+        };
+        let fix_fresh = self.fix_age_s.is_some_and(|age| age <= glide::MAX_GAP_S);
+        let fix_3d = self.last_fix.is_some_and(|fix| fix.fix_3d);
+        let (view, back) = if fix_fresh && fix_3d {
+            (self.thermal.view(), self.back_info())
+        } else {
+            let held = fed_age_s.is_some_and(|age| age <= self.thermal.view_hold_s());
+            let view = self.thermal.view().filter(|_| held).map(|view| CircleView {
+                circling: false,
+                advice: Advice::None,
+                ..view
+            });
+            (view, None)
+        };
         Some(ThermalInfo {
-            view: self.thermal.view().map(CircleViewInfo::from),
-            back: self.back_info(),
+            view: view.map(CircleViewInfo::from),
+            back,
             thermals: self
                 .thermal_memory
                 .thermals()
@@ -2395,6 +2441,186 @@ mod tests {
         assert_eq!((view.shift_east_m, view.shift_north_m), (None, None));
         feed(&mut processor, &all, 145.0, 165.0);
         assert_eq!(processor.status(165.0, true).thermal.unwrap().view, None);
+    }
+
+    /// The view of a status; panics without one.
+    fn view_at(processor: &Processor, label: &str) -> CircleViewInfo {
+        let thermal = processor.status(0.0, true).thermal;
+        let thermal = thermal.unwrap_or_else(|| panic!("{label}: no thermal info"));
+        thermal.view.unwrap_or_else(|| panic!("{label}: no view"))
+    }
+
+    /// Frozen without advice: what the picture shows while the GPS gives nothing usable.
+    fn assert_frozen(processor: &Processor, label: &str) {
+        let view = view_at(processor, label);
+        assert!(!view.circling, "{label}");
+        assert_eq!(view.advice, "none", "{label}");
+        assert_eq!(
+            (view.shift_east_m, view.shift_north_m),
+            (None, None),
+            "{label}"
+        );
+        assert_eq!(
+            processor.status(0.0, true).thermal.unwrap().back,
+            None,
+            "{label}"
+        );
+    }
+
+    /// 30 s glide north, then 200 s of right circles beside the core of
+    /// [`thermal_flight`], in calm air.
+    fn long_thermal_flight() -> SyntheticFlight {
+        use sensor_sim::synthetic::Thermal;
+        SyntheticFlight::builder()
+            .segment(Segment::straight(30.0, -1.0))
+            .segment(Segment::circling(200.0, -1.0, 20.0))
+            .thermal(Thermal {
+                north_m: 300.0,
+                east_m: CIRCLE_RADIUS_M + 20.0,
+                peak_mps: 3.0,
+                radius_m: 50.0,
+            })
+            .build()
+    }
+
+    #[test]
+    fn losing_the_gps_while_circling_ends_the_advice_and_then_the_picture() {
+        let (mut processor, _) = processor();
+        let all = events(long_thermal_flight());
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        assert_shift_east(&processor.status(100.0, true), "before");
+        let thermals = processor.status(100.0, true).thermal.unwrap().thermals;
+        assert!(!thermals.is_empty());
+
+        // From 100 s on only the vario's sensors go on.
+        let others: Vec<SensorEvent> = all
+            .iter()
+            .filter(|event| !matches!(event, SensorEvent::Gps(_)))
+            .copied()
+            .collect();
+        feed(&mut processor, &others, 100.0, 102.5);
+        assert_eq!(view_at(&processor, "2.5 s").advice, "shift");
+        feed(&mut processor, &others, 102.5, 103.5);
+        assert_frozen(&processor, "3.5 s without GPS");
+        // The hold time (20 s) after the last fix: still there, frozen; then gone.
+        feed(&mut processor, &others, 103.5, 120.0);
+        assert_frozen(&processor, "20 s without GPS");
+        feed(&mut processor, &others, 120.0, 121.0);
+        let thermal = processor.status(121.0, true).thermal.unwrap();
+        assert_eq!(thermal.view, None, "21 s without GPS");
+        assert_eq!(
+            thermal.thermals.len(),
+            thermals.len(),
+            "the map keeps its thermals"
+        );
+
+        // The engine loop's own clock, when no sample arrives at all: the same.
+        let (mut processor, _) = self::processor();
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        processor.note_gps_age(Some(3.5));
+        assert_frozen(&processor, "3.5 s by the engine's clock");
+        processor.note_gps_age(Some(21.0));
+        assert_eq!(processor.status(0.0, true).thermal.unwrap().view, None);
+    }
+
+    #[test]
+    fn fixes_that_turn_2d_end_the_advice_at_once_and_then_the_picture() {
+        let (mut processor, _) = processor();
+        let all: Vec<SensorEvent> = events(long_thermal_flight())
+            .into_iter()
+            .map(|event| match event {
+                SensorEvent::Gps(fix) if fix.time.as_secs() > 100.0 => SensorEvent::Gps(GpsFix {
+                    fix_3d: false,
+                    ..fix
+                }),
+                other => other,
+            })
+            .collect();
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        assert_shift_east(&processor.status(100.0, true), "before");
+        feed(&mut processor, &all, 100.0, 101.0);
+        assert_frozen(&processor, "the first 2D fix");
+        feed(&mut processor, &all, 101.0, 120.0);
+        assert_frozen(&processor, "20 s of 2D fixes");
+        feed(&mut processor, &all, 120.0, 121.0);
+        assert_eq!(processor.status(121.0, true).thermal.unwrap().view, None);
+    }
+
+    #[test]
+    fn after_a_gps_outage_the_assistant_starts_again_without_the_old_dots() {
+        let (mut processor, _) = processor();
+        // No fixes from 100 s to 125 s (longer than the hold time of 20 s).
+        let all: Vec<SensorEvent> = events(long_thermal_flight())
+            .into_iter()
+            .filter(|event| match event {
+                SensorEvent::Gps(fix) => !(100.0..125.0).contains(&fix.time.as_secs()),
+                _ => true,
+            })
+            .collect();
+        feed(&mut processor, &all, f64::NEG_INFINITY, 124.0);
+        assert_eq!(processor.status(124.0, true).thermal.unwrap().view, None);
+
+        // Back at 125 s: the picture after 270° (15 s), the advice after a full circle
+        // (20 s), both from the fixes after the gap only.
+        let mut first_advice_s = None;
+        for event in all.iter().filter(|event| event.time().as_secs() >= 125.0) {
+            processor.handle(event);
+            let t = event.time().as_secs();
+            if t > 170.0 {
+                break;
+            }
+            // Looked at after each fix (the other sensors come before the fix of a second).
+            if !matches!(event, SensorEvent::Gps(_)) {
+                continue;
+            }
+            let Some(view) = processor.status(t, true).thermal.unwrap().view else {
+                assert!(t < 125.0 + 15.0, "no picture at {t} s");
+                continue;
+            };
+            assert!(t >= 125.0 + 14.0, "a picture at {t} s");
+            if view.advice != "none" && first_advice_s.is_none() {
+                first_advice_s = Some(t);
+                // One circle of dots after the gap, none from before it.
+                assert!(view.dots.len() <= 21, "{} dots at {t} s", view.dots.len());
+            }
+        }
+        let first = first_advice_s.expect("advice again");
+        assert!(
+            (125.0 + 19.0..=125.0 + 22.0).contains(&first),
+            "first advice at {first} s"
+        );
+        assert_shift_east(&processor.status(170.0, true), "after the outage");
+    }
+
+    #[test]
+    fn in_wind_the_advice_points_at_the_core_before_the_wind_is_known() {
+        // The GPS speed jumps by ±3 m/s from fix to fix after the takeoff glide: the wind
+        // estimate rejects every circle (the velocities fit no circle), so `status.wind`
+        // stays empty. The assistant takes the drift from its own circle.
+        let (mut processor, _) = processor();
+        let mut jump = 3.0;
+        let mut checked = 0;
+        for event in events(thermal_flight(4.0)) {
+            let event = match event {
+                SensorEvent::Gps(fix) if fix.time.as_secs() > 30.0 => {
+                    jump = -jump;
+                    SensorEvent::Gps(GpsFix {
+                        ground_speed_mps: fix.ground_speed_mps.map(|speed| speed + jump),
+                        ..fix
+                    })
+                }
+                other => other,
+            };
+            processor.handle(&event);
+            let t = event.time().as_secs();
+            if matches!(event, SensorEvent::Gps(_)) && (55.0..=130.0).contains(&t) {
+                let status = processor.status(t, true);
+                assert_eq!(status.wind, None, "{t} s");
+                assert_shift_east(&status, &format!("{t} s"));
+                checked += 1;
+            }
+        }
+        assert!(checked >= 70, "{checked} fixes checked");
     }
 
     #[test]
